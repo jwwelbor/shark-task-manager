@@ -19,7 +19,7 @@ steps:
   assessment:
     phase: triage
     color: purple
-    display_token: RAS
+    display_token: ASM
     description: Ready for intake triage — confirm this is genuinely an epic before the heavyweight pipeline runs
     progress_weight: 0.02
     responsibility: agent
@@ -72,7 +72,7 @@ steps:
   decomposition:
     phase: decomposition
     color: blue
-    display_token: RDC
+    display_token: DEC
     description: Ready to break epic into features
     progress_weight: 0.45
     responsibility: agent
@@ -92,7 +92,7 @@ steps:
   design:
     phase: design
     color: cyan
-    display_token: RDS
+    display_token: DSN
     description: Ready for architecture decisions and UAT plan
     progress_weight: 0.3
     responsibility: agent
@@ -130,7 +130,7 @@ steps:
   feature_review:
     phase: review
     color: magenta
-    display_token: RFV
+    display_token: FRV
     description: Ready for codex review of features against epic requirements
     progress_weight: 0.55
     responsibility: agent
@@ -181,7 +181,7 @@ steps:
   refinement:
     phase: refinement
     color: orange
-    display_token: RFR
+    display_token: REF
     description: Ready for BA to write epic PRD
     progress_weight: 0.05
     responsibility: agent

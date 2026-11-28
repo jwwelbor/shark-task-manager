@@ -61,7 +61,7 @@ steps:
   development:
     phase: development
     color: yellow
-    display_token: RFD
+    display_token: DEV
     description: Ready for implementation
     progress_weight: 0.1
     responsibility: agent
