@@ -65,6 +65,19 @@ Step fields: `phase`, `color`, `description`, `progress_weight`,
 The `ready_for_X` / `in_X` pair collapses: `in_X` becomes the *claim* (§4),
 `ready_for_X` becomes the bare phase name.
 
+### Resuming from a parking step
+
+A parking step has no `outcomes:`. The default target of a plain
+`shark status advance <key>` (and of the automatic path of `next-status`) is the
+step the entity was parked from. Shark computes it from status history: the most
+recent previous status that is not a parking step, walking back past chained
+parks, with old names resolved through `aliases:`. No resume field is stored.
+
+If the history cannot name that step, the command fails without changing the
+entity. Inspect `shark status history <key>`, then run
+`shark status set <key> <status> --reason "<why>"`. `shark status set` accepts
+any workable step from a parking step.
+
 ---
 
 ## 2. Outcome routing (`outcomes:`)

@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -107,4 +108,74 @@ func printEntityTransitions(transitions []EntityTransitionChoice) {
 		}
 		fmt.Println()
 	}
+}
+
+// noTransitionMessage explains why an entity cannot move, or returns "" when it
+// can. A terminal status is reported even when transitions are listed.
+func noTransitionMessage(displayName string, info *services.NextStatusInfo) string {
+	if info.IsTerminal {
+		return fmt.Sprintf("%s is in terminal status '%s' - no transitions available", displayName, info.CurrentStatus)
+	}
+	if len(info.AvailableTransitions) == 0 {
+		return fmt.Sprintf("No valid transitions from status '%s'", info.CurrentStatus)
+	}
+	return ""
+}
+
+// reportNoTransition outputs the result of a command that did not transition.
+func reportNoTransition(message string, result interface{}) error {
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(result)
+	}
+	cli.Warning(message)
+	return nil
+}
+
+// printStatusHeader prints an entity's key, current status and phase.
+func printStatusHeader(displayName string, info *services.NextStatusInfo) {
+	fmt.Printf("\n%s: %s\n", displayName, info.EntityKey)
+	fmt.Printf("Current status: %s", info.CurrentStatus)
+	if info.CurrentPhase != "" {
+		fmt.Printf(" (phase: %s)", info.CurrentPhase)
+	}
+	fmt.Println()
+}
+
+// findTransition returns the listed target matching status without regard to
+// case, in its canonical spelling.
+func findTransition(transitions []services.TransitionInfoWithAction, status string) (string, bool) {
+	for _, t := range transitions {
+		if strings.EqualFold(t.TargetStatus, status) {
+			return t.TargetStatus, true
+		}
+	}
+	return "", false
+}
+
+// rejectTransition reports a target that is not a valid transition.
+func rejectTransition(info *services.NextStatusInfo, targetStatus string) error {
+	cli.Error(fmt.Sprintf("Invalid transition: '%s' -> '%s'", info.CurrentStatus, targetStatus))
+	fmt.Println()
+	fmt.Println("Valid transitions from current status:")
+	for _, t := range info.AvailableTransitions {
+		fmt.Printf("  - %s\n", t.TargetStatus)
+	}
+	fmt.Println()
+	fmt.Println("Use --force to bypass workflow validation")
+	return fmt.Errorf("invalid transition")
+}
+
+// printTransitionSummary prints the human result of setting a status.
+func printTransitionSummary(displayName string, result *services.TransitionResult) {
+	cli.Success(fmt.Sprintf("%s %s: %s -> %s", displayName, result.EntityKey, result.FromStatus, result.ToStatus))
+	if result.IsBackward && result.Reason != "" {
+		cli.Info(fmt.Sprintf("Reason: %s", result.Reason))
+	}
+	if result.IsForced {
+		cli.Warning("Workflow validation was bypassed with --force")
+	}
+	if result.ChildCount > 0 {
+		cli.Warning(fmt.Sprintf("%d child entities remain in current states.", result.ChildCount))
+	}
+	printNextInstructions(result.EntityKey)
 }

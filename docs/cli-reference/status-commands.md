@@ -90,7 +90,20 @@ shark status set E07 active --json
 
 Advance an epic, feature, or task through its configured workflow.
 
-When an entity has multiple valid next statuses, this command auto-selects the first one. Route-based workflows may also release semantic outcomes with `--outcome`. When `advance_guard.enabled` is `true` in `.sharkconfig.json`, parent-loop usage must include `--session` and `--from-status`.
+When an entity has multiple valid next statuses, this command auto-selects the first one, except from a parking step (see [Advancing from a parking step](#advancing-from-a-parking-step)). Route-based workflows may also release semantic outcomes with `--outcome`. When `advance_guard.enabled` is `true` in `.sharkconfig.json`, parent-loop usage must include `--session` and `--from-status`.
+
+### Advancing from a parking step
+
+For an entity in a parking step (for example `blocked` or `on_hold`), the default target of an advance without `--outcome` is the step the entity was parked from. Shark computes it from the entity's status history: it takes the most recent previous status that is not a parking step, walking back past chained parks. With the advance guard enabled, `--from-status` is the parking status.
+
+If the history cannot name that step (no history, history that does not match the current status, a missing previous status, or a step that is terminal or no longer defined), the command exits with an error and changes nothing. Inspect the history, then set the status yourself:
+
+```bash
+shark status history <key>
+shark status set <key> <status> --reason "<why>"
+```
+
+A parking step has no outcomes, so `--outcome` reports an error there.
 
 ### Usage
 

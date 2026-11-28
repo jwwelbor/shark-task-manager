@@ -11,7 +11,7 @@ Controls whether commands prompt for user input when multiple options are availa
 
 ## Default Behavior (Non-Interactive)
 
-- Commands automatically select the first valid option from workflow configuration
+- Commands automatically select the first valid option from workflow configuration, except from a parking status (see [Auto-Selection Logic](#auto-selection-logic))
 - Ideal for agent/automation workflows
 - Prints clear message showing which option was selected
 - Never blocks waiting for user input
@@ -93,11 +93,15 @@ When `interactive_mode` is `false` (default) and multiple transitions are availa
 
 The order in `status_flow` determines selection priority. Place the most common/preferred transition first.
 
+### Parking statuses
+
+Order does not apply to a parking status of a route-based workflow (a step with `parking: true`, for example `blocked` or `on_hold`). There the auto-selected target is the status the entity was parked from, computed from status history. If the history cannot name it, the command exits with an error and changes nothing. Run `shark status history <key>`, then `shark status set <key> <status> --reason "<why>"`.
+
 ## Configuration Impact
 
 | Config Setting | Multiple Transitions | Single Transition |
 |----------------|---------------------|-------------------|
-| `interactive_mode: false` (default) | Auto-selects first option | Auto-selects only option |
+| `interactive_mode: false` (default) | Auto-selects first option (parked-from status when parked) | Auto-selects only option (parked-from status when parked) |
 | `interactive_mode: true` | Shows interactive prompt | Auto-selects only option |
 | `--status` flag provided | Uses specified status | Uses specified status |
 
