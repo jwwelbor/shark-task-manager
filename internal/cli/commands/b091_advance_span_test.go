@@ -34,6 +34,7 @@ func b091Spans(t *testing.T) *tracetest.SpanRecorder {
 // default fakes; a nil arrange changes nothing.
 type b091AdvanceFailure struct {
 	key, current, outcome, description string
+	workdir                            string
 	arrange                            func(t *testing.T, svc *b091Service)
 }
 
@@ -44,6 +45,7 @@ var b091AdvanceFailures = map[string]b091AdvanceFailure{
 	"unknown_outcome": {outcome: "nope", description: "unknown outcome"},
 	"question_block":  {arrange: b091FailQuestion},
 	"transition":      {description: "failed to transition status: boom", arrange: b091FailTransition},
+	"workdir":         {workdir: "/x", description: "--workdir is only supported when advancing bug research"},
 }
 
 func b091FailRead(_ *testing.T, svc *b091Service) { svc.infoErr = errors.New("boom") }
@@ -63,8 +65,8 @@ func b091FailQuestion(*testing.T, *b091Service) {
 	}
 }
 
-// A6: every failing advance, a parked entity with unusable history included,
-// ends its shark.advance span as an error.
+// A6: each failure in b091AdvanceFailures, a parked entity with unusable
+// history included, ends its shark.advance span as an error.
 func TestB091Advance_A6_FailureMarksSpanError(t *testing.T) {
 	for name, tc := range b091AdvanceFailures {
 		t.Run(name, func(t *testing.T) {
@@ -75,7 +77,11 @@ func TestB091Advance_A6_FailureMarksSpanError(t *testing.T) {
 				tc.arrange(t, svc)
 			}
 			spans := b091Spans(t)
-			cmd := b091Command(t, addStatusAdvanceFlags, map[string]string{"outcome": tc.outcome})
+			flags := map[string]string{"outcome": tc.outcome}
+			if tc.workdir != "" {
+				flags["workdir"] = tc.workdir
+			}
+			cmd := b091Command(t, addStatusAdvanceFlags, flags)
 			key := cmp.Or(tc.key, b091TaskKey)
 			_, err := b091Output(t, false, func() error { return runStatusAdvance(cmd, []string{key}) })
 			require.Error(t, err)

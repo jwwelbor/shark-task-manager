@@ -132,6 +132,7 @@ func runStatusAdvance(cmd *cobra.Command, args []string) error {
 	flags := readAdvanceFlags(cmd)
 	opts, err := buildAdvanceOptions(ctx, entityType, info.CurrentStatus, flags)
 	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
 		return err
 	}
 	target, outcome, err := chooseAdvanceTarget(ctx, span, entityType, info, flags.outcome, &opts)
