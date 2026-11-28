@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -106,6 +107,27 @@ func TestB091TaskNext_P44_ResultHandling(t *testing.T) {
 	out, err = b091RunTaskNext(t, true, svc, map[string]string{"status": "bravo"})
 	require.NoError(t, err)
 	assert.Regexp(t, `"auto_unblocked": \[\s*"K2",\s*"K3"\s*\]`, out)
+}
+
+// P44 characterization with the message TaskService really sends. The closing
+// parenthesis left on the last key is the defect B101: this pins today's output,
+// and the B101 fix updates these expectations.
+func TestB091TaskNext_P44_ServiceMessage_B101(t *testing.T) {
+	const message = "Transitioned: alpha -> bravo (auto-unblocked: K2, K3)"
+	result := &services.TransitionResult{ToStatus: "bravo", Transitioned: true, Message: message}
+	svc := &b091Service{info: b091Info(b091TaskKey, "alpha", "bravo"), result: result}
+	out, err := b091RunTaskNext(t, false, svc, map[string]string{"status": "bravo"})
+	require.NoError(t, err)
+	assert.Contains(t, out, "Auto-unblocked 2 dependent task(s):")
+	assert.Contains(t, out, "  - K2 (now todo)")
+	assert.Contains(t, out, "  - K3) (now todo)")
+
+	out, err = b091RunTaskNext(t, true, svc, map[string]string{"status": "bravo"})
+	require.NoError(t, err)
+	var decoded NextStatusResult
+	require.NoError(t, json.Unmarshal([]byte(out), &decoded), out)
+	assert.Equal(t, []string{"K2", "K3)"}, decoded.AutoUnblocked)
+	assert.Equal(t, message, decoded.Message)
 }
 
 func TestB091TaskNext_P44_ErrorWrapped(t *testing.T) {
