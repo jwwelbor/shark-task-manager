@@ -103,7 +103,19 @@ shark status history <key>
 shark status set <key> <status> --reason "<why>"
 ```
 
+On a gated level, add `--force` if that command is rejected.
+
 A parking step has no outcomes, so `--outcome` reports an error there.
+
+### Leaving a parking step for another status
+
+Bug, change, epic, feature and tech debt workflows have an evidence gate. On these levels, without `--force`, an entity leaves a parking step only for the step it was parked from (a resume) or for a transition of that step, which must pass that step's research and gate-admission checks. Every other target is rejected, and so is every exit when the history cannot name the parked-from step. To override:
+
+```bash
+shark status set <key> <status> --force --reason "<why>"
+```
+
+Task and sprint exits are not restricted. See [Leaving a parking step](../guides/route-based-workflow.md#leaving-a-parking-step).
 
 ### Usage
 
@@ -141,7 +153,7 @@ shark status advance E07-F01-001 --outcome fail --session "$SID" --from-status c
 
 ## shark status transitions
 
-Show the available status transitions for an epic, feature, or task without making any changes. This is a read-only command useful for understanding what transitions are currently valid before performing one.
+Show the available status transitions for an epic, feature, or task without making any changes. This is a read-only command useful for understanding what transitions are currently valid before performing one. From a parking step on a gated level (bug, change, epic, feature or tech debt), the list shows every workable step, including targets that [the parking exit rule](#leaving-a-parking-step-for-another-status) rejects without `--force`.
 
 ### Usage
 
