@@ -347,6 +347,33 @@ func TestB096_A6_ResearchWithoutPassIsUngated(t *testing.T) {
 	assert.Zero(t, f.reader.reads)
 }
 
+// ungatedReviewSteps declares review steps that each miss one condition of the
+// admission gate.
+func ungatedReviewSteps() map[string]struct{ level, contract, role string } {
+	return map[string]struct{ level, contract, role string }{
+		"not_a_bug":           {level: workflow.LevelTask, contract: "gate_result_v1", role: "success"},
+		"legacy_contract":     {level: workflow.LevelBug, contract: "legacy", role: "success"},
+		"no_success_outcomes": {level: workflow.LevelBug, contract: "gate_result_v1", role: "route_rework"},
+	}
+}
+
+// A6: only a bug's gate_result_v1 success outcome gates on admission.
+func TestB096_A6_UnadmittedReviewIsUngated(t *testing.T) {
+	for name, tc := range ungatedReviewSteps() {
+		t.Run(name, func(t *testing.T) {
+			wf := parseGateWorkflow(t, "review: {phase: review, result_contract: "+tc.contract+
+				", outcome_roles: {pass: "+tc.role+", fail: route_rework, blocked: blocked}, "+
+				"outcomes: {pass: done, fail: alpha, blocked: blocked}}")
+			require.Empty(t, wf.ValidateResultContracts())
+			levels := &config.MultiLevelWorkflow{Bug: wf, Task: wf}
+			f := newParkedFixture(workflow.NewServiceFromMultiLevel(levels), tc.level, "alpha", "blocked")
+			require.NoError(t, f.exit("review", TransitionOptions{}))
+			require.Len(t, f.rig.updates, 1)
+			assert.Zero(t, f.reader.reads)
+		})
+	}
+}
+
 // The plain advance remedy stays usable where the rule rejects it.
 func TestB096_A10_UnresolvedAdvanceNamesForce(t *testing.T) {
 	err := unresolvedResume(resumeInfo("blocked"), errPreservationBoom)
