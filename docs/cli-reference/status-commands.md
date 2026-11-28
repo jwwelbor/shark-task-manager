@@ -90,7 +90,7 @@ shark status set E07 active --json
 
 Advance an epic, feature, or task through its configured workflow.
 
-When an entity has multiple valid next statuses, this command auto-selects the first one. Route-based workflows may also release semantic outcomes with `--outcome`. When `advance_guard.enabled` is `true` in `.sharkconfig.json`, parent-loop usage must include `--session` and `--from-status`.
+When an entity has multiple valid next statuses, this command auto-selects the first one, except from a parking step (see [Advancing from a parking step](#advancing-from-a-parking-step)). Route-based workflows may also release semantic outcomes with `--outcome`. When `advance_guard.enabled` is `true` in `.sharkconfig.json`, parent-loop usage must include `--session` and `--from-status`.
 
 ### Advancing from a parking step
 

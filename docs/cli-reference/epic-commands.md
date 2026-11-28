@@ -448,6 +448,8 @@ Progress an epic through its configured workflow by advancing to the next valid 
 
 When multiple valid next statuses exist, the command auto-selects the first one. Use `--status` for explicit selection.
 
+From a parking status (for example `blocked` or `on_hold`), the auto-selected target is instead the status the epic was parked from, computed from status history: the most recent previous status that is not a parking status. If the history cannot name it, the command exits with an error and changes nothing. Run `shark status history <epic-key>`, then `shark status set <epic-key> <status> --reason "<why>"`.
+
 **Usage:**
 ```bash
 shark epic next-status <epic-key> [flags]
@@ -490,7 +492,7 @@ shark epic next-status E16 --status=draft --reason="Requirements changed"
 1. Checks current status of the epic
 2. Looks up valid transitions from `status_flow` in configuration
 3. If `--status` provided, transitions directly to that status
-4. Otherwise advances to the first valid next status
+4. Otherwise advances to the first valid next status or, from a parking status, to the status the epic was parked from (an error, with no change, if history cannot name it)
 5. Records transition in history
 6. Triggers status cascade if applicable
 
