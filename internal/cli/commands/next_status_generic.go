@@ -78,11 +78,6 @@ func readNextStatusFlags(cmd *cobra.Command) nextStatusFlags {
 	return flags
 }
 
-// titleEntityName capitalizes an entity name for messages.
-func titleEntityName(entityName string) string {
-	return strings.ToUpper(entityName[:1]) + entityName[1:]
-}
-
 func makeRunNextStatus(entityName string, getSvc func() nextStatusGetter) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -95,14 +90,14 @@ func makeRunNextStatus(entityName string, getSvc func() nextStatusGetter) func(c
 		info, err := svc.GetNextStatus(ctx, entityKey)
 		if err != nil {
 			if strings.Contains(err.Error(), "not found") {
-				cli.Error(fmt.Sprintf("%s %s not found", titleEntityName(entityName), entityKey))
+				cli.Error(fmt.Sprintf("%s %s not found", displayEntityTypeName(entityName), entityKey))
 				os.Exit(1)
 			}
 			return fmt.Errorf("failed to get %s status: %w", entityName, err)
 		}
 
 		result := buildNextStatusResult(entityName, info)
-		if message := noTransitionMessage(titleEntityName(entityName), info); message != "" {
+		if message := noTransitionMessage(displayEntityTypeName(entityName), info); message != "" {
 			result.Message = message
 			return reportNoTransition(message, result)
 		}
@@ -124,7 +119,7 @@ func previewNextStatus(entityName string, info *services.NextStatusInfo, result 
 		return cli.OutputJSON(result)
 	}
 
-	printStatusHeader(titleEntityName(entityName), info)
+	printStatusHeader(displayEntityTypeName(entityName), info)
 	fmt.Println()
 	fmt.Println("Available transitions:")
 	printEntityTransitions(result.AvailableTransitions)
@@ -222,7 +217,7 @@ func makeRunSetStatus(entityName string, getSvc func() entityTransitioner) func(
 			return cli.OutputJSON(result)
 		}
 
-		printTransitionSummary(titleEntityName(entityName), result)
+		printTransitionSummary(displayEntityTypeName(entityName), result)
 		return nil
 	}
 }
@@ -234,7 +229,7 @@ func setStatusError(entityName, entityKey string, err error) error {
 		os.Exit(3)
 	}
 	if strings.Contains(err.Error(), "not found") {
-		cli.Error(fmt.Sprintf("%s %s not found", titleEntityName(entityName), entityKey))
+		cli.Error(fmt.Sprintf("%s %s not found", displayEntityTypeName(entityName), entityKey))
 		os.Exit(1)
 	}
 	return fmt.Errorf("failed to set %s status: %w", entityName, err)
