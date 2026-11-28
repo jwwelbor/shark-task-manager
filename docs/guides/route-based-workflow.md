@@ -75,8 +75,30 @@ parks, with old names resolved through `aliases:`. No resume field is stored.
 
 If the history cannot name that step, the command fails without changing the
 entity. Inspect `shark status history <key>`, then run
-`shark status set <key> <status> --reason "<why>"`. `shark status set` accepts
-any workable step from a parking step.
+`shark status set <key> <status> --reason "<why>"`, and add `--force` if that
+command is rejected.
+
+### Leaving a parking step
+
+A workflow has an evidence gate when a `research` phase step has a `pass`
+outcome or, for bugs, a `gate_result_v1` step has a `success` outcome. In the
+shipped workflows, bug, change, epic, feature and tech debt are gated. Task and
+sprint are not, and their parking exits are unchanged.
+
+On a gated level, an exit from a parking step without `--force` reaches only
+what the parked-from step could reach directly with the same evidence:
+
+- the parked-from step itself (a resume), which needs no evidence;
+- a transition of the parked-from step, which must pass that step's research and
+  gate-admission checks. A parking step issues no admission.
+
+Every other target is rejected, and so is every exit when the history cannot
+name the parked-from step. The rule applies to `status set`, `next-status
+--status` and the HTTP and viewer transitions. A configured review-rework route
+is exempt. Transition listings still show every workable step.
+
+To leave a parking step for any other status, run
+`shark status set <key> <status> --force --reason "<why>"`.
 
 ---
 

@@ -83,14 +83,28 @@ func TestB091ParkedResumeSiblings(t *testing.T) {
 	}
 }
 
-// A9: status set from a parking step still accepts any workable step.
+// A9, as amended by B096: status set from a parking step accepts only what the
+// parked-from step reaches, here development.
 func TestB091ParkedStatusSetUnchanged(t *testing.T) {
 	p := newB091Project(t, b091Binary(t))
 	key := p.parked(b091ResumeCases[4])
-	for _, target := range []string{"code_review", "qa", "research", "repair_plan", "plan_review", "draft", "development"} {
+	repark := func() {
+		p.place(key, "development")
+		p.place(key, "blocked")
+	}
+	for _, target := range []string{"development", "repair_plan", "plan_review", "research"} {
+		repark()
 		p.ok("status", "set", key, target, "--reason", "operator choice")
 		require.Equal(t, target, p.status(key))
-		p.place(key, "blocked")
+	}
+	repark()
+	for target, fragment := range map[string]string{
+		"code_review": "validated gate result is required",
+		"qa":          "parking exit not allowed",
+		"draft":       "parking exit not allowed",
+	} {
+		p.fails(1, []string{fragment}, "status", "set", key, target, "--reason", "operator choice")
+		require.Equal(t, "blocked", p.status(key))
 	}
 }
 
