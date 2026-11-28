@@ -36,14 +36,19 @@ func TestB091StatusC4Actor(t *testing.T) {
 			require.Equal(t, tc.want, p.lastHistory("task", key).By)
 		})
 	}
-	for _, command := range [][]string{
-		{"feature", "next-status", "E01-F01", "--status", "assessment"},
-		{"feature", "set-status", "E01-F01", "research"},
-	} {
-		t.Run("feature_"+command[1]+"_has_no_actor", func(t *testing.T) {
+	features := []struct {
+		verb, start string
+		command     []string
+	}{
+		{"next-status", "draft", []string{"feature", "next-status", "E01-F01", "--status", "assessment"}},
+		{"set-status", "assessment", []string{"feature", "set-status", "E01-F01", "research"}},
+	}
+	for _, tc := range features {
+		t.Run("feature_"+tc.verb+"_has_no_actor", func(t *testing.T) {
 			p := p.in(t)
+			p.place("E01-F01", tc.start)
 			before := len(p.history("feature", "E01-F01"))
-			result := p.exec(env, "", command...)
+			result := p.exec(env, "", tc.command...)
 			require.Equal(t, 0, result.code, result.out)
 			require.Len(t, p.history("feature", "E01-F01"), before+1)
 			require.Empty(t, p.lastHistory("feature", "E01-F01").By)
