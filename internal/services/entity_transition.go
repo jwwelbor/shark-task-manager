@@ -129,7 +129,6 @@ type transition struct {
 	// step's `aliases:` list instead of failing validation.
 	source, target string
 	opts           TransitionOptions
-	rework         bool
 	isBackward     bool
 }
 
@@ -160,7 +159,7 @@ func (s *EntityService) transitionStatus(
 	t := &transition{
 		tx: tx, repo: repo, entityType: entityType, key: key, entity: entity,
 		from: current, source: s.workflowSvc.NormalizeStatus(current),
-		target: s.workflowSvc.NormalizeStatus(targetStatus), opts: opts, rework: rework != nil,
+		target: s.workflowSvc.NormalizeStatus(targetStatus), opts: opts,
 	}
 	if rework != nil {
 		if err := s.applyReworkRoute(ctx, t, rework, parent, leaseVerifier); err != nil {
@@ -280,7 +279,7 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 	// Steps 3-4: Validate and normalize. Pass the resolved target so a legacy
 	// alias passed as the target (e.g. "reported") validates against its
 	// canonical step ("draft") instead of failing a literal StatusFlow match.
-	if !t.rework {
+	if !t.opts.reviewRework {
 		target, err := s.ValidateAndNormalize(t.source, t.target, t.opts.Force)
 		if err != nil {
 			return err
@@ -316,7 +315,7 @@ func (s *EntityService) isStaleBugAdmission(t *transition) bool {
 
 // persistTransition writes the status, then its history and rejection note.
 func (s *EntityService) persistTransition(ctx context.Context, t *transition, features TransitionFeatures) error {
-	if err := s.updateTransitionStatus(ctx, t.tx, t.repo, t.entityType, t.entity.GetID(), t.from, t.target, t.opts, t.rework); err != nil {
+	if err := s.updateTransitionStatus(ctx, t.tx, t.repo, t.entityType, t.entity.GetID(), t.from, t.target, t.opts, t.opts.reviewRework); err != nil {
 		return err
 	}
 	if err := s.recordTransitionHistory(ctx, t); err != nil {
