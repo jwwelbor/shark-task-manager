@@ -48,6 +48,8 @@ assert.Equal(t, expected, actual)
 
 **Why**: A flag value or changed marker that survives one test alters the next, so results depend on test order.
 
+**Rule** (proposed — confirm): Tests of one package that run a built binary share one build per package run, for example through `sync.Once`, instead of building it in each test.
+
 **Rule**: Test behavior, not implementation details.
 
 **Rule**: Every expected error path needs coverage.

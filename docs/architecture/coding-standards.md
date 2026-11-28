@@ -149,6 +149,8 @@ if err != nil {
 }
 ```
 
+**Rule** (proposed — confirm): An exported function returns an error for a nil argument or an empty collection it would otherwise dereference or index. A doc-comment precondition is not a guard.
+
 ### Context
 
 **Rule**: `context.Context` is the first parameter for operations that can block, perform IO, or call another layer.
