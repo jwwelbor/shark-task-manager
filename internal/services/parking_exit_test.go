@@ -303,3 +303,10 @@ func TestB096_A7_TriageBugParkedExit(t *testing.T) {
 		})
 	}
 }
+
+// The plain advance remedy stays usable where the rule rejects it.
+func TestB096_A10_UnresolvedAdvanceNamesForce(t *testing.T) {
+	err := unresolvedResume(resumeInfo("blocked"), errPreservationBoom)
+	require.ErrorIs(t, err, ErrParkingResumeUnresolved)
+	require.ErrorContains(t, err, "Add `--force` if that command is rejected")
+}
