@@ -5,7 +5,6 @@ package contracts
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -102,12 +101,8 @@ func (p *b091Project) b096CommitReport(key string) {
 		"## Findings\nCause found.\n\n## Decisions\nRepair the cause.\n\n## Sources\n- `source.go`\n"
 	require.NoError(p.t, os.MkdirAll(filepath.Join(p.dir, filepath.Dir(report)), 0o700))
 	require.NoError(p.t, os.WriteFile(filepath.Join(p.dir, report), []byte(content), 0o600))
-	for _, args := range [][]string{{"init", "-b", "main"}, {"add", "--", report}, {"commit", "-m", "Record research"}} {
-		flags := []string{"-C", p.dir, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
-			"-c", "user.name=Test", "-c", "user.email=test@example.invalid"}
-		out, err := exec.Command("git", append(flags, args...)...).CombinedOutput()
-		require.NoError(p.t, err, string(out))
-	}
+	initCC044Baseline(p.t, p.dir)
+	commitCC044Files(p.t, p.dir, report)
 }
 
 func TestB096ParkedExitAllowed(t *testing.T) {
