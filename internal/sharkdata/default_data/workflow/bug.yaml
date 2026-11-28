@@ -74,7 +74,7 @@ steps:
       pass: success
     phase: development
     color: yellow
-    display_token: RFD
+    display_token: DEV
     description: Ready for bug reproduction and fix
     progress_weight: 0.1
     responsibility: agent

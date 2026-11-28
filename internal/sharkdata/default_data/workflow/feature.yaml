@@ -44,7 +44,7 @@ steps:
   assessment:
     phase: triage
     color: orange
-    display_token: RFA
+    display_token: ASM
     description: Ready for scope validation and complexity triage
     progress_weight: 0.02
     responsibility: agent
@@ -204,7 +204,7 @@ steps:
   specification:
     phase: specification
     color: cyan
-    display_token: RFS
+    display_token: SPC
     description: Ready for combined requirements + architecture spec
     progress_weight: 0.2
     responsibility: agent
@@ -231,7 +231,7 @@ steps:
   task_generation:
     phase: decomposition
     color: blue
-    display_token: RTG
+    display_token: TGN
     description: Ready to generate thin task specs
     progress_weight: 0.45
     responsibility: agent
@@ -251,7 +251,7 @@ steps:
   task_review:
     phase: review
     color: magenta
-    display_token: RTR
+    display_token: TRV
     description: Ready for codex review of tasks against feature spec
     progress_weight: 0.55
     responsibility: agent
@@ -291,7 +291,7 @@ steps:
   test_planning:
     phase: test_planning
     color: blue
-    display_token: RTP
+    display_token: TPL
     description: Ready for feature test strategy
     progress_weight: 0.35
     responsibility: agent

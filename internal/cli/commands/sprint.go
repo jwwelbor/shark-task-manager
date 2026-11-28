@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"text/template"
 	"time"
@@ -1600,7 +1601,7 @@ func colorizeBacklogStatusToken(token, colorName string) string {
 	return colorCode + token + "\033[0m"
 }
 
-func formatBacklogStatus(item *services.BacklogItemView) string {
+func resolveBacklogStatus(item *services.BacklogItemView) (string, string) {
 	workflowSvc := cli.GetWorkflowService().ForLevel(workflowLevelForBacklogEntityType(item.EntityType))
 	meta := workflowSvc.GetStatusMetadata(item.Status)
 
@@ -1608,7 +1609,60 @@ func formatBacklogStatus(item *services.BacklogItemView) string {
 	if token == "" {
 		token = fallbackStatusToken(item.Status)
 	}
-	return colorizeBacklogStatusToken(token, meta.Color)
+	return token, meta.Color
+}
+
+func formatBacklogStatus(item *services.BacklogItemView) string {
+	token, color := resolveBacklogStatus(item)
+	return colorizeBacklogStatusToken(token, color)
+}
+
+func formatBacklogStatusLegend(items []*services.BacklogItemView) string {
+	if len(items) == 0 {
+		return ""
+	}
+
+	type legendEntry struct {
+		color    string
+		statuses map[string]struct{}
+	}
+	byToken := make(map[string]*legendEntry)
+	for _, item := range items {
+		token, color := resolveBacklogStatus(item)
+		entry, exists := byToken[token]
+		if !exists {
+			entry = &legendEntry{
+				color:    color,
+				statuses: make(map[string]struct{}),
+			}
+			byToken[token] = entry
+		}
+		if item.Status != "" {
+			entry.statuses[item.Status] = struct{}{}
+		}
+	}
+
+	tokens := make([]string, 0, len(byToken))
+	for token := range byToken {
+		tokens = append(tokens, token)
+	}
+	sort.Strings(tokens)
+
+	parts := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		entry := byToken[token]
+		statuses := make([]string, 0, len(entry.statuses))
+		for st := range entry.statuses {
+			statuses = append(statuses, st)
+		}
+		sort.Strings(statuses)
+		label := strings.Join(statuses, "/")
+		if label == "" {
+			label = "?"
+		}
+		parts = append(parts, fmt.Sprintf("%s=%s", colorizeBacklogStatusToken(token, entry.color), label))
+	}
+	return "ST: " + strings.Join(parts, "  ")
 }
 
 // printBacklogOrdered prints the sprint pull queue in ordered view (spec §3.5).
@@ -1660,8 +1714,36 @@ func printBacklogOrdered(backlog *services.SprintBacklog) error {
 		rows[i][backlogOrderedTitleColIdx] = truncateToWidth(item.Title, titleMax)
 	}
 	cli.OutputTable(backlogOrderedHeaders, rows)
+	if legend := formatBacklogStatusLegend(backlog.Items); legend != "" {
+		fmt.Println(legend)
+	}
 	fmt.Println()
 	return nil
+}
+
+func printBacklogGroup(group *services.BacklogGroup) {
+	groupTotal, _, groupUnsized := sumBacklogSize(group.Items)
+	fmt.Printf("--- %s (%d items, %d pts", group.StatusCategory, len(group.Items), groupTotal)
+	if groupUnsized > 0 {
+		fmt.Printf(", %d unsized", groupUnsized)
+	}
+	fmt.Println(") ---")
+
+	rows := make([][]string, 0, len(group.Items))
+	for _, item := range group.Items {
+		rows = append(rows, []string{
+			item.Key,
+			formatBacklogStatus(item),
+			formatBacklogSize(item.Size),
+			"", // title placeholder
+		})
+	}
+	titleMax := availableTitleWidth(cli.GetConsoleWidth(), backlogGroupedHeaders, rows, backlogGroupedTitleColIdx)
+	for i, item := range group.Items {
+		rows[i][backlogGroupedTitleColIdx] = truncateToWidth(item.Title, titleMax)
+	}
+	cli.OutputTable(backlogGroupedHeaders, rows)
+	fmt.Println()
 }
 
 // printBacklogGrouped prints the sprint backlog as human-readable grouped sections.
@@ -1693,32 +1775,16 @@ func printBacklogGrouped(backlog *services.SprintBacklog) error {
 		return nil
 	}
 
+	var legendItems []*services.BacklogItemView
 	for _, group := range backlog.Groups {
 		if len(group.Items) == 0 {
 			continue
 		}
-		groupTotal, _, groupUnsized := sumBacklogSize(group.Items)
-		fmt.Printf("--- %s (%d items, %d pts", group.StatusCategory, len(group.Items), groupTotal)
-		if groupUnsized > 0 {
-			fmt.Printf(", %d unsized", groupUnsized)
-		}
-		fmt.Println(") ---")
-
-		rows := make([][]string, 0, len(group.Items))
-		for _, item := range group.Items {
-			rows = append(rows, []string{
-				item.Key,
-				formatBacklogStatus(item),
-				formatBacklogSize(item.Size),
-				"", // title placeholder
-			})
-		}
-		titleMax := availableTitleWidth(cli.GetConsoleWidth(), backlogGroupedHeaders, rows, backlogGroupedTitleColIdx)
-		for i, item := range group.Items {
-			rows[i][backlogGroupedTitleColIdx] = truncateToWidth(item.Title, titleMax)
-		}
-		cli.OutputTable(backlogGroupedHeaders, rows)
-		fmt.Println()
+		legendItems = append(legendItems, group.Items...)
+		printBacklogGroup(group)
+	}
+	if legend := formatBacklogStatusLegend(legendItems); legend != "" {
+		fmt.Printf("%s\n\n", legend)
 	}
 	return nil
 }

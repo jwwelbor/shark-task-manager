@@ -57,7 +57,7 @@ steps:
   resolved:
     phase: done
     color: green
-    display_token: RSD
+    display_token: CMP
     description: Tech debt resolved and verified
     progress_weight: 1.0
     responsibility: none
