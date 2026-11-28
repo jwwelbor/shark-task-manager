@@ -104,7 +104,7 @@ func runTaskNextStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	// Step 2: Call service to get current status and available transitions
-	svc := cli.GetTaskServiceWithDocs()
+	svc := newTaskNextStatusService()
 	info, err := svc.GetNextStatus(cmd.Context(), taskKey)
 	if err != nil {
 		return fmt.Errorf("failed to get task status: %w", err)
@@ -248,7 +248,7 @@ func runTaskNextStatus(cmd *cobra.Command, args []string) error {
 }
 
 // doTransition calls the service to perform the actual status transition.
-func doTransition(svc *services.TaskService, cmd *cobra.Command, taskKey, targetStatus string, force bool, reason, documentPath string, result *NextStatusResult) error {
+func doTransition(svc taskNextStatusService, cmd *cobra.Command, taskKey, targetStatus string, force bool, reason, documentPath string, result *NextStatusResult) error {
 	opts := services.TransitionOptions{
 		Force:        force,
 		Reason:       reason,

@@ -407,7 +407,7 @@ func runStatusAdvance(cmd *cobra.Command, args []string) error {
 	}
 
 	// Step 2: Get current status info
-	info, err := dispatchNextStatus(ctx, entityType, key)
+	info, err := advanceNextStatus(ctx, entityType, key)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		handleStatusTransitionError(entityType, key, err)
@@ -505,7 +505,7 @@ func runStatusAdvance(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	if cfg, err := cli.GetConfig(); err == nil && cfg != nil && cfg.IsAdvanceGuardEnabled() {
+	if cfg, err := advanceConfig(); err == nil && cfg != nil && cfg.IsAdvanceGuardEnabled() {
 		opts.GuardAdvance = true
 	}
 
@@ -544,7 +544,7 @@ func runStatusAdvance(cmd *cobra.Command, args []string) error {
 	}
 
 	// Check whether the entity has a rejection note before transitioning.
-	hadRejectionNote := checkRejectionNote(ctx, entityType, entityKey)
+	hadRejectionNote := advanceRejectionNote(ctx, entityType, entityKey)
 
 	// Set span attributes now that we have all values.
 	span.SetAttributes(
@@ -562,10 +562,10 @@ func runStatusAdvance(cmd *cobra.Command, args []string) error {
 
 	// Create adapter to satisfy entityTransitioner interface
 	svc := entityTransitionerFunc(func(ctx context.Context, k string, ts string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-		return dispatchTransition(ctx, entityType, k, ts, opts)
+		return advanceTransition(ctx, entityType, k, ts, opts)
 	})
 
-	if err := guardQuestionBlockedStatusAdvance(ctx, cli.GetQuestionBlocker(), entityType, entityKey); err != nil {
+	if err := guardQuestionBlockedStatusAdvance(ctx, advanceQuestionBlocker(), entityType, entityKey); err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return err
 	}
