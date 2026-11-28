@@ -532,7 +532,13 @@ var (
 )
 
 func init() {
-	// Register sprint command and subcommands
+	registerSprintCommands()
+	registerSprintLifecycleFlags()
+	registerSprintAssignmentFlags()
+}
+
+// registerSprintCommands attaches the sprint command and its subcommands.
+func registerSprintCommands() {
 	cli.RootCmd.AddCommand(sprintCmd)
 	sprintCmd.AddCommand(sprintCreateCmd)
 	sprintCmd.AddCommand(sprintGetCmd)
@@ -559,7 +565,10 @@ func init() {
 	sprintCapacityCmd.AddCommand(sprintCapacitySetCmd)
 	sprintCapacityCmd.AddCommand(sprintCapacityShowCmd)
 	sprintCmd.AddCommand(sprintCapacityCmd)
+}
 
+// registerSprintLifecycleFlags registers flags for sprint lifecycle and reporting commands.
+func registerSprintLifecycleFlags() {
 	// Create flags
 	sprintCreateCmd.Flags().StringVar(&sprintStartDate, "start", "", "Sprint start date (YYYY-MM-DD)")
 	sprintCreateCmd.Flags().StringVar(&sprintEndDate, "end", "", "Sprint end date (YYYY-MM-DD)")
@@ -592,6 +601,10 @@ func init() {
 	// Summary flags
 	sprintSummaryCmd.Flags().Bool("detailed", false, "Include detailed cycle-time, size-band distribution, and carryover entities")
 
+}
+
+// registerSprintAssignmentFlags registers flags for backlog, assignment and capacity commands.
+func registerSprintAssignmentFlags() {
 	// Backlog flags (F03 base filters + F07 view/include-completed)
 	sprintBacklogCmd.Flags().String("type", "", "Filter by entity type: task, bug, change/change_card, tech_debt")
 	sprintBacklogCmd.Flags().Bool("blocked", false, "Show only blocked entities")
@@ -662,27 +675,7 @@ func runSprintCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Write sprint markdown file (non-fatal: log on failure, don't block creation)
-	if projectRoot, rootErr := cli.FindProjectRoot(); rootErr == nil {
-		if content, tmplErr := renderSprintTemplate(sprint); tmplErr == nil {
-			writer := fileops.NewEntityFileWriter()
-			if _, writeErr := writer.WriteEntityFile(fileops.WriteOptions{
-				Content:        content,
-				ProjectRoot:    projectRoot,
-				FilePath:       sprint.FilePath,
-				Verbose:        cli.GlobalConfig.Verbose,
-				EntityType:     "sprint",
-				UseAtomicWrite: false,
-				Logger:         func(msg string) { cli.Info(msg) },
-			}); writeErr != nil {
-				cli.Warning(fmt.Sprintf("sprint created but file not written: %v", writeErr))
-			}
-		} else {
-			cli.Warning(fmt.Sprintf("sprint created but template failed: %v", tmplErr))
-		}
-	} else {
-		cli.Warning(fmt.Sprintf("sprint created but markdown file skipped: could not find project root: %v", rootErr))
-	}
+	writeSprintFile(sprint)
 
 	// Step 3: Format output
 	if cli.GlobalConfig.JSON {
@@ -691,6 +684,33 @@ func runSprintCreate(cmd *cobra.Command, args []string) error {
 
 	cli.Success(fmt.Sprintf("Created sprint %s: %s", sprint.Key, sprint.Name))
 	return nil
+}
+
+// writeSprintFile writes the sprint markdown file. Failures are non-fatal: they
+// are reported as warnings and never block sprint creation.
+func writeSprintFile(sprint *models.Sprint) {
+	projectRoot, err := cli.FindProjectRoot()
+	if err != nil {
+		cli.Warning(fmt.Sprintf("sprint created but markdown file skipped: could not find project root: %v", err))
+		return
+	}
+	content, err := renderSprintTemplate(sprint)
+	if err != nil {
+		cli.Warning(fmt.Sprintf("sprint created but template failed: %v", err))
+		return
+	}
+	writer := fileops.NewEntityFileWriter()
+	if _, err := writer.WriteEntityFile(fileops.WriteOptions{
+		Content:        content,
+		ProjectRoot:    projectRoot,
+		FilePath:       sprint.FilePath,
+		Verbose:        cli.GlobalConfig.Verbose,
+		EntityType:     "sprint",
+		UseAtomicWrite: false,
+		Logger:         func(msg string) { cli.Info(msg) },
+	}); err != nil {
+		cli.Warning(fmt.Sprintf("sprint created but file not written: %v", err))
+	}
 }
 
 type sprintTemplateData struct {
@@ -1225,63 +1245,36 @@ func printCarryover(entities []services.CarryoverEntity) error {
 func runSprintAdd(cmd *cobra.Command, args []string) error {
 	// Step 1: Parse
 	sprintKey := args[0]
-
-	bulkFeature, _ := cmd.Flags().GetString("bulk")
-	bulkBugs, _ := cmd.Flags().GetBool("bulk-bugs")
-	bulkTechDebt, _ := cmd.Flags().GetBool("bulk-tech-debt")
-	bulkChanges, _ := cmd.Flags().GetBool("bulk-changes")
-	entityKeyFlag, _ := cmd.Flags().GetString("entity")
 	overrideReason, _ := cmd.Flags().GetString("override-reason")
-
-	// F07: --at flag (optional position; 0 = not set)
-	atChanged := cmd.Flags().Changed("at")
-	atVal, _ := cmd.Flags().GetInt("at")
-
-	// Entity key may come from positional arg or --entity flag.
-	entityKey := entityKeyFlag
-	if entityKey == "" && len(args) >= 2 {
-		entityKey = args[1]
-	}
-
-	isBulk := bulkFeature != "" || bulkBugs || bulkTechDebt || bulkChanges
+	bulk := parseSprintBulkAdd(cmd)
+	bulk.SprintKey, bulk.OverrideReason = sprintKey, overrideReason
+	isBulk := bulk.FeatureKey != "" || len(bulk.EntityTypes) > 0
 
 	// AC-T3: --at is mutually exclusive with all bulk flags.
-	if atChanged && isBulk {
+	if cmd.Flags().Changed("at") && isBulk {
 		return fmt.Errorf("--at cannot be combined with bulk flags (--bulk, --bulk-bugs, --bulk-tech-debt, --bulk-changes)")
 	}
 
 	svc := getSprintAssignmentService()
 
 	// Step 2: Route — bulk paths call BulkAddToSprint; single path calls AddEntityToSprint.
-	if bulkFeature != "" {
-		input := services.BulkAddInput{SprintKey: sprintKey, FeatureKey: bulkFeature, OverrideReason: overrideReason}
-		result, err := svc.BulkAddToSprint(cmd.Context(), input)
+	if isBulk {
+		result, err := svc.BulkAddToSprint(cmd.Context(), bulk)
 		if err != nil {
 			return err
 		}
 		return formatBulkAddResult(result)
 	}
+	return addSingleSprintEntity(cmd, args, svc, sprintKey, overrideReason)
+}
 
-	if bulkBugs || bulkTechDebt || bulkChanges {
-		var entityTypes []string
-		if bulkBugs {
-			entityTypes = append(entityTypes, "bug")
-		}
-		if bulkTechDebt {
-			entityTypes = append(entityTypes, "tech_debt")
-		}
-		if bulkChanges {
-			entityTypes = append(entityTypes, "change_card")
-		}
-		input := services.BulkAddInput{SprintKey: sprintKey, EntityTypes: entityTypes, OverrideReason: overrideReason}
-		result, err := svc.BulkAddToSprint(cmd.Context(), input)
-		if err != nil {
-			return err
-		}
-		return formatBulkAddResult(result)
+// addSingleSprintEntity assigns one entity to the sprint. The key may come from a
+// positional arg or the --entity flag.
+func addSingleSprintEntity(cmd *cobra.Command, args []string, svc sprintAssignmentServicer, sprintKey, overrideReason string) error {
+	entityKey, _ := cmd.Flags().GetString("entity")
+	if entityKey == "" && len(args) >= 2 {
+		entityKey = args[1]
 	}
-
-	// Single-entity add
 	if entityKey == "" {
 		return fmt.Errorf("provide an entity key (positional arg or --entity=<key>), or use --bulk/--bulk-bugs/--bulk-tech-debt/--bulk-changes for bulk add")
 	}
@@ -1292,7 +1285,8 @@ func runSprintAdd(cmd *cobra.Command, args []string) error {
 		EntityKey:      entityKey,
 		OverrideReason: overrideReason,
 	}
-	if atChanged {
+	if cmd.Flags().Changed("at") {
+		atVal, _ := cmd.Flags().GetInt("at")
 		addInput.Position = &atVal
 	}
 
@@ -1318,6 +1312,25 @@ func runSprintAdd(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// parseSprintBulkAdd reads the bulk-add flags. A --bulk feature key takes
+// precedence over the entity-type bulk flags.
+func parseSprintBulkAdd(cmd *cobra.Command) services.BulkAddInput {
+	if feature, _ := cmd.Flags().GetString("bulk"); feature != "" {
+		return services.BulkAddInput{FeatureKey: feature}
+	}
+	var entityTypes []string
+	for _, f := range []struct{ flag, entityType string }{
+		{"bulk-bugs", "bug"},
+		{"bulk-tech-debt", "tech_debt"},
+		{"bulk-changes", "change_card"},
+	} {
+		if set, _ := cmd.Flags().GetBool(f.flag); set {
+			entityTypes = append(entityTypes, f.entityType)
+		}
+	}
+	return services.BulkAddInput{EntityTypes: entityTypes}
+}
+
 // runSprintReorder handles `shark sprint reorder <sprint-key> <entity-key> [<position>|--top|--bottom]`.
 // Moves an entity to the specified position in the sprint pull queue and densely renumbers siblings.
 // F07 (REQ-F-003): exactly one of positional position, --top, or --bottom must be specified.
@@ -1326,50 +1339,9 @@ func runSprintReorder(cmd *cobra.Command, args []string) error {
 	sprintKey := args[0]
 	entityKey := args[1]
 
-	topFlag, _ := cmd.Flags().GetBool("top")
-	bottomFlag, _ := cmd.Flags().GetBool("bottom")
-	topChanged := cmd.Flags().Changed("top")
-	bottomChanged := cmd.Flags().Changed("bottom")
-
-	// Positional position argument (optional third arg).
-	var positionArg *int
-	if len(args) >= 3 {
-		p, err := parsePositionArg(args[2])
-		if err != nil {
-			return err
-		}
-		positionArg = &p
-	}
-
-	// AC-T2: mutual exclusion — position, --top, --bottom are mutually exclusive.
-	set := 0
-	if positionArg != nil {
-		set++
-	}
-	if topChanged && topFlag {
-		set++
-	}
-	if bottomChanged && bottomFlag {
-		set++
-	}
-	if set > 1 {
-		return fmt.Errorf("position, --top, and --bottom are mutually exclusive — specify exactly one")
-	}
-
-	// Build ReorderTarget.
-	target := services.ReorderTarget{}
-	switch {
-	case topChanged && topFlag:
-		target.Top = true
-	case bottomChanged && bottomFlag:
-		target.Bottom = true
-	case positionArg != nil:
-		target.Position = positionArg
-	default:
-		// No flag and no positional arg: caller must provide at least one.
-		// The service will return an error for an empty target, but we return a
-		// friendlier CLI error here.
-		return fmt.Errorf("specify a position (e.g., 3), --top, or --bottom")
+	target, err := parseReorderTarget(cmd, args)
+	if err != nil {
+		return err
 	}
 
 	// Step 2: Call service
@@ -1395,6 +1367,46 @@ func runSprintReorder(cmd *cobra.Command, args []string) error {
 	}
 	printReorderQueue(sprintKey, topN)
 	return nil
+}
+
+// parseReorderTarget resolves the single reorder destination from the optional
+// positional argument and the --top/--bottom flags.
+func parseReorderTarget(cmd *cobra.Command, args []string) (services.ReorderTarget, error) {
+	var target services.ReorderTarget
+
+	topFlag, _ := cmd.Flags().GetBool("top")
+	bottomFlag, _ := cmd.Flags().GetBool("bottom")
+	top := cmd.Flags().Changed("top") && topFlag
+	bottom := cmd.Flags().Changed("bottom") && bottomFlag
+
+	// Positional position argument (optional third arg).
+	set := 0
+	if len(args) >= 3 {
+		p, err := parsePositionArg(args[2])
+		if err != nil {
+			return target, err
+		}
+		target.Position = &p
+		set++
+	}
+	if top {
+		target.Top = true
+		set++
+	}
+	if bottom {
+		target.Bottom = true
+		set++
+	}
+
+	// AC-T2: mutual exclusion — position, --top, --bottom are mutually exclusive.
+	if set > 1 {
+		return target, fmt.Errorf("position, --top, and --bottom are mutually exclusive — specify exactly one")
+	}
+	if set == 0 {
+		// The service would reject an empty target; return a friendlier CLI error.
+		return target, fmt.Errorf("specify a position (e.g., 3), --top, or --bottom")
+	}
+	return target, nil
 }
 
 // parsePositionArg converts a string position argument to an int, returning a user-friendly error.
@@ -1834,14 +1846,8 @@ func runSprintPlan(cmd *cobra.Command, args []string) error {
 	return printSprintPlanView(view)
 }
 
-// printSprintPlanView prints the three planning sections for human output.
-func printSprintPlanView(view *services.SprintPlanView) error {
-	sprintLabel := ""
-	if view.Sprint != nil {
-		sprintLabel = fmt.Sprintf(" %s (%s)", view.Sprint.Key, view.Sprint.Name)
-	}
-	fmt.Printf("\nSprint Planning View%s\n\n", sprintLabel)
-
+// printPlanBacklog prints the unassigned-backlog section of the planning view.
+func printPlanBacklog(view *services.SprintPlanView) {
 	// Section 1: Backlog (unassigned entities available to pull into the sprint).
 	// Columns: KEY | SIZE | TITLE — same layout as printBacklogGrouped.
 	fmt.Printf("=== Backlog (%d unassigned entities) ===\n", len(view.Backlog))
@@ -1864,6 +1870,17 @@ func printSprintPlanView(view *services.SprintPlanView) error {
 		}
 		cli.OutputTable(headers, rows)
 	}
+}
+
+// printSprintPlanView prints the three planning sections for human output.
+func printSprintPlanView(view *services.SprintPlanView) error {
+	sprintLabel := ""
+	if view.Sprint != nil {
+		sprintLabel = fmt.Sprintf(" %s (%s)", view.Sprint.Key, view.Sprint.Name)
+	}
+	fmt.Printf("\nSprint Planning View%s\n\n", sprintLabel)
+
+	printPlanBacklog(view)
 
 	// Section 2: Capacity (all narrow numeric columns; cli.OutputTable handles widths).
 	fmt.Printf("\n=== Capacity ===\n")
@@ -2123,10 +2140,15 @@ func runSprintNext(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if item == nil {
-		if cli.GlobalConfig.JSON {
+	if cli.GlobalConfig.JSON {
+		// A nil item is encoded as JSON null.
+		if item == nil {
 			return cli.OutputJSON(nil)
 		}
+		return cli.OutputJSON(item)
+	}
+
+	if item == nil {
 		if agentType != "" {
 			cli.Info(fmt.Sprintf("No more items found for agent type %q in eligible execution-phase sprints.", agentType))
 		} else {
@@ -2135,10 +2157,12 @@ func runSprintNext(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if cli.GlobalConfig.JSON {
-		return cli.OutputJSON(item)
-	}
+	printNextItem(item)
+	return nil
+}
 
+// printNextItem prints the human-readable view of the next sprint item.
+func printNextItem(item *services.BacklogItemView) {
 	fmt.Printf("\nNext Item: %s — %s\n", item.Key, item.Title)
 	fmt.Printf("  Type:    %s\n", item.EntityType)
 	fmt.Printf("  Title:   %s\n", item.Title)
@@ -2167,5 +2191,4 @@ func runSprintNext(cmd *cobra.Command, args []string) error {
 		fmt.Printf("  Sprint:  %s\n", item.SprintKey)
 	}
 	fmt.Println()
-	return nil
 }
