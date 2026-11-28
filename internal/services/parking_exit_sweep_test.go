@@ -94,25 +94,28 @@ func (p parkingSweep) checkExit(t *testing.T, gated bool, park, target string) {
 	}
 }
 
+// sweepExits runs every origin, parking step and target of one level.
+func sweepExits(t *testing.T, root *workflow.Service, level string, gated bool) {
+	t.Helper()
+	parking, workable := sweepSteps(root.ForLevel(level))
+	require.NotEmpty(t, parking)
+	require.NotEmpty(t, workable)
+	for _, origin := range workable {
+		sweep := parkingSweep{root: root, level: level, origin: origin}
+		for _, park := range parking {
+			for _, target := range workable {
+				sweep.checkExit(t, gated, park, target)
+			}
+		}
+	}
+}
+
 func TestB096_A6_ShippedWorkflowExitSweep(t *testing.T) {
 	root := shippedRoot()
-	gatedLevels := []string{
+	gated := []string{
 		workflow.LevelBug, workflow.LevelChange, workflow.LevelEpic, workflow.LevelFeature, workflow.LevelTechDebt,
 	}
 	for _, level := range sweepLevels {
-		t.Run(level, func(t *testing.T) {
-			parking, workable := sweepSteps(root.ForLevel(level))
-			require.NotEmpty(t, parking)
-			require.NotEmpty(t, workable)
-			gated := slices.Contains(gatedLevels, level)
-			for _, origin := range workable {
-				sweep := parkingSweep{root: root, level: level, origin: origin}
-				for _, park := range parking {
-					for _, target := range workable {
-						sweep.checkExit(t, gated, park, target)
-					}
-				}
-			}
-		})
+		t.Run(level, func(t *testing.T) { sweepExits(t, root, level, slices.Contains(gated, level)) })
 	}
 }
