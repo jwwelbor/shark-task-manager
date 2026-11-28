@@ -40,8 +40,13 @@ type ParkingResumeService struct {
 // registry are required. Without a history reader a parked entity cannot be
 // resolved.
 func NewParkingResumeService(workflowSvc *workflow.Service, registry *EntityRegistry, history EntityHistoryQuerier) *ParkingResumeService {
-	requireNonNil(workflowSvc, "ParkingResumeService requires a non-nil workflow.Service")
-	requireNonNil(registry, "ParkingResumeService requires a non-nil EntityRegistry")
+	// Typed comparisons: a nil pointer passes requireNonNil's interface check.
+	if workflowSvc == nil {
+		panic("ParkingResumeService requires a non-nil workflow.Service")
+	}
+	if registry == nil {
+		panic("ParkingResumeService requires a non-nil EntityRegistry")
+	}
 	return &ParkingResumeService{workflowSvc: workflowSvc, registry: registry, history: history}
 }
 

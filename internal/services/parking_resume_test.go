@@ -290,3 +290,14 @@ func TestParkingResume_A4_NoTransitionsIsAnError(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, target)
 }
+
+// A nil pointer dependency fails at construction, not on the first resolution.
+func TestNewParkingResumeService_NilDependencyPanics(t *testing.T) {
+	root := &workflow.Service{}
+	registry := &EntityRegistry{}
+	assert.PanicsWithValue(t, "ParkingResumeService requires a non-nil workflow.Service",
+		func() { NewParkingResumeService(nil, registry, nil) })
+	assert.PanicsWithValue(t, "ParkingResumeService requires a non-nil EntityRegistry",
+		func() { NewParkingResumeService(root, nil, nil) })
+	assert.NotPanics(t, func() { NewParkingResumeService(root, registry, nil) })
+}
