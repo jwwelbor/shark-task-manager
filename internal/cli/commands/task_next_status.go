@@ -67,57 +67,60 @@ type NextStatusResult struct {
 	AutoUnblocked        []string           `json:"auto_unblocked,omitempty"`
 }
 
-func runTaskNextStatus(cmd *cobra.Command, args []string) error {
-	// Step 1: Parse arguments
-	taskKey, err := NormalizeTaskKey(args[0])
-	if err != nil {
-		return fmt.Errorf("invalid task key: %w", err)
-	}
+// taskNextFlags holds the `task next-status` flag values after validation.
+type taskNextFlags struct {
+	status       string
+	preview      bool
+	force        bool
+	reason       string
+	documentPath string
+}
 
-	targetStatus, _ := cmd.Flags().GetString("status")
-	preview, _ := cmd.Flags().GetBool("preview")
-	force, _ := cmd.Flags().GetBool("force")
-	reason, _ := cmd.Flags().GetString("reason")
+func readTaskNextFlags(cmd *cobra.Command) (taskNextFlags, error) {
+	var flags taskNextFlags
+	flags.status, _ = cmd.Flags().GetString("status")
+	flags.preview, _ = cmd.Flags().GetBool("preview")
+	flags.force, _ = cmd.Flags().GetBool("force")
+	flags.reason, _ = cmd.Flags().GetString("reason")
 	reasonDocFlag, _ := cmd.Flags().GetString("reason-doc")
 
-	// Validate and resolve reason-doc path
-	var documentPath string
-	if reasonDocFlag != "" {
-		if err := ValidateRejectionReasonDocPath(reasonDocFlag); err != nil {
-			cli.Error(fmt.Sprintf("Invalid document path: %s", err.Error()))
-			os.Exit(1)
-		}
+	var err error
+	flags.documentPath, err = resolveReasonDoc(reasonDocFlag)
+	return flags, err
+}
 
-		projectRoot, findErr := cli.FindProjectRoot()
-		if findErr != nil {
-			return fmt.Errorf("failed to find project root: %w", findErr)
-		}
-
-		fullPath := filepath.Join(projectRoot, reasonDocFlag)
-		if _, statErr := os.Stat(fullPath); os.IsNotExist(statErr) {
-			cli.Error(fmt.Sprintf("Document not found: %s", reasonDocFlag))
-			cli.Info(fmt.Sprintf("Looked for file at: %s", fullPath))
-			os.Exit(1)
-		}
-
-		documentPath = reasonDocFlag
+// resolveReasonDoc validates the --reason-doc path; an empty flag is allowed.
+func resolveReasonDoc(reasonDoc string) (string, error) {
+	if reasonDoc == "" {
+		return "", nil
+	}
+	if err := ValidateRejectionReasonDocPath(reasonDoc); err != nil {
+		cli.Error(fmt.Sprintf("Invalid document path: %s", err.Error()))
+		os.Exit(1)
 	}
 
-	// Step 2: Call service to get current status and available transitions
-	svc := newTaskNextStatusService()
-	info, err := svc.GetNextStatus(cmd.Context(), taskKey)
-	if err != nil {
-		return fmt.Errorf("failed to get task status: %w", err)
+	projectRoot, findErr := cli.FindProjectRoot()
+	if findErr != nil {
+		return "", fmt.Errorf("failed to find project root: %w", findErr)
 	}
 
-	// Build result for display/JSON output
+	fullPath := filepath.Join(projectRoot, reasonDoc)
+	if _, statErr := os.Stat(fullPath); os.IsNotExist(statErr) {
+		cli.Error(fmt.Sprintf("Document not found: %s", reasonDoc))
+		cli.Info(fmt.Sprintf("Looked for file at: %s", fullPath))
+		os.Exit(1)
+	}
+	return reasonDoc, nil
+}
+
+// buildTaskNextResult builds the result and transition choices from the
+// service response.
+func buildTaskNextResult(info *services.NextStatusInfo) NextStatusResult {
 	result := NextStatusResult{
 		TaskKey:       info.EntityKey,
 		CurrentStatus: info.CurrentStatus,
 		CurrentPhase:  info.CurrentPhase,
 	}
-
-	// Build transition choices from service response
 	for i, t := range info.AvailableTransitions {
 		result.AvailableTransitions = append(result.AvailableTransitions, TransitionChoice{
 			Number:      i + 1,
@@ -128,73 +131,97 @@ func runTaskNextStatus(cmd *cobra.Command, args []string) error {
 			Color:       t.Color,
 		})
 	}
+	return result
+}
 
-	// Step 3: Handle terminal / no-transitions case
-	if len(info.AvailableTransitions) == 0 {
-		if info.IsTerminal {
-			result.Message = fmt.Sprintf("Task is in terminal status '%s' - no transitions available", info.CurrentStatus)
-		} else {
-			result.Message = fmt.Sprintf("No valid transitions from status '%s'", info.CurrentStatus)
-		}
+// taskNextRun is the state of one `task next-status` invocation.
+type taskNextRun struct {
+	svc     taskNextStatusService
+	cmd     *cobra.Command
+	taskKey string
+	flags   taskNextFlags
+	info    *services.NextStatusInfo
+	result  NextStatusResult
+}
 
-		if cli.GlobalConfig.JSON {
-			return cli.OutputJSON(result)
-		}
-
-		cli.Warning(result.Message)
-		return nil
+func runTaskNextStatus(cmd *cobra.Command, args []string) error {
+	// Step 1: Parse arguments
+	taskKey, err := NormalizeTaskKey(args[0])
+	if err != nil {
+		return fmt.Errorf("invalid task key: %w", err)
+	}
+	flags, err := readTaskNextFlags(cmd)
+	if err != nil {
+		return err
 	}
 
-	// Preview mode - show transitions without making changes
-	if preview {
-		result.Message = "Preview mode - no changes made"
+	// Step 2: Call service to get current status and available transitions
+	svc := newTaskNextStatusService()
+	info, err := svc.GetNextStatus(cmd.Context(), taskKey)
+	if err != nil {
+		return fmt.Errorf("failed to get task status: %w", err)
+	}
+	run := &taskNextRun{svc: svc, cmd: cmd, taskKey: taskKey, flags: flags, info: info, result: buildTaskNextResult(info)}
 
-		if cli.GlobalConfig.JSON {
-			return cli.OutputJSON(result)
-		}
+	// Step 3: Choose the mode. A terminal status only ends the command when no
+	// transitions are listed.
+	switch {
+	case len(info.AvailableTransitions) == 0:
+		run.result.Message = noTransitionMessage("Task", info)
+		return reportNoTransition(run.result.Message, run.result)
+	case flags.preview:
+		return run.preview()
+	case flags.status != "":
+		return run.direct()
+	case !taskInteractiveMode():
+		return run.auto()
+	default:
+		return run.interactive()
+	}
+}
 
-		fmt.Printf("\nTask: %s\n", info.EntityKey)
-		fmt.Printf("Current status: %s", info.CurrentStatus)
-		if info.CurrentPhase != "" {
-			fmt.Printf(" (phase: %s)", info.CurrentPhase)
-		}
-		fmt.Println()
-		fmt.Println()
-		fmt.Println("Available transitions:")
-		printTransitions(result.AvailableTransitions)
-		fmt.Println()
-		fmt.Println("Use 'shark task next-status " + info.EntityKey + "' to transition")
-		return nil
+// transition performs the status change to targetStatus.
+func (r *taskNextRun) transition(targetStatus string) error {
+	return doTransition(r.svc, r.cmd, r.taskKey, targetStatus, r.flags.force, r.flags.reason, r.flags.documentPath, &r.result)
+}
+
+// printChoices prints the task header and its available transitions.
+func (r *taskNextRun) printChoices() {
+	printStatusHeader("Task", r.info)
+	fmt.Println()
+	fmt.Println("Available transitions:")
+	printTransitions(r.result.AvailableTransitions)
+	fmt.Println()
+}
+
+// preview shows transitions without making changes.
+func (r *taskNextRun) preview() error {
+	r.result.Message = "Preview mode - no changes made"
+
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(r.result)
 	}
 
-	// Direct transition mode (--status flag)
-	if targetStatus != "" {
-		// Validate target status against available transitions
-		valid := false
-		for _, t := range info.AvailableTransitions {
-			if strings.EqualFold(t.TargetStatus, targetStatus) {
-				valid = true
-				targetStatus = t.TargetStatus // use canonical case
-				break
-			}
-		}
+	r.printChoices()
+	fmt.Println("Use 'shark task next-status " + r.info.EntityKey + "' to transition")
+	return nil
+}
 
-		if !valid && !force {
-			cli.Error(fmt.Sprintf("Invalid transition: '%s' -> '%s'", info.CurrentStatus, targetStatus))
-			fmt.Println()
-			fmt.Println("Valid transitions from current status:")
-			for _, t := range info.AvailableTransitions {
-				fmt.Printf("  - %s\n", t.TargetStatus)
-			}
-			fmt.Println()
-			fmt.Println("Use --force to bypass workflow validation")
-			return fmt.Errorf("invalid transition")
-		}
-
-		return doTransition(svc, cmd, taskKey, targetStatus, force, reason, documentPath, &result)
+// direct handles --status, validating it against the available transitions.
+func (r *taskNextRun) direct() error {
+	targetStatus := r.flags.status
+	canonical, valid := findTransition(r.info.AvailableTransitions, targetStatus)
+	if valid {
+		targetStatus = canonical
 	}
+	if !valid && !r.flags.force {
+		return rejectTransition(r.info, targetStatus)
+	}
+	return r.transition(targetStatus)
+}
 
-	// Load config to check interactive mode setting
+// taskInteractiveMode loads the config to check the interactive mode setting.
+func taskInteractiveMode() bool {
 	projectRoot, _ := cli.FindProjectRoot()
 	if projectRoot == "" {
 		projectRoot = "."
@@ -204,47 +231,41 @@ func runTaskNextStatus(cmd *cobra.Command, args []string) error {
 	if cfgErr != nil {
 		cfg = &config.Config{}
 	}
+	return cfg.IsInteractiveModeEnabled()
+}
 
-	interactiveMode := cfg.IsInteractiveModeEnabled()
-
-	// Non-interactive mode: auto-select first transition
-	if !interactiveMode {
-		if cli.GlobalConfig.JSON {
-			result.Message = "Use --status=<name> to specify target status for JSON output"
-			return cli.OutputJSON(result)
-		}
-
-		targetStatus = info.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
-		cli.Info(fmt.Sprintf("Auto-selected next status: %s (from %d options)", targetStatus, len(info.AvailableTransitions)))
-		return doTransition(svc, cmd, taskKey, targetStatus, force, reason, documentPath, &result)
-	}
-
-	// Interactive mode
+// auto selects the default transition (non-interactive mode).
+func (r *taskNextRun) auto() error {
 	if cli.GlobalConfig.JSON {
-		result.Message = "Use --status=<name> to specify target status for JSON output"
-		return cli.OutputJSON(result)
+		return r.requireStatusFlag()
 	}
 
-	// Show interactive prompt
-	fmt.Printf("\nTask: %s\n", info.EntityKey)
-	fmt.Printf("Current status: %s", info.CurrentStatus)
-	if info.CurrentPhase != "" {
-		fmt.Printf(" (phase: %s)", info.CurrentPhase)
-	}
-	fmt.Println()
-	fmt.Println()
-	fmt.Println("Available transitions:")
-	printTransitions(result.AvailableTransitions)
-	fmt.Println()
+	targetStatus := r.info.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+	cli.Info(fmt.Sprintf("Auto-selected next status: %s (from %d options)", targetStatus, len(r.info.AvailableTransitions)))
+	return r.transition(targetStatus)
+}
 
-	selection, err := promptForSelection(len(info.AvailableTransitions))
+// requireStatusFlag answers a JSON call that did not name a target.
+func (r *taskNextRun) requireStatusFlag() error {
+	r.result.Message = "Use --status=<name> to specify target status for JSON output"
+	return cli.OutputJSON(r.result)
+}
+
+// interactive prompts the operator to choose a transition.
+func (r *taskNextRun) interactive() error {
+	if cli.GlobalConfig.JSON {
+		return r.requireStatusFlag()
+	}
+
+	r.printChoices()
+
+	selection, err := promptForSelection(len(r.info.AvailableTransitions))
 	if err != nil {
 		cli.Info("Cancelled - no changes made")
 		return nil
 	}
 
-	targetStatus = info.AvailableTransitions[selection-1].TargetStatus
-	return doTransition(svc, cmd, taskKey, targetStatus, force, reason, documentPath, &result)
+	return r.transition(r.info.AvailableTransitions[selection-1].TargetStatus)
 }
 
 // doTransition calls the service to perform the actual status transition.

@@ -52,119 +52,108 @@ Examples:
 	return cmd
 }
 
+// nextStatusFlags holds the generic `next-status` flag values.
+type nextStatusFlags struct {
+	status  string
+	preview bool
+	force   bool
+	reason  string
+	agent   string
+}
+
+func (f nextStatusFlags) options() services.TransitionOptions {
+	return services.TransitionOptions{Force: f.force, Reason: f.reason, Agent: f.agent}
+}
+
+func readNextStatusFlags(cmd *cobra.Command) nextStatusFlags {
+	var flags nextStatusFlags
+	flags.status, _ = cmd.Flags().GetString("status")
+	flags.preview, _ = cmd.Flags().GetBool("preview")
+	flags.force, _ = cmd.Flags().GetBool("force")
+	flags.reason, _ = cmd.Flags().GetString("reason")
+	flags.agent, _ = cmd.Flags().GetString("agent")
+	return flags
+}
+
+// titleEntityName capitalizes an entity name for messages.
+func titleEntityName(entityName string) string {
+	return strings.ToUpper(entityName[:1]) + entityName[1:]
+}
+
 func makeRunNextStatus(entityName string, getSvc func() nextStatusGetter) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
 		entityKey := strings.ToUpper(strings.TrimSpace(args[0]))
-
-		targetStatus, _ := cmd.Flags().GetString("status")
-		preview, _ := cmd.Flags().GetBool("preview")
-		force, _ := cmd.Flags().GetBool("force")
-		reason, _ := cmd.Flags().GetString("reason")
-		agent, _ := cmd.Flags().GetString("agent")
-
+		flags := readNextStatusFlags(cmd)
 		svc := getSvc()
 
 		info, err := svc.GetNextStatus(ctx, entityKey)
 		if err != nil {
 			if strings.Contains(err.Error(), "not found") {
-				displayName := strings.ToUpper(entityName[:1]) + entityName[1:]
-				cli.Error(fmt.Sprintf("%s %s not found", displayName, entityKey))
+				cli.Error(fmt.Sprintf("%s %s not found", titleEntityName(entityName), entityKey))
 				os.Exit(1)
 			}
 			return fmt.Errorf("failed to get %s status: %w", entityName, err)
 		}
 
 		result := buildNextStatusResult(entityName, info)
-
-		if info.IsTerminal {
-			displayName := strings.ToUpper(entityName[:1]) + entityName[1:]
-			result.Message = fmt.Sprintf("%s is in terminal status '%s' - no transitions available", displayName, info.CurrentStatus)
-
-			if cli.GlobalConfig.JSON {
-				return cli.OutputJSON(result)
-			}
-
-			cli.Warning(result.Message)
-			return nil
+		if message := noTransitionMessage(titleEntityName(entityName), info); message != "" {
+			result.Message = message
+			return reportNoTransition(message, result)
 		}
-
-		if len(info.AvailableTransitions) == 0 {
-			result.Message = fmt.Sprintf("No valid transitions from status '%s'", info.CurrentStatus)
-
-			if cli.GlobalConfig.JSON {
-				return cli.OutputJSON(result)
-			}
-
-			cli.Warning(result.Message)
-			return nil
+		if flags.preview {
+			return previewNextStatus(entityName, info, result)
 		}
-
-		if preview {
-			result.Message = "Preview mode - no changes made"
-
-			if cli.GlobalConfig.JSON {
-				return cli.OutputJSON(result)
-			}
-
-			displayName := strings.ToUpper(entityName[:1]) + entityName[1:]
-			fmt.Printf("\n%s: %s\n", displayName, info.EntityKey)
-			fmt.Printf("Current status: %s", info.CurrentStatus)
-			if info.CurrentPhase != "" {
-				fmt.Printf(" (phase: %s)", info.CurrentPhase)
-			}
-			fmt.Println()
-			fmt.Println()
-			fmt.Println("Available transitions:")
-			printEntityTransitions(result.AvailableTransitions)
-			fmt.Println()
-			fmt.Printf("Use 'shark %s next-status %s' to transition\n", entityName, info.EntityKey)
-			return nil
+		if flags.status != "" {
+			return transitionToStatus(ctx, svc, info, flags, result)
 		}
-
-		if targetStatus != "" {
-			targetStatus = strings.TrimSpace(strings.ToLower(targetStatus))
-
-			if !force {
-				valid := false
-				for _, t := range info.AvailableTransitions {
-					if strings.EqualFold(t.TargetStatus, targetStatus) {
-						valid = true
-						targetStatus = t.TargetStatus
-						break
-					}
-				}
-
-				if !valid {
-					cli.Error(fmt.Sprintf("Invalid transition: '%s' -> '%s'", info.CurrentStatus, targetStatus))
-					fmt.Println()
-					fmt.Println("Valid transitions from current status:")
-					for _, t := range info.AvailableTransitions {
-						fmt.Printf("  - %s\n", t.TargetStatus)
-					}
-					fmt.Println()
-					fmt.Println("Use --force to bypass workflow validation")
-					return fmt.Errorf("invalid transition")
-				}
-			}
-
-			opts := services.TransitionOptions{Force: force, Reason: reason, Agent: agent}
-			return performEntityTransition(ctx, svc, info.EntityKey, targetStatus, opts, result)
-		}
-
-		targetStatus = info.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
-
-		if cli.GlobalConfig.JSON {
-			result.Message = "Use --status=<name> to specify target status for JSON output"
-			return cli.OutputJSON(result)
-		}
-
-		cli.Info(fmt.Sprintf("Auto-selected next status: %s (from %d options)", targetStatus, len(info.AvailableTransitions)))
-		opts := services.TransitionOptions{Force: force, Reason: reason, Agent: agent}
-		return performEntityTransition(ctx, svc, info.EntityKey, targetStatus, opts, result)
+		return autoNextStatus(ctx, svc, info, flags, result)
 	}
+}
+
+// previewNextStatus shows the available transitions without making changes.
+func previewNextStatus(entityName string, info *services.NextStatusInfo, result *EntityNextStatusResult) error {
+	result.Message = "Preview mode - no changes made"
+
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(result)
+	}
+
+	printStatusHeader(titleEntityName(entityName), info)
+	fmt.Println()
+	fmt.Println("Available transitions:")
+	printEntityTransitions(result.AvailableTransitions)
+	fmt.Println()
+	fmt.Printf("Use 'shark %s next-status %s' to transition\n", entityName, info.EntityKey)
+	return nil
+}
+
+// transitionToStatus handles --status: the target must be a listed transition
+// unless --force is set.
+func transitionToStatus(ctx context.Context, svc entityTransitioner, info *services.NextStatusInfo, flags nextStatusFlags, result *EntityNextStatusResult) error {
+	targetStatus := strings.TrimSpace(strings.ToLower(flags.status))
+	if !flags.force {
+		canonical, ok := findTransition(info.AvailableTransitions, targetStatus)
+		if !ok {
+			return rejectTransition(info, targetStatus)
+		}
+		targetStatus = canonical
+	}
+	return performEntityTransition(ctx, svc, info.EntityKey, targetStatus, flags.options(), result)
+}
+
+// autoNextStatus transitions to the default next status.
+func autoNextStatus(ctx context.Context, svc entityTransitioner, info *services.NextStatusInfo, flags nextStatusFlags, result *EntityNextStatusResult) error {
+	if cli.GlobalConfig.JSON {
+		result.Message = "Use --status=<name> to specify target status for JSON output"
+		return cli.OutputJSON(result)
+	}
+
+	targetStatus := info.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+	cli.Info(fmt.Sprintf("Auto-selected next status: %s (from %d options)", targetStatus, len(info.AvailableTransitions)))
+	return performEntityTransition(ctx, svc, info.EntityKey, targetStatus, flags.options(), result)
 }
 
 // makeSetStatusCmd creates a "set-status" command for the given entity type.
@@ -220,34 +209,27 @@ func makeRunSetStatus(entityName string, getSvc func() entityTransitioner) func(
 
 		result, err := svc.TransitionStatus(ctx, entityKey, targetStatus, opts)
 		if err != nil {
-			if strings.Contains(err.Error(), "reason required") || strings.Contains(err.Error(), "reason is required") {
-				cli.Error(err.Error())
-				os.Exit(3)
-			}
-			if strings.Contains(err.Error(), "not found") {
-				displayName := strings.ToUpper(entityName[:1]) + entityName[1:]
-				cli.Error(fmt.Sprintf("%s %s not found", displayName, entityKey))
-				os.Exit(1)
-			}
-			return fmt.Errorf("failed to set %s status: %w", entityName, err)
+			return setStatusError(entityName, entityKey, err)
 		}
 
 		if cli.GlobalConfig.JSON {
 			return cli.OutputJSON(result)
 		}
 
-		displayName := strings.ToUpper(entityName[:1]) + entityName[1:]
-		cli.Success(fmt.Sprintf("%s %s: %s -> %s", displayName, result.EntityKey, result.FromStatus, result.ToStatus))
-		if result.IsBackward && result.Reason != "" {
-			cli.Info(fmt.Sprintf("Reason: %s", result.Reason))
-		}
-		if result.IsForced {
-			cli.Warning("Workflow validation was bypassed with --force")
-		}
-		if result.ChildCount > 0 {
-			cli.Warning(fmt.Sprintf("%d child entities remain in current states.", result.ChildCount))
-		}
-		printNextInstructions(result.EntityKey)
+		printTransitionSummary(titleEntityName(entityName), result)
 		return nil
 	}
+}
+
+// setStatusError maps a set-status failure to its exit code or returned error.
+func setStatusError(entityName, entityKey string, err error) error {
+	if strings.Contains(err.Error(), "reason required") || strings.Contains(err.Error(), "reason is required") {
+		cli.Error(err.Error())
+		os.Exit(3)
+	}
+	if strings.Contains(err.Error(), "not found") {
+		cli.Error(fmt.Sprintf("%s %s not found", titleEntityName(entityName), entityKey))
+		os.Exit(1)
+	}
+	return fmt.Errorf("failed to set %s status: %w", entityName, err)
 }
