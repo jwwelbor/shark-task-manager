@@ -82,6 +82,7 @@ shark task next-status E07-F01-001 --json
 - **Non-interactive mode (default):** Auto-selects the first valid transition
 - **Interactive mode (opt-in via config):** Shows numbered prompt for selection
 - **Single transition available:** Auto-selects in both modes
+- **Parking status (for example `blocked` or `on_hold`):** The auto-selected target is the status the task was parked from, computed from status history. If the history cannot name it, the command exits with an error and changes nothing. Run `shark status history <task-key>`, then `shark status set <task-key> <status> --reason "<why>"`
 - Use `--status` flag for explicit control in automation
 
 ---

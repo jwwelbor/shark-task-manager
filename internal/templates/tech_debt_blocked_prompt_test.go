@@ -53,8 +53,9 @@ func TestE31F01_TC020f_TechDebtBlockedPromptMirrorsChange(t *testing.T) {
 	}
 }
 
-// A plain advance from a parking step does not return to the parked step, so
-// the prompt has to send the reader to the history and a direct status set.
+// The engine resumes the parked step on a plain advance, and fails when history
+// cannot name it. The prompt contract (E31-F01 REQ-F-034) keeps sending the
+// reader to the history and a direct status set.
 func TestE31F01_TC027_BlockedPromptsResumeTheParkedStep(t *testing.T) {
 	renderer := newCanonicalOrchestratorRenderer(t)
 
