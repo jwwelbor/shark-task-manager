@@ -10,7 +10,6 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
-	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -22,9 +21,7 @@ func setupBacklogLegendWorkflow(t *testing.T, configJSON string) {
 	tmpDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, ".sharkconfig.json"), []byte(configJSON), 0644))
 
-	origWD, err := os.Getwd()
-	require.NoError(t, err)
-	require.NoError(t, os.Chdir(tmpDir))
+	t.Chdir(tmpDir)
 
 	origJSON := cli.GlobalConfig.JSON
 	origNoColor := cli.GlobalConfig.NoColor
@@ -37,7 +34,6 @@ func setupBacklogLegendWorkflow(t *testing.T, configJSON string) {
 	t.Cleanup(func() {
 		cli.GlobalConfig.JSON = origJSON
 		cli.GlobalConfig.NoColor = origNoColor
-		_ = os.Chdir(origWD)
 		cli.ResetWorkflowService()
 		config.ClearWorkflowCache()
 	})
@@ -57,11 +53,6 @@ func runSprintBacklogForTest(t *testing.T, view string, backlog *services.Sprint
 	pterm.SetDefaultOutput(&ptermBuf)
 	defer pterm.SetDefaultOutput(os.Stdout)
 
-	r, w, err := testcapture.NewDrainingPipe()
-	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
-
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 	cmd.Flags().String("type", "", "")
@@ -70,14 +61,9 @@ func runSprintBacklogForTest(t *testing.T, view string, backlog *services.Sprint
 	cmd.Flags().Bool("include-completed", false, "")
 	require.NoError(t, cmd.Flags().Set("view", view))
 
-	runErr := runSprintBacklog(cmd, []string{"S001"})
-	_ = w.Close()
-	os.Stdout = origOut
-
-	var stdoutBuf bytes.Buffer
-	_, _ = stdoutBuf.ReadFrom(r)
-	require.NoError(t, runErr)
-	return stdoutBuf.String() + ptermBuf.String()
+	stdout, err := captureStdoutForTest(t, func() error { return runSprintBacklog(cmd, []string{"S001"}) })
+	require.NoError(t, err)
+	return stdout + ptermBuf.String()
 }
 
 func TestSprintBacklog_OrderedViewPrintsSortedLegendForPresentStatuses(t *testing.T) {
