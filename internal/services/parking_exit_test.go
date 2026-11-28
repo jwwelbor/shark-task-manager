@@ -304,6 +304,49 @@ func TestB096_A7_TriageBugParkedExit(t *testing.T) {
 	}
 }
 
+// gatePredicateWorkflow isolates one arm of the evidence-gate check. alpha lists
+// neither research nor review.
+func gatePredicateWorkflow(extraStep string) string {
+	return `
+version: "1.0"
+start: alpha
+steps:
+  alpha: {phase: planning, outcomes: {pass: done, fail: alpha, blocked: blocked}}
+  blocked: {phase: blocked, parking: true, action: pause}
+  done: {phase: done, terminal: true}
+  ` + extraStep + "\n"
+}
+
+func parseGateWorkflow(t *testing.T, extraStep string) *cfgworkflow.WorkflowConfig {
+	t.Helper()
+	wf, err := cfgworkflow.ParseWorkflowYAMLBytes([]byte(gatePredicateWorkflow(extraStep)), "test:gate.yaml")
+	require.NoError(t, err)
+	return wf
+}
+
+// A2: an admitted success outcome alone gates a bug workflow with no research
+// step.
+func TestB096_A2_AdmittedSuccessAloneGatesBugs(t *testing.T) {
+	wf := parseGateWorkflow(t, "review: {phase: review, result_contract: gate_result_v1, "+
+		"outcome_roles: {pass: success, fail: route_rework, blocked: blocked}, "+
+		"outcomes: {pass: done, fail: alpha, blocked: blocked}}")
+	root := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Bug: wf})
+	f := newParkedFixture(root, workflow.LevelBug, "alpha", "blocked")
+	require.ErrorIs(t, f.exit("review", TransitionOptions{}), ErrParkingExitNotAllowed)
+	f.rig.requireNoWrite(t)
+}
+
+// A6: a research step without a pass outcome gates nothing, so the workflow
+// stays ungated.
+func TestB096_A6_ResearchWithoutPassIsUngated(t *testing.T) {
+	wf := parseGateWorkflow(t, "research: {phase: research, outcomes: {fail: alpha, blocked: blocked}}")
+	root := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Change: wf})
+	f := newParkedFixture(root, workflow.LevelChange, "alpha", "blocked")
+	require.NoError(t, f.exit("research", TransitionOptions{}))
+	assert.Equal(t, []string{"set:research"}, f.rig.updates)
+	assert.Zero(t, f.reader.reads)
+}
+
 // The plain advance remedy stays usable where the rule rejects it.
 func TestB096_A10_UnresolvedAdvanceNamesForce(t *testing.T) {
 	err := unresolvedResume(resumeInfo("blocked"), errPreservationBoom)
