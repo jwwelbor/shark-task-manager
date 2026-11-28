@@ -28,7 +28,8 @@ func makeNextStatusCmd(entityName string, getSvc func() nextStatusGetter) *cobra
 When %s has multiple valid next statuses, this command auto-selects the first one.
 From a parking status (for example blocked or on_hold) it resumes the status the
 entity was parked from, computed from status history. If history cannot name it,
-the command fails; inspect "shark status history" and use "shark status set".
+the command fails; inspect "shark status history" and use "shark status set",
+adding --force if that command is rejected.
 For automation/scripting, use --status to specify the target directly.
 
 Flags:

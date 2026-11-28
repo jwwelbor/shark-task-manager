@@ -95,7 +95,7 @@ The order in `status_flow` determines selection priority. Place the most common/
 
 ### Parking statuses
 
-Order does not apply to a parking status of a route-based workflow (a step with `parking: true`, for example `blocked` or `on_hold`). There the auto-selected target is the status the entity was parked from, computed from status history. If the history cannot name it, the command exits with an error and changes nothing. Run `shark status history <key>`, then `shark status set <key> <status> --reason "<why>"`.
+Order does not apply to a parking status of a route-based workflow (a step with `parking: true`, for example `blocked` or `on_hold`). There the auto-selected target is the status the entity was parked from, computed from status history. If the history cannot name it, the command exits with an error and changes nothing. Run `shark status history <key>`, then `shark status set <key> <status> --reason "<why>"`, and add `--force` if that command is rejected ([parking exit rule](status-commands.md#leaving-a-parking-step-for-another-status)).
 
 ## Configuration Impact
 

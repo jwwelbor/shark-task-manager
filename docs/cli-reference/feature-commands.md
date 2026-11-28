@@ -422,7 +422,7 @@ Progress a feature through its configured workflow by selecting from available t
 
 When a feature has multiple valid next statuses, this command auto-selects the first one. For automation and scripting, use `--status` to specify the target directly. Use `--preview` to inspect available transitions without making changes.
 
-From a parking status (for example `blocked` or `on_hold`), the auto-selected target is instead the status the feature was parked from, computed from status history: the most recent previous status that is not a parking status. If the history cannot name it, the command exits with an error and changes nothing. Run `shark status history <feature-key>`, then `shark status set <feature-key> <status> --reason "<why>"`.
+From a parking status (for example `blocked` or `on_hold`), the auto-selected target is instead the status the feature was parked from, computed from status history: the most recent previous status that is not a parking status. If the history cannot name it, the command exits with an error and changes nothing. Run `shark status history <feature-key>`, then `shark status set <feature-key> <status> --force --reason "<why>"` ([parking exit rule](status-commands.md#leaving-a-parking-step-for-another-status)).
 
 **Usage:**
 
