@@ -116,8 +116,9 @@ func TestB091NextStatus_P32_ReadError(t *testing.T) {
 }
 
 func TestB091NextStatus_P32_NotFoundExits1(t *testing.T) {
-	b091ExitCode(t, 1, func() {
+	out := b091ExitCode(t, 1, func() {
 		svc := &b091Service{infoErr: errors.New("epic not found")}
-		_, _ = b091RunNext(t, false, svc, "E16")
+		_, _ = b091RunNext(t, false, svc, "e16")
 	})
+	assert.Contains(t, out, "Epic E16 not found")
 }

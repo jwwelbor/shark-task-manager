@@ -42,11 +42,16 @@ Examples:
 }
 
 func init() {
-	taskNextStatusCmd.Flags().String("status", "", "Target status for direct transition (non-interactive)")
-	taskNextStatusCmd.Flags().Bool("preview", false, "Show available transitions without making changes")
-	taskNextStatusCmd.Flags().Bool("force", false, "Bypass workflow validation")
-	taskNextStatusCmd.Flags().String("reason", "", "Rejection reason for backward transitions")
-	taskNextStatusCmd.Flags().String("reason-doc", "", "Path to document detailing rejection reason (relative to project root)")
+	addTaskNextStatusFlags(taskNextStatusCmd)
+}
+
+// addTaskNextStatusFlags registers the `task next-status` flags.
+func addTaskNextStatusFlags(cmd *cobra.Command) {
+	cmd.Flags().String("status", "", "Target status for direct transition (non-interactive)")
+	cmd.Flags().Bool("preview", false, "Show available transitions without making changes")
+	cmd.Flags().Bool("force", false, "Bypass workflow validation")
+	cmd.Flags().String("reason", "", "Rejection reason for backward transitions")
+	cmd.Flags().String("reason-doc", "", "Path to document detailing rejection reason (relative to project root)")
 }
 
 // TransitionChoice represents a valid status transition for display

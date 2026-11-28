@@ -167,16 +167,7 @@ func init() {
 	statusSetCmd.Flags().String("notes", "", "Transition notes")
 	statusSetCmd.Flags().String("agent", "", "Actor identity recorded as changed_by (default: $SHARK_ACTOR or 'cli')")
 
-	// statusAdvanceCmd: route-based release. Without --outcome it advances to the
-	// default next status (legacy behavior). With --outcome it resolves
-	// step.outcomes[outcome] and routes there (E35-F02).
-	statusAdvanceCmd.Flags().String("outcome", "", "Release a semantic outcome (pass|fail|blocked|…) and route via the workflow's outcomes map")
-	statusAdvanceCmd.Flags().String("reason", "", "Reason recorded with the transition")
-	statusAdvanceCmd.Flags().String("agent", "", "Actor identity recorded as changed_by (default: $SHARK_ACTOR or 'cli')")
-	statusAdvanceCmd.Flags().String("session", "", "Lease/session id for guarded advances when advance_guard is enabled")
-	statusAdvanceCmd.Flags().String("from-status", "", "Expected current status for guarded advances when advance_guard is enabled")
-	statusAdvanceCmd.Flags().String("workdir", "", "Worker working directory for a bug research result")
-	statusAdvanceCmd.Flags().Bool("force-repeat", false, "Override guarded replay rejection when advance_guard.allow_repeat_with_force is enabled (requires --reason)")
+	addStatusAdvanceFlags(statusAdvanceCmd)
 
 	// statusHistoryCmd flags
 	statusHistoryCmd.Flags().Int("limit", 50, "Maximum number of history entries to show")
@@ -186,6 +177,19 @@ func init() {
 	statusCmd.AddCommand(statusAdvanceCmd)
 	statusCmd.AddCommand(statusTransitionsCmd)
 	statusCmd.AddCommand(statusHistoryCmd)
+}
+
+// addStatusAdvanceFlags registers the `status advance` flags. --outcome is the
+// route-based release: without it the command advances to the default next
+// status; with it step.outcomes[outcome] is resolved (E35-F02).
+func addStatusAdvanceFlags(cmd *cobra.Command) {
+	cmd.Flags().String("outcome", "", "Release a semantic outcome (pass|fail|blocked|…) and route via the workflow's outcomes map")
+	cmd.Flags().String("reason", "", "Reason recorded with the transition")
+	cmd.Flags().String("agent", "", "Actor identity recorded as changed_by (default: $SHARK_ACTOR or 'cli')")
+	cmd.Flags().String("session", "", "Lease/session id for guarded advances when advance_guard is enabled")
+	cmd.Flags().String("from-status", "", "Expected current status for guarded advances when advance_guard is enabled")
+	cmd.Flags().String("workdir", "", "Worker working directory for a bug research result")
+	cmd.Flags().Bool("force-repeat", false, "Override guarded replay rejection when advance_guard.allow_repeat_with_force is enabled (requires --reason)")
 }
 
 // --- Helper functions ---

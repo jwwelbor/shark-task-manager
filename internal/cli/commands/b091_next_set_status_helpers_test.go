@@ -84,17 +84,19 @@ func b091Execute(t *testing.T, jsonMode bool, cmd *cobra.Command, args ...string
 }
 
 // b091ExitCode re-executes the calling test in a child process, where child
-// runs the os.Exit branch, and asserts the exit code.
-func b091ExitCode(t *testing.T, want int, child func()) {
+// runs the os.Exit branch, and asserts the exit code. It returns the child's
+// combined output.
+func b091ExitCode(t *testing.T, want int, child func()) string {
 	t.Helper()
 	if os.Getenv("B091_EXIT_CHILD") == t.Name() {
 		child()
-		return
+		return ""
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
 	cmd.Env = append(os.Environ(), "B091_EXIT_CHILD="+t.Name())
-	err := cmd.Run()
+	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, want, exit.ExitCode())
+	return string(out)
 }

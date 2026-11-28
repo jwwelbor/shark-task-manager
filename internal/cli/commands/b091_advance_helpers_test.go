@@ -7,7 +7,6 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,24 +33,22 @@ func b091Advance(t *testing.T, svc *b091Service) {
 	advanceRejectionNote = func(context.Context, string, string) bool { return false }
 }
 
-// b091Flags sets flags on a real command and restores them after the test.
-func b091Flags(t *testing.T, cmd *cobra.Command, flags map[string]string) {
+// b091Command builds a command carrying the production flag registration, with
+// the given flags set, so flag reading is exercised without shared state.
+func b091Command(t *testing.T, register func(*cobra.Command), flags map[string]string) *cobra.Command {
 	t.Helper()
-	t.Cleanup(func() {
-		cmd.Flags().VisitAll(func(flag *pflag.Flag) {
-			require.NoError(t, flag.Value.Set(flag.DefValue))
-			flag.Changed = false
-		})
-	})
+	cmd := &cobra.Command{}
+	register(cmd)
 	for name, value := range flags {
 		require.NoError(t, cmd.Flags().Set(name, value))
 	}
+	cmd.SetContext(context.Background())
+	return cmd
 }
 
-// b091RunAdvance runs runStatusAdvance for b091TaskKey with flags set on the
-// real command.
+// b091RunAdvance runs runStatusAdvance for b091TaskKey with the given flags.
 func b091RunAdvance(t *testing.T, flags map[string]string) (string, error) {
 	t.Helper()
-	b091Flags(t, statusAdvanceCmd, flags)
-	return b091Output(t, false, func() error { return runStatusAdvance(statusAdvanceCmd, []string{b091TaskKey}) })
+	cmd := b091Command(t, addStatusAdvanceFlags, flags)
+	return b091Output(t, false, func() error { return runStatusAdvance(cmd, []string{b091TaskKey}) })
 }

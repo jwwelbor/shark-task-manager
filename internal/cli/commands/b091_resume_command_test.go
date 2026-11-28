@@ -110,8 +110,8 @@ func TestB091Advance_A6_WorkdirRejectionPrecedesResolver(t *testing.T) {
 	b091Parked(t, resolver)
 	svc := &b091Service{info: b091Info("B001", "parked", "bravo")}
 	b091Advance(t, svc)
-	b091Flags(t, statusAdvanceCmd, map[string]string{"workdir": t.TempDir()})
-	_, err := b091Output(t, false, func() error { return runStatusAdvance(statusAdvanceCmd, []string{"B001"}) })
+	cmd := b091Command(t, addStatusAdvanceFlags, map[string]string{"workdir": t.TempDir()})
+	_, err := b091Output(t, false, func() error { return runStatusAdvance(cmd, []string{"B001"}) })
 	require.EqualError(t, err, "--workdir is only supported when advancing bug research")
 	assert.Empty(t, resolver.infos)
 	assert.Empty(t, svc.calls)

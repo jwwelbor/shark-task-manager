@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,9 +18,8 @@ func b091RunTaskNext(t *testing.T, jsonMode bool, svc *b091Service, flags map[st
 	original := newTaskNextStatusService
 	t.Cleanup(func() { newTaskNextStatusService = original })
 	newTaskNextStatusService = func() taskNextStatusService { return svc }
-	b091Flags(t, taskNextStatusCmd, flags)
-	taskNextStatusCmd.SetContext(context.Background())
-	return b091Output(t, jsonMode, func() error { return runTaskNextStatus(taskNextStatusCmd, []string{"e01-f01-001"}) })
+	cmd := b091Command(t, addTaskNextStatusFlags, flags)
+	return b091Output(t, jsonMode, func() error { return runTaskNextStatus(cmd, []string{"e01-f01-001"}) })
 }
 
 func TestB091TaskNext_P38_ReadError(t *testing.T) {
