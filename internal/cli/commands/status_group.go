@@ -94,6 +94,12 @@ var statusAdvanceCmd = &cobra.Command{
 Auto-selects the default next status. If the entity is in a terminal status
 or has no valid transitions, reports that and exits.
 
+From a parking status (for example blocked or on_hold) the default is the status
+the entity was parked from, computed from status history (chained parks are
+walked back). If history cannot name it, nothing changes and the command fails:
+inspect "shark status history <key>", then use
+"shark status set <key> <status> --reason <why>".
+
 For choosing a specific target status, use 'shark status set'.
 For viewing available transitions, use 'shark status transitions'.
 

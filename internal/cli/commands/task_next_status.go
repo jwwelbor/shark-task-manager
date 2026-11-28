@@ -21,7 +21,11 @@ var taskNextStatusCmd = &cobra.Command{
 	Long: `Progress a task through the workflow by selecting from available transitions.
 
 When a task has multiple valid next statuses, this command shows them interactively
-and lets you choose. For automation/scripting, use --status to specify the target directly.
+and lets you choose. When it selects automatically, a task in a parking status
+(for example blocked or on_hold) resumes the status it was parked from, computed
+from status history. If history cannot name it, the command fails; inspect
+"shark status history" and use "shark status set".
+For automation/scripting, use --status to specify the target directly.
 
 Flags:
   --status=<name>   Transition directly to this status (non-interactive)
@@ -240,7 +244,10 @@ func (r *taskNextRun) auto() error {
 		return r.requireStatusFlag()
 	}
 
-	targetStatus := r.info.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+	targetStatus, err := resolveDefaultAdvanceTarget(r.cmd.Context(), "task", r.info)
+	if err != nil {
+		return err
+	}
 	cli.Info(fmt.Sprintf("Auto-selected next status: %s (from %d options)", targetStatus, len(r.info.AvailableTransitions)))
 	return r.transition(targetStatus)
 }

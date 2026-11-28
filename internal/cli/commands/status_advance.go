@@ -134,7 +134,7 @@ func runStatusAdvance(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	target, outcome, err := chooseAdvanceTarget(span, info, flags.outcome, &opts)
+	target, outcome, err := chooseAdvanceTarget(ctx, span, entityType, info, flags.outcome, &opts)
 	if err != nil {
 		return err
 	}
@@ -181,10 +181,15 @@ func bindResearchWorkdir(ctx context.Context, entityType, fromStatus, workdir st
 
 // chooseAdvanceTarget determines the target. With --outcome it resolves the
 // route-based outcomes map (release semantics, D4). Without it, it selects the
-// default transition. It also returns the outcome value recorded on the span.
-func chooseAdvanceTarget(span trace.Span, info *services.NextStatusInfo, outcome string, opts *services.TransitionOptions) (string, string, error) {
+// default target, which from a parking step is the parked-from step. It also
+// returns the outcome value recorded on the span.
+func chooseAdvanceTarget(ctx context.Context, span trace.Span, entityType string, info *services.NextStatusInfo, outcome string, opts *services.TransitionOptions) (string, string, error) {
 	if strings.TrimSpace(outcome) == "" {
-		target := info.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+		target, err := resolveDefaultAdvanceTarget(ctx, entityType, info)
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return "", "", err
+		}
 		opts.Outcome = target
 		return target, outcome, nil
 	}

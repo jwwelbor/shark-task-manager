@@ -26,6 +26,9 @@ func makeNextStatusCmd(entityName string, getSvc func() nextStatusGetter) *cobra
 		Long: fmt.Sprintf(`Progress %s through its configured workflow by selecting from available transitions.
 
 When %s has multiple valid next statuses, this command auto-selects the first one.
+From a parking status (for example blocked or on_hold) it resumes the status the
+entity was parked from, computed from status history. If history cannot name it,
+the command fails; inspect "shark status history" and use "shark status set".
 For automation/scripting, use --status to specify the target directly.
 
 Flags:
@@ -109,7 +112,7 @@ func makeRunNextStatus(entityName string, getSvc func() nextStatusGetter) func(c
 		if flags.status != "" {
 			return transitionToStatus(ctx, svc, info, flags, result)
 		}
-		return autoNextStatus(ctx, svc, info, flags, result)
+		return autoNextStatus(ctx, entityName, svc, info, flags, result)
 	}
 }
 
@@ -145,13 +148,16 @@ func transitionToStatus(ctx context.Context, svc entityTransitioner, info *servi
 }
 
 // autoNextStatus transitions to the default next status.
-func autoNextStatus(ctx context.Context, svc entityTransitioner, info *services.NextStatusInfo, flags nextStatusFlags, result *EntityNextStatusResult) error {
+func autoNextStatus(ctx context.Context, entityName string, svc entityTransitioner, info *services.NextStatusInfo, flags nextStatusFlags, result *EntityNextStatusResult) error {
 	if cli.GlobalConfig.JSON {
 		result.Message = "Use --status=<name> to specify target status for JSON output"
 		return cli.OutputJSON(result)
 	}
 
-	targetStatus := info.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+	targetStatus, err := resolveDefaultAdvanceTarget(ctx, entityName, info)
+	if err != nil {
+		return err
+	}
 	cli.Info(fmt.Sprintf("Auto-selected next status: %s (from %d options)", targetStatus, len(info.AvailableTransitions)))
 	return performEntityTransition(ctx, svc, info.EntityKey, targetStatus, flags.options(), result)
 }
