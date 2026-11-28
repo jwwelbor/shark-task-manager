@@ -16,15 +16,22 @@ import (
 )
 
 func (s *EntityService) validateTransitionEvidence(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, fromStatus, targetStatus string, opts TransitionOptions) error {
-	if entityType == models.EntityTypeBug && !opts.Force {
+	if opts.Force {
+		return nil
+	}
+	if entityType == models.EntityTypeBug {
 		if err := config.ValidateBugEvidenceRoutes(s.workflowSvc.GetWorkflow()); err != nil {
 			return fmt.Errorf("invalid bug workflow: %w", err)
 		}
 	}
-	if entityType == models.EntityTypeBug && !opts.Force && !opts.GateAdmissionVerified && s.requiresBugGateAdmission(fromStatus, targetStatus) {
-		return fmt.Errorf("cannot advance bug %s from %s: a validated gate result is required; use shark run to submit it", key, fromStatus)
+	source, opts, err := s.evidenceSource(ctx, entityType, key, entity, fromStatus, targetStatus, opts)
+	if err != nil || source == "" {
+		return err
 	}
-	if !opts.Force && s.requiresResearchEvidence(fromStatus, targetStatus) {
+	if entityType == models.EntityTypeBug && !opts.GateAdmissionVerified && s.requiresBugGateAdmission(source, targetStatus) {
+		return fmt.Errorf("cannot advance bug %s from %s: a validated gate result is required; use shark run to submit it", key, source)
+	}
+	if s.requiresResearchEvidence(source, targetStatus) {
 		return s.validateResearchTransition(ctx, entityType, key, entity, opts)
 	}
 	return nil
@@ -64,8 +71,12 @@ func (s *EntityService) requiresBugGateAdmission(fromStatus, targetStatus string
 }
 
 func (s *EntityService) requiresResearchEvidence(fromStatus, targetStatus string) bool {
-	if !strings.EqualFold(s.workflowSvc.GetStatusMetadata(fromStatus).Phase, "research") {
+	if !s.isResearchStatus(fromStatus) {
 		return false
 	}
 	return strings.EqualFold(s.workflowSvc.GetOutcomes(fromStatus)["pass"], targetStatus)
+}
+
+func (s *EntityService) isResearchStatus(status string) bool {
+	return strings.EqualFold(s.workflowSvc.GetStatusMetadata(status).Phase, "research")
 }

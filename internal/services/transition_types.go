@@ -84,6 +84,9 @@ type TransitionOptions struct {
 	Outcome              string `json:"outcome,omitempty"`
 	ForceRepeat          bool   `json:"force_repeat,omitempty"`
 	GuardAdvance         bool   `json:"guard_advance,omitempty"`
+	// reviewRework marks a configured review-rework route. Only the transition
+	// flow can set it; such a route may leave any parking step.
+	reviewRework bool
 }
 
 // ParentLeaseAuthority identifies the parent session that authorizes a

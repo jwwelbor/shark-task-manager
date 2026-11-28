@@ -230,6 +230,7 @@ func (s *EntityService) applyReworkRoute(ctx context.Context, t *transition, rew
 	t.opts.FromStatus = t.from
 	t.opts.Outcome = rework.outcomeKey
 	t.opts.GuardAdvance = true
+	t.opts.reviewRework = true
 	if err := leaseVerifier.VerifySessionWithTx(ctx, t.tx, parent.EntityType, parent.EntityKey, parent.SessionID); err != nil {
 		return fmt.Errorf("%w: %v", ErrReviewReworkLeaseUnauthorized, err)
 	}

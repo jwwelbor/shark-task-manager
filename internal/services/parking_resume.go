@@ -79,7 +79,8 @@ func (s *ParkingResumeService) DefaultAdvanceTarget(ctx context.Context, info *N
 // out.
 func unresolvedResume(info *NextStatusInfo, cause error) error {
 	return fmt.Errorf("%w: cannot resume %s %s from parking status %q: %w. "+
-		"Run `shark status history %s` to inspect its history, then `shark status set %s <status> --reason \"<why>\"`",
+		"Run `shark status history %s` to inspect its history, then `shark status set %s <status> --reason \"<why>\"`. "+
+		"Add `--force` if that command is rejected",
 		ErrParkingResumeUnresolved, info.EntityType, info.EntityKey, info.CurrentStatus, cause,
 		info.EntityKey, info.EntityKey)
 }
@@ -105,7 +106,12 @@ func (s *ParkingResumeService) newestFirstHistory(ctx context.Context, info *Nex
 	if entity == nil {
 		return nil, errors.New("entity not found")
 	}
-	rows, err := s.history.ListByEntity(ctx, info.EntityType, entity.GetID())
+	return newestFirstRows(ctx, s.history, info.EntityType, entity.GetID())
+}
+
+// newestFirstRows reads an entity's history, newest insertion first.
+func newestFirstRows(ctx context.Context, reader EntityHistoryQuerier, entityType models.EntityType, entityID int64) ([]*models.EntityHistory, error) {
+	rows, err := reader.ListByEntity(ctx, entityType, entityID)
 	if err != nil {
 		return nil, fmt.Errorf("read history: %w", err)
 	}
