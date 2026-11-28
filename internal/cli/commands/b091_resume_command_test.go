@@ -50,6 +50,27 @@ func TestB091Resolve_A4_NonParkingBuildsNoResolver(t *testing.T) {
 	assert.Equal(t, "bravo", target)
 }
 
+// A2: the helper reports unusable info as an error instead of panicking.
+func TestB091Resolve_A2_UnusableInfoIsAnError(t *testing.T) {
+	cases := map[string]struct {
+		info *services.NextStatusInfo
+		want string
+	}{
+		"nil_info":       {nil, "no next-status info"},
+		"no_transitions": {b091Info(b091TaskKey, "alpha"), `no transitions available from status "alpha"`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			b091Parked(t, nil)
+			var target string
+			var err error
+			require.NotPanics(t, func() { target, err = resolveDefaultAdvanceTarget(context.Background(), "task", tc.info) })
+			require.EqualError(t, err, tc.want)
+			assert.Empty(t, target)
+		})
+	}
+}
+
 func TestB091Advance_A6_ParkedUsesResolvedTarget(t *testing.T) {
 	resolver := &b091Resolver{target: "charlie"}
 	levels := b091Parked(t, resolver)

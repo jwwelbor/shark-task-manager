@@ -22,10 +22,10 @@ var (
 
 // resolveDefaultAdvanceTarget is the single command-layer entry point for the
 // target of a plain advance. Only a parking step constructs the resolver, so
-// other statuses never touch the database. info must list a transition.
+// other statuses never touch the database.
 func resolveDefaultAdvanceTarget(ctx context.Context, entityType string, info *services.NextStatusInfo) (string, error) {
-	if !isParkingStatus(entityType, info.CurrentStatus) {
-		return services.FirstTransitionTarget(info), nil
+	if info == nil || !isParkingStatus(entityType, info.CurrentStatus) {
+		return services.FirstTransitionTarget(info)
 	}
 	return newAdvanceTargetResolver().DefaultAdvanceTarget(ctx, info)
 }

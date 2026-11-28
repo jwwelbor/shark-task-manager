@@ -221,6 +221,43 @@ func TestParkingResume_A2_MissingIdentity(t *testing.T) {
 	}
 }
 
+// A2: a call without next-status info is an error, not a panic.
+func TestParkingResume_A2_NilInfoIsAnError(t *testing.T) {
+	f := newResumeFixture(t, resumeWorkflow(t))
+	var target string
+	var err error
+	require.NotPanics(t, func() { target, err = f.service.DefaultAdvanceTarget(context.Background(), nil) })
+	require.EqualError(t, err, "no next-status info")
+	assert.Empty(t, target)
+	assert.Empty(t, f.repo.reads)
+	assert.Empty(t, f.historyReads)
+}
+
+// A4: the exported default pick reports the first transition or why it cannot.
+func TestParkingResume_A4_FirstTransitionTarget(t *testing.T) {
+	empty := resumeInfo("build")
+	empty.AvailableTransitions = nil
+	cases := map[string]struct {
+		info           *NextStatusInfo
+		want, wantFail string
+	}{
+		"first_listed":   {resumeInfo("build"), "alpha", ""},
+		"nil_info":       {nil, "", "no next-status info"},
+		"no_transitions": {empty, "", `no transitions available from status "build"`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := FirstTransitionTarget(tc.info)
+			assert.Equal(t, tc.want, got)
+			if tc.wantFail == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, tc.wantFail)
+		})
+	}
+}
+
 // A4: non-parking and legacy workflows keep the first transition without reads.
 func TestParkingResume_A4_NonParkingReadsNothing(t *testing.T) {
 	legacy := &config.WorkflowConfig{StatusFlow: map[string][]string{

@@ -15,10 +15,16 @@ import (
 // parked entity should resume.
 var ErrParkingResumeUnresolved = errors.New("resume target unresolved")
 
-// FirstTransitionTarget returns the default of a non-parking step. info must
-// list at least one transition.
-func FirstTransitionTarget(info *NextStatusInfo) string {
-	return info.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+// FirstTransitionTarget returns the default of a non-parking step. It returns
+// an error when info is nil or lists no transition.
+func FirstTransitionTarget(info *NextStatusInfo) (string, error) {
+	if info == nil {
+		return "", errors.New("no next-status info")
+	}
+	if len(info.AvailableTransitions) == 0 {
+		return "", fmt.Errorf("no transitions available from status %q", info.CurrentStatus)
+	}
+	return info.AvailableTransitions[0].TargetStatus, nil //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
 }
 
 // ParkingResumeService chooses the default target of a plain advance. A parking
@@ -43,15 +49,15 @@ func NewParkingResumeService(workflowSvc *workflow.Service, registry *EntityRegi
 // step it is the step the entity was parked from; otherwise it is the first
 // listed transition and nothing is read. Every failure returns an empty target.
 func (s *ParkingResumeService) DefaultAdvanceTarget(ctx context.Context, info *NextStatusInfo) (string, error) {
+	if info == nil {
+		return FirstTransitionTarget(info)
+	}
 	if info.EntityType == "" {
 		return "", unresolvedResume(info, errors.New("no entity type"))
 	}
 	levelWorkflow := s.workflowSvc.ForLevel(string(info.EntityType))
 	if !levelWorkflow.IsParkingStatus(info.CurrentStatus) {
-		if len(info.AvailableTransitions) == 0 {
-			return "", fmt.Errorf("no transitions available from status %q", info.CurrentStatus)
-		}
-		return FirstTransitionTarget(info), nil
+		return FirstTransitionTarget(info)
 	}
 	rows, err := s.newestFirstHistory(ctx, info)
 	if err != nil {
