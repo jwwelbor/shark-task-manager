@@ -41,7 +41,7 @@ var preservedScanCases = []markupScanCase{
 	{name: "removed tag does not join its neighbours", input: "<ta<br>sk>"},
 }
 
-func TestUnrenderedTokens_B090Markup(t *testing.T) {
+func TestUnrenderedTokensB090Markup(t *testing.T) {
 	groups := map[string][]markupScanCase{
 		"A1": ordinaryMarkupCases,
 		"A2": genuineBesideMarkupCases,
@@ -57,7 +57,7 @@ func TestUnrenderedTokens_B090Markup(t *testing.T) {
 }
 
 // B090 A4: the hard agent-body guard shares the soft warning's definition.
-func TestRenderAndLintAgentBody_B090Markup(t *testing.T) {
+func TestRenderAndLintAgentBodyB090Markup(t *testing.T) {
 	vars := map[string]string{"id": "B090"}
 
 	t.Run("accepts ordinary markup unchanged", func(t *testing.T) {
