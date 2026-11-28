@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config/workflow"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func loadEmbeddedMultiLevelWorkflow(t *testing.T) *workflow.MultiLevelWorkflow {
@@ -30,20 +32,19 @@ func loadEmbeddedMultiLevelWorkflow(t *testing.T) *workflow.MultiLevelWorkflow {
 func TestEmbeddedWorkflows_DisplayTokensUnique(t *testing.T) {
 	mlw := loadEmbeddedMultiLevelWorkflow(t)
 	for _, entityType := range workflow.EntityTypes() {
-		wfCfg := mlw.GetWorkflowForLevel(entityType)
-		if wfCfg == nil {
-			t.Fatalf("missing workflow for %q", entityType)
-		}
-		seen := make(map[string]string)
-		for status, meta := range wfCfg.StatusMetadata {
-			if meta.DisplayToken == "" {
-				continue
+		t.Run(entityType, func(t *testing.T) {
+			wfCfg := mlw.GetWorkflowForLevel(entityType)
+			require.NotNil(t, wfCfg)
+			seen := make(map[string]string)
+			for status, meta := range wfCfg.StatusMetadata {
+				if meta.DisplayToken == "" {
+					continue
+				}
+				prev, dup := seen[meta.DisplayToken]
+				assert.False(t, dup, "duplicate display_token %q on %q and %q", meta.DisplayToken, prev, status)
+				seen[meta.DisplayToken] = status
 			}
-			if prev, dup := seen[meta.DisplayToken]; dup {
-				t.Errorf("%s workflow: duplicate display_token %q on %q and %q", entityType, meta.DisplayToken, prev, status)
-			}
-			seen[meta.DisplayToken] = status
-		}
+		})
 	}
 }
 
@@ -61,16 +62,14 @@ func TestEmbeddedWorkflows_DisplayTokensAligned(t *testing.T) {
 
 	mlw := loadEmbeddedMultiLevelWorkflow(t)
 	for entityType, steps := range expected {
-		wfCfg := mlw.GetWorkflowForLevel(entityType)
-		for step, wantToken := range steps {
-			meta, ok := wfCfg.StatusMetadata[step]
-			if !ok {
-				t.Errorf("%s workflow: missing step %q", entityType, step)
-				continue
+		t.Run(entityType, func(t *testing.T) {
+			wfCfg := mlw.GetWorkflowForLevel(entityType)
+			require.NotNil(t, wfCfg)
+			for step, wantToken := range steps {
+				meta, ok := wfCfg.StatusMetadata[step]
+				require.True(t, ok, "missing step %q", step)
+				assert.Equal(t, wantToken, meta.DisplayToken, "step %q", step)
 			}
-			if meta.DisplayToken != wantToken {
-				t.Errorf("%s.%s display_token = %q, want %q", entityType, step, meta.DisplayToken, wantToken)
-			}
-		}
+		})
 	}
 }

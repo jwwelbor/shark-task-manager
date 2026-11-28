@@ -89,7 +89,7 @@ func TestSprintBacklog_OrderedViewPrintsSortedLegendForPresentStatuses(t *testin
 		},
 	})
 
-	assert.Contains(t, output, "DEV")
+	assert.Regexp(t, `E07-F01-001[^\n]*DEV`, output, "row ST column shows the token")
 	assert.Contains(t, output, "ST: CMP=completed  DEV=development")
 	assert.NotContains(t, output, "DFT=draft")
 }
@@ -127,7 +127,7 @@ func TestSprintBacklog_GroupedViewPrintsLegendWithFallbackTokens(t *testing.T) {
 		},
 	})
 
-	assert.Contains(t, output, "RFR")
+	assert.Regexp(t, `E07-F01-001[^\n]*RFR`, output, "row ST column shows the token")
 	assert.Contains(t, output, "ST: CMP=completed  RFR=ready_for_review")
 	assert.NotContains(t, output, "TOD=todo")
 }

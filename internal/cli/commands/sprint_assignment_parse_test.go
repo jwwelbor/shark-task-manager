@@ -29,6 +29,8 @@ func TestParseReorderTarget(t *testing.T) {
 		{name: "top and bottom", flags: []string{"top", "bottom"}, wantErr: "mutually exclusive"},
 		{name: "missing", wantErr: "specify a position"},
 		{name: "not a number", args: []string{"x"}, wantErr: "positive integer"},
+		{name: "trailing characters", args: []string{"3abc"}, wantErr: "positive integer"},
+		{name: "zero", args: []string{"0"}, wantErr: "positive integer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := &cobra.Command{}
@@ -86,6 +88,37 @@ func TestParseSprintBulkAdd(t *testing.T) {
 			assert.Equal(t, tc.want, parseSprintBulkAdd(cmd))
 		})
 	}
+}
+
+// A bulk run must carry the sprint and the operator's override reason through
+// to the service, or blocked work cannot be admitted in bulk.
+func TestRunSprintAdd_BulkForwardsSprintAndOverrideReason(t *testing.T) {
+	var got services.BulkAddInput
+	originalSvc := sprintAssignmentSvcOverride
+	t.Cleanup(func() { sprintAssignmentSvcOverride = originalSvc })
+	sprintAssignmentSvcOverride = &MockSprintService{
+		BulkAddToSprintFunc: func(_ context.Context, input services.BulkAddInput) (*services.BulkAddResult, error) {
+			got = input
+			return &services.BulkAddResult{}, nil
+		},
+	}
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.Flags().String("bulk", "", "")
+	cmd.Flags().Bool("bulk-bugs", false, "")
+	cmd.Flags().String("override-reason", "", "")
+	cmd.Flags().Int("at", 0, "")
+	require.NoError(t, cmd.Flags().Set("bulk-bugs", "true"))
+	require.NoError(t, cmd.Flags().Set("override-reason", "prerequisite lands this sprint"))
+
+	_, err := captureStdoutForTest(t, func() error { return runSprintAdd(cmd, []string{"S001"}) })
+
+	require.NoError(t, err)
+	assert.Equal(t, services.BulkAddInput{
+		SprintKey:      "S001",
+		EntityTypes:    []string{"bug"},
+		OverrideReason: "prerequisite lands this sprint",
+	}, got)
 }
 
 // Agents parse `sprint next --json`; an empty queue must be the literal null.

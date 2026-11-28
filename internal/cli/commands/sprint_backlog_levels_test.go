@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -14,18 +15,23 @@ import (
 func TestResolveBacklogStatus_UsesEntityLevelWorkflow(t *testing.T) {
 	setupBacklogLegendWorkflow(t, `{}`)
 
+	// Status and token pairs differ from the task-workflow result where the
+	// level has such a status, so routing to the wrong workflow fails.
 	for _, tc := range []struct{ entityType, status, token string }{
 		{"epic", "feature_review", "FRV"},
 		{"feature", "specification", "SPC"},
 		{"feature", "task_generation", "TGN"},
 		{"task", "development", "DEV"},
-		{"bug", "development", "DEV"},
-		{"change_card", "development", "DEV"},
+		{"bug", "repair_plan", "PLN"},
+		{"change", "code_review", "CRV"},
+		{"change_card", "research", "RSR"},
 		{"tech_debt", "resolved", "CMP"},
 	} {
-		token, color := resolveBacklogStatus(&services.BacklogItemView{EntityType: tc.entityType, Status: tc.status})
-		assert.Equal(t, tc.token, token, "%s %s", tc.entityType, tc.status)
-		assert.NotEmpty(t, color, "%s %s", tc.entityType, tc.status)
+		t.Run(tc.entityType+"/"+tc.status, func(t *testing.T) {
+			token, color := resolveBacklogStatus(&services.BacklogItemView{EntityType: tc.entityType, Status: tc.status})
+			require.Equal(t, tc.token, token)
+			require.NotEmpty(t, color)
+		})
 	}
 }
 

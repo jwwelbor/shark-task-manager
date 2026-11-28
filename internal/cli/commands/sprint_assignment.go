@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
@@ -185,9 +186,8 @@ func parseReorderTarget(cmd *cobra.Command, args []string) (services.ReorderTarg
 
 // parsePositionArg converts a string position argument to an int, returning a user-friendly error.
 func parsePositionArg(s string) (int, error) {
-	var p int
-	_, err := fmt.Sscanf(s, "%d", &p)
-	if err != nil {
+	p, err := strconv.Atoi(s)
+	if err != nil || p < 1 {
 		return 0, fmt.Errorf("position must be a positive integer, got %q", s)
 	}
 	return p, nil

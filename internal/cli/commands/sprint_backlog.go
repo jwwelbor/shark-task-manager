@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
+	"github.com/jwwelbor/shark-task-manager/internal/entitytype"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	wf "github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/spf13/cobra"
@@ -94,20 +95,10 @@ var (
 )
 
 func workflowLevelForBacklogEntityType(entityType string) string {
-	switch strings.ToLower(entityType) {
-	case "epic":
-		return wf.LevelEpic
-	case "feature":
-		return wf.LevelFeature
-	case "bug":
-		return wf.LevelBug
-	case "change", "change_card":
-		return wf.LevelChange
-	case "tech_debt":
-		return wf.LevelTechDebt
-	default:
-		return wf.LevelTask
+	if level, ok := entitytype.NormalizeWorkflowLevel(entityType); ok {
+		return level
 	}
+	return wf.LevelTask
 }
 
 func fallbackStatusToken(status string) string {
