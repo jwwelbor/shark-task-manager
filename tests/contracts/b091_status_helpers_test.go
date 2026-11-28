@@ -9,25 +9,59 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
+// b091Build holds the one shark binary the B091 tests share. TestMain removes
+// its directory after the package's tests have run.
+var b091Build struct {
+	once        sync.Once
+	dir, binary string
+	err         error
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if b091Build.dir != "" {
+		if err := os.RemoveAll(b091Build.dir); err != nil {
+			fmt.Fprintf(os.Stderr, "remove B091 build directory: %v\n", err)
+		}
+	}
+	os.Exit(code)
+}
+
+// b091Binary returns the shark binary, building it on the first call. The
+// binary outlives the calling test, so it is not placed in t.TempDir().
 func b091Binary(t *testing.T) string {
 	t.Helper()
+	b091Build.once.Do(func() { b091Build.binary, b091Build.err = b091BuildShark() })
+	require.NoError(t, b091Build.err)
+	return b091Build.binary
+}
+
+func b091BuildShark() (string, error) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
-	require.NoError(t, err)
-	binary := filepath.Join(t.TempDir(), "shark")
+	if err != nil {
+		return "", fmt.Errorf("locate module root: %w", err)
+	}
+	if b091Build.dir, err = os.MkdirTemp("", "b091-shark-"); err != nil {
+		return "", fmt.Errorf("create build directory: %w", err)
+	}
+	binary := filepath.Join(b091Build.dir, "shark")
 	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/shark")
 	build.Dir = root
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, string(out))
-	return binary
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build shark: %w: %s", err, out)
+	}
+	return binary, nil
 }
 
 type b091Project struct {
