@@ -141,8 +141,7 @@ var tdTriageCmd = &cobra.Command{
 	Use:   "triage <key>",
 	Short: "Triage a tech-debt item",
 	Long: `Triage a tech-debt item by setting severity, category, and effort estimate.
-Advances status from 'identified' to 'triaged' if currently in 'identified' status.
-If already past 'identified', updates fields without changing status.
+Triage does not change status. Use 'shark status advance <key>' to move the item through its workflow.
 
 Examples:
   shark td triage TD-001 --severity=high

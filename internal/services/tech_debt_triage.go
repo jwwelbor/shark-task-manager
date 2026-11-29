@@ -8,8 +8,7 @@ import (
 )
 
 // TriageTechDebt triages a tech-debt item by setting category, severity, and effort estimate.
-// It advances the status from "identified" to "research" if currently in "identified" status.
-// If already past "identified", it updates fields without changing status.
+// It never changes status: status changes go through `shark status advance`.
 func (s *TechDebtService) TriageTechDebt(ctx context.Context, key string, input TriageTechDebtInput) (*models.TechDebt, error) {
 	td, err := s.repo.GetByKey(ctx, key)
 	if err != nil {
@@ -35,15 +34,6 @@ func (s *TechDebtService) TriageTechDebt(ctx context.Context, key string, input 
 
 	if input.EffortEstimate != "" {
 		td.EffortEstimate = &input.EffortEstimate
-	}
-
-	// Classification is captured first; the item then enters mandatory research.
-	validTransitions := s.workflowSvc.GetValidTransitions(string(td.Status))
-	for _, t := range validTransitions {
-		if t == "research" {
-			td.Status = "research"
-			break
-		}
 	}
 
 	if err := s.repo.Update(ctx, td); err != nil {
