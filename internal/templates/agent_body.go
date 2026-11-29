@@ -29,10 +29,17 @@ func (e *UnrenderedTokenError) Error() string {
 
 // agentBodyTokenRe matches `<token>` placeholders embedded in agent body
 // files. Tokens use a lowercase, underscore- or dash-separated name. The
-// pattern intentionally rejects whitespace, uppercase, and punctuation so
-// HTML-like substrings (e.g. `<br>`, `<div class="x">`) never match by
-// accident.
+// pattern rejects whitespace, uppercase, and punctuation (e.g.
+// `<div class="x">`, `<br/>`), but bare HTML tags such as `<br>` or `<p>` do
+// match it. Scans therefore remove ordinary markup first (prepTokenScan).
 var agentBodyTokenRe = regexp.MustCompile(`<([a-z][a-z0-9_-]*)>`)
+
+// markupTagRe matches lowercase `</name>` tags (first group) and `<name>` or
+// `<name attributes>` tags (second group).
+var markupTagRe = regexp.MustCompile(`<(?:/([a-z][a-z0-9_-]*)|([a-z][a-z0-9_-]*)(?:\s[^<>]*)?)>`)
+
+// voidLayoutTags are the tags that are ordinary markup without a closing tag.
+var voidLayoutTags = map[string]bool{"br": true, "hr": true, "wbr": true}
 
 // RenderAgentBody substitutes `<token>` placeholders in body with values from
 // vars. Tokens are matched against the placeholder map two ways:
@@ -91,8 +98,11 @@ var inlineCodeRe = regexp.MustCompile("`[^`]*`")
 // placeholder slipped through every rendering pass.
 //
 // Only the angle-bracket token shape is considered (lowercase, underscore-
-// or dash-separated). Other `<…>` runs (HTML tags, comparisons, generics)
-// are ignored.
+// or dash-separated), so `<…>` runs of any other shape are ignored. Ordinary
+// markup is ignored too: `<br>`, `<hr>`, `<wbr>`, and an opening tag with a
+// matching closing tag. A closing tag matches the most recently opened,
+// unmatched tag of the same name before it. Text between the two is still
+// scanned, and a lone opening tag such as `<p>` is still reported.
 //
 // Tokens inside fenced code blocks (``` … ```) or inline code spans
 // (` … `) are skipped — authors routinely write `<example>` inside markdown
@@ -107,11 +117,11 @@ func FirstUnrenderedToken(s string) (string, bool) {
 	return match, match != ""
 }
 
-// prepTokenScan applies the shared code-aware prep pass (fast-path check,
-// fenced-code-block stripping, inline-code-span stripping) used by
-// FirstUnrenderedToken and UnrenderedTokens before either runs its regex
-// match. Centralizing prep here — instead of each function repeating it —
-// keeps the two functions' definitions of "exposed token" in sync without
+// prepTokenScan applies the shared prep pass (fast-path check,
+// fenced-code-block stripping, inline-code-span stripping, ordinary-markup
+// stripping) used by FirstUnrenderedToken and UnrenderedTokens before either
+// runs its regex match. Centralizing prep here — instead of each function
+// repeating it — keeps the two functions' definitions of "exposed token" in sync without
 // forcing FirstUnrenderedToken through UnrenderedTokens' full FindAllString
 // + dedup pass, which would do more work than a first-match lookup needs.
 // ok is false when the fast path rules out any token shape.
@@ -121,14 +131,55 @@ func prepTokenScan(s string) (scanned string, ok bool) {
 	}
 	scanned = stripFencedCodeBlocks(s)
 	scanned = inlineCodeRe.ReplaceAllString(scanned, "")
-	return scanned, true
+	return stripMarkupTags(scanned), true
+}
+
+// stripMarkupTags returns s with each ordinary markup tag replaced by a space,
+// so the text on either side can never join into a new token.
+func stripMarkupTags(s string) string {
+	tags := markupTagRe.FindAllStringSubmatchIndex(s, -1)
+	drop := ordinaryMarkup(s, tags)
+	var out strings.Builder
+	end := 0
+	for i, tag := range tags {
+		if drop[i] {
+			out.WriteString(s[end:tag[0]])
+			out.WriteString(" ")
+			end = tag[1]
+		}
+	}
+	out.WriteString(s[end:])
+	return out.String()
+}
+
+// ordinaryMarkup reports which of the markupTagRe matches in s are void layout
+// tags or opening tags consumed by a later closing tag of the same name.
+func ordinaryMarkup(s string, tags [][]int) []bool {
+	drop := make([]bool, len(tags))
+	open := make(map[string][]int)
+	for i, tag := range tags {
+		if tag[2] >= 0 { // closing tag
+			name := s[tag[2]:tag[3]]
+			if last := len(open[name]) - 1; last >= 0 {
+				drop[open[name][last]] = true
+				open[name] = open[name][:last]
+			}
+			continue
+		}
+		if name := s[tag[4]:tag[5]]; voidLayoutTags[name] {
+			drop[i] = true
+		} else {
+			open[name] = append(open[name], i)
+		}
+	}
+	return drop
 }
 
 // CountUnrenderedTokens returns the number of `<token>` placeholders still
-// present in s after all rendering passes, using the same code-aware scan as
-// FirstUnrenderedToken: tokens inside fenced code blocks (``` … ```) or inline
-// code spans (` … `) are skipped, since authors routinely write `<example>`
-// tokens as documentation prose.
+// present in s after all rendering passes, using the same scan as
+// FirstUnrenderedToken: ordinary markup is skipped, and so are tokens inside
+// fenced code blocks (``` … ```) or inline code spans (` … `), since authors
+// routinely write `<example>` tokens as documentation prose.
 //
 // This is the canonical counter for the shark.next "unresolved_placeholders"
 // span attribute and operator warning. It shares FirstUnrenderedToken's
@@ -140,12 +191,12 @@ func CountUnrenderedTokens(s string) int {
 }
 
 // UnrenderedTokens returns every distinct surviving `<token>` placeholder in
-// s, in order of first appearance, using the same code-aware scan as
-// FirstUnrenderedToken and CountUnrenderedTokens: tokens inside fenced code
-// blocks (``` … ```) or inline code spans (` … `) are skipped. This is the
-// canonical source for the shark.next "unresolved_placeholders" response
-// field — unlike CountUnrenderedTokens, it preserves the token identities
-// (e.g. "<task_id>") so callers can report which placeholders are still
+// s, in order of first appearance, using the same scan as
+// FirstUnrenderedToken and CountUnrenderedTokens: ordinary markup is skipped,
+// and so are tokens inside fenced code blocks (``` … ```) or inline code spans
+// (` … `). This is the canonical source for the shark.next
+// "unresolved_placeholders" response field — unlike CountUnrenderedTokens, it
+// preserves the token identities (e.g. "<task_id>") so callers can report which placeholders are still
 // unfilled, not just how many. A token referenced more than once in s (e.g.
 // "<task_id>" appearing twice) is reported once.
 func UnrenderedTokens(s string) []string {
