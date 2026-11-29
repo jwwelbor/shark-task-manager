@@ -27,6 +27,7 @@ var ordinaryMarkupCases = []markupScanCase{
 	{name: "paired name with dash", input: "<my-tag>x</my-tag>"},
 	{name: "paired name with underscore", input: "<my_tag>x</my_tag>"},
 	{name: "attributed pair inside a pair", input: `<div><span class="a">x</span></div>`},
+	{name: "paired name starting with the last letter", input: "<z>x</z>"},
 }
 
 // B090 A2: markup removal must not hide a genuine placeholder.
@@ -41,6 +42,9 @@ var genuineBesideMarkupCases = []markupScanCase{
 	{name: "token in attribute position", input: `<a href="<url>">x</a>`, want: []string{"<url>"}},
 	{name: "closing tag needs its opening bracket", input: "<task_id> /task_id>", want: []string{"<task_id>"}},
 	{name: "unterminated closing tag pairs nothing", input: "<task_id> </task_id", want: []string{"<task_id>"}},
+	{name: "space before the final bracket closes nothing", input: "<task_id> </task_id >", want: []string{"<task_id>"}},
+	{name: "space after the slash closes nothing", input: "<task_id> </ task_id>", want: []string{"<task_id>"}},
+	{name: "repeated slash closes nothing", input: "<task_id> <//task_id>", want: []string{"<task_id>"}},
 }
 
 // B090 A3: shapes whose result the repair keeps, plus the removal boundary.
