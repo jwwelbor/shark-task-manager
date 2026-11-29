@@ -13,16 +13,21 @@ import (
 
 // Operation kinds, per architecture.md step 7's suboperation identity list.
 const (
-	kindGateSummary = "gate_summary"
-	kindFinding     = "finding"
-	kindSweep       = "sweep"
-	kindImpact      = "impact"
-	kindKickback    = "kickback"
+	kindGateSummary      = "gate_summary"
+	kindNoKickbackReason = "no_kickback_reason"
+	kindFinding          = "finding"
+	kindSweep            = "sweep"
+	kindImpact           = "impact"
+	kindKickback         = "kickback"
 )
 
 // gateSummaryIdentity is the literal singleton item identity for the one
 // gate-summary/evidence note per run.
 const gateSummaryIdentity = "gate_summary"
+
+// noKickbackReasonIdentity is the literal singleton item identity for the
+// optional no_kickback_reason note.
+const noKickbackReasonIdentity = "no_kickback_reason"
 
 // Note types this package writes. Sweep and impact notes intentionally reuse
 // the "reference" type with bounded record_kind metadata (REQ-F-002); no new
@@ -122,13 +127,35 @@ func (op operation) contentDigest() string {
 }
 
 // buildOperations derives the full REQ-F-002 ordered operation list from a
-// validated GateResult: gate-summary, findings, sweeps, impacts, then
-// kickbacks. The order and item identities are exactly architecture.md
-// step 7's contract.
+// validated GateResult: gate-summary, the no-kickback reason when present,
+// findings, sweeps, impacts, then kickbacks. The order and item identities are
+// exactly architecture.md step 7's contract.
 func buildOperations(result *gateresult.GateResult, summary string) []operation {
-	ops := make([]operation, 0, 1+len(result.Findings)+len(result.RemediationSweeps)+len(result.ChangeImpacts)+len(result.Kickbacks))
+	// Capacity includes the gate summary and the optional reason note.
+	ops := make([]operation, 0, 2+len(result.Findings)+len(result.RemediationSweeps)+len(result.ChangeImpacts)+len(result.Kickbacks))
 
-	ops = append(ops, operation{
+	ops = append(ops, gateSummaryOperation(summary))
+	if result.NoKickbackReason != "" {
+		ops = append(ops, noKickbackReasonOperation(result.NoKickbackReason))
+	}
+	for _, f := range result.Findings {
+		ops = append(ops, findingOperation(f))
+	}
+	for _, s := range result.RemediationSweeps {
+		ops = append(ops, sweepOperation(s))
+	}
+	for _, c := range result.ChangeImpacts {
+		ops = append(ops, impactOperation(c))
+	}
+	for _, k := range result.Kickbacks {
+		ops = append(ops, kickbackOperation(k))
+	}
+
+	return ops
+}
+
+func gateSummaryOperation(summary string) operation {
+	return operation{
 		kind:         kindGateSummary,
 		itemIdentity: gateSummaryIdentity,
 		noteType:     noteTypeReview,
@@ -136,59 +163,73 @@ func buildOperations(result *gateresult.GateResult, summary string) []operation 
 		metadata: map[string]interface{}{
 			metaRecordKind: kindGateSummary,
 		},
-	})
-
-	for _, f := range result.Findings {
-		ops = append(ops, operation{
-			kind:         kindFinding,
-			itemIdentity: f.Fingerprint,
-			noteType:     noteTypeReviewFinding,
-			content:      findingContent(f),
-			metadata:     findingMetadata(f),
-		})
 	}
+}
 
-	for _, s := range result.RemediationSweeps {
-		ops = append(ops, operation{
-			kind:         kindSweep,
-			itemIdentity: s.ClassKey,
-			noteType:     noteTypeReference,
-			content:      sweepContent(s),
-			metadata: map[string]interface{}{
-				metaRecordKind:   recordKindSweep,
-				metaClassKey:     s.ClassKey,
-				"status":         s.Status,
-				"matching_count": s.MatchingCount,
-				"open_count":     s.OpenCount,
-			},
-		})
+// noKickbackReasonOperation records the worker's explanation as its own review
+// note. Folding it into the gate summary would change that note's content
+// digest for a run that is already pending.
+func noKickbackReasonOperation(reason string) operation {
+	return operation{
+		kind:         kindNoKickbackReason,
+		itemIdentity: noKickbackReasonIdentity,
+		noteType:     noteTypeReview,
+		content:      fmt.Sprintf("[%s] %s", kindNoKickbackReason, reason),
+		metadata: map[string]interface{}{
+			metaRecordKind: kindNoKickbackReason,
+		},
 	}
+}
 
-	for _, c := range result.ChangeImpacts {
-		ops = append(ops, operation{
-			kind:         kindImpact,
-			itemIdentity: impactIdentity(c.SourceKind, c.SourceKey),
-			noteType:     noteTypeReference,
-			content:      impactContent(c),
-			metadata: map[string]interface{}{
-				metaRecordKind: recordKindImpact,
-				metaSourceKind: c.SourceKind,
-				metaSourceKey:  c.SourceKey,
-				"status":       c.Status,
-			},
-		})
+func findingOperation(f gateresult.Finding) operation {
+	return operation{
+		kind:         kindFinding,
+		itemIdentity: f.Fingerprint,
+		noteType:     noteTypeReviewFinding,
+		content:      findingContent(f),
+		metadata:     findingMetadata(f),
 	}
+}
 
-	for i := range result.Kickbacks {
-		k := result.Kickbacks[i]
-		ops = append(ops, operation{
-			kind:         kindKickback,
-			itemIdentity: k.EntityKey,
-			kickback:     &k,
-		})
+func sweepOperation(s gateresult.DefectClassSweep) operation {
+	return operation{
+		kind:         kindSweep,
+		itemIdentity: s.ClassKey,
+		noteType:     noteTypeReference,
+		content:      sweepContent(s),
+		metadata: map[string]interface{}{
+			metaRecordKind:   recordKindSweep,
+			metaClassKey:     s.ClassKey,
+			"status":         s.Status,
+			"matching_count": s.MatchingCount,
+			"open_count":     s.OpenCount,
+		},
 	}
+}
 
-	return ops
+func impactOperation(c gateresult.ChangeImpactSet) operation {
+	return operation{
+		kind:         kindImpact,
+		itemIdentity: impactIdentity(c.SourceKind, c.SourceKey),
+		noteType:     noteTypeReference,
+		content:      impactContent(c),
+		metadata: map[string]interface{}{
+			metaRecordKind: recordKindImpact,
+			metaSourceKind: c.SourceKind,
+			metaSourceKey:  c.SourceKey,
+			"status":       c.Status,
+		},
+	}
+}
+
+// kickbackOperation takes the kickback by value so the operation does not
+// alias the result's slice.
+func kickbackOperation(k gateresult.Kickback) operation {
+	return operation{
+		kind:         kindKickback,
+		itemIdentity: k.EntityKey,
+		kickback:     &k,
+	}
 }
 
 // impactIdentity combines source_kind and source_key into one stable item
