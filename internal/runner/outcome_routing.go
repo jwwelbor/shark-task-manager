@@ -5,30 +5,55 @@ package runner
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
-// targetStatusForDispatch resolves a worker's optional semantic outcome to a
-// configured status. Existing prompts that do not emit an outcome retain the
-// pass-first transition contract.
-func targetStatusForDispatch(nextInfo *services.NextStatusInfo, stdout string) (string, error) {
+// blockedOutcome is the route-vocabulary key that holds an entity whose worker
+// gave no verdict.
+const blockedOutcome = "blocked"
+
+// targetStatusForDispatch resolves a legacy worker reply to a target status and
+// the outcome key that selected it. An explicit outcome resolves against the
+// post-dispatch nextInfo. Without one, a step that declares outcomes holds the
+// entity at the dispatched step's "blocked" target; a step without outcomes
+// (a legacy status_flow workflow) keeps the pass-first transition and reports
+// no key.
+func targetStatusForDispatch(stepInfo, nextInfo *services.NextStatusInfo, stdout string) (string, string, error) {
 	if len(nextInfo.AvailableTransitions) == 0 {
-		return "", fmt.Errorf("no transition is available")
+		return "", "", fmt.Errorf("no transition is available")
 	}
 	outcome, specified, err := recommendedOutcome(stdout)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if !specified {
-		return nextInfo.AvailableTransitions[0].TargetStatus, nil //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+	if specified {
+		key := strings.ToLower(outcome)
+		target, ok := nextInfo.Outcomes[key]
+		if !ok {
+			return "", "", fmt.Errorf("agent recommended unknown outcome %q", outcome)
+		}
+		return target, key, nil
 	}
-	target, ok := nextInfo.Outcomes[strings.ToLower(outcome)]
+	if len(stepInfo.Outcomes) == 0 {
+		return nextInfo.AvailableTransitions[0].TargetStatus, "", nil //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+	}
+	return heldTarget(stepInfo)
+}
+
+// heldTarget routes a reply without an outcome to the dispatched step's blocked
+// target, read from the step pinned before dispatch so a mid-dispatch move
+// cannot change the default.
+func heldTarget(stepInfo *services.NextStatusInfo) (string, string, error) {
+	target, ok := stepInfo.Outcomes[blockedOutcome]
 	if !ok {
-		return "", fmt.Errorf("agent recommended unknown outcome %q", outcome)
+		return "", "", fmt.Errorf("agent reply has no outcome line and step %q has no %q outcome", stepInfo.CurrentStatus, blockedOutcome)
 	}
-	return target, nil
+	slog.Warn("worker reply has no outcome line; holding the entity",
+		"entity_key", stepInfo.EntityKey, "status", stepInfo.CurrentStatus, "target_status", target)
+	return target, blockedOutcome, nil
 }
 
 // guardedTransitionOptions supplies the runner's lease and observed source
@@ -53,48 +78,70 @@ func guardedTransitionOptions(runOpts RunOptions, fromStatus, targetStatus strin
 
 // recommendedOutcome extracts the explicit final worker recommendation. It
 // intentionally accepts only a whole trimmed line so prose mentioning the
-// phrase cannot alter the workflow route.
+// phrase cannot alter the workflow route. Decorated lines are not parsed.
 //
 // It also accepts the shark-rider worker-return contract's JSON alternative,
 // `{"outcome": "<key>"}` — but only when the last non-empty stdout line is
 // that JSON object. This lets workers put a human-readable summary before the
 // machine-readable final line while ensuring an outcome-shaped example earlier
-// in prose or a fenced block does not alter the workflow route.
+// in prose or a fenced block does not alter the workflow route. A bare outcome
+// line takes precedence over the JSON object.
 //
-// A non-nil error means the worker's stdout was recognized as an attempted
-// JSON outcome object (it starts with `{`) but failed to parse, or the
-// `outcome` field was the wrong type. B046 was filed because a malformed
-// outcome silently fell through to the pass-first target instead of
-// surfacing a parse error; this mirrors parseQuestionResponseHandoff's
-// fail-loud behavior on invalid JSON rather than repeating that mistake.
+// A non-nil error means the bare lines disagree, or the worker's stdout was
+// recognized as an attempted JSON outcome object (it starts with `{`) but
+// failed to parse, or the `outcome` field was the wrong type. B046 was filed
+// because a malformed outcome silently fell through to the pass-first target
+// instead of surfacing a parse error; this mirrors
+// parseQuestionResponseHandoff's fail-loud behavior on invalid JSON rather than
+// repeating that mistake.
 func recommendedOutcome(stdout string) (string, bool, error) {
+	outcome, specified, err := outcomeFromLines(stdout)
+	if err != nil || specified {
+		return outcome, specified, err
+	}
+	return outcomeFromFinalJSON(stdout)
+}
+
+// outcomeFromLines reads every bare outcome line. They must all agree, ignoring
+// case: taking the first or the last one could turn a held verdict into a pass
+// when a reply quotes an example.
+func outcomeFromLines(stdout string) (string, bool, error) {
 	const prefix = "recommended outcome:"
+	outcome, found := "", false
 	for _, line := range strings.Split(stdout, "\n") {
 		line = strings.TrimSpace(line)
-		if len(line) >= len(prefix) && strings.EqualFold(line[:len(prefix)], prefix) {
-			return strings.TrimSpace(line[len(prefix):]), true, nil
+		if len(line) < len(prefix) || !strings.EqualFold(line[:len(prefix)], prefix) {
+			continue
 		}
+		value := strings.TrimSpace(line[len(prefix):])
+		if found && !strings.EqualFold(value, outcome) {
+			return "", false, fmt.Errorf("conflicting outcome lines in worker stdout: %q and %q", outcome, value)
+		}
+		outcome, found = value, true
 	}
+	return outcome, found, nil
+}
 
+// outcomeFromFinalJSON reads the JSON alternative from the last non-empty line.
+func outcomeFromFinalJSON(stdout string) (string, bool, error) {
 	var lastNonEmpty string
 	for _, line := range strings.Split(stdout, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			lastNonEmpty = line
 		}
 	}
-	if strings.HasPrefix(lastNonEmpty, "{") {
-		var body struct {
-			Outcome string `json:"outcome"`
-		}
-		if err := json.Unmarshal([]byte(lastNonEmpty), &body); err != nil {
-			return "", false, fmt.Errorf("invalid JSON outcome in worker stdout: %w", err)
-		}
-		// Report as specified even when empty, matching the text-line
-		// format: an empty/unrecognized outcome fails loud downstream in
-		// targetStatusForDispatch's outcome lookup rather than silently
-		// falling back to the pass-first transition.
-		return strings.TrimSpace(body.Outcome), true, nil
+	if !strings.HasPrefix(lastNonEmpty, "{") {
+		return "", false, nil
 	}
-
-	return "", false, nil
+	var body struct {
+		Outcome string `json:"outcome"`
+	}
+	if err := json.Unmarshal([]byte(lastNonEmpty), &body); err != nil {
+		return "", false, fmt.Errorf("invalid JSON outcome in worker stdout: %w", err)
+	}
+	// Report as specified even when empty, matching the text-line
+	// format: an empty/unrecognized outcome fails loud downstream in
+	// targetStatusForDispatch's outcome lookup rather than silently
+	// falling back to the pass-first transition.
+	return strings.TrimSpace(body.Outcome), true, nil
 }

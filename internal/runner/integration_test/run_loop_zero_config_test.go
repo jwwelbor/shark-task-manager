@@ -40,6 +40,12 @@ func TestRunLoop_ZeroConfig_ResolvesEmbeddedWorkflowAndCompletes(t *testing.T) {
 	// Seed a task in "draft" status (the embedded workflow's start status).
 	env.SeedTask(ctx, "IT-E01", "IT-E01-F01", "IT-E01-F01-001", "Implement feature", "draft")
 
+	// A route-based step advances only on a bare outcome line; the shared mock
+	// reply has none and would be held.
+	env.Dispatchers["anthropic"] = NewMockDispatcher("anthropic", &runner.DispatchResult{
+		ExitCode: 0, Stdout: "RECOMMENDED OUTCOME: pass",
+	})
+
 	ctrl := newController(t, env)
 	result, err := ctrl.Run(ctx, "IT-E01-F01-001", runner.RunOptions{})
 	if err != nil {

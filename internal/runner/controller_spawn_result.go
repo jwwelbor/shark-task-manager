@@ -163,7 +163,7 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 		return stage.fail(ctx, "result_contract", err.Error())
 	}
 	if contract != resultContractGateResultV1 {
-		return c.applyLegacyResult(ctx, stage, postInfo, run.result)
+		return c.applyLegacyResult(ctx, stage, stepInfo, postInfo, run.result)
 	}
 
 	var gateStatus *gaterun.StatusProjection
@@ -178,8 +178,8 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 }
 
 // applyLegacyResult routes a legacy text reply and transitions the entity.
-func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage, postInfo *services.NextStatusInfo, dispatchResult *DispatchResult) stageOutcome {
-	targetStatus, err := targetStatusForDispatch(postInfo, dispatchResult.Stdout)
+func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage, stepInfo, postInfo *services.NextStatusInfo, dispatchResult *DispatchResult) stageOutcome {
+	targetStatus, outcomeKey, err := targetStatusForDispatch(stepInfo, postInfo, dispatchResult.Stdout)
 	if err != nil {
 		return stage.fail(ctx, "outcome", err.Error())
 	}
@@ -188,6 +188,10 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 	c.completeDispatchStage(ctx, stage, dispatchResult, targetStatus)
 
 	transitionOpts := guardedTransitionOptions(stage.opts, stage.status, targetStatus, postInfo)
+	if outcomeKey != "" {
+		// Two keys may share a target, so record the key routing resolved.
+		transitionOpts.Outcome = outcomeKey
+	}
 	if c.needsResearchRoot(stage.opts, stage.status) {
 		transitionOpts.ResearchArtifactRoot, err = BugWorktreeProjectRoot(ctx, stage.opts.ProjectRoot, stage.opts.WorkingDir)
 		if err != nil {
