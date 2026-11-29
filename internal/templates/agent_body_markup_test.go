@@ -22,6 +22,7 @@ var ordinaryMarkupCases = []markupScanCase{
 	{name: "paired paragraph", input: "<p>x</p>"},
 	{name: "nested details", input: "<details><summary>x</summary>y</details>"},
 	{name: "paired tag with attributes", input: `<label for="a">x</label>`},
+	{name: "nested same name pairs", input: "<div><div>x</div></div>"},
 }
 
 // B090 A2: markup removal must not hide a genuine placeholder.
@@ -31,6 +32,9 @@ var genuineBesideMarkupCases = []markupScanCase{
 	{name: "closing tag takes the latest opening", input: "<title> then <title>x</title>", want: []string{"<title>"}},
 	{name: "closing tag ignores a later opening", input: "</task_id> <task_id>", want: []string{"<task_id>"}},
 	{name: "attributed opening is paired", input: `<label> <label for="a">x</label>`, want: []string{"<label>"}},
+	{name: "inline code closing tag pairs nothing", input: "<task_id> `</task_id>`", want: []string{"<task_id>"}},
+	{name: "fenced closing tag pairs nothing", input: "<task_id>\n```\n</task_id>\n```\n", want: []string{"<task_id>"}},
+	{name: "token in attribute position", input: `<a href="<url>">x</a>`, want: []string{"<url>"}},
 }
 
 // B090 A3: shapes whose result the repair keeps, plus the removal boundary.
