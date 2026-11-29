@@ -25,17 +25,19 @@ func b099ShippedSteps(t *testing.T) []b099Shipped {
 	t.Helper()
 	root := workflow.NewService(t.TempDir())
 	var shipped []b099Shipped
-	for _, level := range []string{
-		workflow.LevelEpic, workflow.LevelFeature, workflow.LevelTask, workflow.LevelBug,
-		workflow.LevelChange, workflow.LevelTechDebt, workflow.LevelSprint,
-	} {
+	for _, level := range config.KnownWorkflowLevels {
+		if level == workflow.LevelQuestion {
+			continue // question replies take the handoff path, never routing
+		}
 		service := root.ForLevel(level)
+		before := len(shipped)
 		for status, step := range service.GetWorkflow().Steps {
 			dispatches := step.Action == config.ActionSpawnAgent || step.Action == config.ActionCheckOrResume
 			if dispatches && len(step.Outcomes) > 0 && service.GetResultContract(status) == resultContractLegacy {
 				shipped = append(shipped, b099Shipped{level: level, status: status, service: service, step: step})
 			}
 		}
+		require.Greater(t, len(shipped), before, "level %s contributes no legacy worker step", level)
 	}
 	require.NotEmpty(t, shipped, "the sweep must cover the shipped legacy worker steps")
 	return shipped

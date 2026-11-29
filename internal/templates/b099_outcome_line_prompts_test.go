@@ -17,17 +17,19 @@ func b099LegacyWorkerPrompts(t *testing.T) map[string]string {
 	t.Helper()
 	root := workflow.NewService(t.TempDir())
 	prompts := map[string]string{}
-	for _, level := range []string{
-		workflow.LevelEpic, workflow.LevelFeature, workflow.LevelTask, workflow.LevelBug,
-		workflow.LevelChange, workflow.LevelTechDebt, workflow.LevelSprint,
-	} {
+	for _, level := range config.KnownWorkflowLevels {
+		if level == workflow.LevelQuestion {
+			continue // question replies take the handoff path, never routing
+		}
 		service := root.ForLevel(level)
+		before := len(prompts)
 		for status, step := range service.GetWorkflow().Steps {
 			dispatches := step.Action == config.ActionSpawnAgent || step.Action == config.ActionCheckOrResume
 			if dispatches && len(step.Outcomes) > 0 && service.GetResultContract(status) == config.ResultContractLegacy {
 				prompts[level+"/"+status] = step.Prompt
 			}
 		}
+		require.Greater(t, len(prompts), before, "level %s contributes no legacy worker step", level)
 	}
 	require.NotEmpty(t, prompts, "the sweep must cover the shipped legacy worker steps")
 	return prompts
