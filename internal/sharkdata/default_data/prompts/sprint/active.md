@@ -16,3 +16,5 @@ incomplete, a status or terminal marker cannot be resolved, or assignments
 remain, pause and report that sprint drain was not verified. An empty
 `--agent` slice does not prove the sprint is drained. Keep the Sprint Goal
 Review and explicit close confirmation as separate gates.
+
+{{template "_outcome_line_directive" .}}

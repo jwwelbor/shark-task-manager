@@ -110,6 +110,31 @@ send the claim session id and expected current status:
 shark status advance E07-F01-001 --outcome fail --session "$SID" --from-status qa
 ```
 
+### How `shark run` reads a worker reply
+
+For a worker step with the `legacy` result contract, `shark run` takes the
+outcome from the reply text:
+
+- A **bare outcome line** is a whole line that reads `RECOMMENDED OUTCOME:`
+  followed by an outcome key. Case and surrounding spaces are ignored. A final
+  line holding the JSON object `{"outcome": "<key>"}` also works; a bare line
+  takes precedence over it.
+- Decorated lines are not parsed. A line in bold or backticks, in a list or
+  quote, or inside prose counts as no outcome.
+- All bare lines must agree. Different values fail the stage with an error that
+  names both, and the entity does not move.
+- A reply with no outcome on a step that defines `outcomes:` takes the
+  dispatched step's `blocked` outcome and logs a warning. If the step has no
+  `blocked` outcome, the stage fails and the entity does not move.
+- A step without `outcomes:` (a legacy `status_flow` workflow) still takes the
+  first, pass-first transition.
+- An unknown outcome key fails the stage.
+
+Every prompt for such a step must ask the worker for the bare line. The shipped
+prompts do. If you use extracted or overridden prompts, add the same
+instruction (shipped partial: `_outcome_line_directive`), or `shark run` holds
+the work as blocked.
+
 ---
 
 ## 3. Master index & bundle-rooted resolution

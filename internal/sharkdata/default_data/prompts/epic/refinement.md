@@ -37,3 +37,5 @@ EXIT GATE:
 - No TBDs, no vague language
 - Success criteria are testable
 - Scope boundaries are clear
+
+{{template "_outcome_line_directive" .}}

@@ -1,0 +1,51 @@
+package templates_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/templates"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
+)
+
+// b099LegacyWorkerPrompts derives, from the embedded workflows, the prompt of
+// every non-question worker step whose reply reaches legacy outcome routing.
+func b099LegacyWorkerPrompts(t *testing.T) map[string]string {
+	t.Helper()
+	root := workflow.NewService(t.TempDir())
+	prompts := map[string]string{}
+	for _, level := range []string{
+		workflow.LevelEpic, workflow.LevelFeature, workflow.LevelTask, workflow.LevelBug,
+		workflow.LevelChange, workflow.LevelTechDebt, workflow.LevelSprint,
+	} {
+		service := root.ForLevel(level)
+		for status, step := range service.GetWorkflow().Steps {
+			dispatches := step.Action == config.ActionSpawnAgent || step.Action == config.ActionCheckOrResume
+			if dispatches && len(step.Outcomes) > 0 && service.GetResultContract(status) == config.ResultContractLegacy {
+				prompts[level+"/"+status] = step.Prompt
+			}
+		}
+	}
+	require.NotEmpty(t, prompts, "the sweep must cover the shipped legacy worker steps")
+	return prompts
+}
+
+// B099 A9: `shark run` holds a reply without a bare outcome line, so every
+// prompt that feeds that routing has to ask for the line.
+func TestB099_A9_LegacyWorkerPromptsAskForTheOutcomeLine(t *testing.T) {
+	renderer, err := templates.NewOrchestratorRenderer("../../internal/sharkdata/default_data/prompts")
+	require.NoError(t, err)
+	for step, prompt := range b099LegacyWorkerPrompts(t) {
+		t.Run(step, func(t *testing.T) {
+			require.NotEmpty(t, prompt, "worker step has no prompt")
+			out, err := renderer.Render(prompt, map[string]string{"id": "E01-F01-001", "title": "Test", "file_path": "docs/plan/x.md"})
+			require.NoError(t, err)
+
+			assert.Contains(t, out, "RECOMMENDED OUTCOME, then a colon, a space and one outcome word")
+			assert.Contains(t, out, "a runner holds a reply without it as blocked")
+		})
+	}
+}

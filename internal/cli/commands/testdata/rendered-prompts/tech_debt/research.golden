@@ -27,3 +27,5 @@ Record existing remediation and the affected capability, including whether the
 work extends or replaces it. Add a Capability map only when related work is
 discovered or changed, with REUSE, EXTEND, NEW, or CONTRADICTS decisions.
 Return `pass` only after the one report is complete.
+
+End your final response with one routing line for the parent loop. Build it from the words RECOMMENDED OUTCOME, then a colon, a space and one outcome word: pass only when this step's exit conditions hold; otherwise the other outcome word these instructions call for, or blocked when none applies. Write it once, on a line of its own as bare plain text, with no backticks, bold, quotes, list marker or trailing punctuation. Put no other text on that line, and start no other line with those words. Backticks around examples elsewhere in the instructions only quote them. Always include this line: a runner holds a reply without it as blocked.
