@@ -47,7 +47,7 @@ func b099Reply(t *testing.T, stdout string, reads ...b099Read) b099Routed {
 	require.NoError(t, err)
 
 	result, err := ctrl.Run(context.Background(), b099Key, RunOptions{
-		EntityType: "task", SessionID: "sess-b099", Observability: obsEnabled(0),
+		EntityType: "task", SessionID: "sess-b099", RunID: "run-b099", Observability: obsEnabled(0),
 	})
 
 	require.NoError(t, err)
@@ -211,6 +211,7 @@ func TestB099_A7_DefaultedHoldLogsOneWarning(t *testing.T) {
 	assert.Equal(t, b099Key, warnings[0]["entity_key"])
 	assert.Equal(t, "development", warnings[0]["status"])
 	assert.Equal(t, "blocked", warnings[0]["target_status"])
+	assert.Equal(t, "run-b099", warnings[0]["run_id"])
 
 	explicit := b099Reply(t, "RECOMMENDED OUTCOME: blocked", b099Dev(), b099Dev(), b099Status("blocked"))
 	explicit.moved(t, "blocked", "blocked")

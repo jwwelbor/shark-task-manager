@@ -5,7 +5,6 @@ package runner
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -20,27 +19,28 @@ const blockedOutcome = "blocked"
 // post-dispatch nextInfo. Without one, a step that declares outcomes holds the
 // entity at the dispatched step's "blocked" target; a step without outcomes
 // (a legacy status_flow workflow) keeps the pass-first transition and reports
-// no key.
-func targetStatusForDispatch(stepInfo, nextInfo *services.NextStatusInfo, stdout string) (string, string, error) {
+// no key. held is true only for that defaulted hold, which the caller logs.
+func targetStatusForDispatch(stepInfo, nextInfo *services.NextStatusInfo, stdout string) (target, outcomeKey string, held bool, err error) {
 	if len(nextInfo.AvailableTransitions) == 0 {
-		return "", "", fmt.Errorf("no transition is available")
+		return "", "", false, fmt.Errorf("no transition is available")
 	}
 	outcome, specified, err := recommendedOutcome(stdout)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	if specified {
 		key := strings.ToLower(outcome)
 		target, ok := nextInfo.Outcomes[key]
 		if !ok {
-			return "", "", fmt.Errorf("agent recommended unknown outcome %q", outcome)
+			return "", "", false, fmt.Errorf("agent recommended unknown outcome %q", outcome)
 		}
-		return target, key, nil
+		return target, key, false, nil
 	}
 	if len(stepInfo.Outcomes) == 0 {
-		return nextInfo.AvailableTransitions[0].TargetStatus, "", nil //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+		return nextInfo.AvailableTransitions[0].TargetStatus, "", false, nil //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
 	}
-	return heldTarget(stepInfo)
+	target, outcomeKey, err = heldTarget(stepInfo)
+	return target, outcomeKey, err == nil, err
 }
 
 // heldTarget routes a reply without an outcome to the dispatched step's blocked
@@ -51,8 +51,6 @@ func heldTarget(stepInfo *services.NextStatusInfo) (string, string, error) {
 	if !ok {
 		return "", "", fmt.Errorf("agent reply has no outcome line and step %q has no %q outcome", stepInfo.CurrentStatus, blockedOutcome)
 	}
-	slog.Warn("worker reply has no outcome line; holding the entity",
-		"entity_key", stepInfo.EntityKey, "status", stepInfo.CurrentStatus, "target_status", target)
 	return target, blockedOutcome, nil
 }
 

@@ -224,6 +224,29 @@ func emitStageError(ctx context.Context, obs config.ObservabilityConfig, p stage
 	slog.ErrorContext(ctx, "run.stage.error", attrs...)
 }
 
+// outcomeHeldParams bundles the fields emitted when a worker reply without an
+// outcome line holds the entity.
+type outcomeHeldParams struct {
+	EntityKey    string
+	Status       string
+	TargetStatus string
+	RunID        string
+}
+
+// emitOutcomeHeld warns that the dispatched step's blocked target was chosen
+// because the worker gave no verdict. No-ops when obs.Enabled is false.
+func emitOutcomeHeld(ctx context.Context, obs config.ObservabilityConfig, p outcomeHeldParams) {
+	if !obs.Enabled {
+		return
+	}
+	slog.WarnContext(ctx, "worker reply has no outcome line; holding the entity",
+		"entity_key", p.EntityKey,
+		"status", p.Status,
+		"target_status", p.TargetStatus,
+		"run_id", p.RunID,
+	)
+}
+
 // emitTranscriptWarning emits the run.transcript.warning slog event at WARN
 // level. This event is emitted at most ONCE per run whenever writing a
 // per-dispatch transcript file fails. Subsequent write failures in the same

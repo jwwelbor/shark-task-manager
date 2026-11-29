@@ -179,9 +179,17 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 
 // applyLegacyResult routes a legacy text reply and transitions the entity.
 func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage, stepInfo, postInfo *services.NextStatusInfo, dispatchResult *DispatchResult) stageOutcome {
-	targetStatus, outcomeKey, err := targetStatusForDispatch(stepInfo, postInfo, dispatchResult.Stdout)
+	targetStatus, outcomeKey, held, err := targetStatusForDispatch(stepInfo, postInfo, dispatchResult.Stdout)
 	if err != nil {
 		return stage.fail(ctx, "outcome", err.Error())
+	}
+	if held {
+		emitOutcomeHeld(ctx, stage.opts.Observability, outcomeHeldParams{
+			EntityKey:    stepInfo.EntityKey,
+			Status:       stepInfo.CurrentStatus,
+			TargetStatus: targetStatus,
+			RunID:        stage.opts.RunID,
+		})
 	}
 
 	// Emit run.stage.complete now that we know the next status.
