@@ -42,18 +42,29 @@ func (s *EntityService) evidenceSource(ctx context.Context, entityType models.En
 }
 
 // hasEvidenceGate reports whether the configured workflow gates any transition
-// on evidence: a research step with a pass outcome or, for bugs, an admitted
-// success outcome.
+// on evidence: a research step with an outcome target that needs the report or,
+// for bugs, an admitted success outcome.
 func (s *EntityService) hasEvidenceGate(entityType models.EntityType) bool {
 	wf := s.workflowSvc.GetWorkflow()
 	if wf == nil {
 		return false
 	}
 	for status := range wf.Steps {
-		if s.isResearchStatus(status) && s.workflowSvc.GetOutcomes(status)["pass"] != "" {
+		if s.gatesResearchOutcome(status) {
 			return true
 		}
 		if entityType == models.EntityTypeBug && s.hasAdmittedSuccess(status) {
+			return true
+		}
+	}
+	return false
+}
+
+// gatesResearchOutcome reports whether any outcome of the step needs the
+// research report.
+func (s *EntityService) gatesResearchOutcome(status string) bool {
+	for _, target := range s.workflowSvc.GetOutcomes(status) {
+		if s.requiresResearchEvidence(status, target) {
 			return true
 		}
 	}
