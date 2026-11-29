@@ -145,7 +145,9 @@ func TestTwelvePromptsInvokeProductCriticalPathGuardExactlyOnce(t *testing.T) {
 // B081 after the active-sprint selection-prompt change, and for the
 // dispatch-prompt defect corrections (durable sources, quality-gate sources,
 // precedence and unclear-requirement text, and the task baseline by E31-F01
-// after its quality-block change). Originally
+// after its quality-block change), and by B099, which adds the outcome-line
+// directive to six of these prompts and rewrites the task prompt's
+// missing-line sentence. Originally
 // the values recorded content exactly as it existed before T-E34-F10-002
 // added the guard invocation (captured from the pre-edit checked-in files).
 // TestTwelvePromptsAddGuardAsPureAddition reconstructs each file's
