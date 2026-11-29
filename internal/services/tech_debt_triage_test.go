@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // --- Triage tests ---
@@ -37,8 +39,8 @@ func TestTechDebtService_Triage_FromIdentified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TriageTechDebt() error = %v", err)
 	}
-	if td.Status != "research" {
-		t.Errorf("expected status research, got %s", td.Status)
+	if td.Status != "identified" {
+		t.Errorf("expected status identified, got %s", td.Status)
 	}
 	if updatedTD == nil {
 		t.Fatal("expected update to be called")
@@ -84,5 +86,49 @@ func TestTechDebtService_Triage_AlreadyTriaged(t *testing.T) {
 	}
 	if updatedTD.Severity != models.TechDebtSeverityHigh {
 		t.Errorf("expected severity high, got %s", updatedTD.Severity)
+	}
+}
+
+// b093StatusWriters counts calls to the entity repository's status writers.
+type b093StatusWriters struct {
+	*mockTDEntityRepo
+	calls int
+}
+
+func (w *b093StatusWriters) UpdateStatus(context.Context, int64, string) error {
+	w.calls++
+	return nil
+}
+
+func (w *b093StatusWriters) UpdateStatusIfCurrent(context.Context, int64, string, string) (bool, error) {
+	w.calls++
+	return true, nil
+}
+
+// B093 plan assertion A2: triage reports and writes back the stored status, and
+// calls no status writer.
+func TestB093A2TriageKeepsStoredStatus(t *testing.T) {
+	for _, status := range []string{"identified", "blocked", "in_progress"} {
+		t.Run(status, func(t *testing.T) {
+			var written []models.TechDebt
+			repo := b093Repo(status, &written)
+			repo.updateStatusFn = func(context.Context, int64, models.TechDebtStatus) error {
+				t.Error("triage called TechDebtRepository.UpdateStatus")
+				return nil
+			}
+			writers := &b093StatusWriters{mockTDEntityRepo: &mockTDEntityRepo{tdRepo: repo}}
+			svc := NewTechDebtService(repo, NewEntityService(newTDWorkflowSvc()), writers, "", nil)
+
+			got, err := svc.TriageTechDebt(context.Background(), "TD-001",
+				TriageTechDebtInput{Severity: "low", Category: "testing", EffortEstimate: "XL"})
+
+			require.NoError(t, err)
+			want := b093Item(status)
+			want.Severity, want.Category = models.TechDebtSeverityLow, models.TechDebtCategoryTesting
+			want.EffortEstimate = b093Ptr("XL")
+			assert.Equal(t, want, got)
+			assert.Equal(t, []models.TechDebt{*want}, written)
+			assert.Zero(t, writers.calls)
+		})
 	}
 }
