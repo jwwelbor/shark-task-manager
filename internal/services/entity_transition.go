@@ -282,7 +282,7 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 	if !t.opts.reviewRework {
 		target, err := s.ValidateAndNormalize(t.source, t.target, t.opts.Force)
 		if err != nil {
-			return err
+			return rejectTransition(err)
 		}
 		t.target = target
 	}
