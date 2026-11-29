@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
 // handleQuestionResponseHandoff is handleSpawnAgent's Question-specific
@@ -25,62 +26,10 @@ func (c *RunController) handleQuestionResponseHandoff(
 	result *RunResult, startTime time.Time,
 	dispatchResult *DispatchResult,
 ) stageOutcome {
-	if c.questionResponses == nil {
-		recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-			EntityKey: key,
-			Status:    currentStatus,
-			Phase:     "question_response_handoff",
-			Error:     "Question response persister is not configured",
-			RunID:     opts.RunID,
-		})
-		return stageOutcome{done: true}
-	}
-	response, err := parseQuestionResponseHandoff(dispatchResult.Stdout)
+	refreshed, err := c.persistQuestionResponse(ctx, key, vars, opts, dispatchResult.Stdout)
 	if err != nil {
-		recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-			EntityKey: key,
-			Status:    currentStatus,
-			Phase:     "question_response_handoff",
-			Error:     err.Error(),
-			RunID:     opts.RunID,
-		})
-		return stageOutcome{done: true}
-	}
-	responder := strings.TrimSpace(vars["current_responder"])
-	if responder == "" || opts.SessionID == "" {
-		recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-			EntityKey: key,
-			Status:    currentStatus,
-			Phase:     "question_response_handoff",
-			Error:     "Question response requires a routed responder and parent lease session",
-			RunID:     opts.RunID,
-		})
-		return stageOutcome{done: true}
-	}
-	response.Key = key
-	response.SessionID = opts.SessionID
-	response.Responder = responder
-	if err := c.questionResponses.PersistQuestionResponse(ctx, response); err != nil {
-		recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-			EntityKey: key,
-			Status:    currentStatus,
-			Phase:     "question_response_handoff",
-			Error:     fmt.Sprintf("persist Question response: %v", err),
-			RunID:     opts.RunID,
-		})
-		return stageOutcome{done: true}
-	}
-
-	refreshed, err := c.transitioner.GetNextStatus(ctx, key)
-	if err != nil {
-		recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-			EntityKey: key,
-			Status:    currentStatus,
-			Phase:     "question_response_handoff",
-			Error:     fmt.Sprintf("refresh Question after response: %v", err),
-			RunID:     opts.RunID,
-		})
-		return stageOutcome{done: true}
+		stage := stageRun{key: key, status: currentStatus, opts: opts, result: result, startTime: startTime}
+		return stage.fail(ctx, "question_response_handoff", err.Error())
 	}
 	result.StagesCompleted++
 	emitStageComplete(ctx, opts.Observability, stageCompleteParams{
@@ -93,10 +42,35 @@ func (c *RunController) handleQuestionResponseHandoff(
 		NextStatus: refreshed.CurrentStatus,
 		RunID:      opts.RunID,
 	})
-	result.FinalStatus = refreshed.CurrentStatus
-	result.Outcome = "completed"
-	result.TotalDuration = time.Since(startTime)
-	return stageOutcome{done: true}
+	return finishRun(result, refreshed.CurrentStatus, "completed", startTime)
+}
+
+// persistQuestionResponse binds the worker's response to the parent's entity,
+// session and responder, persists it and re-reads the Question.
+func (c *RunController) persistQuestionResponse(ctx context.Context, key string, vars map[string]string, opts RunOptions, stdout string) (*services.NextStatusInfo, error) {
+	if c.questionResponses == nil {
+		return nil, errors.New("Question response persister is not configured")
+	}
+	response, err := parseQuestionResponseHandoff(stdout)
+	if err != nil {
+		return nil, err
+	}
+	responder := strings.TrimSpace(vars["current_responder"])
+	if responder == "" || opts.SessionID == "" {
+		return nil, errors.New("Question response requires a routed responder and parent lease session")
+	}
+	response.Key = key
+	response.SessionID = opts.SessionID
+	response.Responder = responder
+	if err := c.questionResponses.PersistQuestionResponse(ctx, response); err != nil {
+		return nil, fmt.Errorf("persist Question response: %w", err)
+	}
+
+	refreshed, err := c.transitioner.GetNextStatus(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("refresh Question after response: %w", err)
+	}
+	return refreshed, nil
 }
 
 const questionResponseHandoffPrefix = "QUESTION_RESPONSE_JSON:"

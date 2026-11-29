@@ -9,6 +9,59 @@ import (
 	"time"
 )
 
+// stageRun identifies the stage being run and the clocks that time it.
+type stageRun struct {
+	key, status           string
+	opts                  RunOptions
+	result                *RunResult
+	stageStart, startTime time.Time
+}
+
+// fail records a stage failure in phase and ends the run.
+func (s stageRun) fail(ctx context.Context, phase, message string) stageOutcome {
+	recordStageFailure(ctx, s.opts, s.result, s.startTime, stageErrorParams{
+		EntityKey: s.key,
+		Status:    s.status,
+		Phase:     phase,
+		Error:     message,
+		RunID:     s.opts.RunID,
+	})
+	return stageOutcome{done: true}
+}
+
+// finishRun records the run's final status and outcome.
+func finishRun(result *RunResult, status, outcome string, startTime time.Time) stageOutcome {
+	result.FinalStatus = status
+	result.Outcome = outcome
+	result.TotalDuration = time.Since(startTime)
+	return stageOutcome{done: true}
+}
+
+// completeTransitionedStage emits the transition, logs the stage and ends the
+// run when the entity landed on a terminal status.
+func (c *RunController) completeTransitionedStage(ctx context.Context, s stageRun, entry StageLog, toStatus string) stageOutcome {
+	// Emit run.stage.transition after a successful transition.
+	emitStageTransition(ctx, s.opts.Observability, stageTransitionParams{
+		EntityKey:  s.key,
+		FromStatus: s.status,
+		ToStatus:   toStatus,
+		RunID:      s.opts.RunID,
+	})
+	entry.Duration = time.Since(s.stageStart)
+	s.result.Stages = append(s.result.Stages, entry)
+	s.result.StagesCompleted++
+	return c.continueFrom(s, toStatus)
+}
+
+// continueFrom ends the run on a terminal status and otherwise continues the
+// loop from it.
+func (c *RunController) continueFrom(s stageRun, toStatus string) stageOutcome {
+	if c.workflowSvc.ForLevel(s.opts.EntityType).IsTerminalStatus(toStatus) {
+		return finishRun(s.result, toStatus, "completed", s.startTime)
+	}
+	return stageOutcome{nextStatus: toStatus}
+}
+
 // recordStageFailure marks the run as failed and emits one run.stage.error
 // event. Callers are responsible for the return statement (stageOutcome{done:
 // true} from handlers, (result, nil) from the main Run loop); this helper

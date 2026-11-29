@@ -20,80 +20,52 @@ func (c *RunController) handleAdvanceStatus(
 	action *config.PopulatedAction, opts RunOptions,
 	result *RunResult, stageStart, startTime time.Time,
 ) stageOutcome {
+	stage := stageRun{key: key, status: currentStatus, opts: opts, result: result, stageStart: stageStart, startTime: startTime}
 	if opts.DryRun {
-		result.Stages = append(result.Stages, StageLog{
-			EntityKey: key,
-			Status:    currentStatus,
-			Action:    action.Action,
-			AgentType: action.AgentType,
-			Provider:  action.Provider,
-			Duration:  time.Since(stageStart),
-		})
-		result.StagesCompleted++
-		postInfo, ok := c.dryRunPostActionStatus(ctx, key, currentStatus, nextInfo, "advance_status", opts, result, startTime)
-		if !ok {
-			return stageOutcome{done: true}
-		}
-		return c.dryRunNextOutcome(currentStatus, postInfo, result, startTime, opts.EntityType)
+		return c.dryRunAction(ctx, stage, nextInfo, action, "advance_status")
 	}
 
 	nextInfo, err := c.transitioner.GetNextStatus(ctx, key)
 	if err != nil {
-		recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-			EntityKey: key,
-			Status:    currentStatus,
-			Phase:     "advance_status",
-			Error:     err.Error(),
-			RunID:     opts.RunID,
-		})
-		return stageOutcome{done: true}
+		return stage.fail(ctx, "advance_status", err.Error())
 	}
 
 	if len(nextInfo.AvailableTransitions) == 0 {
-		result.FinalStatus = currentStatus
-		result.Outcome = "completed"
-		result.TotalDuration = time.Since(startTime)
-		return stageOutcome{done: true}
+		return finishRun(result, currentStatus, "completed", startTime)
 	}
 
 	targetStatus := nextInfo.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
 	transResult, err := c.transitioner.TransitionStatus(ctx, key, targetStatus, guardedTransitionOptions(opts, currentStatus, targetStatus, nextInfo))
 	if err != nil {
-		recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-			EntityKey: key,
-			Status:    currentStatus,
-			Phase:     "transition",
-			Error:     fmt.Sprintf("transition to %s failed: %v", targetStatus, err),
-			RunID:     opts.RunID,
-		})
-		return stageOutcome{done: true}
+		return stage.fail(ctx, "transition", fmt.Sprintf("transition to %s failed: %v", targetStatus, err))
 	}
 
-	// Emit run.stage.transition after a successful transition.
-	emitStageTransition(ctx, opts.Observability, stageTransitionParams{
-		EntityKey:  key,
-		FromStatus: currentStatus,
-		ToStatus:   transResult.ToStatus,
-		RunID:      opts.RunID,
-	})
-
-	result.Stages = append(result.Stages, StageLog{
+	return c.completeTransitionedStage(ctx, stage, StageLog{
 		EntityKey: key,
 		Status:    currentStatus,
 		Action:    action.Action,
 		AgentType: action.AgentType,
 		Provider:  action.Provider,
-		Duration:  time.Since(stageStart),
-	})
-	result.StagesCompleted++
+	}, transResult.ToStatus)
+}
 
-	if c.workflowSvc.ForLevel(opts.EntityType).IsTerminalStatus(transResult.ToStatus) {
-		result.FinalStatus = transResult.ToStatus
-		result.Outcome = "completed"
-		result.TotalDuration = time.Since(startTime)
+// dryRunAction logs the stage a dry run would run and follows its next outcome.
+// phase names the failure phase of the status read.
+func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextInfo *services.NextStatusInfo, action *config.PopulatedAction, phase string) stageOutcome {
+	stage.result.Stages = append(stage.result.Stages, StageLog{
+		EntityKey: stage.key,
+		Status:    stage.status,
+		Action:    action.Action,
+		AgentType: action.AgentType,
+		Provider:  action.Provider,
+		Duration:  time.Since(stage.stageStart),
+	})
+	stage.result.StagesCompleted++
+	postInfo, ok := c.dryRunPostActionStatus(ctx, stage.key, stage.status, nextInfo, phase, stage.opts, stage.result, stage.startTime)
+	if !ok {
 		return stageOutcome{done: true}
 	}
-	return stageOutcome{nextStatus: transResult.ToStatus}
+	return c.dryRunNextOutcome(stage.status, postInfo, stage.result, stage.startTime, stage.opts.EntityType)
 }
 
 func (c *RunController) dryRunNextOutcome(
@@ -104,10 +76,7 @@ func (c *RunController) dryRunNextOutcome(
 	entityType string,
 ) stageOutcome {
 	if nextInfo == nil || nextInfo.IsTerminal || len(nextInfo.AvailableTransitions) == 0 {
-		result.FinalStatus = currentStatus
-		result.Outcome = "completed"
-		result.TotalDuration = time.Since(startTime)
-		return stageOutcome{done: true}
+		return finishRun(result, currentStatus, "completed", startTime)
 	}
 
 	nextStatus := nextInfo.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets

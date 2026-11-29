@@ -43,29 +43,47 @@ func (c *RunController) Run(ctx context.Context, key string, opts RunOptions) (*
 		Stages:    make([]StageLog, 0),
 	}
 
+	nextInfo, done, err := c.openRun(ctx, key, opts, result, startTime)
+	if err != nil {
+		return nil, err
+	}
+	if done {
+		return result, nil
+	}
+
+	loop := &runLoop{
+		key: key, opts: opts, result: result, startTime: startTime,
+		status: nextInfo.CurrentStatus, nextInfo: nextInfo,
+	}
+	for c.runStage(ctx, loop) {
+	}
+	return result, nil
+}
+
+// openRun reads the initial status and reports whether the run ends before the
+// main loop starts.
+func (c *RunController) openRun(ctx context.Context, key string, opts RunOptions, result *RunResult, startTime time.Time) (*services.NextStatusInfo, bool, error) {
 	// Step 1: Get initial entity status.
 	nextInfo, err := c.transitioner.GetNextStatus(ctx, key)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get status for %s: %w", key, err)
+		return nil, false, fmt.Errorf("failed to get status for %s: %w", key, err)
 	}
 
 	currentStatus := nextInfo.CurrentStatus
 
 	// Step 2: Already terminal? Return immediately.
 	if nextInfo.IsTerminal {
-		result.FinalStatus = currentStatus
 		// Question uses NextStatusInfo.IsTerminal as a non-dispatching signal
 		// for responder-less checkpoints as well as durable terminal states.
 		// Those checkpoints must preserve keyed-next's pause semantics in every
 		// runner entry point; only resolved/withdrawn/superseded are completed
 		// Question terminals.
+		outcome := "already_terminal"
 		if isQuestionResponderPauseCheckpoint(opts.EntityType, currentStatus) {
-			result.Outcome = "paused"
-		} else {
-			result.Outcome = "already_terminal"
+			outcome = "paused"
 		}
-		result.TotalDuration = time.Since(startTime)
-		return result, nil
+		finishRun(result, currentStatus, outcome, startTime)
+		return nextInfo, true, nil
 	}
 
 	// Gate a direct runner invocation after identity/status are known but before
@@ -75,223 +93,230 @@ func (c *RunController) Run(ctx context.Context, key string, opts RunOptions) (*
 	if c.questionBlocker != nil && opts.EntityType != "" {
 		block, err := c.questionBlocker.Check(ctx, models.EntityType(opts.EntityType), key)
 		if err != nil {
-			return nil, fmt.Errorf("check Question block for %s: %w", key, err)
+			return nil, false, fmt.Errorf("check Question block for %s: %w", key, err)
 		}
 		if block != nil {
-			result.FinalStatus = currentStatus
-			result.Outcome = "paused"
 			result.QuestionBlock = block
-			result.TotalDuration = time.Since(startTime)
-			return result, nil
+			finishRun(result, currentStatus, "paused", startTime)
+			return nextInfo, true, nil
 		}
 	}
+	return nextInfo, false, nil
+}
 
-	// Main loop.
-	iteration := 0
+// runLoop is the state the main loop carries from one stage to the next.
+type runLoop struct {
+	key       string
+	opts      RunOptions
+	result    *RunResult
+	startTime time.Time
+	status    string
+	nextInfo  *services.NextStatusInfo
+	iteration int
 	// transcriptDisabled is a RUN-SCOPED latch: once any transcript write fails,
 	// we emit run.transcript.warning exactly once (see handleSpawnAgent) and set
 	// this flag to true to suppress all further write attempts for the remainder
 	// of the run — at most one warning per run, without caching prior errors.
-	transcriptDisabled := false
-	for {
-		// Check context cancellation at the top of each iteration.
-		select {
-		case <-ctx.Done():
-			recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-				EntityKey: key,
-				Status:    currentStatus,
-				Phase:     "context",
-				Error:     ctx.Err().Error(),
-				RunID:     opts.RunID,
-			})
-			return result, nil
-		default:
-		}
+	transcriptDisabled bool
+}
 
-		// Emit run.stage.start for this iteration.
-		iteration++
-		if opts.Progress != nil {
-			opts.Progress(RunProgress{
-				Iteration: iteration,
-				EntityKey: key,
-				Status:    currentStatus,
-				Phase:     "iteration",
-			})
-		}
-		emitStageStart(ctx, opts.Observability, stageStartParams{
-			EntityKey: key,
-			Status:    currentStatus,
-			Iteration: iteration,
-			RunID:     opts.RunID,
-		})
-
-		stageStart := time.Now()
-
-		// Step 3: Get template variables for instruction rendering.
-		var vars map[string]string
-		if c.placeholders != nil {
-			vars, err = c.placeholders.GeneratePlaceholders(ctx, key)
-			if err != nil {
-				recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-					EntityKey: key,
-					Status:    currentStatus,
-					Phase:     "placeholders",
-					Error:     fmt.Sprintf("failed to generate placeholders for %s: %v", key, err),
-					RunID:     opts.RunID,
-				})
-				return result, nil
-			}
-		}
-		if vars == nil {
-			vars = map[string]string{}
-		}
-		templates.AugmentPlaceholderAliases(vars)
-
-		// Resolve harness identity (spec.md REQ-F-006/AC-08) and merge it
-		// into vars before the action renders, mirroring next.go's
-		// resolveEntity so `{{if isClaude .harness}}` branches see the same
-		// values under `shark run` as under `shark next` for identical
-		// inputs. HarnessIdentity.Vars() never omits a key, even when
-		// unresolved (D-F01-07).
-		if _, hErr := services.MergeResolvedHarness(ctx, c.harnessResolver, opts.EntityType, key, opts.HarnessOverride, vars); hErr != nil {
-			// HarnessResolver.Resolve is documented to always return a
-			// nil error (claim-read failures degrade internally per
-			// D-F01-05); this branch exists only to fail loudly if that
-			// contract is ever violated, rather than silently dropping
-			// the error.
-			recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-				EntityKey: key,
-				Status:    currentStatus,
-				Phase:     "harness_resolution",
-				Error:     fmt.Sprintf("failed to resolve harness identity for %s: %v", key, hErr),
-				RunID:     opts.RunID,
-			})
-			return result, nil
-		}
-
-		// Step 4: Get populated orchestrator action for current status.
-		action, err := c.actionSvc.GetStatusActionPopulated(ctx, currentStatus, vars)
-		if err != nil {
-			recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-				EntityKey: key,
-				Status:    currentStatus,
-				Phase:     "action_lookup",
-				Error:     fmt.Sprintf("failed to get action for status %s: %v", currentStatus, err),
-				RunID:     opts.RunID,
-			})
-			return result, nil
-		}
-		// Step 5: No action configured for this status — stop with no_action.
-		if action == nil {
-			result.FinalStatus = currentStatus
-			result.Outcome = "no_action"
-			result.TotalDuration = time.Since(startTime)
-			return result, nil
-		}
-		if opts.Progress != nil {
-			opts.Progress(RunProgress{
-				Iteration: iteration,
-				EntityKey: key,
-				Status:    currentStatus,
-				Phase:     "action",
-				Action:    action.Action,
-				AgentType: action.AgentType,
-				Provider:  action.Provider,
-			})
-		}
-
-		// Step 6: Route by action type.
-		var outcome stageOutcome
-		switch action.Action {
-		case config.ActionPause, config.ActionWaitForTriage:
-			result.FinalStatus = currentStatus
-			result.Outcome = "paused"
-			result.TotalDuration = time.Since(startTime)
-			return result, nil
-
-		case config.ActionArchive:
-			result.Stages = append(result.Stages, StageLog{
-				EntityKey: key,
-				Status:    currentStatus,
-				Action:    action.Action,
-				Duration:  time.Since(stageStart),
-			})
-			result.StagesCompleted++
-			result.FinalStatus = currentStatus
-			result.Outcome = "completed"
-			result.TotalDuration = time.Since(startTime)
-			return result, nil
-
-		case config.ActionAdvanceStatus:
-			outcome = c.handleAdvanceStatus(ctx, key, currentStatus, nextInfo, action, opts, result, stageStart, startTime)
-
-		case config.ActionSpawnAgent, config.ActionCheckOrResume:
-			outcome = c.handleSpawnAgent(ctx, key, currentStatus, nextInfo, action, vars, opts, result, stageStart, startTime, iteration, &transcriptDisabled)
-
-		case config.ActionCascade:
-			outcome = c.handleCascade(ctx, key, currentStatus, nextInfo, action, opts, result, stageStart, startTime)
-
-		default:
-			recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-				EntityKey: key,
-				Status:    currentStatus,
-				Phase:     "unknown_action",
-				Error:     fmt.Sprintf("unknown action type %q for status %s", action.Action, currentStatus),
-				RunID:     opts.RunID,
-			})
-			return result, nil
-		}
-
-		if outcome.done {
-			return result, nil
-		}
-		// A bug worker that routes to its own status has not advanced.
-		// Stop this invocation rather than repeatedly dispatching without progress.
-		if opts.EntityType == "bug" && (action.Action == config.ActionSpawnAgent || action.Action == config.ActionCheckOrResume) && strings.EqualFold(c.workflowSvc.ForLevel("bug").NormalizeStatus(outcome.nextStatus), c.workflowSvc.ForLevel("bug").NormalizeStatus(currentStatus)) {
-			result.FinalStatus = currentStatus
-			result.Outcome = "paused"
-			result.TotalDuration = time.Since(startTime)
-			return result, nil
-		}
-		currentStatus = outcome.nextStatus
-		if outcome.nextInfo != nil {
-			nextInfo = outcome.nextInfo
-		} else if !opts.DryRun {
-			// code-review round-7 Finding 1 sweep: handleAdvanceStatus and
-			// handleSpawnAgent's live (non-dry-run) paths return a bare
-			// nextStatus with no nextInfo, so without this refresh the `nextInfo`
-			// this loop hands to the NEXT iteration's handleSpawnAgent would
-			// still be whatever NextStatusInfo was current BEFORE this stage
-			// transitioned — a stale snapshot of an earlier status. handleSpawnAgent
-			// pins that parameter as `stepInfo` and resolves resultContractFor,
-			// outcome_roles, AND the gate_result_v1 target-status Outcomes map
-			// from it, so a second consecutive spawn_agent stage in one Run()
-			// invocation (e.g. code_review -> qa) would silently resolve gate
-			// outcomes against the FIRST stage's configuration instead of its
-			// own — for a self-transition outcome map (a stage whose "pass"
-			// outcome happens to equal its own status) this manifests as an
-			// infinite dispatch loop that never reaches a terminal status,
-			// discovered by TestRunController_Run_MultiStageGateResultV1DispatchDoesNotReuseRunID.
-			// A dry run intentionally skips this: it must not re-read live
-			// entity state (see dryRunPostActionStatus's own doc comment) and
-			// already carries its own simulated nextInfo via
-			// simulatedDryRunNextStatus in every non-terminal dryRunNextOutcome
-			// return.
-			refreshed, err := c.transitioner.GetNextStatus(ctx, key)
-			if err != nil {
-				recordStageFailure(ctx, opts, result, startTime, stageErrorParams{
-					EntityKey: key,
-					Status:    currentStatus,
-					Phase:     "next_stage_status",
-					Error:     fmt.Sprintf("failed to refresh status for %s before the next stage: %v", key, err),
-					RunID:     opts.RunID,
-				})
-				return result, nil
-			}
-			nextInfo = refreshed
-		}
+// runStage runs one iteration of the main loop and reports whether another one
+// follows.
+func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
+	stage := stageRun{
+		key: loop.key, status: loop.status, opts: loop.opts,
+		result: loop.result, startTime: loop.startTime,
+	}
+	// Check context cancellation at the top of each iteration.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		stage.fail(ctx, "context", ctxErr.Error())
+		return false
 	}
 
+	loop.iteration++
+	announceStage(ctx, stage, loop.iteration)
+	stage.stageStart = time.Now()
+
+	vars, ok := c.stageVars(ctx, stage)
+	if !ok {
+		return false
+	}
+	action, ok := c.stageAction(ctx, stage, vars, loop.iteration)
+	if !ok {
+		return false
+	}
+	outcome := c.handleAction(ctx, stage, loop, action, vars)
+	if outcome.done {
+		return false
+	}
+	// A bug worker that routes to its own status has not advanced.
+	// Stop this invocation rather than repeatedly dispatching without progress.
+	if c.bugStalled(stage, action.Action, outcome.nextStatus) {
+		finishRun(stage.result, stage.status, "paused", stage.startTime)
+		return false
+	}
+	return c.advanceLoop(ctx, loop, outcome)
+}
+
+// announceStage emits run.stage.start for this iteration.
+func announceStage(ctx context.Context, stage stageRun, iteration int) {
+	if stage.opts.Progress != nil {
+		stage.opts.Progress(RunProgress{
+			Iteration: iteration,
+			EntityKey: stage.key,
+			Status:    stage.status,
+			Phase:     "iteration",
+		})
+	}
+	emitStageStart(ctx, stage.opts.Observability, stageStartParams{
+		EntityKey: stage.key,
+		Status:    stage.status,
+		Iteration: iteration,
+		RunID:     stage.opts.RunID,
+	})
+}
+
+// stageVars builds the template variables for instruction rendering.
+func (c *RunController) stageVars(ctx context.Context, stage stageRun) (map[string]string, bool) {
+	// Step 3: Get template variables for instruction rendering.
+	var vars map[string]string
+	if c.placeholders != nil {
+		var err error
+		vars, err = c.placeholders.GeneratePlaceholders(ctx, stage.key)
+		if err != nil {
+			stage.fail(ctx, "placeholders", fmt.Sprintf("failed to generate placeholders for %s: %v", stage.key, err))
+			return nil, false
+		}
+	}
+	if vars == nil {
+		vars = map[string]string{}
+	}
+	templates.AugmentPlaceholderAliases(vars)
+
+	// Resolve harness identity (spec.md REQ-F-006/AC-08) and merge it
+	// into vars before the action renders, mirroring next.go's
+	// resolveEntity so `{{if isClaude .harness}}` branches see the same
+	// values under `shark run` as under `shark next` for identical
+	// inputs. HarnessIdentity.Vars() never omits a key, even when
+	// unresolved (D-F01-07).
+	if _, hErr := services.MergeResolvedHarness(ctx, c.harnessResolver, stage.opts.EntityType, stage.key, stage.opts.HarnessOverride, vars); hErr != nil {
+		// HarnessResolver.Resolve is documented to always return a
+		// nil error (claim-read failures degrade internally per
+		// D-F01-05); this branch exists only to fail loudly if that
+		// contract is ever violated, rather than silently dropping
+		// the error.
+		stage.fail(ctx, "harness_resolution", fmt.Sprintf("failed to resolve harness identity for %s: %v", stage.key, hErr))
+		return nil, false
+	}
+	return vars, true
+}
+
+// stageAction loads the orchestrator action for the stage's status. It reports
+// false when the run ends here.
+func (c *RunController) stageAction(ctx context.Context, stage stageRun, vars map[string]string, iteration int) (*config.PopulatedAction, bool) {
+	// Step 4: Get populated orchestrator action for current status.
+	action, err := c.actionSvc.GetStatusActionPopulated(ctx, stage.status, vars)
+	if err != nil {
+		stage.fail(ctx, "action_lookup", fmt.Sprintf("failed to get action for status %s: %v", stage.status, err))
+		return nil, false
+	}
+	// Step 5: No action configured for this status — stop with no_action.
+	if action == nil {
+		finishRun(stage.result, stage.status, "no_action", stage.startTime)
+		return nil, false
+	}
+	if stage.opts.Progress != nil {
+		stage.opts.Progress(RunProgress{
+			Iteration: iteration,
+			EntityKey: stage.key,
+			Status:    stage.status,
+			Phase:     "action",
+			Action:    action.Action,
+			AgentType: action.AgentType,
+			Provider:  action.Provider,
+		})
+	}
+	return action, true
+}
+
+// handleAction is step 6: it routes by action type.
+func (c *RunController) handleAction(ctx context.Context, stage stageRun, loop *runLoop, action *config.PopulatedAction, vars map[string]string) stageOutcome {
+	key, status, opts, result := stage.key, stage.status, stage.opts, stage.result
+	switch action.Action {
+	case config.ActionPause, config.ActionWaitForTriage:
+		return finishRun(result, status, "paused", stage.startTime)
+
+	case config.ActionArchive:
+		result.Stages = append(result.Stages, StageLog{
+			EntityKey: key,
+			Status:    status,
+			Action:    action.Action,
+			Duration:  time.Since(stage.stageStart),
+		})
+		result.StagesCompleted++
+		return finishRun(result, status, "completed", stage.startTime)
+
+	case config.ActionAdvanceStatus:
+		return c.handleAdvanceStatus(ctx, key, status, loop.nextInfo, action, opts, result, stage.stageStart, stage.startTime)
+
+	case config.ActionSpawnAgent, config.ActionCheckOrResume:
+		return c.handleSpawnAgent(ctx, key, status, loop.nextInfo, action, vars, opts, result, stage.stageStart, stage.startTime, loop.iteration, &loop.transcriptDisabled)
+
+	case config.ActionCascade:
+		return c.handleCascade(ctx, key, status, loop.nextInfo, action, opts, result, stage.stageStart, stage.startTime)
+
+	default:
+		return stage.fail(ctx, "unknown_action", fmt.Sprintf("unknown action type %q for status %s", action.Action, status))
+	}
+}
+
+// bugStalled reports whether a bug worker routed to its own status.
+func (c *RunController) bugStalled(stage stageRun, action, nextStatus string) bool {
+	if stage.opts.EntityType != "bug" || (action != config.ActionSpawnAgent && action != config.ActionCheckOrResume) {
+		return false
+	}
+	bug := c.workflowSvc.ForLevel("bug")
+	return strings.EqualFold(bug.NormalizeStatus(nextStatus), bug.NormalizeStatus(stage.status))
+}
+
+// advanceLoop moves the loop to the stage's next status.
+func (c *RunController) advanceLoop(ctx context.Context, loop *runLoop, outcome stageOutcome) bool {
+	loop.status = outcome.nextStatus
+	if outcome.nextInfo != nil {
+		loop.nextInfo = outcome.nextInfo
+		return true
+	}
+	if loop.opts.DryRun {
+		return true
+	}
+	// code-review round-7 Finding 1 sweep: handleAdvanceStatus and
+	// handleSpawnAgent's live (non-dry-run) paths return a bare
+	// nextStatus with no nextInfo, so without this refresh the `nextInfo`
+	// this loop hands to the NEXT iteration's handleSpawnAgent would
+	// still be whatever NextStatusInfo was current BEFORE this stage
+	// transitioned — a stale snapshot of an earlier status. handleSpawnAgent
+	// pins that parameter as `stepInfo` and resolves resultContractFor,
+	// outcome_roles, AND the gate_result_v1 target-status Outcomes map
+	// from it, so a second consecutive spawn_agent stage in one Run()
+	// invocation (e.g. code_review -> qa) would silently resolve gate
+	// outcomes against the FIRST stage's configuration instead of its
+	// own — for a self-transition outcome map (a stage whose "pass"
+	// outcome happens to equal its own status) this manifests as an
+	// infinite dispatch loop that never reaches a terminal status,
+	// discovered by TestRunController_Run_MultiStageGateResultV1DispatchDoesNotReuseRunID.
+	// A dry run intentionally skips this: it must not re-read live
+	// entity state (see dryRunPostActionStatus's own doc comment) and
+	// already carries its own simulated nextInfo via
+	// simulatedDryRunNextStatus in every non-terminal dryRunNextOutcome
+	// return.
+	refreshed, err := c.transitioner.GetNextStatus(ctx, loop.key)
+	if err != nil {
+		stage := stageRun{key: loop.key, status: loop.status, opts: loop.opts, result: loop.result, startTime: loop.startTime}
+		stage.fail(ctx, "next_stage_status", fmt.Sprintf("failed to refresh status for %s before the next stage: %v", loop.key, err))
+		return false
+	}
+	loop.nextInfo = refreshed
+	return true
 }
 
 // isQuestionResponderPauseCheckpoint identifies Question states where the

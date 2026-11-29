@@ -150,6 +150,34 @@ func (c *RunController) ingestGateResultForDispatch(
 		return "", nil, fmt.Errorf("gate_result_v1 step %s requires a configured GateResult persistence coordinator", key)
 	}
 
+	baseReq := c.gateRequest(key, currentStatus, nextInfo, opts, dispatchResult, stageN)
+	observed, injected, err := c.observeBugTriage(ctx, opts, key, currentStatus, baseReq, triageNotesBefore, dispatchResult.Started)
+	if err != nil {
+		return "", nil, fmt.Errorf("parent triage observation: %w", err)
+	}
+	baseReq.EnvelopeBytes, baseReq.ParentObservationInjected = observed, injected
+
+	ingestResult, err := c.ingestAndRetire(ctx, baseReq)
+	if err != nil {
+		return "", nil, err
+	}
+
+	stage := spawnStage{
+		stageRun: stageRun{key: key, status: currentStatus, opts: opts},
+		action:   action, stageN: stageN, transcriptDisabled: transcriptDisabled,
+	}
+	c.completeDispatchStage(ctx, stage, dispatchResult, ingestResult.ToStatus)
+	emitStageTransition(ctx, opts.Observability, stageTransitionParams{
+		EntityKey:  key,
+		FromStatus: currentStatus,
+		ToStatus:   ingestResult.ToStatus,
+		RunID:      opts.RunID,
+	})
+	return ingestResult.ToStatus, ingestResult.Status, nil
+}
+
+// gateRequest builds the ingestion request for one dispatched gate stage.
+func (c *RunController) gateRequest(key, currentStatus string, nextInfo *services.NextStatusInfo, opts RunOptions, dispatchResult *DispatchResult, stageN int) GateIngestRequest {
 	// T-E34-F05-005: the workflow layer now resolves outcome_roles per step
 	// (nextInfo.OutcomeRoles, from the step's own `outcome_roles` YAML map).
 	// c.gateIngest.OutcomeRoles is kept only as a fallback for callers that
@@ -160,9 +188,8 @@ func (c *RunController) ingestGateResultForDispatch(
 		outcomeRoles = c.gateIngest.OutcomeRoles
 	}
 
-	envelopeBytes := []byte(strings.TrimSpace(dispatchResult.Stdout))
-	baseReq := GateIngestRequest{
-		EnvelopeBytes: envelopeBytes,
+	return GateIngestRequest{
+		EnvelopeBytes: []byte(strings.TrimSpace(dispatchResult.Stdout)),
 		Coordinator:   c.gateIngest.Coordinator,
 		ProjectRoot:   opts.ProjectRoot,
 		WorkingDir:    opts.WorkingDir,
@@ -175,62 +202,44 @@ func (c *RunController) ingestGateResultForDispatch(
 		OutcomeRoles:  outcomeRoles,
 		Outcomes:      nextInfo.Outcomes,
 	}
+}
 
-	observed, injected, err := c.observeBugTriage(ctx, opts, key, currentStatus, baseReq, triageNotesBefore, dispatchResult.Started)
-	if err != nil {
-		return "", nil, fmt.Errorf("parent triage observation: %w", err)
-	}
-	baseReq.EnvelopeBytes, baseReq.ParentObservationInjected = observed, injected
-
+// ingestAndRetire ingests the envelope and confirms retirement when this
+// invocation will stop on the resolved target.
+func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestRequest) (*GateIngestResult, error) {
 	req := baseReq
 	req.RetirementConfirmed = false
 	ingestResult, err := IngestGateResult(ctx, req)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 
 	// Confirm retirement when this invocation will stop: a terminal target or
 	// a same-stage result that cannot make progress without another invocation.
-	if c.workflowSvc.ForLevel(opts.EntityType).IsTerminalStatus(ingestResult.ToStatus) || (opts.EntityType == "bug" && strings.EqualFold(c.workflowSvc.ForLevel("bug").NormalizeStatus(ingestResult.ToStatus), c.workflowSvc.ForLevel("bug").NormalizeStatus(currentStatus))) {
-		retireReq := baseReq
-		retireReq.RetirementConfirmed = true
-		// RunConcluded: true — this IS the Run() loop's last dispatch for
-		// this entity/session (the terminal status just resolved means the
-		// main loop's `if outcome.done { return }` fires next), so both
-		// signals gatepersist.Coordinator requires for release are true here.
-		retireReq.RunConcluded = true
-		retireResult, retireErr := IngestGateResult(ctx, retireReq)
-		if retireErr != nil {
-			return "", nil, retireErr
-		}
-		ingestResult = retireResult
+	if !c.stopsRun(string(baseReq.EntityType), baseReq.SourceStatus, ingestResult.ToStatus) {
+		return ingestResult, nil
 	}
+	retireReq := baseReq
+	retireReq.RetirementConfirmed = true
+	// RunConcluded: true — this IS the Run() loop's last dispatch for
+	// this entity/session (the terminal status just resolved means the
+	// main loop's `if outcome.done { return }` fires next), so both
+	// signals gatepersist.Coordinator requires for release are true here.
+	retireReq.RunConcluded = true
+	return IngestGateResult(ctx, retireReq)
+}
 
-	relPath := c.maybeWriteTranscript(
-		ctx, opts, transcriptDisabled,
-		key, stageN, currentStatus, action.Provider,
-		dispatchResult.Command, dispatchResult.ExitCode,
-		dispatchResult.Duration.Milliseconds(),
-		dispatchResult.Stdout, dispatchResult.Stderr,
-	)
-	emitStageComplete(ctx, opts.Observability, stageCompleteParams{
-		EntityKey:      key,
-		Status:         currentStatus,
-		AgentType:      action.AgentType,
-		Provider:       action.Provider,
-		ExitCode:       dispatchResult.ExitCode,
-		DurationMS:     dispatchResult.Duration.Milliseconds(),
-		NextStatus:     ingestResult.ToStatus,
-		RunID:          opts.RunID,
-		TranscriptPath: relPath,
-	})
-	emitStageTransition(ctx, opts.Observability, stageTransitionParams{
-		EntityKey:  key,
-		FromStatus: currentStatus,
-		ToStatus:   ingestResult.ToStatus,
-		RunID:      opts.RunID,
-	})
-	return ingestResult.ToStatus, ingestResult.Status, nil
+// stopsRun reports whether the run loop stops after moving from one status to
+// another.
+func (c *RunController) stopsRun(entityType, fromStatus, toStatus string) bool {
+	if c.workflowSvc.ForLevel(entityType).IsTerminalStatus(toStatus) {
+		return true
+	}
+	if entityType != "bug" {
+		return false
+	}
+	bug := c.workflowSvc.ForLevel("bug")
+	return strings.EqualFold(bug.NormalizeStatus(toStatus), bug.NormalizeStatus(fromStatus))
 }
 
 // bugReviewGate reports whether the dispatch is a bug code-review gate that
