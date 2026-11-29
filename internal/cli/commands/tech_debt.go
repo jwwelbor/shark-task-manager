@@ -141,8 +141,7 @@ var tdTriageCmd = &cobra.Command{
 	Use:   "triage <key>",
 	Short: "Triage a tech-debt item",
 	Long: `Triage a tech-debt item by setting severity, category, and effort estimate.
-Advances status from 'identified' to 'triaged' if currently in 'identified' status.
-If already past 'identified', updates fields without changing status.
+Triage does not change status. Use 'shark status advance <key>' to move the item through its workflow.
 
 Examples:
   shark td triage TD-001 --severity=high
@@ -242,73 +241,6 @@ func registerTdUpdateFlags(cmd *cobra.Command) {
 		"Tag to apply additively (repeatable). Empty = no change; use 'shark td tag rm' to detach.")
 }
 
-// runTdCreate handles the `shark td create` command.
-func runTdCreate(cmd *cobra.Command, args []string) error {
-	// Step 1: Parse
-	category, _ := cmd.Flags().GetString("category")
-	severity, _ := cmd.Flags().GetString("severity")
-	effortEstimate, _ := cmd.Flags().GetString("effort-estimate")
-	description, _ := cmd.Flags().GetString("description")
-	filePath := getFileFlagValue(cmd)
-	force, _ := cmd.Flags().GetBool("force")
-	tags, _ := cmd.Flags().GetStringSlice("tag")
-
-	// Apply defaults for category and severity if not provided
-	if category == "" {
-		category = string(models.TechDebtCategoryCodeQuality)
-	}
-	if severity == "" {
-		severity = string(models.TechDebtSeverityMedium)
-	}
-
-	// Parse --size before calling the service so invalid values are rejected early.
-	var sizePtr *int
-	if sizeStr, _ := cmd.Flags().GetString("size"); sizeStr != "" {
-		n, sizeErr := models.ParseSize(sizeStr)
-		if sizeErr != nil {
-			return fmt.Errorf("invalid --size value: %w", sizeErr)
-		}
-		sizePtr = &n
-	}
-
-	body, err := cli.ResolveContentInput(cmd)
-	if err != nil {
-		return err
-	}
-
-	input := services.CreateTechDebtInput{
-		Title:          args[0],
-		Category:       models.TechDebtCategory(category),
-		Severity:       models.TechDebtSeverity(severity),
-		EffortEstimate: effortEstimate,
-		Description:    description,
-		Force:          force,
-		Size:           sizePtr,
-		Tags:           tags,
-		Body:           body,
-	}
-
-	if filePath != "" {
-		input.FilePath = &filePath
-	}
-
-	// Step 2: Call service
-	svc := getTechDebtService()
-	td, fileWasLinked, err := svc.CreateTechDebt(cmd.Context(), input)
-	if err != nil {
-		return err
-	}
-
-	// Step 3: Format output
-	projectRoot, _ := cli.FindProjectRoot()
-	tdFilePath := td.GetFilePath()
-	if cli.GlobalConfig.JSON {
-		return cli.OutputJSON(cli.FormatEntityCreationJSON("tech-debt", td.Key, td.Title, tdFilePath, projectRoot))
-	}
-	fmt.Print(cli.FormatEntityCreationMessage("tech-debt", td.Key, td.Title, tdFilePath, projectRoot, fileWasLinked))
-	return nil
-}
-
 // runTdGet handles the `shark td get` command.
 func runTdGet(cmd *cobra.Command, args []string) error {
 	// Step 1: Parse
@@ -405,78 +337,6 @@ func runTdList(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	return printTechDebtTable(items)
-}
-
-// runTdUpdate handles the `shark td update` command.
-func runTdUpdate(cmd *cobra.Command, args []string) error {
-	// Step 1: Parse
-	key := args[0]
-
-	updates := services.TechDebtUpdates{}
-	if cmd.Flags().Changed("title") {
-		title, _ := cmd.Flags().GetString("title")
-		updates.Title = &title
-	}
-	if cmd.Flags().Changed("category") {
-		category, _ := cmd.Flags().GetString("category")
-		cat := models.TechDebtCategory(category)
-		updates.Category = &cat
-	}
-	if cmd.Flags().Changed("severity") {
-		severity, _ := cmd.Flags().GetString("severity")
-		sev := models.TechDebtSeverity(severity)
-		updates.Severity = &sev
-	}
-	if cmd.Flags().Changed("effort-estimate") {
-		effort, _ := cmd.Flags().GetString("effort-estimate")
-		updates.EffortEstimate = &effort
-	}
-	if cmd.Flags().Changed("description") {
-		desc, _ := cmd.Flags().GetString("description")
-		updates.Description = &desc
-	}
-
-	if v := getFileFlagValue(cmd); v != "" {
-		updates.FilePath = &v
-	}
-
-	// Three-way dispatch for --size on update.
-	//   empty → no-op; "clear" → ClearSize=true; valid → Size=ptr(n).
-	if cmd.Flags().Changed("size") {
-		sizePtr, clearSize, sizeErr := parseSizeUpdateFlag(cmd)
-		if sizeErr != nil {
-			return sizeErr
-		}
-		updates.Size = sizePtr
-		updates.ClearSize = clearSize
-	}
-
-	// `--tag` on update is additive only. Guard with Changed so only
-	// explicit --tag usage sets Tags (nil otherwise; empty = no change).
-	if cmd.Flags().Changed("tag") {
-		tags, _ := cmd.Flags().GetStringSlice("tag")
-		updates.Tags = tags
-	}
-
-	if updates.Title == nil && updates.Category == nil && updates.Severity == nil &&
-		updates.EffortEstimate == nil && updates.Description == nil && updates.FilePath == nil &&
-		updates.Size == nil && !updates.ClearSize && len(updates.Tags) == 0 {
-		return fmt.Errorf("at least one update flag is required (--title, --category, --severity, --effort-estimate, --description, --file, --size, or --tag)")
-	}
-
-	// Step 2: Call service
-	svc := getTechDebtService()
-	td, err := svc.UpdateTechDebt(cmd.Context(), key, updates)
-	if err != nil {
-		return mapRepositoryError("tech-debt", key, err)
-	}
-
-	// Step 3: Format output
-	if cli.GlobalConfig.JSON {
-		return cli.OutputJSON(td)
-	}
-	cli.Success(fmt.Sprintf("Updated tech-debt %s", td.Key))
-	return nil
 }
 
 // runTdDelete handles the `shark td delete` command.
