@@ -78,11 +78,28 @@ entity. Inspect `shark status history <key>`, then run
 `shark status set <key> <status> --reason "<why>"`, and add `--force` if that
 command is rejected.
 
+### Research targets that need the report
+
+Without `--force`, a transition out of a step whose phase is `research` needs a
+valid research report when its target is:
+
+- the target of the step's `pass` outcome; or
+- the target of any other outcome of the step, unless that target is the `fail`
+  target, a parking step, or a terminal step with `exclude_from_progress: true`.
+
+The rule follows the target, not the outcome name. It applies to `status
+advance` (with or without `--outcome`), `status set`, `next-status`, the runner,
+and the HTTP and viewer transitions. In the shipped feature workflow, `simple`
+(`task_generation`) and `standard` (`specification`) both need the report. The
+`fail` and parking targets need none, and neither do tech debt `wont_fix` and
+`cancelled`. A configured review-rework route needs the report only when it
+reaches the `pass` target.
+
 ### Leaving a parking step
 
-A workflow has an evidence gate when a `research` phase step has a `pass`
-outcome or, for bugs, a `gate_result_v1` step has a `success` outcome. In the
-shipped workflows, bug, change, epic, feature and tech debt are gated. Task and
+A workflow has an evidence gate when a `research` phase step has at least one
+outcome target that needs the report or, for bugs, a `gate_result_v1` step has a
+`success` outcome. In the shipped workflows, bug, change, epic, feature and tech debt are gated. Task and
 sprint are not, and their parking exits are unchanged.
 
 On a gated level, an exit from a parking step without `--force` reaches only

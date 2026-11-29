@@ -49,6 +49,9 @@ This command is **idempotent**: if the entity is already at the target status, i
 > open blocking Question on the target entity. Use `shark status advance` when a
 > Question-blocking gate must be enforced.
 
+Without `--force`, setting a status from a research step needs a valid research
+report for every target that [`status advance` gates](#leaving-a-research-step).
+
 ### Usage
 
 ```
@@ -91,6 +94,20 @@ shark status set E07 active --json
 Advance an epic, feature, or task through its configured workflow.
 
 When an entity has multiple valid next statuses, this command auto-selects the first one, except from a parking step (see [Advancing from a parking step](#advancing-from-a-parking-step)). Route-based workflows may also release semantic outcomes with `--outcome`. When `advance_guard.enabled` is `true` in `.sharkconfig.json`, parent-loop usage must include `--session` and `--from-status`.
+
+### Leaving a research step
+
+Without `--force`, `status advance` and `status set` need a valid research report
+to move an entity from a `research` phase step to:
+
+- the target of the step's `pass` outcome; or
+- the target of any other outcome, unless that target is the `fail` target, a
+  parking step, or a terminal step with `exclude_from_progress: true`.
+
+For a shipped feature, `--outcome simple`, `--outcome standard` and `--outcome
+pass` need the report. `--outcome fail` and `--outcome blocked` do not. Tech debt
+`wont_fix` and `cancelled` do not. A rejected command changes nothing. See
+[Research targets that need the report](../guides/route-based-workflow.md#research-targets-that-need-the-report).
 
 ### Advancing from a parking step
 
