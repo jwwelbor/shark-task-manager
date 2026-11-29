@@ -300,7 +300,7 @@ func doTransition(svc taskNextStatusService, cmd *cobra.Command, taskKey, target
 	if strings.Contains(transResult.Message, "auto-unblocked:") {
 		parts := strings.SplitN(transResult.Message, "auto-unblocked:", 2)
 		if len(parts) == 2 {
-			for _, k := range strings.Split(strings.TrimSpace(parts[1]), ", ") {
+			for _, k := range strings.Split(strings.TrimSuffix(strings.TrimSpace(parts[1]), ")"), ", ") {
 				k = strings.TrimSpace(k)
 				if k != "" {
 					result.AutoUnblocked = append(result.AutoUnblocked, k)
