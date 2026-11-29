@@ -184,7 +184,7 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		return stage.fail(ctx, "outcome", err.Error())
 	}
 	if held {
-		emitOutcomeHeld(ctx, stage.opts.Observability, outcomeHeldParams{
+		emitOutcomeHeld(ctx, outcomeHeldParams{
 			EntityKey:    stepInfo.EntityKey,
 			Status:       stepInfo.CurrentStatus,
 			TargetStatus: targetStatus,

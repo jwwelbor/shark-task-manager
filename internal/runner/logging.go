@@ -13,8 +13,9 @@
 //   - run.stage.error       — emitted on any failure (dispatch, transition, ...)
 //
 // Every event carries a run_id attribute so that a single run can be grepped
-// out of shark.log. When ObservabilityConfig.Enabled is false, all emit
-// helpers are no-ops — the run.start / run.end contract is preserved.
+// out of shark.log. When ObservabilityConfig.Enabled is false, the emit
+// helpers for run.* events are no-ops — the run.start / run.end contract is
+// preserved.
 package runner
 
 import (
@@ -234,11 +235,10 @@ type outcomeHeldParams struct {
 }
 
 // emitOutcomeHeld warns that the dispatched step's blocked target was chosen
-// because the worker gave no verdict. No-ops when obs.Enabled is false.
-func emitOutcomeHeld(ctx context.Context, obs config.ObservabilityConfig, p outcomeHeldParams) {
-	if !obs.Enabled {
-		return
-	}
+// because the worker gave no verdict. It is deliberately not gated on the run's
+// observability config: the process logger decides what is shown, and
+// environment overrides can enable it while that config is disabled.
+func emitOutcomeHeld(ctx context.Context, p outcomeHeldParams) {
 	slog.WarnContext(ctx, "worker reply has no outcome line; holding the entity",
 		"entity_key", p.EntityKey,
 		"status", p.Status,

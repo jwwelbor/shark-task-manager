@@ -39,6 +39,12 @@ type b099Routed struct {
 // are the pre-dispatch status, the post-dispatch status and any later ones.
 func b099Reply(t *testing.T, stdout string, reads ...b099Read) b099Routed {
 	t.Helper()
+	return b099ReplyObserved(t, obsEnabled(0), stdout, reads...)
+}
+
+// b099ReplyObserved is b099Reply under the given observability config.
+func b099ReplyObserved(t *testing.T, obs config.ObservabilityConfig, stdout string, reads ...b099Read) b099Routed {
+	t.Helper()
 	buf := captureSlog(t)
 	transitioner := &b099Transitioner{reads: reads}
 	deps := b099Deps(transitioner, b099Actions(map[string]string{"development": config.ActionSpawnAgent, "blocked": config.ActionPause}))
@@ -47,7 +53,7 @@ func b099Reply(t *testing.T, stdout string, reads ...b099Read) b099Routed {
 	require.NoError(t, err)
 
 	result, err := ctrl.Run(context.Background(), b099Key, RunOptions{
-		EntityType: "task", SessionID: "sess-b099", RunID: "run-b099", Observability: obsEnabled(0),
+		EntityType: "task", SessionID: "sess-b099", RunID: "run-b099", Observability: obs,
 	})
 
 	require.NoError(t, err)
@@ -216,4 +222,14 @@ func TestB099_A7_DefaultedHoldLogsOneWarning(t *testing.T) {
 	explicit := b099Reply(t, "RECOMMENDED OUTCOME: blocked", b099Dev(), b099Dev(), b099Status("blocked"))
 	explicit.moved(t, "blocked", "blocked")
 	assert.Empty(t, eventsByMsg(explicit.events, b099HoldMessage))
+}
+
+// A7: the process logger can be enabled by environment while the run's config
+// has observability disabled, so the runner never gates the hold warning.
+func TestB099_A7_HoldWarningIsNotGatedByRunObservability(t *testing.T) {
+	held := b099ReplyObserved(t, config.ObservabilityConfig{}, "no verdict", b099Dev(), b099Dev(), b099Status("blocked"))
+
+	warnings := eventsByMsg(held.events, b099HoldMessage)
+	require.Len(t, warnings, 1)
+	assert.Equal(t, "run-b099", warnings[0]["run_id"])
 }
