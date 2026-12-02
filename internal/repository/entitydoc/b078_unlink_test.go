@@ -81,7 +81,8 @@ func b078AssociationsWithoutTarget(associations []associationSnapshot, entityID,
 }
 
 func TestEntityDocumentRepoUnlinkValidatesBeforeOpeningTransaction(t *testing.T) {
-	database, err := db.InitDB(filepath.Join(t.TempDir(), "b078-validation.db"))
+	path := filepath.Join(t.TempDir(), "b078-validation.db")
+	database, err := db.InitDB(unlinkTestFileURI(path))
 	require.NoError(t, err, "initialize isolated database")
 	require.NoError(t, database.Close(), "close isolated database")
 	repo := NewEntityDocumentRepository(dbconn.NewDB(database))
@@ -162,6 +163,9 @@ func TestEntityDocumentRepoUnlinkCancellationDuringDeleteRollsBack(t *testing.T)
 func waitForUnlinkWriter(writer *sql.DB) error {
 	// A canceled transaction can return before database/sql finishes rollback.
 	// Acquiring the fixture's only writer waits for that connection to return.
+	if limit := writer.Stats().MaxOpenConnections; limit != 1 {
+		return fmt.Errorf("expected one SQLite writer connection, got pool limit %d", limit)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn, err := writer.Conn(ctx)
@@ -240,10 +244,20 @@ type associationSnapshot struct {
 func newUnlinkTestDatabase(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "unlink.db")
-	writer, err := db.InitDB(path)
+	return openUnlinkTestDatabase(t, path), path
+}
+
+func openUnlinkTestDatabase(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	writer, err := db.InitDB(unlinkTestFileURI(path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, writer.Close()) })
-	return writer, path
+	return writer
+}
+
+func unlinkTestFileURI(path string) string {
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), OmitHost: true}
+	return uri.String()
 }
 
 func readUnlinkAssociations(t *testing.T, path string, docID, siblingDocID int64) []associationSnapshot {
@@ -256,8 +270,7 @@ func readUnlinkAssociations(t *testing.T, path string, docID, siblingDocID int64
 
 func openUnlinkSnapshotReader(t *testing.T, path string) *sql.DB {
 	t.Helper()
-	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), OmitHost: true, RawQuery: "mode=ro"}
-	reader, err := sql.Open("sqlite", uri.String())
+	reader, err := sql.Open("sqlite", unlinkTestFileURI(path)+"?mode=ro")
 	require.NoError(t, err)
 	return reader
 }

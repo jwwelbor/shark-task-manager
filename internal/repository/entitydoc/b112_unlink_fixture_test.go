@@ -3,12 +3,12 @@ package entitydoc
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"testing/synctest"
 
-	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	"github.com/stretchr/testify/require"
@@ -58,15 +58,26 @@ func TestB112UnlinkWaitsForCanceledWriterRelease(t *testing.T) {
 	})
 }
 
+func TestB112UnlinkWriterWaitRequiresSingleConnection(t *testing.T) {
+	writer, _ := newUnlinkTestDatabase(t)
+	writer.SetMaxOpenConns(2)
+	require.ErrorContains(t, waitForUnlinkWriter(writer), "expected one SQLite writer connection")
+}
+
 func TestB112UnlinkSnapshotReaderPreservesFilenameAndReadOnlyMode(t *testing.T) {
-	for _, name := range []string{"fixture#fragment", "fixture%20literal", "fixture#%20"} {
+	for _, name := range []string{"fixture#fragment", "fixture%20literal", "fixture#%20", "fixture?query.db"} {
 		t.Run(name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), name)
-			require.NoError(t, os.Mkdir(dir, 0o700))
-			path := filepath.Join(dir, "unlink.db")
-			writer, err := db.InitDB(path)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, writer.Close()) })
+			truncated, _, hasQueryDelimiter := strings.Cut(name, "?")
+			if hasQueryDelimiter && runtime.GOOS == "windows" {
+				t.Skip("Windows filenames cannot contain a question mark")
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			writer := openUnlinkTestDatabase(t, path)
+			if hasQueryDelimiter {
+				require.NoFileExists(t, filepath.Join(dir, truncated))
+			}
+			require.FileExists(t, path)
 			_, docID := seedUnlinkTarget(t, writer)
 			before := queryUnlinkAssociations(t, writer, docID, docID)
 			require.Len(t, before, 1)
@@ -74,13 +85,19 @@ func TestB112UnlinkSnapshotReaderPreservesFilenameAndReadOnlyMode(t *testing.T) 
 			reader := openUnlinkSnapshotReader(t, path)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			require.Equal(t, before, queryUnlinkAssociations(t, reader, docID, docID))
-			_, err = reader.ExecContext(context.Background(), "UPDATE entity_documents SET link_type = 'unexpected'")
+			_, err := reader.ExecContext(context.Background(), "UPDATE entity_documents SET link_type = 'unexpected'")
 			var readOnlyErr *sqlite.Error
 			require.ErrorAs(t, err, &readOnlyErr)
 			require.Equal(t, sqlite3.SQLITE_READONLY, readOnlyErr.Code())
 
-			repo := openTracedUnlinkRepo(t, path, &unlinkDriverTrace{})
-			require.NoError(t, repo.Unlink(context.Background(), models.EntityTypeTask, unlinkTargetID, docID))
+			trace := &unlinkDriverTrace{}
+			repo := openTracedUnlinkRepo(t, path, trace)
+			unlinkErr := repo.Unlink(context.Background(), models.EntityTypeTask, unlinkTargetID, docID)
+			if hasQueryDelimiter {
+				require.NoFileExists(t, filepath.Join(dir, truncated))
+			}
+			require.NoError(t, unlinkErr)
+			require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "commit"}, trace.operationNames())
 			require.Empty(t, readUnlinkAssociations(t, path, docID, docID))
 		})
 	}

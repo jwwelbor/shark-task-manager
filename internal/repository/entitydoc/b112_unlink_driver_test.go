@@ -67,7 +67,7 @@ type unlinkConnector struct {
 func (c unlinkConnector) Driver() driver.Driver { return &sqlite.Driver{} }
 
 func (c unlinkConnector) Connect(context.Context) (driver.Conn, error) {
-	conn, err := c.Driver().Open(c.path + "?_pragma=foreign_keys(1)")
+	conn, err := c.Driver().Open(unlinkTestFileURI(c.path) + "?_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
