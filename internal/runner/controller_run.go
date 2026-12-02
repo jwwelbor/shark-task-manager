@@ -114,7 +114,7 @@ type runLoop struct {
 	nextInfo  *services.NextStatusInfo
 	iteration int
 	// transcriptDisabled is a RUN-SCOPED latch: once any transcript write fails,
-	// we emit run.transcript.warning exactly once (see handleSpawnAgent) and set
+	// maybeWriteTranscript emits run.transcript.warning exactly once and sets
 	// this flag to true to suppress all further write attempts for the remainder
 	// of the run — at most one warning per run, without caching prior errors.
 	transcriptDisabled bool

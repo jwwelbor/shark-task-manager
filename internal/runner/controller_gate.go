@@ -22,13 +22,6 @@ const (
 	resultContractGateResultV1 = "gate_result_v1"
 )
 
-// resultContractFor resolves the REQ-F-006 `result_contract` for the
-// dispatched step from stepInfo — the NextStatusInfo the workflow layer
-// resolved for the entity's pre-dispatch status (services.EntityService
-// populates ResultContract from the step's `result_contract` YAML field,
-// defaulting to "legacy" on omission — T-E34-F05-005). Every caller in this
-// file goes through this one function, so a future contract value only
-// needs a case added here.
 func dispatchResultContract(stepInfo *services.NextStatusInfo) string {
 	if stepInfo == nil {
 		return ""
@@ -36,6 +29,12 @@ func dispatchResultContract(stepInfo *services.NextStatusInfo) string {
 	return stepInfo.ResultContract
 }
 
+// resultContractFor resolves the REQ-F-006 `result_contract` for the
+// dispatched step from stepInfo — the NextStatusInfo the workflow layer
+// resolved for the entity's pre-dispatch status (services.EntityService
+// populates ResultContract from the step's `result_contract` YAML field,
+// defaulting to "legacy" on omission — T-E34-F05-005). Unknown contract
+// values return an error.
 func resultContractFor(stepInfo *services.NextStatusInfo) (string, error) {
 	contract := resultContractLegacy
 	if stepInfo != nil && stepInfo.ResultContract != "" {
@@ -49,34 +48,6 @@ func resultContractFor(stepInfo *services.NextStatusInfo) (string, error) {
 	}
 }
 
-// ingestGateResultForDispatch is handleSpawnAgent's gate_result_v1
-// continuation: it treats dispatchResult.Stdout as a candidate worker-control
-// envelope (the ENTIRE trimmed stdout must be the envelope JSON object,
-// matching recommendedOutcome's own "whole trimmed value only" safety
-// property) and delegates to the shared IngestGateResult boundary
-// (gate_ingest.go) that Rider's `--apply-result` CLI surface also calls.
-//
-// RetirementConfirmed is resolved in two phases rather than passed as true
-// unconditionally (T-E34-F05-004 rework, UAT CRITICAL finding #2): the
-// Run() main loop (the `for c.runStage(ctx, loop)` loop in
-// controller_run.go) keeps dispatching further stages for the SAME
-// entity and claim/lease session within this SAME invocation whenever the
-// resolved target status is non-terminal — a gate_result_v1 step is no
-// different from any other step in that respect. Confirming retirement
-// (which releases the lease via gatepersist.Coordinator's Lease.Release)
-// unconditionally on the first gate stage would free the lease while later
-// stages are still about to dispatch agents against the same entity,
-// exactly the cross-stage lease-lifetime bug the UAT report identified.
-// So: ingest once with RetirementConfirmed: false to learn the resolved
-// target status, then — only if `stopsRun` says the invocation will stop
-// (terminal target or stalled bug) — ingest again with
-// RetirementConfirmed: true to finalize retirement. The second call is safe
-// and non-duplicating: per
-// gatepersist.Coordinator.Persist's PersistenceStateTransitioned branch, it
-// only re-verifies the already-applied transition and (idempotently) closes
-// out retirement — it does not repeat any note write or the transition
-// itself (the same pattern run_resume.go's resumeGateIngestIfConfigured
-// already documents and relies on).
 // gateStageRunID scopes gaterun's create-once persistence identity
 // (gaterun.RunDir/CreateResult, and the durable "run_id" note-metadata tag
 // used for reconciliation) to ONE dispatched gate_result_v1 stage, rather
@@ -105,15 +76,13 @@ func resultContractFor(stepInfo *services.NextStatusInfo) (string, error) {
 // replay/idempotent-resume semantics for a SINGLE stage are unaffected. A
 // later, different stage is a different iteration and therefore gets its
 // own run directory, unable to collide with an earlier stage's accepted
-// result. opts.RunID itself is left untouched everywhere else in this file
-// (every emitStage*/transcript call keeps using opts.RunID directly) so a
-// full `shark run` invocation remains greppable from shark.log by one
-// correlation id.
+// result. Stage events and transcripts retain opts.RunID as the run-wide
+// correlation identifier, so one `shark run` remains greppable in shark.log.
 //
 // entityKey is included as a discriminator too (code-review round-10
-// Finding: cascade-sibling collision). handleCascade dispatches each child
-// entity through its own Run()-call-local invocation (controller_cascade.go's
-// cascade loop, `childOpts := opts`), which leaves opts.RunID unchanged
+// Finding: cascade-sibling collision). runCascadeChildren dispatches each child
+// entity through its own Run()-call-local invocation, copying stage.opts into
+// childOpts. This leaves opts.RunID unchanged
 // across children AND independently restarts stageN at 1 for each child's
 // own dispatch loop. Two cascade siblings — different entities, dispatched
 // as children of the SAME parent cascade — whose first dispatched step is
@@ -140,6 +109,34 @@ func gateStageRunID(runID, entityKey string, stageN int) string {
 	return fmt.Sprintf("%s-%s-g%d", runID, entityKey, stageN)
 }
 
+// ingestGateResultForDispatch is handleSpawnAgent's gate_result_v1
+// continuation: it treats dispatchResult.Stdout as a candidate worker-control
+// envelope (the ENTIRE trimmed stdout must be the envelope JSON object,
+// matching recommendedOutcome's own "whole trimmed value only" safety
+// property) and delegates to the shared IngestGateResult boundary
+// (gate_ingest.go) that Rider's `--apply-result` CLI surface also calls.
+//
+// RetirementConfirmed is resolved in two phases rather than passed as true
+// unconditionally (T-E34-F05-004 rework, UAT CRITICAL finding #2): the
+// Run() main loop (the `for c.runStage(ctx, loop)` loop in
+// controller_run.go) keeps dispatching further stages for the SAME
+// entity and claim/lease session while this invocation has another stage.
+// A terminal target or stalled bug ends the invocation, as stopsRun decides.
+// Confirming retirement (which releases the lease via
+// gatepersist.Coordinator's Lease.Release)
+// unconditionally on the first gate stage would free the lease while later
+// stages are still about to dispatch agents against the same entity,
+// exactly the cross-stage lease-lifetime bug the UAT report identified.
+// So: ingest once with RetirementConfirmed: false to learn the resolved
+// target status, then — only if `stopsRun` says the invocation will stop
+// (terminal target or stalled bug) — ingest again with
+// RetirementConfirmed: true to finalize retirement. The second call is safe
+// and non-duplicating: per
+// gatepersist.Coordinator.Persist's PersistenceStateTransitioned branch, it
+// only re-verifies the already-applied transition and (idempotently) closes
+// out retirement — it does not repeat any note write or the transition
+// itself (the same pattern run_resume.go's resumeGateIngestIfConfigured
+// already documents and relies on).
 func (c *RunController) ingestGateResultForDispatch(
 	ctx context.Context, key, currentStatus string,
 	nextInfo *services.NextStatusInfo, action *config.PopulatedAction, opts RunOptions,

@@ -88,8 +88,7 @@ func (c *RunController) dryRunNextOutcome(
 
 // simulatedDryRunNextStatus's entityType parameter (opts.EntityType from
 // every caller) scopes IsTerminalStatus to the dispatched entity's own
-// workflow level, mirroring the round-8 code-review fix applied to every
-// other IsTerminalStatus call site in this file — a dry run for a non-task
+// workflow level, as in the round-8 code-review fix. A dry run for a non-task
 // entity (e.g. tech_debt, whose terminal names are resolved/wont_fix) must
 // not report IsTerminal using the unscoped task-level default.
 func (c *RunController) simulatedDryRunNextStatus(status, entityType string) *services.NextStatusInfo {

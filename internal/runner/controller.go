@@ -81,8 +81,8 @@ type RunOptions struct {
 	// HarnessOverride carries the explicit --harness/--harness-version/
 	// --harness-model flag values read once by the CLI command (spec.md
 	// §3.3 AC-T2). It is the top precedence tier for every entity the
-	// controller visits during this run, including cascade children (copied
-	// via childOpts := opts).
+	// controller visits during this run, including cascade children copied by
+	// runCascadeChildren.
 	HarnessOverride services.HarnessIdentity
 }
 

@@ -26,8 +26,8 @@ type spawnStage struct {
 // numeric prefix on transcript filenames (e.g. "1-in_development-anthropic.log").
 //
 // transcriptDisabled is a pointer to a run-scoped latch owned by Run(). Once a
-// transcript write fails, the caller emits run.transcript.warning exactly once
-// and sets *transcriptDisabled = true to suppress all further attempts for the
+// transcript write fails, maybeWriteTranscript emits run.transcript.warning
+// exactly once and sets *transcriptDisabled = true to suppress attempts for the
 // rest of the run.
 func (c *RunController) handleSpawnAgent(
 	ctx context.Context, key, currentStatus string,
