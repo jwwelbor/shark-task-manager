@@ -27,3 +27,5 @@ Record the affected contract or implementation and the extension-versus-new
 decision. Add a Capability map only when related capability work is discovered
 or changed, with REUSE, EXTEND, NEW, or CONTRADICTS decisions. Return `pass`
 only after the one report is complete.
+
+{{template "_outcome_line_directive" .}}

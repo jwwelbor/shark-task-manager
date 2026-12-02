@@ -31,3 +31,5 @@ Inspect parent/sibling/related capability evidence and make a Capability map
 decision for each relevant capability: REUSE, EXTEND, NEW, or CONTRADICTS.
 Record the brownfield evidence and whether this extends an existing capability
 or creates a new one. Return `pass` only after the one report is complete.
+
+{{template "_outcome_line_directive" .}}

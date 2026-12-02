@@ -78,3 +78,5 @@ EXIT GATE:
 - Multi-feature epic: every I-## in the interaction map has a producer feature
   AND at least one consumer feature; no orphan wires; no feature boundary has
   an acceptance dependency on a later feature without reassignment or redesign
+
+{{template "_outcome_line_directive" .}}

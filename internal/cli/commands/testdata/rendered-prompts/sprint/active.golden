@@ -120,3 +120,5 @@ incomplete, a status or terminal marker cannot be resolved, or assignments
 remain, pause and report that sprint drain was not verified. An empty
 `--agent` slice does not prove the sprint is drained. Keep the Sprint Goal
 Review and explicit close confirmation as separate gates.
+
+End your final response with one routing line for the parent loop. Build it from the words RECOMMENDED OUTCOME, then a colon, a space and one outcome word. An outcome these instructions name for the case at hand takes precedence over pass. Otherwise use pass only when this step's exit conditions hold, and blocked when they do not. Write it once, on a line of its own as bare plain text, with no backticks, bold, quotes, list marker or trailing punctuation. Put no other text on that line, and start no other line with those words. Backticks around examples elsewhere in the instructions only quote them. Always include this line: a runner holds a reply without it as blocked.
