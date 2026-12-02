@@ -202,15 +202,15 @@ type CascadeChildRunner func(ctx context.Context, entityType, key string, opts R
 // integration-base capture-or-block precondition before dispatching a
 // feature: keyed `shark next` enforces it in
 // entityResolutionStrategy.resolveCascade
-// (internal/cli/commands/next.go), and handleCascade — this interface's only
-// caller — is `shark run`'s equivalent enforcement point.
+// (internal/cli/commands/next.go), and the cascadeAllowed guard called by
+// handleCascade is `shark run`'s equivalent enforcement point.
 //
 // EnsureBaseCaptured is called with the entity type/key about to cascade.
 // Implementations decide their own entity-type scoping (the production
 // implementation in internal/cli/commands/run.go is a no-op for anything but
 // an epic, mirroring resolveCascade's identical scoping) and must return a
 // non-nil error whenever the epic's integration base could not be captured,
-// so handleCascade blocks dispatch — no children lookup, no child run —
+// so cascadeAllowed blocks dispatch — no children lookup, no child run —
 // rather than proceeding.
 //
 // Optional: a nil IntegrationGuard on RunControllerDeps disables the check
@@ -218,7 +218,7 @@ type CascadeChildRunner func(ctx context.Context, entityType, key string, opts R
 // question-blocking, child-failure propagation, etc.) against fixtures with
 // no epic-shaped integration state at all.
 //
-// handleCascade calls this unconditionally, including under RunOptions.DryRun
+// cascadeAllowed calls this unconditionally, including under RunOptions.DryRun
 // — there is no dry-run carve-out, deliberately: REQ-F-004 has no dry-run
 // exception either, and a dry run that reported success while the real run
 // would block on a missing integration base would be a worse outcome than a

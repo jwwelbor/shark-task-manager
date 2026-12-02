@@ -107,6 +107,8 @@ func (c *RunController) simulatedDryRunNextStatus(status, entityType string) *se
 	}
 }
 
+// dryRunPostActionStatus reuses a simulated dry-run status when available and
+// otherwise reads the post-action status without mutating workflow state.
 func (c *RunController) dryRunPostActionStatus(
 	ctx context.Context,
 	key, currentStatus string,

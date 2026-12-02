@@ -63,9 +63,9 @@ func (c *RunController) continueFrom(s stageRun, toStatus string) stageOutcome {
 }
 
 // recordStageFailure marks the run as failed and emits one run.stage.error
-// event. Callers are responsible for the return statement (stageOutcome{done:
-// true} from handlers, (result, nil) from the main Run loop); this helper
-// only mutates result and emits the event.
+// event. Callers choose the appropriate termination signal, such as
+// stageOutcome{done: true} or false from runStage; this helper only mutates
+// result and emits the event.
 //
 // params must be fully populated by the caller (EntityKey, Status, Phase,
 // Error, RunID at minimum; ExitCode/Stderr/Stdout/Command/TranscriptPath for
