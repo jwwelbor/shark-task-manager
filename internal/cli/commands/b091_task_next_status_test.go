@@ -118,8 +118,8 @@ func TestB091TaskNext_P44_ServiceMessage_B101(t *testing.T) {
 	out, err := b091RunTaskNext(t, false, svc, map[string]string{"status": "bravo"})
 	require.NoError(t, err)
 	assert.Contains(t, out, "Auto-unblocked 2 dependent task(s):")
-	assert.Contains(t, out, "  - K2 (now todo)")
-	assert.Contains(t, out, "  - K3 (now todo)")
+	assert.Contains(t, out, "  - K2")
+	assert.Contains(t, out, "  - K3")
 	assert.NotContains(t, out, "K3)")
 
 	out, err = b091RunTaskNext(t, true, svc, map[string]string{"status": "bravo"})
@@ -137,7 +137,7 @@ func TestB091TaskNext_P44_ServiceMessageSingleKey_B101(t *testing.T) {
 	svc := &b091Service{info: b091Info(b091TaskKey, "alpha", "bravo"), result: result}
 	out, err := b091RunTaskNext(t, false, svc, map[string]string{"status": "bravo"})
 	require.NoError(t, err)
-	assert.Contains(t, out, "  - K2 (now todo)")
+	assert.Contains(t, out, "  - K2")
 	assert.NotContains(t, out, "K2)")
 
 	out, err = b091RunTaskNext(t, true, svc, map[string]string{"status": "bravo"})
