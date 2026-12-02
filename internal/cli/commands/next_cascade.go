@@ -276,6 +276,9 @@ func autoAdvanceCascadeParent(
 		)
 		return resp, nil
 	}
+	if blocked, refused := refuseParkingAutoExit(strategy, entityType, resp); blocked {
+		return refused, nil
+	}
 	targetStatus := nextInfo.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
 	opts := services.TransitionOptions{
 		Reason: "cascade completion: all child work terminal",

@@ -83,6 +83,9 @@ func advanceAndRecurse(
 		resp.Action = "pause"
 		return resp, nil
 	}
+	if blocked, refused := refuseParkingAutoExit(strategy, entityType, resp); blocked {
+		return refused, nil
+	}
 	if _, err := transitioner.TransitionStatus(ctx, normalizedKey, transitionalTarget, services.TransitionOptions{}); err != nil {
 		return NextResponse{}, fmt.Errorf("auto-advance from %s to %s failed for %s: %w", resp.Status, transitionalTarget, normalizedKey, err)
 	}
@@ -258,4 +261,28 @@ func scanForwardTransition(wf *workflow.Service, nextInfo *services.NextStatusIn
 		return t.TargetStatus
 	}
 	return ""
+}
+
+// nextIsParkingStatus reports whether status is a parking step of the entity
+// level's workflow (B100). Tests swap it to mark an arbitrary status as
+// parking without a custom workflow file.
+var nextIsParkingStatus = func(entityType, status string) bool {
+	return status != "" && cli.GetWorkflowService().ForLevel(entityType).IsParkingStatus(status)
+}
+
+// refuseParkingAutoExit stops a live keyed-next automatic hop that would leave a
+// parking step (B100). A parking step's return target is the step the entity
+// was parked from, which only its history names; the sorted transition list
+// never does, and no live adapter certifies the history against competing
+// writers. The result is an "error" response, not "pause": a parent cascade
+// drops a paused child and tries its siblings, which would hide the refusal,
+// while an error child propagates to the harness. `shark plan` is untouched
+// here: its read-only overlay is a separate boundary.
+func refuseParkingAutoExit(strategy entityResolutionStrategy, entityType string, resp NextResponse) (bool, NextResponse) {
+	if strategy.mode != nextResolutionMode || !nextIsParkingStatus(entityType, resp.Status) {
+		return false, resp
+	}
+	resp.Action = "error"
+	resp.Error = runner.ParkingAutoExitMessage(resp.Status)
+	return true, resp
 }

@@ -39,6 +39,10 @@ func parkingExitMessage(status string) string {
 		status)
 }
 
+// ParkingAutoExitMessage is the actionable refusal other automatic callers
+// (keyed `shark next`) report for an automatic exit from a parking step.
+func ParkingAutoExitMessage(status string) string { return parkingExitMessage(status) }
+
 // failParkingAutoExit ends the run at a live automatic parking exit without a
 // transition or further dispatch.
 func (c *RunController) failParkingAutoExit(ctx context.Context, stage stageRun, phase string) stageOutcome {
