@@ -83,8 +83,10 @@ func advanceAndRecurse(
 		resp.Action = "pause"
 		return resp, nil
 	}
-	if blocked, refused := refuseParkingAutoExit(strategy, entityType, resp); blocked {
-		return refused, nil
+	if origin, refused := parkingExitTarget(ctx, cache, strategy, entityType, normalizedKey, resp, transitioner); refused != nil {
+		return *refused, nil
+	} else if origin != "" {
+		transitionalTarget = origin
 	}
 	if _, err := transitioner.TransitionStatus(ctx, normalizedKey, transitionalTarget, services.TransitionOptions{}); err != nil {
 		return NextResponse{}, fmt.Errorf("auto-advance from %s to %s failed for %s: %w", resp.Status, transitionalTarget, normalizedKey, err)

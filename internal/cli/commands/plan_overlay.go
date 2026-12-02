@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
@@ -22,10 +23,14 @@ type planOverlay struct {
 	status  map[string]string
 	seen    map[string]bool
 	wrapped map[string]*nextAdapters
+	// chain is the per-entity list of statuses the preview has been in; a
+	// synthetic parking arrival takes its origin from it, never from history.
+	chain      map[string][]string
+	realOrigin map[string]string
 }
 
 func newPlanOverlay() *planOverlay {
-	return &planOverlay{status: map[string]string{}, seen: map[string]bool{}, wrapped: map[string]*nextAdapters{}}
+	return &planOverlay{status: map[string]string{}, seen: map[string]bool{}, wrapped: map[string]*nextAdapters{}, chain: map[string][]string{}, realOrigin: map[string]string{}}
 }
 
 // adapters returns a copy of a whose transitioner is the virtual one.
@@ -35,6 +40,9 @@ func (o *planOverlay) adapters(entityType string, a *nextAdapters) *nextAdapters
 	}
 	w := *a
 	w.transitioner = &virtualTransitioner{real: a.transitioner, entityType: entityType, overlay: o}
+	if a.generator != nil {
+		w.generator = &virtualGenerator{real: a.generator, entityType: entityType, overlay: o}
+	}
 	o.wrapped[entityType] = &w
 	return &w
 }
@@ -63,6 +71,9 @@ func (v *virtualTransitioner) GetNextStatus(ctx context.Context, key string) (*s
 	virtual, moved := v.overlay.status[overlayEntityKey(v.entityType, key)]
 	if !moved {
 		v.overlay.seen[overlayStateKey(v.entityType, key, info.CurrentStatus)] = true
+		if ek := overlayEntityKey(v.entityType, key); len(v.overlay.chain[ek]) == 0 {
+			v.overlay.chain[ek] = []string{v.level().NormalizeStatus(info.CurrentStatus)}
+		}
 		return info, nil
 	}
 	wf := v.level()
@@ -106,13 +117,14 @@ func (v *virtualTransitioner) TransitionStatus(ctx context.Context, key, target 
 	}
 	v.overlay.seen[overlayStateKey(v.entityType, key, to)] = true
 	v.overlay.status[overlayEntityKey(v.entityType, key)] = to
+	v.overlay.chain[overlayEntityKey(v.entityType, key)] = append(v.overlay.chain[overlayEntityKey(v.entityType, key)], to)
 	result.ToStatus = to
 	result.Transitioned = true
 	return result, nil
 }
 
 func (v *virtualTransitioner) checkVirtualHop(wf *workflow.Service, key, source, to string, opts services.TransitionOptions) error {
-	if nextIsParkingStatus(v.entityType, source) {
+	if nextIsParkingStatus(v.entityType, source) && !v.overlay.parkingExitAllowed(v.entityType, key, to) {
 		return fmt.Errorf("plan preview cannot leave parking step %q of %s %s: its return step comes from history and a read-only preview takes no hypothetical exit", source, v.entityType, key)
 	}
 	if v.entityType == string(models.EntityTypeQuestion) {
@@ -151,4 +163,26 @@ func requiresEvidenceCheck(wf *workflow.Service, source, to string) bool {
 		}
 	}
 	return false
+}
+
+// virtualGenerator renders prompt placeholders for the preview's virtual
+// status: after production placeholder generation and before template
+// rendering it replaces the status-bearing keys, leaving every other
+// placeholder untouched.
+type virtualGenerator struct {
+	real       runner.PlaceholderGenerator
+	entityType string
+	overlay    *planOverlay
+}
+
+func (g *virtualGenerator) GeneratePlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	vars, err := g.real.GeneratePlaceholders(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if virtual, moved := g.overlay.status[overlayEntityKey(g.entityType, key)]; moved && vars != nil {
+		vars = maps.Clone(vars)
+		vars["status"] = virtual
+	}
+	return vars, nil
 }
