@@ -46,8 +46,14 @@ func researchIngestContext(ctx context.Context, req GateIngestRequest, sel Resea
 	if exists {
 		return replayResearchContext(ctx, req, sel, identity)
 	}
+	return freshResearchContext(ctx, req, sel)
+}
+
+// freshResearchContext binds a run that has no identity yet.
+func freshResearchContext(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (context.Context, error) {
 	binding := sel.Binding
 	if binding == nil && sel.Gated && req.WorkingDir != "" {
+		var err error
 		if binding, err = bindResearchDir(ctx, req.ProjectRoot, req.WorkingDir); err != nil {
 			return ctx, err
 		}

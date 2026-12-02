@@ -315,6 +315,11 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 		return nil, err
 	}
 
+	return retireIfTerminal(ctx, deps, baseReq, sel, result)
+}
+
+// retireIfTerminal re-ingests with retirement confirmed once the target is terminal.
+func retireIfTerminal(ctx context.Context, deps applyResultDeps, baseReq runner.GateIngestRequest, sel runner.ResearchSelection, result *runner.GateIngestResult) (*runner.GateIngestResult, error) {
 	// code-review round-7 Finding 2: --apply-result previously left
 	// RetirementConfirmed/RunConcluded at their zero value (false)
 	// unconditionally, unlike internal/runner/controller.go's
