@@ -85,7 +85,9 @@ prompts, transcripts, credentials, or unrestricted tool output.
      top-level JSON shapes, secret-bearing text, and oversized content.
 
 2. **REQ-F-002 — Parent-owned persistence**
-   - Persist a gate-summary/evidence `review` note, `review-finding` notes,
+   - Persist a gate-summary/evidence `review` note, a `review` note with
+     `record_kind: no_kickback_reason` when the result carries a non-empty
+     `no_kickback_reason`, `review-finding` notes,
      remediation-sweep `reference` notes, I-04 `reference` notes, and task
      kickbacks before transition. Sweep and impact notes use existing note
      types with bounded `record_kind` metadata; no new note enum or database

@@ -40,6 +40,12 @@ func TestRunLoop_ZeroConfig_ResolvesEmbeddedWorkflowAndCompletes(t *testing.T) {
 	// Seed a task in "draft" status (the embedded workflow's start status).
 	env.SeedTask(ctx, "IT-E01", "IT-E01-F01", "IT-E01-F01-001", "Implement feature", "draft")
 
+	// A route-based step advances only on a bare outcome line; the shared mock
+	// reply has none and would be held.
+	env.Dispatchers["anthropic"] = NewMockDispatcher("anthropic", &runner.DispatchResult{
+		ExitCode: 0, Stdout: "RECOMMENDED OUTCOME: pass",
+	})
+
 	ctrl := newController(t, env)
 	result, err := ctrl.Run(ctx, "IT-E01-F01-001", runner.RunOptions{})
 	if err != nil {
@@ -62,5 +68,42 @@ func TestRunLoop_ZeroConfig_ResolvesEmbeddedWorkflowAndCompletes(t *testing.T) {
 	disp := env.Dispatchers["anthropic"].(*MockDispatcher)
 	if disp.DispatchCallCount != 1 {
 		t.Errorf("expected only developer dispatch, got %d calls", disp.DispatchCallCount)
+	}
+}
+
+// TestRunLoop_ZeroConfig_ReplyWithoutOutcomeLineIsHeld drives a held reply
+// through the real EntityService (B099): the shared mock reply has no outcome
+// line, so the task must be stored at "blocked" and the run must pause.
+func TestRunLoop_ZeroConfig_ReplyWithoutOutcomeLineIsHeld(t *testing.T) {
+	env := NewZeroConfigEnv(t)
+	defer env.Cleanup()
+
+	ctx := context.Background()
+	env.SeedTask(ctx, "IT-E01", "IT-E01-F01", "IT-E01-F01-001", "Implement feature", "development")
+
+	ctrl := newController(t, env)
+	result, err := ctrl.Run(ctx, "IT-E01-F01-001", runner.RunOptions{})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	if result.Outcome != "paused" {
+		t.Errorf("expected outcome 'paused', got %q (error: %s)", result.Outcome, result.Error)
+	}
+	if result.FinalStatus != "blocked" {
+		t.Errorf("expected final status 'blocked', got %q", result.FinalStatus)
+	}
+
+	task, err := env.NewTaskService().GetTask(ctx, "IT-E01-F01-001")
+	if err != nil {
+		t.Fatalf("GetTask() error: %v", err)
+	}
+	if task.Status != "blocked" {
+		t.Errorf("expected stored status 'blocked', got %q", task.Status)
+	}
+
+	disp := env.Dispatchers["anthropic"].(*MockDispatcher)
+	if disp.DispatchCallCount != 1 {
+		t.Errorf("expected one developer dispatch, got %d calls", disp.DispatchCallCount)
 	}
 }

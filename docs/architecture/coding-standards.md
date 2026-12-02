@@ -32,7 +32,7 @@ These limits apply to Go source only: code in other languages in this repository
 
 The measuring command is `make lint`. It measures only the tool-enforced limits, using [`.golangci-limits.yml`](../../.golangci-limits.yml).
 
-- **Function length**: `funlen` counts the lines of the function body. Blank lines count; comment-only lines do not.
+- **Function length**: the limit applies to the count `funlen` computes: the lines between the `func` line and the closing-brace line, minus one for each comment between them that `funlen` ties to the function. Blank lines and the later lines of a multi-line signature count. `funlen` subtracts comments, not comment-only lines. A code line with a trailing comment is normally not counted. A `//` comment on its own line is usually not counted either, but a `//` comment that follows a blank line at the end of a body can still count. A comment removes at most one line, however many lines it spans.
 - **Baseline**: `make lint` measures every function in each Go file changed since the pinned revision (`new-from-rev`), including functions the change did not touch (`--whole-files`). Unchanged files are not measured.
 - **Build-constrained files**: `make lint` measures only the files in the active build. Go files that a platform filename suffix or a `//go:build` constraint leaves out of that build are not measured; their tool-enforced limits are review-enforced.
 - **Edited files**: Self-review and code review check file length and nesting depth on every edited file.
