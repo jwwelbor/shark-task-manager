@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,7 +56,7 @@ func assertB078RetainedUnlinkFailsAndRetryPreservesSiblings(t *testing.T, trigge
 	require.NoError(t, err)
 	trace := &unlinkDriverTrace{}
 	tracedRepo := openTracedUnlinkRepo(t, path, trace)
-	require.ErrorContains(t, tracedRepo.Unlink(ctx, models.EntityTypeTask, entityID, targetDocID), "association remains after delete")
+	require.ErrorIs(t, tracedRepo.Unlink(ctx, models.EntityTypeTask, entityID, targetDocID), errUnlinkAssociationStays)
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "rollback", "rollback completed"}, trace.operationNames())
 	require.Equal(t, before, readUnlinkAssociations(t, path, targetDocID, siblingDocID))
 	requireB078ExecNoError(t, database, "DROP TRIGGER "+triggerName)
@@ -103,7 +103,7 @@ func TestEntityDocumentRepoUnlinkValidatesBeforeOpeningTransaction(t *testing.T)
 			require.EqualError(t, err, testCase.wantError)
 		})
 	}
-	require.ErrorContains(t, repo.Unlink(context.Background(), models.EntityTypeTask, 452, 563), "association removal transaction")
+	require.ErrorIs(t, repo.Unlink(context.Background(), models.EntityTypeTask, 452, 563), errUnlinkBegin)
 }
 
 func TestEntityDocumentRepoUnlinkHonorsCancelledCallerContext(t *testing.T) {
@@ -114,7 +114,7 @@ func TestEntityDocumentRepoUnlinkHonorsCancelledCallerContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := repo.Unlink(ctx, models.EntityTypeTask, unlinkTargetID, docID)
-	requireUnlinkError(t, err, unlinkBeginError, context.Canceled)
+	requireUnlinkError(t, err, errUnlinkBegin, context.Canceled)
 	assertUnlinkRollbackAndRetry(t, repo, path, docID, before)
 }
 
@@ -150,8 +150,7 @@ func TestEntityDocumentRepoUnlinkCancellationDuringDeleteRollsBack(t *testing.T)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotErrorIs(t, err, sql.ErrTxDone)
-	require.True(t, strings.HasPrefix(err.Error(), unlinkDeleteError) ||
-		strings.HasPrefix(err.Error(), unlinkVerifyError), "unexpected operation: %v", err)
+	require.True(t, errors.Is(err, errUnlinkDelete) || errors.Is(err, errUnlinkVerify), "unexpected operation: %v", err)
 
 	require.NoError(t, waitForUnlinkWriter(writer))
 	require.Equal(t, before, readUnlinkAssociations(t, path, docID, docID))
@@ -202,7 +201,7 @@ func TestEntityDocumentRepoUnlinkCommitFailureRollsBackAssociation(t *testing.T)
 	err = openTracedUnlinkRepo(t, path, trace).Unlink(ctx, models.EntityTypeTask, entityID, docID)
 	var cause *sqlite.Error
 	require.ErrorAs(t, err, &cause)
-	requireUnlinkError(t, err, "commit association removal transaction: ", cause)
+	requireUnlinkError(t, err, errUnlinkCommit, cause)
 	require.Equal(t, sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY, cause.Code())
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "commit"}, trace.operationNames())
 	require.Equal(t, before, readUnlinkAssociations(t, path, docID, docID))
