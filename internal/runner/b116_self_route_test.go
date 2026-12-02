@@ -6,6 +6,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
@@ -130,8 +132,14 @@ func b116Envelope(outcome string) string {
 		`"gate_result":{"schema_version":1,"summary":"held","no_kickback_reason":"waiting on owner"}}`, outcome)
 }
 
-func b116Structured(t *testing.T, key, outcome string, role gateresult.OutcomeRole, replies ...string) (*RunResult, *b116Gate, int) {
+func b116Structured(t *testing.T, _, outcome string, role gateresult.OutcomeRole, replies ...string) (*RunResult, *b116Gate, int) {
 	t.Helper()
+	return b116StructuredWith(t, nil, outcome, role, replies...)
+}
+
+func b116StructuredWith(t *testing.T, rework *b116Rework, outcome string, role gateresult.OutcomeRole, replies ...string) (*RunResult, *b116Gate, int) {
+	t.Helper()
+	key := "E01-F01-001"
 	shared := &e2eGateTransitioner{
 		status:         map[string]string{key: "todo"},
 		resultContract: "gate_result_v1",
@@ -144,6 +152,10 @@ func b116Structured(t *testing.T, key, outcome string, role gateresult.OutcomeRo
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "completed": true}},
 		shared, shared, gate, shared,
 	)
+	if rework != nil {
+		coordinator.ReworkRoutes, coordinator.QuestionBlocker, coordinator.RoutedRework = rework, rework, rework
+		shared.status["E01-F01-002"] = "in_review"
+	}
 	count := 0
 	ctrl, err := NewRunController(RunControllerDeps{
 		Transitioner: shared,
@@ -163,7 +175,7 @@ func b116Structured(t *testing.T, key, outcome string, role gateresult.OutcomeRo
 func TestB116_C2_StructuredHoldRolesPauseAndRelease(t *testing.T) {
 	for _, role := range []gateresult.OutcomeRole{gateresult.RoleBlocked, gateresult.RoleHold} {
 		t.Run(string(role), func(t *testing.T) {
-			result, gate, count := b116Structured(t, "E01-F01-001", "park", role, b116Envelope("park"))
+			result, gate, count := b116Structured(t, "", "park", role, b116Envelope("park"))
 
 			assert.Equal(t, 1, count, "a structured self-routed hold must not redispatch")
 			assert.Equal(t, "paused", result.Outcome, "error: %s", result.Error)
@@ -177,7 +189,7 @@ func TestB116_C3_StructuredNonHoldRolesKeepRetrying(t *testing.T) {
 	pass := `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`
 	rework := `{"kind":"final","recommended_outcome":"blocked","evidence":[],"gate_result":{"schema_version":1,"summary":"retry"}}`
 	t.Run("route_rework spelled blocked", func(t *testing.T) {
-		result, gate, count := b116Structured(t, "E01-F01-001", "blocked", gateresult.RoleRouteRework, rework, pass)
+		result, gate, count := b116Structured(t, "", "blocked", gateresult.RoleRouteRework, rework, pass)
 
 		assert.Equal(t, 2, count, "a route_rework outcome retries even when spelled blocked")
 		assert.Equal(t, "completed", result.Outcome, "error: %s", result.Error)
@@ -186,7 +198,7 @@ func TestB116_C3_StructuredNonHoldRolesKeepRetrying(t *testing.T) {
 	})
 	t.Run("cancelled", func(t *testing.T) {
 		cancelled := `{"kind":"final","recommended_outcome":"abandon","evidence":[],"gate_result":{"schema_version":1,"summary":"no","no_kickback_reason":"dropped"}}`
-		result, gate, count := b116Structured(t, "E01-F01-001", "abandon", gateresult.RoleCancelled, cancelled, pass)
+		result, gate, count := b116Structured(t, "", "abandon", gateresult.RoleCancelled, cancelled, pass)
 
 		assert.Equal(t, 2, count)
 		assert.Equal(t, "completed", result.Outcome, "error: %s", result.Error)
@@ -195,3 +207,50 @@ func TestB116_C3_StructuredNonHoldRolesKeepRetrying(t *testing.T) {
 }
 
 var _ = services.TransitionOptions{}
+
+// b116Rework is a routed-rework fixture: it resolves every kickback to the
+// "todo" step and records the child operations.
+type b116Rework struct{ applied []string }
+
+func (r *b116Rework) ResolveReworkOutcome(models.EntityType, string, string) (string, error) {
+	return "todo", nil
+}
+func (r *b116Rework) Check(context.Context, models.EntityType, string) (*services.QuestionBlock, error) {
+	return nil, nil
+}
+func (r *b116Rework) SupportsReviewReworkTarget(models.EntityType) bool { return true }
+func (r *b116Rework) TransitionReviewRework(_ context.Context, _ models.EntityType, key, _, _, _, _ string, _ services.ParentLeaseAuthority) (string, bool, error) {
+	r.applied = append(r.applied, key)
+	return "in_review", true, nil
+}
+
+// TestB116_C2_StructuredHoldPayloadFormsPause proves the stop decision follows
+// the admitted role, not which optional payload fields happen to be present.
+func TestB116_C2_StructuredHoldPayloadFormsPause(t *testing.T) {
+	kick := `"kickbacks":[{"entity_key":"E01-F01-002","target_status":"todo","reason":"redo"}]`
+	forms := map[string]string{
+		"reason only":     `"no_kickback_reason":"waiting"`,
+		"kickback only":   kick,
+		"reason+kickback": kick + `,"no_kickback_reason":"waiting"`,
+	}
+	for _, role := range []gateresult.OutcomeRole{gateresult.RoleBlocked, gateresult.RoleHold} {
+		for name, fields := range forms {
+			t.Run(string(role)+"/"+name, func(t *testing.T) {
+				envelope := fmt.Sprintf(`{"kind":"final","recommended_outcome":"park","evidence":[],`+
+					`"gate_result":{"schema_version":1,"summary":"held",%s}}`, fields)
+				rework := &b116Rework{}
+				result, gate, count := b116StructuredWith(t, rework, "park", role, envelope)
+
+				assert.Equal(t, 1, count, "payload form must not change the stop decision")
+				assert.Equal(t, "paused", result.Outcome, "error: %s", result.Error)
+				assert.Equal(t, "todo", result.FinalStatus)
+				assert.Equal(t, 1, gate.releases)
+				if strings.Contains(fields, "kickbacks") {
+					assert.Equal(t, []string{"E01-F01-002"}, rework.applied, "kickback applied exactly once")
+				} else {
+					assert.Empty(t, rework.applied)
+				}
+			})
+		}
+	}
+}
