@@ -424,7 +424,7 @@ func TestTC017_HarnessTypeAddedAsSpanAttributeVersionModelAreNot(t *testing.T) {
 // Source-scan, following TestTC002_08_OTelPromptBytesReusesResponseValueNotRecomputed's
 // established pattern for the same "no real DB in a CLI test" constraint.
 func TestNewNextAdapterCache_WiresHarnessResolver(t *testing.T) {
-	src, err := os.ReadFile("next.go")
+	src, err := os.ReadFile("next_adapters.go")
 	require.NoError(t, err)
 	body := string(src)
 
