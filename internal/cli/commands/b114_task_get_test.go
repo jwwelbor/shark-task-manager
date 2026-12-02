@@ -26,6 +26,7 @@ type b114GetFixture struct {
 	calls                             []string
 	contexts                          []context.Context
 	lookupErr, displayErr, contextErr error
+	displayTask, actionTask           *models.Task
 	action                            *config.PopulatedAction
 	contextData                       *models.ContextData
 }
@@ -93,6 +94,7 @@ func (f *b114GetFixture) GetTaskWithTags(ctx context.Context, key string) (*mode
 func (f *b114GetFixture) GetTaskDisplayData(ctx context.Context, task *models.Task) (*services.TaskDisplayData, error) {
 	f.calls = append(f.calls, "display")
 	f.contexts = append(f.contexts, ctx)
+	f.displayTask = task
 	return f.data, f.displayErr
 }
 
@@ -106,6 +108,7 @@ func (f *b114GetFixture) install(t *testing.T) {
 	taskGetResolveAction = func(ctx context.Context, task *models.Task) *config.PopulatedAction {
 		f.calls = append(f.calls, "action")
 		f.contexts = append(f.contexts, ctx)
+		f.actionTask = task
 		return f.action
 	}
 	taskGetTransitions = func(status string) []string {
@@ -130,6 +133,8 @@ func TestB114A4_TaskGetReadsAndDispatch(t *testing.T) {
 			after := time.Now()
 			require.JSONEq(t, `{"action":"spawn_agent","agent_type":"developer","provider":"openai","model":"model","effort":"high","skills":["coding"],"instruction":"Do the task"}`, b114JSONMember(t, out, "orchestrator_action"))
 			require.Equal(t, []string{"task:T-E07-F01-001", "display", "action", "transitions:working", "context:T-E07-F01-001"}, f.calls)
+			checkB114ForwardedTask(t, "display data", f.task, f.displayTask)
+			checkB114ForwardedTask(t, "action resolution", f.task, f.actionTask)
 			require.Len(t, f.contexts, 4)
 			for _, ctx := range f.contexts {
 				require.Equal(t, f.contexts[0], ctx)
@@ -140,6 +145,14 @@ func TestB114A4_TaskGetReadsAndDispatch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkB114ForwardedTask(t *testing.T, read string, want, got *models.Task) {
+	t.Helper()
+	require.NotNil(t, got, "%s task", read)
+	require.Equal(t, want.ID, got.ID, "%s task ID", read)
+	require.Equal(t, want.Key, got.Key, "%s task key", read)
+	require.Equal(t, want.Status, got.Status, "%s task status", read)
 }
 
 func TestB114A4_TaskGetErrorBoundaries(t *testing.T) {
@@ -186,15 +199,16 @@ func b114JSONMember(t *testing.T, output, member string) string {
 
 func b114GetOutput(t *testing.T, unified, jsonMode bool) (string, error) {
 	t.Helper()
+	run := b114RegisteredGet(t, unified)
 	return b091Output(t, jsonMode, func() error {
 		oldTable, oldSection := pterm.DefaultTable.Writer, pterm.DefaultSection.Writer
 		pterm.DefaultTable.Writer, pterm.DefaultSection.Writer = os.Stdout, os.Stdout
 		defer func() { pterm.DefaultTable.Writer, pterm.DefaultSection.Writer = oldTable, oldSection }()
-		return b114RunRegisteredGet(t, unified)
+		return run()
 	})
 }
 
-func b114RunRegisteredGet(t *testing.T, unified bool) error {
+func b114RegisteredGet(t *testing.T, unified bool) func() error {
 	t.Helper()
 	path := []string{"task", "get", "e07-f01-001"}
 	wantPath := "shark task get"
@@ -207,7 +221,7 @@ func b114RunRegisteredGet(t *testing.T, unified bool) error {
 	require.Equal(t, []string{"e07-f01-001"}, args)
 	require.NotNil(t, cmd.RunE)
 	withBackgroundCommandContext(t, cmd)
-	return cmd.RunE(cmd, args)
+	return func() error { return cmd.RunE(cmd, args) }
 }
 
 func b114TextRows(output string) []string {
@@ -343,9 +357,10 @@ func checkB114SizeField(t *testing.T, unified, sized bool, field string) {
 		f.task.Size = nil
 	}
 	f.install(t)
+	run := b114RegisteredGet(t, unified)
 	out, err := b091Output(t, true, func() error {
 		cli.GlobalConfig.Field = field
-		return b114RunRegisteredGet(t, unified)
+		return run()
 	})
 	require.NoError(t, err)
 	want := "null"
