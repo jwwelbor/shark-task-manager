@@ -108,10 +108,11 @@ func TestB099_A1_ReplyWithoutBareLineIsHeld(t *testing.T) {
 // A1 and A2: bare lines route to their configured target.
 func TestB099_A2_BareLinesRoute(t *testing.T) {
 	for name, tc := range map[string]struct{ stdout, target, outcome string }{
-		"pass":                 {"Done.\nRECOMMENDED OUTCOME: pass", "completed", "pass"},
-		"blocked":              {"RECOMMENDED OUTCOME: blocked", "blocked", "blocked"},
-		"padded":               {"  recommended outcome:   Blocked  ", "blocked", "blocked"},
-		"repeated equal lines": {"RECOMMENDED OUTCOME: blocked\nmore\nRECOMMENDED OUTCOME: BLOCKED", "blocked", "blocked"},
+		"pass":                        {"Done.\nRECOMMENDED OUTCOME: pass", "completed", "pass"},
+		"blocked":                     {"RECOMMENDED OUTCOME: blocked", "blocked", "blocked"},
+		"padded":                      {"  recommended outcome:   Blocked  ", "blocked", "blocked"},
+		"repeated equal lines":        {"RECOMMENDED OUTCOME: blocked\nmore\nRECOMMENDED OUTCOME: BLOCKED", "blocked", "blocked"},
+		"bare line before final JSON": {"RECOMMENDED OUTCOME: blocked\n{\"outcome\":\"pass\"}", "blocked", "blocked"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			routed := b099Reply(t, tc.stdout, b099Dev(), b099Dev(), b099Status(tc.target))

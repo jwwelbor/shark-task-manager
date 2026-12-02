@@ -58,9 +58,9 @@ func resultContractFor(stepInfo *services.NextStatusInfo) (string, error) {
 //
 // RetirementConfirmed is resolved in two phases rather than passed as true
 // unconditionally (T-E34-F05-004 rework, UAT CRITICAL finding #2): the
-// Run() main loop (see the `for { ... currentStatus = outcome.nextStatus }`
-// loop above) keeps dispatching further stages for the SAME entity, SAME
-// claim/lease session, within this SAME `shark run` invocation whenever the
+// Run() main loop (the `for c.runStage(ctx, loop)` loop in
+// controller_run.go) keeps dispatching further stages for the SAME
+// entity and claim/lease session within this SAME invocation whenever the
 // resolved target status is non-terminal — a gate_result_v1 step is no
 // different from any other step in that respect. Confirming retirement
 // (which releases the lease via gatepersist.Coordinator's Lease.Release)
@@ -68,11 +68,10 @@ func resultContractFor(stepInfo *services.NextStatusInfo) (string, error) {
 // stages are still about to dispatch agents against the same entity,
 // exactly the cross-stage lease-lifetime bug the UAT report identified.
 // So: ingest once with RetirementConfirmed: false to learn the resolved
-// target status, then — only if that status is terminal (i.e. only if the
-// Run() loop is actually about to stop for this entity, mirroring the
-// `c.workflowSvc.ForLevel(opts.EntityType).IsTerminalStatus(toStatus)` check
-// immediately below this function's call site) — ingest again with RetirementConfirmed: true to
-// finalize retirement. The second call is safe and non-duplicating: per
+// target status, then — only if `stopsRun` says the invocation will stop
+// (terminal target or stalled bug) — ingest again with
+// RetirementConfirmed: true to finalize retirement. The second call is safe
+// and non-duplicating: per
 // gatepersist.Coordinator.Persist's PersistenceStateTransitioned branch, it
 // only re-verifies the already-applied transition and (idempotently) closes
 // out retirement — it does not repeat any note write or the transition
@@ -89,8 +88,8 @@ func resultContractFor(stepInfo *services.NextStatusInfo) (string, error) {
 // code-review round-7 Finding 1: gaterun.CreateResult's create-once contract
 // treats a run_id as identifying exactly ONE persist operation and returns a
 // *gaterun.ConflictError when a second, differently-digested envelope is
-// written under the same run_id. Run()'s main loop (controller.go's
-// `for { ... currentStatus = outcome.nextStatus }`) keeps opts.RunID
+// written under the same run_id. Run()'s `for c.runStage(ctx, loop)`
+// loop in controller_run.go keeps opts.RunID
 // constant across every iteration of one invocation, so a workflow with two
 // or more consecutive gate_result_v1 steps for the same entity in one
 // invocation (e.g. code_review -> qa) reused opts.RunID for both stages and
@@ -113,7 +112,7 @@ func resultContractFor(stepInfo *services.NextStatusInfo) (string, error) {
 //
 // entityKey is included as a discriminator too (code-review round-10
 // Finding: cascade-sibling collision). handleCascade dispatches each child
-// entity through its own Run()-call-local invocation (controller.go's
+// entity through its own Run()-call-local invocation (controller_cascade.go's
 // cascade loop, `childOpts := opts`), which leaves opts.RunID unchanged
 // across children AND independently restarts stageN at 1 for each child's
 // own dispatch loop. Two cascade siblings — different entities, dispatched
@@ -222,9 +221,9 @@ func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestR
 	retireReq := baseReq
 	retireReq.RetirementConfirmed = true
 	// RunConcluded: true — this IS the Run() loop's last dispatch for
-	// this entity/session (the terminal status just resolved means the
-	// main loop's `if outcome.done { return }` fires next), so both
-	// signals gatepersist.Coordinator requires for release are true here.
+	// this entity/session: runStage stops on the resolved terminal or stalled
+	// outcome. Both signals gatepersist.Coordinator requires for release are
+	// true here.
 	retireReq.RunConcluded = true
 	return IngestGateResult(ctx, retireReq)
 }
