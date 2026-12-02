@@ -75,7 +75,8 @@ func addSingleSprintEntity(cmd *cobra.Command, args []string, svc sprintAssignme
 		message := fmt.Sprintf("Capacity warning: %s is over capacity (%.0f/%.0f pts allocated)",
 			warning.AgentType, warning.Allocated, warning.Capacity)
 		if cli.GlobalConfig.JSON {
-			fmt.Fprintln(cmd.ErrOrStderr(), message)
+			// Advisory write failure must not misreport a successful assignment.
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), message)
 		} else {
 			cli.Warning(message)
 		}

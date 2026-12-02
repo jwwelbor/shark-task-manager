@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,6 +21,8 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 )
+
+const b108OverrideReason = "Required integration work is ready for controlled admission"
 
 func b108Command() *cobra.Command {
 	cmd := &cobra.Command{}
@@ -42,16 +46,16 @@ func b108CaptureRun(t *testing.T, run func() error) (string, string, error) {
 	oldOut, oldErr := os.Stdout, os.Stderr
 	outR, outW, err := testcapture.NewDrainingPipe()
 	require.NoError(t, err)
+	defer func() { _ = outW.Close(); _ = outR.Close() }()
 	errR, errW, err := testcapture.NewDrainingPipe()
 	require.NoError(t, err)
+	defer func() { _ = errW.Close(); _ = errR.Close() }()
 	os.Stdout, os.Stderr = outW, errW
 	oldWarning, oldSuccess, oldInfo := pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer
 	pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer = outW, outW, outW
 	defer func() {
 		os.Stdout, os.Stderr = oldOut, oldErr
 		pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer = oldWarning, oldSuccess, oldInfo
-		outR.Close()
-		errR.Close()
 	}()
 	runErr := run()
 	require.NoError(t, outW.Close())
@@ -81,6 +85,58 @@ func TestB108_CapturePreservesCommandErrorWriter(t *testing.T) {
 	_, _, err = b108CaptureRun(t, func() error { return nil })
 	require.NoError(t, err)
 	require.Same(t, &explicit, cmd.ErrOrStderr(), "explicit stderr writer must remain unchanged")
+}
+
+func TestB108_CaptureClosesWritersOnPanic(t *testing.T) {
+	oldOut, oldErr := os.Stdout, os.Stderr
+	oldWarning, oldSuccess, oldInfo := pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer
+	var capturedOut, capturedErr *os.File
+	require.PanicsWithValue(t, "abort capture", func() {
+		_, _, _ = b108CaptureRun(t, func() error {
+			capturedOut, capturedErr = os.Stdout, os.Stderr
+			panic("abort capture")
+		})
+	})
+	require.Same(t, oldOut, os.Stdout)
+	require.Same(t, oldErr, os.Stderr)
+	require.Equal(t, oldWarning, pterm.Warning.Writer)
+	require.Equal(t, oldSuccess, pterm.Success.Writer)
+	require.Equal(t, oldInfo, pterm.Info.Writer)
+	_, err := capturedOut.WriteString("closed")
+	require.ErrorIs(t, err, os.ErrClosed)
+	_, err = capturedErr.WriteString("closed")
+	require.ErrorIs(t, err, os.ErrClosed)
+}
+
+type b108FailingWriter struct {
+	attempted []byte
+}
+
+func (w *b108FailingWriter) Write(p []byte) (int, error) {
+	w.attempted = append(w.attempted, p...)
+	return 0, io.ErrClosedPipe
+}
+
+func TestB108_JSONSuccessWithBrokenAdvisoryWriter(t *testing.T) {
+	old := *cli.GlobalConfig
+	defer func() { *cli.GlobalConfig = old }()
+	cli.GlobalConfig.JSON, cli.GlobalConfig.Field = true, ""
+	mock := &MockSprintService{AddEntityToSprintFunc: func(context.Context, services.AddEntityInput) (*models.SprintAssignment, *services.CapacityWarning, error) {
+		return &models.SprintAssignment{EntityID: 1001}, &services.CapacityWarning{AgentType: "backend", Capacity: 30, Allocated: 35}, nil
+	}}
+	defer setupSprintTest(t, mock)()
+	cmd := b108Command()
+	writer := &b108FailingWriter{}
+	cmd.SetErr(writer)
+	out, stderr, err := b108Capture(t, cmd, []string{"S024", "E07-F01-001"})
+	require.NoError(t, err)
+	require.Equal(t, "Capacity warning: backend is over capacity (35/30 pts allocated)\n", string(writer.attempted))
+	require.Empty(t, stderr)
+	var got map[string]interface{}
+	dec := json.NewDecoder(bytes.NewBufferString(out))
+	require.NoError(t, dec.Decode(&got))
+	require.Equal(t, io.EOF, dec.Decode(&struct{}{}))
+	require.Equal(t, float64(1001), got["entity_id"])
 }
 
 func TestB108_TC_J01_WarningJSONStreams(t *testing.T) {
@@ -136,11 +192,11 @@ func TestB108_InputsAndOrderedJSON(t *testing.T) {
 	cmd := b108Command()
 	require.NoError(t, cmd.Flags().Set("entity", "E07-F01-001"))
 	require.NoError(t, cmd.Flags().Set("at", "3"))
-	require.NoError(t, cmd.Flags().Set("override-reason", "approved exception"))
+	require.NoError(t, cmd.Flags().Set("override-reason", b108OverrideReason))
 	out, stderr, err := b108Capture(t, cmd, []string{"S024"})
 	require.NoError(t, err)
 	require.Equal(t, "Capacity warning: backend is over capacity (35/30 pts allocated)\n", stderr)
-	require.Equal(t, []services.AddEntityInput{{SprintKey: "S024", EntityKey: "E07-F01-001", OverrideReason: "approved exception", Position: &order}}, inputs)
+	require.Equal(t, []services.AddEntityInput{{SprintKey: "S024", EntityKey: "E07-F01-001", OverrideReason: b108OverrideReason, Position: &order}}, inputs)
 	var got map[string]interface{}
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	require.Equal(t, map[string]interface{}{"id": float64(1), "sprint_id": float64(24), "entity_type": "task", "entity_id": float64(1001), "assigned_at": "2026-01-01T00:00:00Z", "sprint_order": float64(3)}, got)
@@ -170,7 +226,6 @@ func TestB108_DefaultPositionAndOptionalFields(t *testing.T) {
 	out, stderr, err = b108Capture(t, b108Command(), []string{"S024", "E07-F01-001"})
 	require.NoError(t, err)
 	require.Empty(t, stderr)
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	// Unmarshal into a fresh map to verify omitted keys rather than retained values.
 	got = nil
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -191,12 +246,12 @@ func TestB108_BulkJSONAndHuman(t *testing.T) {
 	defer setupSprintTest(t, mock)()
 	cmd := b108Command()
 	require.NoError(t, cmd.Flags().Set("bulk", "E07-F01"))
-	require.NoError(t, cmd.Flags().Set("override-reason", "approved exception"))
+	require.NoError(t, cmd.Flags().Set("override-reason", b108OverrideReason))
 	cli.GlobalConfig.JSON = true
 	out, stderr, err := b108Capture(t, cmd, []string{"S024"})
 	require.NoError(t, err)
 	require.Empty(t, stderr)
-	require.Equal(t, []services.BulkAddInput{{SprintKey: "S024", FeatureKey: "E07-F01", OverrideReason: "approved exception"}}, inputs)
+	require.Equal(t, []services.BulkAddInput{{SprintKey: "S024", FeatureKey: "E07-F01", OverrideReason: b108OverrideReason}}, inputs)
 	dec := json.NewDecoder(bytes.NewBufferString(out))
 	var got map[string]interface{}
 	require.NoError(t, dec.Decode(&got))
@@ -250,7 +305,21 @@ func TestB108_FieldExtraction(t *testing.T) {
 	require.Equal(t, "Capacity warning: backend is over capacity (35/30 pts allocated)\n", stderr)
 }
 
+func b108RunRootChild(t *testing.T) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestB108_RootOutputModes$")
+	cmd.Dir = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cmd.Dir, ".sharkconfig.json"), []byte("{}"), 0600))
+	cmd.Env = append(os.Environ(), "B108_ROOT_CHILD=1", "SHARK_OTEL_ENABLED=false", "SHARK_LOG_FILE=", "SHARK_OUTPUT=")
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+}
+
 func TestB108_RootOutputModes(t *testing.T) {
+	if os.Getenv("B108_ROOT_CHILD") != "1" {
+		b108RunRootChild(t)
+		return
+	}
 	old := *cli.GlobalConfig
 	changed := map[*pflag.Flag]bool{}
 	cli.RootCmd.PersistentFlags().VisitAll(func(flag *pflag.Flag) { changed[flag] = flag.Changed })
