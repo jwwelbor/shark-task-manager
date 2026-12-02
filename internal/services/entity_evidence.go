@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -39,6 +40,9 @@ func (s *EntityService) validateTransitionEvidence(ctx context.Context, entityTy
 
 func (s *EntityService) validateResearchTransition(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, opts TransitionOptions) error {
 	root := s.workflowSvc.ProjectRoot()
+	if entityType != models.EntityTypeBug && opts.ResearchCheckout != nil {
+		return s.validateCheckoutResearch(ctx, entityType, key, entity, root, *opts.ResearchCheckout)
+	}
 	artifactRoot := root
 	if entityType == models.EntityTypeBug && opts.ResearchArtifactRoot != "" {
 		paths, err := research.ArtifactPaths(opts.ResearchArtifactRoot, entity)
@@ -52,6 +56,20 @@ func (s *EntityService) validateResearchTransition(ctx context.Context, entityTy
 		}
 	}
 	if err := research.ValidateEntityAtContext(ctx, root, artifactRoot, entity); err != nil {
+		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
+	}
+	return nil
+}
+
+// validateCheckoutResearch reads the report only through the verified checkout
+// handle, so neither a replaced checkout nor a link can supply other bytes.
+func (s *EntityService) validateCheckoutResearch(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, root string, binding checkout.Binding) error {
+	handle, err := binding.Open(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
+	}
+	defer func() { _ = handle.Close() }() // Read-only handle.
+	if err := research.ValidateEntityInRoot(ctx, root, binding.Root, handle, entity); err != nil {
 		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -76,14 +77,17 @@ type TransitionOptions struct {
 	GateAdmissionVerified bool `json:"-"`
 	// ResearchArtifactRoot is a parent-selected linked-worktree project root.
 	ResearchArtifactRoot string `json:"-"`
-	Reason               string `json:"reason,omitempty"`
-	DocumentPath         string `json:"document_path,omitempty"`
-	Agent                string `json:"agent,omitempty"`
-	SessionID            string `json:"session_id,omitempty"`
-	FromStatus           string `json:"from_status,omitempty"`
-	Outcome              string `json:"outcome,omitempty"`
-	ForceRepeat          bool   `json:"force_repeat,omitempty"`
-	GuardAdvance         bool   `json:"guard_advance,omitempty"`
+	// ResearchCheckout is the verified registration of the checkout whose
+	// non-bug research report gates the transition. Nil means the parent.
+	ResearchCheckout *checkout.Binding `json:"-"`
+	Reason           string            `json:"reason,omitempty"`
+	DocumentPath     string            `json:"document_path,omitempty"`
+	Agent            string            `json:"agent,omitempty"`
+	SessionID        string            `json:"session_id,omitempty"`
+	FromStatus       string            `json:"from_status,omitempty"`
+	Outcome          string            `json:"outcome,omitempty"`
+	ForceRepeat      bool              `json:"force_repeat,omitempty"`
+	GuardAdvance     bool              `json:"guard_advance,omitempty"`
 	// reviewRework marks a configured review-rework route. Only the transition
 	// flow can set it; such a route may leave any parking step.
 	reviewRework bool
