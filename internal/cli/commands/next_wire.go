@@ -276,10 +276,10 @@ var nextIsParkingStatus = func(entityType, status string) bool {
 // never does, and no live adapter certifies the history against competing
 // writers. The result is an "error" response, not "pause": a parent cascade
 // drops a paused child and tries its siblings, which would hide the refusal,
-// while an error child propagates to the harness. `shark plan` is untouched
-// here: its read-only overlay is a separate boundary.
-func refuseParkingAutoExit(strategy entityResolutionStrategy, entityType string, resp NextResponse) (bool, NextResponse) {
-	if strategy.mode != nextResolutionMode || !nextIsParkingStatus(entityType, resp.Status) {
+// while an error child propagates to the harness. Keyed `shark plan` stops the
+// same way: its read-only preview takes no hypothetical exit from a parking step.
+func refuseParkingAutoExit(_ entityResolutionStrategy, entityType string, resp NextResponse) (bool, NextResponse) {
+	if !nextIsParkingStatus(entityType, resp.Status) {
 		return false, resp
 	}
 	resp.Action = "error"
