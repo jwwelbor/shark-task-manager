@@ -25,6 +25,7 @@ var (
 	b078CancelUnlinkContext   context.CancelFunc
 	b078RegisterCancelFunc    sync.Once
 	b078RegisterCancelErr     error
+	ErrUnlinkWriterPoolLimit  = errors.New("expected one SQLite writer connection")
 )
 
 func TestEntityDocumentRepoUnlinkRejectsIgnoredDeleteAndPreservesSiblings(t *testing.T) {
@@ -56,7 +57,7 @@ func assertB078RetainedUnlinkFailsAndRetryPreservesSiblings(t *testing.T, trigge
 	require.NoError(t, err)
 	trace := &unlinkDriverTrace{}
 	tracedRepo := openTracedUnlinkRepo(t, path, trace)
-	require.ErrorIs(t, tracedRepo.Unlink(ctx, models.EntityTypeTask, entityID, targetDocID), errUnlinkAssociationStays)
+	require.ErrorIs(t, tracedRepo.Unlink(ctx, models.EntityTypeTask, entityID, targetDocID), ErrUnlinkAssociationStays)
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "rollback", "rollback completed"}, trace.operationNames())
 	require.Equal(t, before, readUnlinkAssociations(t, path, targetDocID, siblingDocID))
 	requireB078ExecNoError(t, database, "DROP TRIGGER "+triggerName)
@@ -103,7 +104,7 @@ func TestEntityDocumentRepoUnlinkValidatesBeforeOpeningTransaction(t *testing.T)
 			require.EqualError(t, err, testCase.wantError)
 		})
 	}
-	require.ErrorIs(t, repo.Unlink(context.Background(), models.EntityTypeTask, 452, 563), errUnlinkBegin)
+	require.ErrorIs(t, repo.Unlink(context.Background(), models.EntityTypeTask, 452, 563), ErrUnlinkBegin)
 }
 
 func TestEntityDocumentRepoUnlinkHonorsCancelledCallerContext(t *testing.T) {
@@ -114,7 +115,7 @@ func TestEntityDocumentRepoUnlinkHonorsCancelledCallerContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := repo.Unlink(ctx, models.EntityTypeTask, unlinkTargetID, docID)
-	requireUnlinkError(t, err, errUnlinkBegin, context.Canceled)
+	requireUnlinkError(t, err, ErrUnlinkBegin, context.Canceled)
 	assertUnlinkRollbackAndRetry(t, repo, path, docID, before)
 }
 
@@ -150,7 +151,7 @@ func TestEntityDocumentRepoUnlinkCancellationDuringDeleteRollsBack(t *testing.T)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotErrorIs(t, err, sql.ErrTxDone)
-	require.True(t, errors.Is(err, errUnlinkDelete) || errors.Is(err, errUnlinkVerify), "unexpected operation: %v", err)
+	require.True(t, errors.Is(err, ErrUnlinkDelete) || errors.Is(err, ErrUnlinkVerify), "unexpected operation: %v", err)
 
 	require.NoError(t, waitForUnlinkWriter(writer))
 	require.Equal(t, before, readUnlinkAssociations(t, path, docID, docID))
@@ -164,7 +165,7 @@ func waitForUnlinkWriter(writer *sql.DB) error {
 	// A canceled transaction can return before database/sql finishes rollback.
 	// Acquiring the fixture's only writer waits for that connection to return.
 	if limit := writer.Stats().MaxOpenConnections; limit != 1 {
-		return fmt.Errorf("expected one SQLite writer connection, got pool limit %d", limit)
+		return fmt.Errorf("%w, got pool limit %d", ErrUnlinkWriterPoolLimit, limit)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -201,7 +202,7 @@ func TestEntityDocumentRepoUnlinkCommitFailureRollsBackAssociation(t *testing.T)
 	err = openTracedUnlinkRepo(t, path, trace).Unlink(ctx, models.EntityTypeTask, entityID, docID)
 	var cause *sqlite.Error
 	require.ErrorAs(t, err, &cause)
-	requireUnlinkError(t, err, errUnlinkCommit, cause)
+	requireUnlinkError(t, err, ErrUnlinkCommit, cause)
 	require.Equal(t, sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY, cause.Code())
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "commit"}, trace.operationNames())
 	require.Equal(t, before, readUnlinkAssociations(t, path, docID, docID))

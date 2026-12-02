@@ -54,7 +54,7 @@ func TestB112UnlinkWaitsForCanceledWriterRelease(t *testing.T) {
 		require.True(t, rollbackWasHeld, "the real DELETE must reach the held driver rollback")
 		require.True(t, writerWasHeld, "cleanup continued before driver rollback completed")
 		require.NoError(t, <-writerResult)
-		requireUnlinkError(t, <-unlinkResult, errUnlinkDelete, context.Canceled)
+		requireUnlinkError(t, <-unlinkResult, ErrUnlinkDelete, context.Canceled)
 		require.Equal(t, []string{"begin", "delete", "delete succeeded", "rollback", "rollback completed"}, trace.operationNames())
 		assertUnlinkRollbackAndRetry(t, retryRepo, path, docID, before)
 	})
@@ -63,7 +63,7 @@ func TestB112UnlinkWaitsForCanceledWriterRelease(t *testing.T) {
 func TestB112UnlinkWriterWaitRequiresSingleConnection(t *testing.T) {
 	writer, _ := newUnlinkTestDatabase(t)
 	writer.SetMaxOpenConns(2)
-	require.ErrorContains(t, waitForUnlinkWriter(writer), "expected one SQLite writer connection")
+	require.ErrorIs(t, waitForUnlinkWriter(writer), ErrUnlinkWriterPoolLimit)
 }
 
 func TestB112UnlinkSnapshotReaderPreservesFilenameAndReadOnlyMode(t *testing.T) {

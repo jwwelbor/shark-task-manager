@@ -62,7 +62,7 @@ func TestB112UnlinkCancellationInVerificationRollsBackAfterSuccessfulDelete(t *t
 	}
 	repo := openTracedUnlinkRepo(t, path, trace)
 	err := repo.Unlink(ctx, models.EntityTypeTask, unlinkTargetID, docID)
-	requireUnlinkError(t, err, errUnlinkVerify, context.Canceled)
+	requireUnlinkError(t, err, ErrUnlinkVerify, context.Canceled)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	waitForUnlinkRollback(t, trace)
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "rollback", "rollback completed"}, trace.operationNames())
@@ -85,7 +85,7 @@ func TestB112UnlinkCancellationReturnedByDeleteRollsBack(t *testing.T) {
 	}
 	repo := openTracedUnlinkRepo(t, path, trace)
 	err := repo.Unlink(ctx, models.EntityTypeTask, unlinkTargetID, docID)
-	requireUnlinkError(t, err, errUnlinkDelete, context.Canceled)
+	requireUnlinkError(t, err, ErrUnlinkDelete, context.Canceled)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	waitForUnlinkRollback(t, trace)
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "rollback", "rollback completed"}, trace.operationNames())
@@ -114,7 +114,7 @@ func TestB112UnlinkVerificationFailureCompletesRollbackBeforeReturning(t *testin
 	trace := &unlinkDriverTrace{verify: func(context.Context) error { return verifyErr }}
 	repo := openTracedUnlinkRepo(t, path, trace)
 	err := repo.Unlink(ctx, models.EntityTypeTask, unlinkTargetID, docID)
-	requireUnlinkError(t, err, errUnlinkVerify, verifyErr)
+	requireUnlinkError(t, err, ErrUnlinkVerify, verifyErr)
 	require.NoError(t, ctx.Err())
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "rollback", "rollback completed"}, trace.operationNames())
 	assertUnlinkCallerSteps(t, trace, ctx)
@@ -134,9 +134,9 @@ func TestB112UnlinkStopsBeforeVerificationOnBeginOrDeleteFailure(t *testing.T) {
 		stage     error
 		wantSteps []string
 	}{
-		{"begin", beginErr, nil, nil, beginErr, errUnlinkBegin, []string{"begin"}},
-		{"delete", nil, deleteErr, nil, deleteErr, errUnlinkDelete, []string{"begin", "delete", "rollback", "rollback completed"}},
-		{"delete and rollback", nil, deleteErr, rollbackErr, deleteErr, errUnlinkDelete, []string{"begin", "delete", "rollback", "rollback completed"}},
+		{"begin", beginErr, nil, nil, beginErr, ErrUnlinkBegin, []string{"begin"}},
+		{"delete", nil, deleteErr, nil, deleteErr, ErrUnlinkDelete, []string{"begin", "delete", "rollback", "rollback completed"}},
+		{"delete and rollback", nil, deleteErr, rollbackErr, deleteErr, ErrUnlinkDelete, []string{"begin", "delete", "rollback", "rollback completed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, path := newUnlinkTestDatabase(t)
@@ -146,11 +146,12 @@ func TestB112UnlinkStopsBeforeVerificationOnBeginOrDeleteFailure(t *testing.T) {
 			requireUnlinkError(t, err, tc.stage, tc.wantErr)
 			require.Equal(t, tc.wantSteps, trace.operationNames())
 			if tc.rollback == nil {
-				require.EqualError(t, err, tc.stage.Error()+" "+tc.wantErr.Error())
+				require.ErrorIs(t, err, tc.stage)
 				return
 			}
 			require.ErrorIs(t, err, rollbackErr)
-			require.EqualError(t, err, tc.stage.Error()+" "+tc.wantErr.Error()+"\n"+errUnlinkRollback.Error()+" "+rollbackErr.Error())
+			require.ErrorIs(t, err, tc.stage)
+			require.ErrorIs(t, err, ErrUnlinkRollback)
 		})
 	}
 }
