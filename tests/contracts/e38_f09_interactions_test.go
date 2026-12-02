@@ -3773,7 +3773,7 @@ func TestTC001_01to03ParentOwnedClaimHeartbeatInvariantsDuringConsultation(t *te
 
 func TestTC003_13HostAdapterContractFieldsMatchNextGoWireShapeVerbatim(t *testing.T) {
 	contract := readF09RepositoryFile(t, "skills/shark-rider/context/host-adapter-contract.md")
-	nextGoSource := readF09RepositoryFile(t, "internal/cli/commands/next_response.go")
+	nextGoSource := readF09RepositoryFile(t, "internal/cli/commands/next.go")
 
 	// next.go is the wire-shape source of truth TC-002 already proves at
 	// runtime (TestTC002_09PromptOutRealWritePathByteExactness). Pin its own
@@ -3784,7 +3784,7 @@ func TestTC003_13HostAdapterContractFieldsMatchNextGoWireShapeVerbatim(t *testin
 		`json:"prompt_bytes,omitempty"`,
 	} {
 		if !strings.Contains(nextGoSource, wireTag) {
-			t.Fatalf("TC-003-13 internal/cli/commands/next_response.go no longer declares %s — update this test's cross-check target, not just host-adapter-contract.md", wireTag)
+			t.Fatalf("TC-003-13 internal/cli/commands/next.go no longer declares %s — update this test's cross-check target, not just host-adapter-contract.md", wireTag)
 		}
 	}
 
