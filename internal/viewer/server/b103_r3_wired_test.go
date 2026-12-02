@@ -44,7 +44,10 @@ func TestB103_A8_WiredResearchPathIsPrivate(t *testing.T) {
 					if malformed {
 						require.NoError(t, os.WriteFile(report, []byte("---\nresearch_schema: 2\nrigor: PRIVATE-B103-REASON\ncategories: [backend]\nrelated_work: false\n---\n"), 0600))
 					} else {
-						_ = os.Remove(report)
+						err := os.Remove(report)
+						if err != nil && !os.IsNotExist(err) {
+							require.NoError(t, err)
+						}
 					}
 					before := s.statuses(t)
 					for _, prefix := range rejectionPrefixes {

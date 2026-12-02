@@ -4,8 +4,10 @@ package services
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -30,9 +32,11 @@ func TestB103_A8_CatalogFailureIsNotRechecked(t *testing.T) {
 	stop, done := make(chan struct{}), make(chan struct{})
 	var reads atomic.Int32
 	go serveCatalogChanges(pipe, next, valid, stop, done, &reads, faults)
-	t.Cleanup(func() { close(stop); <-done })
+	stopWriter := sync.OnceFunc(func() { close(stop); <-done })
+	t.Cleanup(stopWriter)
 	rig := newResearchRig(researchPasses()["feature"])
 	err = rig.pass(context.Background(), root, researchPasses()["feature"])
+	stopWriter()
 	requireUnmarked(t, err)
 	assert.ErrorContains(t, err, "parse research recipe catalog")
 	assert.EqualValues(t, 1, reads.Load(), "classification must not load the catalog again")
@@ -54,21 +58,27 @@ func serveCatalogChanges(pipe, next string, valid []byte, stop <-chan struct{}, 
 		}
 		fd, err := syscall.Open(pipe, syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
-			time.Sleep(time.Millisecond)
-			continue
+			if errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EINTR) {
+				time.Sleep(time.Millisecond)
+				continue
+			}
+			faults <- err
+			return
 		}
 		file := os.NewFile(uintptr(fd), pipe)
 		count := reads.Add(1)
+		var writeErr, renameErr error
 		if count == 1 {
-			_, _ = file.WriteString("version: [")
-			if err := os.Rename(next, pipe); err != nil {
-				faults <- err
-				_ = file.Close()
-				return
+			_, writeErr = file.WriteString("version: [")
+			if writeErr == nil {
+				renameErr = os.Rename(next, pipe)
 			}
 		} else {
-			_, _ = file.Write(valid)
+			_, writeErr = file.Write(valid)
 		}
-		_ = file.Close()
+		if err := errors.Join(writeErr, renameErr, file.Close()); err != nil {
+			faults <- err
+			return
+		}
 	}
 }
