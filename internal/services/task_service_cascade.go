@@ -109,19 +109,9 @@ func (s *TaskService) legacyMaybeReopenParentFeature(ctx context.Context, featur
 		return
 	}
 
-	// Best-effort side effect: on no candidate OR an ambiguous config we skip
-	// the reopen and warn rather than guessing a target, EXCEPT that a workflow
-	// with no aggregation step still falls back to its initial status, matching
-	// the other reopen paths.
-	target, err := featureWf.PrimaryAggregationStatus()
-	if err != nil {
-		var noCandidate *config.NoCandidateError
-		if errors.As(err, &noCandidate) {
-			target = featureWf.GetInitialStatusString()
-		} else {
-			slog.Warn("auto-reopen of feature skipped", "feature", featureKey, "error", err)
-			return
-		}
+	target, ok := reopenTargetStatus(featureWf, featureKey)
+	if !ok {
+		return
 	}
 	targetStatus := models.FeatureStatus(target)
 
@@ -141,4 +131,21 @@ func (s *TaskService) legacyMaybeReopenParentFeature(ctx context.Context, featur
 			Agent:  "system",
 			Reason: notes,
 		})
+}
+
+// reopenTargetStatus resolves the status a terminal feature reopens to.
+// Best-effort side effect: on an ambiguous config we skip the reopen and warn
+// rather than guessing a target, but a workflow with no aggregation step still
+// falls back to its initial status, matching the other reopen paths.
+func reopenTargetStatus(featureWf *workflow.Service, featureKey string) (string, bool) {
+	target, err := featureWf.PrimaryAggregationStatus()
+	if err == nil {
+		return target, true
+	}
+	var noCandidate *config.NoCandidateError
+	if errors.As(err, &noCandidate) {
+		return featureWf.GetInitialStatusString(), true
+	}
+	slog.Warn("auto-reopen of feature skipped", "feature", featureKey, "error", err)
+	return "", false
 }

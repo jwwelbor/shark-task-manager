@@ -105,23 +105,12 @@ func (s *TaskService) ListTasks(ctx context.Context, filters TaskFilters) ([]*mo
 	)
 	defer span.End()
 
-	// Block 1: pre-filter by tag IDs (E28-F05 §2.5.2).
-	var taggedIDSet map[int64]struct{}
-	if len(filters.Tags) > 0 {
-		if s.tagSvc == nil {
-			return nil, recordSpanError(span, &TagFilterUnavailableError{})
-		}
-		ids, err := s.tagSvc.EntityIDsByTags(ctx, models.EntityTypeTask, filters.Tags, TagQueryOpAnd)
-		if err != nil {
-			return nil, recordSpanError(span, err)
-		}
-		if len(ids) == 0 {
-			return []*models.Task{}, nil // REQ-F-017 short-circuit
-		}
-		taggedIDSet = make(map[int64]struct{}, len(ids))
-		for _, id := range ids {
-			taggedIDSet[id] = struct{}{}
-		}
+	taggedIDSet, err := s.taggedIDSet(ctx, filters.Tags)
+	if err != nil {
+		return nil, recordSpanError(span, err)
+	}
+	if taggedIDSet != nil && len(taggedIDSet) == 0 {
+		return []*models.Task{}, nil // REQ-F-017 short-circuit
 	}
 
 	tasks, err := s.getOrInitQueryService().ListTasks(ctx, filters)
@@ -141,17 +130,43 @@ func (s *TaskService) ListTasks(ctx context.Context, filters TaskFilters) ([]*mo
 
 	// Block 4: apply HasRejections filter after enrichment populates counts.
 	if filters.HasRejections {
-		filtered := tasks[:0]
-		for _, t := range tasks {
-			if t.RejectionCount > 0 {
-				filtered = append(filtered, t)
-			}
-		}
-		tasks = filtered
+		tasks = onlyRejected(tasks)
 	}
 
 	span.SetAttributes(attribute.Int("task.result_count", len(tasks)))
 	return tasks, nil
+}
+
+// taggedIDSet resolves the AND tag filter to a set of task IDs (E28-F05
+// §2.5.2). It returns nil when no tag filter is set and an empty non-nil set
+// when no entity matches.
+func (s *TaskService) taggedIDSet(ctx context.Context, tags []string) (map[int64]struct{}, error) {
+	if len(tags) == 0 {
+		return nil, nil
+	}
+	if s.tagSvc == nil {
+		return nil, &TagFilterUnavailableError{}
+	}
+	ids, err := s.tagSvc.EntityIDsByTags(ctx, models.EntityTypeTask, tags, TagQueryOpAnd)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	return set, nil
+}
+
+// onlyRejected keeps the tasks that have at least one rejection.
+func onlyRejected(tasks []*models.Task) []*models.Task {
+	filtered := tasks[:0]
+	for _, t := range tasks {
+		if t.RejectionCount > 0 {
+			filtered = append(filtered, t)
+		}
+	}
+	return filtered
 }
 
 // sortTasks sorts tasks by execution order ascending, then priority descending

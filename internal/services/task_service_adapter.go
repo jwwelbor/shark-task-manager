@@ -157,8 +157,30 @@ func (a *taskEntityRepoAdapter) UpdateStatusIfCurrent(ctx context.Context, id in
 		return a.repo.UpdateStatusIfCurrent(ctx, id, models.TaskStatus(expectedCurrentStatus), models.TaskStatus(newStatus))
 	}
 
+	params := a.guardedStatusParams(task, expectedCurrentStatus, newStatus)
+
+	var unblockedKeys []string
+	var err error
+	if a.tx != nil {
+		unblockedKeys, err = a.repo.StatusUpdateRawWithTx(ctx, a.tx, params)
+	} else {
+		unblockedKeys, err = a.repo.StatusUpdateRaw(ctx, params)
+	}
+	if errors.Is(err, models.ErrGuardedUpdateStale) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	a.unblockedKeys = unblockedKeys
+	return true, nil
+}
+
+// guardedStatusParams builds the raw status update parameters for a guarded
+// (compare-and-swap) transition of task.
+func (a *taskEntityRepoAdapter) guardedStatusParams(task *models.Task, expectedCurrentStatus, newStatus string) models.StatusUpdateParams {
 	params := models.StatusUpdateParams{
-		TaskID:          id,
+		TaskID:          task.ID,
 		NewStatus:       models.TaskStatus(newStatus),
 		Agent:           a.opts.agent,
 		Notes:           a.opts.notes,
@@ -177,22 +199,7 @@ func (a *taskEntityRepoAdapter) UpdateStatusIfCurrent(ctx context.Context, id in
 		BlockedStatuses:   a.blockedStatuses,
 		UnblockedStatus:   a.unblockedStatus,
 	}
-
-	var unblockedKeys []string
-	var err error
-	if a.tx != nil {
-		unblockedKeys, err = a.repo.StatusUpdateRawWithTx(ctx, a.tx, params)
-	} else {
-		unblockedKeys, err = a.repo.StatusUpdateRaw(ctx, params)
-	}
-	if errors.Is(err, models.ErrGuardedUpdateStale) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	a.unblockedKeys = unblockedKeys
-	return true, nil
+	return params
 }
 
 func (a *taskEntityRepoAdapter) Update(ctx context.Context, entity models.Entity) error {

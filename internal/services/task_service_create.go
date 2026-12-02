@@ -36,26 +36,7 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (*m
 	)
 	defer span.End()
 
-	// Validate required fields
-	if input.EpicKey == "" {
-		return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: epic key is required"))
-	}
-	if input.FeatureKey == "" {
-		return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: feature key is required"))
-	}
-	if input.Title == "" {
-		return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: title is required"))
-	}
-
-	// Validate optional fields
-	if input.Priority > 10 {
-		return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: priority must be between 1 and 10"))
-	}
-
-	if err := enforceTagsRequired(ctx, s.tagSvc, models.EntityTypeTask, input.Tags); err != nil {
-		return nil, false, recordSpanError(span, err)
-	}
-	if err := enforceSizeRequired(s.sizeCfg, models.EntityTypeTask, input.Size); err != nil {
+	if err := s.validateCreateInput(ctx, input); err != nil {
 		return nil, false, recordSpanError(span, err)
 	}
 
@@ -68,88 +49,102 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (*m
 	// Delegate to creatorSvc when available - it handles proper key generation,
 	// file creation, and all task creation orchestration.
 	if s.creatorSvc != nil {
-		// Map services.CreateTaskInput to taskcreation.CreateTaskInput
-		// DependsOn []string -> string (join with comma for creator)
-		dependsOnStr := strings.Join(input.DependsOn, ",")
-
-		creatorInput := taskcreation.CreateTaskInput{
-			EpicKey:        input.EpicKey,
-			FeatureKey:     input.FeatureKey,
-			Title:          input.Title,
-			Description:    input.Description,
-			AgentType:      input.AgentType,
-			Priority:       priority,
-			DependsOn:      dependsOnStr,
-			ExecutionOrder: input.ExecutionOrder,
-			Filename:       input.FilePath,
-			Force:          input.Force,
-			Create:         input.CreateFile,
-			Size:           input.Size,
-			Body:           input.Body,
-			CustomKey:      input.CustomKey,
-		}
-
-		result, err := s.creatorSvc.CreateTask(ctx, creatorInput)
+		task, linked, err := s.createViaCreator(ctx, input, priority)
 		if err != nil {
-			return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: %w", err))
-		}
-
-		if err := attachTagsIfAny(ctx, s.tagSvc, models.EntityTypeTask, result.Task.ID, input.Tags); err != nil {
 			return nil, false, recordSpanError(span, err)
 		}
-		if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeTask, result.Task.ID); err != nil {
-			return nil, false, recordSpanError(span, err)
-		}
-
-		if s.aggregateCoordinator == nil {
-			s.maybeReopenParentFeature(ctx, input.FeatureKey, result.Task.Key)
-		}
-		return result.Task, result.FileWasLinked, nil
+		return task, linked, nil
 	}
 	if s.aggregateCoordinator != nil {
 		return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: transactional creator is required when aggregate maintenance is enabled"))
 	}
 
 	// Fallback path (no creatorSvc): generate key via repository prefix search.
-	// This path should rarely be hit in production since GetTaskService() always
-	// wires a creatorSvc, but it keeps the service functional when creatorSvc is nil
-	// (e.g., in unit tests that don't need file creation).
-
-	// Build key prefix and find next available sequence number
-	epicKey := strings.ToUpper(input.EpicKey)
-	featureKey := strings.ToUpper(input.FeatureKey)
-	// Normalise feature key: if it contains the epic prefix already, strip it
-	if strings.Contains(featureKey, "-") {
-		parts := strings.SplitN(featureKey, "-", 2)
-		featureKey = parts[len(parts)-1]
+	// It keeps the service functional when creatorSvc is nil (e.g., unit tests).
+	task, err := s.createViaRepository(ctx, input, priority)
+	if err != nil {
+		return nil, false, recordSpanError(span, err)
 	}
-	keyPrefix := fmt.Sprintf("T-%s-%s-", epicKey, featureKey)
+	return task, false, nil
+}
 
-	// Find existing tasks with this prefix to determine next sequence number
+// validateCreateInput checks required and optional fields and the tag and size
+// requirements for task creation.
+func (s *TaskService) validateCreateInput(ctx context.Context, input CreateTaskInput) error {
+	if input.EpicKey == "" {
+		return fmt.Errorf("failed to create task: epic key is required")
+	}
+	if input.FeatureKey == "" {
+		return fmt.Errorf("failed to create task: feature key is required")
+	}
+	if input.Title == "" {
+		return fmt.Errorf("failed to create task: title is required")
+	}
+	if input.Priority > 10 {
+		return fmt.Errorf("failed to create task: priority must be between 1 and 10")
+	}
+	if err := enforceTagsRequired(ctx, s.tagSvc, models.EntityTypeTask, input.Tags); err != nil {
+		return err
+	}
+	return enforceSizeRequired(s.sizeCfg, models.EntityTypeTask, input.Size)
+}
+
+// createViaCreator delegates creation to the task creator and finishes the
+// post-persistence steps.
+func (s *TaskService) createViaCreator(ctx context.Context, input CreateTaskInput, priority int) (*models.Task, bool, error) {
+	// DependsOn []string -> string (join with comma for creator)
+	creatorInput := taskcreation.CreateTaskInput{
+		EpicKey:        input.EpicKey,
+		FeatureKey:     input.FeatureKey,
+		Title:          input.Title,
+		Description:    input.Description,
+		AgentType:      input.AgentType,
+		Priority:       priority,
+		DependsOn:      strings.Join(input.DependsOn, ","),
+		ExecutionOrder: input.ExecutionOrder,
+		Filename:       input.FilePath,
+		Force:          input.Force,
+		Create:         input.CreateFile,
+		Size:           input.Size,
+		Body:           input.Body,
+		CustomKey:      input.CustomKey,
+	}
+
+	result, err := s.creatorSvc.CreateTask(ctx, creatorInput)
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to create task: %w", err)
+	}
+	if err := s.finishTaskCreate(ctx, input, result.Task); err != nil {
+		return nil, false, err
+	}
+	return result.Task, result.FileWasLinked, nil
+}
+
+// finishTaskCreate attaches tags, indexes the task and reopens the parent
+// feature when no aggregate coordinator owns that maintenance.
+func (s *TaskService) finishTaskCreate(ctx context.Context, input CreateTaskInput, task *models.Task) error {
+	if err := attachTagsIfAny(ctx, s.tagSvc, models.EntityTypeTask, task.ID, input.Tags); err != nil {
+		return err
+	}
+	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeTask, task.ID); err != nil {
+		return err
+	}
+	if s.aggregateCoordinator == nil {
+		s.maybeReopenParentFeature(ctx, input.FeatureKey, task.Key)
+	}
+	return nil
+}
+
+// createViaRepository creates a task directly through the repository, building
+// the key from the existing keys under the feature prefix.
+func (s *TaskService) createViaRepository(ctx context.Context, input CreateTaskInput, priority int) (*models.Task, error) {
+	keyPrefix := taskKeyPrefix(input.EpicKey, input.FeatureKey)
 	existing, err := s.repo.ListByKeyPrefix(ctx, keyPrefix)
 	if err != nil {
-		return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: could not query existing keys: %w", err))
+		return nil, fmt.Errorf("failed to create task: could not query existing keys: %w", err)
 	}
-	nextSeq := len(existing) + 1
-	taskKey := fmt.Sprintf("%s%03d", keyPrefix, nextSeq)
+	taskKey := nextFreeTaskKey(keyPrefix, existing)
 
-	// Ensure generated key is not already taken (handles gaps from deletions)
-	for {
-		taken := false
-		for _, t := range existing {
-			if strings.EqualFold(t.Key, taskKey) {
-				taken = true
-				break
-			}
-		}
-		if !taken {
-			break
-		}
-		nextSeq++
-		taskKey = fmt.Sprintf("%s%03d", keyPrefix, nextSeq)
-	}
-
-	// Create task model
 	agentType := input.AgentType
 	task := &models.Task{BaseEntity: models.BaseEntity{Key: taskKey,
 		Title: input.Title,
@@ -158,26 +153,41 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (*m
 		AgentType:      &agentType,
 		ExecutionOrder: nil,
 	}
-
-	// Validate model
 	if err := task.Validate(); err != nil {
-		return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: validation error: %w", err))
+		return nil, fmt.Errorf("failed to create task: validation error: %w", err)
 	}
-
-	// Save to repository
 	if err := s.repo.Create(ctx, task); err != nil {
-		return nil, false, recordSpanError(span, fmt.Errorf("failed to create task: %w", err))
+		return nil, fmt.Errorf("failed to create task: %w", err)
 	}
+	if err := s.finishTaskCreate(ctx, input, task); err != nil {
+		return nil, err
+	}
+	return task, nil
+}
 
-	if err := attachTagsIfAny(ctx, s.tagSvc, models.EntityTypeTask, task.ID, input.Tags); err != nil {
-		return nil, false, recordSpanError(span, err)
+// taskKeyPrefix builds "T-<EPIC>-<FEATURE>-", stripping an epic prefix already
+// present in the feature key.
+func taskKeyPrefix(epicKey, featureKey string) string {
+	epicKey = strings.ToUpper(epicKey)
+	featureKey = strings.ToUpper(featureKey)
+	if strings.Contains(featureKey, "-") {
+		parts := strings.SplitN(featureKey, "-", 2)
+		featureKey = parts[len(parts)-1]
 	}
-	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeTask, task.ID); err != nil {
-		return nil, false, recordSpanError(span, err)
-	}
+	return fmt.Sprintf("T-%s-%s-", epicKey, featureKey)
+}
 
-	if s.aggregateCoordinator == nil {
-		s.maybeReopenParentFeature(ctx, input.FeatureKey, task.Key)
+// nextFreeTaskKey returns the first sequence key under prefix not already taken
+// (handles gaps from deletions).
+func nextFreeTaskKey(prefix string, existing []*models.Task) string {
+	taken := make(map[string]bool, len(existing))
+	for _, t := range existing {
+		taken[strings.ToUpper(t.Key)] = true
 	}
-	return task, false, nil
+	for seq := len(existing) + 1; ; seq++ {
+		key := fmt.Sprintf("%s%03d", prefix, seq)
+		if !taken[strings.ToUpper(key)] {
+			return key
+		}
+	}
 }

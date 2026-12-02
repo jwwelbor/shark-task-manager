@@ -122,3 +122,13 @@ Checks: `go test ./internal/services` green before and after; `make test` green 
 **Quality gate NOT met.** `make lint` fails its whole-files limits pass (`.golangci-limits.yml`) because moved code now counts as new. Over-limit units, all existing bodies preserved per decision 6784: `CreateTask` (155 lines, complexity 25), `transitionStatus` (114, 25), `UpdateTask` (84, 19), `DeleteTask` (53, 12), `ListTasks` (54, 11), `UpdateStatusIfCurrent` (63), `legacyMaybeReopenParentFeature` (52). They need behavior-preserving extract-function refactors, with characterization tests where coverage is thin, in the next batch. No limit exception is recorded.
 
 Remaining: all other over-limit files (repository task/feature, feature_service, feature_helpers, plan_hierarchy_service, services_global, viewer mutation) and every behavior row (O1–O7, F1–F25) are untouched and pending.
+
+### Batch 1 follow-up
+
+The parent keeps B115 in development and directs the next bounded dispatch to finish this same split before touching other files (Shark decision note 6795). Extract helpers for the seven functions listed above, add characterization where existing coverage is thin, and require `make lint` to pass on the edited files. This is within approved O9 and does not grant a limit exception. The full quality gate and all behavior rows remain pending.
+
+### Batch 1 follow-up result
+
+Behavior-preserving extract-function refactors (refactor row; existing tests green before and after, no red step) in `internal/services/task_service_{create,read,update,transition,adapter,cascade}.go`: `CreateTask` (validateCreateInput, createViaCreator, createViaRepository, finishTaskCreate, key helpers), `ListTasks` (taggedIDSet, onlyRejected), `UpdateTask` (applyTaskUpdates, saveTaskUpdate), `DeleteTask` (deleteTaskPersist), `transitionStatus` (runEntityTransition, commitTransitionAggregates, legacyPostTransition), `UpdateStatusIfCurrent` (guardedStatusParams), `legacyMaybeReopenParentFeature` (reopenTargetStatus). Error text, wrapping, span recording, ordering, transaction ownership and side effects preserved; the rework-without-aggregate error stays unrecorded on the span as before. One deliberate equivalence: the fallback key search now uses a case-insensitive taken-set, same results as the prior loop.
+
+Checks: `make fmt && make lint && make test` all pass, including the whole-files limits pass (declared limits, local standards §Quality Limits). Skipped by design: TC-067 live probe (`bin/shark` not built), pre-existing. Not claimed: characterization tests were not added; existing `internal/services` coverage of these paths passed unchanged. All behavior rows O1–O7/F1–F25 and the other over-limit files remain pending.

@@ -72,32 +72,7 @@ func (s *TaskService) transitionStatus(ctx context.Context, key string, targetSt
 		return nil, fmt.Errorf("review rework transition for task %s requires aggregate transaction support", key)
 	}
 
-	// Delegate full transition flow to EntityService:
-	// validation, normalization, force-reason check, backward detection,
-	// status update (via adapter), history recording, rejection notes, action resolution
-	transitionFeatures := DefaultTransitionFeatures()
-	var result *TransitionResult
-	var err error
-	if aggregateTx != nil {
-		// TaskRepository.StatusUpdateRawWithTx creates the rejection note in the
-		// same transaction, so EntityService must not create a duplicate.
-		transitionFeatures.CreateRejectionNotes = false
-		if rework != nil {
-			result, err = s.entitySvc.TransitionReviewReworkWithTx(ctx, aggregateTx, adapter,
-				models.EntityTypeTask, key, rework.outcomeKey, targetStatus, opts,
-				transitionFeatures, s.makeResolveActionFn(ctx), rework.parent, rework.leaseVerifier)
-		} else {
-			result, err = s.entitySvc.TransitionStatusWithTx(
-				ctx, aggregateTx, adapter, models.EntityTypeTask, key, targetStatus, opts,
-				transitionFeatures, s.makeResolveActionFn(ctx),
-			)
-		}
-	} else {
-		result, err = s.entitySvc.TransitionStatus(
-			ctx, adapter, models.EntityTypeTask, key, targetStatus, opts,
-			transitionFeatures, s.makeResolveActionFn(ctx),
-		)
-	}
+	result, err := s.runEntityTransition(ctx, aggregateTx, adapter, key, targetStatus, opts, rework)
 	if err != nil {
 		return nil, recordSpanError(span, err)
 	}
@@ -109,56 +84,97 @@ func (s *TaskService) transitionStatus(ctx context.Context, key string, targetSt
 			result.FromStatus, result.ToStatus, strings.Join(adapter.unblockedKeys, ", "))
 	}
 
-	// Post-hook: recalculate feature progress. Aggregate coordination is the
-	// authoritative path; the legacy fallback is retained for partially wired
-	// test and embedding environments.
-	task := adapter.lastTask
-	var taskErr error
-	if s.aggregateCoordinator != nil {
-		if task == nil {
-			return nil, recordSpanError(span, fmt.Errorf("task %s was not loaded for aggregate maintenance", key))
-		}
-		triggerKind := "transition"
-		taskWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelTask)
-		if result.Transitioned && taskWf.IsTerminalStatus(result.FromStatus) && !taskWf.IsTerminalStatus(result.ToStatus) {
-			triggerKind = "regression"
-		}
-		if err := s.aggregateCoordinator.RefreshFeatureAndEpic(ctx, aggregateTx, task.FeatureID, cascadeTrigger{
-			triggerKey: task.Key, triggerKind: triggerKind, triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: task.FeatureID,
-		}); err != nil {
-			return nil, recordSpanError(span, fmt.Errorf("failed to maintain task aggregates: %w", err))
-		}
-		if err := aggregateTx.Commit(); err != nil {
-			return nil, recordSpanError(span, fmt.Errorf("failed to commit task aggregate transaction: %w", err))
-		}
+	// Post-hook: recalculate feature progress and reopen parents.
+	if aggregateTx != nil {
+		err = s.commitTransitionAggregates(ctx, aggregateTx, adapter.lastTask, key, result)
 	} else {
-		if task == nil {
-			task, taskErr = s.repo.GetByKey(ctx, key)
-		}
-		if taskErr == nil && task != nil {
-			s.recalculateFeatureProgress(ctx, task.FeatureID)
-		}
+		s.legacyPostTransition(ctx, adapter.lastTask, key, result)
 	}
-
-	// Cascade post-hook: reopen terminal parents when a task regresses from
-	// a terminal status to a non-terminal status (AC-01 / REQ-F-001).
-	if s.aggregateCoordinator == nil && s.cascadeEnabled() && taskErr == nil && task != nil {
-		taskWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelTask)
-		if taskWf.IsTerminalStatus(result.FromStatus) && !taskWf.IsTerminalStatus(result.ToStatus) {
-			cascadeParentReopens(ctx, s.cascadeDepsBundle(), cascadeTrigger{
-				triggerKey:  key,
-				triggerKind: "regression",
-				triggerType: models.EntityTypeTask,
-				startLeg:    cascadeLegFeature,
-				featureID:   task.FeatureID,
-			})
-		}
+	if err != nil {
+		return nil, recordSpanError(span, err)
 	}
 	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeTask, result.EntityID); err != nil {
 		return nil, recordSpanError(span, err)
 	}
 
 	return result, nil
+}
+
+// runEntityTransition delegates the full transition flow to EntityService:
+// validation, normalization, force-reason check, backward detection, status
+// update (via adapter), history recording, rejection notes, action resolution.
+func (s *TaskService) runEntityTransition(ctx context.Context, aggregateTx *sql.Tx, adapter *taskEntityRepoAdapter, key, targetStatus string, opts TransitionOptions, rework *reviewReworkTransitionRequest) (*TransitionResult, error) {
+	transitionFeatures := DefaultTransitionFeatures()
+	if aggregateTx == nil {
+		return s.entitySvc.TransitionStatus(
+			ctx, adapter, models.EntityTypeTask, key, targetStatus, opts,
+			transitionFeatures, s.makeResolveActionFn(ctx),
+		)
+	}
+	// TaskRepository.StatusUpdateRawWithTx creates the rejection note in the
+	// same transaction, so EntityService must not create a duplicate.
+	transitionFeatures.CreateRejectionNotes = false
+	if rework != nil {
+		return s.entitySvc.TransitionReviewReworkWithTx(ctx, aggregateTx, adapter,
+			models.EntityTypeTask, key, rework.outcomeKey, targetStatus, opts,
+			transitionFeatures, s.makeResolveActionFn(ctx), rework.parent, rework.leaseVerifier)
+	}
+	return s.entitySvc.TransitionStatusWithTx(
+		ctx, aggregateTx, adapter, models.EntityTypeTask, key, targetStatus, opts,
+		transitionFeatures, s.makeResolveActionFn(ctx),
+	)
+}
+
+// commitTransitionAggregates refreshes the feature and epic in the caller-owned
+// transaction and commits it. Aggregate coordination is the authoritative path.
+func (s *TaskService) commitTransitionAggregates(ctx context.Context, tx *sql.Tx, task *models.Task, key string, result *TransitionResult) error {
+	if task == nil {
+		return fmt.Errorf("task %s was not loaded for aggregate maintenance", key)
+	}
+	triggerKind := "transition"
+	taskWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelTask)
+	if result.Transitioned && taskWf.IsTerminalStatus(result.FromStatus) && !taskWf.IsTerminalStatus(result.ToStatus) {
+		triggerKind = "regression"
+	}
+	if err := s.aggregateCoordinator.RefreshFeatureAndEpic(ctx, tx, task.FeatureID, cascadeTrigger{
+		triggerKey: task.Key, triggerKind: triggerKind, triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: task.FeatureID,
+	}); err != nil {
+		return fmt.Errorf("failed to maintain task aggregates: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit task aggregate transaction: %w", err)
+	}
+	return nil
+}
+
+// legacyPostTransition recalculates feature progress and reopens terminal
+// parents when no aggregate coordinator is wired (partially wired test and
+// embedding environments).
+func (s *TaskService) legacyPostTransition(ctx context.Context, task *models.Task, key string, result *TransitionResult) {
+	var taskErr error
+	if task == nil {
+		task, taskErr = s.repo.GetByKey(ctx, key)
+	}
+	if taskErr != nil || task == nil {
+		return
+	}
+	s.recalculateFeatureProgress(ctx, task.FeatureID)
+
+	// Cascade post-hook: reopen terminal parents when a task regresses from
+	// a terminal status to a non-terminal status (AC-01 / REQ-F-001).
+	if !s.cascadeEnabled() {
+		return
+	}
+	taskWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelTask)
+	if taskWf.IsTerminalStatus(result.FromStatus) && !taskWf.IsTerminalStatus(result.ToStatus) {
+		cascadeParentReopens(ctx, s.cascadeDepsBundle(), cascadeTrigger{
+			triggerKey:  key,
+			triggerKind: "regression",
+			triggerType: models.EntityTypeTask,
+			startLeg:    cascadeLegFeature,
+			featureID:   task.FeatureID,
+		})
+	}
 }
 
 // GetNextStatus returns available status transitions for a task.
