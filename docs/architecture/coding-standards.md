@@ -37,6 +37,7 @@ The measuring command is `make lint`. It measures only the tool-enforced limits,
 - **Build-constrained files**: `make lint` measures only the files in the active build. Go files that a platform filename suffix or a `//go:build` constraint leaves out of that build are not measured; their tool-enforced limits are review-enforced.
 - **Edited files**: Self-review and code review check file length and nesting depth on every edited file.
 - **Nesting depth**: review-enforced because `nestif` scores complexity, not depth.
+- **Nesting inventory (proposed — confirm)**: Include function literals as well as named functions when checking nesting depth. This includes callbacks declared at package scope.
 - **File length**: review-enforced because no configured linter measures it.
 
 ## Related Project Guidance

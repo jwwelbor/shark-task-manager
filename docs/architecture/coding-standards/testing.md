@@ -52,6 +52,8 @@ assert.Equal(t, expected, actual)
 
 **Rule**: Test behavior, not implementation details.
 
+**Rule** (proposed — confirm): For command output preservation, verify the registered route with mocked services. Use distinct values for fields and ordered entries that could be swapped. Compare the complete output when the command promises exact text or silence.
+
 **Rule**: Every expected error path needs coverage.
 
 **Rule**: Do not use `time.Sleep` in tests. Use channels, contexts, polling with deadlines, or injected clocks.
