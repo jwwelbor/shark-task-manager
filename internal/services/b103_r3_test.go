@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestB103_A9_RejectionZeroValue(t *testing.T) {
@@ -129,4 +130,17 @@ steps:
 	assert.Contains(t, err.Error(), marker)
 	assert.NotContains(t, marked.ClientMessage, marker)
 	fixture.rig.requireNoWrite(t)
+}
+
+func TestB103_A8_ResearchParseErrorRetainsType(t *testing.T) {
+	root := t.TempDir()
+	writeProjectFile(t, root, researchReportPath, "---\nresearch_schema: [PRIVATE-B103]\n---\n")
+	rig := newResearchRig(researchPasses()["feature"])
+	err := rig.pass(context.Background(), root, researchPasses()["feature"])
+	marked := requireRejected(t, err)
+	var typed *yaml.TypeError
+	require.ErrorAs(t, err, &typed)
+	assert.Equal(t, researchMessage, marked.ClientMessage)
+	assert.NotContains(t, marked.ClientMessage, "PRIVATE-B103")
+	rig.requireNoWrite(t)
 }
