@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -78,6 +79,7 @@ func TestB117C08TaskReworkPreservesAuthorityAndTransaction(t *testing.T) {
 			b117AssertAppliedChildRework(t, fixture, taskID, result)
 		})
 	}
+	b117witness.Record(t, "C08.TaskReworkPreservesAuthorityAndTransaction")
 }
 
 func b117AssertAppliedChildRework(t *testing.T, fixture *progressCoherencyFixture, taskID int64, result *services.TransitionResult) {

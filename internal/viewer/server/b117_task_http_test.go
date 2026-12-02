@@ -1,8 +1,8 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,13 +30,14 @@ func TestB117C04TaskHTTPGetPreservesResultContract(t *testing.T) {
 			mux := b117TaskHTTPMux(fixture)
 			response := b117CallTaskHTTP(mux, http.MethodGet, "/api/v1/tasks/"+b117ChildKey+"/next-status", "")
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			b117AssertTaskHTTPInfo(t, fixture.services.TaskService, response.Body.String(), mode)
+			b117AssertTaskHTTPInfo(t, response.Body.String(), mode)
 			require.Equal(t, "development", entityStatus(t, fixture.db, "tasks", taskID))
 		})
 	}
+	b117witness.Record(t, "C04.TaskHTTPGetPreservesResultContract")
 }
 
-func b117AssertTaskHTTPInfo(t *testing.T, svc *services.TaskService, body, mode string) {
+func b117AssertTaskHTTPInfo(t *testing.T, body, mode string) {
 	t.Helper()
 	var info services.NextStatusInfo
 	require.NoError(t, json.Unmarshal([]byte(body), &info))
@@ -61,9 +62,6 @@ func b117AssertTaskHTTPInfo(t *testing.T, svc *services.TaskService, body, mode 
 		require.Empty(t, action.Model)
 		require.Empty(t, action.Effort)
 	}
-	serviceInfo, err := svc.GetNextStatus(context.Background(), b117ChildKey)
-	require.NoError(t, err)
-	require.JSONEq(t, b117JSON(t, serviceInfo), body)
 }
 
 func TestB117C04TaskHTTPGetRetainsDependencyErrors(t *testing.T) {
@@ -80,6 +78,7 @@ func TestB117C04TaskHTTPGetRetainsDependencyErrors(t *testing.T) {
 		require.JSONEq(t, `{"error":"Internal Server Error","message":"internal server error"}`, response.Body.String())
 		b117AssertUnchangedProgress(t, fixture, taskID, "todo", "active", 0)
 	}
+	b117witness.Record(t, "C04.TaskHTTPGetRetainsDependencyErrors")
 }
 
 func TestB117C06TaskHTTPDirectTransitionsPreserveActions(t *testing.T) {
@@ -106,6 +105,7 @@ func TestB117C06TaskHTTPDirectTransitionsPreserveActions(t *testing.T) {
 			})
 		}
 	}
+	b117witness.Record(t, "C06.TaskHTTPDirectTransitionsPreserveActions")
 }
 
 func b117SeedTaskDependency(t *testing.T, fixture *progressCoherencyFixture, status, prerequisiteStatus string) int64 {

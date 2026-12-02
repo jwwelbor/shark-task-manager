@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"log/slog"
 	"testing"
 
@@ -28,6 +29,7 @@ func TestB117C08TransitionIndexFailurePreservesCommit(t *testing.T) {
 	fault := errors.New("B117 injected task index failure")
 	failedIndex := b117CompleteTaskWithIndexer(t, fault)
 	require.Equal(t, healthy, failedIndex)
+	b117witness.Record(t, "C08.TransitionIndexFailurePreservesCommit")
 }
 
 func TestB117C05ConfiguredRejectionNotePreservesDocument(t *testing.T) {
@@ -48,6 +50,7 @@ func TestB117C05ConfiguredRejectionNotePreservesDocument(t *testing.T) {
 	require.Equal(t, doc, persistedDocument)
 	require.False(t, rows.Next())
 	require.NoError(t, rows.Err())
+	b117witness.Record(t, "C05.ConfiguredRejectionNotePreservesDocument")
 }
 
 func b117CompleteTaskWithIndexer(t *testing.T, indexErr error) *services.TransitionResult {
@@ -126,6 +129,7 @@ func TestB117C08TransitionFailuresSkipIndexAndRollBack(t *testing.T) {
 			b117AssertUnchangedProgress(t, fixture, taskID, "todo", "active", 0)
 		})
 	}
+	b117witness.Record(t, "C08.TransitionFailuresSkipIndexAndRollBack")
 }
 
 func b117InjectTransitionFailure(t *testing.T, fixture *progressCoherencyFixture, failure string) string {
@@ -178,4 +182,5 @@ func TestB117C08SameTargetStillRefreshesIndex(t *testing.T) {
 	require.Equal(t, "todo", result.ToStatus)
 	require.Equal(t, 1, calls)
 	b117AssertUnchangedProgress(t, fixture, taskID, "todo", "active", 0)
+	b117witness.Record(t, "C08.SameTargetStillRefreshesIndex")
 }

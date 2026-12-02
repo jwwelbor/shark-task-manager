@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -10,6 +11,29 @@ import (
 )
 
 const b117LookupKey = "T-E01-F01-002"
+
+// b117CountWrites installs counters on every task mutation the lookup must never reach.
+func b117CountWrites(repo *MockTaskRepository) *int {
+	writes := 0
+	repo.CreateFunc = func(context.Context, *models.Task) error { writes++; return nil }
+	repo.UpdateFunc = func(context.Context, *models.Task) error { writes++; return nil }
+	repo.UpdateNoResequenceFunc = func(context.Context, *models.Task) error { writes++; return nil }
+	repo.DeleteFunc = func(context.Context, int64) error { writes++; return nil }
+	repo.UpdateStatusFunc = func(context.Context, int64, models.TaskStatus, *string, *string) error { writes++; return nil }
+	repo.UpdateStatusIfCurrentFunc = func(context.Context, int64, models.TaskStatus, models.TaskStatus) (bool, error) {
+		writes++
+		return true, nil
+	}
+	repo.UpdateStatusForcedFunc = func(context.Context, int64, models.TaskStatus, *string, *string, *string, *string, bool) error {
+		writes++
+		return nil
+	}
+	repo.UpdateStatusForcedWithUnblockFunc = func(context.Context, int64, models.TaskStatus, *string, *string, *string, *string, bool) ([]string, error) {
+		writes++
+		return nil, nil
+	}
+	return &writes
+}
 
 func TestB117C03DistinguishesConfirmedUnmetPrerequisite(t *testing.T) {
 	repo := &MockTaskRepository{
@@ -21,6 +45,7 @@ func TestB117C03DistinguishesConfirmedUnmetPrerequisite(t *testing.T) {
 			return []*models.Task{{BaseEntity: models.BaseEntity{Key: "T-E01-F01-001"}, Status: "draft"}}, nil
 		},
 	}
+	writes := b117CountWrites(repo)
 	svc := NewTaskService(repo, NewEntityService(newMockWorkflowService()), nil)
 	info, err := svc.GetNextStatus(context.Background(), b117LookupKey)
 	require.Nil(t, info)
@@ -33,6 +58,8 @@ func TestB117C03DistinguishesConfirmedUnmetPrerequisite(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "draft", forced.CurrentStatus)
 	require.Contains(t, forced.TargetStatuses(), "development")
+	require.Zero(t, *writes)
+	b117witness.Record(t, "C03.DistinguishesConfirmedUnmetPrerequisite")
 }
 
 func TestB117C03ForcedLookupPreservesReadFailureIdentity(t *testing.T) {
@@ -56,9 +83,11 @@ func TestB117C03ForcedLookupPreservesReadFailureIdentity(t *testing.T) {
 					return nil, cause
 				},
 			}
+			writes := b117CountWrites(repo)
 			svc := NewTaskService(repo, NewEntityService(newMockWorkflowService()), nil)
 			info, err := svc.GetNextStatusIgnoringUnmetDependencies(context.Background(), b117LookupKey)
 			require.Nil(t, info)
+			require.Zero(t, *writes)
 			switch failure {
 			case "prerequisite read":
 				require.ErrorIs(t, err, cause)
@@ -73,4 +102,5 @@ func TestB117C03ForcedLookupPreservesReadFailureIdentity(t *testing.T) {
 			}
 		})
 	}
+	b117witness.Record(t, "C03.ForcedLookupPreservesReadFailureIdentity")
 }

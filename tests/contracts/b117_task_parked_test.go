@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,7 @@ func TestB117C01ForcedAutomaticParkingUsesOrigin(t *testing.T) {
 			require.NotEqual(t, "draft", choices[0].(map[string]any)["status"])
 			b117SetParkingHistory(t, p, key, disposition)
 			before := p.history("task", key)
+			beforeState := b117WriteState(p, key)
 			args := []string{"task", "next-status", key, "--force", "--reason", b117ForceReason}
 			if disposition == "valid" {
 				result := p.ok(args...)
@@ -30,8 +32,10 @@ func TestB117C01ForcedAutomaticParkingUsesOrigin(t *testing.T) {
 			p.fails(1, []string{"shark status history " + key}, args...)
 			require.Equal(t, "blocked", p.status(key))
 			require.Equal(t, before, p.history("task", key))
+			require.Equal(t, beforeState, b117WriteState(p, key), "failed parking exit must write no history or notes")
 		})
 	}
+	b117witness.Record(t, "C01.ForcedAutomaticParkingUsesOrigin")
 }
 
 func b117SetParkingHistory(t *testing.T, p *b091Project, key, disposition string) {
@@ -58,6 +62,7 @@ func TestB117C02ForcePreservesUnknownStatusWithNoChoices(t *testing.T) {
 	require.Nil(t, result["available_transitions"])
 	require.NotContains(t, result, "new_status")
 	b117AssertNoWrites(p, key, "old-unrecognized-status")
+	b117witness.Record(t, "C02.ForcePreservesUnknownStatusWithNoChoices")
 }
 
 func TestB117C07ForceHelpDescribesPrerequisitesAndReason(t *testing.T) {
@@ -69,4 +74,5 @@ func TestB117C07ForceHelpDescribesPrerequisitesAndReason(t *testing.T) {
 	advance := p.ok("status", "advance", "--help").out
 	require.Contains(t, advance, "--force-repeat")
 	require.NotContains(t, advance, "unmet task prerequisites")
+	b117witness.Record(t, "C07.ForceHelpDescribesPrerequisitesAndReason")
 }

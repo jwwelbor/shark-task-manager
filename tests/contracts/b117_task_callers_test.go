@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,7 @@ func TestB117C04OrdinaryCallersRejectBeforeWritesOrDispatch(t *testing.T) {
 			b117AssertNoWrites(p, key, "draft")
 		})
 	}
+	b117witness.Record(t, "C04.OrdinaryCallersRejectBeforeWritesOrDispatch")
 }
 
 func b117CheckOrdinaryCallers(t *testing.T, p *b091Project, key, cause string) {
@@ -79,6 +81,7 @@ func TestB117C04KeyedResponsesPreserveTaskResultContract(t *testing.T) {
 			}
 		})
 	}
+	b117witness.Record(t, "C04.KeyedResponsesPreserveTaskResultContract")
 }
 
 func b117InstallTaskResultContract(p *b091Project, structured bool) {
@@ -143,4 +146,5 @@ func TestB117C06DirectCLITransitionsKeepOrdinarySemantics(t *testing.T) {
 			require.Contains(t, action["instruction"], key)
 		})
 	}
+	b117witness.Record(t, "C06.DirectCLITransitionsKeepOrdinarySemantics")
 }

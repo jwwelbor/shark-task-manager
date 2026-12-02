@@ -1,0 +1,398 @@
+[
+ {
+  "id": "C06.cli-ready-action",
+  "clause": "C06",
+  "kind": "behavioral",
+  "test": "TestB117C06ReadyDirectCLIActionRendersFullInstruction",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C05.direct-caller-force-reason",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05ForcedReasonThroughDirectCallers",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C01.ForcedAutomaticParkingUsesOrigin",
+  "clause": "C01",
+  "kind": "behavioral",
+  "test": "TestB117C01ForcedAutomaticParkingUsesOrigin",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C02.ForcePreservesUnknownStatusWithNoChoices",
+  "clause": "C02",
+  "kind": "behavioral",
+  "test": "TestB117C02ForcePreservesUnknownStatusWithNoChoices",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C07.ForceHelpDescribesPrerequisitesAndReason",
+  "clause": "C07",
+  "kind": "behavioral",
+  "test": "TestB117C07ForceHelpDescribesPrerequisitesAndReason",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C01.ForceSelection",
+  "clause": "C01",
+  "kind": "behavioral",
+  "test": "TestB117C01ForceSelection",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C02.ForceReadOnly",
+  "clause": "C02",
+  "kind": "behavioral",
+  "test": "TestB117C02ForceReadOnly",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C05.ForcedAuditAndSameTarget",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05ForcedAuditAndSameTarget",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.OrdinaryCallersRejectBeforeWritesOrDispatch",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04OrdinaryCallersRejectBeforeWritesOrDispatch",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.KeyedResponsesPreserveTaskResultContract",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04KeyedResponsesPreserveTaskResultContract",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C06.DirectCLITransitionsKeepOrdinarySemantics",
+  "clause": "C06",
+  "kind": "behavioral",
+  "test": "TestB117C06DirectCLITransitionsKeepOrdinarySemantics",
+  "boundary": "tests/contracts",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C01.interactive-nonfirst",
+  "clause": "C01",
+  "kind": "behavioral",
+  "test": "TestB117C01InteractiveSelectionTransitionsToChosenNonFirstTarget",
+  "boundary": "internal/cli/commands",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C01.interactive-cancel",
+  "clause": "C01",
+  "kind": "behavioral",
+  "test": "TestB117C01InteractiveCancelWritesNothing",
+  "boundary": "internal/cli/commands",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.wired-create-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.wired-delete-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.wired-update-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.wired-delete-failure-skips-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskDeleteFailureSkipsIndexRemoval",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.http-target-metadata",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04TaskHTTPGetPinsTargetActionMetadata",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.TaskHTTPGetPreservesResultContract",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04TaskHTTPGetPreservesResultContract",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.TaskHTTPGetRetainsDependencyErrors",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04TaskHTTPGetRetainsDependencyErrors",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C06.TaskHTTPDirectTransitionsPreserveActions",
+  "clause": "C06",
+  "kind": "behavioral",
+  "test": "TestB117C06TaskHTTPDirectTransitionsPreserveActions",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.TaskReworkPreservesAuthorityAndTransaction",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskReworkPreservesAuthorityAndTransaction",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.begin-failure-skips-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08BeginFailureSkipsIndexAndWrites",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.TransitionIndexFailurePreservesCommit",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TransitionIndexFailurePreservesCommit",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C05.ConfiguredRejectionNotePreservesDocument",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05ConfiguredRejectionNotePreservesDocument",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.TransitionFailuresSkipIndexAndRollBack",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TransitionFailuresSkipIndexAndRollBack",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.SameTargetStillRefreshesIndex",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08SameTargetStillRefreshesIndex",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C05.TaskHTTPGuardedReplayIsRejected",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05TaskHTTPGuardedReplayIsRejected",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C05.TaskHTTPForceReasonPersists",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05TaskHTTPForceReasonPersists",
+  "boundary": "internal/viewer/server",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.post-dispatch-lookup-failure",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04PostDispatchPrerequisiteFailureAppliesNothing",
+  "boundary": "internal/runner",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.controller-advance-first-failure",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04ControllerAdvanceFirstFailureStopsRun",
+  "boundary": "internal/runner",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.contract-routes-verified",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04ContractReachesDispatcherAndRoutes",
+  "boundary": "internal/runner",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C04.structured-invalid-fails-gate-ingest",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04StructuredStepRejectsInvalidRepliesAtGateIngest",
+  "boundary": "internal/runner",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C03.DistinguishesConfirmedUnmetPrerequisite",
+  "clause": "C03",
+  "kind": "behavioral",
+  "test": "TestB117C03DistinguishesConfirmedUnmetPrerequisite",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C03.ForcedLookupPreservesReadFailureIdentity",
+  "clause": "C03",
+  "kind": "behavioral",
+  "test": "TestB117C03ForcedLookupPreservesReadFailureIdentity",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.fallback-create-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08FallbackCreateOrdersWriteTagIndexAndKeepsResult",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.fallback-key-collision",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08FallbackCreateOrdersWriteTagIndexAndKeepsResult",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.create-failure-skips-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08FallbackCreateFailureSkipsIndex",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.update-failure-skips-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08UpdateOrdersWriteTagIndexAndKeepsResult",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.update-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08UpdateOrdersWriteTagIndexAndKeepsResult",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.delete-failure-skips-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08PartiallyWiredDeleteRemovesAfterRepositoryDelete",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.delete-nontx-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08PartiallyWiredDeleteRemovesAfterRepositoryDelete",
+  "boundary": "internal/services",
+  "observation": "assertions preceding Record passed against fixed expected values",
+  "counterfactual": "see evidence record, witness guard section"
+ },
+ {
+  "id": "C08.adapter-cache-and-fallback",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08AdapterCacheAndFallbackCharacterization",
+  "boundary": "internal/services",
+  "observation": "adapter cache hit/miss, nil-options fallback, stale expected status, non-stale error, tx routing, unblocked keys; same test runs unchanged at baseline",
+  "counterfactual": "baseline run (extraction-only)"
+ },
+ {
+  "id": "C08.adapter-guarded-write",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08AdapterGuardedWriteCharacterization",
+  "boundary": "internal/services",
+  "observation": "adapter cache hit/miss, nil-options fallback, stale expected status, non-stale error, tx routing, unblocked keys; same test runs unchanged at baseline",
+  "counterfactual": "baseline run (extraction-only)"
+ }
+]
