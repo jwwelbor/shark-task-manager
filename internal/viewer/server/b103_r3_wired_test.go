@@ -44,10 +44,7 @@ func TestB103_A8_WiredResearchPathIsPrivate(t *testing.T) {
 					if malformed {
 						require.NoError(t, os.WriteFile(report, []byte("---\nresearch_schema: 2\nrigor: PRIVATE-B103-REASON\ncategories: [backend]\nrelated_work: false\n---\n"), 0600))
 					} else {
-						err := os.Remove(report)
-						if err != nil && !os.IsNotExist(err) {
-							require.NoError(t, err)
-						}
+						removeReportIfPresent(t, report)
 					}
 					before := s.statuses(t)
 					for _, prefix := range rejectionPrefixes {
@@ -164,5 +161,13 @@ func TestB103_A10_WiredParkingTargetIsPrivate(t *testing.T) {
 		assert.Equal(t, "Parking exit is not allowed; use shark status advance to resume or use --force with --reason.", message)
 		assert.NotContains(t, message, "PRIVATE-B103")
 		assert.Equal(t, before, s.statuses(t))
+	}
+}
+
+func removeReportIfPresent(t *testing.T, path string) {
+	t.Helper()
+	err := os.Remove(path)
+	if err != nil && !os.IsNotExist(err) {
+		require.NoError(t, err)
 	}
 }
