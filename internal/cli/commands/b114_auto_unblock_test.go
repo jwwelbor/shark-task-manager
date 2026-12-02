@@ -13,24 +13,17 @@ import (
 func TestB114A1_NeutralAutoUnblockedLines(t *testing.T) {
 	for _, tc := range []struct {
 		name, message string
-		lines         []string
+		output        string
 	}{
-		{"one", "Transitioned: alpha -> shipped (auto-unblocked: K2)", []string{"  - K2"}},
-		{"two", "Transitioned: alpha -> shipped (auto-unblocked: K2, K3)", []string{"  - K2", "  - K3"}},
+		{"one", "Transitioned: alpha -> shipped (auto-unblocked: K2)", "ℹ Auto-unblocked 1 dependent task(s):\nℹ   - K2\n"},
+		{"two", "Transitioned: alpha -> shipped (auto-unblocked: K2, K3)", "ℹ Auto-unblocked 2 dependent task(s):\nℹ   - K2\nℹ   - K3\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := &services.TransitionResult{ToStatus: "shipped", Transitioned: true, Message: tc.message}
 			svc := &b091Service{info: b091Info(b091TaskKey, "alpha", "shipped"), result: result}
 			out, err := b091RunTaskNext(t, false, svc, map[string]string{"status": "shipped"})
 			require.NoError(t, err)
-			assert.Contains(t, out, "Auto-unblocked "+map[string]string{"one": "1", "two": "2"}[tc.name]+" dependent task(s):")
-			var lines []string
-			for _, line := range strings.Split(out, "\n") {
-				if strings.Contains(line, "  - K") {
-					lines = append(lines, strings.TrimPrefix(strings.TrimSuffix(line, "\r"), "ℹ "))
-				}
-			}
-			assert.Equal(t, tc.lines, lines)
+			assert.Equal(t, "✓ Transitioned: alpha -> shipped\n"+tc.output, strings.ReplaceAll(out, "\r\n", "\n"))
 		})
 	}
 }
@@ -70,5 +63,5 @@ func TestB114A2_EmptyAutoUnblockedIsSilent(t *testing.T) {
 	svc := &b091Service{info: b091Info(b091TaskKey, "alpha", "shipped"), result: result}
 	out, err := b091RunTaskNext(t, false, svc, map[string]string{"status": "shipped"})
 	require.NoError(t, err)
-	assert.NotContains(t, out, "Auto-unblocked")
+	assert.Equal(t, "✓ Transitioned: alpha -> shipped\n", strings.ReplaceAll(out, "\r\n", "\n"))
 }
