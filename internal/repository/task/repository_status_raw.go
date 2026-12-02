@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -51,75 +50,21 @@ func (r *TaskRepository) StatusUpdateRaw(ctx context.Context, params models.Stat
 // Returns the list of auto-unblocked task keys.
 func (r *TaskRepository) StatusUpdateRawWithTx(ctx context.Context, tx *sql.Tx, params models.StatusUpdateParams) ([]string, error) {
 	// Update status and timestamps
-	now := time.Now()
-	query := "UPDATE tasks SET status = ?"
-	args := []interface{}{params.NewStatus}
+	query, args := rawStatusUpdateQuery(params)
 
-	// The service resolves status classifications from the task workflow. The
-	// repository applies that policy while retaining its atomic status/history
-	// write; direct legacy callers get the documented historical fallbacks.
-	if isExecutionTaskStatus(params.ExecutionStatuses, params.NewStatus) && !params.StartedAt.Valid {
-		query += ", started_at = ?"
-		args = append(args, now)
-	} else if isTerminalTaskStatus(params.TerminalStatuses, params.NewStatus) && !params.CompletedAt.Valid {
-		query += ", completed_at = ?"
-		args = append(args, now)
-	} else if isBlockedTaskStatus(params.BlockedStatuses, params.NewStatus) && !params.BlockedAt.Valid {
-		query += ", blocked_at = ?"
-		args = append(args, now)
-	}
-
-	query += " WHERE id = ?"
-	args = append(args, params.TaskID)
-	if params.Guarded {
-		query += " AND lower(status) = lower(?)"
-		args = append(args, params.OldStatus)
-	}
-
-	result, err := tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to update task status: %w", err)
-	}
-	if params.Guarded {
-		rowsAffected, err := result.RowsAffected()
-		if err != nil {
-			return nil, fmt.Errorf("failed to get rows affected: %w", err)
-		}
-		if rowsAffected == 0 {
-			return nil, ErrGuardedUpdateStale
-		}
+	if err := execGuardedStatusUpdate(ctx, tx, query, args, params.Guarded); err != nil {
+		return nil, err
 	}
 
 	// Create history record
-	historyQuery := `
-		INSERT INTO task_history (task_id, old_status, new_status, agent, notes, rejection_reason, forced)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`
-	result, err = tx.ExecContext(ctx, historyQuery, params.TaskID, params.OldStatus, params.NewStatus, params.Agent, params.Notes, params.RejectionReason, params.Force)
+	historyID, err := insertStatusHistory(ctx, tx, params.TaskID, params.OldStatus, params.NewStatus, params.Agent, params.Notes, params.RejectionReason, params.Force)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create history record: %w", err)
-	}
-
-	historyID, err := result.LastInsertId()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get history record id: %w", err)
+		return nil, err
 	}
 
 	// Create rejection note if rejection reason is provided and NoteCreator is available
-	if params.RejectionReason != nil && strings.TrimSpace(*params.RejectionReason) != "" && r.noteCreator != nil {
-		rejectedBy := "system"
-		if params.Agent != nil && *params.Agent != "" {
-			rejectedBy = *params.Agent
-		}
-
-		_, err := r.noteCreator.CreateRejectionNoteWithTx(
-			ctx, tx, models.EntityTypeTask, params.TaskID, historyID,
-			params.OldStatus, string(params.NewStatus),
-			*params.RejectionReason, rejectedBy, params.DocumentPath,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create rejection note: %w", err)
-		}
+	if err := r.createRejectionNote(ctx, tx, params.TaskID, historyID, params.OldStatus, params.NewStatus, params.RejectionReason, params.Agent, params.DocumentPath); err != nil {
+		return nil, err
 	}
 
 	// Auto-unblock dependents when transitioning into a terminal status.
@@ -195,4 +140,53 @@ func (r *TaskRepository) getOrchestratorAction(ctx context.Context, task *models
 	populatedAction := metadata.OrchestratorAction.ToPopulatedAction(config.TaskPlaceholders(task))
 
 	return populatedAction, nil
+}
+
+// rawStatusUpdateQuery builds the params-based status UPDATE, including the
+// optimistic-guard predicate when params.Guarded is set.
+func rawStatusUpdateQuery(params models.StatusUpdateParams) (string, []interface{}) {
+	now := time.Now()
+	query := "UPDATE tasks SET status = ?"
+	args := []interface{}{params.NewStatus}
+
+	// The service resolves status classifications from the task workflow. The
+	// repository applies that policy while retaining its atomic status/history
+	// write; direct legacy callers get the documented historical fallbacks.
+	if isExecutionTaskStatus(params.ExecutionStatuses, params.NewStatus) && !params.StartedAt.Valid {
+		query += ", started_at = ?"
+		args = append(args, now)
+	} else if isTerminalTaskStatus(params.TerminalStatuses, params.NewStatus) && !params.CompletedAt.Valid {
+		query += ", completed_at = ?"
+		args = append(args, now)
+	} else if isBlockedTaskStatus(params.BlockedStatuses, params.NewStatus) && !params.BlockedAt.Valid {
+		query += ", blocked_at = ?"
+		args = append(args, now)
+	}
+
+	query += " WHERE id = ?"
+	args = append(args, params.TaskID)
+	if params.Guarded {
+		query += " AND lower(status) = lower(?)"
+		args = append(args, params.OldStatus)
+	}
+	return query, args
+}
+
+// execGuardedStatusUpdate runs the status UPDATE and, for guarded updates,
+// returns ErrGuardedUpdateStale when no row matched the expected status.
+func execGuardedStatusUpdate(ctx context.Context, tx *sql.Tx, query string, args []interface{}, guarded bool) error {
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("failed to update task status: %w", err)
+	}
+	if guarded {
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to get rows affected: %w", err)
+		}
+		if rowsAffected == 0 {
+			return ErrGuardedUpdateStale
+		}
+	}
+	return nil
 }

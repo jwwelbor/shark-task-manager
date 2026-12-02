@@ -39,6 +39,11 @@ func (r *TaskRepository) Create(ctx context.Context, task *models.Task) (retErr 
 		task.Slug = &generatedSlug
 	}
 
+	return r.insertTask(ctx, task)
+}
+
+// insertTask inserts the task row and records the generated ID on task.
+func (r *TaskRepository) insertTask(ctx context.Context, task *models.Task) error {
 	query := `
 		INSERT INTO tasks (
 			feature_id, key, title, slug, description, status, agent_type, priority,

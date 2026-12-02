@@ -163,6 +163,21 @@ func (r *TaskRepository) FilterCombined(ctx context.Context, status *models.Task
 		FROM tasks t
 	`
 
+	query, args := appendCombinedFilters(query, status, epicKey, agentType, maxPriority)
+
+	query += " ORDER BY t.execution_order NULLS LAST, t.priority ASC, t.created_at ASC, t.key ASC"
+
+	tasks, err := r.queryTasks(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	return tasks, nil
+}
+
+// appendCombinedFilters appends the optional join and WHERE clauses for
+// FilterCombined to query and returns the extended query with its arguments.
+func appendCombinedFilters(query string, status *models.TaskStatus, epicKey *string, agentType *string, maxPriority *int) (string, []interface{}) {
 	args := []interface{}{}
 	conditions := []string{}
 
@@ -200,14 +215,7 @@ func (r *TaskRepository) FilterCombined(ctx context.Context, status *models.Task
 		}
 	}
 
-	query += " ORDER BY t.execution_order NULLS LAST, t.priority ASC, t.created_at ASC, t.key ASC"
-
-	tasks, err := r.queryTasks(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-
-	return tasks, nil
+	return query, args
 }
 
 // ListByKeyPrefix retrieves all tasks whose key starts with the given prefix.

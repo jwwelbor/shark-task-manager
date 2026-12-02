@@ -143,3 +143,37 @@ func (r *TaskRepository) queryTasks(ctx context.Context, query string, args ...i
 
 	return tasks, nil
 }
+
+// taskScanDests returns the scan destinations for the full task column list
+// shared by the single-task SELECT queries.
+func taskScanDests(task *models.Task) []any {
+	return []any{
+		&task.ID,
+		&task.FeatureID,
+		&task.Key,
+		&task.Title,
+		&task.Slug,
+		&task.Description,
+		&task.Status,
+		&task.AgentType,
+		&task.Priority,
+		&task.DependsOn,
+		&task.AssignedAgent,
+		&task.FilePath,
+		&task.BlockedReason,
+		&task.ExecutionOrder,
+		&task.CreatedAt,
+		&task.StartedAt,
+		&task.CompletedAt,
+		&task.BlockedAt,
+		&task.UpdatedAt,
+		&task.CompletedBy,
+		&task.CompletionNotes,
+		&task.FilesChanged,
+		&task.TestsPassed,
+		&task.VerificationStatus,
+		&task.TimeSpentMinutes,
+		&task.ContextData,
+		&task.Size,
+	}
+}

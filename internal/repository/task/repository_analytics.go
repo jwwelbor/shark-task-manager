@@ -114,22 +114,8 @@ func (r *TaskRepository) GetRejectionCounts(ctx context.Context, taskIDs []int64
 	lastTimes := make(map[int64]*time.Time)
 
 	for rows.Next() {
-		var taskID int64
-		var rejectionCount int
-		var lastRejectionAtStr sql.NullString
-
-		if err := rows.Scan(&taskID, &rejectionCount, &lastRejectionAtStr); err != nil {
-			return nil, nil, fmt.Errorf("failed to scan rejection counts: %w", err)
-		}
-
-		counts[taskID] = rejectionCount
-		if lastRejectionAtStr.Valid {
-			// Parse the timestamp string
-			parsedTime, err := time.Parse("2006-01-02 15:04:05", lastRejectionAtStr.String)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to parse last_rejection_at: %w", err)
-			}
-			lastTimes[taskID] = &parsedTime
+		if err := scanRejectionCountRow(rows, counts, lastTimes); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -145,6 +131,28 @@ func (r *TaskRepository) GetRejectionCounts(ctx context.Context, taskIDs []int64
 	}
 
 	return counts, lastTimes, nil
+}
+
+// scanRejectionCountRow scans one rejection-count row into counts and lastTimes.
+func scanRejectionCountRow(rows *sql.Rows, counts map[int64]int, lastTimes map[int64]*time.Time) error {
+	var taskID int64
+	var rejectionCount int
+	var lastRejectionAtStr sql.NullString
+
+	if err := rows.Scan(&taskID, &rejectionCount, &lastRejectionAtStr); err != nil {
+		return fmt.Errorf("failed to scan rejection counts: %w", err)
+	}
+
+	counts[taskID] = rejectionCount
+	if lastRejectionAtStr.Valid {
+		// Parse the timestamp string
+		parsedTime, err := time.Parse("2006-01-02 15:04:05", lastRejectionAtStr.String)
+		if err != nil {
+			return fmt.Errorf("failed to parse last_rejection_at: %w", err)
+		}
+		lastTimes[taskID] = &parsedTime
+	}
+	return nil
 }
 
 // GetTaskCountsForFeatures returns the total task count for each of the given feature IDs

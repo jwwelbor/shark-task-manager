@@ -128,14 +128,9 @@ func (r *TaskRepository) UpdateClearingDependencies(ctx context.Context, task *m
 // cheap no-op when task.DependsOn is nil/empty (ValidateTaskDependencies
 // returns immediately without a query in that case).
 func (r *TaskRepository) updateInternal(ctx context.Context, task *models.Task, forceSkipCascade bool, clearDependencyRelationships ...bool) error {
-	clearRelationships := len(clearDependencyRelationships) > 0 && clearDependencyRelationships[0]
-	if err := task.Validate(); err != nil {
-		return fmt.Errorf("validation failed: %w", err)
-	}
-	if task.DependsOn != nil && *task.DependsOn != "" && *task.DependsOn != "[]" {
-		if err := r.ValidateTaskDependencies(ctx, task); err != nil {
-			return fmt.Errorf("dependency validation failed: %w", err)
-		}
+	clearRelationships := clearRequested(clearDependencyRelationships)
+	if err := r.validateTaskForUpdate(ctx, task); err != nil {
+		return err
 	}
 
 	// Skip-cascade fast path: single-row UPDATE, no transaction. Used by
@@ -145,16 +140,9 @@ func (r *TaskRepository) updateInternal(ctx context.Context, task *models.Task, 
 	}
 
 	// Check if execution_order is being changed - if so, cascade to other tasks.
-	var needsCascade bool
-	if task.ExecutionOrder != nil {
-		oldTask, err := r.GetByID(ctx, task.ID)
-		if err != nil {
-			return fmt.Errorf("failed to get old task: %w", err)
-		}
-
-		// Check if order actually changed
-		needsCascade = (oldTask.ExecutionOrder == nil) ||
-			(oldTask.ExecutionOrder != nil && *oldTask.ExecutionOrder != *task.ExecutionOrder)
+	needsCascade, err := r.executionOrderChanged(ctx, task)
+	if err != nil {
+		return err
 	}
 
 	// Start transaction for cascade updates
@@ -168,12 +156,8 @@ func (r *TaskRepository) updateInternal(ctx context.Context, task *models.Task, 
 		return err
 	}
 	if clearRelationships {
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM entity_relationships
-			WHERE from_entity_type = 'task' AND from_entity_id = ?
-			  AND to_entity_type = 'task' AND relationship_type = 'depends_on'
-		`, task.ID); err != nil {
-			return fmt.Errorf("clear task dependency relationships: %w", err)
+		if err := clearTaskDependencyRelationships(ctx, tx, task.ID); err != nil {
+			return err
 		}
 	}
 
@@ -182,6 +166,48 @@ func (r *TaskRepository) updateInternal(ctx context.Context, task *models.Task, 
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
+	return nil
+}
+
+// validateTaskForUpdate runs structural and dependency validation for an update.
+func (r *TaskRepository) validateTaskForUpdate(ctx context.Context, task *models.Task) error {
+	if err := task.Validate(); err != nil {
+		return fmt.Errorf("validation failed: %w", err)
+	}
+	if task.DependsOn != nil && *task.DependsOn != "" && *task.DependsOn != "[]" {
+		if err := r.ValidateTaskDependencies(ctx, task); err != nil {
+			return fmt.Errorf("dependency validation failed: %w", err)
+		}
+	}
+	return nil
+}
+
+// executionOrderChanged reports whether task carries an execution_order that
+// differs from the stored value, which requires a sibling cascade.
+func (r *TaskRepository) executionOrderChanged(ctx context.Context, task *models.Task) (bool, error) {
+	if task.ExecutionOrder == nil {
+		return false, nil
+	}
+	oldTask, err := r.GetByID(ctx, task.ID)
+	if err != nil {
+		return false, fmt.Errorf("failed to get old task: %w", err)
+	}
+
+	// Check if order actually changed
+	return (oldTask.ExecutionOrder == nil) ||
+		(oldTask.ExecutionOrder != nil && *oldTask.ExecutionOrder != *task.ExecutionOrder), nil
+}
+
+// clearTaskDependencyRelationships removes the task's depends_on relationship
+// rows inside the caller's transaction.
+func clearTaskDependencyRelationships(ctx context.Context, tx *sql.Tx, taskID int64) error {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM entity_relationships
+		WHERE from_entity_type = 'task' AND from_entity_id = ?
+		  AND to_entity_type = 'task' AND relationship_type = 'depends_on'
+	`, taskID); err != nil {
+		return fmt.Errorf("clear task dependency relationships: %w", err)
+	}
 	return nil
 }
 
@@ -233,103 +259,128 @@ func (r *TaskRepository) updateRowDirect(ctx context.Context, task *models.Task)
 func (r *TaskRepository) updateWithTx(ctx context.Context, tx *sql.Tx, task *models.Task, needsCascade bool) error {
 	// If cascade is needed, get all tasks BEFORE updating, then resequence ALL tasks
 	if needsCascade {
-		// Get all tasks in the same feature (before any updates)
-		allTasks, err := r.listByFeatureInTx(ctx, tx, task.FeatureID)
-		if err != nil {
-			return fmt.Errorf("failed to list tasks for cascade: %w", err)
-		}
+		return r.updateWithTxCascade(ctx, tx, task)
+	}
+	return r.updateWithTxPlain(ctx, tx, task)
+}
 
-		// Convert to repoutil.OrderedItem format
-		var items []repoutil.OrderedItem
-		for _, t := range allTasks {
-			items = append(items, repoutil.OrderedItem{
-				ID:             t.ID,
-				ExecutionOrder: t.ExecutionOrder,
-			})
-		}
-
-		// Resequence
-		resequenced := repoutil.ResequenceOrders(items, task.ID, task.ExecutionOrder)
-
-		// Update ALL tasks with new orders
-		updateQuery := "UPDATE tasks SET execution_order = ? WHERE id = ?"
-		for _, item := range resequenced {
-			_, err := tx.ExecContext(ctx, updateQuery, item.ExecutionOrder, item.ID)
-			if err != nil {
-				return fmt.Errorf("failed to cascade update order for task %d: %w", item.ID, err)
-			}
-		}
-
-		// Now update the main task's other fields (execution_order already updated above)
-		query := `
-			UPDATE tasks
-			SET title = ?, description = ?, status = ?, agent_type = ?, priority = ?,
-			    depends_on = ?, assigned_agent = ?, file_path = ?, blocked_reason = ?, context_data = ?, size = ?
-			WHERE id = ?
-		`
-
-		result, err := tx.ExecContext(ctx, query,
-			task.Title,
-			task.Description,
-			task.Status,
-			task.AgentType,
-			task.Priority,
-			task.DependsOn,
-			task.AssignedAgent,
-			task.FilePath,
-			task.BlockedReason,
-			task.ContextData,
-			task.Size,
-			task.ID,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to update task: %w", err)
-		}
-
-		rows, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to get rows affected: %w", err)
-		}
-		if rows == 0 {
-			return fmt.Errorf("task not found with id %d", task.ID)
-		}
-	} else {
-		// No cascade needed, just update the task normally
-		query := `
-			UPDATE tasks
-			SET title = ?, description = ?, status = ?, agent_type = ?, priority = ?,
-			    depends_on = ?, assigned_agent = ?, file_path = ?, blocked_reason = ?, execution_order = ?, context_data = ?, size = ?
-			WHERE id = ?
-		`
-
-		result, err := tx.ExecContext(ctx, query,
-			task.Title,
-			task.Description,
-			task.Status,
-			task.AgentType,
-			task.Priority,
-			task.DependsOn,
-			task.AssignedAgent,
-			task.FilePath,
-			task.BlockedReason,
-			task.ExecutionOrder,
-			task.ContextData,
-			task.Size,
-			task.ID,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to update task: %w", err)
-		}
-
-		rows, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to get rows affected: %w", err)
-		}
-		if rows == 0 {
-			return fmt.Errorf("task not found with id %d", task.ID)
-		}
+// updateWithTxCascade resequences every task in the feature, then updates the
+// task's remaining fields (execution_order is already written by the cascade).
+func (r *TaskRepository) updateWithTxCascade(ctx context.Context, tx *sql.Tx, task *models.Task) error {
+	if err := r.cascadeExecutionOrders(ctx, tx, task); err != nil {
+		return err
 	}
 
+	// Now update the main task's other fields (execution_order already updated above)
+	query := `
+		UPDATE tasks
+		SET title = ?, description = ?, status = ?, agent_type = ?, priority = ?,
+		    depends_on = ?, assigned_agent = ?, file_path = ?, blocked_reason = ?, context_data = ?, size = ?
+		WHERE id = ?
+	`
+
+	result, err := tx.ExecContext(ctx, query,
+		task.Title,
+		task.Description,
+		task.Status,
+		task.AgentType,
+		task.Priority,
+		task.DependsOn,
+		task.AssignedAgent,
+		task.FilePath,
+		task.BlockedReason,
+		task.ContextData,
+		task.Size,
+		task.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update task: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("task not found with id %d", task.ID)
+	}
+	return nil
+}
+
+// cascadeExecutionOrders resequences every task in the feature around the
+// task's new execution_order, inside the caller's transaction.
+func (r *TaskRepository) cascadeExecutionOrders(ctx context.Context, tx *sql.Tx, task *models.Task) error {
+	// Get all tasks in the same feature (before any updates)
+	allTasks, err := r.listByFeatureInTx(ctx, tx, task.FeatureID)
+	if err != nil {
+		return fmt.Errorf("failed to list tasks for cascade: %w", err)
+	}
+
+	// Convert to repoutil.OrderedItem format
+	var items []repoutil.OrderedItem
+	for _, t := range allTasks {
+		items = append(items, repoutil.OrderedItem{
+			ID:             t.ID,
+			ExecutionOrder: t.ExecutionOrder,
+		})
+	}
+
+	// Resequence
+	resequenced := repoutil.ResequenceOrders(items, task.ID, task.ExecutionOrder)
+
+	// Update ALL tasks with new orders
+	updateQuery := "UPDATE tasks SET execution_order = ? WHERE id = ?"
+	for _, item := range resequenced {
+		_, err := tx.ExecContext(ctx, updateQuery, item.ExecutionOrder, item.ID)
+		if err != nil {
+			return fmt.Errorf("failed to cascade update order for task %d: %w", item.ID, err)
+		}
+	}
+	return nil
+}
+
+// clearRequested reports whether the optional variadic flag asks to clear
+// dependency relationships.
+func clearRequested(flags []bool) bool {
+	return len(flags) > 0 && flags[0]
+}
+
+// updateWithTxPlain updates the task row without an execution_order cascade.
+func (r *TaskRepository) updateWithTxPlain(ctx context.Context, tx *sql.Tx, task *models.Task) error {
+	// No cascade needed, just update the task normally
+	query := `
+		UPDATE tasks
+		SET title = ?, description = ?, status = ?, agent_type = ?, priority = ?,
+		    depends_on = ?, assigned_agent = ?, file_path = ?, blocked_reason = ?, execution_order = ?, context_data = ?, size = ?
+		WHERE id = ?
+	`
+
+	result, err := tx.ExecContext(ctx, query,
+		task.Title,
+		task.Description,
+		task.Status,
+		task.AgentType,
+		task.Priority,
+		task.DependsOn,
+		task.AssignedAgent,
+		task.FilePath,
+		task.BlockedReason,
+		task.ExecutionOrder,
+		task.ContextData,
+		task.Size,
+		task.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update task: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("task not found with id %d", task.ID)
+	}
 	return nil
 }
 

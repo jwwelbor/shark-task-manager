@@ -156,21 +156,7 @@ func (r *TaskRepository) updateStatusForcedInternalWithTx(ctx context.Context, t
 	}
 
 	// Update status and timestamps
-	now := time.Now()
-	query := "UPDATE tasks SET status = ?"
-	args := []interface{}{newStatus}
-
-	// Set appropriate timestamp based on new status
-	if isExecutionTaskStatus(nil, newStatus) && !startedAt.Valid {
-		query += ", started_at = ?"
-		args = append(args, now)
-	} else if isTerminalTaskStatus(nil, newStatus) && !completedAt.Valid {
-		query += ", completed_at = ?"
-		args = append(args, now)
-	} else if isBlockedTaskStatus(nil, newStatus) && !blockedAt.Valid {
-		query += ", blocked_at = ?"
-		args = append(args, now)
-	}
+	query, args := forcedStatusUpdateQuery(newStatus, startedAt, completedAt, blockedAt)
 
 	query += " WHERE id = ?"
 	args = append(args, taskID)
@@ -181,35 +167,14 @@ func (r *TaskRepository) updateStatusForcedInternalWithTx(ctx context.Context, t
 	}
 
 	// Create history record with rejection reason support
-	historyQuery := `
-		INSERT INTO task_history (task_id, old_status, new_status, agent, notes, rejection_reason, forced)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`
-	result, err := tx.ExecContext(ctx, historyQuery, taskID, currentStatus, newStatus, agent, notes, rejectionReason, force)
+	historyID, err := insertStatusHistory(ctx, tx, taskID, currentStatus, newStatus, agent, notes, rejectionReason, force)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create history record: %w", err)
-	}
-
-	historyID, err := result.LastInsertId()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get history record id: %w", err)
+		return nil, err
 	}
 
 	// Create rejection note if rejection reason is provided and NoteCreator is available
-	if rejectionReason != nil && strings.TrimSpace(*rejectionReason) != "" && r.noteCreator != nil {
-		rejectedBy := "system"
-		if agent != nil && *agent != "" {
-			rejectedBy = *agent
-		}
-
-		_, err := r.noteCreator.CreateRejectionNoteWithTx(
-			ctx, tx, models.EntityTypeTask, taskID, historyID,
-			currentStatus, string(newStatus),
-			*rejectionReason, rejectedBy, documentPath,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create rejection note: %w", err)
-		}
+	if err := r.createRejectionNote(ctx, tx, taskID, historyID, currentStatus, newStatus, rejectionReason, agent, documentPath); err != nil {
+		return nil, err
 	}
 
 	// Auto-unblock dependents when transitioning into a terminal status.
@@ -230,4 +195,67 @@ func (r *TaskRepository) updateStatusForcedInternalWithTx(ctx context.Context, t
 	}
 
 	return unblockedKeys, nil
+}
+
+// forcedStatusUpdateQuery builds the status UPDATE (without the WHERE clause)
+// for the positional forced path, which uses the documented default status
+// classifications.
+func forcedStatusUpdateQuery(newStatus models.TaskStatus, startedAt, completedAt, blockedAt sql.NullTime) (string, []interface{}) {
+	now := time.Now()
+	query := "UPDATE tasks SET status = ?"
+	args := []interface{}{newStatus}
+
+	// Set appropriate timestamp based on new status
+	if isExecutionTaskStatus(nil, newStatus) && !startedAt.Valid {
+		query += ", started_at = ?"
+		args = append(args, now)
+	} else if isTerminalTaskStatus(nil, newStatus) && !completedAt.Valid {
+		query += ", completed_at = ?"
+		args = append(args, now)
+	} else if isBlockedTaskStatus(nil, newStatus) && !blockedAt.Valid {
+		query += ", blocked_at = ?"
+		args = append(args, now)
+	}
+	return query, args
+}
+
+// insertStatusHistory writes the task_history row for a status change and
+// returns its ID.
+func insertStatusHistory(ctx context.Context, tx *sql.Tx, taskID int64, oldStatus string, newStatus models.TaskStatus, agent, notes, rejectionReason *string, force bool) (int64, error) {
+	historyQuery := `
+		INSERT INTO task_history (task_id, old_status, new_status, agent, notes, rejection_reason, forced)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`
+	result, err := tx.ExecContext(ctx, historyQuery, taskID, oldStatus, newStatus, agent, notes, rejectionReason, force)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create history record: %w", err)
+	}
+
+	historyID, err := result.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("failed to get history record id: %w", err)
+	}
+	return historyID, nil
+}
+
+// createRejectionNote records a rejection note when a rejection reason is
+// present and a NoteCreator is configured; otherwise it does nothing.
+func (r *TaskRepository) createRejectionNote(ctx context.Context, tx *sql.Tx, taskID, historyID int64, oldStatus string, newStatus models.TaskStatus, rejectionReason, agent, documentPath *string) error {
+	if rejectionReason == nil || strings.TrimSpace(*rejectionReason) == "" || r.noteCreator == nil {
+		return nil
+	}
+	rejectedBy := "system"
+	if agent != nil && *agent != "" {
+		rejectedBy = *agent
+	}
+
+	_, err := r.noteCreator.CreateRejectionNoteWithTx(
+		ctx, tx, models.EntityTypeTask, taskID, historyID,
+		oldStatus, string(newStatus),
+		*rejectionReason, rejectedBy, documentPath,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create rejection note: %w", err)
+	}
+	return nil
 }

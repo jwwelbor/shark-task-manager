@@ -36,35 +36,7 @@ func (r *TaskRepository) GetByID(ctx context.Context, id int64) (_ *models.Task,
 	`
 
 	task := &models.Task{}
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&task.ID,
-		&task.FeatureID,
-		&task.Key,
-		&task.Title,
-		&task.Slug,
-		&task.Description,
-		&task.Status,
-		&task.AgentType,
-		&task.Priority,
-		&task.DependsOn,
-		&task.AssignedAgent,
-		&task.FilePath,
-		&task.BlockedReason,
-		&task.ExecutionOrder,
-		&task.CreatedAt,
-		&task.StartedAt,
-		&task.CompletedAt,
-		&task.BlockedAt,
-		&task.UpdatedAt,
-		&task.CompletedBy,
-		&task.CompletionNotes,
-		&task.FilesChanged,
-		&task.TestsPassed,
-		&task.VerificationStatus,
-		&task.TimeSpentMinutes,
-		&task.ContextData,
-		&task.Size,
-	)
+	err := r.db.QueryRowContext(ctx, query, id).Scan(taskScanDests(task)...)
 
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("task not found with id %d: %w", id, repoerr.ErrNotFound)
@@ -145,35 +117,7 @@ func (r *TaskRepository) GetByKey(ctx context.Context, key string) (_ *models.Ta
 	`
 
 	task := &models.Task{}
-	err := r.db.QueryRowContext(ctx, query, key).Scan(
-		&task.ID,
-		&task.FeatureID,
-		&task.Key,
-		&task.Title,
-		&task.Slug,
-		&task.Description,
-		&task.Status,
-		&task.AgentType,
-		&task.Priority,
-		&task.DependsOn,
-		&task.AssignedAgent,
-		&task.FilePath,
-		&task.BlockedReason,
-		&task.ExecutionOrder,
-		&task.CreatedAt,
-		&task.StartedAt,
-		&task.CompletedAt,
-		&task.BlockedAt,
-		&task.UpdatedAt,
-		&task.CompletedBy,
-		&task.CompletionNotes,
-		&task.FilesChanged,
-		&task.TestsPassed,
-		&task.VerificationStatus,
-		&task.TimeSpentMinutes,
-		&task.ContextData,
-		&task.Size,
-	)
+	err := r.db.QueryRowContext(ctx, query, key).Scan(taskScanDests(task)...)
 
 	if err == nil {
 		// Found by exact match on key column
@@ -185,6 +129,12 @@ func (r *TaskRepository) GetByKey(ctx context.Context, key string) (_ *models.Ta
 		return nil, fmt.Errorf("failed to get task: %w", err)
 	}
 
+	return r.getBySluggedKey(ctx, task, key)
+}
+
+// getBySluggedKey resolves a slugged task key (numeric key plus slug) after the
+// exact key lookup found no row. task receives the scanned row.
+func (r *TaskRepository) getBySluggedKey(ctx context.Context, task *models.Task, key string) (*models.Task, error) {
 	// Not found by exact match - try parsing as slugged key
 	// Expected format: T-E##-F##-###-slug-text
 	// Parse to extract numeric key and slug
@@ -205,35 +155,7 @@ func (r *TaskRepository) GetByKey(ctx context.Context, key string) (_ *models.Ta
 		WHERE key = ? AND slug = ?
 	`
 
-	err = r.db.QueryRowContext(ctx, queryWithSlug, numericKey, slug).Scan(
-		&task.ID,
-		&task.FeatureID,
-		&task.Key,
-		&task.Title,
-		&task.Slug,
-		&task.Description,
-		&task.Status,
-		&task.AgentType,
-		&task.Priority,
-		&task.DependsOn,
-		&task.AssignedAgent,
-		&task.FilePath,
-		&task.BlockedReason,
-		&task.ExecutionOrder,
-		&task.CreatedAt,
-		&task.StartedAt,
-		&task.CompletedAt,
-		&task.BlockedAt,
-		&task.UpdatedAt,
-		&task.CompletedBy,
-		&task.CompletionNotes,
-		&task.FilesChanged,
-		&task.TestsPassed,
-		&task.VerificationStatus,
-		&task.TimeSpentMinutes,
-		&task.ContextData,
-		&task.Size,
-	)
+	err := r.db.QueryRowContext(ctx, queryWithSlug, numericKey, slug).Scan(taskScanDests(task)...)
 
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("task not found with key %s: %w", key, sql.ErrNoRows)
@@ -294,35 +216,7 @@ func (r *TaskRepository) GetByFilePath(ctx context.Context, filePath string) (*m
 	`
 
 	task := &models.Task{}
-	err := r.db.QueryRowContext(ctx, query, filePath).Scan(
-		&task.ID,
-		&task.FeatureID,
-		&task.Key,
-		&task.Title,
-		&task.Slug,
-		&task.Description,
-		&task.Status,
-		&task.AgentType,
-		&task.Priority,
-		&task.DependsOn,
-		&task.AssignedAgent,
-		&task.FilePath,
-		&task.BlockedReason,
-		&task.ExecutionOrder,
-		&task.CreatedAt,
-		&task.StartedAt,
-		&task.CompletedAt,
-		&task.BlockedAt,
-		&task.UpdatedAt,
-		&task.CompletedBy,
-		&task.CompletionNotes,
-		&task.FilesChanged,
-		&task.TestsPassed,
-		&task.VerificationStatus,
-		&task.TimeSpentMinutes,
-		&task.ContextData,
-		&task.Size,
-	)
+	err := r.db.QueryRowContext(ctx, query, filePath).Scan(taskScanDests(task)...)
 
 	if err == sql.ErrNoRows {
 		return nil, sql.ErrNoRows
@@ -367,35 +261,7 @@ func (r *TaskRepository) GetByKeys(ctx context.Context, keys []string) (map[stri
 	result := make(map[string]*models.Task)
 	for rows.Next() {
 		task := &models.Task{}
-		err := rows.Scan(
-			&task.ID,
-			&task.FeatureID,
-			&task.Key,
-			&task.Title,
-			&task.Slug,
-			&task.Description,
-			&task.Status,
-			&task.AgentType,
-			&task.Priority,
-			&task.DependsOn,
-			&task.AssignedAgent,
-			&task.FilePath,
-			&task.BlockedReason,
-			&task.ExecutionOrder,
-			&task.CreatedAt,
-			&task.StartedAt,
-			&task.CompletedAt,
-			&task.BlockedAt,
-			&task.UpdatedAt,
-			&task.CompletedBy,
-			&task.CompletionNotes,
-			&task.FilesChanged,
-			&task.TestsPassed,
-			&task.VerificationStatus,
-			&task.TimeSpentMinutes,
-			&task.ContextData,
-			&task.Size,
-		)
+		err := rows.Scan(taskScanDests(task)...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan task: %w", err)
 		}
