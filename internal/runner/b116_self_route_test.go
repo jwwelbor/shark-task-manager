@@ -42,9 +42,14 @@ func b116Dispatcher(count *int, replies ...string) map[string]AgentDispatcher {
 // given outcomes. The transition lands on the routed target.
 func b116Legacy(t *testing.T, entityType, status string, outcomes map[string]string, replies ...string) (*RunResult, *b099Transitioner, int) {
 	t.Helper()
+	return b116LegacyAction(t, config.ActionSpawnAgent, entityType, status, outcomes, replies...)
+}
+
+func b116LegacyAction(t *testing.T, action, entityType, status string, outcomes map[string]string, replies ...string) (*RunResult, *b099Transitioner, int) {
+	t.Helper()
 	read := b099Step(status, outcomes, "completed")
 	transitioner := &b099Transitioner{reads: []b099Read{read}}
-	deps := b099Deps(transitioner, b099Actions(map[string]string{status: config.ActionSpawnAgent}))
+	deps := b099Deps(transitioner, b099Actions(map[string]string{status: action}))
 	count := 0
 	deps.Dispatchers = b116Dispatcher(&count, replies...)
 	ctrl, err := NewRunController(deps)
@@ -252,5 +257,54 @@ func TestB116_C2_StructuredHoldPayloadFormsPause(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestB116_C1_CheckOrResumeAndStatusVariantsPause covers the second worker
+// action and a status spelled differently from the route target.
+func TestB116_C1_CheckOrResumeAndStatusVariantsPause(t *testing.T) {
+	t.Run("check_or_resume", func(t *testing.T) {
+		result, transitioner, count := b116LegacyAction(t, config.ActionCheckOrResume, "task", "development",
+			map[string]string{"pass": "completed", "blocked": "development"}, "RECOMMENDED OUTCOME: blocked")
+		assert.Equal(t, 1, count)
+		assert.Equal(t, []string{"development"}, transitioner.targets)
+		assert.Equal(t, "paused", result.Outcome, "error: %s", result.Error)
+	})
+	t.Run("case variant target", func(t *testing.T) {
+		result, _, count := b116Legacy(t, "task", "development",
+			map[string]string{"pass": "completed", "blocked": "DEVELOPMENT"}, "RECOMMENDED OUTCOME: blocked")
+		assert.Equal(t, 1, count, "a differently cased self-target is still the dispatched step")
+		assert.Equal(t, "paused", result.Outcome, "error: %s", result.Error)
+	})
+}
+
+// TestB116_C3_KickbackReworkSelfRouteKeepsRetrying holds the payload constant
+// (one child kickback, no parent reason) and changes only the admitted role:
+// kickback_rework must keep its retry semantics, unlike blocked and hold.
+func TestB116_C3_KickbackReworkSelfRouteKeepsRetrying(t *testing.T) {
+	kick := `{"kind":"final","recommended_outcome":"redo","evidence":[],"gate_result":{"schema_version":1,"summary":"redo",` +
+		`"kickbacks":[{"entity_key":"E01-F01-002","target_status":"todo","reason":"redo"}]}}`
+	pass := `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`
+	rework := &b116Rework{}
+	result, gate, count := b116StructuredWith(t, rework, "redo", gateresult.RoleKickbackRework, kick, pass)
+
+	assert.Equal(t, 2, count, "kickback_rework self-route redispatches the same step")
+	assert.Equal(t, []string{"E01-F01-002"}, rework.applied, "first-result kickback applied once")
+	assert.Equal(t, "completed", result.Outcome, "error: %s", result.Error)
+	assert.Equal(t, 1, gate.releases, "only the final stage releases")
+}
+
+// TestB116_C2_StructuredHoldWithoutReasonOrKickbackFails proves the fourth
+// payload form is rejected at admission: no pause, no release.
+func TestB116_C2_StructuredHoldWithoutReasonOrKickbackFails(t *testing.T) {
+	neither := `{"kind":"final","recommended_outcome":"park","evidence":[],"gate_result":{"schema_version":1,"summary":"held"}}`
+	for _, role := range []gateresult.OutcomeRole{gateresult.RoleBlocked, gateresult.RoleHold} {
+		t.Run(string(role), func(t *testing.T) {
+			result, gate, count := b116Structured(t, "", "park", role, neither)
+			assert.Equal(t, 1, count)
+			assert.NotEqual(t, "paused", result.Outcome)
+			assert.NotEqual(t, "completed", result.Outcome)
+			assert.Zero(t, gate.releases, "a rejected result never retires the session")
+		})
 	}
 }
