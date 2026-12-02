@@ -34,12 +34,12 @@ func b108Command() *cobra.Command {
 
 func b108Capture(t *testing.T, cmd *cobra.Command, args []string) (string, string, error) {
 	t.Helper()
-	return b108CaptureRun(t, cmd, func() error { return runSprintAdd(cmd, args) })
+	return b108CaptureRun(t, func() error { return runSprintAdd(cmd, args) })
 }
 
-func b108CaptureRun(t *testing.T, cmd *cobra.Command, run func() error) (string, string, error) {
+func b108CaptureRun(t *testing.T, run func() error) (string, string, error) {
 	t.Helper()
-	oldOut, oldErr, oldCmdErr := os.Stdout, os.Stderr, cmd.ErrOrStderr()
+	oldOut, oldErr := os.Stdout, os.Stderr
 	outR, outW, err := testcapture.NewDrainingPipe()
 	require.NoError(t, err)
 	errR, errW, err := testcapture.NewDrainingPipe()
@@ -47,10 +47,8 @@ func b108CaptureRun(t *testing.T, cmd *cobra.Command, run func() error) (string,
 	os.Stdout, os.Stderr = outW, errW
 	oldWarning, oldSuccess, oldInfo := pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer
 	pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer = outW, outW, outW
-	cmd.SetErr(errW)
 	defer func() {
 		os.Stdout, os.Stderr = oldOut, oldErr
-		cmd.SetErr(oldCmdErr)
 		pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer = oldWarning, oldSuccess, oldInfo
 		outR.Close()
 		errR.Close()
@@ -63,6 +61,26 @@ func b108CaptureRun(t *testing.T, cmd *cobra.Command, run func() error) (string,
 	stderr, err := io.ReadAll(errR)
 	require.NoError(t, err)
 	return string(out), string(stderr), runErr
+}
+
+func TestB108_CapturePreservesCommandErrorWriter(t *testing.T) {
+	root := cli.RootCmd
+	require.Same(t, os.Stderr, root.ErrOrStderr(), "root must start with the default stderr")
+	_, _, err := b108CaptureRun(t, func() error { return nil })
+	require.NoError(t, err)
+	previous := os.Stderr
+	reader, replacement, err := testcapture.NewDrainingPipe()
+	require.NoError(t, err)
+	os.Stderr = replacement
+	defer func() { os.Stderr = previous; replacement.Close(); reader.Close() }()
+	require.Same(t, replacement, root.ErrOrStderr(), "root must continue to resolve stderr dynamically")
+
+	cmd := &cobra.Command{}
+	var explicit bytes.Buffer
+	cmd.SetErr(&explicit)
+	_, _, err = b108CaptureRun(t, func() error { return nil })
+	require.NoError(t, err)
+	require.Same(t, &explicit, cmd.ErrOrStderr(), "explicit stderr writer must remain unchanged")
 }
 
 func TestB108_TC_J01_WarningJSONStreams(t *testing.T) {
@@ -263,7 +281,7 @@ func TestB108_RootOutputModes(t *testing.T) {
 			t.Setenv("SHARK_OUTPUT", tc.env)
 			args := append([]string{"sprint", "add", "S024", "E07-F01-001"}, tc.flag...)
 			cli.RootCmd.SetArgs(args)
-			out, stderr, err := b108CaptureRun(t, cli.RootCmd, cli.RootCmd.Execute)
+			out, stderr, err := b108CaptureRun(t, cli.RootCmd.Execute)
 			require.NoError(t, err)
 			require.Equal(t, "Capacity warning: backend is over capacity (35/30 pts allocated)\n", stderr)
 			if tc.field {
