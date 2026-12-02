@@ -17,6 +17,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	"github.com/stretchr/testify/require"
 	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -202,7 +203,7 @@ func TestEntityDocumentRepoUnlinkCommitFailureRollsBackAssociation(t *testing.T)
 	var cause *sqlite.Error
 	require.ErrorAs(t, err, &cause)
 	requireUnlinkError(t, err, "commit association removal transaction: ", cause)
-	require.ErrorContains(t, err, "FOREIGN KEY constraint failed")
+	require.Equal(t, sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY, cause.Code())
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "commit"}, trace.operationNames())
 	require.Equal(t, before, readUnlinkAssociations(t, path, docID, docID))
 	var violations int
