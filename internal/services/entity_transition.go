@@ -294,6 +294,7 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 		return ErrForceReasonRequired
 	}
 	// Step 6: Backward detection (opt-in)
+	s.synthesizeOutcomeReason(t, features)
 	if features.DetectBackward {
 		isBackward, err := s.DetectBackward(t.source, t.target, t.opts.Force, t.opts.Reason)
 		if err != nil {

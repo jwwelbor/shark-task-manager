@@ -69,6 +69,17 @@ func (r b099Routed) moved(t *testing.T, target, outcome string) {
 	}, r.transitioner.options[0])
 }
 
+// movedExplicit is moved for a worker-declared outcome, which also asks the
+// shared flow to supply a reason if the route is backward (B110).
+func (r b099Routed) movedExplicit(t *testing.T, target, outcome string) {
+	t.Helper()
+	require.Equal(t, []string{target}, r.transitioner.targets, "run error: %s", r.result.Error)
+	assert.Equal(t, services.TransitionOptions{
+		SessionID: "sess-b099", FromStatus: "development", Outcome: outcome, GuardAdvance: true,
+		SynthesizeBackwardReason: outcome,
+	}, r.transitioner.options[0])
+}
+
 // rejected asserts a failed outcome stage without a transition.
 func (r b099Routed) rejected(t *testing.T, errTexts ...string) {
 	t.Helper()
@@ -117,7 +128,7 @@ func TestB099_A2_BareLinesRoute(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			routed := b099Reply(t, tc.stdout, b099Dev(), b099Dev(), b099Status(tc.target))
 
-			routed.moved(t, tc.target, tc.outcome)
+			routed.movedExplicit(t, tc.target, tc.outcome)
 		})
 	}
 }
@@ -195,7 +206,11 @@ func TestB099_A6_TransitionRecordsTheRoutedKey(t *testing.T) {
 			for run := 0; run < 50; run++ {
 				routed := b099Reply(t, stdout, step, step, b099Status("on_hold"))
 
-				routed.moved(t, "on_hold", want)
+				if stdout == "no verdict" {
+					routed.moved(t, "on_hold", want)
+				} else {
+					routed.movedExplicit(t, "on_hold", want)
+				}
 				if t.Failed() {
 					return
 				}
@@ -221,7 +236,7 @@ func TestB099_A7_DefaultedHoldLogsOneWarning(t *testing.T) {
 	assert.Equal(t, "run-b099", warnings[0]["run_id"])
 
 	explicit := b099Reply(t, "RECOMMENDED OUTCOME: blocked", b099Dev(), b099Dev(), b099Status("blocked"))
-	explicit.moved(t, "blocked", "blocked")
+	explicit.movedExplicit(t, "blocked", "blocked")
 	assert.Empty(t, eventsByMsg(explicit.events, b099HoldMessage))
 }
 

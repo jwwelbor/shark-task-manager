@@ -76,14 +76,19 @@ type TransitionOptions struct {
 	GateAdmissionVerified bool `json:"-"`
 	// ResearchArtifactRoot is a parent-selected linked-worktree project root.
 	ResearchArtifactRoot string `json:"-"`
-	Reason               string `json:"reason,omitempty"`
-	DocumentPath         string `json:"document_path,omitempty"`
-	Agent                string `json:"agent,omitempty"`
-	SessionID            string `json:"session_id,omitempty"`
-	FromStatus           string `json:"from_status,omitempty"`
-	Outcome              string `json:"outcome,omitempty"`
-	ForceRepeat          bool   `json:"force_repeat,omitempty"`
-	GuardAdvance         bool   `json:"guard_advance,omitempty"`
+	// SynthesizeBackwardReason is set only by the run controller for an
+	// explicit legacy worker outcome (the resolved outcome key). When the
+	// transition is backward, unforced and carries no reason, the shared flow
+	// records "release outcome: <key>" as the reason. Never serialized.
+	SynthesizeBackwardReason string `json:"-"`
+	Reason                   string `json:"reason,omitempty"`
+	DocumentPath             string `json:"document_path,omitempty"`
+	Agent                    string `json:"agent,omitempty"`
+	SessionID                string `json:"session_id,omitempty"`
+	FromStatus               string `json:"from_status,omitempty"`
+	Outcome                  string `json:"outcome,omitempty"`
+	ForceRepeat              bool   `json:"force_repeat,omitempty"`
+	GuardAdvance             bool   `json:"guard_advance,omitempty"`
 	// reviewRework marks a configured review-rework route. Only the transition
 	// flow can set it; such a route may leave any parking step.
 	reviewRework bool

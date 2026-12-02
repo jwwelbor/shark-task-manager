@@ -199,6 +199,11 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 	if outcomeKey != "" {
 		// Two keys may share a target, so record the key routing resolved.
 		transitionOpts.Outcome = outcomeKey
+		if !held {
+			// An explicit worker outcome may route backward; the shared flow
+			// supplies the reason only if the move is backward.
+			transitionOpts.SynthesizeBackwardReason = outcomeKey
+		}
 	}
 	if c.needsResearchRoot(stage.opts, stage.status) {
 		transitionOpts.ResearchArtifactRoot, err = BugWorktreeProjectRoot(ctx, stage.opts.ProjectRoot, stage.opts.WorkingDir)
