@@ -1,13 +1,14 @@
 package contracts
 
 import (
-	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 )
 
 func TestB117C04OrdinaryCallersRejectBeforeWritesOrDispatch(t *testing.T) {

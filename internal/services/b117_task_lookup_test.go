@@ -3,10 +3,10 @@ package services
 import (
 	"context"
 	"errors"
-	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"github.com/stretchr/testify/require"
 )
 

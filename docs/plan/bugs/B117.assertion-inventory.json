@@ -1,21 +1,12 @@
 [
  {
-  "id": "C06.cli-ready-action",
-  "clause": "C06",
+  "id": "C01.ForceSelection",
+  "clause": "C01",
   "kind": "behavioral",
-  "test": "TestB117C06ReadyDirectCLIActionRendersFullInstruction",
+  "test": "TestB117C01ForceSelection",
   "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C05.direct-caller-force-reason",
-  "clause": "C05",
-  "kind": "behavioral",
-  "test": "TestB117C05ForcedReasonThroughDirectCallers",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Direct, auto and listed/unlisted forced targets persist the chosen status, forced flag and reason; ordinary and ready controls unchanged",
+  "counterfactual": "PROPOSED (not executed): force path uses GetNextStatus instead of the ignoring variant"
  },
  {
   "id": "C01.ForcedAutomaticParkingUsesOrigin",
@@ -23,80 +14,8 @@
   "kind": "behavioral",
   "test": "TestB117C01ForcedAutomaticParkingUsesOrigin",
   "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C02.ForcePreservesUnknownStatusWithNoChoices",
-  "clause": "C02",
-  "kind": "behavioral",
-  "test": "TestB117C02ForcePreservesUnknownStatusWithNoChoices",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C07.ForceHelpDescribesPrerequisitesAndReason",
-  "clause": "C07",
-  "kind": "behavioral",
-  "test": "TestB117C07ForceHelpDescribesPrerequisitesAndReason",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C01.ForceSelection",
-  "clause": "C01",
-  "kind": "behavioral",
-  "test": "TestB117C01ForceSelection",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C02.ForceReadOnly",
-  "clause": "C02",
-  "kind": "behavioral",
-  "test": "TestB117C02ForceReadOnly",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C05.ForcedAuditAndSameTarget",
-  "clause": "C05",
-  "kind": "behavioral",
-  "test": "TestB117C05ForcedAuditAndSameTarget",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.OrdinaryCallersRejectBeforeWritesOrDispatch",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04OrdinaryCallersRejectBeforeWritesOrDispatch",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.KeyedResponsesPreserveTaskResultContract",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04KeyedResponsesPreserveTaskResultContract",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C06.DirectCLITransitionsKeepOrdinarySemantics",
-  "clause": "C06",
-  "kind": "behavioral",
-  "test": "TestB117C06DirectCLITransitionsKeepOrdinarySemantics",
-  "boundary": "tests/contracts",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Forced automatic advance from a parking step resumes the recorded origin; missing/invalid origin fails with no write",
+  "counterfactual": "PROPOSED (not executed): resume to first listed target"
  },
  {
   "id": "C01.interactive-nonfirst",
@@ -104,8 +23,8 @@
   "kind": "behavioral",
   "test": "TestB117C01InteractiveSelectionTransitionsToChosenNonFirstTarget",
   "boundary": "internal/cli/commands",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Piped interactive choice of the second target persists that target with force=true and the supplied reason",
+  "counterfactual": "PROPOSED (not executed): interactive always picks index 0"
  },
  {
   "id": "C01.interactive-cancel",
@@ -113,188 +32,26 @@
   "kind": "behavioral",
   "test": "TestB117C01InteractiveCancelWritesNothing",
   "boundary": "internal/cli/commands",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Cancelled interactive selection returns without any service transition call",
+  "counterfactual": "PROPOSED (not executed): treat empty input as first choice"
  },
  {
-  "id": "C08.wired-create-hook",
-  "clause": "C08",
+  "id": "C02.ForceReadOnly",
+  "clause": "C02",
   "kind": "behavioral",
-  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "test": "TestB117C02ForceReadOnly",
+  "boundary": "tests/contracts",
+  "observation": "Preview of ready and forced-blocked tasks prints fixed choices/fields/JSON and leaves status, task_history, entity_history, task notes and task rows unchanged (full-state compare)",
+  "counterfactual": "PROPOSED (not executed): preview calls the transition service"
  },
  {
-  "id": "C08.wired-delete-hook",
-  "clause": "C08",
+  "id": "C02.ForcePreservesUnknownStatusWithNoChoices",
+  "clause": "C02",
   "kind": "behavioral",
-  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C08.wired-update-hook",
-  "clause": "C08",
-  "kind": "behavioral",
-  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C08.wired-delete-failure-skips-hook",
-  "clause": "C08",
-  "kind": "behavioral",
-  "test": "TestB117C08TaskDeleteFailureSkipsIndexRemoval",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.http-target-metadata",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04TaskHTTPGetPinsTargetActionMetadata",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.TaskHTTPGetPreservesResultContract",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04TaskHTTPGetPreservesResultContract",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.TaskHTTPGetRetainsDependencyErrors",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04TaskHTTPGetRetainsDependencyErrors",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C06.TaskHTTPDirectTransitionsPreserveActions",
-  "clause": "C06",
-  "kind": "behavioral",
-  "test": "TestB117C06TaskHTTPDirectTransitionsPreserveActions",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C08.TaskReworkPreservesAuthorityAndTransaction",
-  "clause": "C08",
-  "kind": "behavioral",
-  "test": "TestB117C08TaskReworkPreservesAuthorityAndTransaction",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C08.begin-failure-skips-hook",
-  "clause": "C08",
-  "kind": "behavioral",
-  "test": "TestB117C08BeginFailureSkipsIndexAndWrites",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C08.TransitionIndexFailurePreservesCommit",
-  "clause": "C08",
-  "kind": "behavioral",
-  "test": "TestB117C08TransitionIndexFailurePreservesCommit",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C05.ConfiguredRejectionNotePreservesDocument",
-  "clause": "C05",
-  "kind": "behavioral",
-  "test": "TestB117C05ConfiguredRejectionNotePreservesDocument",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C08.TransitionFailuresSkipIndexAndRollBack",
-  "clause": "C08",
-  "kind": "behavioral",
-  "test": "TestB117C08TransitionFailuresSkipIndexAndRollBack",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C08.SameTargetStillRefreshesIndex",
-  "clause": "C08",
-  "kind": "behavioral",
-  "test": "TestB117C08SameTargetStillRefreshesIndex",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C05.TaskHTTPGuardedReplayIsRejected",
-  "clause": "C05",
-  "kind": "behavioral",
-  "test": "TestB117C05TaskHTTPGuardedReplayIsRejected",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C05.TaskHTTPForceReasonPersists",
-  "clause": "C05",
-  "kind": "behavioral",
-  "test": "TestB117C05TaskHTTPForceReasonPersists",
-  "boundary": "internal/viewer/server",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.post-dispatch-lookup-failure",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04PostDispatchPrerequisiteFailureAppliesNothing",
-  "boundary": "internal/runner",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.controller-advance-first-failure",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04ControllerAdvanceFirstFailureStopsRun",
-  "boundary": "internal/runner",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.contract-routes-verified",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04ContractReachesDispatcherAndRoutes",
-  "boundary": "internal/runner",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C04.structured-invalid-fails-gate-ingest",
-  "clause": "C04",
-  "kind": "behavioral",
-  "test": "TestB117C04StructuredStepRejectsInvalidRepliesAtGateIngest",
-  "boundary": "internal/runner",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "test": "TestB117C02ForcePreservesUnknownStatusWithNoChoices",
+  "boundary": "tests/contracts",
+  "observation": "Unknown status with --force keeps the unchanged no-choice response and full-state equality",
+  "counterfactual": "PROPOSED (not executed): force turns unknown status into an error"
  },
  {
   "id": "C03.DistinguishesConfirmedUnmetPrerequisite",
@@ -302,8 +59,8 @@
   "kind": "behavioral",
   "test": "TestB117C03DistinguishesConfirmedUnmetPrerequisite",
   "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Ordinary lookup returns the typed unmet error naming the prerequisite; forced lookup returns choices; zero repository writes in both",
+  "counterfactual": "PROPOSED (not executed): ordinary lookup returns plain fmt error"
  },
  {
   "id": "C03.ForcedLookupPreservesReadFailureIdentity",
@@ -311,8 +68,269 @@
   "kind": "behavioral",
   "test": "TestB117C03ForcedLookupPreservesReadFailureIdentity",
   "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Prerequisite read, task lookup and missing-task failures keep cause identity/messages, read counts and zero attempted writes",
+  "counterfactual": "PROPOSED (not executed): swallow dependency read errors under force"
+ },
+ {
+  "id": "C04.OrdinaryCallersRejectBeforeWritesOrDispatch",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04OrdinaryCallersRejectBeforeWritesOrDispatch",
+  "boundary": "tests/contracts",
+  "observation": "advance/transitions/keyed next/plan/run reject an unmet prerequisite with zero claims, dispatches and writes",
+  "counterfactual": "EXECUTED: ordinary GetNextStatus forced to ignore unmet dependencies -> test fails"
+ },
+ {
+  "id": "C04.TaskHTTPGetRetainsDependencyErrors",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04TaskHTTPGetRetainsDependencyErrors",
+  "boundary": "internal/viewer/server",
+  "observation": "Task GET returns the dependency error for unmet and failed reads",
+  "counterfactual": "EXECUTED: same mutation -> test fails"
+ },
+ {
+  "id": "C04.KeyedResponsesPreserveTaskResultContract",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04KeyedResponsesPreserveTaskResultContract",
+  "boundary": "tests/contracts",
+  "observation": "Ready keyed next/plan carry provider, model, effort, selector and roles; legacy shape omits them",
+  "counterfactual": "PROPOSED (not executed): drop result_contract fields from keyed projection"
+ },
+ {
+  "id": "C04.TaskHTTPGetPreservesResultContract",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04TaskHTTPGetPreservesResultContract",
+  "boundary": "internal/viewer/server",
+  "observation": "HTTP GET returns fixed complete NextStatusInfo for legacy and gate_result_v1 routes with status unchanged",
+  "counterfactual": "PROPOSED (not executed): omit contract fields in handler"
+ },
+ {
+  "id": "C04.http-target-metadata",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04TaskHTTPGetPinsTargetActionMetadata",
+  "boundary": "internal/viewer/server",
+  "observation": "Each target carries its configured action, agent, provider, model, effort, skills, prompt",
+  "counterfactual": "PROPOSED (not executed): clear target action metadata in the service projection"
+ },
+ {
+  "id": "C04.post-dispatch-lookup-failure",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04PostDispatchPrerequisiteFailureAppliesNothing",
+  "boundary": "internal/runner",
+  "observation": "Real TaskService adapter: prerequisite becomes unmet after dispatch -> phase post_dispatch, one dispatch, zero result applications, zero writes",
+  "counterfactual": "EXECUTED: controller_spawn.go ignores post-dispatch GetNextStatus error -> test fails (expected failed, got completed); also omitted-witness guard run"
+ },
+ {
+  "id": "C04.controller-advance-first-failure",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04ControllerAdvanceFirstFailureStopsRun",
+  "boundary": "internal/runner",
+  "observation": "First failed read at controller advance records phase advance_status with exact application/write/dispatch counts",
+  "counterfactual": "PROPOSED (not executed): treat advance-time read error as no-op"
+ },
+ {
+  "id": "C04.contract-routes-verified",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04ContractReachesDispatcherAndRoutes",
+  "boundary": "internal/runner",
+  "observation": "Valid structured and legacy replies reach dispatcher with exact model/selector and route verified->completed",
+  "counterfactual": "PROPOSED (not executed): drop Model from DispatchInput"
+ },
+ {
+  "id": "C04.structured-invalid-fails-gate-ingest",
+  "clause": "C04",
+  "kind": "behavioral",
+  "test": "TestB117C04StructuredStepRejectsInvalidRepliesAtGateIngest",
+  "boundary": "internal/runner",
+  "observation": "Text-only, gate-less and malformed structured replies fail at gate_ingest with no status change",
+  "counterfactual": "PROPOSED (not executed): fall back to legacy parsing for structured steps"
+ },
+ {
+  "id": "C05.ForcedAuditAndSameTarget",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05ForcedAuditAndSameTarget",
+  "boundary": "tests/contracts",
+  "observation": "Forced result fields, both histories, rejection note, actor, same-target ready/blocked behaviour",
+  "counterfactual": "PROPOSED (not executed): omit rejection note under force"
+ },
+ {
+  "id": "C05.direct-caller-force-reason",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05ForcedReasonThroughDirectCallers",
+  "boundary": "tests/contracts",
+  "observation": "status set / task set-status persist force+reason with the per-caller actor attribution",
+  "counterfactual": "PROPOSED (not executed): drop reason in set-status"
+ },
+ {
+  "id": "C05.ConfiguredRejectionNotePreservesDocument",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05ConfiguredRejectionNotePreservesDocument",
+  "boundary": "internal/viewer/server",
+  "observation": "Rejection note stores reason and document_path exactly once",
+  "counterfactual": "PROPOSED (not executed): drop document_path metadata"
+ },
+ {
+  "id": "C05.http-guarded-replay-rejected",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05TaskHTTPGuardedReplayIsRejected",
+  "boundary": "internal/viewer/server",
+  "observation": "Replayed consumed guarded tuple (task reopened) is rejected with ErrAdvanceGuardRepeatRejected; status, consumption and history unchanged",
+  "counterfactual": "EXECUTED: both ErrAdvanceGuardRepeatRejected returns in entity_advance_guard.go replaced by nil -> test fails"
+ },
+ {
+  "id": "C05.http-guarded-stale-source-rejected",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05TaskHTTPGuardedReplayIsRejected",
+  "boundary": "internal/viewer/server",
+  "observation": "Stale from_status is rejected with ErrAdvanceGuardStaleFromStatus",
+  "counterfactual": "PROPOSED (not executed): skip checkGuardedSource"
+ },
+ {
+  "id": "C05.http-force-repeat-config-and-reason",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05TaskHTTPForceRepeatNeedsConfigAndReason",
+  "boundary": "internal/viewer/server",
+  "observation": "force_repeat rejected when config disallows, rejected without reason, and replays with reason recorded in entity_history notes and no new consumption",
+  "counterfactual": "PROPOSED (not executed): ignore AllowRepeatWithForce"
+ },
+ {
+  "id": "C05.http-force-reason-persists",
+  "clause": "C05",
+  "kind": "behavioral",
+  "test": "TestB117C05TaskHTTPForceReasonPersists",
+  "boundary": "internal/viewer/server",
+  "observation": "HTTP force+reason persists forced history notes and rejection note",
+  "counterfactual": "PROPOSED (not executed): drop reason in handler mapping"
+ },
+ {
+  "id": "C06.cli-ready-action",
+  "clause": "C06",
+  "kind": "behavioral",
+  "test": "TestB117C06ReadyDirectCLIActionRendersFullInstruction",
+  "boundary": "tests/contracts",
+  "observation": "Direct ready CLI call renders the full configured instruction byte-for-byte",
+  "counterfactual": "PROPOSED (not executed): render template without variable substitution"
+ },
+ {
+  "id": "C06.DirectCLITransitionsKeepOrdinarySemantics",
+  "clause": "C06",
+  "kind": "behavioral",
+  "test": "TestB117C06DirectCLITransitionsKeepOrdinarySemantics",
+  "boundary": "tests/contracts",
+  "observation": "Control and output mapping for direct CLI transitions unchanged",
+  "counterfactual": "PROPOSED (not executed): apply force semantics to ordinary transitions"
+ },
+ {
+  "id": "C06.TaskHTTPDirectTransitionsPreserveActions",
+  "clause": "C06",
+  "kind": "behavioral",
+  "test": "TestB117C06TaskHTTPDirectTransitionsPreserveActions",
+  "boundary": "internal/viewer/server",
+  "observation": "HTTP and viewer direct transitions preserve configured actions",
+  "counterfactual": "PROPOSED (not executed): strip orchestrator_action from transition result"
+ },
+ {
+  "id": "C07.ForceHelpDescribesPrerequisitesAndReason",
+  "clause": "C07",
+  "kind": "behavioral",
+  "test": "TestB117C07ForceHelpDescribesPrerequisitesAndReason",
+  "boundary": "tests/contracts",
+  "observation": "Built binary help text states prerequisites override and reason behaviour",
+  "counterfactual": "PROPOSED (not executed): revert help text"
+ },
+ {
+  "id": "C08.TransitionIndexFailurePreservesCommit",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TransitionIndexFailurePreservesCommit",
+  "boundary": "internal/viewer/server",
+  "observation": "Index hook runs after commit, failure keeps committed result and logs exact warning",
+  "counterfactual": "PROPOSED (not executed): call hook before commit"
+ },
+ {
+  "id": "C08.TransitionFailuresSkipIndexAndRollBack",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TransitionFailuresSkipIndexAndRollBack",
+  "boundary": "internal/viewer/server",
+  "observation": "Transition/aggregate/commit failures roll back everything and skip the hook",
+  "counterfactual": "PROPOSED (not executed): index inside failed transaction"
+ },
+ {
+  "id": "C08.begin-failure-skips-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08BeginFailureSkipsIndexAndWrites",
+  "boundary": "internal/viewer/server",
+  "observation": "Canceled context at BeginTx: no hook, no writes",
+  "counterfactual": "PROPOSED (not executed): ignore begin error"
+ },
+ {
+  "id": "C08.SameTargetStillRefreshesIndex",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08SameTargetStillRefreshesIndex",
+  "boundary": "internal/viewer/server",
+  "observation": "Same-target forced transition still refreshes index once with unchanged state",
+  "counterfactual": "PROPOSED (not executed): skip hook on no-op"
+ },
+ {
+  "id": "C08.TaskReworkPreservesAuthorityAndTransaction",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskReworkPreservesAuthorityAndTransaction",
+  "boundary": "internal/viewer/server",
+  "observation": "Review-rework route authority and transaction preserved",
+  "counterfactual": "PROPOSED (not executed): require force for rework"
+ },
+ {
+  "id": "C08.wired-create-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
+  "boundary": "internal/viewer/server",
+  "observation": "Wired create keeps result when index fails; hook has task type/id and post-persist order",
+  "counterfactual": "EXECUTED: task_service_mutation.go:155 hook call removed -> test fails"
+ },
+ {
+  "id": "C08.wired-update-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
+  "boundary": "internal/viewer/server",
+  "observation": "Wired update keeps result when index fails",
+  "counterfactual": "EXECUTED: same mutation -> test fails"
+ },
+ {
+  "id": "C08.wired-delete-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskCreateUpdateDeleteIndexFailureKeepsResult",
+  "boundary": "internal/viewer/server",
+  "observation": "Wired delete keeps result when removal hook fails",
+  "counterfactual": "PROPOSED (not executed): drop removal hook"
+ },
+ {
+  "id": "C08.wired-delete-failure-skips-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08TaskDeleteFailureSkipsIndexRemoval",
+  "boundary": "internal/viewer/server",
+  "observation": "Failed delete skips removal hook",
+  "counterfactual": "PROPOSED (not executed): remove before delete"
  },
  {
   "id": "C08.fallback-create-hook",
@@ -320,8 +338,8 @@
   "kind": "behavioral",
   "test": "TestB117C08FallbackCreateOrdersWriteTagIndexAndKeepsResult",
   "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Fallback create orders write, tag, index and returns exact result",
+  "counterfactual": "EXECUTED: index call removed -> test fails"
  },
  {
   "id": "C08.fallback-key-collision",
@@ -329,8 +347,8 @@
   "kind": "behavioral",
   "test": "TestB117C08FallbackCreateOrdersWriteTagIndexAndKeepsResult",
   "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Fallback key generation after deletion gaps does not collide",
+  "counterfactual": "PROPOSED (not executed): use count+1 keys"
  },
  {
   "id": "C08.create-failure-skips-hook",
@@ -338,17 +356,8 @@
   "kind": "behavioral",
   "test": "TestB117C08FallbackCreateFailureSkipsIndex",
   "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
- },
- {
-  "id": "C08.update-failure-skips-hook",
-  "clause": "C08",
-  "kind": "behavioral",
-  "test": "TestB117C08UpdateOrdersWriteTagIndexAndKeepsResult",
-  "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Write or tag failure suppresses the index hook",
+  "counterfactual": "PROPOSED (not executed): index in defer"
  },
  {
   "id": "C08.update-hook",
@@ -356,17 +365,17 @@
   "kind": "behavioral",
   "test": "TestB117C08UpdateOrdersWriteTagIndexAndKeepsResult",
   "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Update orders write, tag, index; exact result",
+  "counterfactual": "EXECUTED: index call removed -> test fails"
  },
  {
-  "id": "C08.delete-failure-skips-hook",
+  "id": "C08.update-failure-skips-hook",
   "clause": "C08",
   "kind": "behavioral",
-  "test": "TestB117C08PartiallyWiredDeleteRemovesAfterRepositoryDelete",
+  "test": "TestB117C08UpdateOrdersWriteTagIndexAndKeepsResult",
   "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Update write/tag failure suppresses hook",
+  "counterfactual": "PROPOSED (not executed): index in defer"
  },
  {
   "id": "C08.delete-nontx-hook",
@@ -374,8 +383,17 @@
   "kind": "behavioral",
   "test": "TestB117C08PartiallyWiredDeleteRemovesAfterRepositoryDelete",
   "boundary": "internal/services",
-  "observation": "assertions preceding Record passed against fixed expected values",
-  "counterfactual": "see evidence record, witness guard section"
+  "observation": "Non-tx delete removes from index after repository delete with entity identity",
+  "counterfactual": "PROPOSED (not executed): remove before repository delete"
+ },
+ {
+  "id": "C08.delete-failure-skips-hook",
+  "clause": "C08",
+  "kind": "behavioral",
+  "test": "TestB117C08PartiallyWiredDeleteRemovesAfterRepositoryDelete",
+  "boundary": "internal/services",
+  "observation": "Repository delete failure suppresses removal",
+  "counterfactual": "PROPOSED (not executed): ignore delete error"
  },
  {
   "id": "C08.adapter-cache-and-fallback",
@@ -383,8 +401,8 @@
   "kind": "behavioral",
   "test": "TestB117C08AdapterCacheAndFallbackCharacterization",
   "boundary": "internal/services",
-  "observation": "adapter cache hit/miss, nil-options fallback, stale expected status, non-stale error, tx routing, unblocked keys; same test runs unchanged at baseline",
-  "counterfactual": "baseline run (extraction-only)"
+  "observation": "Adapter cache hit/miss and nil-options fallback; same test passes at baseline 348942d4 and candidate (extraction-only)",
+  "counterfactual": "PROPOSED (not executed): always read GetByID"
  },
  {
   "id": "C08.adapter-guarded-write",
@@ -392,7 +410,23 @@
   "kind": "behavioral",
   "test": "TestB117C08AdapterGuardedWriteCharacterization",
   "boundary": "internal/services",
-  "observation": "adapter cache hit/miss, nil-options fallback, stale expected status, non-stale error, tx routing, unblocked keys; same test runs unchanged at baseline",
-  "counterfactual": "baseline run (extraction-only)"
+  "observation": "Stale expected status writes nothing; non-stale error surfaces; tx routing and unblocked-key capture; baseline and candidate both pass",
+  "counterfactual": "PROPOSED (not executed): swallow non-stale errors"
+ },
+ {
+  "id": "C07.docs-reference-pages",
+  "clause": "C07",
+  "kind": "evidence",
+  "boundary": "docs/cli-reference",
+  "observation": "task-commands.md and core-commands reference pages describe the force override; verified by reading, not by a runtime witness",
+  "counterfactual": "n/a (documentation comparison)"
+ },
+ {
+  "id": "C09.plan-identity",
+  "clause": "C09",
+  "kind": "evidence",
+  "boundary": "docs/plan/bugs",
+  "observation": "plan r6 path, sha256 570c5cb1\u20261883 and baseline 348942d4 identical across dispatch, evidence and review; recorded in evidence file",
+  "counterfactual": "n/a (identity record, checked by reviewers)"
  }
 ]

@@ -1,10 +1,11 @@
 package contracts
 
 import (
-	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 )
 
 func TestB117C01ForcedAutomaticParkingUsesOrigin(t *testing.T) {

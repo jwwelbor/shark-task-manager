@@ -5,12 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"log/slog"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"github.com/stretchr/testify/require"
 )
 

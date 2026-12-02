@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/api"
 	viewerapi "github.com/jwwelbor/shark-task-manager/internal/api/viewer"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/tests/b117witness"
 	"github.com/stretchr/testify/require"
 )
 
