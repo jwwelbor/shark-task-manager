@@ -267,217 +267,6 @@ func (s *QuestionService) CreateQuestion(ctx context.Context, input CreateQuesti
 	return persisted, nil
 }
 
-// GetQuestion returns a canonical persisted Question.
-func (s *QuestionService) GetQuestion(ctx context.Context, key string) (*models.Question, error) {
-	question, err := s.repo.GetByKey(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("get question %s: %w", key, err)
-	}
-	return question, nil
-}
-
-// GetQuestionByID returns a persisted Question by its relationship source ID.
-// It is a read-only seam for cross-cutting consumers such as QuestionBlocker.
-func (s *QuestionService) GetQuestionByID(ctx context.Context, id int64) (*models.Question, error) {
-	question, err := s.repo.GetByID(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("get question %d: %w", id, err)
-	}
-	if question == nil {
-		return nil, fmt.Errorf("get question %d: repository returned no question", id)
-	}
-	return question, nil
-}
-
-// ListQuestions returns a bounded Question page using the repository's finite
-// filter contract.
-func (s *QuestionService) ListQuestions(ctx context.Context, filter QuestionListFilter) ([]*models.Question, error) {
-	questions, err := s.repo.List(ctx, questionrepo.QuestionListFilter{
-		Status: filter.Status, Requester: filter.Requester, Blocking: filter.Blocking,
-		Limit: filter.Limit, Offset: filter.Offset,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list questions: %w", err)
-	}
-	return questions, nil
-}
-
-// ListOpenQuestionsByResponder returns the compact page for one exact current
-// responder. Candidate status filtering is intentionally delegated to the
-// bounded repository read; this service validates each persisted state before
-// deriving identity, so claims or response text cannot influence selection.
-func (s *QuestionService) ListOpenQuestionsByResponder(ctx context.Context, responder string, limit, offset int) ([]models.QuestionProjection, error) {
-	if err := ValidateQuestionReadIdentity("responder", responder); err != nil {
-		return nil, err
-	}
-	limit, err := normalizeQuestionReadPage(limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	return s.collectOpenQuestionsByResponder(ctx, responder, limit, offset)
-}
-
-func (s *QuestionService) collectOpenQuestionsByResponder(ctx context.Context, responder string, limit, offset int) ([]models.QuestionProjection, error) {
-	result := make([]models.QuestionProjection, 0, limit)
-	candidateOffset, skipped := 0, offset
-	for {
-		questions, err := s.repo.ListOpenCandidates(ctx, limit, candidateOffset)
-		if err != nil {
-			return nil, fmt.Errorf("list open Questions for responder: %w", err)
-		}
-		for _, question := range questions {
-			if question == nil {
-				return nil, errors.New("list open Questions for responder: repository returned a nil Question")
-			}
-			if question.Status != models.QuestionStatusOpen && question.Status != models.QuestionStatusAnswering {
-				continue
-			}
-			state, decodeErr := models.DecodeQuestionState(question.ContextData)
-			if decodeErr != nil {
-				return nil, fmt.Errorf("list open Questions for responder: decode state for %s: %w", question.Key, decodeErr)
-			}
-			if state == nil {
-				return nil, fmt.Errorf("list open Questions for responder: Question workflow state is required for %s", question.Key)
-			}
-			if state.CurrentResponder() != responder {
-				continue
-			}
-			if skipped > 0 {
-				skipped--
-				continue
-			}
-			result = append(result, models.ProjectQuestion(question))
-			if len(result) == limit {
-				return result, nil
-			}
-		}
-		if len(questions) < limit {
-			return result, nil
-		}
-		candidateOffset += len(questions)
-	}
-}
-
-// ListQuestionsBlocking returns the compact I-03 handoffs for direct,
-// qualifying Question blockers of one non-Question target. Qualification is
-// shared with QuestionBlocker so focused reads and dispatch preflight cannot
-// disagree about source status, blocking flag, or Question state validity.
-func (s *QuestionService) ListQuestionsBlocking(ctx context.Context, targetType models.EntityType, targetKey string, limit, offset int) ([]*QuestionBlock, error) {
-	if targetType == models.EntityTypeQuestion {
-		return nil, errors.New("list Questions blocking target: Question targets are not supported")
-	}
-	if s.focusedEdges == nil || s.focusedRegistry == nil {
-		return nil, errors.New("list Questions blocking target: focused read dependencies are not configured")
-	}
-	limit, err := normalizeQuestionReadPage(limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	repository, err := s.focusedRegistry.GetRepository(targetType)
-	if err != nil {
-		return nil, fmt.Errorf("list Questions blocking target: resolve %s: %w", targetType, err)
-	}
-	target, err := repository.GetByKey(ctx, targetKey)
-	if err != nil {
-		return nil, fmt.Errorf("list Questions blocking target: load %s: %w", targetKey, err)
-	}
-	if target == nil {
-		return nil, errors.New("list Questions blocking target: target repository returned no entity")
-	}
-	return s.collectQuestionsBlocking(ctx, targetType, target.GetID(), limit, offset)
-}
-
-func (s *QuestionService) collectQuestionsBlocking(ctx context.Context, targetType models.EntityType, targetID int64, limit, offset int) ([]*QuestionBlock, error) {
-	matches := make([]questionBlockMatch, 0, limit)
-	edgeOffset, skipped := 0, offset
-	for {
-		edges, err := s.focusedEdges.GetIncomingPage(ctx, targetType, targetID, []models.EntityRelationshipType{models.EntityRelQuestionBlocks}, limit, edgeOffset)
-		if err != nil {
-			return nil, fmt.Errorf("list Questions blocking target: load direct edges: %w", err)
-		}
-		for _, edge := range edges {
-			if edge == nil || edge.RelationshipType != models.EntityRelQuestionBlocks || edge.FromEntityType != models.EntityTypeQuestion {
-				continue
-			}
-			question, readErr := s.GetQuestionByID(ctx, edge.FromEntityID)
-			if readErr != nil {
-				return nil, fmt.Errorf("list Questions blocking target: load source Question %d: %w", edge.FromEntityID, readErr)
-			}
-			block, qualifyErr := QualifyQuestionBlock(question)
-			if qualifyErr != nil {
-				return nil, fmt.Errorf("list Questions blocking target: %w", qualifyErr)
-			}
-			if block != nil {
-				if skipped > 0 {
-					skipped--
-					continue
-				}
-				matches = append(matches, questionBlockMatch{edge: edge, block: block})
-				if len(matches) == limit {
-					break
-				}
-			}
-		}
-		if len(matches) == limit || len(edges) < limit {
-			break
-		}
-		edgeOffset += len(edges)
-	}
-	sortQuestionBlockMatches(matches)
-	blocks := make([]*QuestionBlock, 0, len(matches))
-	for _, match := range matches {
-		blocks = append(blocks, match.block)
-	}
-	return blocks, nil
-}
-
-// ReadQuestionFull returns the intentionally separate full projection only to
-// the current responder or resolution owner. It performs no fallback to the
-// persisted model and performs no writes.
-func (s *QuestionService) ReadQuestionFull(ctx context.Context, key, actor string) (*models.QuestionFullProjection, error) {
-	if err := ValidateQuestionReadIdentity("actor", actor); err != nil {
-		return nil, err
-	}
-	question, err := s.GetQuestion(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	state, err := models.DecodeQuestionState(question.ContextData)
-	if err != nil {
-		return nil, fmt.Errorf("read full Question %s: decode state: %w", key, err)
-	}
-	if state == nil {
-		return nil, fmt.Errorf("read full Question %s: Question workflow state is required", key)
-	}
-	if actor != state.CurrentResponder() && actor != state.ResolutionOwner {
-		return nil, &QuestionFullReadDeniedError{Key: question.Key}
-	}
-	projection := models.ProjectQuestionFull(question, *state)
-	return &projection, nil
-}
-
-// ValidateQuestionReadIdentity applies the finite identity contract shared by
-// focused Question read transports and their service policy seam.
-func ValidateQuestionReadIdentity(field, identity string) error {
-	if err := models.ValidateQuestionBoundedText(field, identity, 1, 256); err != nil {
-		return fmt.Errorf("Question read %s: %w", field, err)
-	}
-	return nil
-}
-
-func normalizeQuestionReadPage(limit, offset int) (int, error) {
-	if limit == 0 {
-		limit = 50
-	}
-	if limit < 1 || limit > 100 {
-		return 0, fmt.Errorf("Question read limit must be between 1 and 100, got %d", limit)
-	}
-	if offset < 0 {
-		return 0, fmt.Errorf("Question read offset must be zero or greater, got %d", offset)
-	}
-	return limit, nil
-}
-
 // UpdateQuestion applies only the finite F01 mutable fields. Required text
 // values are trimmed once and rejected before the repository is called.
 func (s *QuestionService) UpdateQuestion(ctx context.Context, key string, updates QuestionUpdates) (*models.Question, error) {
@@ -488,6 +277,20 @@ func (s *QuestionService) UpdateQuestion(ctx context.Context, key string, update
 	if err != nil {
 		return nil, err
 	}
+	applyQuestionUpdates(question, updates)
+	if err := question.Validate(); err != nil {
+		return nil, fmt.Errorf("validate question update: %w", questionValidationError(err))
+	}
+	if err := s.repo.Update(ctx, question); err != nil {
+		return nil, fmt.Errorf("update question %s: %w", key, err)
+	}
+	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeQuestion, question.ID); err != nil {
+		return nil, err
+	}
+	return question, nil
+}
+
+func applyQuestionUpdates(question *models.Question, updates QuestionUpdates) {
 	if updates.Title != nil {
 		question.Title = strings.TrimSpace(*updates.Title)
 	}
@@ -503,37 +306,6 @@ func (s *QuestionService) UpdateQuestion(ctx context.Context, key string, update
 	if updates.Blocking != nil {
 		question.Blocking = *updates.Blocking
 	}
-	if err := question.Validate(); err != nil {
-		return nil, fmt.Errorf("validate question update: %w", questionValidationError(err))
-	}
-	if err := s.repo.Update(ctx, question); err != nil {
-		return nil, fmt.Errorf("update question %s: %w", key, err)
-	}
-	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeQuestion, question.ID); err != nil {
-		return nil, err
-	}
-	return question, nil
-}
-
-// SetQuestionStatus is the narrow persistence seam used by the workflow
-// adapter. It deliberately does not validate transition policy here.
-func (s *QuestionService) SetQuestionStatus(ctx context.Context, key, status string) (*models.Question, error) {
-	question, err := s.GetQuestion(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	next := models.QuestionStatus(strings.ToLower(strings.TrimSpace(status)))
-	if next == "" {
-		return nil, fmt.Errorf("question status cannot be empty")
-	}
-	if err := s.repo.UpdateStatus(ctx, question.ID, next); err != nil {
-		return nil, fmt.Errorf("update question %s status: %w", key, err)
-	}
-	question.Status = next
-	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeQuestion, question.ID); err != nil {
-		return nil, err
-	}
-	return question, nil
 }
 
 // GetNextStatus implements runner.EntityTransitioner's read side for the
@@ -605,8 +377,12 @@ func (s *QuestionService) GetNextStatus(ctx context.Context, key string) (*NextS
 		// operation belongs to the resolution owner. Mark it terminal to the
 		// responder dispatch adapters so keyed next, run, and cascades stop before
 		// attempting to render a nonexistent current responder.
-		IsTerminal: status == string(models.QuestionStatusDraft) || status == string(models.QuestionStatusArchived) || status == string(models.QuestionStatusReadyForResolution) || status == string(models.QuestionStatusResolved) || status == string(models.QuestionStatusWithdrawn) || status == string(models.QuestionStatusSuperseded),
+		IsTerminal: questionNextStatusTerminal(status),
 	}, nil
+}
+
+func questionNextStatusTerminal(status string) bool {
+	return status == string(models.QuestionStatusDraft) || status == string(models.QuestionStatusArchived) || status == string(models.QuestionStatusReadyForResolution) || status == string(models.QuestionStatusResolved) || status == string(models.QuestionStatusWithdrawn) || status == string(models.QuestionStatusSuperseded)
 }
 
 // TransitionStatus satisfies runner.EntityTransitioner for the bounded
@@ -629,7 +405,7 @@ func (s *QuestionService) GetNextStatus(ctx context.Context, key string) (*NextS
 // unconditionally, regardless of entry point or whether entitySvc is wired.
 func (s *QuestionService) TransitionStatus(ctx context.Context, key, targetStatus string, opts TransitionOptions) (*TransitionResult, error) {
 	target := strings.ToLower(strings.TrimSpace(targetStatus))
-	if target != string(models.QuestionStatusAnswering) && target != string(models.QuestionStatusArchived) {
+	if !allowedQuestionTarget(target) {
 		question, err := s.GetQuestion(ctx, key)
 		if err != nil {
 			return nil, fmt.Errorf("transition question %s: %w", key, err)
@@ -652,8 +428,7 @@ func (s *QuestionService) TransitionStatus(ctx context.Context, key, targetStatu
 	if err != nil {
 		return nil, fmt.Errorf("transition question %s: %w", key, err)
 	}
-	valid := (target == string(models.QuestionStatusAnswering) && (question.Status == models.QuestionStatusOpen || question.Status == models.QuestionStatusAnswering)) ||
-		(target == string(models.QuestionStatusArchived) && question.Status == models.QuestionStatusDraft)
+	valid := validQuestionFallbackTarget(question.Status, target)
 	if !valid {
 		return nil, fmt.Errorf("cannot transition question %s from %q to %q", key, question.Status, targetStatus)
 	}
@@ -668,6 +443,15 @@ func (s *QuestionService) TransitionStatus(ctx context.Context, key, targetStatu
 		ToStatus:     target,
 		Transitioned: true,
 	}, nil
+}
+
+func allowedQuestionTarget(target string) bool {
+	return target == string(models.QuestionStatusAnswering) || target == string(models.QuestionStatusArchived)
+}
+
+func validQuestionFallbackTarget(status models.QuestionStatus, target string) bool {
+	return (target == string(models.QuestionStatusAnswering) && (status == models.QuestionStatusOpen || status == models.QuestionStatusAnswering)) ||
+		(target == string(models.QuestionStatusArchived) && status == models.QuestionStatusDraft)
 }
 
 // DeleteQuestion resolves a Question by its canonical key and delegates the
