@@ -39,6 +39,12 @@ The measuring command is `make lint`. It measures only the tool-enforced limits,
 - **Nesting depth**: review-enforced because `nestif` scores complexity, not depth.
 - **File length**: review-enforced because no configured linter measures it.
 
+### Limit exceptions
+
+| Unit | Limit | Recorded value | Reason | Decision |
+|---|---|---|---|---|
+| `internal/cli/commands/sprint_test.go` | File length | 3,891 lines | A wholesale split to repair confirmed capture cleanup defects would create a much larger unrelated diff; edits are limited to necessary capture repairs and their prerequisite behavior-preserving limit refactors. | Architect, 2026-12-02, B108 decision note 6157; [revision 8 direction](../plan/bugs/B108.repair-plan-evidence.md#revision-8-review-findings-and-architect-direction). Function length, complexity and nesting remain enforced; growth requires a new decision. |
+
 ## Related Project Guidance
 
 These are intentionally outside coding standards:
