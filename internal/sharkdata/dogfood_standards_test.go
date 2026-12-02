@@ -65,7 +65,16 @@ func TestE31F01_TC018_CodingStandardsDeclareQualityLimits(t *testing.T) {
 	}, byLimit)
 
 	assert.Contains(t, string(section), "The measuring command is `make lint`.")
-	assert.Contains(t, string(section), "Blank lines count; comment-only lines do not.")
+	for _, literal := range []string{
+		"between them that `funlen` ties to the function.",
+		"Blank lines and the later lines of a multi-line signature count.",
+		"A code line with a trailing comment is normally not counted.",
+		"a `//` comment that follows a blank line at the end of a body can still count.",
+		"A comment removes at most one line, however many lines it spans.",
+	} {
+		assert.Contains(t, string(section), literal)
+	}
+	assert.NotContains(t, string(section), "comment-only lines do not")
 }
 
 // TestE31F01_TC018_CodingStandardsStateEditedFileScope keeps the documented
