@@ -181,7 +181,7 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage, stepInfo, postInfo *services.NextStatusInfo, dispatchResult *DispatchResult) stageOutcome {
 	targetStatus, outcomeKey, held, err := targetStatusForDispatch(stepInfo, postInfo, dispatchResult.Stdout)
 	if err != nil {
-		return stage.fail(ctx, "outcome", err.Error())
+		return c.failOutcomeWithTranscript(ctx, stage, dispatchResult, err)
 	}
 	if held {
 		emitOutcomeHeld(ctx, outcomeHeldParams{
@@ -224,4 +224,17 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {
 	return opts.EntityType == "bug" && opts.WorkingDir != "" &&
 		c.workflowSvc.ForLevel("bug").NormalizeStatus(status) == "research"
+}
+
+// failOutcomeWithTranscript captures the admitted dispatch before reporting a routing error.
+func (c *RunController) failOutcomeWithTranscript(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult, err error) stageOutcome {
+	relPath := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled,
+		stage.key, stage.stageN, stage.status, stage.action.Provider,
+		dispatchResult.Command, dispatchResult.ExitCode, dispatchResult.Duration.Milliseconds(),
+		dispatchResult.Stdout, dispatchResult.Stderr)
+	recordStageFailure(ctx, stage.opts, stage.result, stage.startTime, stageErrorParams{
+		EntityKey: stage.key, Status: stage.status, Phase: "outcome", Error: err.Error(),
+		RunID: stage.opts.RunID, TranscriptPath: relPath,
+	})
+	return stageOutcome{done: true}
 }
