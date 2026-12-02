@@ -44,28 +44,10 @@ func applyWireAction(
 	wireAction, transitionalTarget := normalizeWireAction(internalAction, populated.AgentType, nextInfo)
 	switch wireAction {
 	case "advance_and_recurse":
-		// Internal verb advance_status with no agent_type: this status is an
-		// auto-transition placeholder. The engine performs the advance and
-		// recurses on the same key, returning whatever the next status
-		// dispatches to.
-		if transitionalTarget == "" {
-			// No safe forward transition — leave the entity for human review.
-			resp.Action = "pause"
-			return resp, true, nil
-		}
-		if _, err := transitioner.TransitionStatus(ctx, normalizedKey, transitionalTarget, services.TransitionOptions{}); err != nil {
-			return NextResponse{}, true, fmt.Errorf("auto-advance from %s to %s failed for %s: %w", resp.Status, transitionalTarget, normalizedKey, err)
-		}
-		recursed, err := resolveEntity(
-			ctx, cache, strategy, entityType, normalizedKey, depth+1,
+		recursed, err := advanceAndRecurse(
+			ctx, cache, strategy, entityType, normalizedKey, depth, transitionalTarget, transitioner, resp,
 		)
-		if err != nil {
-			return NextResponse{}, true, err
-		}
-		// We didn't move to a different entity, only a different status, so
-		// resolved_via isn't appropriate (it audits cross-entity hops). The
-		// status field on `recursed` already reflects the new state.
-		return recursed, true, nil
+		return recursed, true, err
 
 	case "error":
 		// Unknown verb — surface to the harness as pause with a clear error
@@ -78,6 +60,37 @@ func applyWireAction(
 
 	// Simple wire action — fill the response and hand back to the caller
 	// for any remaining post-processing (e.g., agent body inlining).
+	return fillWireResponse(cache, wireAction, populated, resp), false, nil
+}
+
+// advanceAndRecurse handles internal verb advance_status with no agent_type:
+// this status is an auto-transition placeholder. The engine performs the
+// advance and recurses on the same key, returning whatever the next status
+// dispatches to. We didn't move to a different entity, only a different
+// status, so resolved_via isn't appropriate (it audits cross-entity hops).
+func advanceAndRecurse(
+	ctx context.Context,
+	cache *nextAdapterCache,
+	strategy entityResolutionStrategy,
+	entityType, normalizedKey string,
+	depth int,
+	transitionalTarget string,
+	transitioner runner.EntityTransitioner,
+	resp NextResponse,
+) (NextResponse, error) {
+	if transitionalTarget == "" {
+		// No safe forward transition — leave the entity for human review.
+		resp.Action = "pause"
+		return resp, nil
+	}
+	if _, err := transitioner.TransitionStatus(ctx, normalizedKey, transitionalTarget, services.TransitionOptions{}); err != nil {
+		return NextResponse{}, fmt.Errorf("auto-advance from %s to %s failed for %s: %w", resp.Status, transitionalTarget, normalizedKey, err)
+	}
+	return resolveEntity(ctx, cache, strategy, entityType, normalizedKey, depth+1)
+}
+
+// fillWireResponse copies a populated simple wire action into resp.
+func fillWireResponse(cache *nextAdapterCache, wireAction string, populated *action.PopulatedAction, resp NextResponse) NextResponse {
 	resp.Action = wireAction
 	resp.AgentType = populated.AgentType
 	resp.Provider = populated.Provider
@@ -89,7 +102,7 @@ func applyWireAction(
 		}
 	}
 	resp.Prompt = populated.Instruction
-	return resp, false, nil
+	return resp
 }
 
 func isCodexOrOpenAIProvider(provider string) bool {

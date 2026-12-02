@@ -35,99 +35,26 @@ func tryCascadeCandidates(
 	}
 
 	remaining := childrenState.Children
-	// Preserve the first compact Question handoff encountered while every
-	// candidate is parked. If a later sibling is dispatchable it is intentionally
-	// discarded with the parked child; if none is, the parent pause must retain
-	// the actionable reason that made the cascade unavailable.
-	var allParkedQuestionBlock *services.QuestionBlock
-	nonProgressingCandidates := 0
-	questionBlockedCandidates := 0
+	tally := &cascadeTally{}
 	for len(remaining) > 0 {
 		selected, reason := selectPlanChildTier(remaining)
 		if len(selected) == 0 {
 			break
 		}
-
-		// Resolve candidates in tier order until the active emission mode has
-		// enough information to return.
-		// DescribeChildren filters on terminal / claimed / dependency state but
-		// has no view of the workflow *action*, so a child it hands back can
-		// still resolve to pause (e.g. parked at a human gate). Emitting such a
-		// tier as parallel_candidates would strand the run: the rider
-		// dispatches each candidate, gets pause for each, and stops — never
-		// reaching a dispatchable sibling behind them. That is the fall-through
-		// keyed next has always had, and it has to apply to a tie as much as to
-		// a lone child.
-		dispatchable := make([]services.PlanHierarchyChild, 0, len(selected))
-		var firstDispatch NextResponse
-		for _, child := range selected {
-			childResp, err := resolveEntity(
-				ctx, cache, strategy, string(child.EntityType), child.Key, depth+1,
-			)
-			if err != nil {
-				return NextResponse{}, err
-			}
-			if childResp.Action == "error" {
-				// Propagate child errors up untouched.
-				return prependFanoutParent(childResp, normalizedKey), nil
-			}
-			if childResp.QuestionBlock != nil && allParkedQuestionBlock == nil {
-				allParkedQuestionBlock = childResp.QuestionBlock
-			}
-			// A nested selection means the child has dispatchable descendants
-			// of its own, so it counts as live work.
-			if childResp.selection == nil && childResp.Action != "spawn_agent" {
-				nonProgressingCandidates++
-				if childResp.QuestionBlock != nil {
-					questionBlockedCandidates++
-				}
-				continue
-			}
-			if !surfaceForks {
-				return prependFanoutParent(childResp, normalizedKey), nil
-			}
-			if len(dispatchable) == 0 {
-				firstDispatch = childResp
-			}
-			dispatchable = append(dispatchable, child)
+		tier, err := resolveCascadeTier(ctx, cache, strategy, surfaceForks, selected, normalizedKey, depth, tally)
+		if err != nil {
+			return NextResponse{}, err
 		}
-
-		switch {
-		case len(dispatchable) == 0:
+		if tier.early != nil {
+			return *tier.early, nil
+		}
+		if len(tier.dispatchable) == 0 {
 			// The whole tier is parked. Drop it and re-tier over the siblings
 			// behind it. selected is always the leading run of remaining.
 			remaining = remaining[len(selected):]
 			continue
-
-		case len(dispatchable) == 1:
-			return prependFanoutParent(firstDispatch, normalizedKey), nil
 		}
-
-		// A cap below 2 means the operator has asked for no fan-out. Honor it
-		// by dispatching the first surviving candidate: letting
-		// buildHierarchyPlanSelection truncate the tier to one would emit a
-		// singleton `select_<type>` envelope, which carries no prompt and is
-		// outside the keyed-next wire vocabulary, stalling the harness.
-		maxParallelItems := planGetMaxParallelItems()
-		if maxParallelItems < 2 {
-			return prependFanoutParent(firstDispatch, normalizedKey), nil
-		}
-
-		// Fork: hand the surviving tied candidates back and let the rider
-		// decide which subset is integration-safe to run concurrently.
-		selection := buildHierarchyPlanSelection(
-			normalizedKey,
-			entityType,
-			dispatchable,
-			reason,
-			maxParallelItems,
-		)
-		if err := attachForkCandidateEdges(ctx, &selection); err != nil {
-			return NextResponse{}, err
-		}
-		selection.ResolvedVia = []string{normalizedKey}
-		resp.selection = &selection
-		return resp, nil
+		return emitCascadeTier(ctx, entityType, normalizedKey, reason, tier, resp)
 	}
 
 	if childrenState.TotalChildren > 0 && childrenState.NonTerminalChildren == 0 {
@@ -137,10 +64,128 @@ func tryCascadeCandidates(
 	}
 	// All children either non-dispatchable or absent — pause the parent.
 	resp.Action = "pause"
-	if questionBlockedCandidates != nonProgressingCandidates {
-		allParkedQuestionBlock = nil
+	resp.QuestionBlock = tally.parkedQuestionBlock()
+	return resp, nil
+}
+
+// cascadeTally counts parked candidates across tiers. It preserves the first
+// compact Question handoff encountered while every candidate is parked: if a
+// later sibling is dispatchable the handoff is intentionally discarded with
+// the parked child; if none is, the parent pause must retain the actionable
+// reason that made the cascade unavailable.
+type cascadeTally struct {
+	allParkedQuestionBlock    *services.QuestionBlock
+	nonProgressingCandidates  int
+	questionBlockedCandidates int
+}
+
+// record tallies childResp and reports whether it is live work. A nested
+// selection means the child has dispatchable descendants of its own, so it
+// counts as live work.
+func (t *cascadeTally) record(childResp NextResponse) bool {
+	if childResp.QuestionBlock != nil && t.allParkedQuestionBlock == nil {
+		t.allParkedQuestionBlock = childResp.QuestionBlock
 	}
-	resp.QuestionBlock = allParkedQuestionBlock
+	if childResp.selection != nil || childResp.Action == "spawn_agent" {
+		return true
+	}
+	t.nonProgressingCandidates++
+	if childResp.QuestionBlock != nil {
+		t.questionBlockedCandidates++
+	}
+	return false
+}
+
+func (t *cascadeTally) parkedQuestionBlock() *services.QuestionBlock {
+	if t.questionBlockedCandidates != t.nonProgressingCandidates {
+		return nil
+	}
+	return t.allParkedQuestionBlock
+}
+
+// cascadeTier is one resolved candidate tier. early is a final response that
+// ends the traversal (a child error, or the first live candidate when forks
+// are not surfaced).
+type cascadeTier struct {
+	dispatchable  []services.PlanHierarchyChild
+	firstDispatch NextResponse
+	early         *NextResponse
+}
+
+// resolveCascadeTier resolves candidates in tier order until the active
+// emission mode has enough information to return. DescribeChildren filters on
+// terminal / claimed / dependency state but has no view of the workflow
+// *action*, so a child it hands back can still resolve to pause (e.g. parked
+// at a human gate). Emitting such a tier as parallel_candidates would strand
+// the run, so parked candidates are dropped, for a tie as much as a lone child.
+func resolveCascadeTier(
+	ctx context.Context,
+	cache *nextAdapterCache,
+	strategy entityResolutionStrategy,
+	surfaceForks bool,
+	selected []services.PlanHierarchyChild,
+	normalizedKey string,
+	depth int,
+	tally *cascadeTally,
+) (cascadeTier, error) {
+	tier := cascadeTier{dispatchable: make([]services.PlanHierarchyChild, 0, len(selected))}
+	for _, child := range selected {
+		childResp, err := resolveEntity(
+			ctx, cache, strategy, string(child.EntityType), child.Key, depth+1,
+		)
+		if err != nil {
+			return cascadeTier{}, err
+		}
+		if childResp.Action == "error" {
+			// Propagate child errors up untouched.
+			early := prependFanoutParent(childResp, normalizedKey)
+			return cascadeTier{early: &early}, nil
+		}
+		if !tally.record(childResp) {
+			continue
+		}
+		if !surfaceForks {
+			early := prependFanoutParent(childResp, normalizedKey)
+			return cascadeTier{early: &early}, nil
+		}
+		if len(tier.dispatchable) == 0 {
+			tier.firstDispatch = childResp
+		}
+		tier.dispatchable = append(tier.dispatchable, child)
+	}
+	return tier, nil
+}
+
+// emitCascadeTier returns the response for a tier with live candidates: the
+// lone candidate, or a fork selection for a surviving tie.
+func emitCascadeTier(
+	ctx context.Context,
+	entityType, normalizedKey, reason string,
+	tier cascadeTier,
+	resp NextResponse,
+) (NextResponse, error) {
+	if len(tier.dispatchable) == 1 {
+		return prependFanoutParent(tier.firstDispatch, normalizedKey), nil
+	}
+	// A cap below 2 means the operator has asked for no fan-out. Honor it
+	// by dispatching the first surviving candidate: letting
+	// buildHierarchyPlanSelection truncate the tier to one would emit a
+	// singleton `select_<type>` envelope, which carries no prompt and is
+	// outside the keyed-next wire vocabulary, stalling the harness.
+	maxParallelItems := planGetMaxParallelItems()
+	if maxParallelItems < 2 {
+		return prependFanoutParent(tier.firstDispatch, normalizedKey), nil
+	}
+	// Fork: hand the surviving tied candidates back and let the rider decide
+	// which subset is integration-safe to run concurrently.
+	selection := buildHierarchyPlanSelection(
+		normalizedKey, entityType, tier.dispatchable, reason, maxParallelItems,
+	)
+	if err := attachForkCandidateEdges(ctx, &selection); err != nil {
+		return NextResponse{}, err
+	}
+	selection.ResolvedVia = []string{normalizedKey}
+	resp.selection = &selection
 	return resp, nil
 }
 
