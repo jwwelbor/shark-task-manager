@@ -14,6 +14,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/research"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 func (s *EntityService) validateTransitionEvidence(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, fromStatus, targetStatus string, opts TransitionOptions) error {
@@ -93,6 +94,21 @@ func (s *EntityService) requiresResearchEvidence(fromStatus, targetStatus string
 		return false
 	}
 	return strings.EqualFold(s.workflowSvc.GetOutcomes(fromStatus)["pass"], targetStatus)
+}
+
+// HasResearchGate reports whether a level's workflow has a research step with a
+// pass outcome, the shape that gates transitions on a research report.
+func HasResearchGate(svc *workflow.Service) bool {
+	wf := svc.GetWorkflow()
+	if wf == nil {
+		return false
+	}
+	for status := range wf.Steps {
+		if strings.EqualFold(svc.GetStatusMetadata(status).Phase, "research") && svc.GetOutcomes(status)["pass"] != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *EntityService) isResearchStatus(status string) bool {

@@ -6,6 +6,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -51,6 +52,11 @@ type RunOptions struct {
 
 	// WorkingDir is an optional working directory override for agent processes.
 	WorkingDir string
+
+	// ResearchCheckout is the registration of the selected checkout whose
+	// research report gates non-bug transitions. The controller sets it when
+	// it binds WorkingDir; nil means the parent project.
+	ResearchCheckout *checkout.Binding
 
 	// RunID is a correlation identifier generated once at the top of runRun.
 	// It is threaded through all stage events so a single run can be grepped

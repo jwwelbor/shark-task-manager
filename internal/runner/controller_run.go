@@ -43,6 +43,10 @@ func (c *RunController) Run(ctx context.Context, key string, opts RunOptions) (*
 		Stages:    make([]StageLog, 0),
 	}
 
+	opts, err := c.bindResearchCheckout(ctx, opts)
+	if err != nil {
+		return nil, fmt.Errorf("bind working directory for %s: %w", key, err)
+	}
 	nextInfo, done, err := c.openRun(ctx, key, opts, result, startTime)
 	if err != nil {
 		return nil, err
