@@ -82,3 +82,5 @@ DECISION:
 - Any not-accounted/not-closed item, undispositioned reference, or non-terminal in-scope feature -> end with `RECOMMENDED OUTCOME: fail` and name the specific blocking rows/features in your final summary; the parent loop returns the epic to `active` without altering any feature's own status
 - No verified integration candidate found, or an open `integration_capture` review-finding note exists (see RESOLVE THE INTEGRATION CANDIDATE above) -> end with `RECOMMENDED OUTCOME: blocked`
 - Do NOT run Shark status commands yourself; the parent loop applies the outcome and routes the epic.
+
+{{template "_outcome_line_directive" .}}
