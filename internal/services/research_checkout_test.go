@@ -152,6 +152,26 @@ func TestB119O1SelectedCheckoutReport(t *testing.T) {
 		require.ErrorIs(t, err, checkout.ErrMismatch)
 		rig.requireNoWrite(t)
 	})
+	t.Run("unreadable_worker_report_fails_despite_valid_parent", func(t *testing.T) {
+		f := newB119Fixture(t)
+		f.write(t, f.parent, b119ValidReport)
+		paths, err := research.ArtifactPaths(f.wt, f.feature)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(paths.Report, 0o755)) // a directory cannot be read as a report
+		rig, err := f.transition(t)
+		require.Error(t, err)
+		rig.requireNoWrite(t)
+	})
+	t.Run("recipe_catalog_comes_from_the_parent_not_the_checkout", func(t *testing.T) {
+		f := newB119Fixture(t)
+		f.write(t, f.wt, b119ValidReport)
+		override := filepath.Join(f.wt, "shark-data", "overrides", research.CatalogResourcePath)
+		require.NoError(t, os.MkdirAll(filepath.Dir(override), 0o755))
+		require.NoError(t, os.WriteFile(override, []byte("version: \"1\"\nrecipes:\n  other:\n    entity_types: [feature]\n"), 0o600))
+		rig, err := f.transition(t)
+		require.NoError(t, err, "the worker checkout's catalog must not decide validity")
+		require.Equal(t, []string{"set:specification"}, rig.updates)
+	})
 	t.Run("no_selection_uses_parent_outside_git", func(t *testing.T) {
 		parent := t.TempDir()
 		f := &b119Fixture{parent: parent, feature: newB119Fixture(t).feature}
