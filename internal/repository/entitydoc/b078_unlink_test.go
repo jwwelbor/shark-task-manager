@@ -256,8 +256,9 @@ func openUnlinkTestDatabase(t *testing.T, path string) *sql.DB {
 }
 
 func unlinkTestFileURI(path string) string {
-	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), OmitHost: true}
-	return uri.String()
+	// SQLite checks for a URI authority before decoding the filename.
+	// Escape the whole path to preserve UNC prefixes and native separators.
+	return "file:" + url.PathEscape(path)
 }
 
 func readUnlinkAssociations(t *testing.T, path string, docID, siblingDocID int64) []associationSnapshot {

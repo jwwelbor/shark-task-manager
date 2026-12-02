@@ -3,6 +3,7 @@ package entitydoc
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+	"modernc.org/sqlite/vfs"
 )
 
 func TestB112UnlinkWaitsForCanceledWriterRelease(t *testing.T) {
@@ -73,32 +75,68 @@ func TestB112UnlinkSnapshotReaderPreservesFilenameAndReadOnlyMode(t *testing.T) 
 			}
 			dir := t.TempDir()
 			path := filepath.Join(dir, name)
-			writer := openUnlinkTestDatabase(t, path)
 			if hasQueryDelimiter {
-				require.NoFileExists(t, filepath.Join(dir, truncated))
+				t.Cleanup(func() { require.NoFileExists(t, filepath.Join(dir, truncated)) })
 			}
-			require.FileExists(t, path)
-			_, docID := seedUnlinkTarget(t, writer)
-			before := queryUnlinkAssociations(t, writer, docID, docID)
-			require.Len(t, before, 1)
-
-			reader := openUnlinkSnapshotReader(t, path)
-			t.Cleanup(func() { require.NoError(t, reader.Close()) })
-			require.Equal(t, before, queryUnlinkAssociations(t, reader, docID, docID))
-			_, err := reader.ExecContext(context.Background(), "UPDATE entity_documents SET link_type = 'unexpected'")
-			var readOnlyErr *sqlite.Error
-			require.ErrorAs(t, err, &readOnlyErr)
-			require.Equal(t, sqlite3.SQLITE_READONLY, readOnlyErr.Code())
-
-			trace := &unlinkDriverTrace{}
-			repo := openTracedUnlinkRepo(t, path, trace)
-			unlinkErr := repo.Unlink(context.Background(), models.EntityTypeTask, unlinkTargetID, docID)
-			if hasQueryDelimiter {
-				require.NoFileExists(t, filepath.Join(dir, truncated))
-			}
-			require.NoError(t, unlinkErr)
-			require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "commit"}, trace.operationNames())
-			require.Empty(t, readUnlinkAssociations(t, path, docID, docID))
+			assertUnlinkFixtureDatabaseIdentity(t, path)
 		})
 	}
+}
+
+func assertUnlinkFixtureDatabaseIdentity(t *testing.T, path string) {
+	t.Helper()
+	writer := openUnlinkTestDatabase(t, path)
+	require.FileExists(t, path)
+	_, docID := seedUnlinkTarget(t, writer)
+	before := queryUnlinkAssociations(t, writer, docID, docID)
+	require.Len(t, before, 1)
+
+	reader := openUnlinkSnapshotReader(t, path)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	require.Equal(t, before, queryUnlinkAssociations(t, reader, docID, docID))
+	_, err := reader.ExecContext(context.Background(), "UPDATE entity_documents SET link_type = 'unexpected'")
+	var readOnlyErr *sqlite.Error
+	require.ErrorAs(t, err, &readOnlyErr)
+	require.Equal(t, sqlite3.SQLITE_READONLY, readOnlyErr.Code())
+
+	trace := &unlinkDriverTrace{}
+	repo := openTracedUnlinkRepo(t, path, trace)
+	require.NoError(t, repo.Unlink(context.Background(), models.EntityTypeTask, unlinkTargetID, docID))
+	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "commit"}, trace.operationNames())
+	require.Empty(t, readUnlinkAssociations(t, path, docID, docID))
+}
+
+func TestB112UnlinkSQLiteURIPreservesWindowsFilename(t *testing.T) {
+	for _, tc := range []struct{ name, path string }{
+		{"extended local", `\\?\C:\Temp\fixture#%20.db`},
+		{"UNC", `\\buildhost\scratch\fixture#%20.db`},
+		{"extended UNC", `\\?\UNC\buildhost\scratch\fixture#%20.db`},
+		{"UNC with slashes", "//buildhost/scratch/fixture#%20.db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := &unlinkFilenameProbe{}
+			vfsName, handle, err := vfs.New(probe)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, handle.Close()) })
+
+			// Exercise SQLite's URI parser without touching the named volume.
+			reader, err := sql.Open("sqlite", unlinkTestFileURI(tc.path)+"?mode=ro&vfs="+vfsName)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+			err = reader.Ping()
+			require.Equal(t, tc.path, probe.path, "filename passed through to SQLite's file opener: %v", err)
+			var openErr *sqlite.Error
+			require.ErrorAs(t, err, &openErr)
+			require.Equal(t, sqlite3.SQLITE_CANTOPEN, openErr.Code())
+		})
+	}
+}
+
+type unlinkFilenameProbe struct {
+	path string
+}
+
+func (p *unlinkFilenameProbe) Open(path string) (fs.File, error) {
+	p.path = path
+	return nil, fs.ErrNotExist
 }

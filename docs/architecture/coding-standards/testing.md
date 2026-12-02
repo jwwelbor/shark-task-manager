@@ -69,8 +69,6 @@ internal/patterns/validator_test.go
 
 **Rule**: Tests must be deterministic and independent.
 
-**Rule (proposed — confirm).** If a regression check depends on a fixture setting, exercise that setting on the fixture used by the affected path. Verify that removing the setting makes the check fail.
-
 ## Repository and Integration Tests
 
 **Rule**: Repository tests use isolated test databases.
