@@ -320,22 +320,8 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 	// the durably bound identity.json BEFORE the coordinator is built or
 	// called, so any drift on source status, gate, or digest fails closed
 	// with zero coordinator side effects.
-	digest, err := gaterun.ComputeBoundOperationDigest(entityKey, entityType, nextInfo.CurrentStatus, nextInfo.CurrentStatus, decision.Result, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
-	if err != nil {
-		return fmt.Errorf("compute operation digest for run_id %q: %w", runResumeID, err)
-	}
-	if err := gaterun.VerifyRunIdentity(identity, gaterun.RunIdentity{
-		EntityKey:       entityKey,
-		EntityType:      entityType,
-		SourceStatus:    nextInfo.CurrentStatus,
-		Gate:            nextInfo.CurrentStatus,
-		OperationDigest: digest,
-		EvidenceRoot:    identity.EvidenceRoot,
-		PlanRoot:        identity.PlanRoot,
-		PlanCommit:      identity.PlanCommit,
-		PlanBlob:        identity.PlanBlob,
-	}); err != nil {
-		return fmt.Errorf("resume identity mismatch for run_id %q: %w", runResumeID, err)
+	if err := verifyUninitializedResumeIdentity(identity, entityKey, entityType, nextInfo.CurrentStatus, decision.Result); err != nil {
+		return err
 	}
 
 	return finishGateIngest(ctx, out, runner.GateIngestRequest{
@@ -361,6 +347,29 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 	})
 }
 
+// verifyUninitializedResumeIdentity checks the live status, gate and digest of
+// a resume against the durably bound identity.
+func verifyUninitializedResumeIdentity(identity *gaterun.RunIdentity, entityKey, entityType, status string, result []byte) error {
+	digest, err := gaterun.ComputeBoundOperationDigest(entityKey, entityType, status, status, result, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
+	if err != nil {
+		return fmt.Errorf("compute operation digest for run_id %q: %w", runResumeID, err)
+	}
+	if err := gaterun.VerifyRunIdentity(identity, gaterun.RunIdentity{
+		EntityKey:       entityKey,
+		EntityType:      entityType,
+		SourceStatus:    status,
+		Gate:            status,
+		OperationDigest: digest,
+		EvidenceRoot:    identity.EvidenceRoot,
+		PlanRoot:        identity.PlanRoot,
+		PlanCommit:      identity.PlanCommit,
+		PlanBlob:        identity.PlanBlob,
+	}); err != nil {
+		return fmt.Errorf("resume identity mismatch for run_id %q: %w", runResumeID, err)
+	}
+	return nil
+}
+
 // finishGateIngest supplies the shared coordinator and projects the common
 // ingest result for both durable-resume paths.
 func finishGateIngest(ctx context.Context, out *resumeRunOutput, req runner.GateIngestRequest) error {
@@ -373,7 +382,8 @@ func finishGateIngest(ctx context.Context, out *resumeRunOutput, req runner.Gate
 		}
 	}
 	req.Coordinator = coordinator
-	result, err := runner.IngestGateResult(ctx, req)
+	// The persisted run identity, not this invocation, owns any checkout binding.
+	result, err := runner.IngestSelectedGateResult(ctx, req, runner.ResearchSelection{})
 	if err != nil {
 		return err
 	}

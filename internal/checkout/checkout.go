@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -134,4 +135,50 @@ func ensureMarker(gitDir string) (string, error) {
 		return "", fmt.Errorf("write checkout marker: %w", err)
 	}
 	return marker, nil
+}
+
+type contextKey struct{}
+
+// WithBinding carries a persisted binding to the transition that may need to
+// read the bound checkout's report.
+func WithBinding(ctx context.Context, binding *Binding) context.Context {
+	if binding == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, contextKey{}, binding)
+}
+
+// FromContext returns the binding WithBinding stored, or nil.
+func FromContext(ctx context.Context) *Binding {
+	binding, _ := ctx.Value(contextKey{}).(*Binding)
+	return binding
+}
+
+// identityPrefix marks a run identity's evidence root as a checkout binding.
+const identityPrefix = "checkout:"
+
+// Encode returns the form a run identity stores for the binding.
+func (b Binding) Encode() (string, error) {
+	data, err := json.Marshal(b)
+	if err != nil {
+		return "", fmt.Errorf("encode checkout binding: %w", err)
+	}
+	return identityPrefix + string(data), nil
+}
+
+// Decode parses a run identity's evidence root. An empty value means the
+// parent project and yields nil.
+func Decode(value string) (*Binding, error) {
+	if value == "" {
+		return nil, nil
+	}
+	raw, ok := strings.CutPrefix(value, identityPrefix)
+	if !ok {
+		return nil, fmt.Errorf("run identity evidence root is not a checkout binding")
+	}
+	var binding Binding
+	if err := json.Unmarshal([]byte(raw), &binding); err != nil || binding.Root == "" || binding.GitDir == "" || binding.Marker == "" {
+		return nil, fmt.Errorf("run identity checkout binding is invalid")
+	}
+	return &binding, nil
 }

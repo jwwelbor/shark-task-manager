@@ -21,7 +21,9 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 var (
@@ -153,17 +155,36 @@ func runApplyResult(cmd *cobra.Command, entityType, entityKey string) error {
 		return fmt.Errorf("resolve project root for --apply-result: %w", err)
 	}
 
-	transitioner, err := buildTransitioner(cmd.Context(), entityType)
+	result, err := applyResultFromCLI(cmd.Context(), entityType, entityKey, projectRoot, envelopeBytes)
 	if err != nil {
-		return fmt.Errorf("failed to build transitioner for %s: %w", entityType, err)
+		return err
 	}
 
-	coordinator, err := buildGateCoordinator(cmd.Context())
+	return cli.OutputJSON(applyResultOutput{
+		RunID:        runApplyRunID,
+		EntityKey:    entityKey,
+		EntityType:   entityType,
+		OutcomeKey:   result.OutcomeKey,
+		Role:         string(result.Role),
+		ToStatus:     result.ToStatus,
+		Transitioned: result.Transitioned,
+		Status:       result.Status,
+	})
+}
+
+// applyResultFromCLI builds the real dependencies and ingests the result.
+func applyResultFromCLI(ctx context.Context, entityType, entityKey, projectRoot string, envelopeBytes []byte) (*runner.GateIngestResult, error) {
+	transitioner, err := buildTransitioner(ctx, entityType)
 	if err != nil {
-		return fmt.Errorf("build GateResult persistence coordinator: %w", err)
+		return nil, fmt.Errorf("failed to build transitioner for %s: %w", entityType, err)
 	}
 
-	result, err := applyResultIngest(cmd.Context(), applyResultDeps{
+	coordinator, err := buildGateCoordinator(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("build GateResult persistence coordinator: %w", err)
+	}
+
+	result, err := applyResultIngest(ctx, applyResultDeps{
 		Transitioner:          transitioner,
 		Coordinator:           coordinator,
 		ProjectRoot:           projectRoot,
@@ -177,19 +198,9 @@ func runApplyResult(cmd *cobra.Command, entityType, entityKey string) error {
 		WorkflowSvc:           resolveApplyResultWorkflowService(entityType),
 	}, envelopeBytes)
 	if err != nil {
-		return fmt.Errorf("apply-result ingestion failed: %w", err)
+		return nil, fmt.Errorf("apply-result ingestion failed: %w", err)
 	}
-
-	return cli.OutputJSON(applyResultOutput{
-		RunID:        runApplyRunID,
-		EntityKey:    entityKey,
-		EntityType:   entityType,
-		OutcomeKey:   result.OutcomeKey,
-		Role:         string(result.Role),
-		ToStatus:     result.ToStatus,
-		Transitioned: result.Transitioned,
-		Status:       result.Status,
-	})
+	return result, nil
 }
 
 // applyResultDeps bundles applyResultIngest's dependencies so tests can
@@ -225,6 +236,32 @@ type terminalStatusChecker interface {
 	IsTerminalStatus(status string) bool
 }
 
+// attachApplyObservation binds the run's tracker ledger and attaches the
+// host-written parent triage observation, when one was supplied.
+func attachApplyObservation(deps applyResultDeps, envelopeBytes []byte) ([]byte, error) {
+	if deps.ParentObservationPath == "" {
+		return envelopeBytes, nil
+	}
+	// The host-written observation is completed from the run's ledger, so a
+	// withdrawal on this route is admitted against the same record as the
+	// controller's. A run without a ledger fails here, closed.
+	if err := runner.BindTrackerLedger(deps.ProjectRoot, deps.WorkingDir, deps.RunID, deps.ParentObservationPath, envelopeBytes); err != nil {
+		return nil, fmt.Errorf("bind tracker attempt ledger: %w", err)
+	}
+	attached, err := runner.AttachParentTriageObservation(deps.ProjectRoot, deps.RunID, deps.ParentObservationPath, envelopeBytes)
+	if err != nil {
+		return nil, fmt.Errorf("attach parent triage observation: %w", err)
+	}
+	return attached, nil
+}
+
+// applyResultResearchGated reports whether the entity's step can consume a
+// research report, so a supplied --workdir must then be bound to a checkout.
+func applyResultResearchGated(checker terminalStatusChecker) bool {
+	svc, ok := checker.(*workflow.Service)
+	return ok && services.HasResearchGate(svc)
+}
+
 // applyResultIngest is the pure, directly-testable core of --apply-result:
 // read the entity's current status/outcomes, then call the same
 // runner.IngestGateResult boundary the core runner calls. It is also what a
@@ -234,18 +271,9 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 	if deps.WorkflowSvc == nil {
 		return nil, fmt.Errorf("apply-result ingestion: WorkflowSvc dependency is required to resolve terminal status")
 	}
-	if deps.ParentObservationPath != "" {
-		// The host-written observation is completed from the run's ledger, so a
-		// withdrawal on this route is admitted against the same record as the
-		// controller's. A run without a ledger fails here, closed.
-		if err := runner.BindTrackerLedger(deps.ProjectRoot, deps.WorkingDir, deps.RunID, deps.ParentObservationPath, envelopeBytes); err != nil {
-			return nil, fmt.Errorf("bind tracker attempt ledger: %w", err)
-		}
-		var err error
-		envelopeBytes, err = runner.AttachParentTriageObservation(deps.ProjectRoot, deps.RunID, deps.ParentObservationPath, envelopeBytes)
-		if err != nil {
-			return nil, fmt.Errorf("attach parent triage observation: %w", err)
-		}
+	envelopeBytes, err := attachApplyObservation(deps, envelopeBytes)
+	if err != nil {
+		return nil, err
 	}
 
 	nextInfo, err := deps.Transitioner.GetNextStatus(ctx, deps.EntityKey)
@@ -279,9 +307,10 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 		ParentObservationInjected: deps.ParentObservationPath != "",
 	}
 
+	sel := runner.ResearchSelection{Gated: applyResultResearchGated(deps.WorkflowSvc)}
 	req := baseReq
 	req.RetirementConfirmed = false
-	result, err := runner.IngestGateResult(ctx, req)
+	result, err := runner.IngestSelectedGateResult(ctx, req, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +330,7 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 		retireReq := baseReq
 		retireReq.RetirementConfirmed = true
 		retireReq.RunConcluded = true
-		retireResult, retireErr := runner.IngestGateResult(ctx, retireReq)
+		retireResult, retireErr := runner.IngestSelectedGateResult(ctx, retireReq, sel)
 		if retireErr != nil {
 			return nil, retireErr
 		}
