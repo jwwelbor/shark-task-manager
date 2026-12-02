@@ -4,62 +4,49 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"path/filepath"
-	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/research"
 )
 
+const (
+	invalidTransitionMessage = "Transition is not allowed; inspect the entity status and available transitions."
+	parkingExitMessage       = "Parking exit is not allowed; use shark status advance to resume or use --force with --reason."
+	parkingResumeMessage     = "Parking resume is unresolved; inspect shark status history and correct the history or use --force with --reason."
+	researchMessage          = "Research report is missing or invalid; inspect the entity research report and correct its contents."
+)
+
 // TransitionRejectedError marks a transition rejection the caller can correct.
-// ClientMessage is the text that is safe to send to a remote caller. The error
-// text and the wrapped chain are those of Err.
 type TransitionRejectedError struct {
 	ClientMessage string
 	Err           error
 }
 
-func (e *TransitionRejectedError) Error() string { return e.Err.Error() }
-
-// Unwrap exposes the rejection to errors.Is and errors.As.
-func (e *TransitionRejectedError) Unwrap() error { return e.Err }
-
-// rejectTransition marks a rejection whose whole text is safe to send.
-func rejectTransition(err error) error {
-	return &TransitionRejectedError{ClientMessage: err.Error(), Err: err}
+func (e *TransitionRejectedError) Error() string {
+	if e == nil || e.Err == nil {
+		return "transition rejected"
+	}
+	return e.Err.Error()
 }
-
-// markResearchRejection marks a research gate failure the caller can correct:
-// a missing or invalid report. The client message names the report relative to
-// artifactRoot. Any other failure returns unchanged.
-func markResearchRejection(ctx context.Context, root, artifactRoot string, entity models.Entity, cause, rejection error) error {
-	if !isResearchReportFault(ctx, root, artifactRoot, entity, cause) {
+func (e *TransitionRejectedError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+func rejectTransition(err error, message string) error {
+	return &TransitionRejectedError{ClientMessage: message, Err: err}
+}
+func markResearchRejection(ctx context.Context, entity models.Entity, cause, rejection error) error {
+	if ctx.Err() != nil || entity.GetEntityType() == models.EntityTypeBug {
 		return rejection
 	}
-	return &TransitionRejectedError{ClientMessage: withoutRoot(rejection.Error(), artifactRoot), Err: rejection}
-}
-
-// isResearchReportFault rules out a done context, bug reports (read through
-// git), read failures, and catalog or entity configuration faults.
-func isResearchReportFault(ctx context.Context, root, artifactRoot string, entity models.Entity, cause error) bool {
-	if ctx.Err() != nil || entity.GetEntityType() == models.EntityTypeBug {
-		return false
+	var problem *research.ValidationFailure
+	if !errors.As(cause, &problem) {
+		return rejection
 	}
-	var pathErr *fs.PathError
-	if errors.As(cause, &pathErr) && !errors.Is(pathErr, fs.ErrNotExist) {
-		return false
+	if problem.Source == research.SourceValidation || (problem.Source == research.SourceRead && errors.Is(cause, fs.ErrNotExist)) {
+		return rejectTransition(rejection, researchMessage)
 	}
-	if _, err := research.LoadCatalogContext(ctx, root); err != nil {
-		return false
-	}
-	_, err := research.ArtifactPaths(artifactRoot, entity)
-	return err == nil
-}
-
-// withoutRoot removes an absolute root from the paths in message.
-func withoutRoot(message, root string) string {
-	if !filepath.IsAbs(root) {
-		return message
-	}
-	return strings.ReplaceAll(message, filepath.Clean(root)+string(filepath.Separator), "")
+	return rejection
 }

@@ -59,23 +59,35 @@ func startRejectionServer(t *testing.T) *rejectionServer {
 	return &rejectionServer{base: serveRejections(t, database, root), root: root, db: database}
 }
 
+type rejectionServerProcess struct {
+	done   chan struct{}
+	err    error
+	cancel context.CancelFunc
+}
+
+func launchRejectionServer(opts viewerserver.Options) *rejectionServerProcess {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &rejectionServerProcess{done: make(chan struct{}), cancel: cancel}
+	go func() { defer close(p.done); p.err = viewerserver.StartServer(ctx, opts) }()
+	return p
+}
+
+func (p *rejectionServerProcess) stop() error {
+	p.cancel()
+	<-p.done
+	return p.err
+}
+
 func serveRejections(t *testing.T, database *repository.DB, root string) string {
 	t.Helper()
 	ln := listenRandom(t)
-	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- viewerserver.StartServer(ctx, viewerserver.Options{Listener: ln, DB: database, ProjectRoot: root, Ready: ready})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		require.NoError(t, <-done)
-	})
+	p := launchRejectionServer(viewerserver.Options{Listener: ln, DB: database, ProjectRoot: root, Ready: ready})
+	t.Cleanup(func() { require.NoError(t, p.stop()) })
 	select {
 	case <-ready:
-	case err := <-done:
-		t.Fatalf("server stopped before ready: %v", err)
+	case <-p.done:
+		t.Fatalf("server stopped before ready: %v", p.err)
 	}
 	return "http://" + ln.Addr().String()
 }
@@ -120,19 +132,19 @@ type wiredRejection struct {
 func wiredRejections() map[string]wiredRejection {
 	return map[string]wiredRejection{
 		"invalid_task": {path: "/tasks/T-E02-F01-001", target: "completed",
-			fragments: []string{"invalid transition", "Fix:"}},
+			fragments: []string{"Transition is not allowed; inspect the entity status and available transitions."}},
 		"invalid_feature": {path: "/features/E02-F01", target: "completed",
-			fragments: []string{"invalid transition", "Fix:"}},
+			fragments: []string{"Transition is not allowed; inspect the entity status and available transitions."}},
 		"invalid_epic": {path: "/epics/E02", target: "completed",
-			fragments: []string{"invalid transition", "Fix:"}},
+			fragments: []string{"Transition is not allowed; inspect the entity status and available transitions."}},
 		"feature_research_without_report": {path: "/features/E02-F02", target: "specification",
-			fragments: []string{"from research", "docs/plan/E02/E02-F02/research-report.md"}},
+			fragments: []string{"Research report is missing or invalid; inspect the entity research report and correct its contents."}},
 		"epic_research_without_report": {path: "/epics/E01", target: "design",
-			fragments: []string{"from research", "docs/plan/E01/research-report.md"}},
+			fragments: []string{"Research report is missing or invalid; inspect the entity research report and correct its contents."}},
 		"parked_unlisted_exit": {path: "/features/E02-F03", target: "active",
-			fragments: []string{"parking exit not allowed", "shark status advance E02-F03"}},
+			fragments: []string{"Parking exit is not allowed; use shark status advance to resume or use --force with --reason."}},
 		"parked_without_history": {path: "/features/E02-F04", target: "active",
-			fragments: []string{"resume target unresolved", "shark status history E02-F04"}},
+			fragments: []string{"Parking resume is unresolved; inspect shark status history and correct the history or use --force with --reason."}},
 	}
 }
 

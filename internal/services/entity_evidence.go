@@ -53,7 +53,7 @@ func (s *EntityService) validateResearchTransition(ctx context.Context, entityTy
 	}
 	if err := research.ValidateEntityAtContext(ctx, root, artifactRoot, entity); err != nil {
 		rejection := fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
-		return markResearchRejection(ctx, root, artifactRoot, entity, err, rejection)
+		return markResearchRejection(ctx, entity, err, rejection)
 	}
 	return nil
 }

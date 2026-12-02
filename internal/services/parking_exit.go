@@ -31,7 +31,7 @@ func (s *EntityService) evidenceSource(ctx context.Context, entityType models.En
 	if err != nil {
 		unresolved := unresolvedExit(entityType, key, fromStatus, err)
 		if fromContent {
-			unresolved = rejectTransition(unresolved)
+			unresolved = rejectTransition(unresolved, parkingResumeMessage)
 		}
 		return "", opts, unresolved
 	}
@@ -39,7 +39,7 @@ func (s *EntityService) evidenceSource(ctx context.Context, entityType models.En
 		return "", opts, nil
 	}
 	if !s.workflowSvc.IsValidTransition(origin, targetStatus) {
-		return "", opts, rejectTransition(parkingExitNotAllowed(entityType, key, fromStatus, targetStatus, origin))
+		return "", opts, rejectTransition(parkingExitNotAllowed(entityType, key, fromStatus, targetStatus, origin), parkingExitMessage)
 	}
 	opts.GateAdmissionVerified = false
 	return origin, opts, nil

@@ -45,7 +45,7 @@ func TestB103_A1_InvalidTransitionIsMarked(t *testing.T) {
 			rig := newPreservationRig(tc.from)
 			_, err := rig.move(preservationMove{level: workflow.LevelTask, target: tc.target})
 			rejected := requireRejected(t, err)
-			assert.Equal(t, err.Error(), rejected.ClientMessage)
+			assert.Equal(t, "Transition is not allowed; inspect the entity status and available transitions.", rejected.ClientMessage)
 			var invalid *cfgworkflow.WorkflowValidationError
 			require.ErrorAs(t, err, &invalid)
 			rig.requireNoWrite(t)
@@ -57,7 +57,7 @@ func TestB103_A1_ParkingExitIsMarked(t *testing.T) {
 	f := newParkedFixture(shippedRoot(), workflow.LevelBug, "draft", "blocked")
 	err := f.exit("repair_plan", TransitionOptions{})
 	rejected := requireRejected(t, err)
-	assert.Equal(t, err.Error(), rejected.ClientMessage)
+	assert.Equal(t, "Parking exit is not allowed; use shark status advance to resume or use --force with --reason.", rejected.ClientMessage)
 	require.ErrorIs(t, err, ErrParkingExitNotAllowed)
 	f.rig.requireNoWrite(t)
 }
@@ -69,7 +69,7 @@ func TestB103_A1_UnresolvedHistoryContentIsMarked(t *testing.T) {
 			unresolvedHistories()[name](f)
 			err := f.exit("repair_plan", TransitionOptions{})
 			rejected := requireRejected(t, err)
-			assert.Equal(t, err.Error(), rejected.ClientMessage)
+			assert.Equal(t, "Parking resume is unresolved; inspect shark status history and correct the history or use --force with --reason.", rejected.ClientMessage)
 			require.ErrorIs(t, err, ErrParkingResumeUnresolved)
 			f.rig.requireNoWrite(t)
 		})
@@ -166,8 +166,8 @@ func requireResearchRejection(t *testing.T, p researchPass, content, fragment st
 	rig := newResearchRig(p)
 	err := rig.pass(context.Background(), root, p)
 	rejected := requireRejected(t, err)
-	assert.Contains(t, rejected.ClientMessage, "cannot advance "+p.level+" KEY from research")
-	assert.Contains(t, rejected.ClientMessage, fragment)
+	assert.Equal(t, "Research report is missing or invalid; inspect the entity research report and correct its contents.", rejected.ClientMessage)
+	assert.Contains(t, err.Error(), fragment)
 	assert.NotContains(t, rejected.ClientMessage, root)
 	rig.requireNoWrite(t)
 }

@@ -46,23 +46,23 @@ func ValidateEntityAt(projectRoot, artifactRoot string, entity models.Entity) er
 func ValidateEntityAtContext(ctx context.Context, projectRoot, artifactRoot string, entity models.Entity) error {
 	catalog, err := LoadCatalogContext(ctx, projectRoot)
 	if err != nil {
-		return err
+		return failure(SourceCatalog, err)
 	}
 	paths, err := ArtifactPaths(artifactRoot, entity)
 	if err != nil {
-		return err
+		return failure(SourcePath, err)
 	}
 	report, reportBody, err := readResearchArtifact(ctx, artifactRoot, paths.Report, entity.GetEntityType() == models.EntityTypeBug)
 	if err != nil {
 		return fmt.Errorf("research report: %w", err)
 	}
 	if report.ResearchSchema == 0 {
-		return validateLegacyReport(catalog, entity, report, reportBody)
+		return failure(SourceValidation, validateLegacyReport(catalog, entity, report, reportBody))
 	}
 	if report.ResearchSchema != 2 {
-		return fmt.Errorf("research report has unsupported research_schema %d", report.ResearchSchema)
+		return failure(SourceValidation, fmt.Errorf("research report has unsupported research_schema %d", report.ResearchSchema))
 	}
-	return validateV2Report(catalog, entity, report, reportBody)
+	return failure(SourceValidation, validateV2Report(catalog, entity, report, reportBody))
 }
 
 func validateV2Report(catalog *Catalog, entity models.Entity, report artifact, body string) error {
@@ -131,28 +131,12 @@ func parseChecklist(body string) ([]checklistEntry, error) {
 		if !strings.HasPrefix(line, "- [") {
 			continue
 		}
-		for index+1 < len(lines) {
-			continuation := strings.TrimSpace(lines[index+1])
-			if continuation == "" || isMarkdownListItem(continuation) {
-				break
-			}
-			line += " " + continuation
-			index++
+		line, index = checklistContinuations(lines, index, line)
+		entry, err := parseChecklistLine(line)
+		if err != nil {
+			return nil, err
 		}
-		if len(line) < 6 || line[4] != ']' {
-			return nil, fmt.Errorf("invalid checklist entry %q", line)
-		}
-		rest := strings.TrimSpace(line[5:])
-		fields := strings.Fields(rest)
-		if len(fields) == 0 {
-			return nil, fmt.Errorf("checklist entry is missing a module ID")
-		}
-		id := strings.Trim(fields[0], "`")
-		evidenceAt := strings.Index(strings.ToLower(rest), "evidence:")
-		if evidenceAt < 0 || strings.TrimSpace(rest[evidenceAt+len("evidence:"):]) == "" {
-			return nil, fmt.Errorf("checklist module %q is missing evidence", id)
-		}
-		entries = append(entries, checklistEntry{ID: id, Completed: strings.EqualFold(line[3:4], "x"), Evidence: strings.TrimSpace(rest[evidenceAt+len("evidence:"):])})
+		entries = append(entries, entry)
 	}
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("research checklist must select at least one module")
@@ -165,19 +149,52 @@ func parseChecklist(body string) ([]checklistEntry, error) {
 	return entries, nil
 }
 
+func checklistContinuations(lines []string, index int, line string) (string, int) {
+	for index+1 < len(lines) {
+		continuation := strings.TrimSpace(lines[index+1])
+		if continuation == "" || isMarkdownListItem(continuation) {
+			break
+		}
+		line += " " + continuation
+		index++
+	}
+	return line, index
+}
+
+func parseChecklistLine(line string) (checklistEntry, error) {
+	if len(line) < 6 || line[4] != ']' {
+		return checklistEntry{}, fmt.Errorf("invalid checklist entry %q", line)
+	}
+	rest := strings.TrimSpace(line[5:])
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return checklistEntry{}, fmt.Errorf("checklist entry is missing a module ID")
+	}
+	id := strings.Trim(fields[0], "`")
+	evidenceAt := strings.Index(strings.ToLower(rest), "evidence:")
+	if evidenceAt < 0 || strings.TrimSpace(rest[evidenceAt+len("evidence:"):]) == "" {
+		return checklistEntry{}, fmt.Errorf("checklist module %q is missing evidence", id)
+	}
+	return checklistEntry{ID: id, Completed: strings.EqualFold(line[3:4], "x"), Evidence: strings.TrimSpace(rest[evidenceAt+len("evidence:"):])}, nil
+}
+
 func isMarkdownListItem(line string) bool {
-	if len(line) >= 2 && (line[0] == '-' || line[0] == '*' || line[0] == '+') && line[1] == ' ' {
+	if len(line) >= 2 && strings.ContainsRune("-*+", rune(line[0])) && line[1] == ' ' {
 		return true
 	}
 	index := 0
-	for index < len(line) && line[index] >= '0' && line[index] <= '9' {
+	for index < len(line) && isDigit(line[index]) {
 		index++
 	}
-	if index > 0 && index+1 < len(line) && (line[index] == '.' || line[index] == ')') && line[index+1] == ' ' {
+	if index > 0 && index+1 < len(line) && isListDelimiter(line[index]) && line[index+1] == ' ' {
 		return true
 	}
 	return false
 }
+
+func isListDelimiter(c byte) bool { return c == '.' || c == ')' }
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 func validateSelectedModules(recipe Recipe, entity models.Entity, report artifact, entries []checklistEntry) error {
 	selected := make(map[string]bool, len(entries))
@@ -194,6 +211,10 @@ func validateSelectedModules(recipe Recipe, entity models.Entity, report artifac
 			return fmt.Errorf("research checklist module %q is not applicable to the selected entity or categories", entry.ID)
 		}
 	}
+	return validateRequiredModules(selected, entity, report)
+}
+
+func validateRequiredModules(selected map[string]bool, entity models.Entity, report artifact) error {
 	for _, core := range []string{"scope_vocabulary", "affected_implementation_or_contract"} {
 		if !selected[core] {
 			return fmt.Errorf("research rigor %q requires module %q", report.Rigor, core)
@@ -204,7 +225,11 @@ func validateSelectedModules(recipe Recipe, entity models.Entity, report artifac
 			return fmt.Errorf("research %s requires module %q", entity.GetEntityType(), "related_work")
 		}
 	}
-	switch report.Rigor {
+	return validateRigorModules(selected, report.Recipe, report.Rigor)
+}
+
+func validateRigorModules(selected map[string]bool, recipe, rigor string) error {
+	switch rigor {
 	case "simple":
 		return nil
 	case "standard":
@@ -223,7 +248,7 @@ func validateSelectedModules(recipe Recipe, entity models.Entity, report artifac
 		}
 		return nil
 	default:
-		return fmt.Errorf("research recipe %q does not define rigor %q", report.Recipe, report.Rigor)
+		return fmt.Errorf("research recipe %q does not define rigor %q", recipe, rigor)
 	}
 }
 
@@ -275,10 +300,14 @@ func validateLegacyReport(catalog *Catalog, entity models.Entity, report artifac
 	if err := requireSections(body, sections); err != nil {
 		return fmt.Errorf("legacy research report: %w", err)
 	}
-	if report.RelatedWork != nil && *report.RelatedWork && !capabilityMapHasDecision(body) {
+	if missingRequiredCapabilityMap(report, body) {
 		return fmt.Errorf("legacy research report: capability map is required when related work exists")
 	}
 	return nil
+}
+
+func missingRequiredCapabilityMap(report artifact, body string) bool {
+	return report.RelatedWork != nil && *report.RelatedWork && !capabilityMapHasDecision(body)
 }
 
 func capabilityMapHasDecision(body string) bool {
@@ -308,24 +337,26 @@ func readResearchArtifact(ctx context.Context, root, path string, committed bool
 	}
 	relative, err := filepath.Rel(root, path)
 	if err != nil || !filepath.IsLocal(relative) {
-		return artifact{}, "", fmt.Errorf("research report is outside project")
+		return artifact{}, "", failure(SourcePath, fmt.Errorf("research report is outside project"))
 	}
 	data, err := projectdocs.ReadBounded(root, relative, projectdocs.MaxDocumentBytes)
 	if err != nil {
-		return artifact{}, "", err
+		return artifact{}, "", failure(SourceRead, err)
 	}
 	if err := projectdocs.VerifyCommitted(ctx, root, relative, data); err != nil {
-		return artifact{}, "", err
+		return artifact{}, "", failure(SourceRead, err)
 	}
-	return parseArtifact(path, data)
+	value, body, err := parseArtifact(path, data)
+	return value, body, failure(SourceValidation, err)
 }
 
 func readArtifact(path string) (artifact, string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return artifact{}, "", fmt.Errorf("read %s: %w", path, err)
+		return artifact{}, "", failure(SourceRead, fmt.Errorf("read %s: %w", path, err))
 	}
-	return parseArtifact(path, data)
+	value, body, err := parseArtifact(path, data)
+	return value, body, failure(SourceValidation, err)
 }
 
 func parseArtifact(path string, data []byte) (artifact, string, error) {
