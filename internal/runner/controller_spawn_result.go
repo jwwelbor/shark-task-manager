@@ -26,7 +26,13 @@ func (c *RunController) recordDispatchError(ctx context.Context, stage spawnStag
 	// via TranscriptPath.
 	errMsg := err.Error()
 	var agentErr *AgentFailedError
+	var envelopeErr *InvalidProviderEnvelopeError
+	if errors.As(err, &envelopeErr) {
+		errMsg = envelopeErr.Error()
+	}
 	switch {
+	case errors.As(err, &envelopeErr) && dispatchResult != nil:
+		c.recordInvalidEnvelope(ctx, stage, errMsg, dispatchResult)
 	case errors.As(err, &agentErr):
 		c.recordDispatchFailure(
 			ctx, stage.opts, stage.result, stage.startTime,
@@ -179,7 +185,7 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 
 // applyLegacyResult routes a legacy text reply and transitions the entity.
 func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage, stepInfo, postInfo *services.NextStatusInfo, dispatchResult *DispatchResult) stageOutcome {
-	targetStatus, outcomeKey, held, err := targetStatusForDispatch(stepInfo, postInfo, dispatchResult.Stdout)
+	targetStatus, outcomeKey, held, err := targetStatusForDispatch(stepInfo, postInfo, dispatchResult.Reply())
 	if err != nil {
 		return stage.fail(ctx, "outcome", err.Error())
 	}

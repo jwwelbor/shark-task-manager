@@ -93,7 +93,7 @@ func (d *ClaudeDispatcher) Dispatch(ctx context.Context, input DispatchInput) (*
 		cmd.Env = append(os.Environ(), input.Env...)
 	}
 
-	return execAndCapture(cmd, cmdStr)
+	return captureClaude(cmd, cmdStr, input)
 }
 
 // buildClaudeArgs constructs the argument slice for the claude CLI invocation.
@@ -137,4 +137,17 @@ func buildClaudeArgs(input DispatchInput) []string {
 	}
 
 	return args
+}
+
+func captureClaude(cmd *exec.Cmd, command string, input DispatchInput) (*DispatchResult, error) {
+	result, err := execAndCapture(cmd, command)
+	if err != nil || (input.EntityType == "bug" && input.ResultContract == resultContractGateResultV1) {
+		return result, err
+	}
+	reply, err := decodeClaudeEnvelope(result.Stdout)
+	if err != nil {
+		return result, err
+	}
+	result.WorkerReply = &reply
+	return result, nil
 }

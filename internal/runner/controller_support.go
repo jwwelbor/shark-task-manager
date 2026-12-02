@@ -116,6 +116,15 @@ func (c *RunController) recordDispatchFailure(
 	})
 }
 
+func (c *RunController) recordInvalidEnvelope(ctx context.Context, stage spawnStage, errMsg string, result *DispatchResult) {
+	path := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled, stage.key, stage.stageN,
+		stage.status, stage.action.Provider, result.Command, result.ExitCode, result.Duration.Milliseconds(), result.Stdout, result.Stderr)
+	recordStageFailure(ctx, stage.opts, stage.result, stage.startTime, stageErrorParams{
+		EntityKey: stage.key, Status: stage.status, Phase: "dispatch", Error: errMsg,
+		ExitCode: result.ExitCode, Command: result.Command, RunID: stage.opts.RunID, TranscriptPath: path,
+	})
+}
+
 // maybeWriteTranscript writes a per-dispatch transcript file if and only if
 // observability is configured to capture transcripts, a project root was
 // supplied, and the run-scoped disable latch has not tripped. It returns the

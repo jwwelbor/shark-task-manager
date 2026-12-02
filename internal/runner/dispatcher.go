@@ -127,6 +127,9 @@ type DispatchResult struct {
 	// Stdout is the complete captured standard output from the agent process.
 	Stdout string
 
+	// WorkerReply is the decoded worker text, when the transport supplies it.
+	WorkerReply *string
+
 	// Stderr is the complete captured standard error from the agent process.
 	Stderr string
 
@@ -141,6 +144,14 @@ type DispatchResult struct {
 	// not the dispatcher, sets it so the parent can later measure host actions
 	// that happened inside the window.
 	Started time.Time
+}
+
+// Reply returns decoded worker text when present, otherwise raw stdout.
+func (r *DispatchResult) Reply() string {
+	if r.WorkerReply != nil {
+		return *r.WorkerReply
+	}
+	return r.Stdout
 }
 
 // ToolNotFoundError is returned by a dispatcher when the required CLI tool is not
@@ -223,25 +234,11 @@ func execAndCapture(cmd *exec.Cmd, cmdStr string) (*DispatchResult, error) {
 		return nil, err
 	}
 
-	stdout := string(stdoutCapture.data)
-	stderr := string(stderrCapture.data)
-
-	exitCode := 0
-	if waitErr != nil {
-		if exitErr, ok := waitErr.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-		} else {
-			return nil, fmt.Errorf("process error: %w", waitErr)
-		}
+	result, err := capturedResult(stdoutCapture, stderrCapture, waitErr, duration, cmdStr)
+	if err != nil {
+		return nil, err
 	}
-
-	result := &DispatchResult{
-		ExitCode: exitCode,
-		Stdout:   stdout,
-		Stderr:   stderr,
-		Duration: duration,
-		Command:  cmdStr,
-	}
+	exitCode, stdout, stderr := result.ExitCode, result.Stdout, result.Stderr
 
 	if exitCode != 0 {
 		return result, &AgentFailedError{
@@ -253,6 +250,18 @@ func execAndCapture(cmd *exec.Cmd, cmdStr string) (*DispatchResult, error) {
 	}
 
 	return result, nil
+}
+
+func capturedResult(stdoutCapture, stderrCapture capturedStream, waitErr error, duration time.Duration, cmdStr string) (*DispatchResult, error) {
+	exitCode := 0
+	if waitErr != nil {
+		if exitErr, ok := waitErr.(*exec.ExitError); ok {
+			exitCode = exitErr.ExitCode()
+		} else {
+			return nil, fmt.Errorf("process error: %w", waitErr)
+		}
+	}
+	return &DispatchResult{ExitCode: exitCode, Stdout: string(stdoutCapture.data), Stderr: string(stderrCapture.data), Duration: duration, Command: cmdStr}, nil
 }
 
 func validateCapturedStreams(stdout, stderr capturedStream) error {
