@@ -183,6 +183,11 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 	if err != nil {
 		return stage.fail(ctx, "outcome", err.Error())
 	}
+	// B100: the no-outcome, empty-outcomes fallback is pass-first, which on a
+	// parking step is the first sorted exit rather than the parked-from step.
+	if outcomeKey == "" && !held && c.anyParking(stage.opts.EntityType, stage.status, stepInfo, postInfo) {
+		return c.failParkingAutoExit(ctx, stage.stageRun, "parking_auto_exit")
+	}
 	if held {
 		emitOutcomeHeld(ctx, outcomeHeldParams{
 			EntityKey:    stepInfo.EntityKey,

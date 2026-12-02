@@ -25,9 +25,15 @@ func (c *RunController) handleAdvanceStatus(
 		return c.dryRunAction(ctx, stage, nextInfo, action, "advance_status")
 	}
 
+	original := nextInfo
 	nextInfo, err := c.transitioner.GetNextStatus(ctx, key)
 	if err != nil {
 		return stage.fail(ctx, "advance_status", err.Error())
+	}
+	// B100: compare the action snapshot and its refresh before choosing a
+	// target; a parking step on either side has no sorted-first default.
+	if c.anyParking(opts.EntityType, currentStatus, original, nextInfo) {
+		return c.failParkingAutoExit(ctx, stage, "parking_auto_exit")
 	}
 
 	if len(nextInfo.AvailableTransitions) == 0 {
@@ -52,6 +58,9 @@ func (c *RunController) handleAdvanceStatus(
 // dryRunAction logs the stage a dry run would run and follows its next outcome.
 // phase names the failure phase of the status read.
 func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextInfo *services.NextStatusInfo, action *config.PopulatedAction, phase string) stageOutcome {
+	if c.anyParking(stage.opts.EntityType, stage.status, nextInfo) {
+		return pauseParkingDryRun(stage.result, stage.status, stage.startTime)
+	}
 	stage.result.Stages = append(stage.result.Stages, StageLog{
 		EntityKey: stage.key,
 		Status:    stage.status,

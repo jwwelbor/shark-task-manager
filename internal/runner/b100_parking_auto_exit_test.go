@@ -1,0 +1,140 @@
+// B100: an automatic exit from a parking step never takes the first sorted
+// target. The live runner stops at a fail-closed boundary (plan item 4) and a
+// dry run stops as unresolved (item 6). Every case drives Run.
+package runner
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+)
+
+// b100Parked is a read of the parking status "blocked" whose sorted-first exit
+// ("alpha") differs from any plausible origin ("working").
+func b100Parked() b099Read {
+	read := b099Status("blocked", "alpha", "working")
+	read.info.EntityKey = b099Key
+	return read
+}
+
+type b100Children struct{ state services.CascadeChildrenState }
+
+func (c b100Children) DescribeDispatchableChildren(context.Context, string, string) (services.CascadeChildrenState, error) {
+	return c.state, nil
+}
+
+func b100Run(t *testing.T, action string, opts RunOptions, mutate func(*RunControllerDeps), reads ...b099Read) (*RunResult, *b099Transitioner, int) {
+	t.Helper()
+	transitioner := &b099Transitioner{reads: reads}
+	deps := b099Deps(transitioner, b099Actions(map[string]string{"blocked": action}))
+	dispatches := 0
+	deps.Dispatchers = map[string]AgentDispatcher{"anthropic": &MockDispatcher{
+		DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
+			dispatches++
+			return &DispatchResult{ExitCode: 0, Stdout: "worker said nothing useful"}, nil
+		},
+	}}
+	if mutate != nil {
+		mutate(&deps)
+	}
+	ctrl, err := NewRunController(deps)
+	require.NoError(t, err)
+	opts.EntityType = "task"
+	if opts.SessionID == "" {
+		opts.SessionID = "sess-b100"
+	}
+	result, err := ctrl.Run(context.Background(), b099Key, opts)
+	require.NoError(t, err)
+	return result, transitioner, dispatches
+}
+
+// TC-B100-C2: a legacy worker reply without an outcome, dispatched from a
+// parking step, must not take the sorted-first exit.
+func TestB100_C2_LegacyParkingFallbackFailsClosed(t *testing.T) {
+	for _, action := range []string{config.ActionCheckOrResume, config.ActionSpawnAgent} {
+		t.Run(action, func(t *testing.T) {
+			result, transitioner, dispatches := b100Run(t, action, RunOptions{}, nil, b100Parked(), b100Parked(), b100Parked())
+
+			assert.Empty(t, transitioner.targets, "no automatic transition from a parking step")
+			assert.Equal(t, 1, dispatches, "exactly one dispatch")
+			assert.Equal(t, "failed", result.Outcome)
+			assert.Equal(t, "blocked", result.FinalStatus)
+			assert.Contains(t, result.Error, "parking")
+		})
+	}
+}
+
+// TC-B100-C2: a parking status refreshed after dispatch is also refused.
+func TestB100_C2_RefreshedParkingStatusFailsClosed(t *testing.T) {
+	dev := b099Step("development", nil, "alpha", "working")
+	result, transitioner, _ := b100Run(t, config.ActionSpawnAgent, RunOptions{}, func(d *RunControllerDeps) {
+		d.ActionSvc = b099Actions(map[string]string{"development": config.ActionSpawnAgent})
+	}, dev, b100Parked())
+
+	assert.Empty(t, transitioner.targets)
+	assert.Equal(t, "failed", result.Outcome)
+}
+
+// TC-B100-C2: nonparking empty-outcomes fallback keeps the pass-first contract.
+func TestB100_C2_NonParkingPassFirstUnchanged(t *testing.T) {
+	dev := b099Step("development", nil, "alpha", "working")
+	_, transitioner, _ := b100Run(t, config.ActionSpawnAgent, RunOptions{}, func(d *RunControllerDeps) {
+		d.ActionSvc = b099Actions(map[string]string{"development": config.ActionSpawnAgent})
+	}, dev, dev, b099Status("alpha"))
+
+	assert.Equal(t, []string{"alpha"}, transitioner.targets)
+}
+
+// TC-B100-C4: advance_status on a parking step (validator bypassed) is refused.
+func TestB100_C4_AdvanceStatusFromParkingFailsClosed(t *testing.T) {
+	result, transitioner, dispatches := b100Run(t, config.ActionAdvanceStatus, RunOptions{}, nil, b100Parked(), b100Parked(), b100Parked())
+
+	assert.Empty(t, transitioner.targets)
+	assert.Zero(t, dispatches)
+	assert.Equal(t, "failed", result.Outcome)
+	assert.Equal(t, "blocked", result.FinalStatus)
+	assert.Contains(t, result.Error, "parking")
+}
+
+// TC-B100-C4: a nonparking advance_status keeps pass-first.
+func TestB100_C4_NonParkingAdvanceUnchanged(t *testing.T) {
+	dev := b099Step("development", nil, "alpha", "working")
+	_, transitioner, _ := b100Run(t, config.ActionAdvanceStatus, RunOptions{}, func(d *RunControllerDeps) {
+		d.ActionSvc = b099Actions(map[string]string{"development": config.ActionAdvanceStatus})
+	}, dev, dev, b099Status("alpha"))
+
+	assert.Equal(t, []string{"alpha"}, transitioner.targets)
+}
+
+// TC-B100-C3: a cascade whose children are all terminal does not auto-advance
+// a parking parent to its sorted-first exit.
+func TestB100_C3_CascadeFromParkingFailsClosed(t *testing.T) {
+	result, transitioner, _ := b100Run(t, config.ActionCascade, RunOptions{}, func(d *RunControllerDeps) {
+		d.ChildrenSvc = b100Children{state: services.CascadeChildrenState{TotalChildren: 1}}
+		d.RunChild = func(context.Context, string, string, RunOptions) (*RunResult, error) { return nil, nil }
+	}, b100Parked(), b100Parked(), b100Parked())
+
+	assert.Empty(t, transitioner.targets)
+	assert.Equal(t, "failed", result.Outcome)
+	assert.Contains(t, result.Error, "parking")
+}
+
+// TC-B100-C5: dry run stops as unresolved at a parking auto-selection instead
+// of simulating the sorted-first exit.
+func TestB100_C5_DryRunParkingStopsUnresolved(t *testing.T) {
+	result, transitioner, dispatches := b100Run(t, config.ActionAdvanceStatus, RunOptions{DryRun: true}, nil, b100Parked(), b100Parked())
+
+	assert.Empty(t, transitioner.targets)
+	assert.Zero(t, dispatches)
+	assert.Equal(t, "paused", result.Outcome)
+	assert.Equal(t, "blocked", result.FinalStatus)
+	assert.Contains(t, result.Error, "parking")
+	for _, stage := range result.Stages {
+		assert.NotEqual(t, "alpha", stage.Status, "no simulated stage from the sorted-first exit")
+	}
+}

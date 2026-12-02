@@ -22,6 +22,11 @@ func (c *RunController) handleCascade(
 	startTime time.Time,
 ) stageOutcome {
 	stage := stageRun{key: key, status: currentStatus, opts: opts, result: result, stageStart: stageStart, startTime: startTime}
+	// B100: a dry run cannot resolve a parking parent's exit, so it stops before
+	// the integration guard can write or any child is looked up.
+	if opts.DryRun && c.anyParking(opts.EntityType, currentStatus, nextInfo) {
+		return pauseParkingDryRun(result, currentStatus, startTime)
+	}
 	if !c.cascadeAllowed(ctx, stage) {
 		return stageOutcome{done: true}
 	}
@@ -199,6 +204,12 @@ func (c *RunController) autoAdvanceCascadeParent(
 	}
 
 	stage := stageRun{key: key, status: currentStatus, opts: opts, result: result, stageStart: stageStart, startTime: startTime}
+	if c.anyParking(opts.EntityType, currentStatus, nextInfo) {
+		if opts.DryRun {
+			return pauseParkingDryRun(result, currentStatus, startTime)
+		}
+		return c.failParkingAutoExit(ctx, stage, "parking_auto_exit")
+	}
 	targetStatus := nextInfo.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
 	if opts.DryRun {
 		return c.dryRunCascadeParent(ctx, stage, nextInfo)
