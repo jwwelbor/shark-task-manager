@@ -67,7 +67,7 @@ func TestB112UnlinkWriterWaitRequiresSingleConnection(t *testing.T) {
 }
 
 func TestB112UnlinkSnapshotReaderPreservesFilenameAndReadOnlyMode(t *testing.T) {
-	for _, name := range []string{"fixture#fragment", "fixture%20literal", "fixture#%20", "fixture?query.db"} {
+	for _, name := range []string{"fixture#fragment", "fixture%20literal", "fixture#%20", "fixture literal.db", "fixture?query.db"} {
 		t.Run(name, func(t *testing.T) {
 			truncated, _, hasQueryDelimiter := strings.Cut(name, "?")
 			if hasQueryDelimiter && runtime.GOOS == "windows" {
