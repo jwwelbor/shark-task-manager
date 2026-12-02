@@ -3,14 +3,15 @@ package runner
 import (
 	"context"
 	"encoding/json"
-	"github.com/jwwelbor/shark-task-manager/internal/config"
-	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
-	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
-	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
+	"github.com/stretchr/testify/require"
 )
 
 func TestB106_A4_GateControllerDecodedReply(t *testing.T) {
@@ -30,7 +31,8 @@ func TestB106_A4_GateControllerDecodedReply(t *testing.T) {
 		shared, shared, lease, shared,
 	)
 
-	envelope := `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
+	envelope := `{"kind": "final", "recommended_outcome": "pass",` +
+		` "evidence": [{"kind":"check","pointer":"checks.json","summary":"verified"}],` +
 		` "gate_result": {"schema_version": 1, "summary": "all checks passed"}}`
 
 	actionSvc := &MockActionService{
@@ -50,7 +52,8 @@ func TestB106_A4_GateControllerDecodedReply(t *testing.T) {
 		GateIngest:   &GateIngestDeps{Coordinator: coordinator},
 	})
 	require.NoError(t, err)
-	result, err := ctrl.Run(context.Background(), key, RunOptions{ProjectRoot: t.TempDir(), RunID: "run-e2e-gate-result-v1", SessionID: "sess-1", EntityType: "task"})
+	buf := captureSlog(t)
+	result, err := ctrl.Run(context.Background(), key, RunOptions{ProjectRoot: t.TempDir(), RunID: "run-e2e-gate-result-v1", SessionID: "sess-1", EntityType: "task", Observability: obsEnabled(0)})
 	require.NoError(t, err)
 	require.Equal(t, "completed", result.Outcome, result.Error)
 	require.Equal(t, "in_review", result.FinalStatus)
@@ -58,8 +61,24 @@ func TestB106_A4_GateControllerDecodedReply(t *testing.T) {
 	require.NotEmpty(t, result.Stages)
 	require.NotNil(t, result.Stages[0].GateStatus)
 	require.Equal(t, "transition_applied", string(result.Stages[0].GateStatus.PersistenceState))
-	require.NotEmpty(t, notes.notes)
+	transitions := eventsByMsg(parseEvents(t, buf), "run.stage.transition")
+	require.Len(t, transitions, 1)
+	requireGateEvidence(t, notes.notes, key)
 	require.False(t, lease.released)
+}
+
+func requireGateEvidence(t *testing.T, notes []fakeNote, key string) {
+	t.Helper()
+	require.Len(t, notes, 1)
+	require.Equal(t, key, notes[0].entityKey)
+	require.Contains(t, notes[0].content, "all checks passed")
+	var metadata struct {
+		RecordKind string          `json:"record_kind"`
+		Evidence   json.RawMessage `json:"evidence"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(notes[0].metadata), &metadata))
+	require.Equal(t, "gate_summary", metadata.RecordKind)
+	require.JSONEq(t, `[{"kind":"check","pointer":"checks.json","summary":"verified"}]`, string(metadata.Evidence))
 }
 
 func TestB106_A4_InvalidWorkerGateFailsClosed(t *testing.T) {

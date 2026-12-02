@@ -57,8 +57,8 @@ func TestB106_A2_RejectInvalidProviderEnvelope(t *testing.T) {
 		t.Run(raw, func(t *testing.T) {
 			d := &ClaudeDispatcher{cmdFactory: helperCommand(t, "stdout", raw), lookPathFunc: successLookPath}
 			result, err := d.Dispatch(context.Background(), DispatchInput{EntityType: "task"})
-			require.Error(t, err)
-			require.NotContains(t, err.Error(), "secret-marker")
+			require.ErrorAs(t, err, new(*InvalidProviderEnvelopeError))
+			require.EqualError(t, err, "invalid Claude provider envelope")
 			require.Equal(t, raw, result.Stdout)
 			require.Nil(t, result.WorkerReply)
 		})
@@ -89,8 +89,7 @@ func TestB106_A6_InvalidEnvelopeDoesNotLeakStreams(t *testing.T) {
 	require.Empty(t, transitioner.targets)
 	require.NotContains(t, buf.String(), "stdout-secret")
 	require.NotContains(t, buf.String(), "stderr-secret")
-	require.NotContains(t, result.Error, "stdout-secret")
-	require.NotContains(t, result.Error, "stderr-secret")
+	require.Equal(t, "invalid Claude provider envelope", result.Error)
 }
 
 func TestB106_A1_TransportMatrix(t *testing.T) {
@@ -141,20 +140,29 @@ func b106FailureTranscript(t *testing.T, capture bool) {
 	require.Empty(t, transitioner.targets)
 	require.NotContains(t, buf.String(), "stdout-secret")
 	require.NotContains(t, buf.String(), "stderr-secret")
-	require.NotContains(t, result.Error, "stdout-secret")
-	require.NotContains(t, result.Error, "stderr-secret")
+	require.Equal(t, "invalid Claude provider envelope", result.Error)
+	events := parseEvents(t, buf)
+	require.Empty(t, eventsByMsg(events, "run.stage.complete"))
+	require.Empty(t, eventsByMsg(events, "run.stage.transition"))
+	failures := eventsByMsg(events, "run.stage.error")
+	require.Len(t, failures, 1)
+	requireAttrs(t, failures[0], map[string]any{
+		"phase": "dispatch", "error": result.Error, "stdout_tail": "", "stderr": "", "exit_code": 0,
+	}, "rejected Claude envelope")
 	path := filepath.Join(root, relPathFor("b106-test", b099Key, 1, "in_progress", "anthropic"))
 	content, err := os.ReadFile(path)
 	if !capture {
 		require.True(t, os.IsNotExist(err))
+		require.NotContains(t, failures[0], "transcript_path")
 		return
 	}
 	require.NoError(t, err)
+	require.Equal(t, relPathFor("b106-test", b099Key, 1, "in_progress", "anthropic"), failures[0]["transcript_path"])
 	require.True(t, strings.HasSuffix(string(content), "---STDOUT---\nstdout-secret\n---STDERR---\nstderr-secret"))
 }
 
 func TestB106_A6_SuccessTranscriptAndSummaryAreRaw(t *testing.T) {
-	raw := `{"type":"result","subtype":"success","is_error":false,"result":"RECOMMENDED OUTCOME: blocked","total_cost_usd":0.12,"modelUsage":{"x":1}}`
+	raw := `{"type":"result","subtype":"success","is_error":false,"result":"Worker reply: \"hold\"\nRECOMMENDED OUTCOME: blocked","total_cost_usd":0.12,"modelUsage":{"x":1}}` + "\n"
 	root := t.TempDir()
 	step := b099Status("in_progress", "completed", "blocked")
 	step.info.Outcomes = map[string]string{"pass": "completed", "blocked": "blocked"}
@@ -174,10 +182,10 @@ func TestB106_A6_SuccessTranscriptAndSummaryAreRaw(t *testing.T) {
 }
 
 func TestB106_A2_InvalidUTF8EnvelopeRejected(t *testing.T) {
-	raw := `{"type":"result","subtype":"success","is_error":false,"result":"` + string([]byte{0xff}) + `"}`
-	d := &ClaudeDispatcher{cmdFactory: helperCommand(t, "stdout", raw), lookPathFunc: successLookPath}
+	d := &ClaudeDispatcher{cmdFactory: helperCommand(t, "invalid_utf8_envelope"), lookPathFunc: successLookPath}
 	result, err := d.Dispatch(context.Background(), DispatchInput{EntityType: "task"})
-	require.Error(t, err)
+	require.ErrorAs(t, err, new(*InvalidProviderEnvelopeError))
+	require.Contains(t, result.Stdout, string([]byte{0xff}))
 	require.Nil(t, result.WorkerReply)
 }
 

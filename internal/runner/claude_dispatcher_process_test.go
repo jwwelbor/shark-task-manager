@@ -105,6 +105,9 @@ func TestHelperProcess(t *testing.T) {
 	case "both":
 		helperBoth(args)
 		os.Exit(0)
+	case "invalid_utf8_envelope":
+		fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"result":"%s"}`, []byte{0xff})
+		os.Exit(0)
 	default:
 		os.Exit(0)
 	}
