@@ -85,7 +85,7 @@ func TestRunInvocationBeginLeavesLogForEarlyStop(t *testing.T) {
 func TestRunCheckoutCleanupWarnsOnWriterNotStdout(t *testing.T) {
 	creator := &recordingCreator{removeErr: errors.New("busy")}
 	var warn bytes.Buffer
-	(&runCheckout{creator: creator, path: "/wt/x", entityType: "task"}).cleanup(&warn)
+	(&runCheckout{creator: creator, path: "/wt/x", entityType: "task"}).cleanup(&warn, "", "", nil)
 	if len(creator.removed) != 1 || !strings.Contains(warn.String(), "warning: failed to remove worktree /wt/x: busy") {
 		t.Fatalf("removed=%v warn=%q", creator.removed, warn.String())
 	}
@@ -94,12 +94,12 @@ func TestRunCheckoutCleanupWarnsOnWriterNotStdout(t *testing.T) {
 func TestRunCheckoutBugWorktreeIsRetained(t *testing.T) {
 	creator := &recordingCreator{}
 	var warn bytes.Buffer
-	(&runCheckout{creator: creator, path: "/wt/b", entityType: "bug"}).cleanup(&warn)
+	(&runCheckout{creator: creator, path: "/wt/b", entityType: "bug"}).cleanup(&warn, "", "", nil)
 	if len(creator.removed) != 0 || !strings.Contains(warn.String(), "retained") {
 		t.Fatalf("bug worktree must be retained: removed=%v warn=%q", creator.removed, warn.String())
 	}
 	var none *runCheckout
-	none.cleanup(&warn) // nil checkout is a no-op
+	none.cleanup(&warn, "", "", nil) // nil checkout is a no-op
 }
 
 // Every controller, top-level or cascade child, must receive gate ingestion

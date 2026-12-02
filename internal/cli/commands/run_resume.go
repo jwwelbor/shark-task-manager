@@ -98,16 +98,8 @@ var (
 // "operator polling independent of chat notifications" — it always emits
 // JSON regardless of the global --json flag).
 func runResumeRun(ctx context.Context, entityType, entityKey string) error {
-	if runSession == "" {
-		return fmt.Errorf("--resume-run requires --session=<authorized-session-id>")
-	}
-
-	// REQ-F-002 authorization gate (UAT CRITICAL finding #1): --session must
-	// name the ACTIVE claim/lease session on this entity, not merely be a
-	// non-empty string. Verified before any coordinator call/mutation so a
-	// mismatched/nonexistent/expired session produces zero writes.
-	if err := verifyClaimSession(ctx, entityType, entityKey, runSession); err != nil {
-		return fmt.Errorf("resume-run authorization failed: %w", err)
+	if err := authorizeResume(ctx, entityType, entityKey); err != nil {
+		return err
 	}
 
 	projectRoot, err := cli.FindProjectRoot()
@@ -144,6 +136,7 @@ func runResumeRun(ctx context.Context, entityType, entityKey string) error {
 		}
 	}
 
+	reapAfterResume(ctx, projectRoot, runResumeID, out)
 	return cli.OutputJSON(out)
 }
 

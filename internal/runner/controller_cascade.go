@@ -109,6 +109,9 @@ func (c *RunController) runCascadeChildren(ctx context.Context, stage stageRun, 
 			continue
 		}
 		stage.result.Stages = append(stage.result.Stages, childResult.Stages...)
+		if childResult.Outstanding != nil {
+			stage.result.Outstanding = childResult.Outstanding
+		}
 		stage.result.StagesCompleted += childResult.StagesCompleted
 		// A directly blocked cascade child is parked. Preserve its compact I-03
 		// handoff in case every child is parked, but continue to later siblings

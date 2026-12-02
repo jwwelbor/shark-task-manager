@@ -101,7 +101,7 @@ func (s *runInvocation) begin() {
 // teardown releases everything begin and launch acquired, in reverse order of
 // acquisition: the checkout, the recorder, the lease, then run.end.
 func (s *runInvocation) teardown(warn io.Writer) {
-	s.checkout.cleanup(warn)
+	s.checkout.cleanup(warn, s.projectRoot(), s.sessionID(), s.result)
 	if s.rec != nil {
 		s.rec.Stop()
 		s.rec.Finish(s.result)
@@ -126,4 +126,16 @@ func (s *runInvocation) teardown(warn io.Writer) {
 func (s *runInvocation) pause(status string, block *services.QuestionBlock) error {
 	s.result = &runner.RunResult{EntityKey: s.key, FinalStatus: status, Outcome: "paused", QuestionBlock: block}
 	return outputRunResult(s.result)
+}
+
+func (s *runInvocation) sessionID() string {
+	if s.lease == nil {
+		return ""
+	}
+	return s.lease.sessionID
+}
+
+func (s *runInvocation) projectRoot() string {
+	root, _ := cli.FindProjectRoot()
+	return root
 }

@@ -132,6 +132,27 @@ send the claim session id and expected current status:
 shark status advance E07-F01-001 --outcome fail --session "$SID" --from-status qa
 ```
 
+### Research reports and the selected checkout
+
+For feature, epic, change, tech debt and other non-bug entities, `shark run
+--workdir <dir>` or `--worktree` binds that checkout before the worker
+launches, when the entity's level has a research gate. The gate reads the
+report from that checkout (uncommitted reports count) and takes the catalog
+from the parent project. The binding is stored in the run identity, so a
+resume reads the same checkout and a re-created checkout at the same path is
+rejected.
+
+If an accepted result cannot apply its transition, `shark run` keeps an
+automatically created worktree and prints the entity key, per-stage run ID,
+checkout path and the resume command:
+
+```bash
+shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
+```
+
+`--workdir` is rejected with `--resume-run` for non-bug entities. After the
+transition applies, only the checkout Shark created is removed.
+
 ### How `shark run` reads a worker reply
 
 For a worker step with the `legacy` result contract, `shark run` takes the

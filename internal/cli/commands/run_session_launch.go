@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"io"
 	"path/filepath"
 	"time"
 
@@ -11,29 +10,6 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 )
-
-// runCheckout is a worktree this invocation created. A nil value means none.
-type runCheckout struct {
-	creator    runner.WorktreeCreator
-	path       string
-	entityType string
-}
-
-// cleanup retains a bug worktree for evidence and review and removes any
-// other automatically created one. Warnings go to the supplied writer, which
-// production passes as stderr so `--json` stdout stays machine-readable.
-func (c *runCheckout) cleanup(warn io.Writer) {
-	if c == nil {
-		return
-	}
-	if c.entityType == "bug" {
-		fmt.Fprintf(warn, "bug worktree retained for evidence and review: %s\n", c.path)
-		return
-	}
-	if err := c.creator.RemoveWorktree(context.Background(), c.path); err != nil {
-		fmt.Fprintf(warn, "warning: failed to remove worktree %s: %v\n", c.path, err)
-	}
-}
 
 // launch resolves the working directory, builds the controller and runs it.
 func (s *runInvocation) launch() error {

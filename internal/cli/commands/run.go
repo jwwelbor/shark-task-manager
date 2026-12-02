@@ -138,7 +138,18 @@ Examples:
   shark run CC-001               # Run a change card
   shark run E07-F01-001 --dry-run    # Preview actions without dispatching
   shark run E07-F01-001 --verbose    # Show detailed stage progress
-  shark run E07-F01-001 --worktree   # Run agent in an isolated git worktree`,
+  shark run E07-F01-001 --worktree   # Run agent in an isolated git worktree
+
+Research gates read the worker's report from the checkout the worker used
+(--workdir or --worktree) for non-bug entities too. If an accepted result
+cannot apply its transition, an automatically created worktree is kept and
+the entity key, per-stage run ID and checkout path are printed with:
+
+  shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
+
+The resume uses the checkout recorded in the run, so --workdir is rejected
+with --resume-run for non-bug entities. After the transition applies, only
+the checkout Shark created is removed; a --workdir you selected is untouched.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runRun,
 }

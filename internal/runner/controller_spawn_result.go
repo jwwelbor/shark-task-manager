@@ -169,6 +169,7 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 	var gateStatus *gaterun.StatusProjection
 	toStatus, gateStatus, err := c.ingestGateResultForDispatch(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
 	if err != nil {
+		stage.result.Outstanding = outstandingFor(stage)
 		return stage.fail(ctx, "gate_ingest", err.Error())
 	}
 	if gateStatus != nil && len(stage.result.Stages) > 0 {
@@ -224,4 +225,27 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {
 	return opts.EntityType == "bug" && opts.WorkingDir != "" &&
 		c.workflowSvc.ForLevel("bug").NormalizeStatus(status) == "research"
+}
+
+// outstandingFor reports the accepted-result handoff when a non-bug research
+// run bound a selected checkout and persisted a result whose transition has
+// not applied, so the caller keeps that checkout until a resume finishes it.
+// A failure before anything was persisted leaves nothing to resume.
+func outstandingFor(stage spawnStage) *OutstandingTransition {
+	binding := stage.opts.ResearchCheckout
+	if binding == nil {
+		return nil
+	}
+	runID := gateStageRunID(stage.opts.RunID, stage.key, stage.stageN)
+	dir, err := gaterun.RunDir(stage.opts.ProjectRoot, runID)
+	if err != nil {
+		return nil
+	}
+	if _, exists, err := gaterun.ReadIdentity(dir); err != nil || !exists {
+		return nil
+	}
+	if state, exists, err := gaterun.LoadOperationState(dir); err == nil && exists && state.PersistenceState == gaterun.PersistenceStateTransitioned {
+		return nil
+	}
+	return &OutstandingTransition{EntityKey: stage.key, RunID: runID, CheckoutPath: binding.Root}
 }

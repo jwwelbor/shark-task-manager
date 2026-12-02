@@ -137,6 +137,19 @@ type RunResult struct {
 	// QuestionBlock is the optional compact I-03 handoff when a directly
 	// linked open blocking Question pauses this run before dispatch work.
 	QuestionBlock *services.QuestionBlock `json:"question_block,omitempty"`
+
+	// Outstanding names an accepted worker result whose research transition
+	// did not apply. The result and the selected checkout it reads from are
+	// kept so `--resume-run` can finish the transition.
+	Outstanding *OutstandingTransition `json:"outstanding_transition,omitempty"`
+}
+
+// OutstandingTransition identifies the entity, per-stage run and checkout of
+// an accepted result that still has to be applied.
+type OutstandingTransition struct {
+	EntityKey    string `json:"entity_key"`
+	RunID        string `json:"run_id"`
+	CheckoutPath string `json:"checkout_path"`
 }
 
 // StageLog captures per-stage execution details.
