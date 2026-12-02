@@ -40,20 +40,20 @@ func TestB112UnlinkValidatesBeforeStorage(t *testing.T) {
 		name string
 		kind models.EntityType
 		id   int64
-		want error
+		want string
 	}{
-		{"invalid type", "project", 452, ErrInvalidEntityType},
-		{"zero id", models.EntityTypeTask, 0, ErrInvalidEntityID},
-		{"negative id", models.EntityTypeTask, -1, ErrInvalidEntityID},
-		{"type first", "project", 0, ErrInvalidEntityType},
+		{"invalid type", "project", 452, `invalid entity type: "project"`},
+		{"zero id", models.EntityTypeTask, 0, "entity_id must be positive, got 0"},
+		{"negative id", models.EntityTypeTask, -1, "entity_id must be positive, got -1"},
+		{"type first", "project", 0, `invalid entity type: "project"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.ErrorIs(t, repo.Unlink(context.Background(), tc.kind, tc.id, 563), tc.want)
+			require.EqualError(t, repo.Unlink(context.Background(), tc.kind, tc.id, 563), tc.want)
 			require.Zero(t, connector.attempts)
 		})
 	}
 	err := repo.Unlink(context.Background(), models.EntityTypeTask, 452, 563)
-	require.ErrorIs(t, err, storageErr)
+	requireUnlinkError(t, err, storageErr, unlinkBeginPrefix+storageErr.Error())
 	require.Equal(t, 1, connector.attempts)
 }

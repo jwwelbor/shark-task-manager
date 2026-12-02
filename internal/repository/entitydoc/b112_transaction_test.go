@@ -13,8 +13,13 @@ import (
 )
 
 const (
-	unlinkTargetID     = 4582
-	unlinkCallerMarker = "B112 unlink caller"
+	unlinkTargetID       = 4582
+	unlinkCallerMarker   = "B112 unlink caller"
+	unlinkBeginPrefix    = "begin association removal transaction: "
+	unlinkDeletePrefix   = "delete entity association: "
+	unlinkVerifyPrefix   = "verify entity association removal: "
+	unlinkCommitPrefix   = "commit association removal transaction: "
+	unlinkRollbackPrefix = "rollback association removal transaction: "
 )
 
 func seedUnlinkTarget(t *testing.T, writer *sql.DB) (*EntityDocumentRepository, int64) {
@@ -62,7 +67,7 @@ func TestB112UnlinkCancellationInVerificationRollsBackAfterSuccessfulDelete(t *t
 	}
 	repo := openTracedUnlinkRepo(t, path, trace)
 	err := repo.Unlink(ctx, models.EntityTypeTask, unlinkTargetID, docID)
-	requireUnlinkError(t, err, ErrUnlinkVerify, context.Canceled)
+	requireUnlinkError(t, err, context.Canceled, unlinkVerifyPrefix+context.Canceled.Error())
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	waitForUnlinkRollback(t, trace)
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "rollback", "rollback completed"}, trace.operationNames())
@@ -85,7 +90,7 @@ func TestB112UnlinkCancellationReturnedByDeleteRollsBack(t *testing.T) {
 	}
 	repo := openTracedUnlinkRepo(t, path, trace)
 	err := repo.Unlink(ctx, models.EntityTypeTask, unlinkTargetID, docID)
-	requireUnlinkError(t, err, ErrUnlinkDelete, context.Canceled)
+	requireUnlinkError(t, err, context.Canceled, unlinkDeletePrefix+context.Canceled.Error())
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	waitForUnlinkRollback(t, trace)
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "rollback", "rollback completed"}, trace.operationNames())
@@ -114,7 +119,7 @@ func TestB112UnlinkVerificationFailureCompletesRollbackBeforeReturning(t *testin
 	trace := &unlinkDriverTrace{verify: func(context.Context) error { return verifyErr }}
 	repo := openTracedUnlinkRepo(t, path, trace)
 	err := repo.Unlink(ctx, models.EntityTypeTask, unlinkTargetID, docID)
-	requireUnlinkError(t, err, ErrUnlinkVerify, verifyErr)
+	requireUnlinkError(t, err, verifyErr, unlinkVerifyPrefix+verifyErr.Error())
 	require.NoError(t, ctx.Err())
 	require.Equal(t, []string{"begin", "delete", "delete succeeded", "verify", "rollback", "rollback completed"}, trace.operationNames())
 	assertUnlinkCallerSteps(t, trace, ctx)
@@ -125,33 +130,31 @@ func TestB112UnlinkStopsBeforeVerificationOnBeginOrDeleteFailure(t *testing.T) {
 	beginErr := errors.New("injected begin failure")
 	deleteErr := errors.New("injected delete failure")
 	rollbackErr := errors.New("injected rollback failure")
+	deleteText := unlinkDeletePrefix + deleteErr.Error()
+	rollbackText := unlinkRollbackPrefix + rollbackErr.Error()
 	for _, tc := range []struct {
 		name      string
 		begin     error
 		delete    error
 		rollback  error
 		wantErr   error
-		stage     error
+		wantText  string
 		wantSteps []string
 	}{
-		{"begin", beginErr, nil, nil, beginErr, ErrUnlinkBegin, []string{"begin"}},
-		{"delete", nil, deleteErr, nil, deleteErr, ErrUnlinkDelete, []string{"begin", "delete", "rollback", "rollback completed"}},
-		{"delete and rollback", nil, deleteErr, rollbackErr, deleteErr, ErrUnlinkDelete, []string{"begin", "delete", "rollback", "rollback completed"}},
+		{"begin", beginErr, nil, nil, beginErr, unlinkBeginPrefix + beginErr.Error(), []string{"begin"}},
+		{"delete", nil, deleteErr, nil, deleteErr, deleteText, []string{"begin", "delete", "rollback", "rollback completed"}},
+		{"delete and rollback", nil, deleteErr, rollbackErr, deleteErr, deleteText + "\n" + rollbackText, []string{"begin", "delete", "rollback", "rollback completed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, path := newUnlinkTestDatabase(t)
 			trace := &unlinkDriverTrace{beginErr: tc.begin, deleteErr: tc.delete, rollbackErr: tc.rollback}
 			repo := openTracedUnlinkRepo(t, path, trace)
 			err := repo.Unlink(context.Background(), models.EntityTypeTask, unlinkTargetID, 563)
-			requireUnlinkError(t, err, tc.stage, tc.wantErr)
+			requireUnlinkError(t, err, tc.wantErr, tc.wantText)
 			require.Equal(t, tc.wantSteps, trace.operationNames())
-			if tc.rollback == nil {
-				require.ErrorIs(t, err, tc.stage)
-				return
+			if tc.rollback != nil {
+				require.ErrorIs(t, err, tc.rollback)
 			}
-			require.ErrorIs(t, err, rollbackErr)
-			require.ErrorIs(t, err, tc.stage)
-			require.ErrorIs(t, err, ErrUnlinkRollback)
 		})
 	}
 }
@@ -164,9 +167,9 @@ func assertUnlinkRollbackAndRetry(t *testing.T, repo *EntityDocumentRepository, 
 	require.Empty(t, readUnlinkAssociations(t, path, docID, docID))
 }
 
-func requireUnlinkError(t *testing.T, err error, stage, cause error) {
+func requireUnlinkError(t *testing.T, err, cause error, wantText string) {
 	t.Helper()
 	require.ErrorIs(t, err, cause)
 	require.NotErrorIs(t, err, sql.ErrTxDone)
-	require.ErrorIs(t, err, stage)
+	require.EqualError(t, err, wantText)
 }

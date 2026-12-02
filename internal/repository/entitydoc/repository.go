@@ -16,17 +16,6 @@ type EntityDocumentRepository struct {
 	db *dbconn.DB
 }
 
-var (
-	ErrInvalidEntityType      = errors.New("invalid entity type")
-	ErrInvalidEntityID        = errors.New("entity_id must be positive")
-	ErrUnlinkBegin            = errors.New("begin association removal transaction:")
-	ErrUnlinkDelete           = errors.New("delete entity association:")
-	ErrUnlinkVerify           = errors.New("verify entity association removal:")
-	ErrUnlinkCommit           = errors.New("commit association removal transaction:")
-	ErrUnlinkRollback         = errors.New("rollback association removal transaction:")
-	ErrUnlinkAssociationStays = errors.New("entity association remains after delete")
-)
-
 // NewEntityDocumentRepository creates a new EntityDocumentRepository
 func NewEntityDocumentRepository(db *dbconn.DB) *EntityDocumentRepository {
 	return &EntityDocumentRepository{db: db}
@@ -35,7 +24,7 @@ func NewEntityDocumentRepository(db *dbconn.DB) *EntityDocumentRepository {
 // validateEntityType checks that the entity type is valid
 func validateEntityType(entityType models.EntityType) error {
 	if !models.ValidEntityTypes[entityType] {
-		return fmt.Errorf("%w: %q", ErrInvalidEntityType, entityType)
+		return fmt.Errorf("invalid entity type: %q", entityType)
 	}
 	return nil
 }
@@ -43,7 +32,7 @@ func validateEntityType(entityType models.EntityType) error {
 // validateEntityID checks that the entity ID is positive
 func validateEntityID(entityID int64) error {
 	if entityID <= 0 {
-		return fmt.Errorf("%w, got %d", ErrInvalidEntityID, entityID)
+		return fmt.Errorf("entity_id must be positive, got %d", entityID)
 	}
 	return nil
 }
@@ -85,7 +74,7 @@ func (r *EntityDocumentRepository) Unlink(ctx context.Context, entityType models
 
 	tx, err := r.db.BeginTxContext(ctx)
 	if err != nil {
-		return fmt.Errorf("%w %w", ErrUnlinkBegin, err)
+		return fmt.Errorf("begin association removal transaction: %w", err)
 	}
 	defer preserveAssociationRollbackError(tx, &resultErr)
 
@@ -93,14 +82,14 @@ func (r *EntityDocumentRepository) Unlink(ctx context.Context, entityType models
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("%w %w", ErrUnlinkCommit, err)
+		return fmt.Errorf("commit association removal transaction: %w", err)
 	}
 	return nil
 }
 
 func preserveAssociationRollbackError(tx *sql.Tx, resultErr *error) {
 	if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-		*resultErr = errors.Join(*resultErr, fmt.Errorf("%w %w", ErrUnlinkRollback, rollbackErr))
+		*resultErr = errors.Join(*resultErr, fmt.Errorf("rollback association removal transaction: %w", rollbackErr))
 	}
 }
 
@@ -112,7 +101,7 @@ func deleteAndVerifyAssociation(ctx context.Context, tx *sql.Tx, entityType mode
 
 	_, err := tx.ExecContext(ctx, deleteQuery, entityType, entityID, documentID)
 	if err != nil {
-		return fmt.Errorf("%w %w", ErrUnlinkDelete, err)
+		return fmt.Errorf("delete entity association: %w", err)
 	}
 
 	var remains bool
@@ -123,10 +112,10 @@ func deleteAndVerifyAssociation(ctx context.Context, tx *sql.Tx, entityType mode
 		)
 	`
 	if err := tx.QueryRowContext(ctx, verifyQuery, entityType, entityID, documentID).Scan(&remains); err != nil {
-		return fmt.Errorf("%w %w", ErrUnlinkVerify, err)
+		return fmt.Errorf("verify entity association removal: %w", err)
 	}
 	if remains {
-		return fmt.Errorf("%w (type=%s, entity_id=%d, document_id=%d)", ErrUnlinkAssociationStays, entityType, entityID, documentID)
+		return fmt.Errorf("entity association remains after delete (type=%s, entity_id=%d, document_id=%d)", entityType, entityID, documentID)
 	}
 	return nil
 }
