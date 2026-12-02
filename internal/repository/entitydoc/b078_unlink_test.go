@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -117,6 +119,7 @@ func TestEntityDocumentRepoUnlinkHonorsCancelledCallerContext(t *testing.T) {
 func TestEntityDocumentRepoUnlinkCancellationDuringDeleteRollsBack(t *testing.T) {
 	registerB078CancelUnlinkFunction(t)
 	writer, path := newUnlinkTestDatabase(t)
+	writer.SetMaxOpenConns(1)
 	repo, docID := seedUnlinkTarget(t, writer)
 	before := readUnlinkAssociations(t, path, docID, docID)
 	require.Len(t, before, 1, "one original association must be present")
@@ -148,11 +151,24 @@ func TestEntityDocumentRepoUnlinkCancellationDuringDeleteRollsBack(t *testing.T)
 	require.True(t, strings.HasPrefix(err.Error(), unlinkDeleteError) ||
 		strings.HasPrefix(err.Error(), unlinkVerifyError), "unexpected operation: %v", err)
 
+	require.NoError(t, waitForUnlinkWriter(writer))
 	require.Equal(t, before, readUnlinkAssociations(t, path, docID, docID))
 	requireB078ExecNoError(t, writer, "DROP TRIGGER b078_cancel_during_delete")
 	require.NoError(t, repo.Unlink(context.Background(), models.EntityTypeTask, unlinkTargetID, docID))
 	require.Empty(t, readUnlinkAssociations(t, path, docID, docID))
 	t.Logf("validated cancellation, rollback state and retry: %v", err)
+}
+
+func waitForUnlinkWriter(writer *sql.DB) error {
+	// A canceled transaction can return before database/sql finishes rollback.
+	// Acquiring the fixture's only writer waits for that connection to return.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := writer.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("wait for SQLite writer release: %w", err)
+	}
+	return conn.Close()
 }
 
 func TestEntityDocumentRepoUnlinkCommitFailureRollsBackAssociation(t *testing.T) {
@@ -233,10 +249,22 @@ func newUnlinkTestDatabase(t *testing.T) (*sql.DB, string) {
 func readUnlinkAssociations(t *testing.T, path string, docID, siblingDocID int64) []associationSnapshot {
 	t.Helper()
 	// Open a distinct SQLite connection for each read of committed state.
-	reader, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
-	require.NoError(t, err)
+	reader := openUnlinkSnapshotReader(t, path)
 	defer func() { require.NoError(t, reader.Close()) }()
-	rows, err := reader.QueryContext(context.Background(), `
+	return queryUnlinkAssociations(t, reader, docID, siblingDocID)
+}
+
+func openUnlinkSnapshotReader(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), OmitHost: true, RawQuery: "mode=ro"}
+	reader, err := sql.Open("sqlite", uri.String())
+	require.NoError(t, err)
+	return reader
+}
+
+func queryUnlinkAssociations(t *testing.T, database *sql.DB, docID, siblingDocID int64) []associationSnapshot {
+	t.Helper()
+	rows, err := database.QueryContext(context.Background(), `
 		SELECT id, entity_type, entity_id, document_id, link_type, created_at
 		FROM entity_documents WHERE document_id IN (?, ?) ORDER BY entity_type, entity_id, document_id`, docID, siblingDocID)
 	require.NoError(t, err)

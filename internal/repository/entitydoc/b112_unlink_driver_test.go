@@ -25,12 +25,13 @@ type unlinkStep struct {
 // unlinkDriverTrace records real SQLite transaction operations. database/sql can
 // invoke Rollback on its own goroutine when the transaction context is canceled.
 type unlinkDriverTrace struct {
-	beginErr    error
-	deleteErr   error
-	afterDelete func(context.Context) error
-	verify      func(context.Context) error
-	rollbackErr error
-	rolledBack  chan struct{}
+	beginErr       error
+	deleteErr      error
+	afterDelete    func(context.Context) error
+	verify         func(context.Context) error
+	beforeRollback func()
+	rollbackErr    error
+	rolledBack     chan struct{}
 
 	mu    sync.Mutex
 	steps []unlinkStep
@@ -128,6 +129,9 @@ func (tx *unlinkTx) Commit() error {
 
 func (tx *unlinkTx) Rollback() error {
 	tx.trace.record("rollback", nil)
+	if tx.trace.beforeRollback != nil {
+		tx.trace.beforeRollback()
+	}
 	if err := tx.Tx.Rollback(); err != nil {
 		return err
 	}
