@@ -15,8 +15,11 @@ const markerBytes = 16
 
 func ensureMarker(admin *os.Root) (string, error) {
 	marker, err := readMarker(admin)
-	if err == nil || !errors.Is(err, os.ErrNotExist) {
-		return marker, err
+	if err == nil {
+		return marker, syncMarkerDirectory(admin)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 	var raw [markerBytes]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -26,7 +29,11 @@ func ensureMarker(admin *os.Root) (string, error) {
 	if err := publishMarker(admin, marker); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", fmt.Errorf("publish checkout marker: %w", err)
 	}
-	return readMarker(admin)
+	marker, err = readMarker(admin)
+	if err != nil {
+		return "", err
+	}
+	return marker, syncMarkerDirectory(admin)
 }
 
 func readMarker(admin *os.Root) (string, error) {

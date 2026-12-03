@@ -71,28 +71,18 @@ func seedPreChangePendingResearch(t *testing.T, r *researchrig.Rig, runID string
 // resumeBranch drives one of the two --resume-run branches against a rig.
 type resumeBranch func(t *testing.T, r *researchrig.Rig, runID string) (*resumeRunOutput, error)
 
-func setResumeGlobals(t *testing.T, r *researchrig.Rig, runID string) {
-	t.Helper()
-	oldID, oldSession := runResumeID, runSession
-	oldWF, oldCo, oldTr := runResumeWorkflowServiceOverride, runResumeCoordinatorOverride, runResumeTransitionerOverride
-	t.Cleanup(func() {
-		runResumeID, runSession = oldID, oldSession
-		runResumeWorkflowServiceOverride, runResumeCoordinatorOverride, runResumeTransitionerOverride = oldWF, oldCo, oldTr
-	})
-	runResumeID, runSession = runID, "sess-resume"
-	runResumeCoordinatorOverride = r.Coordinator
-	runResumeWorkflowServiceOverride = &fakeGateStepResolver{resultContract: "gate_result_v1", outcomes: b119ResumeOutcomes, outcomeRoles: b119ResumeRoles}
-	runResumeTransitionerOverride = &fakeParityTransitioner{status: map[string]string{researchrig.Key: "research"},
-		outcomes: b119ResumeOutcomes, resultContract: "gate_result_v1", outcomeRoles: b119ResumeRoles}
+func resumeTestDeps(r *researchrig.Rig, runID string) resumeIngestDeps {
+	return resumeIngestDeps{runID: runID, session: "sess-resume", coordinator: r.Coordinator,
+		resolver:     &fakeGateStepResolver{resultContract: "gate_result_v1", outcomes: b119ResumeOutcomes, outcomeRoles: b119ResumeRoles},
+		transitioner: &fakeParityTransitioner{status: map[string]string{researchrig.Key: "research"}, outcomes: b119ResumeOutcomes, resultContract: "gate_result_v1", outcomeRoles: b119ResumeRoles}}
 }
 
 func resumeInitialized(t *testing.T, r *researchrig.Rig, runID string) (*resumeRunOutput, error) {
 	t.Helper()
-	setResumeGlobals(t, r, runID)
 	out, decision, err := resolveResumeStatusAndDecision(r.Parent, runID, "feature", researchrig.Key, time.Now())
 	require.NoError(t, err)
 	require.NotNil(t, decision.State, "initialized branch: operation state exists")
-	return out, resumeGateIngestIfConfigured(context.Background(), r.Parent, "feature", researchrig.Key, decision, out)
+	return out, resumeGateIngestIfConfiguredWithDeps(context.Background(), r.Parent, "feature", researchrig.Key, decision, out, resumeTestDeps(r, runID))
 }
 
 func resumeUninitialized(t *testing.T, r *researchrig.Rig, runID string) (*resumeRunOutput, error) {
@@ -100,11 +90,10 @@ func resumeUninitialized(t *testing.T, r *researchrig.Rig, runID string) (*resum
 	dir, err := gaterun.RunDir(r.Parent, runID)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(filepath.Join(dir, "operation-state.json")))
-	setResumeGlobals(t, r, runID)
 	out, decision, err := resolveResumeStatusAndDecision(r.Parent, runID, "feature", researchrig.Key, time.Now())
 	require.NoError(t, err)
 	require.Nil(t, decision.State, "state-absent branch")
-	return out, resumeGateIngestForUninitializedState(context.Background(), r.Parent, "feature", researchrig.Key, decision, out)
+	return out, resumeGateIngestForUninitializedStateWithDeps(context.Background(), r.Parent, "feature", researchrig.Key, decision, out, resumeTestDeps(r, runID))
 }
 
 type resumeCase struct {
@@ -124,6 +113,7 @@ var b119ResumeCases = []resumeCase{
 func runResumeCases(t *testing.T, branch resumeBranch) {
 	for _, c := range b119ResumeCases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			r := researchrig.New(t)
 			workdir := ""
 			if c.selected {

@@ -34,9 +34,9 @@ func checkFreshResearchBinding(ctx context.Context, req GateIngestRequest, bindi
 	if err != nil {
 		return err
 	}
-	_, exists, err := gaterun.ReadIdentity(dir)
-	if err != nil || exists {
-		return err // Existing operations use their saved identity and replay rules.
+	_, accepted, err := gaterun.ReadResult(dir)
+	if err != nil || accepted {
+		return err // Accepted operations use their saved identity and replay rules.
 	}
 	handle, err := binding.Open(ctx)
 	if err != nil {

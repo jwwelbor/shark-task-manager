@@ -33,6 +33,19 @@ type Binding struct {
 // Bind records the registration of the project at root. The marker is created
 // once per registration and reused afterwards.
 func Bind(ctx context.Context, root string) (Binding, error) {
+	return bind(ctx, root, nil)
+}
+
+// BindMatching binds only the project directory observed during selection.
+// It checks before creating a registration marker.
+func BindMatching(ctx context.Context, root string, selected os.FileInfo) (Binding, error) {
+	if selected == nil {
+		return Binding{}, fmt.Errorf("%w: missing selected directory identity", ErrMismatch)
+	}
+	return bind(ctx, root, selected)
+}
+
+func bind(ctx context.Context, root string, selected os.FileInfo) (Binding, error) {
 	canonical, gitDir, err := locate(ctx, root)
 	if err != nil {
 		return Binding{}, err
@@ -43,6 +56,12 @@ func Bind(ctx context.Context, root string) (Binding, error) {
 		return Binding{}, err
 	}
 	defer func() { _ = project.Close() }()
+	if selected != nil {
+		current, err := project.Stat(".")
+		if err != nil || !os.SameFile(selected, current) {
+			return Binding{}, fmt.Errorf("%w: selected project changed before binding", ErrMismatch)
+		}
+	}
 	admin, err := binding.openRegistration(ctx, project)
 	if err != nil {
 		return Binding{}, err
@@ -83,8 +102,11 @@ func (b Binding) verify(ctx context.Context, handle *os.Root) error {
 	}
 	defer func() { _ = admin.Close() }()
 	marker, err := readMarker(admin)
-	if err != nil || marker != b.Marker {
-		return fmt.Errorf("%w: registration marker is missing or different", ErrMismatch)
+	if err != nil {
+		return fmt.Errorf("%w: registration marker: %w", ErrMismatch, err)
+	}
+	if marker != b.Marker {
+		return fmt.Errorf("%w: registration marker is different", ErrMismatch)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
@@ -26,6 +27,7 @@ type runCheckout struct {
 	path       string
 	entityType string
 	binding    checkout.Binding
+	branch     string
 	active     *os.File
 }
 
@@ -50,7 +52,9 @@ func (c *runCheckout) cleanup(warn io.Writer, projectRoot string, result *runner
 		c.retainForResume(warn, result.Outstanding)
 		return
 	}
-	if err := c.cleanupOwned(context.Background(), projectRoot); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := c.cleanupOwned(ctx, projectRoot); err != nil {
 		fmt.Fprintf(warn, "warning: %v\n", err)
 	}
 }
@@ -73,6 +77,11 @@ func (c *runCheckout) publishOwner(ctx context.Context, projectRoot string) erro
 	defer func() { _ = journal.Close() }()
 	if err := c.binding.VerifyCreatedWorktree(ctx, c.path); err != nil {
 		return err
+	}
+	if c.branch != "" {
+		if err := c.binding.VerifyCreatedProvenance(ctx, projectRoot, c.branch); err != nil {
+			return err
+		}
 	}
 	c.active, err = journal.HoldCreator()
 	if err != nil {

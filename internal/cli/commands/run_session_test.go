@@ -35,13 +35,13 @@ func (c *recordingCreator) RemoveWorktree(_ context.Context, path string) error 
 func TestRunInvocationTeardownReadsFinalState(t *testing.T) {
 	root := t.TempDir()
 	mock := &mockRunClaimService{}
-	s := &runInvocation{ctx: context.Background(), runID: "run-td-1", key: "E01-F01-001"}
+	s := &runInvocation{runID: "run-td-1", key: "E01-F01-001"}
 	s.rec = runner.NewLivenessRecorder(root, s.runID, s.key, false, s.start)
 	s.lease = &activeRunLease{svc: mock, entityType: "task", entityKey: s.key, sessionID: "sid"}
 
 	// Set AFTER the recorder and lease exist, as launch does.
 	s.result = &runner.RunResult{EntityKey: s.key, Outcome: "completed", FinalStatus: "done"}
-	s.teardown(&bytes.Buffer{})
+	s.teardown(context.Background(), &bytes.Buffer{})
 
 	if len(mock.releases) != 1 || mock.releases[0].outcome != "completed" {
 		t.Fatalf("lease released with %+v, want outcome completed", mock.releases)
@@ -57,9 +57,9 @@ func TestRunInvocationTeardownReadsFinalState(t *testing.T) {
 
 func TestRunInvocationTeardownWithoutResultReportsFailure(t *testing.T) {
 	mock := &mockRunClaimService{}
-	s := &runInvocation{ctx: context.Background(), runID: "run-td-2", key: "E01-F01-001"}
+	s := &runInvocation{runID: "run-td-2", key: "E01-F01-001"}
 	s.lease = &activeRunLease{svc: mock, entityType: "task", entityKey: s.key, sessionID: "sid"}
-	s.teardown(&bytes.Buffer{})
+	s.teardown(context.Background(), &bytes.Buffer{})
 	if len(mock.releases) != 1 || mock.releases[0].outcome != "failed" {
 		t.Fatalf("a run that never produced a result must release as failed, got %+v", mock.releases)
 	}
@@ -73,11 +73,11 @@ func TestRunInvocationBeginLeavesLogForEarlyStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
-	s := &runInvocation{ctx: context.Background(), runID: "run-begin-1", key: "E01-F01-001", entityType: "task"}
+	s := &runInvocation{runID: "run-begin-1", key: "E01-F01-001", entityType: "task"}
 	if err := s.begin(); err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	s.teardown(&bytes.Buffer{})
+	s.teardown(context.Background(), &bytes.Buffer{})
 	if s.rec == nil {
 		t.Fatal("begin must create the recorder")
 	}
@@ -154,11 +154,11 @@ func TestRunInvocationControllerDepsWireGateIngestAndResolver(t *testing.T) {
 }
 
 func TestRunInvocationRunOptionsCarryHarnessOverrideAndLease(t *testing.T) {
-	s := &runInvocation{ctx: context.Background(), runID: "r", entityType: "task",
+	s := &runInvocation{runID: "r", entityType: "task",
 		harness: services.HarnessIdentity{Type: "codex"}}
 	s.rec = runner.NewLivenessRecorder("", "r", "k", false, s.start)
 	s.lease = &activeRunLease{sessionID: "sid"}
-	opts, _ := s.runOptions("/p", "/w")
+	opts, _ := s.runOptions(context.Background(), "/p", "/w")
 	if opts.HarnessOverride.Type != "codex" || opts.SessionID != "sid" || opts.WorkingDir != "/w" || opts.Progress == nil {
 		t.Fatalf("run options lost wiring: %+v", opts)
 	}

@@ -81,6 +81,18 @@ jobs:
       - name: Test native file operations
         run: go test ./internal/fileops
 
+      - name: Test Windows checkout marker binding
+        if: matrix.go-os == 'windows'
+        run: go test ./internal/checkout -run '^TestB119WindowsMarkerBindingAndReuse$' -count=1
+
+      - name: Test Windows worktree creation and cleanup
+        if: matrix.go-os == 'windows'
+        run: go test ./internal/runner -run '^TestB119(OwnedWorktreeCreationAndCleanup|OwnedWorktreeOrdinaryCleanup|R10RemovalRetriesAnInterruptedQuarantine)$' -count=1
+
+      - name: Test Windows resumed cleanup
+        if: matrix.go-os == 'windows'
+        run: go test ./internal/cli/commands -run '^TestB119ResumedReaperRemovesOwnedWorktree$' -count=1
+
       - name: Build shark CLI
         env:
           GOOS: ${{ matrix.go-os }}

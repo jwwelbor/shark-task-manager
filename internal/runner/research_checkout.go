@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -21,13 +20,19 @@ func (c *RunController) bindResearchCheckout(ctx context.Context, opts RunOption
 	if !researchActionCanTransition(action) || !services.CanReadResearchAt(c.workflowSvc.ForLevel(opts.EntityType), status) {
 		return opts, nil
 	}
+	if opts.CreatedWorktree == nil {
+		project, binding, parent, err := selectResearchCheckout(ctx, opts.ProjectRoot, opts.WorkingDir)
+		if err != nil {
+			return opts, fmt.Errorf("research working directory: %w", err)
+		}
+		opts.WorkingDir = project
+		opts.ResearchCheckout = binding
+		opts.researchParentSelected = parent
+		return opts, nil
+	}
 	project, err := researchLaunchProject(ctx, opts)
 	if err != nil {
 		return opts, fmt.Errorf("research working directory: %w", err)
-	}
-	parent, err := canonicalBugProject(opts.ProjectRoot)
-	if err != nil {
-		return opts, fmt.Errorf("resolve parent project: %w", err)
 	}
 	opts.WorkingDir = project
 	if opts.CreatedWorktree != nil {
@@ -41,16 +46,7 @@ func (c *RunController) bindResearchCheckout(ctx context.Context, opts RunOption
 		opts.ResearchCheckout = &binding
 		return opts, nil
 	}
-	if project == parent {
-		opts.researchParentSelected = true
-		return opts, nil
-	}
-	binding, err := checkout.Bind(ctx, project)
-	if err != nil {
-		return opts, fmt.Errorf("bind research checkout %q: %w", project, err)
-	}
-	opts.ResearchCheckout = &binding
-	return opts, nil
+	return opts, fmt.Errorf("created research checkout binding is missing")
 }
 
 func needsResearchBinding(opts RunOptions) bool {

@@ -19,7 +19,6 @@ import (
 // fields when it runs, never when it is deferred, so the final result,
 // lease and recorder are the ones that exist at return time.
 type runInvocation struct {
-	ctx        context.Context
 	args       []string
 	obs        config.ObservabilityConfig
 	runID      string
@@ -38,7 +37,7 @@ type runInvocation struct {
 }
 
 func newRunInvocation(cmd *cobra.Command, args []string) *runInvocation {
-	s := &runInvocation{ctx: cmd.Context(), args: args, runID: generateRunID()}
+	s := &runInvocation{args: args, runID: generateRunID()}
 	if cfg, err := cli.GetConfig(); err == nil {
 		s.obs = cfg.GetObservability()
 	}
@@ -55,11 +54,11 @@ func runRun(cmd *cobra.Command, args []string) error {
 	if err := s.begin(); err != nil {
 		return err
 	}
-	defer s.teardown(os.Stderr)
-	if paused, err := s.prepare(); paused || err != nil {
+	defer s.teardown(cmd.Context(), os.Stderr)
+	if paused, err := s.prepare(cmd.Context()); paused || err != nil {
 		return err
 	}
-	return s.launch()
+	return s.launch(cmd.Context())
 }
 
 // shortCircuit resolves the entity and handles the surfaces that never
@@ -71,7 +70,7 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 	}
 	s.entityType, s.key = entityType, normalizedKey
 	if runResumeID != "" {
-		return true, runResumeRun(s.ctx, entityType, normalizedKey)
+		return true, runResumeRun(cmd.Context(), entityType, normalizedKey)
 	}
 	if entityType == "bug" {
 		if err := config.ValidateBugEvidenceRoutes(cli.GetWorkflowService().ForLevel("bug").GetWorkflow()); err != nil {
@@ -108,7 +107,7 @@ func (s *runInvocation) begin() error {
 
 // teardown releases everything begin and launch acquired, in reverse order of
 // acquisition: the checkout, the recorder, the lease, then run.end.
-func (s *runInvocation) teardown(warn io.Writer) {
+func (s *runInvocation) teardown(ctx context.Context, warn io.Writer) {
 	s.checkout.cleanup(warn, s.project, s.result)
 	if s.rec != nil {
 		s.rec.Stop()
@@ -127,7 +126,7 @@ func (s *runInvocation) teardown(warn io.Writer) {
 	if r == nil {
 		r = &runner.RunResult{EntityKey: s.key, Outcome: "failed", Error: "run did not complete"}
 	}
-	emitRunEnd(s.ctx, s.obs, s.runID, r, time.Since(s.start).Milliseconds())
+	emitRunEnd(ctx, s.obs, s.runID, r, time.Since(s.start).Milliseconds())
 }
 
 // pause records a paused result and prints it.

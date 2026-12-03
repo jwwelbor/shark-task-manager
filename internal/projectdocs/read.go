@@ -26,6 +26,9 @@ func ReadBounded(rootPath, path string, limit int64) ([]byte, error) {
 // ReadBoundedRoot reads a regular file through an already verified root
 // handle. Links that leave the root are rejected by the handle.
 func ReadBoundedRoot(root *os.Root, path string, limit int64) ([]byte, error) {
+	if root == nil {
+		return nil, fmt.Errorf("evidence root is nil")
+	}
 	if !filepath.IsLocal(path) {
 		return nil, fmt.Errorf("evidence path must be local")
 	}

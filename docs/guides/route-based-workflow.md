@@ -140,6 +140,9 @@ can use a research report runs. The gate reads the report from that checkout,
 including uncommitted reports, and takes the catalog from the parent project.
 The binding is stored in the run identity, so a resume reads the same checkout
 and rejects a re-created checkout at the same path.
+On Linux, Shark syncs the registration marker's directory before accepting the
+binding. On Windows, the marker directory is not synced; a sudden power loss
+may leave a pending run unable to verify its original checkout.
 If an entity enters research during a stage whose selected checkout was
 unbound, the transition stops. Run again from the current status so the
 research stage binds its checkout before dispatch.

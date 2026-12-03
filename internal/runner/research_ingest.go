@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
@@ -126,15 +127,36 @@ func verifyRequestedReplayDir(ctx context.Context, req GateIngestRequest, stored
 
 // bindResearchDir resolves and binds a selected directory of a fresh run.
 func bindResearchDir(ctx context.Context, parentProject, workingDir string) (*checkout.Binding, error) {
-	project, isParent, err := resolveResearchDir(ctx, parentProject, workingDir)
-	if err != nil || isParent {
-		return nil, err
-	}
-	binding, err := checkout.Bind(ctx, project)
+	_, binding, _, err := selectResearchCheckout(ctx, parentProject, workingDir)
+	return binding, err
+}
+
+func selectResearchCheckout(ctx context.Context, parentProject, workingDir string) (string, *checkout.Binding, bool, error) {
+	selected, err := os.OpenRoot(workingDir)
 	if err != nil {
-		return nil, fmt.Errorf("bind research checkout %q: %w", project, err)
+		return "", nil, false, fmt.Errorf("find candidate repository: %w", err)
 	}
-	return &binding, nil
+	defer func() { _ = selected.Close() }()
+	identity, err := selected.Stat(".")
+	if err != nil {
+		return "", nil, false, err
+	}
+	project, isParent, err := resolveResearchDir(ctx, parentProject, workingDir)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if isParent {
+		current, err := os.Stat(project)
+		if err != nil || !os.SameFile(identity, current) {
+			return "", nil, false, fmt.Errorf("selected research project changed during eligibility")
+		}
+		return project, nil, true, nil
+	}
+	binding, err := checkout.BindMatching(ctx, project, identity)
+	if err != nil {
+		return "", nil, false, fmt.Errorf("bind research checkout %q: %w", project, err)
+	}
+	return project, &binding, false, nil
 }
 
 func resolveResearchDir(ctx context.Context, parentProject, workingDir string) (string, bool, error) {

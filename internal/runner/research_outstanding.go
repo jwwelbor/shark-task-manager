@@ -59,7 +59,8 @@ func researchRunNeedsTransition(state *gaterun.OperationState, found bool, ident
 	if state.OperationDigest != identity.OperationDigest || state.RunID != identity.RunID {
 		return false, fmt.Errorf("accepted research result has uncertain operation state")
 	}
-	return state.PersistenceState != gaterun.PersistenceStateTransitioned, nil
+	action, err := gaterun.ClassifyPersistenceState(state.PersistenceState)
+	return action != gaterun.ResumeActionAlreadyTransitioned, err
 }
 
 func matchesAcceptedResearch(stage spawnStage, runID string, identity *gaterun.RunIdentity, result []byte, binding *checkout.Binding) bool {

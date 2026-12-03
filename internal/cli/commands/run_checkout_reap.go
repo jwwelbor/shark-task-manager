@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
@@ -59,6 +60,8 @@ func removeOwnedWorktree(ctx context.Context, creator runner.WorktreeCreator, pr
 // reapCreatedCheckout verifies the saved registration and all dependent
 // results under the same lock used by acceptance.
 func reapCreatedCheckout(ctx context.Context, creator runner.WorktreeCreator, projectRoot, runID string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	binding, err := runCheckoutBinding(projectRoot, runID)
 	if err != nil || binding == nil {
 		return err

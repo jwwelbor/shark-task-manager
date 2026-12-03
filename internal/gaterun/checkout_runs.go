@@ -110,22 +110,36 @@ func (r *CheckoutRuns) isPending(runID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, accepted, err := ReadResult(dir)
+	result, accepted, err := ReadResult(dir)
 	if err != nil || !accepted {
 		return false, err
 	}
-	identity, found, err := ReadIdentity(dir)
-	if err != nil || !found {
-		return false, fmt.Errorf("accepted run %s has uncertain checkout identity", runID)
+	identity, pending, err := validatedCheckoutRun(dir, runID, result)
+	if err != nil {
+		return false, err
 	}
 	binding, err := checkout.Decode(identity.EvidenceRoot)
 	if err != nil || binding == nil {
-		return false, err
+		return false, fmt.Errorf("accepted run %s has uncertain checkout binding", runID)
 	}
 	if binding.GitDir != r.binding.GitDir || binding.Marker != r.binding.Marker {
 		return false, nil // Another registration won this run identity.
 	}
-	return checkoutRunPending(dir, runID, identity)
+	return pending, nil
+}
+
+func verifyCheckoutRunIdentity(runID string, identity *RunIdentity, result []byte) error {
+	if identity.RunID != runID || identity.EntityKey == "" || identity.EntityType == "" || identity.SourceStatus == "" || identity.Gate == "" {
+		return fmt.Errorf("accepted run %s has incomplete identity", runID)
+	}
+	digest, err := ComputeBoundOperationDigest(identity.EntityKey, identity.EntityType, identity.SourceStatus, identity.Gate, result, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
+	if err == nil {
+		digest, err = BindSelectedCheckout(digest, identity.EvidenceRoot)
+	}
+	if err != nil || digest != identity.OperationDigest {
+		return fmt.Errorf("accepted run %s has uncertain operation digest", runID)
+	}
+	return nil
 }
 
 // A readable result with no initialized state remains pending.
@@ -134,10 +148,11 @@ func checkoutRunPending(dir, runID string, identity *RunIdentity) (bool, error) 
 	if err != nil || !found {
 		return true, err
 	}
-	if state.RunID != runID || identity.RunID != runID || state.OperationDigest != identity.OperationDigest {
+	if state.RunID != runID || state.EntityKey != identity.EntityKey || state.EntityType != identity.EntityType || state.SourceStatus != identity.SourceStatus || state.Gate != identity.Gate || state.OperationDigest != identity.OperationDigest {
 		return false, fmt.Errorf("accepted run %s has uncertain operation state", runID)
 	}
-	return state.PersistenceState != PersistenceStateTransitioned, nil
+	action, err := ClassifyPersistenceState(state.PersistenceState)
+	return action != ResumeActionAlreadyTransitioned, err
 }
 
 // CheckoutOwner identifies a Shark-created and retained registration.
@@ -184,4 +199,19 @@ func (r *CheckoutRuns) ClearOwner() error {
 		return err
 	}
 	return nil
+}
+
+func validatedCheckoutRun(dir, runID string, result []byte) (*RunIdentity, bool, error) {
+	identity, found, err := ReadIdentity(dir)
+	if err != nil || !found {
+		return nil, false, fmt.Errorf("accepted run %s has uncertain checkout identity", runID)
+	}
+	if err := verifyCheckoutRunIdentity(runID, identity, result); err != nil {
+		return nil, false, err
+	}
+	pending, err := checkoutRunPending(dir, runID, identity)
+	if err != nil {
+		return nil, false, err
+	}
+	return identity, pending, nil
 }

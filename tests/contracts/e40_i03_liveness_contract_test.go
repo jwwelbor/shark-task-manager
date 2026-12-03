@@ -421,7 +421,7 @@ func e40I03AssertWorktreeCleanupWarningTargetsStderr(t *testing.T, commandsDir s
 	}
 	runRun := e40I03ParseFunc(t, filepath.Join(commandsDir, "run_session.go"), "runRun")
 	if !e40I03DefersTeardownWithStderr(runRun) {
-		t.Fatal("runRun must defer teardown(os.Stderr) so cleanup warnings stay off stdout")
+		t.Fatal("runRun must defer teardown with os.Stderr so cleanup warnings stay off stdout")
 	}
 }
 
@@ -450,7 +450,7 @@ func e40I03CountFmtCalls(t *testing.T, fn *ast.FuncDecl) int {
 	return count
 }
 
-// e40I03DefersTeardownWithStderr reports whether fn has `defer x.teardown(os.Stderr)`.
+// e40I03DefersTeardownWithStderr checks the teardown's warning writer.
 func e40I03DefersTeardownWithStderr(fn *ast.FuncDecl) bool {
 	found := false
 	ast.Inspect(fn, func(n ast.Node) bool {
@@ -459,8 +459,8 @@ func e40I03DefersTeardownWithStderr(fn *ast.FuncDecl) bool {
 			return true
 		}
 		sel, ok := def.Call.Fun.(*ast.SelectorExpr)
-		if ok && sel.Sel.Name == "teardown" && len(def.Call.Args) == 1 {
-			arg, isSel := def.Call.Args[0].(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == "teardown" && len(def.Call.Args) > 0 {
+			arg, isSel := def.Call.Args[len(def.Call.Args)-1].(*ast.SelectorExpr)
 			pkg, isIdent := ast.Expr(nil), false
 			if isSel {
 				pkg = arg.X

@@ -16,11 +16,16 @@ import (
 // the working directory (same as worktree path) and the worktree path for later cleanup.
 // The creator parameter allows injection in tests.
 func setupWorktree(ctx context.Context, entityKey string, creator runner.WorktreeCreator) (workingDir, worktreePath string, err error) {
-	worktreePath, branch := runner.WorktreePaths(runner.DefaultWorktreeBaseDir, entityKey, time.Now())
+	workingDir, worktreePath, _, err = setupWorktreeWithBranch(ctx, entityKey, creator)
+	return
+}
+
+func setupWorktreeWithBranch(ctx context.Context, entityKey string, creator runner.WorktreeCreator) (workingDir, worktreePath, branch string, err error) {
+	worktreePath, branch = runner.WorktreePaths(runner.DefaultWorktreeBaseDir, entityKey, time.Now())
 	if createErr := creator.CreateWorktree(ctx, "", worktreePath, branch); createErr != nil {
-		return "", "", fmt.Errorf("git worktree add failed: %w", createErr)
+		return "", "", "", fmt.Errorf("git worktree add failed: %w", createErr)
 	}
-	return worktreePath, worktreePath, nil
+	return worktreePath, worktreePath, branch, nil
 }
 
 // buildRunControllerGateIngestDeps wires the runner.GateIngestDeps every

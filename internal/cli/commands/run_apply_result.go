@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -159,6 +160,9 @@ func runApplyResult(cmd *cobra.Command, entityType, entityKey string) error {
 	if err != nil {
 		return err
 	}
+	if err := reapCreatedCheckout(cmd.Context(), runner.NewGitWorktreeCreator(), projectRoot, runApplyRunID); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
 
 	return cli.OutputJSON(applyResultOutput{
 		RunID:        runApplyRunID,
@@ -276,9 +280,10 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 		return nil, err
 	}
 
-	nextInfo, err := deps.Transitioner.GetNextStatus(ctx, deps.EntityKey)
+	workingDir := deps.WorkingDir
+	nextInfo, gate, err := resolveApplyGate(ctx, deps, &workingDir)
 	if err != nil {
-		return nil, fmt.Errorf("get status for %s before --apply-result: %w", deps.EntityKey, err)
+		return nil, err
 	}
 
 	// T-E34-F05-005: prefer the workflow-resolved outcome_roles map
@@ -295,12 +300,12 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 		EnvelopeBytes:             envelopeBytes,
 		Coordinator:               deps.Coordinator,
 		ProjectRoot:               deps.ProjectRoot,
-		WorkingDir:                deps.WorkingDir,
+		WorkingDir:                workingDir,
 		RunID:                     deps.RunID,
 		EntityKey:                 deps.EntityKey,
 		EntityType:                models.EntityType(deps.EntityType),
 		SourceStatus:              nextInfo.CurrentStatus,
-		Gate:                      nextInfo.CurrentStatus,
+		Gate:                      gate,
 		Session:                   gatepersist.Session{ID: deps.SessionID},
 		OutcomeRoles:              outcomeRoles,
 		Outcomes:                  nextInfo.Outcomes,
@@ -316,6 +321,33 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 	}
 
 	return retireIfTerminal(ctx, deps, baseReq, sel, result)
+}
+
+func useCompletedApplyIdentity(deps applyResultDeps, next *services.NextStatusInfo, workingDir *string) (string, error) {
+	dir, err := gaterun.RunDir(deps.ProjectRoot, deps.RunID)
+	if err != nil {
+		return "", err
+	}
+	state, found, err := gaterun.LoadOperationState(dir)
+	if err != nil || !found || state.PersistenceState != gaterun.PersistenceStateTransitioned {
+		return next.CurrentStatus, err
+	}
+	resolver, ok := deps.WorkflowSvc.(gateStepResolver)
+	if !ok {
+		return "", fmt.Errorf("apply-result: cannot resolve stored gate %s", state.Gate)
+	}
+	if deps.EntityType != "bug" && *workingDir != "" {
+		if err := verifyCompletedApplySelection(dir, deps.ProjectRoot, *workingDir); err != nil {
+			return "", err
+		}
+	}
+	next.CurrentStatus = state.SourceStatus
+	next.Outcomes = resolver.GetOutcomes(state.Gate)
+	next.OutcomeRoles = resolver.GetOutcomeRoles(state.Gate)
+	if deps.EntityType != "bug" {
+		*workingDir = "" // Completed replay verifies stored identity, not checkout availability.
+	}
+	return state.Gate, nil
 }
 
 // retireIfTerminal re-ingests with retirement confirmed once the target is terminal.

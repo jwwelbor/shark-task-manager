@@ -111,7 +111,10 @@ func (b Binding) VerifyRelocatedWorktree(ctx context.Context, original, worktree
 	}
 	defer func() { _ = admin.Close() }()
 	marker, err := readMarker(admin)
-	if err != nil || marker != b.Marker {
+	if err != nil {
+		return fmt.Errorf("%w: read relocated checkout marker: %w", ErrMismatch, err)
+	}
+	if marker != b.Marker {
 		return fmt.Errorf("%w: relocated checkout registration marker differs", ErrMismatch)
 	}
 	link, linked, err := b.checkoutGitEntry(admin)

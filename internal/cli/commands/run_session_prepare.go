@@ -28,18 +28,18 @@ type runWiring struct {
 
 // prepare builds adapters and the gate coordinator, preflights Question
 // blocks and acquires the run lease. paused reports a handled early return.
-func (s *runInvocation) prepare() (paused bool, err error) {
+func (s *runInvocation) prepare(ctx context.Context) (paused bool, err error) {
 	w := &s.wiring
-	if w.transitioner, err = buildTransitioner(s.ctx, s.entityType); err != nil {
+	if w.transitioner, err = buildTransitioner(ctx, s.entityType); err != nil {
 		return true, fmt.Errorf("failed to build transitioner for %s: %w", s.entityType, err)
 	}
-	w.placeholders = buildPlaceholderGenerator(s.ctx, s.entityType)
+	w.placeholders = buildPlaceholderGenerator(ctx, s.entityType)
 	// The gate coordinator is built once before any lease so a wiring failure
 	// aborts before touching claim state; child controllers share it.
-	if w.gateIngest, err = buildRunControllerGateIngestDeps(s.ctx); err != nil {
+	if w.gateIngest, err = buildRunControllerGateIngestDeps(ctx); err != nil {
 		return true, fmt.Errorf("build gate result ingestion dependencies: %w", err)
 	}
-	if w.actionSvcRoot, err = cli.GetActionService(s.ctx); err != nil {
+	if w.actionSvcRoot, err = cli.GetActionService(ctx); err != nil {
 		return true, fmt.Errorf("failed to initialize action service: %w", err)
 	}
 	w.actionSvc = narrowActionServiceForEntity(w.actionSvcRoot, s.entityType)
@@ -47,19 +47,19 @@ func (s *runInvocation) prepare() (paused bool, err error) {
 	w.childrenSvc = cli.GetCascadeService()
 	w.workflowSvc = cli.GetWorkflowService()
 	w.dispatchers = defaultDispatchers()
-	return s.preflightAndClaim()
+	return s.preflightAndClaim(ctx)
 }
 
-func (s *runInvocation) preflightAndClaim() (bool, error) {
+func (s *runInvocation) preflightAndClaim(ctx context.Context) (bool, error) {
 	w := &s.wiring
-	block, status, err := preflightCascadeQuestionBlock(s.ctx, w.transitioner, w.actionSvcRoot, w.childrenSvc, w.blocker, buildTransitioner, s.entityType, s.key)
+	block, status, err := preflightCascadeQuestionBlock(ctx, w.transitioner, w.actionSvcRoot, w.childrenSvc, w.blocker, buildTransitioner, s.entityType, s.key)
 	if err != nil {
 		return true, fmt.Errorf("preflight cascade Question block for %s: %w", s.key, err)
 	}
 	if block != nil {
 		return true, s.pause(status, block)
 	}
-	lease, qblock, status, err := acquireRunLeaseForRunnableAction(s.ctx, w.transitioner, w.actionSvc, w.blocker, s.entityType, s.key, runDryRun, s.harness)
+	lease, qblock, status, err := acquireRunLeaseForRunnableAction(ctx, w.transitioner, w.actionSvc, w.blocker, s.entityType, s.key, runDryRun, s.harness)
 	if err != nil {
 		return true, fmt.Errorf("claim %s before run: %w", s.key, err)
 	}

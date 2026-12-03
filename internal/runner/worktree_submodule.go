@@ -11,7 +11,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/fileops"
 )
 
-func (g *GitWorktreeCreator) quarantineSubmoduleWorktree(ctx context.Context, project, path, private string, original, relocated checkout.Binding, opened *os.Root, moveErr error) error {
+func (g *GitWorktreeCreator) quarantineSubmoduleWorktree(ctx context.Context, project, path, private string, original, relocated checkout.Binding, opened os.FileInfo, moveErr error) error {
 	eligible, err := original.HasMovableSubmoduleRegistration(ctx)
 	if err != nil || !eligible {
 		return errors.Join(moveErr, err)
@@ -28,13 +28,9 @@ func (g *GitWorktreeCreator) quarantineSubmoduleWorktree(ctx context.Context, pr
 	return g.repairAndRemoveWorktree(ctx, project, path, private, relocated)
 }
 
-func verifyMovedWorktree(path string, original *os.Root) error {
-	before, err := original.Stat(".")
-	if err != nil {
-		return err
-	}
+func verifyMovedWorktree(path string, original os.FileInfo) error {
 	after, err := os.Stat(path)
-	if err != nil || !os.SameFile(before, after) {
+	if err != nil || !os.SameFile(original, after) {
 		return fmt.Errorf("%w: checkout changed at removal boundary", checkout.ErrMismatch)
 	}
 	return nil
