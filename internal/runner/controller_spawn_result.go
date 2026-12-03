@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -241,11 +242,21 @@ func outstandingFor(stage spawnStage) *OutstandingTransition {
 	if err != nil {
 		return nil
 	}
-	if _, exists, err := gaterun.ReadIdentity(dir); err != nil || !exists {
+	if evidenceDefinitelyAbsent(dir) {
 		return nil
 	}
 	if state, exists, err := gaterun.LoadOperationState(dir); err == nil && exists && state.PersistenceState == gaterun.PersistenceStateTransitioned {
 		return nil
 	}
 	return &OutstandingTransition{EntityKey: stage.key, RunID: runID, CheckoutPath: binding.Root}
+}
+
+// A missing run directory or missing sidecars means there is no durable
+// recovery to protect. A sidecar read error leaves persistence uncertain.
+func evidenceDefinitelyAbsent(dir string) bool {
+	_, identity, identityErr := gaterun.ReadIdentity(dir)
+	_, result, resultErr := gaterun.ReadResult(dir)
+	return !identity && !result &&
+		(identityErr == nil || errors.Is(identityErr, fs.ErrNotExist)) &&
+		(resultErr == nil || errors.Is(resultErr, fs.ErrNotExist))
 }

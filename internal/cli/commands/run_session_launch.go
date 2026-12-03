@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
@@ -84,6 +85,12 @@ func (s *runInvocation) createWorktree(projectRoot string) (string, error) {
 	}
 	s.checkout = &runCheckout{creator: creator, path: path, entityType: s.entityType}
 	if s.entityType != "bug" {
+		binding, err := checkout.Bind(s.ctx, path)
+		if err != nil {
+			return "", fmt.Errorf("record created checkout %s: %w", path, err)
+		}
+		s.checkout.binding = binding
+		s.checkout.path = binding.Root
 		return workingDir, nil
 	}
 	if workingDir, err = runner.BugWorktreeProjectRoot(s.ctx, projectRoot, path); err != nil {

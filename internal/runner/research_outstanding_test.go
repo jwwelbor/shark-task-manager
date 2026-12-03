@@ -5,6 +5,8 @@ package runner
 // persisted reports nothing to resume.
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -39,4 +41,17 @@ func TestB119O4OutstandingReportedOnlyAfterIdentityPersisted(t *testing.T) {
 	require.Equal(t, OutstandingTransition{EntityKey: "E01-F01", RunID: runID, CheckoutPath: "/wt/proj"}, *got)
 
 	require.Nil(t, outstandingFor(outstandingStage(t, project, nil)), "no selected checkout, nothing to retain")
+}
+
+func TestB119O4UnreadableRunIdentityRetainsCheckout(t *testing.T) {
+	project := t.TempDir()
+	binding := &checkout.Binding{Root: "/wt/proj", GitDir: "/g", Marker: "m"}
+	stage := outstandingStage(t, project, binding)
+	runID := gateStageRunID("run1", "E01-F01", 1)
+	dir, err := gaterun.RunDir(project, runID)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "identity.json"), 0o700))
+
+	require.Equal(t, &OutstandingTransition{EntityKey: "E01-F01", RunID: runID, CheckoutPath: binding.Root}, outstandingFor(stage))
 }

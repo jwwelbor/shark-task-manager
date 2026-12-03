@@ -27,13 +27,14 @@ type runCheckout struct {
 	creator    runner.WorktreeCreator
 	path       string
 	entityType string
+	binding    checkout.Binding
 }
 
 // cleanup retains a bug worktree for evidence and review, retains a checkout
 // whose accepted result still has a transition to apply, and removes any other
 // automatically created one. Warnings go to the supplied writer, which
 // production passes as stderr so `--json` stdout stays machine-readable.
-func (c *runCheckout) cleanup(warn io.Writer, projectRoot, session string, result *runner.RunResult) {
+func (c *runCheckout) cleanup(warn io.Writer, projectRoot string, result *runner.RunResult) {
 	if c == nil {
 		return
 	}
@@ -42,21 +43,33 @@ func (c *runCheckout) cleanup(warn io.Writer, projectRoot, session string, resul
 		return
 	}
 	if result != nil && result.Outstanding != nil {
-		c.retainForResume(warn, projectRoot, session, result.Outstanding)
+		c.retainForResume(warn, projectRoot, result.Outstanding)
 		return
 	}
-	if err := c.creator.RemoveWorktree(context.Background(), c.path); err != nil {
+	ctx := context.Background()
+	if err := verifyCheckoutRegistration(ctx, c.binding); err != nil {
+		fmt.Fprintf(warn, "warning: keeping checkout %s: %v\n", c.path, err)
+		return
+	}
+	if err := c.creator.RemoveWorktree(ctx, c.path); err != nil {
 		fmt.Fprintf(warn, "warning: failed to remove worktree %s: %v\n", c.path, err)
 	}
 }
 
 // retainForResume keeps the checkout and tells the operator how to finish.
-func (c *runCheckout) retainForResume(warn io.Writer, projectRoot, session string, o *runner.OutstandingTransition) {
-	if err := writeCreatedCheckout(projectRoot, o.RunID, c.path); err != nil {
+func (c *runCheckout) retainForResume(warn io.Writer, projectRoot string, o *runner.OutstandingTransition) {
+	if err := c.recordCreatedOwnership(projectRoot, o.RunID); err != nil {
 		fmt.Fprintf(warn, "warning: could not record created checkout for %s: %v\n", o.RunID, err)
 	}
-	fmt.Fprintf(warn, "worktree retained: accepted result for %s (run %s) has an outstanding research transition; checkout %s\n", o.EntityKey, o.RunID, c.path)
-	fmt.Fprintf(warn, "resume: shark run %s --resume-run=%s --session=%s\n", o.EntityKey, o.RunID, session)
+	fmt.Fprintf(warn, "worktree retained: accepted result for %s (run %s) has an outstanding research transition; checkout %s\n", o.EntityKey, o.RunID, o.CheckoutPath)
+	fmt.Fprintf(warn, "claim %s for a new active session, then resume: shark run %s --resume-run=%s --session=<active-session-id>\n", o.EntityKey, o.EntityKey, o.RunID)
+}
+
+func (c *runCheckout) recordCreatedOwnership(projectRoot, runID string) error {
+	if err := verifyCreatedOwnership(context.Background(), projectRoot, runID, c.path, &c.binding); err != nil {
+		return err
+	}
+	return writeCreatedCheckout(projectRoot, runID, c.path)
 }
 
 func createdCheckoutPath(projectRoot, runID string) (string, error) {
@@ -103,7 +116,7 @@ func reapCreatedCheckout(ctx context.Context, creator runner.WorktreeCreator, pr
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return fmt.Errorf("decode %s: %w", createdCheckoutFile, err)
 	}
-	if err := verifyCreatedOwnership(ctx, projectRoot, runID, rec.Path); err != nil {
+	if err := verifyCreatedOwnership(ctx, projectRoot, runID, rec.Path, nil); err != nil {
 		return fmt.Errorf("keeping checkout %s: %w", rec.Path, err)
 	}
 	if err := creator.RemoveWorktree(ctx, rec.Path); err != nil {
@@ -112,7 +125,7 @@ func reapCreatedCheckout(ctx context.Context, creator runner.WorktreeCreator, pr
 	return os.Remove(file)
 }
 
-func verifyCreatedOwnership(ctx context.Context, projectRoot, runID, path string) error {
+func verifyCreatedOwnership(ctx context.Context, projectRoot, runID, path string, created *checkout.Binding) error {
 	dir, err := gaterun.RunDir(projectRoot, runID)
 	if err != nil {
 		return err
@@ -125,9 +138,16 @@ func verifyCreatedOwnership(ctx context.Context, projectRoot, runID, path string
 	if err != nil || binding == nil {
 		return fmt.Errorf("run identity has no checkout binding")
 	}
+	if created != nil && (created.GitDir != binding.GitDir || created.Marker != binding.Marker) {
+		return fmt.Errorf("run identity does not bind the original created registration at %s", path)
+	}
 	if !withinCheckout(path, binding.Root) {
 		return fmt.Errorf("run identity is bound to %s, not the created checkout", binding.Root)
 	}
+	return verifyCheckoutRegistration(ctx, *binding)
+}
+
+func verifyCheckoutRegistration(ctx context.Context, binding checkout.Binding) error {
 	handle, err := binding.Open(ctx)
 	if err != nil {
 		return err

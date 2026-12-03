@@ -51,20 +51,23 @@ func TestB119O4OutstandingResultRetainsCheckoutAndPrintsResume(t *testing.T) {
 	project := t.TempDir()
 	creator := &recordingCreator{}
 	var warn bytes.Buffer
-	c := &runCheckout{creator: creator, path: filepath.Join(project, "wt"), entityType: "feature"}
-	res := &runner.RunResult{Outstanding: &runner.OutstandingTransition{EntityKey: "E01-F01", RunID: "run1-E01-F01-g1", CheckoutPath: "/wt"}}
+	wt := bindWorktree(t, project, "run1-E01-F01-g1")
+	binding, err := checkout.Bind(context.Background(), wt)
+	require.NoError(t, err)
+	c := &runCheckout{creator: creator, path: wt, entityType: "feature", binding: binding}
+	res := &runner.RunResult{Outstanding: &runner.OutstandingTransition{EntityKey: "E01-F01", RunID: "run1-E01-F01-g1", CheckoutPath: wt}}
 
-	c.cleanup(&warn, project, "sess-9", res)
+	c.cleanup(&warn, project, res)
 
 	require.Empty(t, creator.removed, "checkout with an outstanding transition must survive")
-	for _, want := range []string{"E01-F01", "run1-E01-F01-g1", "shark run E01-F01 --resume-run=run1-E01-F01-g1 --session=sess-9"} {
+	for _, want := range []string{"E01-F01", "run1-E01-F01-g1", "shark run E01-F01 --resume-run=run1-E01-F01-g1 --session=<active-session-id>"} {
 		require.Contains(t, warn.String(), want)
 	}
-	_, err := os.Stat(filepath.Join(project, ".shark", "runs", "run1-E01-F01-g1", createdCheckoutFile))
+	_, err = os.Stat(filepath.Join(project, ".shark", "runs", "run1-E01-F01-g1", createdCheckoutFile))
 	require.NoError(t, err, "ownership record is written so a resume may later reap it")
 
 	var clean bytes.Buffer
-	c.cleanup(&clean, project, "", &runner.RunResult{Outcome: "completed"})
+	c.cleanup(&clean, project, &runner.RunResult{Outcome: "completed"})
 	require.Equal(t, []string{c.path}, creator.removed, "with nothing outstanding the created checkout is removed")
 }
 
@@ -108,4 +111,34 @@ func TestB119O4ResumeRejectsWorkdirForNonBugBeforeAnyEffect(t *testing.T) {
 	t.Cleanup(func() { runWorkDir = old })
 	err := authorizeResume(context.Background(), "feature", "E01-F01")
 	require.ErrorContains(t, err, "--workdir cannot be combined with --resume-run")
+}
+
+func TestB119O4ReplacementCannotInheritCreatedOwnership(t *testing.T) {
+	ctx := context.Background()
+	project := t.TempDir()
+	wt := bindWorktree(t, project, "original-run")
+	original, err := checkout.Bind(ctx, wt)
+	require.NoError(t, err)
+	repo := filepath.Join(filepath.Dir(wt), "repo")
+	cliGit(t, repo, "worktree", "remove", "--force", wt)
+	cliGit(t, repo, "worktree", "add", "--detach", wt, "HEAD")
+	replacement, err := checkout.Bind(ctx, wt)
+	require.NoError(t, err)
+	require.NotEqual(t, original.Marker, replacement.Marker)
+
+	const runID = "replacement-run"
+	dir, err := gaterun.RunDir(project, runID)
+	require.NoError(t, err)
+	encoded, err := replacement.Encode()
+	require.NoError(t, err)
+	_, err = gaterun.CreateIdentity(dir, gaterun.RunIdentity{
+		RunID: runID, EntityKey: "E01-F01", EntityType: "feature",
+		Gate: "research", OperationDigest: "test", EvidenceRoot: encoded,
+	})
+	require.NoError(t, err)
+
+	created := &runCheckout{path: wt, binding: original}
+	require.ErrorContains(t, created.recordCreatedOwnership(project, runID), "does not bind the original created registration")
+	require.NoFileExists(t, filepath.Join(dir, createdCheckoutFile))
+	require.DirExists(t, wt)
 }

@@ -144,7 +144,9 @@ rejected.
 
 If an accepted result cannot apply its transition, `shark run` keeps an
 automatically created worktree and prints the entity key, per-stage run ID,
-checkout path and the resume command:
+checkout path and the resume command. The failed invocation releases its
+lease. Claim the reported entity, which may be a cascade child, and use its
+new active session:
 
 ```bash
 shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
