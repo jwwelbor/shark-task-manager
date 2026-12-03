@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestB119SiblingIdentityWithoutCheckoutRootRetainsCheckout(t *testing.T) {
+func TestB119SiblingIdentityWithConflictingCheckoutBindingRetainsCheckout(t *testing.T) {
 	c := newB119CLI(t, b119RecordingCLI(t), b119StructuredFeatureWorkflow())
 	const secondKey, secondRun = "E01-F02", "uncertain-sibling"
 	c.success(t, "feature", "create", "E01", "Dependent feature", "--status=research", "--file=docs/other/feature.md")

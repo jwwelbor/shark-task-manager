@@ -27,3 +27,16 @@ func TestB119R10RemovalRetriesAnInterruptedQuarantine(t *testing.T) {
 	require.NoDirExists(t, private)
 	require.NoDirExists(t, worktreeRoot)
 }
+
+func TestNewWorktreeRegistrationSelectsOwnedAdditionAmidConcurrentCreations(t *testing.T) {
+	common := filepath.Join(t.TempDir(), ".git")
+	before := map[string]bool{"existing": true}
+	after := map[string]bool{"existing": true, "run-one": true, "run-two": true}
+	want := filepath.Join(common, "worktrees", "run-one")
+
+	got, err := newWorktreeRegistration(common, before, after, want)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	_, err = newWorktreeRegistration(common, before, after, filepath.Join(common, "worktrees", "existing"))
+	require.ErrorContains(t, err, "not newly registered")
+}

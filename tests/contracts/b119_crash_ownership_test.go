@@ -47,7 +47,9 @@ func TestB119CrashAfterAcceptanceKeepsReapOwnership(t *testing.T) {
 func (c b119CLI) crashAfterAcceptance(t *testing.T) string {
 	t.Helper()
 	wrapB119Worker(t, c.recorder)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// The readiness and durable-result barriers are sequential (10s + 15s),
+	// so leave setup and process teardown budget outside those phase limits.
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	var events bytes.Buffer
 	cmd := exec.CommandContext(ctx, c.binary, "--db", c.dbPath, "--json", "run", researchrig.Key, "--worktree")

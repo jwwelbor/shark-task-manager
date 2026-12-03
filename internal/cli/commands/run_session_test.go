@@ -12,23 +12,44 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
-	"github.com/jwwelbor/shark-task-manager/internal/config"
+	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
-func TestRunBeginProjectRootFailureKeepsLifecyclePair(t *testing.T) {
+func TestRunExplicitConfigOutsideProjectRecordsFailedLifecycle(t *testing.T) {
+	configDir := t.TempDir()
+	configPath := filepath.Join(configDir, "outside-project.json")
+	require.NoError(t, os.WriteFile(configPath, []byte(`{"observability":{"enabled":true}}`), 0o600))
+	projectlessDir := t.TempDir()
+	previousDir, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(projectlessDir))
+	t.Cleanup(func() { require.NoError(t, os.Chdir(previousDir)) })
+	previousConfig := cli.GlobalConfig
+	cli.GlobalConfig = &cli.Config{ConfigFile: configPath}
+	t.Cleanup(func() { cli.GlobalConfig = previousConfig })
 	oldFind := findRunProjectRoot
 	findRunProjectRoot = func() (string, error) { return "", errors.New("root unavailable") }
 	t.Cleanup(func() { findRunProjectRoot = oldFind })
-	s := &runInvocation{args: []string{"E07-F01-001"}, key: "E07-F01-001", entityType: "feature", runID: "failed-root", obs: config.ObservabilityConfig{Enabled: true}}
-	var beginErr error
-	lines := captureLog(func() { beginErr = s.begin() })
-	require.Error(t, beginErr)
+	previousContext := runCmd.Context()
+	runCmd.SetContext(context.Background())
+	t.Cleanup(func() { runCmd.SetContext(previousContext) })
+	var runErr error
+	lines := captureLog(func() { runErr = runRun(runCmd, []string{"E07-F01-001"}) })
+	require.ErrorContains(t, runErr, "root unavailable")
 	events := parseLogLines(t, lines)
-	require.NotNil(t, findEvent(events, "run.start"))
-	require.NotNil(t, findEvent(events, "run.end"))
+	require.Len(t, events, 2)
+	start, end := requireLifecycleEvents(t, events)
+	require.NotNil(t, start)
+	require.NotNil(t, end)
+	assertLifecycleOrder(t, events)
+	runID, ok := start["run_id"].(string)
+	require.True(t, ok)
+	assertLifecycleRunIDs(t, start, end, runID)
+	require.Equal(t, "failed", end["outcome"])
+	require.Contains(t, end["error"], "root unavailable")
 }
 
 type recordingCreator struct {
