@@ -58,6 +58,9 @@ type Rig struct {
 	status          string
 	releasedLeases  int
 	workflowService *workflow.Service
+	entityService   *services.EntityService
+	past            []*models.EntityHistory
+	HistoryReads    int
 }
 
 // Git runs git in dir and fails the test on error.
@@ -67,10 +70,25 @@ func Git(t *testing.T, dir string, args ...string) {
 	require.NoError(t, err, string(out))
 }
 
-// New builds the rig: a Git repository whose nested project sub/proj is the
-// parent project, plus a linked checkout of it.
-func New(t *testing.T) *Rig {
+// Options customize the rig.
+type Options struct {
+	// FeatureWorkflow, when set, replaces the parent project's feature
+	// workflow (the linked checkout never sees it).
+	FeatureWorkflow string
+	// Status is the feature's initial status; default "research".
+	Status string
+}
+
+// New builds the rig with the shipped workflow.
+func New(t *testing.T) *Rig { t.Helper(); return NewWith(t, Options{}) }
+
+// NewWith builds the rig: a Git repository whose nested project sub/proj is
+// the parent project, plus a linked checkout of it.
+func NewWith(t *testing.T, opts Options) *Rig {
 	t.Helper()
+	if opts.Status == "" {
+		opts.Status = "research"
+	}
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	repo := filepath.Join(base, "repo")
@@ -82,12 +100,19 @@ func New(t *testing.T) *Rig {
 	Git(t, repo, "commit", "-q", "-m", "init")
 	wt := filepath.Join(base, "wt")
 	Git(t, repo, "worktree", "add", "-q", "-b", "w", wt)
+	if opts.FeatureWorkflow != "" {
+		dir := filepath.Join(parent, "shark-data", "workflow")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "feature.yaml"), []byte(opts.FeatureWorkflow), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(parent, ".sharkconfig.json"), []byte(`{"workflow_config":"shark-data/workflow"}`), 0o600))
+	}
 
 	path := "docs/plan/E01/F01/feature.md"
-	r := &Rig{Repo: repo, Base: base, Parent: parent, Linked: filepath.Join(wt, "sub", "proj"), status: "research",
-		Feature: &models.Feature{BaseEntity: models.BaseEntity{ID: 7, Key: Key, FilePath: &path}, Status: "research"}}
+	r := &Rig{Repo: repo, Base: base, Parent: parent, Linked: filepath.Join(wt, "sub", "proj"), status: opts.Status,
+		Feature: &models.Feature{BaseEntity: models.BaseEntity{ID: 7, Key: Key, FilePath: &path}, Status: models.FeatureStatus(opts.Status)}}
 	r.workflowService = workflow.NewService(parent)
 	entitySvc := services.NewEntityService(r.workflowService)
+	r.entityService = entitySvc
 	entitySvc.SetHistoryRepo(historyRecorder{r})
 	registry := services.NewEntityRegistry()
 	registry.Register(models.EntityTypeFeature, featureRepo{r})
@@ -190,3 +215,36 @@ func (l lease) Release(context.Context, string, string, string, string, bool) (b
 
 // Released is the number of lease releases the coordinator performed.
 func (r *Rig) Released() int { return r.releasedLeases }
+
+// EntityTransitioner returns the real feature transition service in the shape
+// the run controller consumes (runner.EntityTransitioner).
+func (r *Rig) EntityTransitioner() *ServiceTransitioner { return &ServiceTransitioner{r: r} }
+
+// ServiceTransitioner drives the real EntityService for the rig's feature.
+type ServiceTransitioner struct{ r *Rig }
+
+// GetNextStatus reads the live status and routes.
+func (s *ServiceTransitioner) GetNextStatus(ctx context.Context, key string) (*services.NextStatusInfo, error) {
+	return s.r.entityService.ForLevel(workflow.LevelFeature).GetNextStatus(ctx, featureRepo{s.r}, models.EntityTypeFeature, key, nil)
+}
+
+// TransitionStatus applies a transition through the real service.
+func (s *ServiceTransitioner) TransitionStatus(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
+	return s.r.entityService.ForLevel(workflow.LevelFeature).TransitionStatus(ctx, featureRepo{s.r}, models.EntityTypeFeature, key, target, opts, services.DefaultTransitionFeatures(), nil)
+}
+
+// ParkAlong records route as the feature's past statuses (oldest first) and
+// leaves the feature at its last status.
+func (r *Rig) ParkAlong(route ...string) {
+	for i := 1; i < len(route); i++ {
+		from := route[i-1]
+		r.past = append(r.past, &models.EntityHistory{ID: int64(i), EntityType: models.EntityTypeFeature, EntityID: r.Feature.ID, FromStatus: &from, ToStatus: route[i]})
+	}
+	r.SetStatus(route[len(route)-1])
+}
+
+// ListByEntity serves the parked-origin lookup from seeded and recorded rows.
+func (h historyRecorder) ListByEntity(context.Context, models.EntityType, int64) ([]*models.EntityHistory, error) {
+	h.r.HistoryReads++
+	return append(append([]*models.EntityHistory{}, h.r.past...), h.r.History...), nil
+}
