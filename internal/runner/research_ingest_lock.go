@@ -10,7 +10,7 @@ import (
 )
 
 // Keep the registration locked from fresh verification through acceptance.
-func ingestResearchUnderCheckoutLock(ctx context.Context, req GateIngestRequest, binding checkout.Binding) (*GateIngestResult, error) {
+func ingestResearchUnderCheckoutLock(ctx context.Context, req GateIngestRequest, binding checkout.Binding, prepare func() ([]byte, error)) (*GateIngestResult, error) {
 	registration, err := gaterun.LockCheckoutRuns(ctx, req.ProjectRoot, binding)
 	if err != nil {
 		return nil, fmt.Errorf("lock research checkout: %w", err)
@@ -21,6 +21,9 @@ func ingestResearchUnderCheckoutLock(ctx context.Context, req GateIngestRequest,
 		}
 	}()
 	if err := checkFreshResearchBinding(ctx, req, binding); err != nil {
+		return nil, err
+	}
+	if err := prepareResearchEnvelope(&req, prepare); err != nil {
 		return nil, err
 	}
 	if err := registration.Track(req.RunID); err != nil {

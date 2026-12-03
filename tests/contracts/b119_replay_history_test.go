@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/test/researchrig"
 )
 
@@ -48,15 +49,23 @@ func TestB119O3FreshInvalidBindingLeavesNoResultOrTrackerWrites(t *testing.T) {
 	b119Write(t, foreign, c.report, researchrig.ValidReport)
 	b119Write(t, c.dir, "apply.json", b119Result)
 	session := c.claim(t, researchrig.Key)
+	_, err := runner.PrepareTrackerAttemptEnv(c.dir, b119ReplayRun)
+	require.NoError(t, err)
+	observationPath := filepath.Join(c.replayDirectory(t), "parent-triage-observation.json")
+	observation := []byte(`{"actions":[]}`)
+	require.NoError(t, os.WriteFile(observationPath, observation, 0600))
 	before, notes := c.history(t), c.matchingGateNotes(t)
 
-	out, stderr, err := c.applyResearch(t, session, foreign)
+	out, stderr, err := c.command(t, "run", researchrig.Key, "--apply-result=apply.json", "--run-id="+b119ReplayRun, "--session="+session, "--workdir="+foreign, "--parent-triage-observation="+observationPath)
 	require.Error(t, err)
 	require.Contains(t, string(out)+stderr, "research working directory")
 	require.Contains(t, string(out)+stderr, foreign)
 	c.requireFeatureStatus(t, "research")
 	require.Equal(t, before, c.history(t))
 	require.Equal(t, notes, c.matchingGateNotes(t))
+	afterObservation, readErr := os.ReadFile(observationPath)
+	require.NoError(t, readErr)
+	require.Equal(t, observation, afterObservation, "invalid checkout selection must not rewrite the parent observation")
 	require.Empty(t, c.launches(t))
 	for _, name := range []string{"identity.json", "result.json", "operation-state.json"} {
 		require.NoFileExists(t, filepath.Join(c.replayDirectory(t), name))

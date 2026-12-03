@@ -401,6 +401,8 @@ func TestRunOptions_HasRunIDField(t *testing.T) {
 //
 // If a future change drops either emitter or breaks the run_id correlation,
 // this test fails and blocks the regression.
+//
+//nolint:funlen,gocyclo // Explicit assertions document the complete lifecycle event contract.
 func TestRunLogging_RunStartAndRunEnd_BothEmittedInHappyPathFlow(t *testing.T) {
 	obs := config.ObservabilityConfig{Enabled: true}
 

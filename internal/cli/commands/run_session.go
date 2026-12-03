@@ -15,6 +15,8 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
+var findRunProjectRoot = cli.FindProjectRoot
+
 // runInvocation carries one `shark run` invocation's state. Teardown reads its
 // fields when it runs, never when it is deferred, so the final result,
 // lease and recorder are the ones that exist at return time.
@@ -90,16 +92,19 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 // begin emits run.start and starts the liveness recorder before any
 // preflight, so a run that pauses at a Question block still leaves a log.
 func (s *runInvocation) begin() error {
-	root, err := cli.FindProjectRoot()
-	if err != nil {
-		return fmt.Errorf("failed to locate project root: %w", err)
-	}
-	s.project = root
+	s.start = time.Now()
 	emitRunStart(s.obs, runStartParams{
 		Args: s.args, EntityKey: s.key, EntityType: s.entityType,
 		DryRun: runDryRun, Worktree: runWorktree, WorktreePath: runWorkDir, RunID: s.runID,
 	})
-	s.start = time.Now()
+	root, err := findRunProjectRoot()
+	if err != nil {
+		wrapped := fmt.Errorf("failed to locate project root: %w", err)
+		result := &runner.RunResult{EntityKey: s.key, Outcome: "failed", Error: wrapped.Error()}
+		emitRunEnd(context.Background(), s.obs, s.runID, result, time.Since(s.start).Milliseconds())
+		return wrapped
+	}
+	s.project = root
 	s.rec = runner.NewLivenessRecorder(s.project, s.runID, s.key, cli.GlobalConfig.JSON, s.start)
 	s.rec.Start()
 	return nil

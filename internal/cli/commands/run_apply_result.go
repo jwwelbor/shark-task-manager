@@ -275,11 +275,6 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 	if deps.WorkflowSvc == nil {
 		return nil, fmt.Errorf("apply-result ingestion: WorkflowSvc dependency is required to resolve terminal status")
 	}
-	envelopeBytes, err := attachApplyObservation(deps, envelopeBytes)
-	if err != nil {
-		return nil, err
-	}
-
 	workingDir := deps.WorkingDir
 	nextInfo, gate, err := resolveApplyGate(ctx, deps, &workingDir)
 	if err != nil {
@@ -315,10 +310,18 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 	sel := runner.ResearchSelection{Gated: applyResultResearchGated(deps.WorkflowSvc, nextInfo.CurrentStatus)}
 	req := baseReq
 	req.RetirementConfirmed = false
-	result, err := runner.IngestSelectedGateResult(ctx, req, sel)
+	preparedEnvelope := envelopeBytes
+	result, err := runner.IngestSelectedGateResultWithPreparation(ctx, req, sel, func() ([]byte, error) {
+		prepared, prepareErr := attachApplyObservation(deps, envelopeBytes)
+		if prepareErr == nil {
+			preparedEnvelope = prepared
+		}
+		return prepared, prepareErr
+	})
 	if err != nil {
 		return nil, err
 	}
+	baseReq.EnvelopeBytes = preparedEnvelope
 
 	return retireIfTerminal(ctx, deps, baseReq, sel, result)
 }

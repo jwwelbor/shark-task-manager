@@ -12,10 +12,24 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
+
+func TestRunBeginProjectRootFailureKeepsLifecyclePair(t *testing.T) {
+	oldFind := findRunProjectRoot
+	findRunProjectRoot = func() (string, error) { return "", errors.New("root unavailable") }
+	t.Cleanup(func() { findRunProjectRoot = oldFind })
+	s := &runInvocation{args: []string{"E07-F01-001"}, key: "E07-F01-001", entityType: "feature", runID: "failed-root", obs: config.ObservabilityConfig{Enabled: true}}
+	var beginErr error
+	lines := captureLog(func() { beginErr = s.begin() })
+	require.Error(t, beginErr)
+	events := parseLogLines(t, lines)
+	require.NotNil(t, findEvent(events, "run.start"))
+	require.NotNil(t, findEvent(events, "run.end"))
+}
 
 type recordingCreator struct {
 	removeErr error

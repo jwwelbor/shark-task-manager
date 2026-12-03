@@ -115,6 +115,9 @@ func (s *EntityService) requiresResearchEvidence(fromStatus, targetStatus string
 // HasResearchGate reports whether a level's workflow has a research step with a
 // pass outcome, the shape that gates transitions on a research report.
 func HasResearchGate(svc *workflow.Service) bool {
+	if svc == nil {
+		return false
+	}
 	wf := svc.GetWorkflow()
 	if wf == nil {
 		return false
@@ -130,6 +133,9 @@ func HasResearchGate(svc *workflow.Service) bool {
 // CanReadResearchAt reports whether execution at status can invoke the
 // shared report reader. A parking exit may inherit its recorded origin.
 func CanReadResearchAt(svc *workflow.Service, status string) bool {
+	if svc == nil {
+		return false
+	}
 	if svc.IsParkingStatus(status) {
 		return HasResearchGate(svc)
 	}

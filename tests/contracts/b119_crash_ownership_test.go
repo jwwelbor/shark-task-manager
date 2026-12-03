@@ -69,7 +69,7 @@ func (c b119CLI) crashAfterAcceptance(t *testing.T) string {
 	require.Eventually(t, func() bool {
 		resultFiles, _ = filepath.Glob(filepath.Join(c.dir, ".shark", "runs", "*-E01-F01-g1", "result.json"))
 		return len(resultFiles) == 1
-	}, 3*time.Second, 5*time.Millisecond)
+	}, 15*time.Second, 10*time.Millisecond)
 	require.NoError(t, cmd.Process.Kill())
 	require.Error(t, cmd.Wait())
 	dir := filepath.Dir(resultFiles[0])

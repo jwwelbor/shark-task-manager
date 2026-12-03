@@ -25,15 +25,39 @@ type ResearchSelection struct {
 // recoverable, and a replay opens only the persisted registration. It never
 // binds a replacement registration for an existing run.
 func IngestSelectedGateResult(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (*GateIngestResult, error) {
+	return IngestSelectedGateResultWithPreparation(ctx, req, sel, nil)
+}
+
+// IngestSelectedGateResultWithPreparation runs prepare only after the selected
+// checkout has been validated. For a bound checkout, preparation runs while
+// its registration lock is held and before the dependency or result is saved.
+// It is intended for host-owned envelope enrichment that must not happen for
+// an invalid checkout selection.
+func IngestSelectedGateResultWithPreparation(ctx context.Context, req GateIngestRequest, sel ResearchSelection, prepare func() ([]byte, error)) (*GateIngestResult, error) {
 	bound, err := researchIngestContext(ctx, req, sel)
 	if err != nil {
 		return nil, fmt.Errorf("gate ingestion: %w", err)
 	}
 	binding := checkout.FromContext(bound)
 	if binding == nil {
+		if err := prepareResearchEnvelope(&req, prepare); err != nil {
+			return nil, err
+		}
 		return IngestGateResult(bound, req)
 	}
-	return ingestResearchUnderCheckoutLock(bound, req, *binding)
+	return ingestResearchUnderCheckoutLock(bound, req, *binding, prepare)
+}
+
+func prepareResearchEnvelope(req *GateIngestRequest, prepare func() ([]byte, error)) error {
+	if prepare == nil {
+		return nil
+	}
+	data, err := prepare()
+	if err != nil {
+		return err
+	}
+	req.EnvelopeBytes = data
+	return nil
 }
 
 func researchIngestContext(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (context.Context, error) {
@@ -58,6 +82,9 @@ func researchIngestContext(ctx context.Context, req GateIngestRequest, sel Resea
 	if accepted {
 		// The coordinator checks durable provenance under the run lock.
 		// A missing identity cannot authorize creating a checkout marker.
+		if sel.Gated && req.WorkingDir != "" {
+			return ctx, fmt.Errorf("run %s has a durable result but no durable identity binding", req.RunID)
+		}
 		return ctx, nil
 	}
 	return freshResearchContext(ctx, req, sel)
