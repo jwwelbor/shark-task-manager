@@ -67,6 +67,16 @@ func (e *BackwardReasonError) Is(target error) bool {
 // TransitionOptions controls behavior of status transitions.
 // Used by EpicService.TransitionStatus() and FeatureService.TransitionStatus().
 type TransitionOptions struct {
+	// ResearchCheckout is the verified registration of the checkout whose
+	// non-bug research report gates the transition.
+	ResearchCheckout *checkout.Binding `json:"-"`
+	// UnboundResearchCheckout prevents a stage that selected a working
+	// directory before the source became research from using the parent.
+	UnboundResearchCheckout bool `json:"-"`
+	// VerifyResearchSource pins the source of a structured result even when
+	// the optional general advance guard is disabled.
+	VerifyResearchSource bool `json:"-"`
+
 	Force bool `json:"force,omitempty"`
 	// ForceTerminalReopen permits Force only for a coordinator-authorized
 	// transition whose observed source remains terminal. It also requires a
@@ -77,15 +87,6 @@ type TransitionOptions struct {
 	GateAdmissionVerified bool `json:"-"`
 	// ResearchArtifactRoot is a parent-selected linked-worktree project root.
 	ResearchArtifactRoot string `json:"-"`
-	// ResearchCheckout is the verified registration of the checkout whose
-	// non-bug research report gates the transition.
-	ResearchCheckout *checkout.Binding `json:"-"`
-	// UnboundResearchCheckout prevents a stage that selected a working
-	// directory before the source became research from using the parent.
-	UnboundResearchCheckout bool `json:"-"`
-	// VerifyResearchSource pins the source of a structured result even when
-	// the optional general advance guard is disabled.
-	VerifyResearchSource bool   `json:"-"`
 	Reason               string `json:"reason,omitempty"`
 	DocumentPath         string `json:"document_path,omitempty"`
 	Agent                string `json:"agent,omitempty"`
