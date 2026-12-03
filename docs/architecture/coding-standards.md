@@ -140,6 +140,9 @@ type ValidationError struct {
 
 **Rule**: Check errors with `errors.Is` or `errors.As`. Never string-match error messages.
 
+**Rule** (proposed — confirm): When adding a sentinel classification to a
+lower-level error, preserve the original cause for `errors.Is` and `errors.As`.
+
 ```go
 if errors.Is(err, ErrInvalidTaskStatus) {
     return fmt.Errorf("status rejected: %w", err)
@@ -168,6 +171,9 @@ func (r *TaskRepository) GetByKey(ctx context.Context, key string) (*models.Task
 **Rule**: Use context for cancellation, deadlines, and request-scoped values only. Do not use context for dependency injection.
 
 **Rule**: CLI commands and handlers should create or inherit a bounded context and pass it down.
+
+**Rule** (proposed — confirm): After acquiring a lease, pass its cancellation
+context to setup operations. Bound cleanup and any independent rollback.
 
 ```go
 ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)

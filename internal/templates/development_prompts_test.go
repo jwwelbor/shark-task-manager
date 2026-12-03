@@ -281,9 +281,9 @@ func TestE31F01_TC008_FamilyPromptRules(t *testing.T) {
 	})
 }
 
-// A held task must name a routable outcome: `shark run` takes the pass-first
-// transition when the worker's reply carries no outcome line, and it reads only
-// a bare line, so a decorated one is missed or rejected.
+// A held task must name a routable outcome: `shark run` reads only a bare
+// outcome line, so a decorated one is missed or rejected, and it holds a reply
+// without one as blocked (B099) even when the work passed.
 func TestE31F01_TC029_TaskPromptNamesOutcomeForHeldWork(t *testing.T) {
 	source := readEmbeddedPrompt(t, "task/development.md")
 	line := lineStartingWith(t, source, "End your final response with one routing line")
@@ -293,7 +293,7 @@ func TestE31F01_TC029_TaskPromptNamesOutcomeForHeldWork(t *testing.T) {
 		"pass only when every EXIT GATE item holds",
 		"blocked in every other case",
 		"on a line of its own as bare plain text, with no backticks, bold, quotes or trailing punctuation",
-		"Always include this line: a runner can route a reply without it as a pass.",
+		"Always include this line: a runner holds a reply without it as blocked.",
 	} {
 		t.Run(literal, func(t *testing.T) {
 			assert.Contains(t, line, literal)
