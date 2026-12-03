@@ -1,11 +1,13 @@
 package contracts
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/test/researchrig"
 	"github.com/stretchr/testify/require"
@@ -31,7 +33,10 @@ func TestB119SiblingIdentityWithoutCheckoutRootRetainsCheckout(t *testing.T) {
 	require.NoError(t, json.Unmarshal(identityBytes, &identity))
 	require.NotEmpty(t, identity.OperationDigest)
 	originalDigest := identity.OperationDigest
-	identity.EvidenceRoot = ""
+	competingBinding, err := checkout.Bind(context.Background(), c.dir)
+	require.NoError(t, err)
+	identity.EvidenceRoot, err = competingBinding.Encode()
+	require.NoError(t, err)
 	identityBytes, err = identity.Marshal()
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(identityPath, identityBytes, 0600))
@@ -52,5 +57,5 @@ func TestB119SiblingIdentityWithoutCheckoutRootRetainsCheckout(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(identityBytes, &after))
 	require.Equal(t, originalDigest, after.OperationDigest, "the sibling operation digest must remain unchanged")
-	require.Empty(t, after.EvidenceRoot, "reaping must not recreate uncertain sibling provenance")
+	require.Equal(t, identity.EvidenceRoot, after.EvidenceRoot, "reaping must not rewrite uncertain sibling provenance")
 }
