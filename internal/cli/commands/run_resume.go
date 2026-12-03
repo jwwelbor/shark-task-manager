@@ -344,6 +344,9 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 // a resume against the durably bound identity.
 func verifyUninitializedResumeIdentity(identity *gaterun.RunIdentity, entityKey, entityType, status string, result []byte) error {
 	digest, err := gaterun.ComputeBoundOperationDigest(entityKey, entityType, status, status, result, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
+	if err == nil {
+		digest, err = gaterun.BindSelectedCheckout(digest, identity.EvidenceRoot)
+	}
 	if err != nil {
 		return fmt.Errorf("compute operation digest for run_id %q: %w", runResumeID, err)
 	}

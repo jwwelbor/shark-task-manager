@@ -166,6 +166,9 @@ func (b Binding) Encode() (string, error) {
 	return identityPrefix + string(data), nil
 }
 
+// IsEncoded reports whether a run identity's evidence root is a checkout binding.
+func IsEncoded(value string) bool { return strings.HasPrefix(value, identityPrefix) }
+
 // Decode parses a run identity's evidence root. An empty value means the
 // parent project and yields nil.
 func Decode(value string) (*Binding, error) {
