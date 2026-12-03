@@ -5,16 +5,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
-	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
-	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -25,28 +24,35 @@ func TestRunExplicitConfigOutsideProjectRecordsFailedLifecycle(t *testing.T) {
 	configPath := filepath.Join(configDir, "outside-project.json")
 	require.NoError(t, os.WriteFile(configPath, []byte(`{"observability":{"enabled":true}}`), 0o600))
 	projectlessDir := t.TempDir()
-	previousDir, err := os.Getwd()
+	packageDir, err := os.Getwd()
 	require.NoError(t, err)
-	require.NoError(t, os.Chdir(projectlessDir))
-	t.Cleanup(func() { require.NoError(t, os.Chdir(previousDir)) })
-	var explicitConfig string
-	cmd := &cobra.Command{Use: "run <entity-key>", Args: cobra.ExactArgs(1)}
-	cmd.Flags().StringVar(&explicitConfig, "config", "", "config path")
-	cmd.Flags().String("harness", "", "harness")
-	cmd.Flags().String("harness-version", "", "harness version")
-	cmd.Flags().String("harness-model", "", "harness model")
-	createInvocation := func(cmd *cobra.Command, args []string) *runInvocation {
-		return newRunInvocationWithDependencies(cmd, args, func() (*config.Config, error) {
-			return config.NewManager(explicitConfig).Load()
-		}, cli.FindProjectRoot, false)
+	repoRoot, err := filepath.Abs(filepath.Join(packageDir, "..", "..", ".."))
+	require.NoError(t, err)
+	binary := filepath.Join(t.TempDir(), "shark")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
 	}
-	cmd.SetContext(context.WithValue(context.Background(), runInvocationFactoryContextKey{}, createInvocation))
-	cmd.RunE = runRun
-	cmd.SetArgs([]string{"--config", configPath, "E07-F01-001"})
-	var runErr error
-	lines := captureLog(func() { runErr = cmd.Execute() })
-	require.Equal(t, configPath, explicitConfig, "the fresh command must parse --config")
-	require.ErrorContains(t, runErr, "task not found")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/shark")
+	build.Dir = repoRoot
+	buildOutput, err := build.CombinedOutput()
+	require.NoError(t, err, string(buildOutput))
+	cmd := exec.Command(binary, "--config", configPath, "--db", filepath.Join(configDir, "cli.db"), "run", "E07-F01-001")
+	cmd.Dir = projectlessDir
+	output, err := cmd.CombinedOutput()
+	require.Error(t, err, string(output))
+	require.Contains(t, string(output), "task not found")
+	runDir := filepath.Join(projectlessDir, ".shark", "runs")
+	runEntries, err := os.ReadDir(runDir)
+	require.NoError(t, err)
+	require.Len(t, runEntries, 1)
+	_, err = os.Stat(filepath.Join(runDir, runEntries[0].Name(), "run.log"))
+	require.NoError(t, err)
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "{") {
+			lines = append(lines, line)
+		}
+	}
 	events := parseLogLines(t, lines)
 	require.Len(t, events, 2)
 	start, end := requireLifecycleEvents(t, events)
