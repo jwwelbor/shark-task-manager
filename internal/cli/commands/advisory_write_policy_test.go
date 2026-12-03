@@ -142,11 +142,28 @@ func outsideAdvisoryPolicy(write advisoryWrite, fn string) bool {
 	if fn == "cleanup" && strings.Contains(write.text, "bug worktree retained for evidence and review") {
 		return true
 	}
-	// Admin human summaries are primary output. Additional warnings on
-	// those paths are advisory even if sent to stdout.
-	admin := fn == "runSharkInstallData" || fn == "runSharkUpgrade"
-	return admin && strings.HasPrefix(write.text, "fmt.Print") &&
-		!strings.Contains(strings.ToLower(write.text), "warning")
+	// Each admin exemption names the exact primary human result render.
+	return adminResultWrites[fn][write.text]
+}
+
+var adminResultWrites = map[string]map[string]bool{
+	"runSharkInstallData": {
+		`fmt.Printf("Content bundle already exists at %s. Run 'shark admin upgrade' to refresh.\n", dest)`: true,
+		`fmt.Printf("Extracted content bundle to %s\n", dest)`:                                             true,
+		`fmt.Println("Disk files now take precedence over embedded defaults on a per-file basis.")`:        true,
+	},
+	"runSharkUpgrade": {
+		`fmt.Printf("%s:\n", prefix)`:                                            true,
+		`fmt.Printf("  added:     %d\n", len(summary.Added))`:                    true,
+		`fmt.Printf("  updated:   %d\n", len(summary.Updated))`:                  true,
+		`fmt.Printf("  unchanged: %d\n", len(summary.Unchanged))`:                true,
+		`fmt.Printf("  overrides skipped: %d\n", len(summary.SkippedOverrides))`: true,
+		`fmt.Printf("  overrides: %s (run 'shark admin overrides status' for detail)\n",
+		formatOverridesSummaryCounts(overridesReport.Summary))`: true,
+		`fmt.Printf("  + %s\n", p)`:                     true,
+		`fmt.Printf("  ~ %s\n", p)`:                     true,
+		`fmt.Println("\n(dry run — no files written)")`: true,
+	},
 }
 
 func TestB108_AdvisoryWritesDiscardExplicitlyWithRationale(t *testing.T) {
@@ -195,5 +212,29 @@ func checkAdvisoryMutations(t *testing.T, src string, site advisorySite, w advis
 		if count != 1 || len(problems) == 0 {
 			t.Errorf("mutation %d: matching %d, problems %v", i+1, count, problems)
 		}
+	}
+}
+func TestB108AdvisoryGuardRejectsNeutralAdminStdoutDiagnostic(t *testing.T) {
+	for _, fn := range []string{"runSharkInstallData", "runSharkUpgrade"} {
+		t.Run(fn, func(t *testing.T) {
+			src := "package commands\n" + readProdDeclaration(t, fn)
+			for _, site := range advisorySites {
+				if site.fn == fn {
+					checkNeutralAdminDiagnostic(t, src, site)
+					return
+				}
+			}
+			t.Fatalf("no advisory site for %s", fn)
+		})
+	}
+}
+
+func checkNeutralAdminDiagnostic(t *testing.T, src string, site advisorySite) {
+	t.Helper()
+	closingBrace := strings.LastIndex(src, "}")
+	mutant := src[:closingBrace] + "\nfmt.Println(\"Overrides unavailable\")\n" + src[closingBrace:]
+	count, problems := advisoryPolicyProblems(advisoryWrites(t, []byte(mutant), site.fn), site)
+	if count != 1 || len(problems) != 1 || !strings.Contains(problems[0], "Overrides unavailable") {
+		t.Fatalf("neutral stdout diagnostic escaped the guard: matching %d, problems %v", count, problems)
 	}
 }

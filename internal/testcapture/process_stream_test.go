@@ -39,6 +39,29 @@ func TestCaptureStreamReturnsOutputAndRestoresStdout(t *testing.T) {
 	require.Equal(t, "capture marker", string(output))
 }
 
+func TestCaptureStreamRejectsInvalidInputsBeforeAcquiring(t *testing.T) {
+	t.Run("nil stream slot", func(t *testing.T) {
+		opened := false
+		opener := func() (io.ReadCloser, *os.File, error) {
+			opened = true
+			return nil, nil, errors.New("pipe opener must not be called")
+		}
+		reader, stop, err := CaptureStream(nil, opener)
+		require.ErrorContains(t, err, "stream slot")
+		require.False(t, opened)
+		require.Nil(t, reader)
+		require.Nil(t, stop)
+	})
+	t.Run("nil opener", func(t *testing.T) {
+		original := os.Stdout
+		reader, stop, err := CaptureStream(&os.Stdout, nil)
+		require.ErrorContains(t, err, "pipe opener")
+		require.Same(t, original, os.Stdout)
+		require.Nil(t, reader)
+		require.Nil(t, stop)
+	})
+}
+
 func TestCaptureStreamReleasesDuringAbnormalExit(t *testing.T) {
 	const testEnv = "SHARK_TEST_CAPTURE_ABNORMAL"
 	if exit := os.Getenv(testEnv); exit != "" {

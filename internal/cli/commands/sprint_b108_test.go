@@ -352,4 +352,20 @@ func TestB108_RootOutputModes(t *testing.T) {
 			require.Equal(t, float64(1001), got["entity_id"])
 		})
 	}
+	t.Run("standalone bulk field", assertB108RootBulkField)
+}
+
+func assertB108RootBulkField(t *testing.T) {
+	t.Helper()
+	resetB036RootState(t)
+	t.Setenv("SHARK_OUTPUT", "")
+	spy := &b108AssignmentSpy{}
+	defer setupSprintTest(t, spy.service())()
+	cli.RootCmd.SetArgs([]string{"sprint", "add", "S024", "--bulk=E07-F01", "--field", "AddedByType.task"})
+	out, stderr, err := b108CaptureRun(t, cli.RootCmd.Execute)
+	require.NoError(t, err)
+	require.Equal(t, "2\n", out)
+	require.Empty(t, stderr)
+	require.Empty(t, spy.single)
+	require.Equal(t, []services.BulkAddInput{{SprintKey: "S024", FeatureKey: "E07-F01"}}, spy.bulk)
 }

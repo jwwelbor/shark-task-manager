@@ -9,15 +9,15 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
+	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/stretchr/testify/require"
 )
 
 func TestB108RootExecutionLeavesTheNextLoggerWritable(t *testing.T) {
 	var nextLogs bytes.Buffer
-	oldSlog, oldWriter := slog.Default(), log.Writer()
+	restoreLogger := testcapture.SaveLoggerState()
 	t.Cleanup(func() {
-		slog.SetDefault(oldSlog)
-		log.SetOutput(oldWriter)
+		restoreLogger()
 		cli.ResetObservability()
 		resetB036RootState(t)
 	})
@@ -41,13 +41,38 @@ func TestB108RootExecutionLeavesTheNextLoggerWritable(t *testing.T) {
 // it and the standard logger before another test can use those globals.
 func isolateRootTestObservability(t *testing.T) func() {
 	t.Helper()
-	previousSlog, previousWriter := slog.Default(), log.Writer()
+	restoreLogger := testcapture.SaveLoggerState()
 	t.Setenv("SHARK_OTEL_ENABLED", "false")
 	t.Setenv("SHARK_LOG_FILE", "")
 	cli.ResetObservability()
 	return func() {
 		cli.ResetObservability()
-		slog.SetDefault(previousSlog)
-		log.SetOutput(previousWriter)
+		restoreLogger()
 	}
+}
+
+// Exercise the root fixture with the standard logger configured independently
+// of slog. The captured stderr is closed by the time the command returns.
+func TestB108RootFixtureRestoresStandardLoggerAfterCapture(t *testing.T) {
+	restoreLogger := testcapture.SaveLoggerState()
+	t.Cleanup(func() {
+		restoreLogger()
+		resetB036RootState(t)
+	})
+	var slogOutput, standardOutput bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&slogOutput, nil))
+	slog.SetDefault(logger)
+	log.SetOutput(&standardOutput)
+	log.SetFlags(log.Lshortfile)
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte("{}"), 0600))
+	runB036CLI(t, root, filepath.Join(root, "fixture.db"), "admin", "init", "--non-interactive")
+
+	log.Print("ordinary record after the root capture closes")
+	require.Same(t, logger, slog.Default())
+	require.Same(t, &standardOutput, log.Writer())
+	require.Equal(t, log.Lshortfile, log.Flags())
+	require.Regexp(t, `^b108_root_observability_test\.go:[0-9]+: ordinary record after the root capture closes\n$`, standardOutput.String())
+	require.NotContains(t, slogOutput.String(), "ordinary record after the root capture closes")
 }

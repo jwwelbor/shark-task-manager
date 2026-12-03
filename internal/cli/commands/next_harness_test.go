@@ -23,6 +23,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
+	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -139,10 +140,9 @@ func runHarnessNextCommand(t *testing.T, cache *nextAdapterCache, args []string)
 // package) does not reliably capture slog.Warn output — installing a
 // dedicated handler is the deterministic way to observe it.
 func captureSlogOutput(fn func()) string {
-	origLogger := slog.Default()
+	defer testcapture.SaveLoggerState()()
 	var buf bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	defer slog.SetDefault(origLogger)
 	fn()
 	return buf.String()
 }

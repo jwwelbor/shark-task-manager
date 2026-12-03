@@ -18,7 +18,7 @@ func TestInitLogger_Disabled_NoOutput(t *testing.T) {
 	}
 
 	// Capture stderr
-	defer slog.SetDefault(slog.Default())
+	defer testcapture.SaveLoggerState()()
 	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
 	defer stop()
@@ -44,7 +44,7 @@ func TestInitLogger_Enabled_JSONFormat(t *testing.T) {
 	}
 
 	// Capture stderr
-	defer slog.SetDefault(slog.Default())
+	defer testcapture.SaveLoggerState()()
 	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
 	defer stop()
@@ -73,7 +73,7 @@ func TestInitLogger_Enabled_TextFormat(t *testing.T) {
 		ServiceName: "test-svc",
 	}
 
-	defer slog.SetDefault(slog.Default())
+	defer testcapture.SaveLoggerState()()
 	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
 	defer stop()
@@ -100,7 +100,7 @@ func TestInitLogger_NoStdoutOutput(t *testing.T) {
 	}
 
 	// Capture stdout
-	defer slog.SetDefault(slog.Default())
+	defer testcapture.SaveLoggerState()()
 	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
 	defer stop()
@@ -139,7 +139,7 @@ func TestInitLogger_LogLevelFiltering(t *testing.T) {
 				ServiceName: "test",
 			}
 
-			defer slog.SetDefault(slog.Default())
+			defer testcapture.SaveLoggerState()()
 			r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 			require.NoError(t, err)
 			defer stop()
@@ -187,7 +187,7 @@ func TestInitLogger_DefaultServiceName(t *testing.T) {
 		// ServiceName left empty
 	}
 
-	defer slog.SetDefault(slog.Default())
+	defer testcapture.SaveLoggerState()()
 	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
 	defer stop()
@@ -208,6 +208,7 @@ func TestInitLogger_DefaultServiceName(t *testing.T) {
 // TestInitLogger_FileDestination_WritesToFile verifies that when LogFile is set,
 // slog output is written to the file in the configured format (JSON by default).
 func TestInitLogger_FileDestination_WritesToFile(t *testing.T) {
+	defer testcapture.SaveLoggerState()()
 	tmpDir := t.TempDir()
 	logPath := tmpDir + "/shark.log"
 
@@ -239,6 +240,7 @@ func TestInitLogger_FileDestination_WritesToFile(t *testing.T) {
 // TestInitLogger_FileDestination_Appends verifies that calling InitLoggerWithRoot
 // twice with the same path appends records rather than truncating.
 func TestInitLogger_FileDestination_Appends(t *testing.T) {
+	defer testcapture.SaveLoggerState()()
 	tmpDir := t.TempDir()
 	logPath := tmpDir + "/append.log"
 
@@ -273,6 +275,7 @@ func TestInitLogger_FileDestination_Appends(t *testing.T) {
 // TestInitLogger_FileDestination_CreatesParentDir verifies that missing parent
 // directories are created with mode 0755.
 func TestInitLogger_FileDestination_CreatesParentDir(t *testing.T) {
+	defer testcapture.SaveLoggerState()()
 	tmpDir := t.TempDir()
 	nestedPath := tmpDir + "/nested/deep/shark.log"
 
@@ -313,7 +316,7 @@ func TestInitLogger_FileDestination_BadPath_FallsBackToStderr(t *testing.T) {
 	}
 
 	// Capture stderr
-	defer slog.SetDefault(slog.Default())
+	defer testcapture.SaveLoggerState()()
 	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
 	defer stop()
@@ -340,6 +343,7 @@ func TestInitLogger_FileDestination_BadPath_FallsBackToStderr(t *testing.T) {
 // TestInitLogger_FileDestination_RelativePath_ResolvedToRoot verifies that a
 // relative LogFile path is resolved against projectRoot, not the process CWD.
 func TestInitLogger_FileDestination_RelativePath_ResolvedToRoot(t *testing.T) {
+	defer testcapture.SaveLoggerState()()
 	tmpDir := t.TempDir()
 	// Change working dir to somewhere unrelated to confirm resolution uses tmpDir
 	origDir, err := os.Getwd()
@@ -380,6 +384,7 @@ func TestInitLogger_FileDestination_RelativePath_ResolvedToRoot(t *testing.T) {
 // TestInitLogger_FileDestination_Disabled_NoFileOpened verifies that when
 // observability is disabled, setting LogFile does not create any file.
 func TestInitLogger_FileDestination_Disabled_NoFileOpened(t *testing.T) {
+	defer testcapture.SaveLoggerState()()
 	tmpDir := t.TempDir()
 	logPath := tmpDir + "/disabled.log"
 

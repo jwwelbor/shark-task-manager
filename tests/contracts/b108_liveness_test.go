@@ -17,9 +17,13 @@ func TestB108TC016bControllerErrorLeavesOneUnknownLivenessEnd(t *testing.T) {
 	require.NoError(t, err)
 	// Preflight sees the real task. The claim removes its original key so
 	// the production controller fails its initial status read, before Observe.
-	_, err = database.Exec(`CREATE TRIGGER b108_task_hidden_after_claim AFTER INSERT ON entity_claims
+	_, err = database.Exec(`CREATE TABLE b108_claim_at_entry (session_id TEXT NOT NULL);
+		CREATE TRIGGER b108_task_hidden_after_claim AFTER INSERT ON entity_claims
 		WHEN NEW.entity_type = 'task'
-		BEGIN UPDATE tasks SET key = 'T-E01-F01-099' WHERE key = 'T-E01-F01-001'; END`)
+		BEGIN
+			INSERT INTO b108_claim_at_entry VALUES (NEW.session_id);
+			UPDATE tasks SET key = 'T-E01-F01-099' WHERE key = 'T-E01-F01-001';
+		END`)
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	b108RecordNativeWorker(t, c, b108FailedDispatch)
@@ -29,6 +33,20 @@ func TestB108TC016bControllerErrorLeavesOneUnknownLivenessEnd(t *testing.T) {
 	require.Contains(t, string(out)+stderr, "failed to get status for "+b108TaskKey)
 	require.Empty(t, c.launches(t))
 	assertB108UnknownLivenessEnd(t, c.dir, b108TaskKey, string(out), stderr)
+	assertB108TC016bClaimReleased(t, c)
+}
+
+func assertB108TC016bClaimReleased(t *testing.T, c b119CLI) {
+	t.Helper()
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	defer db.Close()
+	var session string
+	require.NoError(t, db.QueryRow("SELECT session_id FROM b108_claim_at_entry").Scan(&session))
+	require.NotEmpty(t, session)
+	var active int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM entity_claims WHERE session_id = ?", session).Scan(&active))
+	require.Zero(t, active, "controller failure must release the invocation's acquired claim")
 }
 
 func TestB108TC025RecorderStartsBeforeAnEarlyPreflightError(t *testing.T) {

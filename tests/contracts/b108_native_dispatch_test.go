@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -126,8 +128,9 @@ func verifyB108SuccessfulTranscript(t *testing.T, binary, caller string, capture
 }
 
 type b108NativeExecution struct {
-	root, runID, stderr, instruction, expectedInstruction string
-	dispatch                                              map[string]any
+	root, workerDir, runID, stderr, expectedInstruction string
+	argv                                                []string
+	dispatch                                            map[string]any
 }
 
 func recordB108NativeDispatch(t *testing.T, binary, caller string, scenario b108DispatchScenario) b108NativeExecution {
@@ -156,7 +159,7 @@ func recordB108NativeDispatch(t *testing.T, binary, caller string, scenario b108
 	require.Equal(t, "development", dispatch["status"])
 	require.Equal(t, "openai", dispatch["provider"])
 	return b108NativeExecution{
-		root: c.dir, runID: runID, stderr: stderr, instruction: argv[5], expectedInstruction: before, dispatch: dispatch,
+		root: c.dir, workerDir: workerDir, runID: runID, stderr: stderr, argv: argv, expectedInstruction: before, dispatch: dispatch,
 	}
 }
 
@@ -237,27 +240,37 @@ func b108AssembleExpectedInstruction(t *testing.T, c b119CLI) string {
 
 func assertB108NativeArguments(t *testing.T, execution b108NativeExecution) {
 	t.Helper()
-	actualPrefix := b108NativeCommandPrefix(t, execution.instruction)
-	expectedPrefix := b108NativeCommandPrefix(t, execution.expectedInstruction)
-	require.Equal(t, expectedPrefix, actualPrefix, "production argv and upstream assembly must have the same capped prefix")
-	require.Equal(t, expectedPrefix, execution.dispatch["command"], "exact UTF-8 native dispatch preview")
+	preview := b108NativeCommandPrefix(t, append([]string{"codex"}, execution.argv...))
+	require.Equal(t, preview, execution.dispatch["command"], "exact UTF-8 native dispatch preview from recorded argv")
 	require.Equal(t, true, execution.dispatch["truncated"])
-	require.True(t, utf8.ValidString(actualPrefix))
-	require.LessOrEqual(t, len(actualPrefix), b108PreviewLimit)
-	t.Logf("run %s preview matches at %d bytes before the full-instruction check", execution.runID, len(actualPrefix))
+	require.True(t, utf8.ValidString(preview))
+	require.LessOrEqual(t, len(preview), b108PreviewLimit)
+	t.Logf("run %s preview matches at %d bytes before the full-instruction check", execution.runID, len(preview))
 
+	instruction := execution.argv[5]
 	expectedDigest := sha256.Sum256([]byte(execution.expectedInstruction))
-	actualDigest := sha256.Sum256([]byte(execution.instruction))
-	assert.Equal(t, len(execution.expectedInstruction), len(execution.instruction), "complete native worker instruction length")
+	actualDigest := sha256.Sum256([]byte(instruction))
+	assert.Equal(t, len(execution.expectedInstruction), len(instruction), "complete native worker instruction length")
 	assert.Equal(t, expectedDigest, actualDigest, "complete native worker instruction SHA-256")
-	assert.True(t, bytes.Equal([]byte(execution.expectedInstruction), []byte(execution.instruction)), "complete native worker instruction bytes")
-	assert.Greater(t, strings.Index(execution.instruction, b108PayloadMarker), b108PreviewLimit, "native task marker beyond preview")
+	assert.True(t, bytes.Equal([]byte(execution.expectedInstruction), []byte(instruction)), "complete native worker instruction bytes")
+	assert.Greater(t, strings.Index(instruction, b108PayloadMarker), b108PreviewLimit, "native task marker beyond preview")
 }
 
-func b108NativeCommandPrefix(t *testing.T, instruction string) string {
+var b108UnquotedShellWord = regexp.MustCompile(`^[A-Za-z0-9_/.=:@+,-]+$`)
+
+// Build the POSIX representation from the independently recorded executable
+// arguments. The preview builder under test does not supply the expectation.
+func b108NativeCommandPrefix(t *testing.T, argv []string) string {
 	t.Helper()
-	command, err := runner.NewCodexDispatcher().BuildCommand(runner.DispatchInput{Model: b108ActionModel, Instruction: instruction})
-	require.NoError(t, err)
+	words := make([]string, 0, len(argv))
+	for _, arg := range argv {
+		if b108UnquotedShellWord.MatchString(arg) {
+			words = append(words, arg)
+		} else {
+			words = append(words, "'"+strings.Join(strings.Split(arg, "'"), `'\''`)+"'")
+		}
+	}
+	command := strings.Join(words, " ")
 	require.True(t, utf8.ValidString(command))
 	require.Greater(t, len(command), b108PreviewLimit)
 	preview := command[:b108PreviewLimit]
@@ -291,6 +304,8 @@ func assertB108Transcript(t *testing.T, e b108NativeExecution, event map[string]
 	if !scenario.capture {
 		require.NotContains(t, event, "transcript_path")
 		require.NoFileExists(t, filepath.Join(e.root, path))
+		assertB108NoTranscriptArtifacts(t, e.root, e.runID)
+		assertB108NoTranscriptArtifacts(t, e.workerDir, e.runID)
 		return
 	}
 	require.Equal(t, path, event["transcript_path"])
@@ -303,6 +318,28 @@ func assertB108Transcript(t *testing.T, e b108NativeExecution, event map[string]
 	require.Equal(t, scenario.stdout, stdout)
 	require.Equal(t, scenario.stderr, stderr)
 	t.Logf("run %s retained the exact worker stdout and stderr in the project transcript", e.runID)
+}
+
+// The only file these isolated runs may retain with transcript capture off
+// is the liveness run.log. Check both roots so a differently named artifact
+// or a write relative to the worker directory cannot escape the assertion.
+func assertB108NoTranscriptArtifacts(t *testing.T, root, runID string) {
+	t.Helper()
+	runDir := filepath.Join(root, ".shark", "runs", runID)
+	livenessLog := filepath.Join(runDir, "run.log")
+	err := filepath.WalkDir(runDir, func(path string, entry fs.DirEntry, err error) error {
+		if path == runDir && os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			require.Equal(t, livenessLog, path, "unexpected file when transcript capture is disabled")
+		}
+		return nil
+	})
+	require.NoError(t, err)
 }
 
 func b108RecordNativeWorker(t *testing.T, c b119CLI, scenario b108DispatchScenario) {
