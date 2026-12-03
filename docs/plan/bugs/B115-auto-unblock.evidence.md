@@ -8,10 +8,10 @@ Initial planning lookup: `shark related-docs list B115 --json` returned the B115
 F24a and F24d require a real task transition and a feature batch whose stored source is a terminal alias. Pending implementation, candidate review and QA.
 
 ## O2
-Pending development, review and QA.
+[Development batch 4](#development-batch-4--task-hold-selection-and-metadata-isolation) records foundational task-level selection and marker isolation. The full row remains open.
 
 ## O3
-F24b and F24c require a terminal traversal stop and separate second-prerequisite fixtures for legacy JSON and relationships, with companion next-status preview checks. Pending implementation, candidate review and QA.
+F24b and F24c require a terminal traversal stop and separate second-prerequisite fixtures for legacy JSON and relationships, with companion next-status preview checks. [Development batch 4](#development-batch-4--task-hold-selection-and-metadata-isolation) records the held-intermediary and terminal-alias stop controls at the repository seam. The full row remains open.
 
 ## O4
 F20–F22 require the typed task blocked-phase diagnostic and full rollback when a task or batch needs a new hold under an ambiguous workflow. F23 adds the existing feature-aggregation error and rollback control when the root has zero dependents. F24 adds the stored-source CAS control, alias-preserving audit, aggregate trigger and batch rollback checks. Pending independent plan review, development, code review and QA.
@@ -188,3 +188,37 @@ All limits are declared in local standards (§Quality Limits). The maxima below 
 | `dependency_split_characterization_test.go` | 190 | 39 | 3 | 2 |
 
 Batch 3 is complete. O1–O7 and F1–F25 remain open. Overall development, the full quality gate, candidate review and QA remain pending. The parent retains workflow control.
+
+## Development batch 4 — task hold selection and metadata isolation
+
+Shark decision 6896 bounds this batch to task-level O2/O3 selection and marker write isolation. Read with notes 6783, 6795, 6796, 6798, 6881 and 6882. Effective route was Codex GPT-6.2-Sol/high, as recorded on the parent-owned claim. The B115 tracker status was `development` before editing and after the candidate check.
+
+Before editing, the worktree and committed bytes of revision 10 matched SHA-256 `a401bf3339accbf4b57e19f245b5fb44d8d709ee054c78aa97b95fd66621d8a1`. The review baseline `55761d4d0a2384a6d116dab7e7b398b1c013c64b` resolved and matched the merge base with local `origin/main`. The candidate plan blob matches the same digest.
+
+### Candidate
+
+- Assigned branch `fix/B115-auto-unblock-block-reason`, batch parent `13a3be4db844de9c62becc7ab43753b5ff88e33d`.
+- Code and test commit `3b4f8ce6ba868b7b3222f54cbe18a680a6cf18a6`, tree `aa3089281167dbe34c11b2246a8949a75ac13420`. The separate evidence commit contains this record. Both are carried by `/tmp/B115-development-batch4.bundle`, based on the assigned branch parent with Git metadata and index under `/tmp`.
+- Batch diff `git diff --binary --full-index --no-renames 13a3be4db844de9c62becc7ab43753b5ff88e33d 3b4f8ce6ba868b7b3222f54cbe18a680a6cf18a6` is `/tmp/B115-batch4-code.patch`, SHA-256 `77b1c9983241c908f778021dc65d2cfb7190c7b922d9b40ae56c62d57c627d9e`. It changes 13 Go files with 931 insertions and 95 deletions.
+- The equivalent diff starting at the approved review baseline is `/tmp/B115-batch4-review-baseline.patch`, SHA-256 `9fe7d731759cadb759928c715dca914899cfd6dc5b16df2b9a95e82516c76e60`. It includes the earlier batch work and planning history.
+
+### Observations
+
+- Route-based fixtures swap the primary tag between `awaiting_customer` and `dependency_hold`, and the task policy selects the named primary in each case. The policy retains both blocked statuses and the stored alias, recognizes terminal aliases, honors canonical step precedence, and preserves the legacy sorted choice. Single-candidate, configured-empty, zero-primary and two-primary controls exercise the selector. The existing repository reopen seam writes the selected status to both the task and its sole dependent history row, with the exact root marker and a valid timestamp. Ambiguity preserves the underlying typed cause and rolls back an attempted write. An ambiguous workflow with only an already-held dependent still reopens the root without writing that hold.
+- In the repository graph the only path to an active descendant crosses a manually held task stored as `legacy_wait`. The intermediary's exact row and history stay intact and the descendant receives the configured hold. The relationship with a dangling prerequisite stops its branch. A row stored as terminal alias `legacy_done` stops its branch, and the cycle back to the root leaves one root transition and no root marker. Same-feature discovery remains the existing reach of this seam.
+- Existing completion selection requires blocked-phase membership and a recognized marker. Opposing persisted fixtures exercise configured membership, an empty phase and legacy defaults. Both historical prefixes release eligible holds, including a stored alias and a non-primary blocked status. Manual reasons, null reasons and a marker carried by a status outside the configured blocked phase leave rows and histories intact. A fresh manual hold clears a stale reserved prefix, preserves the transition reason in the existing audit field and survives later prerequisite completion. A historic manual reason beginning with a reserved prefix remains indistinguishable from an automatic marker. A configured workflow with no blocked status has no automatic hold target.
+- Three metadata write variants exercise a persisted hold established after the edit reads the task and a hold released after the read. The edit returns the authoritative title, status, reason and timestamp, with lifecycle history unchanged. An explicit dependency clear removes its outgoing task prerequisites and preserves incoming edges. The normal and parallel paths retain dependency data, the no-resequence fast path uses one statement, and intentionally full-row writes retain their existing contract. A service mock verifies routing to the narrow update and use of its returned snapshot. Source review checked the existing column-specific context data path and the compatibility-only full-row adapter and file reassignment paths against the caller sweep in r10.
+
+### Checks
+
+Executed with `GOCACHE=/tmp/B115-batch4-go-cache` after the default cache proved read-only. Logs are `/tmp/B115-batch4-packages.json`, `/tmp/B115-batch4-repository.json`, `/tmp/B115-batch4-fmt.log` and `/tmp/B115-batch4-lint.log`. The metadata tests commit the hold change between the read and edit in isolated SQLite fixtures.
+
+- `make fmt`, `gofmt -l` on the staged Go files and `git diff --check` against the batch parent passed.
+- `./scripts/lint-positional-selection.sh` passed. Both `golangci-lint run --new-from-rev=13a3be4db844de9c62becc7ab43753b5ff88e33d --whole-files ./internal/models ./internal/repository/task ./internal/services` and the same command with `--config=.golangci-limits.yml` returned zero issues. The limits are declared in local standards (§Quality Limits). The 13 edited Go files have at most 268 lines, the whole-file lint passes the function length and complexity limits, and an AST walk measured maximum control-statement nesting of 3.
+- `go test -count=1 -json ./internal/repository/task ./internal/services` passed 94 task repository and 2,447 service test/subtest events. The new checks account for 22 repository and 14 service events. Zero skips.
+- `go test -count=1 -json ./internal/repository -run '^Test(AutoUnblock_|BlockUnblockWorkflow|ForceFlag_WithUnblock|ReopenWorkflow|TaskRepository_(AutoBlock|GetTaskDependents|ReopenTaskWithAutoBlock|UpdateStatusForced|Validate.*Depend)|TaskStatusPolicy_|UpdateStatusForced_(Block|Reopen|Unblock)Transition|WorkflowPhaseBasedReopenTargets)'` passed 67 test/subtest events with zero skips.
+- The negative controls use `go test -count=1 -json -overlay <overlay.json> ./internal/repository/task -run <filter>` and reside with their JSON results in `/tmp/B115-batch4-controls.Ay6QhT`. For `^TestDependencySelection_TraversesHeldAliasAndStopsIneligibleBranches$`, bypassing traversal at held tasks left the witness `active` and selecting the first blocked member wrote `awaiting_customer`; both checks expected `dependency_hold` and failed. For `^TestTaskMetadataEdit_KeepsLiveHoldState/normal$`, writing cached status and reason failed both interleavings, restoring `active` after a hold and restoring `dependency_hold` after release. Each control failed an observation after a successful build. The candidate suite ran without overlays.
+
+### Open obligations
+
+Batch 4 passed its bounded checks and stops for parent review in development. O1, O4, O5, O6 and O7 remain open, as does the remaining O2/O3 coverage. Outstanding work includes production regression and recovery wiring, same-epic cross-feature discovery and bounded graph reads, complete prerequisite and readiness parity, broader metadata and viewer count checks, guarded and aggregate transactions, feature batch and caller integration, result and search checks, remaining decomposition, the full defect-class sweeps, the full quality gate, independent review and QA. The historical mixed-epic hold and post-block graph-change limitations remain recorded in r10.
