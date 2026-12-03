@@ -135,25 +135,28 @@ shark status advance E07-F01-001 --outcome fail --session "$SID" --from-status q
 ### Research reports and the selected checkout
 
 For feature, epic, change, tech debt and other non-bug entities, `shark run
---workdir <dir>` or `--worktree` binds that checkout before the worker
-launches, when the entity's level has a research gate. The gate reads the
-report from that checkout (uncommitted reports count) and takes the catalog
-from the parent project. The binding is stored in the run identity, so a
-resume reads the same checkout and a re-created checkout at the same path is
-rejected.
+--workdir <dir>` or `--worktree` binds that checkout before a stage that
+can use a research report runs. The gate reads the report from that checkout,
+including uncommitted reports, and takes the catalog from the parent project.
+The binding is stored in the run identity, so a resume reads the same checkout
+and rejects a re-created checkout at the same path.
 
 If an accepted result cannot apply its transition, `shark run` keeps an
 automatically created worktree and prints the entity key, per-stage run ID,
-checkout path and the resume command. The failed invocation releases its
-lease. Claim the reported entity, which may be a cascade child, and use its
-new active session:
+checkout path and the resume command. A normal failure releases the lease.
+If release also fails, the error accompanies the retained stage handoff.
+Claim the reported entity, which may be a cascade child, and use its new
+active session.
 
 ```bash
 shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
 ```
 
-`--workdir` is rejected with `--resume-run` for non-bug entities. After the
-transition applies, only the checkout Shark created is removed.
+`--workdir` is rejected with `--resume-run` for non-bug entities. Shark removes
+the checkout it created after all accepted results that depend on its
+registration have applied. A later resume of an applied stage can retry
+unfinished cleanup. When the result's recovery state is uncertain, Shark
+retains the checkout and asks the operator to inspect the parent run records.
 
 ### How `shark run` reads a worker reply
 
