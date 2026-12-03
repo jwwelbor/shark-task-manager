@@ -252,10 +252,15 @@ func TestTC002_X08StdoutPurity(t *testing.T) {
 	t.Run("every_stdout_write_site_is_inside_outputRunResult", func(t *testing.T) {
 		// run.go was split; every non-test run*.go file is part of the run path.
 		var violations []string
-		for _, name := range []string{"run.go", "run_adapters.go", "run_checkout.go", "run_leases.go", "run_preflight.go", "run_session.go", "run_session_launch.go", "run_session_prepare.go"} {
+		for _, name := range e40I03RunSourceFiles(t, commandsDir) {
 			safe := ""
-			if name == "run.go" {
+			switch name {
+			case "run.go":
 				safe = "outputRunResult"
+			case "run_apply_result.go":
+				// This explicit option prints environment assignments for the
+				// launching shell; it is not the JSON run-result stdout path.
+				safe = "runTrackerLedgerSetup"
 			}
 			violations = append(violations, e40I03FindStdoutWriteViolations(t, filepath.Join(commandsDir, name), safe)...)
 		}
@@ -297,6 +302,22 @@ func TestTC002_X08StdoutPurity(t *testing.T) {
 			t.Fatalf("expected the guard to flag cli.Warning outside outputRunResult, got: %v", violations)
 		}
 	})
+}
+
+func e40I03RunSourceFiles(t *testing.T, commandsDir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(commandsDir)
+	if err != nil {
+		t.Fatalf("read run command directory: %v", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && strings.HasPrefix(name, "run") && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // e40I03FindStdoutWriteViolations parses the Go source file at path and

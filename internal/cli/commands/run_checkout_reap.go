@@ -23,7 +23,12 @@ func (c *runCheckout) cleanupOwned(ctx context.Context, projectRoot string) erro
 		return fmt.Errorf("keeping checkout %s: %w", c.path, err)
 	}
 	if !exists {
-		return nil // A concurrent reaper may have completed removal.
+		if _, err := os.Lstat(c.path); errors.Is(err, os.ErrNotExist) {
+			return nil // A concurrent reaper completed removal before clearing ownership.
+		} else if err != nil {
+			return fmt.Errorf("keeping checkout %s: inspect unowned checkout: %w", c.path, err)
+		}
+		return fmt.Errorf("keeping checkout %s: owner record is missing while the checkout still exists", c.path)
 	}
 	return reapCheckoutOwner(ctx, c.creator, projectRoot, c.binding, journal, owner)
 }

@@ -27,6 +27,7 @@ type runInvocation struct {
 	key        string
 	harness    services.HarnessIdentity
 	start      time.Time
+	project    string
 
 	result   *runner.RunResult
 	lease    *activeRunLease
@@ -51,7 +52,9 @@ func runRun(cmd *cobra.Command, args []string) error {
 	if handled, err := s.shortCircuit(cmd); handled || err != nil {
 		return err
 	}
-	s.begin()
+	if err := s.begin(); err != nil {
+		return err
+	}
 	defer s.teardown(os.Stderr)
 	if paused, err := s.prepare(); paused || err != nil {
 		return err
@@ -87,21 +90,26 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 
 // begin emits run.start and starts the liveness recorder before any
 // preflight, so a run that pauses at a Question block still leaves a log.
-func (s *runInvocation) begin() {
+func (s *runInvocation) begin() error {
+	root, err := cli.FindProjectRoot()
+	if err != nil {
+		return fmt.Errorf("failed to locate project root: %w", err)
+	}
+	s.project = root
 	emitRunStart(s.obs, runStartParams{
 		Args: s.args, EntityKey: s.key, EntityType: s.entityType,
 		DryRun: runDryRun, Worktree: runWorktree, WorktreePath: runWorkDir, RunID: s.runID,
 	})
 	s.start = time.Now()
-	root, _ := cli.FindProjectRoot()
-	s.rec = runner.NewLivenessRecorder(root, s.runID, s.key, cli.GlobalConfig.JSON, s.start)
+	s.rec = runner.NewLivenessRecorder(s.project, s.runID, s.key, cli.GlobalConfig.JSON, s.start)
 	s.rec.Start()
+	return nil
 }
 
 // teardown releases everything begin and launch acquired, in reverse order of
 // acquisition: the checkout, the recorder, the lease, then run.end.
 func (s *runInvocation) teardown(warn io.Writer) {
-	s.checkout.cleanup(warn, s.projectRoot(), s.result)
+	s.checkout.cleanup(warn, s.project, s.result)
 	if s.rec != nil {
 		s.rec.Stop()
 		s.rec.Finish(s.result)
@@ -126,9 +134,4 @@ func (s *runInvocation) teardown(warn io.Writer) {
 func (s *runInvocation) pause(status string, block *services.QuestionBlock) error {
 	s.result = &runner.RunResult{EntityKey: s.key, FinalStatus: status, Outcome: "paused", QuestionBlock: block}
 	return outputRunResult(s.result)
-}
-
-func (s *runInvocation) projectRoot() string {
-	root, _ := cli.FindProjectRoot()
-	return root
 }

@@ -7,16 +7,15 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
-	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 )
 
 // launch resolves the working directory, builds the controller and runs it.
 func (s *runInvocation) launch() error {
-	projectRoot, err := cli.FindProjectRoot()
-	if err != nil {
-		return fmt.Errorf("failed to locate project root: %w", err)
+	projectRoot := s.project
+	if projectRoot == "" {
+		return fmt.Errorf("project root was not resolved before run launch")
 	}
 	workingDir, err := s.selectWorkingDir(projectRoot)
 	if err != nil {

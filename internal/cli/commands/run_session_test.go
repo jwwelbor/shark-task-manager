@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -73,7 +74,9 @@ func TestRunInvocationBeginLeavesLogForEarlyStop(t *testing.T) {
 	}
 	t.Chdir(root)
 	s := &runInvocation{ctx: context.Background(), runID: "run-begin-1", key: "E01-F01-001", entityType: "task"}
-	s.begin()
+	if err := s.begin(); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
 	s.teardown(&bytes.Buffer{})
 	if s.rec == nil {
 		t.Fatal("begin must create the recorder")
@@ -98,6 +101,28 @@ func TestRunCheckoutCleanupWarnsOnWriterNotStdout(t *testing.T) {
 	if len(creator.removed) != 1 || !strings.Contains(warn.String(), "warning: failed to remove worktree "+wt+": busy") {
 		t.Fatalf("removed=%v warn=%q", creator.removed, warn.String())
 	}
+}
+
+func TestRunCheckoutCleanupWarnsWhenOwnerIsMissingButCheckoutRemains(t *testing.T) {
+	creator := &recordingCreator{}
+	var warn bytes.Buffer
+	project := t.TempDir()
+	wt := bindWorktree(t, project, "missing-owner")
+	binding, err := checkout.Bind(context.Background(), wt)
+	require.NoError(t, err)
+	c := &runCheckout{creator: creator, path: wt, entityType: "task", binding: binding}
+	require.NoError(t, c.publishOwner(context.Background(), project))
+	require.NoError(t, c.active.Close())
+	c.active = nil
+
+	journal, err := gaterun.LockCheckoutRuns(context.Background(), project, binding)
+	require.NoError(t, err)
+	require.NoError(t, journal.ClearOwner())
+	require.NoError(t, journal.Close())
+
+	c.cleanup(&warn, project, nil)
+	require.Empty(t, creator.removed)
+	require.Contains(t, warn.String(), "owner record is missing while the checkout still exists")
 }
 
 func TestRunCheckoutBugWorktreeIsRetained(t *testing.T) {
