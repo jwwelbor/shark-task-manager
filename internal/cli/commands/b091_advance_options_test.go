@@ -74,9 +74,10 @@ func TestB091Advance_P6_P7_P8_Outcome(t *testing.T) {
 			tc.flags["agent"] = "dev"
 			_, err := b091RunAdvance(t, tc.flags)
 			require.NoError(t, err)
-			assert.Equal(t, []b091Call{{Key: b091TaskKey, Target: "qa", Opts: services.TransitionOptions{
+			require.Equal(t, []b091Call{{Key: b091TaskKey, Target: "qa", Opts: services.TransitionOptions{
 				Agent: "dev", Outcome: "pass", Reason: tc.reason,
 			}}}, svc.calls)
+			t.Log("B110_WITNESS manual.cli-reason")
 		})
 	}
 }

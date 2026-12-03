@@ -2,207 +2,208 @@ package integration_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/stretchr/testify/require"
 )
 
-// scriptedDispatcher replies with the next canned stdout on each launch and
-// records the number of launches.
-type scriptedDispatcher struct {
-	replies  []string
-	launches int
+const (
+	b110TaskKey = "IT-E01-F01-001"
+	failReply   = "RECOMMENDED OUTCOME: fail"
+	passReply   = "RECOMMENDED OUTCOME: pass"
+	failReason  = "release outcome: fail"
+)
+
+type b110Dispatcher struct {
+	t           *testing.T
+	replies     []string
+	launches    int
+	beforeReply func(int)
 }
 
-func (s *scriptedDispatcher) Name() string { return "scripted" }
-func (s *scriptedDispatcher) BuildCommand(runner.DispatchInput) (string, error) {
-	return "scripted", nil
-}
-func (s *scriptedDispatcher) Dispatch(context.Context, runner.DispatchInput) (*runner.DispatchResult, error) {
-	reply := s.replies[len(s.replies)-1]
-	if s.launches < len(s.replies) {
-		reply = s.replies[s.launches]
-	}
+func (s *b110Dispatcher) Name() string                                      { return "scripted" }
+func (s *b110Dispatcher) BuildCommand(runner.DispatchInput) (string, error) { return "scripted", nil }
+func (s *b110Dispatcher) Dispatch(_ context.Context, _ runner.DispatchInput) (*runner.DispatchResult, error) {
+	s.t.Helper()
+	require.Less(s.t, s.launches, len(s.replies), "unplanned worker launch")
+	reply := s.replies[s.launches]
 	s.launches++
+	if s.beforeReply != nil {
+		s.beforeReply(s.launches)
+	}
 	return &runner.DispatchResult{ExitCode: 0, Stdout: reply}, nil
 }
 
-// TestB110_RunLoop_ExplicitFailBackwardRouteRecordsReason drives the shipped
-// task workflow (development --fail--> draft) through Run and the real
-// TaskService: an explicit `fail` outcome carries no caller reason, so before
-// B110 the backward guard rejected it and the task never moved. It must move,
-// continue (draft -> development), and record the synthesized reason in both
-// task_history and entity_history; the continuation then passes to completed.
-func TestB110_RunLoop_ExplicitFailBackwardRouteRecordsReason(t *testing.T) {
-	env := NewZeroConfigEnv(t)
-	defer env.Cleanup()
-	ctx := context.Background()
-	env.SeedTask(ctx, "IT-E01", "IT-E01-F01", "IT-E01-F01-001", "Implement feature", "development")
-
-	disp := &scriptedDispatcher{replies: []string{"RECOMMENDED OUTCOME: fail", "RECOMMENDED OUTCOME: pass"}}
-	env.Dispatchers["anthropic"] = disp
-
-	// Production wiring records the polymorphic entity_history row too.
-	entitySvc := env.NewEntityService()
-	entitySvc.SetNoteRepo(repository.NewEntityNoteRepository(env.DB))
-	entitySvc.SetHistoryRepo(repository.NewEntityHistoryRepository(env.DB))
-	taskSvc := services.NewTaskService(repository.NewTaskRepository(env.DB), entitySvc, nil)
-	ctrl, err := runner.NewRunController(runner.RunControllerDeps{
-		Transitioner: &taskTransitioner{svc: taskSvc},
-		Placeholders: &noopPlaceholders{},
-		ActionSvc:    env.NewActionService(),
-		WorkflowSvc:  env.WorkflowSvc,
-		Dispatchers:  env.Dispatchers,
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
-	result, err := ctrl.Run(ctx, "IT-E01-F01-001", runner.RunOptions{})
-	if err != nil {
-		t.Fatalf("Run() error: %v", err)
-	}
-	if result.Outcome != "completed" || result.FinalStatus != "completed" {
-		t.Fatalf("outcome=%q final=%q error=%q, want completed/completed", result.Outcome, result.FinalStatus, result.Error)
-	}
-	if disp.launches != 2 {
-		t.Fatalf("launches = %d, want 2 (fail then pass after the continuation)", disp.launches)
-	}
-
-	const want = "release outcome: fail"
-	for _, table := range []string{"task_history", "entity_history"} {
-		var n int
-		q := `SELECT COUNT(*) FROM ` + table + ` WHERE rejection_reason = ?`
-		if table == "task_history" {
-			q += ` AND old_status = 'development' AND new_status = 'draft'`
-		} else {
-			q += ` AND from_status = 'development' AND to_status = 'draft'`
-		}
-		if err := env.DB.QueryRowContext(ctx, q, want).Scan(&n); err != nil {
-			t.Fatalf("%s query: %v", table, err)
-		}
-		if n != 1 {
-			t.Errorf("%s rows for development->draft with reason %q = %d, want 1", table, want, n)
-		}
-	}
+type b110Attempt struct {
+	to   string
+	opts services.TransitionOptions
+	err  error
 }
 
-// b110Run drives the shipped task workflow from development through Run and
-// the real TaskService with the scripted worker replies, returning the
-// dispatcher, run result and env.
-func b110Run(t *testing.T, ctx context.Context, replies []string) (*scriptedDispatcher, *runner.RunResult, *Env) {
+type b110Transitioner struct {
+	runner.EntityTransitioner
+	attempts   []b110Attempt
+	afterRead  func(*services.NextStatusInfo)
+	beforeMove func()
+}
+
+func (tr *b110Transitioner) TransitionStatus(ctx context.Context, key, to string, opts services.TransitionOptions) (*services.TransitionResult, error) {
+	if tr.beforeMove != nil {
+		tr.beforeMove()
+	}
+	result, err := tr.EntityTransitioner.TransitionStatus(ctx, key, to, opts)
+	tr.attempts = append(tr.attempts, b110Attempt{to, opts, err})
+	return result, err
+}
+
+func (tr *b110Transitioner) GetNextStatus(ctx context.Context, key string) (*services.NextStatusInfo, error) {
+	info, err := tr.EntityTransitioner.GetNextStatus(ctx, key)
+	if err == nil && tr.afterRead != nil {
+		tr.afterRead(info)
+	}
+	return info, err
+}
+
+func newB110Controller(t *testing.T, env *Env, tr runner.EntityTransitioner, disp *b110Dispatcher, level string) *runner.RunController {
 	t.Helper()
-	env := NewZeroConfigEnv(t)
-	t.Cleanup(env.Cleanup)
-	env.SeedTask(ctx, "IT-E01", "IT-E01-F01", "IT-E01-F01-001", "Implement feature", "development")
-	disp := &scriptedDispatcher{replies: replies}
 	env.Dispatchers["anthropic"] = disp
-	entitySvc := env.NewEntityService()
-	entitySvc.SetNoteRepo(repository.NewEntityNoteRepository(env.DB))
-	entitySvc.SetHistoryRepo(repository.NewEntityHistoryRepository(env.DB))
-	taskSvc := services.NewTaskService(repository.NewTaskRepository(env.DB), entitySvc, nil)
+	actions := env.NewActionService()
+	actions = actions.ForEntity(level)
 	ctrl, err := runner.NewRunController(runner.RunControllerDeps{
-		Transitioner: &taskTransitioner{svc: taskSvc},
-		Placeholders: &noopPlaceholders{},
-		ActionSvc:    env.NewActionService(),
-		WorkflowSvc:  env.WorkflowSvc,
-		Dispatchers:  env.Dispatchers,
+		Transitioner: tr, Placeholders: &noopPlaceholders{}, ActionSvc: actions,
+		WorkflowSvc: env.WorkflowSvc, Dispatchers: env.Dispatchers,
 	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
-	result, err := ctrl.Run(ctx, "IT-E01-F01-001", runner.RunOptions{})
-	if err != nil {
-		t.Fatalf("Run() error: %v", err)
-	}
-	return disp, result, env
+	require.NoError(t, err)
+	return ctrl
 }
 
-// TestB110_RunLoop_FinalJSONOutcomeMatchesBareLine: a reply whose only outcome
-// is a final {"outcome":"fail"} JSON line is an explicit legacy outcome, so it
-// routes backward with the same recorded reason as a bare line.
+func b110Run(t *testing.T, ctx context.Context, env *Env, tr runner.EntityTransitioner, disp *b110Dispatcher, session string) *runner.RunResult {
+	t.Helper()
+	ctrl := newB110Controller(t, env, tr, disp, "task")
+	result, err := ctrl.Run(ctx, b110TaskKey, runner.RunOptions{EntityType: "task", SessionID: session})
+	require.NoError(t, err, "Run returns stage failures in RunResult")
+	return result
+}
+
+func TestB110_RunLoop_FailThenPass(t *testing.T) {
+	env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true})
+	disp := &b110Dispatcher{t: t, replies: []string{failReply, passReply}}
+	tr := &b110Transitioner{EntityTransitioner: svc}
+	result := b110Run(t, context.Background(), env, tr, disp, "")
+	b110Observe(t, "continuation.terminal", b110Stop{"completed", "completed", ""}, b110Stopped(result))
+	b110Observe(t, "continuation.launches", 2, disp.launches)
+	b110TaskHistory(t, env, "continuation.history", []b110Move{
+		{"development", "draft", failReason}, {"draft", "development", ""}, {"development", "completed", ""},
+	})
+	b110Observe(t, "task.production-notes", 0, b110Count(t, env, "entity_notes"))
+	b110Observe(t, "task.production-ledger", 0, b110Count(t, env, "advance_guard_consumptions"))
+	b110TaskStatus(t, env, "completed")
+}
+
 func TestB110_RunLoop_FinalJSONOutcomeMatchesBareLine(t *testing.T) {
-	replies := map[string]string{
-		"json_only":       `{"outcome":"fail"}`,
-		"prose_then_json": "Work notes.\n{\"outcome\":\"fail\"}",
-	}
-	for name, fail := range replies {
+	for name, reply := range map[string]string{
+		"bare": failReply, "json_only": `{"outcome":"fail"}`, "prose_then_json": "Work notes.\n{\"outcome\":\"fail\"}",
+	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			disp, result, env := b110Run(t, ctx, []string{fail, "RECOMMENDED OUTCOME: pass"})
-			if result.FinalStatus != "completed" || disp.launches != 2 {
-				t.Fatalf("final=%q launches=%d error=%q, want completed/2", result.FinalStatus, disp.launches, result.Error)
-			}
-			for _, q := range []string{
-				`SELECT COUNT(*) FROM task_history WHERE rejection_reason = 'release outcome: fail' AND old_status='development' AND new_status='draft'`,
-				`SELECT COUNT(*) FROM entity_history WHERE rejection_reason = 'release outcome: fail' AND from_status='development' AND to_status='draft'`,
-			} {
-				var n int
-				if err := env.DB.QueryRowContext(ctx, q).Scan(&n); err != nil || n != 1 {
-					t.Errorf("%s -> %d, err=%v, want 1", q, n, err)
-				}
-			}
+			env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true})
+			tr := &b110Transitioner{EntityTransitioner: svc}
+			disp := &b110Dispatcher{t: t, replies: []string{reply, passReply}}
+			result := b110Run(t, context.Background(), env, tr, disp, "json-session")
+			require.Equal(t, b110Stop{"completed", "completed", ""}, b110Stopped(result))
+			require.Len(t, tr.attempts, 3)
+			want := services.TransitionOptions{Outcome: "fail", SessionID: "json-session", FromStatus: "development",
+				GuardAdvance: true, SynthesizeBackwardReason: "fail"}
+			b110Observe(t, "parser.metadata", b110Attempt{"draft", want, nil}, tr.attempts[0])
+			b110TaskHistory(t, env, "parser.history", []b110Move{
+				{"development", "draft", failReason}, {"draft", "development", ""}, {"development", "completed", ""},
+			})
 		})
 	}
 }
 
-// cancelAfterDispatcher fails every reply and cancels the run once it has
-// launched n workers, proving the repeated-fail continuation stops on context
-// cancellation with no further dispatch.
-type cancelAfterDispatcher struct {
-	n        int
-	launches int
-	cancel   context.CancelFunc
-}
-
-func (d *cancelAfterDispatcher) Name() string { return "cancel-after" }
-func (d *cancelAfterDispatcher) BuildCommand(runner.DispatchInput) (string, error) {
-	return "cancel-after", nil
-}
-func (d *cancelAfterDispatcher) Dispatch(context.Context, runner.DispatchInput) (*runner.DispatchResult, error) {
-	d.launches++
-	if d.launches >= d.n {
-		d.cancel()
-	}
-	return &runner.DispatchResult{ExitCode: 0, Stdout: "RECOMMENDED OUTCOME: fail"}, nil
-}
-
-// TestB110_RunLoop_RepeatedFailContinuesUntilCancelled documents that, with the
-// guard disabled, repeated explicit fails keep continuing (no repeat cap) and
-// stop only on context cancellation, with no launch after cancellation.
 func TestB110_RunLoop_RepeatedFailContinuesUntilCancelled(t *testing.T) {
+	env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	env := NewZeroConfigEnv(t)
-	defer env.Cleanup()
-	env.SeedTask(ctx, "IT-E01", "IT-E01-F01", "IT-E01-F01-001", "Implement feature", "development")
-	disp := &cancelAfterDispatcher{n: 2, cancel: cancel}
-	env.Dispatchers["anthropic"] = disp
-	entitySvc := env.NewEntityService()
-	entitySvc.SetNoteRepo(repository.NewEntityNoteRepository(env.DB))
-	entitySvc.SetHistoryRepo(repository.NewEntityHistoryRepository(env.DB))
-	taskSvc := services.NewTaskService(repository.NewTaskRepository(env.DB), entitySvc, nil)
-	ctrl, err := runner.NewRunController(runner.RunControllerDeps{
-		Transitioner: &taskTransitioner{svc: taskSvc},
-		Placeholders: &noopPlaceholders{},
-		ActionSvc:    env.NewActionService(),
-		WorkflowSvc:  env.WorkflowSvc,
-		Dispatchers:  env.Dispatchers,
+	disp := &b110Dispatcher{t: t, replies: []string{failReply, failReply}}
+	tr := &b110Transitioner{EntityTransitioner: svc}
+	tr.afterRead = func(info *services.NextStatusInfo) {
+		// At this refresh both automatic returns to development have committed.
+		// Run checks cancellation before entering the next dispatch.
+		if len(tr.attempts) == 4 && info.CurrentStatus == "development" {
+			cancel()
+		}
+	}
+	result := b110Run(t, ctx, env, tr, disp, "")
+	b110Observe(t, "continuation.cancel", b110Stop{"failed", "development", context.Canceled.Error()}, b110Stopped(result))
+	b110Observe(t, "continuation.cancel-launches", 2, disp.launches)
+	b110TaskHistory(t, env, "continuation.cancel-history", []b110Move{
+		{"development", "draft", failReason}, {"draft", "development", ""},
+		{"development", "draft", failReason}, {"draft", "development", ""},
 	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
+	b110TaskStatus(t, env, "development")
+}
+
+func TestB110_RunLoop_GuardedReplay(t *testing.T) {
+	env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true, creator: true, guard: true})
+	claim, err := cli.GetClaimService().Claim(context.Background(), services.ClaimInput{
+		EntityType: "task", EntityKey: b110TaskKey, ClaimedBy: "b110-test", SessionID: "sess-b110-replay",
+	})
+	require.NoError(t, err)
+	session := claim.SessionID
+	disp := &b110Dispatcher{t: t, replies: []string{failReply, failReply}}
+	tr := &b110Transitioner{EntityTransitioner: svc}
+	disp.beforeReply = func(launch int) {
+		if launch == 2 {
+			b110AssertReplayWrites(t, env, session)
+		}
 	}
-	_, _ = ctrl.Run(ctx, "IT-E01-F01-001", runner.RunOptions{})
-	if disp.launches != 2 {
-		t.Fatalf("launches = %d, want exactly 2 before cancellation stops the run", disp.launches)
+	result := b110Run(t, context.Background(), env, tr, disp, session)
+	require.Len(t, tr.attempts, 3)
+	require.ErrorIs(t, tr.attempts[2].err, services.ErrAdvanceGuardRepeatRejected)
+	b110Observe(t, "continuation.replay-attempt", tr.attempts[0].opts, tr.attempts[2].opts)
+	b110Observe(t, "continuation.replay-stop", b110Stop{"failed", "development",
+		fmt.Sprintf("transition to draft failed: %v", services.ErrAdvanceGuardRepeatRejected)}, b110Stopped(result))
+	b110Observe(t, "continuation.replay-launches", 2, disp.launches)
+	b110AssertReplayWrites(t, env, session)
+}
+
+func b110AssertReplayWrites(t *testing.T, env *Env, session string) {
+	t.Helper()
+	b110TaskStatus(t, env, "development")
+	b110TaskHistory(t, env, "continuation.replay-history", []b110Move{
+		{"development", "draft", failReason}, {"draft", "development", ""},
+	})
+	b110TaskNote(t, env, failReason)
+	rows, err := env.DB.Query(`SELECT g.session_id, g.from_status, g.outcome
+		FROM advance_guard_consumptions g JOIN tasks t ON g.entity_id=t.id
+		WHERE g.entity_type='task' AND t.key=? ORDER BY g.id`, b110TaskKey)
+	require.NoError(t, err)
+	defer rows.Close()
+	var tuples [][3]string
+	for rows.Next() {
+		var tuple [3]string
+		require.NoError(t, rows.Scan(&tuple[0], &tuple[1], &tuple[2]))
+		tuples = append(tuples, tuple)
 	}
-	var n int
-	if err := env.DB.QueryRowContext(context.Background(),
-		`SELECT COUNT(*) FROM task_history WHERE old_status='development' AND new_status='draft' AND rejection_reason='release outcome: fail'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n < 1 || n > 2 {
-		t.Errorf("development->draft fail rows = %d, want 1..2", n)
-	}
+	require.NoError(t, rows.Err())
+	b110Observe(t, "continuation.replay-ledger", [][3]string{
+		{session, "development", "fail"}, {session, "draft", "pass"},
+	}, tuples)
+}
+
+type b110Stop struct{ outcome, status, err string }
+
+func b110Stopped(result *runner.RunResult) b110Stop {
+	return b110Stop{result.Outcome, result.FinalStatus, result.Error}
+}
+
+func b110Observe(t *testing.T, clause string, want, got any) {
+	t.Helper()
+	require.Equal(t, want, got, clause)
+	t.Logf("B110_WITNESS %s", clause)
 }

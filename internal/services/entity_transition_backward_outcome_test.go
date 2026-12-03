@@ -65,12 +65,14 @@ func TestB110_ManualBackwardWithoutReasonStillFails(t *testing.T) {
 func TestB110_SynthesisRequestNotDecodableFromJSON(t *testing.T) {
 	var opts TransitionOptions
 	require.NoError(t, json.Unmarshal([]byte(`{"SynthesizeBackwardReason":"fail","synthesize_backward_reason":"fail"}`), &opts))
-	assert.Empty(t, opts.SynthesizeBackwardReason)
+	require.Empty(t, opts.SynthesizeBackwardReason)
+	t.Log("B110_WITNESS manual.json-field-unset")
 	rig := newPreservationRig("development")
 	_, err := rig.move(backwardTask(opts))
 	var backward *BackwardReasonError
 	require.ErrorAs(t, err, &backward)
-	rig.requireNoWrite(t)
+	require.Equal(t, [4]int{}, [4]int{len(rig.updates), len(rig.history.rows), len(rig.notes.calls), len(rig.guard.recorded)})
+	t.Log("B110_WITNESS manual.json-no-write")
 }
 
 // The task adapter captured the caller's (empty) reason at construction; the

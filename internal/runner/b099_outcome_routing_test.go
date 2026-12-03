@@ -64,7 +64,7 @@ func b099ReplyObserved(t *testing.T, obs config.ObservabilityConfig, stdout stri
 func (r b099Routed) moved(t *testing.T, target, outcome string) {
 	t.Helper()
 	require.Equal(t, []string{target}, r.transitioner.targets, "run error: %s", r.result.Error)
-	assert.Equal(t, services.TransitionOptions{
+	b110Witness(t, "routing.options", services.TransitionOptions{
 		SessionID: "sess-b099", FromStatus: "development", Outcome: outcome, GuardAdvance: true,
 	}, r.transitioner.options[0])
 }
@@ -74,7 +74,7 @@ func (r b099Routed) moved(t *testing.T, target, outcome string) {
 func (r b099Routed) movedExplicit(t *testing.T, target, outcome string) {
 	t.Helper()
 	require.Equal(t, []string{target}, r.transitioner.targets, "run error: %s", r.result.Error)
-	assert.Equal(t, services.TransitionOptions{
+	b110Witness(t, "routing.options", services.TransitionOptions{
 		SessionID: "sess-b099", FromStatus: "development", Outcome: outcome, GuardAdvance: true,
 		SynthesizeBackwardReason: outcome,
 	}, r.transitioner.options[0])
@@ -83,7 +83,7 @@ func (r b099Routed) movedExplicit(t *testing.T, target, outcome string) {
 // rejected asserts a failed outcome stage without a transition.
 func (r b099Routed) rejected(t *testing.T, errTexts ...string) {
 	t.Helper()
-	assert.Empty(t, r.transitioner.targets, "no transition may happen")
+	b110Witness(t, "routing.no-transition", 0, len(r.transitioner.targets))
 	assert.Equal(t, "failed", r.result.Outcome)
 	assert.Equal(t, "development", r.result.FinalStatus)
 	for _, text := range errTexts {
