@@ -22,39 +22,116 @@ import (
 
 func TestB108MaterialApplicabilityAtReviewAdmissionAndQAReplay(t *testing.T) {
 	fixture := newB108MaterialAdmissionFixture(t)
-	for _, tc := range []struct {
-		name       string
-		entity     string
-		packetMode string
-		wantErr    string
-	}{
-		{name: "B108 missing packet at admission", entity: "B108", wantErr: "frozen source declares material decisions"},
-		{name: "B108 missing packet at QA replay", entity: "B108", wantErr: "frozen source declares material decisions"},
-		{name: "unrelated bug ignores B108 source at admission", entity: "B119"},
-		{name: "unrelated bug ignores B108 source at QA replay", entity: "B119"},
-		{name: "B108 omitted member at admission", entity: "B108", packetMode: "omitted", wantErr: "missing artifact disposition"},
-		{name: "B108 omitted member at QA replay", entity: "B108", packetMode: "omitted", wantErr: "missing artifact disposition"},
-		{name: "B108 complete packet at admission", entity: "B108", packetMode: "complete"},
-		{name: "B108 complete packet at QA replay", entity: "B108", packetMode: "complete"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			mode := "missing"
-			if tc.packetMode != "" {
-				mode = tc.packetMode
-			}
-			req, evidence := fixture.reviewRequest(t, tc.entity, mode)
+	for _, gate := range []string{"admission", "QA replay"} {
+		t.Run(gate, func(t *testing.T) {
+			assertB108MissingMaterialPacketsAndUnrelatedControl(t, fixture, gate)
+			assertB108DecisionOmissions(t, fixture, gate)
+			assertB108MemberOmissions(t, fixture, gate)
+		})
+	}
+}
+
+func assertB108MissingMaterialPacketsAndUnrelatedControl(t *testing.T, fixture b108MaterialAdmissionFixture, gate string) {
+	t.Helper()
+	for _, packet := range []string{"missing-impacts", "missing-dispositions"} {
+		t.Run("rejects "+packet, func(t *testing.T) {
+			assertB108MaterialGate(t, fixture, "B108", gate, packet, "material decision evidence requires both")
+		})
+	}
+	t.Run("ignores B108 source for unrelated bug", func(t *testing.T) {
+		assertB108MaterialGate(t, fixture, "B119", gate, "missing", "")
+	})
+}
+
+func assertB108DecisionOmissions(t *testing.T, fixture b108MaterialAdmissionFixture, gate string) {
+	t.Helper()
+	for _, decision := range []string{"B108-E40-F04-AC-T4-7096", "B108-E40-F04-AC-T2-7094"} {
+		t.Run("rejects omitted expected decision "+decision, func(t *testing.T) {
+			assertB108MaterialGate(t, fixture, "B108", gate, "expected.decision:"+decision, "declares material decision "+decision+" that the expected impacts omit")
+		})
+		t.Run("rejects omitted submitted decision "+decision, func(t *testing.T) {
+			assertB108MaterialGate(t, fixture, "B108", gate, "submitted.decision:"+decision, "material decision disposition set is incomplete")
+		})
+	}
+}
+
+func assertB108MemberOmissions(t *testing.T, fixture b108MaterialAdmissionFixture, gate string) {
+	t.Helper()
+	for decision, artifacts := range approvedMaterialArtifacts {
+		for _, artifact := range artifacts {
+			name := decision + ":" + artifact
+			t.Run("rejects omitted expected artifact "+name, func(t *testing.T) {
+				assertB108MaterialGate(t, fixture, "B108", gate, "expected.artifact:"+name, "frozen source declares artifact "+artifact+" that the expected impacts omit")
+			})
+			t.Run("rejects omitted submitted artifact "+name, func(t *testing.T) {
+				assertB108MaterialGate(t, fixture, "B108", gate, "submitted.artifact:"+name, "missing artifact disposition for "+artifact)
+			})
+		}
+	}
+	for decision, criteria := range approvedMaterialCriteria {
+		for _, criterion := range criteria {
+			name := decision + ":" + criterion.String()
+			t.Run("rejects omitted expected criterion "+name, func(t *testing.T) {
+				assertB108MaterialGate(t, fixture, "B108", gate, "expected.criterion:"+name, "frozen source declares criterion "+criterion.String()+" that the expected impacts omit")
+			})
+			t.Run("rejects omitted submitted criterion "+name, func(t *testing.T) {
+				assertB108MaterialGate(t, fixture, "B108", gate, "submitted.criterion:"+name, "missing criterion disposition for "+criterion.String())
+			})
+		}
+	}
+}
+
+func assertB108MaterialGate(t *testing.T, fixture b108MaterialAdmissionFixture, entity, gate, omission, wantErr string) {
+	t.Helper()
+	req, evidence := fixture.reviewRequest(t, entity, omission)
+	var err error
+	if gate == "admission" {
+		approval := fixture.approvals[entity]
+		err = admitBugDownstream(context.Background(), req, approval.notes, approval.history, func(value string) string { return value }, defaultBugSuccessTarget)
+	} else {
+		err = replayReviewForQA(context.Background(), req, gateresult.RoleSuccess, evidence, evidence, nil)
+	}
+	if wantErr == "" {
+		require.NoError(t, err)
+	} else {
+		require.ErrorContains(t, err, wantErr)
+	}
+}
+
+var approvedMaterialArtifacts = map[string][]string{
+	"B108-E40-F04-AC-T4-7096": {"docs/plan/bugs/B108.repair-plan-r39.md", "docs/plan/bugs/B108.repair-plan-evidence.md", "tests/contracts/b108_cleanup_test.go"},
+	"B108-E40-F04-AC-T2-7094": {"docs/plan/bugs/B108.repair-plan-r39.md", "docs/plan/bugs/B108.repair-plan-evidence.md", "tests/contracts/b108_liveness_test.go"},
+}
+
+var approvedMaterialCriteria = map[string][]materialCriterionKey{
+	"B108-E40-F04-AC-T4-7096": {{"T-E40-F04-005", "internal/cli/commands/run_checkout.go", "AC-T4"}, {"E40-F04", "internal/cli/commands/run_checkout.go", "TC-013"}, {"B119", "internal/runner/worktree_owned.go", "R11"}},
+	"B108-E40-F04-AC-T2-7094": {{"T-E40-F04-005", "internal/cli/commands/run_session.go", "AC-T2"}, {"E40-F04", "internal/cli/commands/run_session.go", "TC-018"}, {"E40-F04", "internal/runner/liveness.go", "TC-016a"}, {"E40-F04", "internal/cli/commands/run_session.go", "TC-016b"}},
+}
+
+func TestB108MalformedFrozenApplicabilityRejectedAtReviewAdmissionAndQAReplay(t *testing.T) {
+	decisionPath := filepath.Join("..", "..", "docs", "plan", "bugs", "B108.material-decisions-r39.md")
+	source, err := os.ReadFile(decisionPath)
+	require.NoError(t, err)
+	malformed := []byte(strings.Replace(string(source), "\nMATERIAL_APPLIES_TO: B108\n", "\nMATERIAL_APPLIES_TO: B108,\n", 1))
+	parsed := map[string]*frozenMaterialDecision{}
+	require.ErrorContains(t, parseFrozenMaterialSource("decision.md", string(malformed), parsed), "invalid or repeated applicability")
+	fixture := newB108MaterialAdmissionFixtureWithSource(t, malformed)
+	frozen, err := exec.Command("git", "-C", fixture.root, "show", fixture.scope.CandidateCommit+":docs/plan/bugs/B108.material-decisions-r39.md").Output()
+	require.NoError(t, err)
+	require.Contains(t, string(frozen), "MATERIAL_APPLIES_TO: B108,")
+	_, err = enumerateFrozenMaterialDecisions(context.Background(), fixture.scope)
+	require.ErrorContains(t, err, "invalid or repeated applicability")
+	for _, gate := range []string{"admission", "QA replay"} {
+		t.Run(gate, func(t *testing.T) {
+			req, evidence := fixture.reviewRequest(t, "B108", "missing")
 			var err error
-			if strings.Contains(tc.name, "admission") {
-				approval := fixture.approvals[tc.entity]
+			if gate == "admission" {
+				approval := fixture.approvals["B108"]
 				err = admitBugDownstream(context.Background(), req, approval.notes, approval.history, func(value string) string { return value }, defaultBugSuccessTarget)
 			} else {
 				err = replayReviewForQA(context.Background(), req, gateresult.RoleSuccess, evidence, evidence, nil)
 			}
-			if tc.wantErr == "" {
-				require.NoError(t, err)
-			} else {
-				require.ErrorContains(t, err, tc.wantErr)
-			}
+			require.ErrorContains(t, err, "invalid or repeated applicability")
 		})
 	}
 }
@@ -70,8 +147,15 @@ type b108MaterialAdmissionFixture struct {
 }
 
 func newB108MaterialAdmissionFixture(t *testing.T) b108MaterialAdmissionFixture {
+	decisionPath := filepath.Join("..", "..", "docs", "plan", "bugs", "B108.material-decisions-r39.md")
+	decision, err := os.ReadFile(decisionPath)
+	require.NoError(t, err)
+	return newB108MaterialAdmissionFixtureWithSource(t, decision)
+}
+
+func newB108MaterialAdmissionFixtureWithSource(t *testing.T, decision []byte) b108MaterialAdmissionFixture {
 	t.Helper()
-	root, base, candidate, tree, diff, changed, plan := createB108MaterialCandidate(t)
+	root, base, candidate, tree, diff, changed, plan := createB108MaterialCandidateWithSource(t, decision)
 	planHash := sha256.Sum256(plan)
 	ignoreB108FixtureRunArtifacts(t, root)
 	planRef := fmt.Sprintf(`{"kind":"bug_repair_plan","pointer":"docs/plan/repair-plan.md","summary":"sha256:%x"},{"kind":"bug_review_baseline","pointer":"%s"}`, planHash, base)
@@ -94,6 +178,14 @@ func newB108MaterialAdmissionFixture(t *testing.T) b108MaterialAdmissionFixture 
 
 func createB108MaterialCandidate(t *testing.T) (string, string, string, string, []byte, reviewGitPaths, []byte) {
 	t.Helper()
+	decisionPath := filepath.Join("..", "..", "docs", "plan", "bugs", "B108.material-decisions-r39.md")
+	decision, err := os.ReadFile(decisionPath)
+	require.NoError(t, err)
+	return createB108MaterialCandidateWithSource(t, decision)
+}
+
+func createB108MaterialCandidateWithSource(t *testing.T, decision []byte) (string, string, string, string, []byte, reviewGitPaths, []byte) {
+	t.Helper()
 	root := t.TempDir()
 	git := func(args ...string) []byte {
 		cmd := exec.Command("git", append([]string{"-C", root, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
@@ -107,11 +199,11 @@ func createB108MaterialCandidate(t *testing.T) (string, string, string, string, 
 	git("commit", "--allow-empty", "-m", "baseline")
 	base := strings.TrimSpace(string(git("rev-parse", "HEAD")))
 	plan := []byte("approved R39 test plan\n")
-	decision := []byte("MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\nMATERIAL_AFFECTS_ARTIFACT: docs/plan/repair-plan.md\n")
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "docs", "plan"), 0o700))
+	var err error
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "docs", "plan", "bugs"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "docs", "plan", "repair-plan.md"), plan, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "docs", "decision.md"), decision, 0o600))
-	git("add", "docs/plan/repair-plan.md", "docs/decision.md")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "docs", "plan", "bugs", "B108.material-decisions-r39.md"), decision, 0o600))
+	git("add", "docs/plan/repair-plan.md", "docs/plan/bugs/B108.material-decisions-r39.md")
 	git("commit", "-m", "approved plan and material source")
 	candidate := strings.TrimSpace(string(git("rev-parse", "HEAD")))
 	tree := strings.TrimSpace(string(git("rev-parse", "HEAD^{tree}")))
@@ -182,7 +274,8 @@ func seedB108MaterialPlanApproval(t *testing.T, root, entity string, plan []byte
 
 func (f b108MaterialAdmissionFixture) reviewRequest(t *testing.T, entity, mode string) (gatepersist.Request, []workercontrol.EvidenceRef) {
 	t.Helper()
-	runID := "review-" + strings.ToLower(entity) + "-" + mode
+	runHash := sha256.Sum256([]byte(t.Name()))
+	runID := fmt.Sprintf("review-%s-%x", strings.ToLower(entity), runHash[:8])
 	runDir, err := gaterun.RunDir(f.root, runID)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(f.root, ".shark"), 0o700))
@@ -235,16 +328,86 @@ func writeB108ReviewPackets(t *testing.T, root string, scope bugCandidateScope, 
 
 func b108MaterialEvidence(t *testing.T, root string, identity bugReviewIdentity, mode string) ([]workercontrol.EvidenceRef, string) {
 	t.Helper()
-	decisionSource := []byte("MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\nMATERIAL_AFFECTS_ARTIFACT: docs/plan/repair-plan.md\n")
-	expected := bugReviewMaterialImpacts{CandidateIdentity: identity, Decisions: []bugReviewMaterialDecision{{
-		DecisionID: "DEC-1", SourcePointer: "docs/decision.md", SourceSHA256: fmt.Sprintf("%x", sha256.Sum256(decisionSource)),
-		AffectedArtifacts: []bugReviewMaterialArtifact{{Path: "docs/plan/repair-plan.md", InvalidatedText: "obsolete plan text"}},
-	}}}
-	artifacts := []bugReviewArtifactDisposition{{Path: "docs/plan/repair-plan.md", Disposition: "tracked_follow_up", EvidencePointer: "TD-TEST"}}
-	if mode == "omitted" {
-		artifacts = nil
+	expected, submitted := newB108MaterialPackets(t, root, identity)
+	applyB108MaterialOmission(&expected, &submitted, mode)
+	return writeB108MaterialPackets(t, root, expected, submitted, mode)
+}
+
+func newB108MaterialPackets(t *testing.T, root string, identity bugReviewIdentity) (bugReviewMaterialImpacts, bugReviewMaterialDispositions) {
+	t.Helper()
+	const decisionPath = "docs/plan/bugs/B108.material-decisions-r39.md"
+	decisionSource, err := os.ReadFile(filepath.Join(root, decisionPath))
+	require.NoError(t, err)
+	sourceDigest := fmt.Sprintf("%x", sha256.Sum256(decisionSource))
+	expected := bugReviewMaterialImpacts{CandidateIdentity: identity}
+	submitted := bugReviewMaterialDispositions{CandidateIdentity: identity}
+	for id, paths := range approvedMaterialArtifacts {
+		decision := bugReviewMaterialDecision{DecisionID: id, SourcePointer: decisionPath, SourceSHA256: sourceDigest}
+		actual := bugReviewMaterialDisposition{DecisionID: id}
+		for _, path := range paths {
+			decision.AffectedArtifacts = append(decision.AffectedArtifacts, bugReviewMaterialArtifact{Path: path, InvalidatedText: "approved R39 artifact text"})
+			actual.Artifacts = append(actual.Artifacts, bugReviewArtifactDisposition{Path: path, Disposition: "tracked_follow_up", EvidencePointer: "docs/plan/repair-plan.md"})
+		}
+		for _, key := range approvedMaterialCriteria[id] {
+			decision.AffectedCriteria = append(decision.AffectedCriteria, bugReviewMaterialCriterion{EntityKey: key.owner, ProductionCallerPath: key.caller, AcceptanceCriterionID: key.criterion, Assertion: "approved R39 runtime witness"})
+			actual.Criteria = append(actual.Criteria, bugReviewCriterionDisposition{EntityKey: key.owner, ProductionCallerPath: key.caller, AcceptanceCriterionID: key.criterion, Disposition: "tracked_follow_up", EvidencePointer: "docs/plan/repair-plan.md"})
+		}
+		expected.Decisions = append(expected.Decisions, decision)
+		submitted.Decisions = append(submitted.Decisions, actual)
 	}
-	submitted := bugReviewMaterialDispositions{CandidateIdentity: identity, Decisions: []bugReviewMaterialDisposition{{DecisionID: "DEC-1", Artifacts: artifacts, Criteria: []bugReviewCriterionDisposition{}}}}
+	return expected, submitted
+}
+
+func applyB108MaterialOmission(expected *bugReviewMaterialImpacts, submitted *bugReviewMaterialDispositions, mode string) {
+	parts := strings.SplitN(mode, ":", 2)
+	if len(parts) != 2 {
+		return
+	}
+	target := strings.SplitN(parts[1], ":", 2)
+	decisionID := target[0]
+	switch parts[0] {
+	case "expected.decision":
+		expected.Decisions = filterMaterialDecisions(expected.Decisions, func(id string) bool { return id == decisionID })
+		submitted.Decisions = filterSubmittedMaterialDecisions(submitted.Decisions, func(id string) bool { return id == decisionID })
+	case "submitted.decision":
+		submitted.Decisions = filterSubmittedMaterialDecisions(submitted.Decisions, func(id string) bool { return id == decisionID })
+	case "expected.artifact":
+		updateExpectedMaterialDecision(expected.Decisions, decisionID, func(item *bugReviewMaterialDecision) {
+			item.AffectedArtifacts = filterExpectedArtifacts(item.AffectedArtifacts, target[1])
+		})
+	case "submitted.artifact":
+		updateSubmittedMaterialDecision(submitted.Decisions, decisionID, func(item *bugReviewMaterialDisposition) {
+			item.Artifacts = filterSubmittedArtifacts(item.Artifacts, target[1])
+		})
+	case "expected.criterion":
+		updateExpectedMaterialDecision(expected.Decisions, decisionID, func(item *bugReviewMaterialDecision) {
+			item.AffectedCriteria = filterExpectedCriteria(item.AffectedCriteria, target[1])
+		})
+	case "submitted.criterion":
+		updateSubmittedMaterialDecision(submitted.Decisions, decisionID, func(item *bugReviewMaterialDisposition) {
+			item.Criteria = filterSubmittedCriteria(item.Criteria, target[1])
+		})
+	}
+}
+
+func updateExpectedMaterialDecision(values []bugReviewMaterialDecision, id string, update func(*bugReviewMaterialDecision)) {
+	for i := range values {
+		if values[i].DecisionID == id {
+			update(&values[i])
+		}
+	}
+}
+
+func updateSubmittedMaterialDecision(values []bugReviewMaterialDisposition, id string, update func(*bugReviewMaterialDisposition)) {
+	for i := range values {
+		if values[i].DecisionID == id {
+			update(&values[i])
+		}
+	}
+}
+
+func writeB108MaterialPackets(t *testing.T, root string, expected bugReviewMaterialImpacts, submitted bugReviewMaterialDispositions, mode string) ([]workercontrol.EvidenceRef, string) {
+	t.Helper()
 	expectedBytes, err := json.Marshal(expected)
 	require.NoError(t, err)
 	expectedHash, expectedRef := writeB108ReviewEvidence(t, root, "material-expected.json", expectedBytes)
@@ -253,7 +416,76 @@ func b108MaterialEvidence(t *testing.T, root string, identity bugReviewIdentity,
 	require.NoError(t, err)
 	submittedHash, submittedRef := writeB108ReviewEvidence(t, root, "material-dispositions.json", submittedBytes)
 	submittedRef.Kind = "bug_review_material_dispositions"
-	return []workercontrol.EvidenceRef{expectedRef, submittedRef}, fmt.Sprintf("\n**Expected material impacts SHA-256:** `%s`\n**Material dispositions SHA-256:** `%s`", expectedHash, submittedHash)
+	refs := []workercontrol.EvidenceRef{expectedRef, submittedRef}
+	if mode == "missing-impacts" {
+		refs = refs[1:]
+	}
+	if mode == "missing-dispositions" {
+		refs = refs[:1]
+	}
+	return refs, fmt.Sprintf("\n**Expected material impacts SHA-256:** `%s`\n**Material dispositions SHA-256:** `%s`", expectedHash, submittedHash)
+}
+
+func filterMaterialDecisions(values []bugReviewMaterialDecision, remove func(string) bool) []bugReviewMaterialDecision {
+	result := values[:0]
+	for _, value := range values {
+		if !remove(value.DecisionID) {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func filterSubmittedMaterialDecisions(values []bugReviewMaterialDisposition, remove func(string) bool) []bugReviewMaterialDisposition {
+	result := values[:0]
+	for _, value := range values {
+		if !remove(value.DecisionID) {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func filterExpectedArtifacts(values []bugReviewMaterialArtifact, remove string) []bugReviewMaterialArtifact {
+	result := values[:0]
+	for _, value := range values {
+		if value.Path != remove {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func filterSubmittedArtifacts(values []bugReviewArtifactDisposition, remove string) []bugReviewArtifactDisposition {
+	result := values[:0]
+	for _, value := range values {
+		if value.Path != remove {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func filterExpectedCriteria(values []bugReviewMaterialCriterion, remove string) []bugReviewMaterialCriterion {
+	result := values[:0]
+	for _, value := range values {
+		key := materialCriterionKey{value.EntityKey, value.ProductionCallerPath, value.AcceptanceCriterionID}
+		if key.String() != remove {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func filterSubmittedCriteria(values []bugReviewCriterionDisposition, remove string) []bugReviewCriterionDisposition {
+	result := values[:0]
+	for _, value := range values {
+		key := materialCriterionKey{value.EntityKey, value.ProductionCallerPath, value.AcceptanceCriterionID}
+		if key.String() != remove {
+			result = append(result, value)
+		}
+	}
+	return result
 }
 
 func writeB108ReviewEvidence(t *testing.T, root, name string, data []byte) (string, workercontrol.EvidenceRef) {

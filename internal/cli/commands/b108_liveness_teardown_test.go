@@ -156,6 +156,9 @@ func observeB108Recorder(t *testing.T) *b108LivenessProbe {
 
 func recordB108LivenessWorker(t *testing.T, workerOutcome string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("recording dispatcher uses a POSIX shell")
+	}
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("B108_LIVENESS_OUTCOME", workerOutcome)

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,6 +57,7 @@ func TestMaterialDecisionApplicabilityUsesFrozenEntityMarker(t *testing.T) {
 }
 
 func TestParseFrozenMaterialSourceRejectsMalformedApplicability(t *testing.T) {
+	require.False(t, keys.IsBugKey("B108,"))
 	trials := []string{
 		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: \n",
 		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\nMATERIAL_APPLIES_TO: B119\n",
@@ -65,6 +67,8 @@ func TestParseFrozenMaterialSourceRejectsMalformedApplicability(t *testing.T) {
 		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\u2003alias\n",
 		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: \u00a0B108\n",
 		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\u2003\n",
+		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108,\n",
+		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: TD-001\n",
 	}
 	for _, source := range trials {
 		found := map[string]*frozenMaterialDecision{}
@@ -86,8 +90,9 @@ func TestUnscopedLegacyMaterialDeclarationRemainsGlobal(t *testing.T) {
 }
 
 func TestB108R39MaterialDecisionSourcePinsApprovedScopes(t *testing.T) {
-	path := filepath.Join("..", "..", "docs", "plan", "bugs", "B108.material-decisions-r39.md")
-	content, err := os.ReadFile(path)
+	path := "docs/plan/bugs/B108.material-decisions-r39.md"
+	root, _, candidate, _, _, _, _ := createB108MaterialCandidate(t)
+	content, err := exec.Command("git", "-C", root, "show", candidate+":"+path).Output()
 	require.NoError(t, err)
 	found := map[string]*frozenMaterialDecision{}
 	require.NoError(t, parseFrozenMaterialSource(path, string(content), found))
@@ -119,4 +124,25 @@ func TestB108R39MaterialDecisionSourcePinsApprovedScopes(t *testing.T) {
 		{"E40-F04", "internal/runner/liveness.go", "TC-016a"}:              true,
 		{"E40-F04", "internal/cli/commands/run_session.go", "TC-016b"}:     true,
 	}, liveness.Criteria)
+
+	assertB108SupersededSourceRejected(t, root, candidate, path, content)
+}
+
+func assertB108SupersededSourceRejected(t *testing.T, root, candidate, path string, content []byte) {
+	t.Helper()
+	active, err := exec.Command("git", "-C", root, "grep", "-l", "-F", "-e", materialSourceMarker, candidate, "--").Output()
+	require.NoError(t, err)
+	require.Equal(t, candidate+":"+path+"\n", string(active))
+	legacy := filepath.Join(root, "docs", "plan", "bugs", "B108.material-decisions-r38.md")
+	require.NoError(t, os.WriteFile(legacy, content, 0o600))
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	git("add", "docs/plan/bugs/B108.material-decisions-r38.md")
+	git("commit", "-m", "restore superseded material decision source")
+	scope := bugCandidateScope{ProjectRoot: root, CandidateCommit: git("rev-parse", "HEAD"), EntityKey: "B108"}
+	_, err = enumerateFrozenMaterialDecisions(context.Background(), scope)
+	require.ErrorContains(t, err, "invalid or duplicate decision")
 }
