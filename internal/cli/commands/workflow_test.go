@@ -125,13 +125,18 @@ func TestWorkflowListCommand(t *testing.T) {
 
 			// Validate text output
 			if !tt.jsonOutput && !tt.expectError {
-				for _, expected := range tt.expectedOutput {
-					if !strings.Contains(output, expected) {
-						t.Errorf("Expected output to contain '%s'\nGot: %s", expected, output)
-					}
-				}
+				assertWorkflowListText(t, output, tt.expectedOutput)
 			}
 		})
+	}
+}
+
+func assertWorkflowListText(t *testing.T, output string, expectedOutput []string) {
+	t.Helper()
+	for _, expected := range expectedOutput {
+		if !strings.Contains(output, expected) {
+			t.Errorf("Expected output to contain '%s'\nGot: %s", expected, output)
+		}
 	}
 }
 
