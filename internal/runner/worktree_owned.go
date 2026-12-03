@@ -22,6 +22,7 @@ func (g *GitWorktreeCreator) RemoveBoundWorktree(ctx context.Context, projectRoo
 	if err != nil {
 		return fmt.Errorf("resolve owned worktree path: %w", err)
 	}
+	path = ownedRoot
 	boundRoot, err := canonicalWorktreeRoot(binding.Root)
 	if err != nil {
 		return fmt.Errorf("resolve bound worktree path: %w", err)
