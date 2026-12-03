@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/trackerattempts"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
@@ -110,27 +111,48 @@ func validateBugReviewMaterialImpacts(ctx context.Context, req gatepersist.Reque
 	if err != nil {
 		return err
 	}
-	var enumerated map[string]*frozenMaterialDecision
-	independent := scope.ProjectRoot != ""
-	if independent {
-		if enumerated, err = enumerateFrozenMaterialDecisions(ctx, scope); err != nil {
-			return err
-		}
+	enumerated, independent, err := frozenMaterialDecisionsForReview(ctx, scope)
+	if err != nil {
+		return err
 	}
 	if !present {
-		if len(enumerated) > 0 {
-			return fmt.Errorf("frozen source declares material decisions; expected impacts and dispositions are required")
-		}
-		return nil
+		return requireMaterialPacketsIfDeclared(enumerated)
 	}
+	expected, submitted, err := readMaterialDecisionPackets(req, header)
+	if err != nil {
+		return err
+	}
+	return verifyMaterialDecisionPackets(ctx, req, scope, expected, submitted, enumerated, independent, markers)
+}
+
+func frozenMaterialDecisionsForReview(ctx context.Context, scope bugCandidateScope) (map[string]*frozenMaterialDecision, bool, error) {
+	if scope.ProjectRoot == "" {
+		return nil, false, nil
+	}
+	enumerated, err := enumerateFrozenMaterialDecisions(ctx, scope)
+	return enumerated, true, err
+}
+
+func requireMaterialPacketsIfDeclared(enumerated map[string]*frozenMaterialDecision) error {
+	if len(enumerated) > 0 {
+		return fmt.Errorf("frozen source declares material decisions; expected impacts and dispositions are required")
+	}
+	return nil
+}
+
+func readMaterialDecisionPackets(req gatepersist.Request, header string) (bugReviewMaterialImpacts, bugReviewMaterialDispositions, error) {
 	var expected bugReviewMaterialImpacts
 	if err := readMaterialPacket(req, header, "bug_review_material_impacts", "Expected material impacts", &expected); err != nil {
-		return err
+		return bugReviewMaterialImpacts{}, bugReviewMaterialDispositions{}, err
 	}
 	var submitted bugReviewMaterialDispositions
 	if err := readMaterialPacket(req, header, "bug_review_material_dispositions", "Material dispositions", &submitted); err != nil {
-		return err
+		return bugReviewMaterialImpacts{}, bugReviewMaterialDispositions{}, err
 	}
+	return expected, submitted, nil
+}
+
+func verifyMaterialDecisionPackets(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, expected bugReviewMaterialImpacts, submitted bugReviewMaterialDispositions, enumerated map[string]*frozenMaterialDecision, independent bool, markers map[string]bool) error {
 	if !expected.CandidateIdentity.matches(scope) || !submitted.CandidateIdentity.matches(scope) {
 		return fmt.Errorf("material decision evidence candidate mismatch")
 	}
@@ -254,6 +276,10 @@ func validateBugParentTriageObservationRaw(req gatepersist.Request, scope bugCan
 	if err != nil || len(expected) == 0 {
 		return err
 	}
+	return verifyParentTriageObservation(req, scope, decisions, expected)
+}
+
+func verifyParentTriageObservation(req gatepersist.Request, scope bugCandidateScope, decisions map[bugFindingKey]bugReviewDecision, expected map[string]string) error {
 	if !req.ParentObservationInjected {
 		return fmt.Errorf("parent-observed report-only triage receipt is required")
 	}
@@ -343,11 +369,19 @@ func (action bugParentTriageAction) verify(want string) error {
 		return err
 	}
 	if want == bugHostActionTriage {
-		if action.Edits == nil || action.TrackerWrites == nil || *action.Edits < 0 || *action.TrackerWrites < 0 {
-			return fmt.Errorf("%s: triage requires observed edits and tracker_writes counters", action.FindingID)
-		}
-		return nil
+		return action.verifyTriageCounters()
 	}
+	return action.verifyReportOnlyCounters()
+}
+
+func (action bugParentTriageAction) verifyTriageCounters() error {
+	if action.Edits == nil || action.TrackerWrites == nil || *action.Edits < 0 || *action.TrackerWrites < 0 {
+		return fmt.Errorf("%s: triage requires observed edits and tracker_writes counters", action.FindingID)
+	}
+	return nil
+}
+
+func (action bugParentTriageAction) verifyReportOnlyCounters() error {
 	if action.Edits == nil || *action.Edits != 0 {
 		return fmt.Errorf("%s: report-only requires observed edits of zero", action.FindingID)
 	}
@@ -522,20 +556,26 @@ func (action bugParentTriageAction) verifyEditAttempts(want string) error {
 // ledger changed after observation or one bound to another run is rejected.
 func (o bugParentTriageObservation) verifyTrackerAttempts(req gatepersist.Request, expected map[string]string, decisions map[bugFindingKey]bugReviewDecision) error {
 	if o.TrackerAttemptLedger == nil {
-		// A report-only withdrawal is admitted only against the run's ledger, on
-		// every route; an observation that omits it cannot prove zero attempts.
-		for _, action := range expected {
-			if action == bugHostActionReportOnly {
-				return fmt.Errorf("report-only withdrawal requires the run's tracker attempt ledger")
-			}
-		}
-		for _, action := range o.Actions {
-			if action.TrackerAttempts != nil {
-				return fmt.Errorf("%s: tracker_attempts requires the tracker attempt ledger", action.FindingID)
-			}
-		}
-		return nil
+		return o.verifyMissingTrackerLedger(expected)
 	}
+	return o.verifyPresentTrackerLedger(req, expected, decisions)
+}
+
+func (o bugParentTriageObservation) verifyMissingTrackerLedger(expected map[string]string) error {
+	for _, action := range expected {
+		if action == bugHostActionReportOnly {
+			return fmt.Errorf("report-only withdrawal requires the run's tracker attempt ledger")
+		}
+	}
+	for _, action := range o.Actions {
+		if action.TrackerAttempts != nil {
+			return fmt.Errorf("%s: tracker_attempts requires the tracker attempt ledger", action.FindingID)
+		}
+	}
+	return nil
+}
+
+func (o bugParentTriageObservation) verifyPresentTrackerLedger(req gatepersist.Request, expected map[string]string, decisions map[bugFindingKey]bugReviewDecision) error {
 	runID := filepath.Base(req.RunDir)
 	if o.TrackerAttemptLedger.RunID != runID {
 		return fmt.Errorf("tracker attempt ledger belongs to review run %q, not %q", o.TrackerAttemptLedger.RunID, runID)
@@ -558,23 +598,29 @@ func (o bugParentTriageObservation) verifyTrackerAttempts(req gatepersist.Reques
 		}
 	}
 	for _, action := range o.Actions {
-		if action.TrackerAttempts == nil {
-			return fmt.Errorf("%s: tracker_attempts is required with a tracker attempt ledger", action.FindingID)
+		if err := verifyTrackerActionAttempts(action, expected[action.FindingID], *ledger, all, totalWrites); err != nil {
+			return err
 		}
-		want := expected[action.FindingID]
-		got := findingWriteAttempts(*ledger, action.FindingID, all)
-		if *action.TrackerAttempts != got {
-			return fmt.Errorf("%s: tracker_attempts %d does not match %d attempts in the run ledger", action.FindingID, *action.TrackerAttempts, got)
-		}
-		if want == bugHostActionReportOnly && got != 0 {
-			return fmt.Errorf("%s: report-only requires zero attempted tracker writes, ledger has %d", action.FindingID, got)
-		}
-		// tracker_writes counts the whole entity's new notes, the same value on
-		// every action, so it is compared with the whole run's write attempts,
-		// never with one finding's share of them.
-		if action.TrackerWrites != nil && totalWrites < *action.TrackerWrites {
-			return fmt.Errorf("%s: the run ledger records %d write attempts, fewer than the %d committed tracker_writes", action.FindingID, totalWrites, *action.TrackerWrites)
-		}
+	}
+	return nil
+}
+
+func verifyTrackerActionAttempts(action bugParentTriageAction, want string, ledger trackerattempts.Ledger, decisions []bugReviewDecision, totalWrites int) error {
+	if action.TrackerAttempts == nil {
+		return fmt.Errorf("%s: tracker_attempts is required with a tracker attempt ledger", action.FindingID)
+	}
+	got := findingWriteAttempts(ledger, action.FindingID, decisions)
+	if *action.TrackerAttempts != got {
+		return fmt.Errorf("%s: tracker_attempts %d does not match %d attempts in the run ledger", action.FindingID, *action.TrackerAttempts, got)
+	}
+	if want == bugHostActionReportOnly && got != 0 {
+		return fmt.Errorf("%s: report-only requires zero attempted tracker writes, ledger has %d", action.FindingID, got)
+	}
+	// tracker_writes counts the whole entity's new notes, the same value on
+	// every action, so it is compared with the whole run's write attempts,
+	// never with one finding's share of them.
+	if action.TrackerWrites != nil && totalWrites < *action.TrackerWrites {
+		return fmt.Errorf("%s: the run ledger records %d write attempts, fewer than the %d committed tracker_writes", action.FindingID, totalWrites, *action.TrackerWrites)
 	}
 	return nil
 }

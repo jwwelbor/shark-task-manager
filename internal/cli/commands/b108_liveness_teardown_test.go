@@ -10,29 +10,43 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/stretchr/testify/require"
 )
 
 type b108LivenessProbe struct {
 	*runner.LivenessRecorder
-	calls  []string
-	result *runner.RunResult
+	calls    []string
+	result   *runner.RunResult
+	started  bool
+	finished bool
+	runID    string
+	onStop   func()
+	onFinish func()
 }
 
 func (p *b108LivenessProbe) Start() {
 	p.LivenessRecorder.Start()
+	p.started = true
 	p.calls = append(p.calls, "start")
 }
 
 func (p *b108LivenessProbe) Stop() {
 	p.LivenessRecorder.Stop()
 	p.calls = append(p.calls, "stop")
+	if p.onStop != nil {
+		p.onStop()
+	}
 }
 
 func (p *b108LivenessProbe) Finish(result *runner.RunResult) {
 	p.calls = append(p.calls, "finish")
 	p.result = result
+	p.finished = true
 	p.LivenessRecorder.Finish(result)
+	if p.onFinish != nil {
+		p.onFinish()
+	}
 }
 
 func TestB108ACT2TC018InvocationStopsBeforeFinishingWithLateResult(t *testing.T) {
@@ -48,6 +62,26 @@ func TestB108ACT2TC018InvocationStopsBeforeFinishingWithLateResult(t *testing.T)
 			assertB108InvocationLiveness(t, tc.workerOutcome, tc.runOutcome, tc.finalStatus)
 		})
 	}
+}
+
+func TestB108RecorderIsStartedWhenTheRunClaimIsAcquired(t *testing.T) {
+	root := setupB108RunCommandFixture(t, false)
+	recordB108LivenessWorker(t, "pass")
+	probe := observeB108Recorder(t)
+	var observed bool
+	claims := &b108ExecutingClaimRecorder{onClaim: func(in services.ClaimInput) {
+		if in.EntityKey == b108LeaseChild {
+			observed = true
+			require.True(t, probe.started, "actual recorder Start must precede lease acquisition")
+		}
+	}}
+	withRunClaimSvcOverride(t, claims)
+	defer isolateRootTestObservability(t)()
+	cli.RootCmd.SetArgs([]string{"run", b108LeaseChild, "--json", "--db", filepath.Join(root, "fixture.db"),
+		"--config", filepath.Join(root, ".sharkconfig.json")})
+	_, _, err := b108CaptureRun(t, cli.RootCmd.Execute)
+	require.NoError(t, err)
+	require.True(t, observed, "the command must acquire the expected run claim")
 }
 
 func assertB108InvocationLiveness(t *testing.T, workerOutcome, outcome, finalStatus string) {
@@ -85,6 +119,7 @@ func observeB108Recorder(t *testing.T) *b108LivenessProbe {
 	probe := &b108LivenessProbe{}
 	original := newRunLivenessRecorder
 	newRunLivenessRecorder = func(root, id, key string, jsonMode bool, start time.Time) runLiveness {
+		probe.runID = id
 		probe.LivenessRecorder = runner.NewLivenessRecorder(root, id, key, jsonMode, start)
 		return probe
 	}

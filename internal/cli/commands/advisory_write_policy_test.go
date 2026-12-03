@@ -121,11 +121,15 @@ func advisoryWrites(t *testing.T, src []byte, fn string) []advisoryWrite {
 func advisoryPolicyProblems(writes []advisoryWrite, site advisorySite) (int, []string) {
 	var count int
 	var problems []string
+	allowedRenders := map[string]int{}
+	for text := range adminResultWrites[site.fn] {
+		allowedRenders[text] = 1
+	}
 	for _, write := range writes {
 		matched := strings.Contains(write.text, site.marker)
 		if matched {
 			count++
-		} else if outsideAdvisoryPolicy(write, site.fn) {
+		} else if outsideAdvisoryPolicy(write, site.fn, allowedRenders) {
 			continue
 		}
 		switch {
@@ -138,12 +142,17 @@ func advisoryPolicyProblems(writes []advisoryWrite, site advisorySite) (int, []s
 	return count, problems
 }
 
-func outsideAdvisoryPolicy(write advisoryWrite, fn string) bool {
+func outsideAdvisoryPolicy(write advisoryWrite, fn string, allowedRenders map[string]int) bool {
 	if fn == "cleanup" && strings.Contains(write.text, "bug worktree retained for evidence and review") {
 		return true
 	}
-	// Each admin exemption names the exact primary human result render.
-	return adminResultWrites[fn][write.text]
+	// Each admin exemption names one exact primary render occurrence. A second
+	// identical diagnostic at another AST site remains subject to this guard.
+	if allowedRenders[write.text] == 0 {
+		return false
+	}
+	allowedRenders[write.text]--
+	return true
 }
 
 var adminResultWrites = map[string]map[string]bool{
@@ -237,4 +246,13 @@ func checkNeutralAdminDiagnostic(t *testing.T, src string, site advisorySite) {
 	if count != 1 || len(problems) != 1 || !strings.Contains(problems[0], "Overrides unavailable") {
 		t.Fatalf("neutral stdout diagnostic escaped the guard: matching %d, problems %v", count, problems)
 	}
+	for render := range adminResultWrites[site.fn] {
+		duplicate := src[:closingBrace] + "\n" + render + "\n" + src[closingBrace:]
+		count, problems = advisoryPolicyProblems(advisoryWrites(t, []byte(duplicate), site.fn), site)
+		if count != 1 || len(problems) == 0 || !strings.Contains(problems[0], render) {
+			t.Fatalf("identical second render escaped the guard: matching %d, problems %v", count, problems)
+		}
+		return
+	}
+	t.Fatalf("no admin render site for %s", site.fn)
 }

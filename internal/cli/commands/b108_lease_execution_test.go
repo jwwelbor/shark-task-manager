@@ -46,6 +46,8 @@ type b108ExecutingClaimRecorder struct {
 	mu            sync.Mutex
 	claimErrorKey string
 	claimError    error
+	onClaim       func(services.ClaimInput)
+	onRelease     func(string)
 	lostKey       string
 	entered       <-chan struct{}
 	renewed       []runHeartbeatCall
@@ -55,6 +57,9 @@ type b108ExecutingClaimRecorder struct {
 func (r *b108ExecutingClaimRecorder) TTL() time.Duration { return 3 * time.Millisecond }
 
 func (r *b108ExecutingClaimRecorder) Claim(_ context.Context, in services.ClaimInput) (*models.EntityClaim, error) {
+	if r.onClaim != nil {
+		r.onClaim(in)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.claims = append(r.claims, in)
@@ -82,6 +87,9 @@ func (r *b108ExecutingClaimRecorder) Heartbeat(ctx context.Context, entityType, 
 }
 
 func (r *b108ExecutingClaimRecorder) Release(ctx context.Context, entityType, key, session, outcome string, force bool) (bool, error) {
+	if r.onRelease != nil {
+		r.onRelease(outcome)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.releaseErrs = append(r.releaseErrs, ctx.Err())

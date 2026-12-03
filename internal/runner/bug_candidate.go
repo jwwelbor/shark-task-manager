@@ -19,6 +19,7 @@ import (
 )
 
 type bugCandidateScope struct {
+	EntityKey        string             `json:"-"`
 	ProjectRoot      string             `json:"project_root"`
 	RuntimeProject   string             `json:"runtime_project"`
 	BaseCommit       string             `json:"base_commit"`

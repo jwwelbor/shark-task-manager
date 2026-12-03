@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
@@ -16,7 +17,9 @@ import (
 func TestB108RootExecutionLeavesTheNextLoggerWritable(t *testing.T) {
 	var nextLogs bytes.Buffer
 	restoreLogger := testcapture.SaveLoggerState()
+	restoreAdminInit, adminInitState := preserveB108AdminInitNonInteractive(t)
 	t.Cleanup(func() {
+		restoreAdminInit()
 		restoreLogger()
 		cli.ResetObservability()
 		resetB036RootState(t)
@@ -27,6 +30,7 @@ func TestB108RootExecutionLeavesTheNextLoggerWritable(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte("{}"), 0600))
 	runB036CLI(t, root, filepath.Join(root, "fixture.db"), "admin", "init", "--non-interactive")
+	assertB108AdminInitNonInteractiveRestored(t, adminInitState)
 
 	slog.Info("next test logger is live")
 	require.Contains(t, nextLogs.String(), "next test logger is live")
@@ -35,6 +39,35 @@ func TestB108RootExecutionLeavesTheNextLoggerWritable(t *testing.T) {
 	b108RunRootChild(t)
 	slog.Info("root output subprocess leaves the parent logger live")
 	require.Contains(t, nextLogs.String(), "root output subprocess leaves the parent logger live")
+}
+
+type b108AdminInitFlagState struct {
+	value   bool
+	changed bool
+}
+
+func preserveB108AdminInitNonInteractive(t *testing.T) (func(), b108AdminInitFlagState) {
+	t.Helper()
+	admin, _, err := cli.RootCmd.Find([]string{"admin", "init"})
+	require.NoError(t, err)
+	flag := admin.Flags().Lookup("non-interactive")
+	require.NotNil(t, flag)
+	state := b108AdminInitFlagState{value: initNonInteractive, changed: flag.Changed}
+	return func() {
+		initNonInteractive = state.value
+		require.NoError(t, flag.Value.Set(strconv.FormatBool(state.value)))
+		flag.Changed = state.changed
+	}, state
+}
+
+func assertB108AdminInitNonInteractiveRestored(t *testing.T, want b108AdminInitFlagState) {
+	t.Helper()
+	admin, _, err := cli.RootCmd.Find([]string{"admin", "init"})
+	require.NoError(t, err)
+	flag := admin.Flags().Lookup("non-interactive")
+	require.NotNil(t, flag)
+	require.Equal(t, want.value, initNonInteractive)
+	require.Equal(t, want.changed, flag.Changed)
 }
 
 // Root initialization installs a logger bound to the current stderr. Restore

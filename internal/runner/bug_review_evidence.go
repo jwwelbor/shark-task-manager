@@ -62,6 +62,7 @@ func verifyBugReviewEvidence(ctx context.Context, req gatepersist.Request, credi
 	if err := json.Unmarshal(scopeData, &scope); err != nil {
 		return err
 	}
+	scope.EntityKey = req.EntityKey
 	_, data, err := readBugEvidence(req, "bug_review_report")
 	if err != nil {
 		return err
@@ -91,10 +92,6 @@ func validateBugReviewArtifacts(ctx context.Context, req gatepersist.Request, sc
 		return err
 	}
 	verdict := bugReviewVerdict.FindStringSubmatch(header)[1]
-	six, err := bugReviewRunnerIsSix(header)
-	if err != nil {
-		return err
-	}
 	decisions, err := validateBugReviewDecisions(decisionData, scope, verdict)
 	if err != nil {
 		return err
@@ -107,23 +104,28 @@ func validateBugReviewArtifacts(ctx context.Context, req gatepersist.Request, sc
 	if err := requireBugFindingDecisions(body, decisions.byFinding); err != nil {
 		return err
 	}
-	var raw map[bugFindingKey]string
-	if !six {
-		if err := decisions.validateCLI(scope); err != nil {
-			return err
-		}
-	} else {
-		if err := verifyBugAngleArtifact(ctx, req, scope, header, decisions, decisionData, verdict, credit); err != nil {
-			return err
-		}
-		if raw, err = rawBugFindingSeverities(req); err != nil {
-			return err
-		}
+	raw, err := validateReviewRunnerEvidence(ctx, req, scope, header, decisions, decisionData, verdict, credit)
+	if err != nil {
+		return err
 	}
 	if err := validateBugReviewMaterialImpacts(ctx, req, scope, header, body); err != nil {
 		return err
 	}
 	return validateBugParentTriageObservationRaw(req, scope, decisions.byFinding, raw)
+}
+
+func validateReviewRunnerEvidence(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, header string, decisions *bugReviewDecisionIndex, decisionData []byte, verdict string, credit *bugCredit) (map[bugFindingKey]string, error) {
+	six, err := bugReviewRunnerIsSix(header)
+	if err != nil {
+		return nil, err
+	}
+	if !six {
+		return nil, decisions.validateCLI(scope)
+	}
+	if err := verifyBugAngleArtifact(ctx, req, scope, header, decisions, decisionData, verdict, credit); err != nil {
+		return nil, err
+	}
+	return rawBugFindingSeverities(req)
 }
 
 func verifyBugAngleArtifact(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, header string, decisions *bugReviewDecisionIndex, decisionData []byte, verdict string, credit *bugCredit) error {
@@ -228,35 +230,51 @@ func statusSafeBody(body string) bool {
 	if bugExplicitUnfinished.MatchString(body) {
 		return false
 	}
-	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
-	current, history := 0, 0
-	footer := false
-	for _, line := range lines {
-		if bugCurrentField.MatchString(line) {
-			current++
-			if !bugCurrentComplete.MatchString(line) {
-				return false
-			}
-		}
-		historical, finding := bugHistoricalStatus.MatchString(line), bugFindingDetail.MatchString(line)
-		if historical {
-			history++
-		}
-		if historical || finding {
-			footer = true
-		} else if footer && strings.TrimSpace(line) != "" {
-			return false
-		}
-		if bugIncompleteReport.MatchString(line) && !finding {
+	var status reviewBodyStatus
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if !status.accept(line) {
 			return false
 		}
 	}
-	return current <= 1 && history <= 1 && (!footer || current == 1)
+	return status.current <= 1 && status.history <= 1 && (!status.footer || status.current == 1)
 }
+
+type reviewBodyStatus struct {
+	current int
+	history int
+	footer  bool
+}
+
+func (status *reviewBodyStatus) accept(line string) bool {
+	if bugCurrentField.MatchString(line) {
+		status.current++
+		if !bugCurrentComplete.MatchString(line) {
+			return false
+		}
+	}
+	historical, finding := bugHistoricalStatus.MatchString(line), bugFindingDetail.MatchString(line)
+	if historical {
+		status.history++
+	}
+	if historical || finding {
+		status.footer = true
+	} else if status.footer && strings.TrimSpace(line) != "" {
+		return false
+	}
+	return !bugIncompleteReport.MatchString(line) || finding
+}
+
 func validateBugReviewBody(header, body string) error {
 	if !utf8.ValidString(body) || !statusSafeBody(body) || utf8.RuneCountInString(strings.TrimSpace(body)) < 80 {
 		return fmt.Errorf("review report is incomplete")
 	}
+	if err := validateReviewBodyVerdicts(header, body); err != nil {
+		return err
+	}
+	return validateBugReviewBodyCoverage(body)
+}
+
+func validateReviewBodyVerdicts(header, body string) error {
 	verdict := bugReviewVerdict.FindStringSubmatch(header)
 	verdicts := bugReviewVerdict.FindAllStringSubmatch(body, -1)
 	if len(verdict) == 0 || len(verdicts) == 0 {
@@ -274,7 +292,7 @@ func validateBugReviewBody(header, body string) error {
 			return fmt.Errorf("review verdict is not a consistent pass")
 		}
 	}
-	return validateBugReviewBodyCoverage(body)
+	return nil
 }
 func validateBugReviewBodyCoverage(body string) error {
 	lower := strings.ToLower(body)
