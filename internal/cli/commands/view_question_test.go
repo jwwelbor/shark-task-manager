@@ -20,7 +20,7 @@ import (
 func TestViewQuestionReadsPersistedMetadataWithoutContextData(t *testing.T) {
 	defer isolateRootTestObservability(t)()
 	dbPath := filepath.Join(t.TempDir(), "questions.db")
-	seedViewQuestionFixture(t, dbPath)
+	question := seedViewQuestionFixture(t, dbPath)
 
 	cli.ResetServices()
 	cli.ResetDB()
@@ -54,7 +54,7 @@ func TestViewQuestionReadsPersistedMetadataWithoutContextData(t *testing.T) {
 	}
 }
 
-func seedViewQuestionFixture(t *testing.T, dbPath string) {
+func seedViewQuestionFixture(t *testing.T, dbPath string) *models.Question {
 	t.Helper()
 	sqlDB, err := db.InitDB(dbPath)
 	if err != nil {
@@ -79,4 +79,5 @@ func seedViewQuestionFixture(t *testing.T, dbPath string) {
 		t.Fatalf("close seed database: %v", err)
 	}
 
+	return question
 }
