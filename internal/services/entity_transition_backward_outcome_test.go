@@ -71,7 +71,7 @@ func TestB110_SynthesisRequestNotDecodableFromJSON(t *testing.T) {
 	_, err := rig.move(backwardTask(opts))
 	var backward *BackwardReasonError
 	require.ErrorAs(t, err, &backward)
-	require.Equal(t, [4]int{}, [4]int{len(rig.updates), len(rig.history.rows), len(rig.notes.calls), len(rig.guard.recorded)})
+	rig.requireNoWrite(t)
 	t.Log("B110_WITNESS manual.json-no-write")
 }
 
