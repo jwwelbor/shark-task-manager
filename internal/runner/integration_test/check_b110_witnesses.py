@@ -185,8 +185,16 @@ def read_observations(path):
             package = event.get("Package", "").removeprefix(PREFIX)
             test = event.get("Test", "")
             action = event["Action"]
-            if not test and package and action in ("start", "pass", "fail", "skip"):
-                package_terminal[package] = action
+            if package:
+                state = package_terminal.get(package)
+                if not test and action == "start":
+                    if state is not None:
+                        failures.append(f"{package}: multiple package executions")
+                    package_terminal[package] = "start"
+                elif state != "start":
+                    failures.append(f"{package}: event outside active package execution")
+                elif not test and action in ("pass", "fail", "skip"):
+                    package_terminal[package] = action
             if action in ("fail", "skip"):
                 failures.append(f"{action}: {package} {test}")
             if action == "pass":

@@ -13,6 +13,8 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/sharkdata"
 	"github.com/stretchr/testify/require"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type b110TaskSetup struct {
@@ -124,8 +126,9 @@ func TestB110_TaskAggregateAuditFailureRollsBack(t *testing.T) {
 	tr := &b110Transitioner{EntityTransitioner: svc}
 	result := b110Run(t, context.Background(), env, tr, &b110Dispatcher{t: t, replies: []string{failReply}}, "rollback-session")
 	require.Len(t, tr.attempts, 1)
-	require.ErrorContains(t, tr.attempts[0].err, "record task transition history")
-	require.ErrorContains(t, tr.attempts[0].err, "B110 audit sink rejected after pending writes")
+	var sqliteErr *sqlite.Error
+	require.ErrorAs(t, tr.attempts[0].err, &sqliteErr)
+	require.Equal(t, sqlite3.SQLITE_CONSTRAINT_TRIGGER, sqliteErr.Code())
 	b110Observe(t, "task.audit-fails", b110Stop{"failed", "development", "transition to draft failed: " + tr.attempts[0].err.Error()}, b110Stopped(result))
 	b110TaskStatus(t, env, "development")
 	b110Observe(t, "task.rollback", [4]int{}, [4]int{

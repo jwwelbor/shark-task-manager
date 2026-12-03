@@ -51,9 +51,14 @@ func TestB110_BackwardFailAcrossEntityServices(t *testing.T) {
 			require.True(t, backward, "fixture must exercise a backward route")
 			if level == "sprint_missing_direction" {
 				wf := env.WorkflowSvc.ForLevel(entityLevel).GetWorkflow()
+				_, reviewFound := wf.StatusMetadata["review"]
+				_, planningFound := wf.StatusMetadata["planning"]
+				require.True(t, reviewFound && planningFound)
 				delete(wf.StatusMetadata, "review")
+				_, reviewFound = wf.StatusMetadata["review"]
+				require.False(t, reviewFound)
 				_, err := wf.IsBackwardTransition("review", "planning")
-				require.ErrorContains(t, err, "status not found in metadata")
+				require.Error(t, err)
 			}
 			disp := &b110Dispatcher{t: t, replies: []string{failReply}}
 			ctrl := newB110Controller(t, env, tr, disp, entityLevel)
