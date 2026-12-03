@@ -30,8 +30,20 @@ func (c *RunController) bindResearchCheckout(ctx context.Context, opts RunOption
 		return opts, fmt.Errorf("resolve parent project: %w", err)
 	}
 	opts.WorkingDir = project
+	if opts.CreatedWorktree != nil {
+		binding := *opts.CreatedWorktree
+		binding.Root = project
+		handle, err := binding.Open(ctx)
+		if err != nil {
+			return opts, fmt.Errorf("verify created research checkout %q: %w", project, err)
+		}
+		_ = handle.Close()
+		opts.ResearchCheckout = &binding
+		return opts, nil
+	}
 	if project == parent {
-		return opts, nil // The parent itself: nothing separate to bind.
+		opts.researchParentSelected = true
+		return opts, nil
 	}
 	binding, err := checkout.Bind(ctx, project)
 	if err != nil {
@@ -42,7 +54,8 @@ func (c *RunController) bindResearchCheckout(ctx context.Context, opts RunOption
 }
 
 func needsResearchBinding(opts RunOptions) bool {
-	return !opts.DryRun && opts.EntityType != "bug" && opts.WorkingDir != "" && opts.ResearchCheckout == nil
+	return !opts.DryRun && opts.EntityType != "bug" && opts.WorkingDir != "" &&
+		opts.ResearchCheckout == nil && !opts.researchParentSelected
 }
 
 func researchActionCanTransition(action string) bool {
@@ -57,7 +70,7 @@ func researchActionCanTransition(action string) bool {
 // researchLaunchProject requires a supplied directory to name the project
 // itself. Shark-created worktrees start at the repository root.
 func researchLaunchProject(ctx context.Context, opts RunOptions) (string, error) {
-	if !opts.CreatedWorktree {
+	if opts.CreatedWorktree == nil {
 		if err := ValidateBugWorkingDir(ctx, opts.ProjectRoot, opts.WorkingDir); err != nil {
 			return "", err
 		}

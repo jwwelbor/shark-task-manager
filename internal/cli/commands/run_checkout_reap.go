@@ -18,10 +18,14 @@ func (c *runCheckout) cleanupOwned(ctx context.Context, projectRoot string) erro
 		return fmt.Errorf("keeping checkout %s: %w", c.path, err)
 	}
 	defer func() { _ = journal.Close() }()
-	if err := journal.RecordOwner(gaterun.CheckoutOwner{Path: c.path}); err != nil {
+	owner, exists, err := journal.Owner()
+	if err != nil {
 		return fmt.Errorf("keeping checkout %s: %w", c.path, err)
 	}
-	return reapCheckoutOwner(ctx, c.creator, projectRoot, c.binding, journal, gaterun.CheckoutOwner{Path: c.path})
+	if !exists {
+		return nil // A concurrent reaper may have completed removal.
+	}
+	return reapCheckoutOwner(ctx, c.creator, projectRoot, c.binding, journal, owner)
 }
 
 type boundWorktreeRemover interface {
@@ -102,6 +106,13 @@ func lookupCheckoutOwner(journal *gaterun.CheckoutRuns, projectRoot, runID strin
 }
 
 func reapCheckoutOwner(ctx context.Context, creator runner.WorktreeCreator, projectRoot string, binding checkout.Binding, journal *gaterun.CheckoutRuns, owner gaterun.CheckoutOwner) error {
+	active, err := journal.CreatorActive()
+	if err != nil {
+		return fmt.Errorf("keeping checkout %s: %w", owner.Path, err)
+	}
+	if active {
+		return nil
+	}
 	pending, err := journal.Pending()
 	if err != nil {
 		return fmt.Errorf("keeping checkout %s: %w", owner.Path, err)

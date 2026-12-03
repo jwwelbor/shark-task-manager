@@ -42,8 +42,10 @@ func (s *runInvocation) runOptions(projectRoot, workingDir string) (runner.RunOp
 	opts := runner.RunOptions{
 		DryRun: runDryRun, Verbose: runVerbose, WorkingDir: workingDir, RunID: s.runID,
 		ProjectRoot: projectRoot, EntityType: s.entityType, Observability: s.obs,
-		CreatedWorktree: s.checkout != nil && s.entityType != "bug",
 		HarnessOverride: s.harness, Progress: s.rec.Observe,
+	}
+	if s.checkout != nil && s.entityType != "bug" {
+		opts.CreatedWorktree = &s.checkout.binding
 	}
 	runCtx := s.ctx
 	if s.lease != nil {
@@ -92,6 +94,9 @@ func (s *runInvocation) createWorktree(projectRoot string) (string, error) {
 		}
 		s.checkout.binding = binding
 		s.checkout.path = binding.Root
+		if err := s.checkout.publishOwner(s.ctx, projectRoot); err != nil {
+			return "", fmt.Errorf("record created checkout %s: %w", path, err)
+		}
 		return workingDir, nil
 	}
 	if workingDir, err = runner.BugWorktreeProjectRoot(s.ctx, projectRoot, path); err != nil {

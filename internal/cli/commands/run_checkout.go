@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,9 +12,8 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 )
 
-// createdCheckoutFile records, beside a run's sidecars, that Shark itself
-// created the checkout the run read from. A resume removes only a checkout
-// with this record; a user-selected --workdir never has one.
+// createdCheckoutFile is the legacy per-stage ownership record. New
+// invocations publish their owner in the registration journal before launch.
 const createdCheckoutFile = "created-checkout.json"
 
 type createdCheckout struct {
@@ -28,6 +26,7 @@ type runCheckout struct {
 	path       string
 	entityType string
 	binding    checkout.Binding
+	active     *os.File
 }
 
 // cleanup retains a bug worktree for evidence and review, retains a checkout
@@ -42,8 +41,13 @@ func (c *runCheckout) cleanup(warn io.Writer, projectRoot string, result *runner
 		fmt.Fprintf(warn, "bug worktree retained for evidence and review: %s\n", c.path)
 		return
 	}
+	if c.active != nil {
+		if err := c.active.Close(); err != nil {
+			fmt.Fprintf(warn, "warning: release checkout creator lock for %s: %v\n", c.path, err)
+		}
+	}
 	if result != nil && result.Outstanding != nil {
-		c.retainForResume(warn, projectRoot, result.Outstanding)
+		c.retainForResume(warn, result.Outstanding)
 		return
 	}
 	if err := c.cleanupOwned(context.Background(), projectRoot); err != nil {
@@ -52,16 +56,7 @@ func (c *runCheckout) cleanup(warn io.Writer, projectRoot string, result *runner
 }
 
 // retainForResume keeps the checkout and tells the operator how to finish.
-func (c *runCheckout) retainForResume(warn io.Writer, projectRoot string, o *runner.OutstandingTransition) {
-	record := c.recordCreatedOwnership
-	stageID := o.RunID
-	if o.RecoveryUncertain {
-		record = c.recordUncertainOwnership
-		stageID = ""
-	}
-	if err := record(projectRoot, stageID); err != nil {
-		fmt.Fprintf(warn, "warning: could not record created checkout for %s: %v\n", o.RunID, err)
-	}
+func (c *runCheckout) retainForResume(warn io.Writer, o *runner.OutstandingTransition) {
 	if o.RecoveryUncertain {
 		fmt.Fprintf(warn, "worktree retained: recovery state for %s (run %s) is uncertain; inspect parent run records before resuming; checkout %s\n", o.EntityKey, o.RunID, o.CheckoutPath)
 		return
@@ -70,33 +65,17 @@ func (c *runCheckout) retainForResume(warn io.Writer, projectRoot string, o *run
 	fmt.Fprintf(warn, "claim %s for a new active session, then resume: shark run %s --resume-run=%s --session=<active-session-id>\n", o.EntityKey, o.EntityKey, o.RunID)
 }
 
-func (c *runCheckout) recordCreatedOwnership(projectRoot, runID string) error {
-	ctx := context.Background()
-	journal, err := gaterun.LockCheckoutRuns(ctx, projectRoot, c.binding)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = journal.Close() }()
-	if err := verifyCreatedOwnership(ctx, projectRoot, runID, c.path, &c.binding); err != nil {
-		return err
-	}
-	if err := journal.Track(runID); err != nil {
-		return err
-	}
-	if err := journal.RecordOwner(gaterun.CheckoutOwner{Path: c.path, StageRunID: runID}); err != nil {
-		return err
-	}
-	return writeCreatedCheckout(projectRoot, runID, c.path)
-}
-
-func (c *runCheckout) recordUncertainOwnership(projectRoot, _ string) error {
-	ctx := context.Background()
+func (c *runCheckout) publishOwner(ctx context.Context, projectRoot string) error {
 	journal, err := gaterun.LockCheckoutRuns(ctx, projectRoot, c.binding)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = journal.Close() }()
 	if err := verifyCheckoutRegistration(ctx, c.binding); err != nil {
+		return err
+	}
+	c.active, err = journal.HoldCreator()
+	if err != nil {
 		return err
 	}
 	return journal.RecordOwner(gaterun.CheckoutOwner{Path: c.path})
@@ -110,60 +89,12 @@ func createdCheckoutPath(projectRoot, runID string) (string, error) {
 	return filepath.Join(dir, createdCheckoutFile), nil
 }
 
-func writeCreatedCheckout(projectRoot, runID, path string) error {
-	file, err := createdCheckoutPath(projectRoot, runID)
-	if err != nil {
-		return err
-	}
-	if path, err = filepath.Abs(path); err != nil {
-		return err
-	}
-	data, err := json.Marshal(createdCheckout{Path: path})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(file, data, 0o600)
-}
-
-func verifyCreatedOwnership(ctx context.Context, projectRoot, runID, path string, created *checkout.Binding) error {
-	dir, err := gaterun.RunDir(projectRoot, runID)
-	if err != nil {
-		return err
-	}
-	identity, exists, err := gaterun.ReadIdentity(dir)
-	if err != nil || !exists {
-		return fmt.Errorf("run identity unavailable: %v", err)
-	}
-	binding, err := checkout.Decode(identity.EvidenceRoot)
-	if err != nil || binding == nil {
-		return fmt.Errorf("run identity has no checkout binding")
-	}
-	if created != nil && (created.GitDir != binding.GitDir || created.Marker != binding.Marker) {
-		return fmt.Errorf("run identity does not bind the original created registration at %s", path)
-	}
-	if !withinCheckout(path, binding.Root) {
-		return fmt.Errorf("run identity is bound to %s, not the created checkout", binding.Root)
-	}
-	return verifyCheckoutRegistration(ctx, *binding)
-}
-
 func verifyCheckoutRegistration(ctx context.Context, binding checkout.Binding) error {
 	handle, err := binding.Open(ctx)
 	if err != nil {
 		return err
 	}
 	return handle.Close()
-}
-
-// withinCheckout reports whether root is the created checkout or a project
-// directory inside it, comparing resolved paths.
-func withinCheckout(created, root string) bool {
-	base, err := filepath.EvalSymlinks(created)
-	if err != nil {
-		return false
-	}
-	rel, err := filepath.Rel(base, root)
-	return err == nil && filepath.IsLocal(rel)
 }
 
 // authorizeResume rejects a --workdir override and verifies the session

@@ -140,6 +140,9 @@ can use a research report runs. The gate reads the report from that checkout,
 including uncommitted reports, and takes the catalog from the parent project.
 The binding is stored in the run identity, so a resume reads the same checkout
 and rejects a re-created checkout at the same path.
+If an entity enters research during a stage whose selected checkout was
+unbound, the transition stops. Run again from the current status so the
+research stage binds its checkout before dispatch.
 
 If an accepted result cannot apply its transition, `shark run` keeps an
 automatically created worktree and prints the entity key, per-stage run ID,
@@ -152,11 +155,14 @@ active session.
 shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
 ```
 
-`--workdir` is rejected with `--resume-run` for non-bug entities. Shark removes
-the checkout it created after all accepted results that depend on its
-registration have applied. A later resume of an applied stage can retry
-unfinished cleanup. When the result's recovery state is uncertain, Shark
-retains the checkout and asks the operator to inspect the parent run records.
+`--workdir` is rejected with `--resume-run` for non-bug entities. Shark records
+ownership before dispatch and removes the checkout once its creator exits and
+all accepted results that depend on it have applied. A later resume of an
+applied stage can retry unfinished cleanup. After a process crash, find the
+stage's identity and accepted result in the parent project's `.shark/runs/`.
+Confirm the original process is gone before clearing a stale per-run lock and
+claim, then resume with a new active session. When the result's recovery state
+is uncertain, Shark keeps the checkout for inspection.
 
 ### How `shark run` reads a worker reply
 

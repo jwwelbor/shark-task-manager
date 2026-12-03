@@ -34,12 +34,28 @@ func (s *EntityService) validateTransitionEvidence(ctx context.Context, entityTy
 		return fmt.Errorf("cannot advance bug %s from %s: a validated gate result is required; use shark run to submit it", key, source)
 	}
 	if s.requiresResearchEvidence(source, targetStatus) {
-		return s.validateResearchTransition(ctx, entityType, key, entity, opts)
+		return s.validateResearchTransition(ctx, entityType, key, entity, fromStatus, opts)
 	}
 	return nil
 }
 
-func (s *EntityService) validateResearchTransition(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, opts TransitionOptions) error {
+func (s *EntityService) verifyResearchSelection(entityType models.EntityType, source string, opts TransitionOptions) error {
+	if entityType == models.EntityTypeBug {
+		return nil
+	}
+	if opts.UnboundResearchCheckout {
+		return fmt.Errorf("research checkout was not bound before advancing; rerun from the current status")
+	}
+	if opts.VerifyResearchSource && !strings.EqualFold(source, s.workflowSvc.NormalizeStatus(opts.FromStatus)) {
+		return fmt.Errorf("research evidence source changed since the gate recorded %q", opts.FromStatus)
+	}
+	return nil
+}
+
+func (s *EntityService) validateResearchTransition(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, source string, opts TransitionOptions) error {
+	if err := s.verifyResearchSelection(entityType, source, opts); err != nil {
+		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
+	}
 	root := s.workflowSvc.ProjectRoot()
 	if entityType != models.EntityTypeBug && opts.ResearchCheckout != nil {
 		return s.validateCheckoutResearch(ctx, entityType, key, entity, root, *opts.ResearchCheckout)

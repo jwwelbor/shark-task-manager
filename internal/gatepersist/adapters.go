@@ -208,7 +208,8 @@ func (t *EntityServiceTransitioner) Transition(ctx context.Context, entityType m
 			GuardAdvance:          true,
 			// The runner carries a persisted checkout binding for a selected
 			// non-bug run; the service opens it only if a research report is read.
-			ResearchCheckout: checkout.FromContext(ctx),
+			ResearchCheckout:     checkout.FromContext(ctx),
+			VerifyResearchSource: true,
 		},
 		services.SimpleTransitionFeatures(),
 		nil,

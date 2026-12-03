@@ -24,11 +24,14 @@ func (g *GitWorktreeCreator) RemoveBoundWorktree(ctx context.Context, projectRoo
 	private := worktreeQuarantine(path, binding)
 	relocated := binding
 	relocated.Root = filepath.Join(private, rel)
-	if _, err := os.Lstat(private); !errors.Is(err, os.ErrNotExist) {
+	if entry, err := os.Lstat(private); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
 			return err
 		}
-		return g.removeQuarantinedWorktree(ctx, projectRoot, private, relocated, nil)
+		if !entry.IsDir() {
+			return fmt.Errorf("%w: quarantine checkout is not a directory: %s", checkout.ErrMismatch, private)
+		}
+		return g.recoverQuarantinedWorktree(ctx, projectRoot, path, private, relocated)
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		_ = os.Remove(filepath.Dir(private))
@@ -53,7 +56,7 @@ func (g *GitWorktreeCreator) quarantineOriginal(ctx context.Context, project, pa
 	}
 	defer func() { _ = os.Remove(filepath.Dir(private)) }()
 	if err := g.worktreeCommand(ctx, project, "move", path, private); err != nil {
-		return err
+		return g.quarantineSubmoduleWorktree(ctx, project, path, private, original, relocated, opened, err)
 	}
 	if err := g.removeQuarantinedWorktree(ctx, project, private, relocated, opened); err != nil {
 		return g.restoreWorktree(ctx, project, path, private, err)

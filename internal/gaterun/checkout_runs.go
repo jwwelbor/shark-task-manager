@@ -38,6 +38,39 @@ func LockCheckoutRuns(ctx context.Context, projectRoot string, binding checkout.
 
 func (r *CheckoutRuns) Close() error { return r.lock.Close() }
 
+const checkoutCreatorLock = "creator.lock"
+
+// HoldCreator keeps resume from retiring the checkout while the invocation
+// can still dispatch stages. Closing it or exiting the process releases it.
+// Callers acquire it while holding the registration lock.
+func (r *CheckoutRuns) HoldCreator() (*os.File, error) {
+	file, err := openCheckoutLockFile(r.dir, checkoutCreatorLock)
+	if err != nil {
+		return nil, err
+	}
+	held, err := tryCheckoutLock(file)
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if !held {
+		_ = file.Close()
+		return nil, fmt.Errorf("checkout creator lock already held")
+	}
+	return file, nil
+}
+
+// CreatorActive must be checked while holding the registration lock.
+func (r *CheckoutRuns) CreatorActive() (bool, error) {
+	file, err := openCheckoutLockFile(r.dir, checkoutCreatorLock)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = file.Close() }()
+	held, err := tryCheckoutLock(file)
+	return !held, err
+}
+
 // Track records a potential dependency before its result can be accepted.
 // Entries with no result bytes do not prevent cleanup.
 func (r *CheckoutRuns) Track(runID string) error {

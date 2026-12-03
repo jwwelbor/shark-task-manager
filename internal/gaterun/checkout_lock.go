@@ -9,12 +9,7 @@ import (
 
 // A descriptor lock is released by the OS if the owning CLI exits mid-flight.
 func lockCheckoutFile(ctx context.Context, dir string) (*os.File, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	file, err := root.OpenFile("registration.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openCheckoutLockFile(dir, "registration.lock")
 	if err != nil {
 		return nil, err
 	}
@@ -23,6 +18,15 @@ func lockCheckoutFile(ctx context.Context, dir string) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+func openCheckoutLockFile(dir, name string) (*os.File, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
 }
 
 func waitForCheckoutLock(ctx context.Context, file *os.File) error {

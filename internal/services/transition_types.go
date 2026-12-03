@@ -78,16 +78,22 @@ type TransitionOptions struct {
 	// ResearchArtifactRoot is a parent-selected linked-worktree project root.
 	ResearchArtifactRoot string `json:"-"`
 	// ResearchCheckout is the verified registration of the checkout whose
-	// non-bug research report gates the transition. Nil means the parent.
+	// non-bug research report gates the transition.
 	ResearchCheckout *checkout.Binding `json:"-"`
-	Reason           string            `json:"reason,omitempty"`
-	DocumentPath     string            `json:"document_path,omitempty"`
-	Agent            string            `json:"agent,omitempty"`
-	SessionID        string            `json:"session_id,omitempty"`
-	FromStatus       string            `json:"from_status,omitempty"`
-	Outcome          string            `json:"outcome,omitempty"`
-	ForceRepeat      bool              `json:"force_repeat,omitempty"`
-	GuardAdvance     bool              `json:"guard_advance,omitempty"`
+	// UnboundResearchCheckout prevents a stage that selected a working
+	// directory before the source became research from using the parent.
+	UnboundResearchCheckout bool `json:"-"`
+	// VerifyResearchSource pins the source of a structured result even when
+	// the optional general advance guard is disabled.
+	VerifyResearchSource bool   `json:"-"`
+	Reason               string `json:"reason,omitempty"`
+	DocumentPath         string `json:"document_path,omitempty"`
+	Agent                string `json:"agent,omitempty"`
+	SessionID            string `json:"session_id,omitempty"`
+	FromStatus           string `json:"from_status,omitempty"`
+	Outcome              string `json:"outcome,omitempty"`
+	ForceRepeat          bool   `json:"force_repeat,omitempty"`
+	GuardAdvance         bool   `json:"guard_advance,omitempty"`
 	// reviewRework marks a configured review-rework route. Only the transition
 	// flow can set it; such a route may leave any parking step.
 	reviewRework bool

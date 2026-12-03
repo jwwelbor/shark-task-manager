@@ -73,7 +73,8 @@ func guardedTransitionOptions(runOpts RunOptions, fromStatus, targetStatus strin
 		GuardAdvance: true,
 		// A selected non-bug checkout supplies the research report for every
 		// legacy, automatic and cascade advance that shares this builder.
-		ResearchCheckout: runOpts.ResearchCheckout,
+		ResearchCheckout:        runOpts.ResearchCheckout,
+		UnboundResearchCheckout: needsResearchBinding(runOpts),
 	}
 }
 

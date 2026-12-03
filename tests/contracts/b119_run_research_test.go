@@ -353,11 +353,13 @@ func (c b119CLI) requirePending(t *testing.T, h b119Handoff, history []b119Histo
 	require.NoError(t, err)
 	require.True(t, exists)
 	require.NotEqual(t, gaterun.PersistenceStateTransitioned, state.PersistenceState)
-	proof, err := os.ReadFile(filepath.Join(dir, "created-checkout.json"))
+	journal, err := gaterun.LockCheckoutRuns(context.Background(), c.dir, *binding)
 	require.NoError(t, err)
-	var owned struct{ Path string }
-	require.NoError(t, json.Unmarshal(proof, &owned))
-	require.Equal(t, h.path, owned.Path)
+	defer func() { require.NoError(t, journal.Close()) }()
+	owner, exists, err := journal.Owner()
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, h.path, owner.Path)
 }
 
 func (c b119CLI) finishRecovery(t *testing.T, h b119Handoff, session string, before []b119HistoryRow) {

@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,7 @@ func TestB119O4OutstandingResultRetainsCheckoutAndPrintsResume(t *testing.T) {
 	binding, err := checkout.Bind(context.Background(), wt)
 	require.NoError(t, err)
 	c := &runCheckout{creator: creator, path: wt, entityType: "feature", binding: binding}
+	require.NoError(t, c.publishOwner(context.Background(), project))
 	res := &runner.RunResult{Outstanding: &runner.OutstandingTransition{EntityKey: "E01-F01", RunID: "run1-E01-F01-g1", CheckoutPath: wt}}
 
 	c.cleanup(&warn, project, res)
@@ -63,12 +65,30 @@ func TestB119O4OutstandingResultRetainsCheckoutAndPrintsResume(t *testing.T) {
 	for _, want := range []string{"E01-F01", "run1-E01-F01-g1", "shark run E01-F01 --resume-run=run1-E01-F01-g1 --session=<active-session-id>"} {
 		require.Contains(t, warn.String(), want)
 	}
-	_, err = os.Stat(filepath.Join(project, ".shark", "runs", "run1-E01-F01-g1", createdCheckoutFile))
-	require.NoError(t, err, "ownership record is written so a resume may later reap it")
+	journal, err := gaterun.LockCheckoutRuns(context.Background(), project, binding)
+	require.NoError(t, err)
+	owner, exists, err := journal.Owner()
+	require.NoError(t, err)
+	require.True(t, exists, "ownership is available so a resume may later reap it")
+	require.Equal(t, wt, owner.Path)
+	require.NoError(t, journal.Close())
 
 	var clean bytes.Buffer
+	c.active = nil // The preceding invocation has already released its lock.
 	c.cleanup(&clean, project, &runner.RunResult{Outcome: "completed"})
 	require.Equal(t, []string{c.path}, creator.removed, "with nothing outstanding the created checkout is removed")
+}
+
+func writeCreatedCheckout(projectRoot, runID, path string) error {
+	file, err := createdCheckoutPath(projectRoot, runID)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(createdCheckout{Path: path})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, data, 0o600)
 }
 
 func TestB119O4ReapRemovesOnlyOwnedRegisteredCheckout(t *testing.T) {
@@ -138,9 +158,27 @@ func TestB119O4ReplacementCannotInheritCreatedOwnership(t *testing.T) {
 	require.NoError(t, err)
 
 	created := &runCheckout{path: wt, binding: original}
-	require.ErrorContains(t, created.recordCreatedOwnership(project, runID), "does not bind the original created registration")
+	require.ErrorContains(t, created.publishOwner(ctx, project), "checkout binding mismatch")
 	require.NoFileExists(t, filepath.Join(dir, createdCheckoutFile))
 	require.DirExists(t, wt)
+}
+
+func TestB119ReapWaitsForActiveCreator(t *testing.T) {
+	ctx := context.Background()
+	project := t.TempDir()
+	const runID = "resume-while-creator-is-active"
+	wt := bindWorktree(t, project, runID)
+	binding, err := checkout.Bind(ctx, wt)
+	require.NoError(t, err)
+	creator := &recordingCreator{}
+	c := &runCheckout{creator: creator, path: wt, entityType: "feature", binding: binding}
+	require.NoError(t, c.publishOwner(ctx, project))
+	defer func() { _ = c.active.Close() }()
+	require.NoError(t, reapCreatedCheckout(ctx, creator, project, runID))
+	require.Empty(t, creator.removed)
+	require.NoError(t, c.active.Close())
+	require.NoError(t, reapCreatedCheckout(ctx, creator, project, runID))
+	require.Equal(t, []string{wt}, creator.removed)
 }
 
 func TestB119R12UncertainHandoffOmitsResumeCommand(t *testing.T) {
