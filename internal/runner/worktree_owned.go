@@ -18,7 +18,15 @@ import (
 // before using Git's path-based removal. A change at the move boundary is
 // detected in quarantine and the checkout is restored without forcing.
 func (g *GitWorktreeCreator) RemoveBoundWorktree(ctx context.Context, projectRoot, path string, binding checkout.Binding) error {
-	rel, err := filepath.Rel(path, binding.Root)
+	ownedRoot, err := canonicalWorktreeRoot(path)
+	if err != nil {
+		return fmt.Errorf("resolve owned worktree path: %w", err)
+	}
+	boundRoot, err := canonicalWorktreeRoot(binding.Root)
+	if err != nil {
+		return fmt.Errorf("resolve bound worktree path: %w", err)
+	}
+	rel, err := filepath.Rel(ownedRoot, boundRoot)
 	if err != nil || !filepath.IsLocal(rel) {
 		return fmt.Errorf("%w: project is outside the owned worktree", checkout.ErrMismatch)
 	}
@@ -39,6 +47,34 @@ func (g *GitWorktreeCreator) RemoveBoundWorktree(ctx context.Context, projectRoo
 		return nil
 	}
 	return g.quarantineOriginal(ctx, projectRoot, path, private, binding, relocated)
+}
+
+// canonicalWorktreeRoot removes Windows short-path aliases before comparing
+// the caller's path with Binding.Root. If the checkout has already moved
+// during a retry, resolve the nearest existing ancestor and preserve the tail.
+func canonicalWorktreeRoot(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	var tail []string
+	for current := absolute; ; current = filepath.Dir(current) {
+		canonical, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				canonical = filepath.Join(canonical, tail[i])
+			}
+			return canonical, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", err
+		}
+		tail = append(tail, filepath.Base(current))
+	}
 }
 
 func worktreeQuarantine(path string, binding checkout.Binding) string {
