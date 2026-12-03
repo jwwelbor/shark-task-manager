@@ -27,7 +27,7 @@ func TestB119MarkerDirectoryDurableForCreatorAndObserver(t *testing.T) {
 		t.Skip("strace unavailable")
 	}
 	dir := t.TempDir()
-	cmd := exec.Command(strace, "-e", "trace=fsync", "-yy", os.Args[0], "-test.run=^TestB119MarkerDirectoryDurableForCreatorAndObserver$")
+	cmd := exec.Command(strace, "-f", "-e", "trace=fsync", "-yy", os.Args[0], "-test.run=^TestB119MarkerDirectoryDurableForCreatorAndObserver$")
 	cmd.Env = append(os.Environ(), "B119_MARKER_SYNC_DIR="+dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
