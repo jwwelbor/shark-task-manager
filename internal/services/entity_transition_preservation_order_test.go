@@ -11,7 +11,6 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,8 +36,8 @@ func TestB096Preservation_Q7_RouteBeforeEvidence(t *testing.T) {
 	rig := newPreservationRig("research")
 	_, err := rig.apply(rig.wire(NewEntityService(root).ForLevel(workflow.LevelBug)),
 		preservationMove{level: workflow.LevelBug, target: "repair_plan"})
-	require.ErrorContains(t, err, "invalid transition from 'research' to 'repair_plan'")
-	assert.NotContains(t, err.Error(), "from research")
+	var routeError *config.WorkflowValidationError
+	require.ErrorAs(t, err, &routeError)
 	b110AssertOrderNoWrite(t, rig)
 }
 

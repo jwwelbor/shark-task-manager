@@ -177,6 +177,7 @@ PREFIX = "github.com/jwwelbor/shark-task-manager/internal/"
 def read_observations(path):
     passed = set()
     observations = collections.defaultdict(collections.Counter)
+    package_terminal = {}
     failures = []
     with open(path, encoding="utf-8") as stream:
         for line in stream:
@@ -184,6 +185,8 @@ def read_observations(path):
             package = event.get("Package", "").removeprefix(PREFIX)
             test = event.get("Test", "")
             action = event["Action"]
+            if not test and package and action in ("start", "pass", "fail", "skip"):
+                package_terminal[package] = action
             if action in ("fail", "skip"):
                 failures.append(f"{action}: {package} {test}")
             if action == "pass":
@@ -192,13 +195,13 @@ def read_observations(path):
                 match = re.search(r"\bB110_WITNESS ([\w.-]+)\s*$", event.get("Output", ""))
                 if match:
                     observations[package, test][match[1]] += 1
-    return passed, observations, failures
+    return passed, observations, failures, package_terminal
 
 
 def shipped_inventory(passed):
     suites = (
-        ("runner", "TestB099_A8_ShippedStepsHoldRepliesWithoutBareLine", "prompts.shipped-hold"),
-        ("templates", "TestB099_A9_LegacyWorkerPromptsAskForTheOutcomeLine", "prompts.rendered-directive"),
+        ("runner", "TestB099_A8_ShippedStepsHoldRepliesWithoutBareLine", ("prompts.shipped-hold", "prompts.shipped-destination")),
+        ("templates", "TestB099_A9_LegacyWorkerPromptsAskForTheOutcomeLine", ("prompts.outcome-line", "prompts.hold-warning")),
     )
     steps = [
         {test.removeprefix(suite + "/") for pkg, test in passed if pkg == package and test.startswith(suite + "/")}
@@ -211,16 +214,20 @@ def shipped_inventory(passed):
     if any(step_set != expected for step_set in steps):
         raise ValueError("A8 and A9 must each cover the pinned shipped-step inventory")
     return [
-        witness(package, f"{suite}/{step}", clause)
-        for package, suite, clause in suites
+        witness(package, f"{suite}/{step}", *clauses)
+        for package, suite, clauses in suites
         for step in sorted(steps[0])
     ]
 
 
 def main(path):
-    passed, observations, failures = read_observations(path)
+    passed, observations, failures, package_terminal = read_observations(path)
     inventory = {row: entries.copy() for row, entries in INVENTORY.items()}
     inventory["05 shipped prompts and routing guard"].extend(shipped_inventory(passed))
+    packages = {package for entries in inventory.values() for package, _, _ in entries}
+    for package in sorted(packages):
+        if package_terminal.get(package) != "pass":
+            failures.append(f"{package}: no terminal package pass")
     for row, entries in inventory.items():
         start = len(failures)
         for package, test, clauses in entries:
@@ -233,6 +240,7 @@ def main(path):
             counts = {}
             if test.startswith("TestB099_A8_ShippedStepsHoldRepliesWithoutBareLine/"):
                 counts["prompts.shipped-hold"] = 2
+                counts["prompts.shipped-destination"] = 2
             if test.startswith("TestB110_SharedBackwardDestination/"):
                 counts["identity.guard-outcome"] = 24
             if test == "TestB110_StructuredFailKeepsGateProvenanceAndReplay":

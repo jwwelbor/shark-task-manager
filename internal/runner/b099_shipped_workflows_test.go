@@ -82,7 +82,7 @@ func TestB099_A8_ShippedStepsHoldRepliesWithoutBareLine(t *testing.T) {
 
 			for _, stdout := range []string{"no verdict", "**RECOMMENDED OUTCOME: blocked**"} {
 				transitioner := shipped.reply(t, stdout)
-				require.Equal(t, []string{blocked}, transitioner.targets, "reply %q", stdout)
+				b110Witness(t, "prompts.shipped-destination", []string{blocked}, transitioner.targets)
 				want := services.TransitionOptions{FromStatus: shipped.status, Outcome: "blocked", GuardAdvance: true}
 				b110Witness(t, "prompts.shipped-hold", want, transitioner.options[0])
 			}

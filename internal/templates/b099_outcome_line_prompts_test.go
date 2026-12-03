@@ -45,9 +45,14 @@ func TestB099_A9_LegacyWorkerPromptsAskForTheOutcomeLine(t *testing.T) {
 			out, err := renderer.Render(prompt, map[string]string{"id": "E01-F01-001", "title": "Test", "file_path": "docs/plan/x.md"})
 			require.NoError(t, err)
 
-			require.Contains(t, out, "RECOMMENDED OUTCOME, then a colon, a space and one outcome word")
-			require.Contains(t, out, "a runner holds a reply without it as blocked")
-			t.Log("B110_WITNESS prompts.rendered-directive")
+			b110PromptContains(t, out, "prompts.outcome-line", "RECOMMENDED OUTCOME, then a colon, a space and one outcome word")
+			b110PromptContains(t, out, "prompts.hold-warning", "a runner holds a reply without it as blocked")
 		})
 	}
+}
+
+func b110PromptContains(t *testing.T, out, clause, phrase string) {
+	t.Helper()
+	require.Contains(t, out, phrase)
+	t.Logf("B110_WITNESS %s", clause)
 }
