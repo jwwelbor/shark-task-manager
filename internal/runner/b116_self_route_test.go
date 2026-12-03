@@ -308,3 +308,29 @@ func TestB116_C2_StructuredHoldWithoutReasonOrKickbackFails(t *testing.T) {
 		})
 	}
 }
+
+// TestB116_C5_DryRunSelfRouteDoesNotDispatchOrTransition: a dry run simulates
+// the stage and never dispatches a worker or transitions, so the new hold stop
+// cannot create a loop there.
+func TestB116_C5_DryRunSelfRouteDoesNotDispatchOrTransition(t *testing.T) {
+	read := b099Step("development", map[string]string{"pass": "completed", "blocked": "development"}, "completed")
+	transitioner := &b099Transitioner{reads: []b099Read{read}}
+	deps := b099Deps(transitioner, b099Actions(map[string]string{"development": config.ActionSpawnAgent}))
+	count := 0
+	deps.Dispatchers = b116Dispatcher(&count, "RECOMMENDED OUTCOME: blocked")
+	ctrl, err := NewRunController(deps)
+	require.NoError(t, err)
+	_, err = ctrl.Run(context.Background(), b099Key, RunOptions{EntityType: "task", DryRun: true, SessionID: "s", RunID: "r"})
+	require.NoError(t, err)
+	assert.Zero(t, count, "dry run never dispatches")
+	assert.Empty(t, transitioner.targets, "dry run never transitions")
+}
+
+// TestB116_C5_BugSelfRoutePausesOnAnyOutcome: the existing bug same-status
+// pause is preserved, including for a non-hold outcome.
+func TestB116_C5_BugSelfRoutePausesOnAnyOutcome(t *testing.T) {
+	result, _, count := b116Legacy(t, "bug", "development",
+		map[string]string{"pass": "development", "blocked": "development"}, "RECOMMENDED OUTCOME: pass")
+	assert.Equal(t, 1, count)
+	assert.Equal(t, "paused", result.Outcome)
+}
