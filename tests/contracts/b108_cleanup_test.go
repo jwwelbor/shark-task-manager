@@ -61,6 +61,9 @@ func TestB108ACT4BoundRemovalWarningKeepsJSONAndRestoresCheckout(t *testing.T) {
 	require.GreaterOrEqual(t, start, 0)
 	require.Greater(t, warning, start)
 	require.Greater(t, end, warning)
+	startEvent := b108FindEvent(t, stderr, "run.start", researchrig.Key)
+	require.Equal(t, true, startEvent["worktree"])
+	assertB108LivenessResult(t, c.dir, startEvent["run_id"].(string), result.EntityKey, result.Outcome, result.FinalStatus, stderr)
 }
 
 func b108DecodeRunResult(t *testing.T, out []byte) runner.RunResult {
