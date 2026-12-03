@@ -71,14 +71,14 @@ func (c *runCheckout) publishOwner(ctx context.Context, projectRoot string) erro
 		return err
 	}
 	defer func() { _ = journal.Close() }()
-	if err := verifyCheckoutRegistration(ctx, c.binding); err != nil {
+	if err := c.binding.VerifyCreatedWorktree(ctx, c.path); err != nil {
 		return err
 	}
 	c.active, err = journal.HoldCreator()
 	if err != nil {
 		return err
 	}
-	return journal.RecordOwner(gaterun.CheckoutOwner{Path: c.path})
+	return journal.RecordOwner(gaterun.CheckoutOwner{Path: c.binding.Root})
 }
 
 func createdCheckoutPath(projectRoot, runID string) (string, error) {

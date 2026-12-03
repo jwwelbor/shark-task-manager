@@ -181,6 +181,25 @@ func TestB119ReapWaitsForActiveCreator(t *testing.T) {
 	require.Equal(t, []string{wt}, creator.removed)
 }
 
+func TestB119OwnerPublicationRequiresTheRequestedLinkedPath(t *testing.T) {
+	ctx := context.Background()
+	project := t.TempDir()
+	wt := bindWorktree(t, project, "alternate-registration")
+	binding, err := checkout.Bind(ctx, wt)
+	require.NoError(t, err)
+	c := &runCheckout{path: filepath.Join(filepath.Dir(wt), "requested"), binding: binding}
+	require.ErrorIs(t, c.publishOwner(ctx, project), checkout.ErrMismatch)
+
+	journal, err := gaterun.LockCheckoutRuns(ctx, project, binding)
+	require.NoError(t, err)
+	defer func() { _ = journal.Close() }()
+	_, found, err := journal.Owner()
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Nil(t, c.active)
+	require.DirExists(t, wt)
+}
+
 func TestB119R12UncertainHandoffOmitsResumeCommand(t *testing.T) {
 	project := t.TempDir()
 	creator := &recordingCreator{}

@@ -15,12 +15,7 @@ import (
 // has initialized submodules and no explicit Git worktree lock. Git cannot
 // move such a worktree but can repair its registration after relocation.
 func (b Binding) HasMovableSubmoduleRegistration(ctx context.Context) (bool, error) {
-	project, err := b.Open(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = project.Close() }()
-	admin, err := b.openRegistration(ctx, project)
+	admin, path, err := b.openLinkedRegistration(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -35,11 +30,47 @@ func (b Binding) HasMovableSubmoduleRegistration(ctx context.Context) (bool, err
 	if !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
+	return hasEmbeddedSubmodule(ctx, path)
+}
+
+// VerifyCreatedWorktree requires the registration to belong to the linked
+// worktree at the exact path requested when creating it.
+func (b Binding) VerifyCreatedWorktree(ctx context.Context, path string) error {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
+	if err != nil {
+		return err
+	}
+	admin, registered, err := b.openLinkedRegistration(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = admin.Close() }()
+	if registered != b.Root || registered != filepath.Join(parent, filepath.Base(absolute)) {
+		return fmt.Errorf("%w: worktree %q is registered at %q", ErrMismatch, path, registered)
+	}
+	return nil
+}
+
+func (b Binding) openLinkedRegistration(ctx context.Context) (*os.Root, string, error) {
+	project, err := b.Open(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = project.Close() }()
+	admin, err := b.openRegistration(ctx, project)
+	if err != nil {
+		return nil, "", err
+	}
 	link, linked, err := b.checkoutGitEntry(admin)
 	if err != nil || !linked {
-		return false, err
+		_ = admin.Close()
+		return nil, "", fmt.Errorf("%w: expected a linked worktree", ErrMismatch)
 	}
-	return hasEmbeddedSubmodule(ctx, filepath.Dir(link))
+	return admin, filepath.Dir(link), nil
 }
 
 // Older submodule layouts have their Git directory inside the worktree

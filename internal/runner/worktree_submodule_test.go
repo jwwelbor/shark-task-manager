@@ -68,6 +68,19 @@ func TestB119SubmoduleCleanupRespectsGitWorktreeLock(t *testing.T) {
 	require.NoError(t, handle.Close())
 }
 
+func TestB119PrimaryCheckoutIsNotEligibleForPhysicalMove(t *testing.T) {
+	parent, _ := b119Repo(t)
+	repo := filepath.Dir(filepath.Dir(parent))
+	b119InitWorktreeSubmodule(t, repo)
+	ctx := context.Background()
+	binding, err := checkout.Bind(ctx, parent)
+	require.NoError(t, err)
+
+	eligible, err := binding.HasMovableSubmoduleRegistration(ctx)
+	require.False(t, eligible, "a primary checkout must never be physically relocated")
+	require.ErrorIs(t, err, checkout.ErrMismatch)
+}
+
 func TestB119RemovesWorktreeWithEmbeddedSubmoduleGitDir(t *testing.T) {
 	parent, linked := b119Repo(t)
 	path := filepath.Dir(filepath.Dir(linked))

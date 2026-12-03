@@ -93,10 +93,10 @@ func (s *runInvocation) createWorktree(projectRoot string) (string, error) {
 			return "", fmt.Errorf("record created checkout %s: %w", path, err)
 		}
 		s.checkout.binding = binding
-		s.checkout.path = binding.Root
 		if err := s.checkout.publishOwner(s.ctx, projectRoot); err != nil {
 			return "", fmt.Errorf("record created checkout %s: %w", path, err)
 		}
+		s.checkout.path = binding.Root
 		return workingDir, nil
 	}
 	if workingDir, err = runner.BugWorktreeProjectRoot(s.ctx, projectRoot, path); err != nil {
