@@ -86,6 +86,14 @@ func createExclAt(dh *os.File, name string, _ os.FileMode) (*os.File, error) {
 	return os.NewFile(uintptr(h), name), nil
 }
 
+func openOrCreateRegularAt(dh *os.File, name string, _ os.FileMode) (*os.File, error) {
+	h, err := openOrCreateRelNoFollow(windows.Handle(dh.Fd()), name)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(h), name), nil
+}
+
 func linkAt(dh *os.File, oldname, newname string) error {
 	return linkRelNoFollow(windows.Handle(dh.Fd()), oldname, newname)
 }

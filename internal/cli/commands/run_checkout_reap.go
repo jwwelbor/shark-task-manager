@@ -87,16 +87,16 @@ func lookupCheckoutOwner(journal *gaterun.CheckoutRuns, projectRoot, runID strin
 	if err != nil || found {
 		return owner, err
 	}
-	file, err := createdCheckoutPath(projectRoot, runID)
+	dir, err := gaterun.RunDir(projectRoot, runID)
 	if err != nil {
 		return owner, err
 	}
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
+	data, exists, err := gaterun.ReadLegacyCheckoutRecord(dir)
+	if err != nil {
+		return owner, err
+	}
+	if !exists {
 		return owner, nil
-	}
-	if err != nil {
-		return owner, err
 	}
 	var prior createdCheckout
 	if err := json.Unmarshal(data, &prior); err != nil {
@@ -128,11 +128,11 @@ func reapCheckoutOwner(ctx context.Context, creator runner.WorktreeCreator, proj
 
 func clearCheckoutOwner(projectRoot, runID string, journal *gaterun.CheckoutRuns) error {
 	if runID != "" {
-		file, err := createdCheckoutPath(projectRoot, runID)
+		dir, err := gaterun.RunDir(projectRoot, runID)
 		if err != nil {
 			return err
 		}
-		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := gaterun.RemoveLegacyCheckoutRecord(dir); err != nil {
 			return err
 		}
 	}

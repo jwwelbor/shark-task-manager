@@ -21,12 +21,12 @@ func lockCheckoutFile(ctx context.Context, dir string) (*os.File, error) {
 }
 
 func openCheckoutLockFile(dir, name string) (*os.File, error) {
-	root, err := os.OpenRoot(dir)
+	root, err := openRunDirNoFollow(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	return root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	return openOrCreateRegularAt(root, name, 0o600)
 }
 
 func waitForCheckoutLock(ctx context.Context, file *os.File) error {

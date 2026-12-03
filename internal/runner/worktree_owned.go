@@ -34,7 +34,7 @@ func (g *GitWorktreeCreator) RemoveBoundWorktree(ctx context.Context, projectRoo
 		return g.recoverQuarantinedWorktree(ctx, projectRoot, path, private, relocated)
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		_ = os.Remove(filepath.Dir(private))
+		_ = os.Remove(filepath.Dir(private)) // Best-effort removal of an empty quarantine parent.
 		return nil
 	}
 	return g.quarantineOriginal(ctx, projectRoot, path, private, binding, relocated)
@@ -54,7 +54,7 @@ func (g *GitWorktreeCreator) quarantineOriginal(ctx context.Context, project, pa
 	if err := prepareWorktreeQuarantine(filepath.Dir(private)); err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(filepath.Dir(private)) }()
+	defer func() { _ = os.Remove(filepath.Dir(private)) }() // Best-effort removal; quarantine contents may remain after a failed move.
 	if err := g.worktreeCommand(ctx, project, "move", path, private); err != nil {
 		return g.quarantineSubmoduleWorktree(ctx, project, path, private, original, relocated, opened, err)
 	}
@@ -85,7 +85,7 @@ func (g *GitWorktreeCreator) removeQuarantinedWorktree(ctx context.Context, proj
 	if err := g.worktreeCommand(ctx, project, "remove", "--force", private); err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Dir(private)) // Removal already completed.
+	_ = os.Remove(filepath.Dir(private)) // Best-effort removal after the checkout itself is gone.
 	return nil
 }
 
