@@ -175,7 +175,7 @@ PREFIX = "github.com/jwwelbor/shark-task-manager/internal/"
 
 def read_observations(path):
     passed = set()
-    observations = collections.defaultdict(set)
+    observations = collections.defaultdict(collections.Counter)
     failures = []
     with open(path, encoding="utf-8") as stream:
         for line in stream:
@@ -190,7 +190,7 @@ def read_observations(path):
             if action == "output":
                 match = re.search(r"\bB110_WITNESS ([\w.-]+)\s*$", event.get("Output", ""))
                 if match:
-                    observations[package, test].add(match[1])
+                    observations[package, test][match[1]] += 1
     return passed, observations, failures
 
 
@@ -226,9 +226,21 @@ def main(path):
             if (package, test) not in passed:
                 failures.append(f"{row}: {package} {test}: no passing test")
                 continue
-            missing = sorted(clauses - observations[package, test])
+            missing = sorted(clauses - observations[package, test].keys())
             if missing:
                 failures.append(f"{row}: {package} {test}: missing assertions {', '.join(missing)}")
+            counts = {}
+            if test.startswith("TestB099_A8_ShippedStepsHoldRepliesWithoutBareLine/"):
+                counts["prompts.shipped-hold"] = 2
+            if test.startswith("TestB110_SharedBackwardDestination/"):
+                counts["identity.guard-outcome"] = 24
+            if test == "TestB110_StructuredFailKeepsGateProvenanceAndReplay":
+                counts["structured.legacy-calls"] = 2
+            if test == "TestB110_TaskManualReasonPolicy":
+                counts["task.stored-status"] = 2
+            for clause, minimum in counts.items():
+                if observations[package, test][clause] < minimum:
+                    failures.append(f"{row}: {package} {test}: {clause} needs {minimum} observations")
         print(f"{row}: {len(entries)} test cases, {len(failures) - start} missing or failed")
     for failure in failures:
         print(failure, file=sys.stderr)
