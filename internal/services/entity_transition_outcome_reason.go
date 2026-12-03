@@ -28,6 +28,23 @@ func (s *EntityService) synthesizeOutcomeReason(t *transition, features Transiti
 	}
 }
 
+// resolveTransitionDirection shares one direction result between synthesis and enforcement.
+func (s *EntityService) resolveTransitionDirection(t *transition, features TransitionFeatures) error {
+	if !features.DetectBackward {
+		return nil
+	}
+	backward, err := s.workflowSvc.IsBackwardTransition(t.source, t.target)
+	if err != nil {
+		if !t.opts.Force {
+			return fmt.Errorf("could not determine transition direction: %w", err)
+		}
+		backward = false
+	}
+	s.synthesizeOutcomeReason(t, features, backward)
+	t.isBackward, err = s.enforceBackwardReason(t.source, t.target, t.opts.Force, t.opts.Reason, backward)
+	return err
+}
+
 // SetTransitionReason records the effective reason chosen by the shared flow
 // so guarded and unguarded task writes persist it in task history and notes.
 func (a *taskEntityRepoAdapter) SetTransitionReason(reason string) {

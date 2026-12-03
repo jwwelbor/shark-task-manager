@@ -294,20 +294,8 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 		return ErrForceReasonRequired
 	}
 	// Step 6: Backward detection (opt-in)
-	if features.DetectBackward {
-		isBackward, err := s.workflowSvc.IsBackwardTransition(t.source, t.target)
-		if err != nil {
-			if !t.opts.Force {
-				return fmt.Errorf("could not determine transition direction: %w", err)
-			}
-			isBackward = false
-		}
-		s.synthesizeOutcomeReason(t, features, isBackward)
-		isBackward, err = s.enforceBackwardReason(t.source, t.target, t.opts.Force, t.opts.Reason, isBackward)
-		if err != nil {
-			return err
-		}
-		t.isBackward = isBackward
+	if err := s.resolveTransitionDirection(t, features); err != nil {
+		return err
 	}
 	return s.enforceAdvanceGuard(ctx, t.tx, t.entityType, t.entity.GetID(), t.from, t.opts)
 }
