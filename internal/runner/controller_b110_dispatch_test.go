@@ -31,7 +31,8 @@ func TestB110_ParentAndCascadeChildDispatchInputs(t *testing.T) {
 	b110AssertDispatchInput(t, "dispatch.cascade-child", root, "E01-F01-002", "gpt-test-exact", childInput)
 	require.Len(t, parent.options, 2)
 	b110Witness(t, "dispatch.parent-explicit-pass", services.TransitionOptions{
-		SessionID: "cascade-session", FromStatus: "approved", Outcome: "pass", GuardAdvance: true, SynthesizeBackwardReason: "pass",
+		SessionID: "cascade-session", FromStatus: "approved", Outcome: "pass", GuardAdvance: true,
+		UnboundResearchCheckout: true, SynthesizeBackwardReason: "pass",
 	}, parent.options[0])
 }
 
@@ -49,7 +50,8 @@ func b110RunCascadeChild(t *testing.T, inputs *[]DispatchInput) CascadeChildRunn
 		require.NoError(t, err)
 		require.Equal(t, "completed", result.FinalStatus, result.Error)
 		b110Witness(t, "dispatch.child-explicit-pass", []services.TransitionOptions{{
-			SessionID: "cascade-session", FromStatus: "development", Outcome: "pass", GuardAdvance: true, SynthesizeBackwardReason: "pass",
+			SessionID: "cascade-session", FromStatus: "development", Outcome: "pass", GuardAdvance: true,
+			UnboundResearchCheckout: true, SynthesizeBackwardReason: "pass",
 		}}, child.options)
 		return result, nil
 	}

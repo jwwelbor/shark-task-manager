@@ -57,6 +57,9 @@ func (c *RunController) Run(ctx context.Context, key string, opts RunOptions) (*
 	}
 	for c.runStage(ctx, loop) {
 	}
+	if loop.iteration == 1 && loop.bindingErr != nil {
+		return nil, loop.bindingErr
+	}
 	return result, nil
 }
 
@@ -106,13 +109,14 @@ func (c *RunController) openRun(ctx context.Context, key string, opts RunOptions
 
 // runLoop is the state the main loop carries from one stage to the next.
 type runLoop struct {
-	key       string
-	opts      RunOptions
-	result    *RunResult
-	startTime time.Time
-	status    string
-	nextInfo  *services.NextStatusInfo
-	iteration int
+	key        string
+	opts       RunOptions
+	result     *RunResult
+	startTime  time.Time
+	status     string
+	nextInfo   *services.NextStatusInfo
+	iteration  int
+	bindingErr error
 	// transcriptDisabled is a RUN-SCOPED latch: once any transcript write fails,
 	// maybeWriteTranscript emits run.transcript.warning exactly once and sets
 	// this flag to true to suppress all further write attempts for the remainder
@@ -145,6 +149,13 @@ func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
 	if !ok {
 		return false
 	}
+	opts, err := c.bindResearchCheckout(ctx, loop.opts, stage.status, action.Action)
+	if err != nil {
+		loop.bindingErr = fmt.Errorf("bind working directory for %s: %w", stage.key, err)
+		stage.fail(ctx, "research_evidence_root", loop.bindingErr.Error())
+		return false
+	}
+	stage.opts, loop.opts = opts, opts
 	outcome := c.handleAction(ctx, stage, loop, action, vars)
 	if outcome.done {
 		return false

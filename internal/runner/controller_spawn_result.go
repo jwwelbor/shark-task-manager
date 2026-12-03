@@ -169,6 +169,7 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 	var gateStatus *gaterun.StatusProjection
 	toStatus, gateStatus, err := c.ingestGateResultForDispatch(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
 	if err != nil {
+		stage.result.Outstanding = outstandingFor(stage)
 		return stage.fail(ctx, "gate_ingest", err.Error())
 	}
 	if gateStatus != nil && len(stage.result.Stages) > 0 {
