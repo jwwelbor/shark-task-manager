@@ -298,6 +298,7 @@ func setupB036Project(t *testing.T, projectDir, dbPath string, fixture testutil.
 
 func runB036CLI(t *testing.T, projectDir, dbPath string, args ...string) string {
 	t.Helper()
+	defer isolateRootTestObservability(t)()
 
 	origWd, err := os.Getwd()
 	if err != nil {

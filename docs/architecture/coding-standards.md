@@ -151,6 +151,8 @@ if errors.Is(err, ErrInvalidTaskStatus) {
 
 **Rule**: Never ignore errors. Use `_` only with a comment explaining why the error is impossible or intentionally irrelevant.
 
+**Rule** (proposed — confirm): After the primary command result is determined, attempt an advisory diagnostic once on its designated stream. Explicitly discard a write error with a local comment explaining why that failure cannot affect the primary result.
+
 ```go
 id, err := result.LastInsertId()
 if err != nil {

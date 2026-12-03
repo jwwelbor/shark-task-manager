@@ -18,6 +18,7 @@ import (
 // a future change that sends Q001 back through file-scope resolution (or
 // serializes the persistence model directly) fails this test.
 func TestViewQuestionReadsPersistedMetadataWithoutContextData(t *testing.T) {
+	defer isolateRootTestObservability(t)()
 	dbPath := filepath.Join(t.TempDir(), "questions.db")
 	sqlDB, err := db.InitDB(dbPath)
 	if err != nil {

@@ -131,7 +131,11 @@ func (s *runInvocation) runChild(ctx context.Context, childType, key string, chi
 	return runChildController(ctx, controller, lease, childType, key, childOpts)
 }
 
-func runChildController(ctx context.Context, c *runner.RunController, lease *activeRunLease, childType, key string, opts runner.RunOptions) (*runner.RunResult, error) {
+type cascadeChildController interface {
+	Run(context.Context, string, runner.RunOptions) (*runner.RunResult, error)
+}
+
+func runChildController(ctx context.Context, c cascadeChildController, lease *activeRunLease, childType, key string, opts runner.RunOptions) (*runner.RunResult, error) {
 	opts.EntityType = childType
 	runCtx := ctx
 	if lease != nil {

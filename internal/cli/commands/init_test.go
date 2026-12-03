@@ -9,6 +9,7 @@ import (
 )
 
 func TestInitCommand(t *testing.T) {
+	defer isolateRootTestObservability(t)()
 	tests := []struct {
 		name    string
 		args    []string
@@ -141,6 +142,7 @@ func TestInitCommand(t *testing.T) {
 }
 
 func TestInitCommandJSON(t *testing.T) {
+	defer isolateRootTestObservability(t)()
 	// Create temp directory
 	tempDir := t.TempDir()
 	originalDir, err := os.Getwd()

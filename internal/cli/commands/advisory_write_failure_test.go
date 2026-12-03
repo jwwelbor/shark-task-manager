@@ -58,23 +58,40 @@ func TestB108_R16A_NoTokensWritesNothing(t *testing.T) {
 func TestB108_R16B_SprintStartAdvisoryWriteFailureStillSucceeds(t *testing.T) {
 	started := newTestSprint()
 	started.Status = models.SprintStatus("active")
+	broken := rejectingFile(t)
+	rejectAdvisory := false
+	countCalls := 0
 	mock := &MockSprintService{
 		StartSprintFunc: func(ctx context.Context, key string) (*models.Sprint, error) { return started, nil },
 		CountNullSprintOrderFunc: func(ctx context.Context, sprintKey string) (int, error) {
+			countCalls++
+			if rejectAdvisory {
+				os.Stdout = broken
+			}
 			return 3, nil
 		},
 	}
-	cleanup := setupSprintTest(t, mock)
-	defer cleanup()
-	origJSON := cli.GlobalConfig.JSON
-	defer func() { cli.GlobalConfig.JSON = origJSON }()
-	cli.GlobalConfig.JSON = false
-
-	old := os.Stdout
-	os.Stdout = rejectingFile(t)
-	defer func() { os.Stdout = old }()
-
-	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
-	assert.NoError(t, runSprintStart(cmd, []string{"S001"}))
+	defer setupSprintTest(t, mock)()
+	old := *cli.GlobalConfig
+	defer func() { *cli.GlobalConfig = old }()
+	cli.GlobalConfig.JSON, cli.GlobalConfig.NoColor = false, true
+	start := func() error {
+		writable := os.Stdout
+		defer func() { os.Stdout = writable }()
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		return runSprintStart(cmd, []string{"S001"})
+	}
+	success := "✓ Started sprint " + started.Key + " (" + started.Name + ")\n"
+	const warning = "Warning: 3 items have no sprint order. Use `shark sprint reorder` to set pull priority.\n"
+	out, stderr, err := b108CaptureRun(t, start)
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	require.Equal(t, success+warning, out)
+	rejectAdvisory = true
+	out, stderr, err = b108CaptureRun(t, start)
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	require.Equal(t, success, out)
+	require.Equal(t, 2, countCalls)
 }
