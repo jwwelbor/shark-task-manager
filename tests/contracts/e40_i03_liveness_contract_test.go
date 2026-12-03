@@ -304,22 +304,6 @@ func TestTC002_X08StdoutPurity(t *testing.T) {
 	})
 }
 
-func e40I03RunSourceFiles(t *testing.T, commandsDir string) []string {
-	t.Helper()
-	entries, err := os.ReadDir(commandsDir)
-	if err != nil {
-		t.Fatalf("read run command directory: %v", err)
-	}
-	var names []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.IsDir() && strings.HasPrefix(name, "run") && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
 // e40I03FindStdoutWriteViolations parses the Go source file at path and
 // returns one description per call site matching TC-002's widened
 // stdout-writer class (test-plan.md AC-02: fmt.Print/Printf/Println;

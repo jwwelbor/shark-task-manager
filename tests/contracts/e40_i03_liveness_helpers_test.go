@@ -15,6 +15,22 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
+func e40I03RunSourceFiles(t *testing.T, commandsDir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(commandsDir)
+	if err != nil {
+		t.Fatalf("read run command directory: %v", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && strings.HasPrefix(name, "run") && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // e40I03Stderr holds the pipe swap's state; the swap itself is in
 // TestTC001_I03LivenessContract.
 type e40I03Stderr struct {
