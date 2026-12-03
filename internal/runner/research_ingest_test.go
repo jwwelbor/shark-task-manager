@@ -140,3 +140,24 @@ func TestB119O3RejectsConflictingOrAttachedSelection(t *testing.T) {
 }
 
 func filepathDir(p string) string { return filepath.Dir(p) }
+
+// O3: replay hands the service the registration persisted at first ingest, so a
+// checkout re-created at the same path cannot satisfy the pending read.
+func TestB119O3ReplayBindingRejectsRecreatedCheckout(t *testing.T) {
+	parent, linked := b119Repo(t)
+	in := newB119Ingest(t, parent)
+	_, err := IngestSelectedGateResult(context.Background(), in.request(b119Run+"-re", linked), ResearchSelection{Gated: true})
+	require.NoError(t, err)
+
+	wt := filepathDir(filepathDir(linked))
+	b119Git(t, parent, "worktree", "remove", "--force", wt)
+	b119Git(t, parent, "branch", "-D", "w")
+	b119Git(t, parent, "worktree", "add", "-q", "-b", "w", wt)
+
+	_, err = IngestSelectedGateResult(context.Background(), in.request(b119Run+"-re", ""), ResearchSelection{})
+	require.NoError(t, err)
+	replayed := in.transitions.seen[len(in.transitions.seen)-1]
+	require.NotNil(t, replayed, "replay must carry the persisted binding")
+	_, err = replayed.Open(context.Background())
+	require.ErrorIs(t, err, checkout.ErrMismatch)
+}
