@@ -140,9 +140,26 @@ func TestB119O3CompletedReplayPerformsNoReportRead(t *testing.T) {
 	r := researchrig.New(t)
 	r.WriteReport(t, r.Linked, researchrig.ValidReport)
 	require.NoError(t, rigIngest(r, "run-done", r.Linked, true))
-	researchrig.Git(t, r.Repo, "worktree", "remove", "--force", filepathDir(filepathDir(r.Linked)))
-	require.NoError(t, rigIngest(r, "run-done", "", false))
-	requireAdvanced(t, r)
+	worktree := filepathDir(filepathDir(r.Linked))
+	researchrig.Git(t, r.Repo, "worktree", "remove", "--force", worktree)
+	t.Run("checkout_removed", func(t *testing.T) {
+		require.NoError(t, rigIngest(r, "run-done", "", false))
+		requireAdvanced(t, r)
+	})
+	t.Run("checkout_replaced_at_same_path", func(t *testing.T) {
+		researchrig.Git(t, r.Repo, "worktree", "add", "--detach", worktree, "HEAD")
+		r.WriteReport(t, r.Linked, researchrig.InvalidReport)
+		require.NoError(t, rigIngest(r, "run-done", "", false))
+		requireAdvanced(t, r)
+	})
+	t.Run("live_target_diverged", func(t *testing.T) {
+		r.SetStatus("research")
+		err := rigIngest(r, "run-done", "", false)
+		require.ErrorContains(t, err, "recorded transition_applied")
+		require.Equal(t, "research", r.Status())
+		require.Len(t, r.Updates, 1)
+		require.Len(t, r.History, 1)
+	})
 }
 
 // TC-O3-digest: a selected run's digest covers the binding; a parent-bound

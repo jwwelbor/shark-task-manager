@@ -41,7 +41,7 @@ func researchIngestContext(ctx context.Context, req GateIngestRequest, sel Resea
 	}
 	identity, exists, err := gaterun.ReadIdentity(runDir)
 	if err != nil {
-		return ctx, err
+		return ctx, fmt.Errorf("read run identity for %s: %w", req.RunID, err)
 	}
 	if exists {
 		return replayResearchContext(ctx, req, sel, identity)

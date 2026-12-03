@@ -115,13 +115,16 @@ func TestB119O2ReplacementBeforeLegacyApplicationIsRejected(t *testing.T) {
 	r.WriteReport(t, r.Parent, researchrig.ValidReport)
 	r.WriteReport(t, r.Linked, researchrig.ValidReport)
 	wt := filepath.Dir(filepath.Dir(r.Linked))
-	driveLegacy(t, r, "research", r.Linked, func() {
+	d := driveLegacy(t, r, "research", r.Linked, func() {
 		researchrig.Git(t, r.Repo, "worktree", "remove", "--force", wt)
 		researchrig.Git(t, r.Repo, "branch", "-D", "w")
 		researchrig.Git(t, r.Repo, "worktree", "add", "-q", "-b", "w", wt)
 		r.WriteReport(t, r.Linked, researchrig.ValidReport)
 	})
-	assert.Equal(t, "research", r.Status())
+	require.Len(t, d.inputs, 1)
+	require.Equal(t, "failed", d.result.Outcome)
+	require.Contains(t, d.result.Error, "checkout binding mismatch")
+	require.Equal(t, "research", r.Status())
 	r.RequireNoWrites(t)
 }
 
@@ -130,14 +133,17 @@ func TestB119O2RejectedSelectionsNeverLaunch(t *testing.T) {
 	r := researchrig.New(t)
 	foreign := t.TempDir()
 	researchrig.Git(t, foreign, "init", "-q")
-	for name, dir := range map[string]string{
-		"foreign_repository":          foreign,
-		"repository_root_not_project": filepath.Dir(filepath.Dir(r.Linked)),
-		"missing_path":                filepath.Join(r.Base, "absent"),
+	for name, tc := range map[string]struct{ dir, detail string }{
+		"foreign_repository":          {foreign, "snapshot repository mismatch"},
+		"repository_root_not_project": {filepath.Dir(filepath.Dir(r.Linked)), r.Linked},
+		"missing_path":                {filepath.Join(r.Base, "absent"), "find candidate repository"},
+		"file_not_directory":          {filepath.Join(r.Linked, "f"), "find candidate repository"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			d := driveLegacyRaw(t, r, "research", dir, nil)
+			d := driveLegacyRaw(t, r, "research", tc.dir, nil)
 			require.ErrorContains(t, d.err, "research working directory")
+			require.ErrorContains(t, d.err, tc.dir)
+			require.ErrorContains(t, d.err, tc.detail)
 			assert.Empty(t, d.inputs, "no launch")
 			r.RequireNoWrites(t)
 		})

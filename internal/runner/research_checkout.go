@@ -31,10 +31,7 @@ func (c *RunController) bindResearchCheckout(ctx context.Context, opts RunOption
 	if opts.EntityType == "bug" || opts.WorkingDir == "" || opts.ResearchCheckout != nil || !c.canConsumeResearch(opts.EntityType) {
 		return opts, nil
 	}
-	if err := ValidateBugWorkingDir(ctx, opts.ProjectRoot, opts.WorkingDir); err != nil {
-		return opts, fmt.Errorf("research working directory: %w", err)
-	}
-	project, err := BugWorktreeProjectRoot(ctx, opts.ProjectRoot, opts.WorkingDir)
+	project, err := researchLaunchProject(ctx, opts)
 	if err != nil {
 		return opts, fmt.Errorf("research working directory: %w", err)
 	}
@@ -61,4 +58,15 @@ func (c *RunController) canConsumeResearch(entityType string) bool {
 		}
 	}
 	return false
+}
+
+// researchLaunchProject requires a supplied directory to name the project
+// itself. Shark-created worktrees start at the repository root.
+func researchLaunchProject(ctx context.Context, opts RunOptions) (string, error) {
+	if !opts.CreatedWorktree {
+		if err := ValidateBugWorkingDir(ctx, opts.ProjectRoot, opts.WorkingDir); err != nil {
+			return "", err
+		}
+	}
+	return BugWorktreeProjectRoot(ctx, opts.ProjectRoot, opts.WorkingDir)
 }

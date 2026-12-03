@@ -53,6 +53,10 @@ type RunOptions struct {
 	// WorkingDir is an optional working directory override for agent processes.
 	WorkingDir string
 
+	// CreatedWorktree means WorkingDir is the Git root of a checkout Shark
+	// created for this invocation. The controller maps it to the project.
+	CreatedWorktree bool
+
 	// ResearchCheckout is the registration of the selected checkout whose
 	// research report gates non-bug transitions. The controller sets it when
 	// it binds WorkingDir; nil means the parent project.

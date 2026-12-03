@@ -149,6 +149,9 @@ func (c *Coordinator) prepareAdmittedRun(ctx context.Context, req Request) (stri
 	if err := c.verifyClaimSession(ctx, req); err != nil {
 		return "", nil, nil, err
 	}
+	if err := c.requireResearchResultIdentity(req); err != nil {
+		return "", nil, nil, err
+	}
 	if err := c.admitBeforeWrites(ctx, req); err != nil {
 		return "", nil, nil, err
 	}
@@ -176,7 +179,7 @@ func (c *Coordinator) admitBeforeWrites(ctx context.Context, req Request) error 
 	}
 	if exists {
 		if err := verifyAdmissionReplay(req, state); err != nil {
-			return err
+			return fmt.Errorf("gatepersist: verify replay identity for run %s: %w", req.RunID, err)
 		}
 		applied, err := c.admissionReplayApplied(ctx, req, state)
 		if err != nil {

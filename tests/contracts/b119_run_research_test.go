@@ -46,10 +46,22 @@ type b119CLI struct {
 
 func newB119CLI(t *testing.T, binary, featureConfig string) b119CLI {
 	t.Helper()
-	parent, err := filepath.EvalSymlinks(t.TempDir())
+	return newB119CLIWithStatus(t, binary, featureConfig, "research")
+}
+
+func newB119CLIWithStatus(t *testing.T, binary, featureConfig, status string) b119CLI {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
+	return newB119CLIAt(t, binary, featureConfig, root, ".", status)
+}
+
+func newB119CLIAt(t *testing.T, binary, featureConfig, root, projectPath, status string) b119CLI {
+	t.Helper()
+	parent := filepath.Join(root, projectPath)
+	require.NoError(t, os.MkdirAll(parent, 0o700))
 	c := b119CLI{researchCLI: researchCLI{binary: binary, dir: parent, dbPath: filepath.Join(parent, "fixture.db")}, recorder: t.TempDir()}
-	initCC044Baseline(t, parent)
+	initCC044Baseline(t, root)
 	c.success(t, "admin", "init", "--non-interactive")
 	c.success(t, "admin", "install-shark-data")
 	b119Write(t, parent, ".sharkconfig.json", `{"workflow_config":"shark-data/workflow","observability":{"enabled":true,"capture_agent_transcripts":true}}`)
@@ -57,7 +69,7 @@ func newB119CLI(t *testing.T, binary, featureConfig string) b119CLI {
 	commitCC044Files(t, parent, ".sharkconfig.json")
 	c.success(t, "epic", "create", "Parent fixture")
 	featurePath := "docs/fixture/feature.md"
-	c.success(t, "feature", "create", "E01", "Child fixture", "--status=research", "--file="+featurePath)
+	c.success(t, "feature", "create", "E01", "Child fixture", "--status="+status, "--file="+featurePath)
 	feature := models.Feature{BaseEntity: models.BaseEntity{Key: researchrig.Key, FilePath: &featurePath}}
 	paths, err := research.ArtifactPaths(parent, &feature)
 	require.NoError(t, err)
@@ -90,6 +102,9 @@ func (c b119CLI) recordWorkers(t *testing.T, payload, report, exit string) {
 set -eu
 printf '%s\n' "${0##*/}" >> "$B119_LAUNCH_DIR/providers"
 pwd -P > "$B119_LAUNCH_DIR/cwd"
+if [ "${B119_RECORD_REPO:-}" = yes ]; then
+    git rev-parse --show-toplevel > "$B119_LAUNCH_DIR/repo"
+fi
 if [ "${B119_REPLACE_WORKTREE:-}" = yes ]; then
     target=$(pwd -P)
     cd "$B119_PARENT"

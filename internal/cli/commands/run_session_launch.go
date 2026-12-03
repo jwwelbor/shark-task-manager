@@ -42,6 +42,7 @@ func (s *runInvocation) runOptions(projectRoot, workingDir string) (runner.RunOp
 	opts := runner.RunOptions{
 		DryRun: runDryRun, Verbose: runVerbose, WorkingDir: workingDir, RunID: s.runID,
 		ProjectRoot: projectRoot, EntityType: s.entityType, Observability: s.obs,
+		CreatedWorktree: s.checkout != nil && s.entityType != "bug",
 		HarnessOverride: s.harness, Progress: s.rec.Observe,
 	}
 	runCtx := s.ctx

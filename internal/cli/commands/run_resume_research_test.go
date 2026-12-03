@@ -25,6 +25,8 @@ import (
 
 const b119ResumeEnvelope = `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`
 
+const b119BaselineResumeDigest = "a1ef9d6e9c425b4fc6e7c4bfaff372adf4ff5f4a7d80475a960988dc9d2f9eed"
+
 var b119ResumeOutcomes = map[string]string{"pass": "specification"}
 var b119ResumeRoles = map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess}
 
@@ -32,14 +34,38 @@ var b119ResumeRoles = map[string]gateresult.OutcomeRole{"pass": gateresult.RoleS
 // apply yet (no report anywhere), leaving a durable pending run.
 func seedPendingResearchRun(t *testing.T, r *researchrig.Rig, runID, workdir string) {
 	t.Helper()
+	if workdir == "" {
+		seedPreChangePendingResearch(t, r, runID)
+		return
+	}
 	_, err := runner.IngestSelectedGateResult(context.Background(), runner.GateIngestRequest{
 		EnvelopeBytes: []byte(b119ResumeEnvelope), Coordinator: r.Coordinator, ProjectRoot: r.Parent, WorkingDir: workdir,
 		RunID: runID, EntityKey: researchrig.Key, EntityType: models.EntityTypeFeature,
 		SourceStatus: "research", Gate: "research", Session: gatepersist.Session{ID: "s"},
 		OutcomeRoles: b119ResumeRoles, Outcomes: b119ResumeOutcomes,
-	}, runner.ResearchSelection{Gated: workdir != ""})
+	}, runner.ResearchSelection{Gated: true})
 	require.Error(t, err, "no report exists, so the transition cannot apply")
 	r.RequireNoWrites(t)
+}
+
+// seedPreChangePendingResearch writes the baseline sidecar format with the
+// known digest for this envelope, independently of the candidate ingester.
+func seedPreChangePendingResearch(t *testing.T, r *researchrig.Rig, runID string) {
+	t.Helper()
+	dir, err := gaterun.RunDir(r.Parent, runID)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	created, err := gaterun.CreateIdentity(dir, gaterun.RunIdentity{
+		RunID: runID, EntityKey: researchrig.Key, EntityType: "feature",
+		SourceStatus: "research", Gate: "research", OperationDigest: b119BaselineResumeDigest,
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	created, err = gaterun.CreateResult(dir, []byte(b119ResumeEnvelope))
+	require.NoError(t, err)
+	require.True(t, created)
+	state := gaterun.NewOperationState(runID, researchrig.Key, "feature", "research", "research", b119BaselineResumeDigest)
+	require.NoError(t, state.Save(dir))
 }
 
 // resumeBranch drives one of the two --resume-run branches against a rig.
