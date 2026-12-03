@@ -65,6 +65,7 @@ func TestB108ACT2TC018InvocationStopsBeforeFinishingWithLateResult(t *testing.T)
 }
 
 func TestB108RecorderIsStartedWhenTheRunClaimIsAcquired(t *testing.T) {
+	requireB108POSIXRecordingDispatcher(t)
 	root := setupB108RunCommandFixture(t, false)
 	recordB108LivenessWorker(t, "pass")
 	probe := observeB108Recorder(t)
@@ -85,6 +86,7 @@ func TestB108RecorderIsStartedWhenTheRunClaimIsAcquired(t *testing.T) {
 }
 
 func TestB108RecorderIsStartedAtPreflightEntry(t *testing.T) {
+	requireB108POSIXRecordingDispatcher(t)
 	root := setupB108RunCommandFixture(t, false)
 	recordB108LivenessWorker(t, "pass")
 	probe := observeB108Recorder(t)
@@ -156,9 +158,7 @@ func observeB108Recorder(t *testing.T) *b108LivenessProbe {
 
 func recordB108LivenessWorker(t *testing.T, workerOutcome string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("recording dispatcher uses a POSIX shell")
-	}
+	requireB108POSIXRecordingDispatcher(t)
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("B108_LIVENESS_OUTCOME", workerOutcome)
@@ -169,6 +169,13 @@ printf 'RECOMMENDED OUTCOME: %s\n' "$B108_LIVENESS_OUTCOME"
 `
 	for _, name := range []string{"claude", "codex"} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(worker), 0o700))
+	}
+}
+
+func requireB108POSIXRecordingDispatcher(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("recording dispatcher uses a POSIX shell")
 	}
 }
 

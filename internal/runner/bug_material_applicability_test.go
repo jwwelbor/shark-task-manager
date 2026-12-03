@@ -130,13 +130,14 @@ func TestB108R39MaterialDecisionSourcePinsApprovedScopes(t *testing.T) {
 
 func assertB108SupersededSourceRejected(t *testing.T, root, candidate, path string, content []byte) {
 	t.Helper()
+	assertActualB108SourceInventory(t, path)
 	active, err := exec.Command("git", "-C", root, "grep", "-l", "-F", "-e", materialSourceMarker, candidate, "--").Output()
 	require.NoError(t, err)
 	require.Equal(t, candidate+":"+path+"\n", string(active))
 	legacy := filepath.Join(root, "docs", "plan", "bugs", "B108.material-decisions-r38.md")
 	require.NoError(t, os.WriteFile(legacy, content, 0o600))
 	git := func(args ...string) string {
-		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...).CombinedOutput()
 		require.NoError(t, err, string(out))
 		return strings.TrimSpace(string(out))
 	}
@@ -145,4 +146,28 @@ func assertB108SupersededSourceRejected(t *testing.T, root, candidate, path stri
 	scope := bugCandidateScope{ProjectRoot: root, CandidateCommit: git("rev-parse", "HEAD"), EntityKey: "B108"}
 	_, err = enumerateFrozenMaterialDecisions(context.Background(), scope)
 	require.ErrorContains(t, err, "invalid or duplicate decision")
+}
+
+func assertActualB108SourceInventory(t *testing.T, approvedPath string) {
+	t.Helper()
+	repoRoot, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	require.NoError(t, err)
+	root := strings.TrimSpace(string(repoRoot))
+	commit, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	candidate := strings.TrimSpace(string(commit))
+	paths, err := exec.Command("git", "-C", root, "ls-tree", "-rz", "--name-only", candidate, "--", "docs/plan/bugs/").Output()
+	require.NoError(t, err)
+	var active []string
+	for _, item := range strings.Split(string(paths), "\x00") {
+		if !strings.HasPrefix(item, "docs/plan/bugs/B108.material-decisions-") {
+			continue
+		}
+		content, err := exec.Command("git", "-C", root, "show", candidate+":"+item).Output()
+		require.NoError(t, err)
+		if strings.Contains(string(content), materialSourceMarker) {
+			active = append(active, item)
+		}
+	}
+	require.Equal(t, []string{approvedPath}, active, "candidate tree must contain only the approved B108 material declaration")
 }

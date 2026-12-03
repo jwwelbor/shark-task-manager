@@ -169,6 +169,7 @@ func TestB108BoundCleanupRunsBeforeFinishAndRelease(t *testing.T) {
 }
 
 func TestB108CompiledWorktreeCleanupObservesLiveLeaseAndRecorder(t *testing.T) {
+	requireB108POSIXRecordingDispatcher(t)
 	root := setupB108RunCommandFixture(t, false)
 	initializeB108GitProject(t, root)
 	recordB108LivenessWorker(t, "pass")

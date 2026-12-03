@@ -25,6 +25,7 @@ func TestB108MaterialApplicabilityAtReviewAdmissionAndQAReplay(t *testing.T) {
 	for _, gate := range []string{"admission", "QA replay"} {
 		t.Run(gate, func(t *testing.T) {
 			assertB108MissingMaterialPacketsAndUnrelatedControl(t, fixture, gate)
+			assertB108CompleteMaterialPackets(t, fixture, gate)
 			assertB108DecisionOmissions(t, fixture, gate)
 			assertB108MemberOmissions(t, fixture, gate)
 		})
@@ -33,6 +34,9 @@ func TestB108MaterialApplicabilityAtReviewAdmissionAndQAReplay(t *testing.T) {
 
 func assertB108MissingMaterialPacketsAndUnrelatedControl(t *testing.T, fixture b108MaterialAdmissionFixture, gate string) {
 	t.Helper()
+	t.Run("rejects both packets absent", func(t *testing.T) {
+		assertB108MaterialGate(t, fixture, "B108", gate, "missing", "frozen source declares material decisions")
+	})
 	for _, packet := range []string{"missing-impacts", "missing-dispositions"} {
 		t.Run("rejects "+packet, func(t *testing.T) {
 			assertB108MaterialGate(t, fixture, "B108", gate, packet, "material decision evidence requires both")
@@ -40,6 +44,13 @@ func assertB108MissingMaterialPacketsAndUnrelatedControl(t *testing.T, fixture b
 	}
 	t.Run("ignores B108 source for unrelated bug", func(t *testing.T) {
 		assertB108MaterialGate(t, fixture, "B119", gate, "missing", "")
+	})
+}
+
+func assertB108CompleteMaterialPackets(t *testing.T, fixture b108MaterialAdmissionFixture, gate string) {
+	t.Helper()
+	t.Run("accepts complete approved packets", func(t *testing.T) {
+		assertB108MaterialGate(t, fixture, "B108", gate, "complete", "")
 	})
 }
 
@@ -296,7 +307,7 @@ func (f b108MaterialAdmissionFixture) reviewRequest(t *testing.T, entity, mode s
 		materialRefs, materialHeader := b108MaterialEvidence(t, f.root, identity, mode)
 		refs = append(refs, materialRefs...)
 		header += materialHeader
-		body += "\nMATERIAL_DECISION: DEC-1"
+		body += "\nMATERIAL_DECISION: B108-E40-F04-AC-T4-7096\nMATERIAL_DECISION: B108-E40-F04-AC-T2-7094"
 	}
 	report := []byte(header + "\n---\n" + body)
 	_, reportRef := writeB108ReviewEvidence(t, f.root, "report.md", report)
