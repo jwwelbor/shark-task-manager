@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
 // recordDispatchError records a dispatcher error with the best output source
@@ -175,7 +178,10 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 	var gateStatus *gaterun.StatusProjection
 	toStatus, gateStatus, err := c.ingestGateResultForDispatch(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
 	if err != nil {
-		return stage.fail(ctx, "gate_ingest", err.Error())
+		if len(stage.result.Stages) > 0 {
+			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
+		}
+		return stage.fail(ctx, "gate_ingest", safeGateDispatchError(err))
 	}
 	if gateStatus != nil && len(stage.result.Stages) > 0 {
 		stage.result.Stages[len(stage.result.Stages)-1].GateStatus = gateStatus
@@ -183,10 +189,35 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 	return c.continueFrom(stage.stageRun, toStatus)
 }
 
+func safeGateDispatchError(err error) string {
+	var envelopeErr *workercontrol.ValidationError
+	if errors.As(err, &envelopeErr) {
+		return fmt.Sprintf("invalid worker-control envelope (%s)", envelopeErr.Class)
+	}
+	var resultErr *gateresult.ValidationError
+	if errors.As(err, &resultErr) {
+		return fmt.Sprintf("invalid GateResult v1 payload (%s)", resultErr.Class)
+	}
+	if strings.Contains(err.Error(), "recommended_outcome") {
+		return "invalid GateResult v1 recommended outcome"
+	}
+	// Coordinator preflight errors can contain worker supplied kickback
+	// entity keys and target statuses. Keep those details available to the
+	// direct ingestion callers, but do not expose them through the runner's
+	// stage event, RunResult, CLI, or cascade error surfaces.
+	if strings.Contains(strings.ToLower(err.Error()), "kickback") {
+		return "invalid GateResult v1 kickback directive"
+	}
+	return err.Error()
+}
+
 // applyLegacyResult routes a legacy text reply and transitions the entity.
 func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage, stepInfo, postInfo *services.NextStatusInfo, dispatchResult *DispatchResult) stageOutcome {
 	targetStatus, outcomeKey, held, err := targetStatusForDispatch(stepInfo, postInfo, dispatchResult.Reply())
 	if err != nil {
+		if dispatchResult.WorkerReply != nil {
+			return c.failDecodedOutcome(ctx, stage, stepInfo, dispatchResult, err)
+		}
 		return stage.fail(ctx, "outcome", err.Error())
 	}
 	if held {
@@ -225,6 +256,22 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		RunID:      stage.opts.RunID,
 	})
 	return c.continueFrom(stage.stageRun, transResult.ToStatus)
+}
+
+func (c *RunController) failDecodedOutcome(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, dispatchResult *DispatchResult, cause error) stageOutcome {
+	if len(stage.result.Stages) > 0 {
+		stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
+	}
+	message := safeDecodedOutcomeError(stepInfo, cause)
+	path := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled,
+		stage.key, stage.stageN, stage.status, stage.action.Provider,
+		dispatchResult.Command, dispatchResult.ExitCode, dispatchResult.Duration.Milliseconds(),
+		dispatchResult.Stdout, dispatchResult.Stderr)
+	recordStageFailure(ctx, stage.opts, stage.result, stage.startTime, stageErrorParams{
+		EntityKey: stage.key, Status: stage.status, Phase: "outcome", Error: message,
+		ExitCode: dispatchResult.ExitCode, RunID: stage.opts.RunID, TranscriptPath: path,
+	})
+	return stageOutcome{done: true}
 }
 
 func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {

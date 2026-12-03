@@ -2,9 +2,12 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,4 +34,80 @@ func TestB106_A3_CascadeChildUsesDecodedReply(t *testing.T) {
 	require.NotEqual(t, "failed", result.Outcome, result.Error)
 	require.Equal(t, []string{"blocked"}, childTransitions.targets)
 	require.Empty(t, parentTransitions.targets)
+}
+
+func TestB106_O9_CascadeDoesNotEchoDecodedOutcomeValue(t *testing.T) {
+	step := b099Status("in_progress", "completed", "blocked")
+	step.info.Outcomes = map[string]string{"pass": "completed", "blocked": "blocked"}
+	childTransitions := &b099Transitioner{reads: []b099Read{step}}
+	childDeps := b099Deps(childTransitions, b099Actions(map[string]string{"in_progress": config.ActionSpawnAgent}))
+	raw := `{"type":"result","subtype":"success","is_error":false,"result":"RECOMMENDED OUTCOME: private-worker-marker"}`
+	childDeps.Dispatchers = map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{cmdFactory: helperCommand(t, "stdout", raw), lookPathFunc: successLookPath}}
+	child, err := NewRunController(childDeps)
+	require.NoError(t, err)
+	parentTransitions := &b099Transitioner{reads: []b099Read{b099Parent}}
+	parentDeps := b099Deps(parentTransitions, b099Actions(map[string]string{"in_progress": config.ActionCascade}))
+	parentDeps.ChildrenSvc = b099Children(b099OneChild)
+	var childResult *RunResult
+	parentDeps.RunChild = func(ctx context.Context, entityType, key string, opts RunOptions) (*RunResult, error) {
+		opts.EntityType = entityType
+		var runErr error
+		childResult, runErr = child.Run(ctx, key, opts)
+		return childResult, runErr
+	}
+	parent, err := NewRunController(parentDeps)
+	require.NoError(t, err)
+	result, err := parent.Run(context.Background(), b099Key, RunOptions{EntityType: "feature"})
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Outcome)
+	require.Contains(t, result.Error, "unrecognized outcome")
+	require.NotContains(t, result.Error, "private-worker-marker")
+	require.Empty(t, childTransitions.targets)
+	require.NotNil(t, childResult)
+	require.NotContains(t, childResult.Error, "private-worker-marker")
+	require.Empty(t, childResult.Stages[0].OutputSummary)
+}
+
+func TestB106_O2_CascadeDoesNotEchoRejectedGateOutcome(t *testing.T) {
+	const childKey = "E01-F01-002"
+	childTransitions := &e2eGateTransitioner{
+		status:         map[string]string{childKey: "todo"},
+		resultContract: "gate_result_v1",
+		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
+		outcomes:       map[string]string{"pass": "in_review"},
+	}
+	notes := &fakeNoteWriter{}
+	coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{},
+		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
+		childTransitions, childTransitions, &fakeLeaseReleaser{}, childTransitions)
+	worker := `{"kind":"final","recommended_outcome":"private-worker-marker","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`
+	encodedWorker, err := json.Marshal(worker)
+	require.NoError(t, err)
+	raw := `{"type":"result","subtype":"success","is_error":false,"result":` + string(encodedWorker) + `}`
+	childDeps := b099Deps(childTransitions, b106SpawnActionAt("todo"))
+	childDeps.GateIngest = &GateIngestDeps{Coordinator: coordinator}
+	childDeps.Dispatchers = map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{cmdFactory: helperCommand(t, "stdout", raw), lookPathFunc: successLookPath}}
+	child, err := NewRunController(childDeps)
+	require.NoError(t, err)
+	parentTransitions := &b099Transitioner{reads: []b099Read{b099Parent}}
+	parentDeps := b099Deps(parentTransitions, b099Actions(map[string]string{"in_progress": config.ActionCascade}))
+	parentDeps.ChildrenSvc = b099Children(b099OneChild)
+	var childResult *RunResult
+	parentDeps.RunChild = func(ctx context.Context, entityType, key string, opts RunOptions) (*RunResult, error) {
+		opts.EntityType = entityType
+		childResult, err = child.Run(ctx, key, opts)
+		return childResult, err
+	}
+	parent, err := NewRunController(parentDeps)
+	require.NoError(t, err)
+	result, err := parent.Run(context.Background(), b099Key, RunOptions{EntityType: "feature"})
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Outcome)
+	require.Contains(t, result.Error, "invalid GateResult v1 recommended outcome")
+	require.NotContains(t, result.Error, "private-worker-marker")
+	require.NotNil(t, childResult)
+	require.NotContains(t, childResult.Error, "private-worker-marker")
+	require.Empty(t, childResult.Stages[0].OutputSummary)
+	require.Equal(t, "todo", childTransitions.status[childKey])
+	require.Empty(t, notes.notes)
 }

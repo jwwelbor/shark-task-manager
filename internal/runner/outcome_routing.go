@@ -4,7 +4,9 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -32,7 +34,7 @@ func targetStatusForDispatch(stepInfo, nextInfo *services.NextStatusInfo, stdout
 		key := strings.ToLower(outcome)
 		target, ok := nextInfo.Outcomes[key]
 		if !ok {
-			return "", "", false, fmt.Errorf("agent recommended unknown outcome %q", outcome)
+			return "", "", false, &unknownOutcomeError{outcome: outcome}
 		}
 		return target, key, false, nil
 	}
@@ -113,7 +115,7 @@ func outcomeFromLines(stdout string) (string, bool, error) {
 		}
 		value := strings.TrimSpace(line[len(prefix):])
 		if found && !strings.EqualFold(value, outcome) {
-			return "", false, fmt.Errorf("conflicting outcome lines in worker stdout: %q and %q", outcome, value)
+			return "", false, &conflictingOutcomeLinesError{first: outcome, second: value}
 		}
 		outcome, found = value, true
 	}
@@ -135,11 +137,72 @@ func outcomeFromFinalJSON(stdout string) (string, bool, error) {
 		Outcome string `json:"outcome"`
 	}
 	if err := json.Unmarshal([]byte(lastNonEmpty), &body); err != nil {
-		return "", false, fmt.Errorf("invalid JSON outcome in worker stdout: %w", err)
+		return "", false, &invalidOutcomeJSONError{cause: err}
 	}
 	// Report as specified even when empty, matching the text-line
 	// format: an empty/unrecognized outcome fails loud downstream in
 	// targetStatusForDispatch's outcome lookup rather than silently
 	// falling back to the pass-first transition.
 	return strings.TrimSpace(body.Outcome), true, nil
+}
+
+type conflictingOutcomeLinesError struct{ first, second string }
+
+func (e *conflictingOutcomeLinesError) Error() string {
+	return fmt.Sprintf("conflicting outcome lines in worker stdout: %q and %q", e.first, e.second)
+}
+
+type invalidOutcomeJSONError struct{ cause error }
+
+func (e *invalidOutcomeJSONError) Error() string {
+	return fmt.Sprintf("invalid JSON outcome in worker stdout: %v", e.cause)
+}
+
+func (e *invalidOutcomeJSONError) Unwrap() error { return e.cause }
+
+type unknownOutcomeError struct{ outcome string }
+
+func (e *unknownOutcomeError) Error() string {
+	return fmt.Sprintf("agent recommended unknown outcome %q", e.outcome)
+}
+
+// safeDecodedOutcomeError removes worker-controlled values from diagnostics
+// produced while routing a decoded provider envelope. Outcome names in a
+// conflict may only be shown when they match the pinned dispatch vocabulary.
+func safeDecodedOutcomeError(stepInfo *services.NextStatusInfo, err error) string {
+	var conflict *conflictingOutcomeLinesError
+	if errors.As(err, &conflict) {
+		return "conflicting outcome lines: first " + decodedOutcomeLabel(stepInfo, conflict.first) +
+			", second " + decodedOutcomeLabel(stepInfo, conflict.second)
+	}
+	var invalidJSON *invalidOutcomeJSONError
+	if errors.As(err, &invalidJSON) {
+		return "invalid outcome reply"
+	}
+	var unknown *unknownOutcomeError
+	if errors.As(err, &unknown) {
+		return decodedOutcomeLabel(stepInfo, unknown.outcome)
+	}
+	return "invalid outcome reply"
+}
+
+func decodedOutcomeLabel(stepInfo *services.NextStatusInfo, value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "empty outcome"
+	}
+	if stepInfo == nil {
+		return "unrecognized outcome"
+	}
+	keys := make([]string, 0, len(stepInfo.Outcomes))
+	for key := range stepInfo.Outcomes {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if strings.EqualFold(key, value) {
+			return key
+		}
+	}
+	return "unrecognized outcome"
 }
