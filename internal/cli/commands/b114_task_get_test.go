@@ -227,11 +227,28 @@ func b114RegisteredGet(t *testing.T, unified bool) func() error {
 func b114TextRows(output string) []string {
 	var rows []string
 	for _, line := range strings.Split(output, "\n") {
-		if label, value, ok := strings.Cut(line, "|"); ok {
+		line = pterm.RemoveColorFromString(line)
+		label, value, ok := strings.Cut(line, "|")
+		if !ok {
+			label, value, ok = strings.Cut(line, "=")
+		}
+		if ok {
 			rows = append(rows, strings.TrimSpace(label)+"="+strings.TrimSpace(value))
 		}
 	}
 	return rows
+}
+
+func TestB114TextRowsNormalizeTerminalFormatting(t *testing.T) {
+	for name, output := range map[string]string{
+		"plain table":     "Title|Rich task\nStatus|working\n",
+		"aligned table":   "Title          =Rich task\nStatus         =working\n",
+		"colored aligned": "Title          \x1b[90m=\x1b[0mRich task\nStatus         \x1b[90m=\x1b[0mworking\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, []string{"Title=Rich task", "Status=working"}, b114TextRows(output))
+		})
+	}
 }
 
 func TestB114A4_TextRows(t *testing.T) {
@@ -317,13 +334,13 @@ func TestB114A4_TagsSizeAndNoAction(t *testing.T) {
 			for _, unified := range []bool{false, true} {
 				textOut, err := b114GetOutput(t, unified, false)
 				require.NoError(t, err)
-				rows := strings.Join(b114TextRows(textOut), "\n") + "\n"
-				require.NotContains(t, rows, "\nSize=")
+				rows := b114TextRows(textOut)
+				require.NotContains(t, rows, "Size=")
 				require.Contains(t, textOut, "Next Action: None configured")
 				if tc.row == "" {
-					require.NotContains(t, rows, "\nTags=")
+					require.NotContains(t, rows, "Tags=")
 				} else {
-					require.Contains(t, rows, "\nTags="+tc.row+"\n")
+					require.Contains(t, b114TextRows(textOut), "Tags="+tc.row)
 				}
 				out, err := b114GetOutput(t, unified, true)
 				require.NoError(t, err)
