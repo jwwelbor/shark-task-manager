@@ -57,6 +57,9 @@ func (r *TaskRepository) ReopenTaskWithAutoBlockWithPolicyWithTx(ctx context.Con
 	if err := r.reopenTaskInTx(ctx, tx, taskID, agent, notes, policy.ReopenStatus); err != nil {
 		return fmt.Errorf("failed to reopen task: %w", err)
 	}
+	if policy.BlockedPhaseConfigured && policy.BlockTarget == "" && policy.BlockTargetError == nil {
+		return nil
+	}
 
 	// Get all dependents (need to query before transaction commits)
 	dependents, err := r.getTaskDependentsInTx(ctx, tx, taskKey)
@@ -64,10 +67,9 @@ func (r *TaskRepository) ReopenTaskWithAutoBlockWithPolicyWithTx(ctx context.Con
 		return fmt.Errorf("failed to get dependents: %w", err)
 	}
 
-	// Block all non-completed dependents and their transitive dependents
-	blockedTasks := make(map[string]bool)
+	visited := map[string]bool{taskKey: true}
 	for _, dependent := range dependents {
-		if err := r.blockTaskAndDependentsInTx(ctx, tx, dependent, taskKey, blockedTasks, policy); err != nil {
+		if err := r.blockTaskAndDependentsInTx(ctx, tx, dependent, taskKey, visited, policy); err != nil {
 			return fmt.Errorf("failed to block dependent %s: %w", dependent.Key, err)
 		}
 	}
@@ -110,57 +112,62 @@ func (r *TaskRepository) reopenTaskInTx(ctx context.Context, tx *sql.Tx, taskID 
 }
 
 // blockTaskAndDependentsInTx recursively blocks a task and all its dependents within a transaction
-func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql.Tx, task *models.Task, reopenedTaskKey string, blockedTasks map[string]bool, policy models.TaskDependencyStatusPolicy) error {
-	// Skip if already processed
-	if blockedTasks[task.Key] {
+func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql.Tx, task *models.Task, reopenedTaskKey string, visited map[string]bool, policy models.TaskDependencyStatusPolicy) error {
+	if visited[task.Key] || isTerminalTaskStatus(policy.TerminalStatuses, task.Status) {
 		return nil
 	}
+	visited[task.Key] = true
 
-	// Skip tasks already in a terminal status.
-	//
-	// FOLLOW-UP: this reopen path has no channel for a service-resolved terminal
-	// list — supplying one means threading it through the exported
-	// ReopenTaskWithAutoBlock / ReopenTaskWithAutoBlockWithTx methods and their
-	// service callers. Until then it routes through isTerminalTaskStatus with
-	// the documented default, so the literal set lives in exactly one place in
-	// this package rather than being restated here.
-	if isTerminalTaskStatus(policy.TerminalStatuses, task.Status) {
-		return nil
+	eligible, err := prerequisitesInTaskEpic(ctx, tx, task)
+	if err != nil || !eligible {
+		return err
 	}
 
-	// Block this task
-	reason := fmt.Sprintf("%s%s was reopened", DependencyReopenedBlockReasonPrefix, reopenedTaskKey)
-	query := `UPDATE tasks SET status = ?, blocked_at = CURRENT_TIMESTAMP, blocked_reason = ? WHERE id = ?`
-	blockedStatus := policy.BlockedStatuses
-	if len(blockedStatus) == 0 {
-		blockedStatus = defaultTaskBlockedStatuses
-	}
-	_, err := tx.ExecContext(ctx, query, blockedStatus[0], reason, task.ID)
-	if err != nil {
-		return fmt.Errorf("failed to block task: %w", err)
+	if !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, task.Status) {
+		if err := writeDependencyHold(ctx, tx, task, reopenedTaskKey, policy); err != nil {
+			return err
+		}
 	}
 
-	// Create history record
-	historyQuery := `INSERT INTO task_history (task_id, old_status, new_status, agent, notes, forced) VALUES (?, ?, ?, ?, ?, ?)`
-	_, err = tx.ExecContext(ctx, historyQuery, task.ID, task.Status, blockedStatus[0], nil, reason, false)
-	if err != nil {
-		return fmt.Errorf("failed to create history record: %w", err)
-	}
-
-	// Mark as blocked
-	blockedTasks[task.Key] = true
-
-	// Find and block all dependents of this task
 	dependents, err := r.getTaskDependentsInTx(ctx, tx, task.Key)
 	if err != nil {
 		return fmt.Errorf("failed to get dependents of %s: %w", task.Key, err)
 	}
 
 	for _, dependent := range dependents {
-		if err := r.blockTaskAndDependentsInTx(ctx, tx, dependent, reopenedTaskKey, blockedTasks, policy); err != nil {
+		if err := r.blockTaskAndDependentsInTx(ctx, tx, dependent, reopenedTaskKey, visited, policy); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func writeDependencyHold(ctx context.Context, tx *sql.Tx, task *models.Task, reopenedTaskKey string, policy models.TaskDependencyStatusPolicy) error {
+	if policy.BlockTargetError != nil {
+		return policy.BlockTargetError
+	}
+	target := policy.BlockTarget
+	if target == "" {
+		target = legacyDependencyHoldTarget(policy.BlockedStatuses)
+	}
+
+	reason := fmt.Sprintf("%s%s was reopened", DependencyReopenedBlockReasonPrefix, reopenedTaskKey)
+	query := `UPDATE tasks SET status = ?, blocked_at = CURRENT_TIMESTAMP, blocked_reason = ? WHERE id = ?`
+	if _, err := tx.ExecContext(ctx, query, target, reason, task.ID); err != nil {
+		return fmt.Errorf("failed to block task: %w", err)
+	}
+
+	historyQuery := `INSERT INTO task_history (task_id, old_status, new_status, agent, notes, forced) VALUES (?, ?, ?, ?, ?, ?)`
+	if _, err := tx.ExecContext(ctx, historyQuery, task.ID, task.Status, target, nil, reason, false); err != nil {
+		return fmt.Errorf("failed to create history record: %w", err)
+	}
+	return nil
+}
+
+func legacyDependencyHoldTarget(statuses []string) models.TaskStatus {
+	if len(statuses) == 0 {
+		statuses = defaultTaskBlockedStatuses
+	}
+	return models.TaskStatus(statuses[0]) //shark:ordered preserve direct repository callers' historical target
 }

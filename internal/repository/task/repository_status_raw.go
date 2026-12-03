@@ -72,7 +72,12 @@ func (r *TaskRepository) StatusUpdateRawWithTx(ctx context.Context, tx *sql.Tx, 
 	// layer from the task workflow), not a hardcoded completed/archived pair.
 	var unblockedKeys []string
 	if isTerminalTaskStatus(params.TerminalStatuses, params.NewStatus) {
-		unblockedKeys, err = r.AutoUnblockDependentsWithPolicy(ctx, tx, params.TaskKey, params.TerminalStatuses, params.BlockedStatuses, params.UnblockedStatus)
+		unblockedKeys, err = r.autoUnblockDependents(ctx, tx, params.TaskKey, models.TaskDependencyStatusPolicy{
+			TerminalStatuses:       params.TerminalStatuses,
+			BlockedStatuses:        params.BlockedStatuses,
+			BlockedPhaseConfigured: params.BlockedPhaseConfigured,
+			UnblockedStatus:        params.UnblockedStatus,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to auto-unblock dependents: %w", err)
 		}
@@ -158,9 +163,8 @@ func rawStatusUpdateQuery(params models.StatusUpdateParams) (string, []interface
 	} else if isTerminalTaskStatus(params.TerminalStatuses, params.NewStatus) && !params.CompletedAt.Valid {
 		query += ", completed_at = ?"
 		args = append(args, now)
-	} else if isBlockedTaskStatus(params.BlockedStatuses, params.NewStatus) && !params.BlockedAt.Valid {
-		query += ", blocked_at = ?"
-		args = append(args, now)
+	} else if isDependencyHoldStatus(params.BlockedStatuses, params.BlockedPhaseConfigured, params.NewStatus) {
+		query, args = appendManualHoldFields(query, args, params, now)
 	}
 
 	query += " WHERE id = ?"
@@ -168,6 +172,23 @@ func rawStatusUpdateQuery(params models.StatusUpdateParams) (string, []interface
 	if params.Guarded {
 		query += " AND lower(status) = lower(?)"
 		args = append(args, params.OldStatus)
+	}
+	return query, args
+}
+
+func appendManualHoldFields(query string, args []interface{}, params models.StatusUpdateParams, now time.Time) (string, []interface{}) {
+	if !params.BlockedAt.Valid {
+		query += ", blocked_at = ?"
+		args = append(args, now)
+	}
+	if !isDependencyHoldStatus(params.BlockedStatuses, params.BlockedPhaseConfigured, models.TaskStatus(params.OldStatus)) {
+		// A fresh manual hold can follow an override that left a machine
+		// marker behind. Clear it only on the source row we classified.
+		query += `, blocked_reason = CASE
+			WHEN lower(status) = lower(?)
+			 AND (instr(blocked_reason, ?) = 1 OR instr(blocked_reason, ?) = 1) THEN NULL
+			ELSE blocked_reason END`
+		args = append(args, params.OldStatus, DependencyReopenedBlockReasonPrefix, AutoBlockedReasonPrefix)
 	}
 	return query, args
 }

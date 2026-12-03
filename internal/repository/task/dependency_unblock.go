@@ -50,6 +50,13 @@ func isBlockedTaskStatus(blockedStatuses []string, status models.TaskStatus) boo
 	return taskStatusInList(blockedStatuses, defaultTaskBlockedStatuses, status)
 }
 
+func isDependencyHoldStatus(blockedStatuses []string, configured bool, status models.TaskStatus) bool {
+	if configured {
+		return taskStatusInList(blockedStatuses, nil, status)
+	}
+	return isBlockedTaskStatus(blockedStatuses, status)
+}
+
 func taskStatusInList(statuses, fallback []string, status models.TaskStatus) bool {
 	list := statuses
 	if len(list) == 0 {
@@ -79,6 +86,14 @@ func (r *TaskRepository) AutoUnblockDependents(ctx context.Context, tx *sql.Tx, 
 // policy while retaining the historical AutoUnblockDependents API for direct
 // repository callers.
 func (r *TaskRepository) AutoUnblockDependentsWithPolicy(ctx context.Context, tx *sql.Tx, completedTaskKey string, terminalStatuses, blockedStatuses []string, unblockedStatus models.TaskStatus) ([]string, error) {
+	return r.autoUnblockDependents(ctx, tx, completedTaskKey, models.TaskDependencyStatusPolicy{
+		TerminalStatuses: terminalStatuses,
+		BlockedStatuses:  blockedStatuses,
+		UnblockedStatus:  unblockedStatus,
+	})
+}
+
+func (r *TaskRepository) autoUnblockDependents(ctx context.Context, tx *sql.Tx, completedTaskKey string, policy models.TaskDependencyStatusPolicy) ([]string, error) {
 	// Get dependents of the completed task
 	dependents, err := r.getTaskDependentsInTx(ctx, tx, completedTaskKey)
 	if err != nil {
@@ -87,18 +102,13 @@ func (r *TaskRepository) AutoUnblockDependentsWithPolicy(ctx context.Context, tx
 
 	var unblocked []string
 	for _, dependent := range dependents {
-		// Only consider blocked tasks
-		if !isBlockedTaskStatus(blockedStatuses, dependent.Status) {
-			continue
-		}
-
-		// Only auto-unblock tasks blocked due to dependencies (not manual blocks)
-		if !isDependencyBlocked(dependent) {
+		if !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, dependent.Status) ||
+			!isDependencyBlocked(dependent) {
 			continue
 		}
 
 		// Check if ALL dependencies of this task are now terminal
-		allSatisfied, err := r.allDependenciesSatisfiedInTx(ctx, tx, dependent, terminalStatuses)
+		allSatisfied, err := r.allDependenciesSatisfiedInTx(ctx, tx, dependent, policy.TerminalStatuses)
 		if err != nil {
 			return nil, fmt.Errorf("failed to check dependencies for %s: %w", dependent.Key, err)
 		}
@@ -108,7 +118,7 @@ func (r *TaskRepository) AutoUnblockDependentsWithPolicy(ctx context.Context, tx
 		}
 
 		// Unblock the task: set status to todo, clear blocked_at and blocked_reason
-		if err := r.unblockTaskInTx(ctx, tx, dependent, unblockedStatus); err != nil {
+		if err := r.unblockTaskInTx(ctx, tx, dependent, policy.UnblockedStatus); err != nil {
 			return nil, fmt.Errorf("failed to unblock %s: %w", dependent.Key, err)
 		}
 

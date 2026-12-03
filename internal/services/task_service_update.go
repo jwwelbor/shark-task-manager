@@ -42,7 +42,8 @@ func (s *TaskService) UpdateTask(ctx context.Context, key string, updates TaskUp
 		return nil, recordSpanError(span, fmt.Errorf("failed to update task %s: validation error: %w", key, err))
 	}
 
-	if err := s.saveTaskUpdate(ctx, task, updates); err != nil {
+	task, err = s.saveTaskUpdate(ctx, task, updates)
+	if err != nil {
 		if errors.Is(err, errClearerUnsupported) {
 			return nil, recordSpanError(span, err)
 		}
@@ -61,6 +62,10 @@ func (s *TaskService) UpdateTask(ctx context.Context, key string, updates TaskUp
 }
 
 var errClearerUnsupported = errors.New("task repository does not support clearing dependency relationships")
+
+type taskMetadataUpdater interface {
+	UpdateTaskMetadata(ctx context.Context, task *models.Task, skipResequence, clearDependencies bool) (*models.Task, error)
+}
 
 // applyTaskUpdates copies the non-nil update fields onto the task.
 func applyTaskUpdates(task *models.Task, updates TaskUpdates) {
@@ -106,18 +111,22 @@ func applyTaskSizeAndDependsOn(task *models.Task, updates TaskUpdates) {
 // saveTaskUpdate persists the task. When --parallel was passed
 // (SkipResequence=true), siblings keep their existing execution_order values
 // instead of being renumbered.
-func (s *TaskService) saveTaskUpdate(ctx context.Context, task *models.Task, updates TaskUpdates) error {
+func (s *TaskService) saveTaskUpdate(ctx context.Context, task *models.Task, updates TaskUpdates) (*models.Task, error) {
+	if updater, ok := s.repo.(taskMetadataUpdater); ok {
+		return updater.UpdateTaskMetadata(ctx, task, updates.SkipResequence, updates.ClearDependsOn)
+	}
+	// Retain the existing contract for embeddings of the public repository interface.
 	if updates.ClearDependsOn {
 		clearer, ok := s.repo.(taskDependencyClearer)
 		if !ok {
-			return errClearerUnsupported
+			return nil, errClearerUnsupported
 		}
-		return clearer.UpdateClearingDependencies(ctx, task, updates.SkipResequence)
+		return task, clearer.UpdateClearingDependencies(ctx, task, updates.SkipResequence)
 	}
 	if updates.SkipResequence {
-		return s.repo.UpdateNoResequence(ctx, task)
+		return task, s.repo.UpdateNoResequence(ctx, task)
 	}
-	return s.repo.Update(ctx, task)
+	return task, s.repo.Update(ctx, task)
 }
 
 // DeleteTask deletes a task by key.

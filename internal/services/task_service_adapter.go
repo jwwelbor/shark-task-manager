@@ -44,17 +44,9 @@ type taskEntityRepoAdapter struct {
 	// unblockedKeys captures the auto-unblocked task keys from StatusUpdateRaw,
 	// retrieved by TaskService after EntityService.TransitionStatus returns.
 	unblockedKeys []string
-	// terminalStatuses is the task-level terminal-status list resolved from the
-	// workflow service. Passed down to StatusUpdateRaw so the repository's
-	// auto-unblock gate and dependency-satisfaction check use configured
-	// terminality instead of a hardcoded completed/archived pair.
-	terminalStatuses []string
-	// executionStatuses and blockedStatuses classify phase transitions for the
-	// repository's historical timestamp columns; unblockedStatus is the task
-	// workflow's entry target for dependency recovery.
+	// The repository applies the workflow's phase and dependency classifications.
 	executionStatuses []string
-	blockedStatuses   []string
-	unblockedStatus   models.TaskStatus
+	dependencyPolicy  models.TaskDependencyStatusPolicy
 }
 
 func (a *taskEntityRepoAdapter) GetByKey(ctx context.Context, key string) (models.Entity, error) {
@@ -111,10 +103,11 @@ func (a *taskEntityRepoAdapter) UpdateStatus(ctx context.Context, id int64, stat
 		CompletedAt:     task.CompletedAt,
 		BlockedAt:       task.BlockedAt,
 
-		TerminalStatuses:  a.terminalStatuses,
-		ExecutionStatuses: a.executionStatuses,
-		BlockedStatuses:   a.blockedStatuses,
-		UnblockedStatus:   a.unblockedStatus,
+		TerminalStatuses:       a.dependencyPolicy.TerminalStatuses,
+		ExecutionStatuses:      a.executionStatuses,
+		BlockedStatuses:        a.dependencyPolicy.BlockedStatuses,
+		BlockedPhaseConfigured: a.dependencyPolicy.BlockedPhaseConfigured,
+		UnblockedStatus:        a.dependencyPolicy.UnblockedStatus,
 	}
 
 	var unblockedKeys []string
@@ -194,10 +187,11 @@ func (a *taskEntityRepoAdapter) guardedStatusParams(task *models.Task, expectedC
 		BlockedAt:       task.BlockedAt,
 		Guarded:         true,
 
-		TerminalStatuses:  a.terminalStatuses,
-		ExecutionStatuses: a.executionStatuses,
-		BlockedStatuses:   a.blockedStatuses,
-		UnblockedStatus:   a.unblockedStatus,
+		TerminalStatuses:       a.dependencyPolicy.TerminalStatuses,
+		ExecutionStatuses:      a.executionStatuses,
+		BlockedStatuses:        a.dependencyPolicy.BlockedStatuses,
+		BlockedPhaseConfigured: a.dependencyPolicy.BlockedPhaseConfigured,
+		UnblockedStatus:        a.dependencyPolicy.UnblockedStatus,
 	}
 	return params
 }
@@ -249,22 +243,9 @@ func (s *TaskService) makeTaskEntityAdapter(opts TransitionOptions) *taskEntityR
 			documentPath: docPathPtr,
 			force:        opts.Force,
 		},
-		terminalStatuses:  s.taskTerminalStatuses(),
 		executionStatuses: s.taskExecutionStatuses(),
-		blockedStatuses:   s.taskStatusesByPhase("blocked"),
-		unblockedStatus:   models.TaskStatus(s.entitySvc.GetWorkflowService().GetDefaultStatus()),
+		dependencyPolicy:  resolveTaskDependencyPolicy(s.entitySvc.GetWorkflowService()),
 	}
-}
-
-// taskTerminalStatuses returns the configured terminal statuses for the task
-// workflow. Used to hand the repository layer a config-driven terminal set
-// instead of letting it apply its hardcoded fallback.
-func (s *TaskService) taskTerminalStatuses() []string {
-	wf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelTask)
-	if wf == nil {
-		return nil
-	}
-	return wf.GetTerminalStatuses()
 }
 
 func (s *TaskService) taskStatusesByPhase(phase string) []string {
