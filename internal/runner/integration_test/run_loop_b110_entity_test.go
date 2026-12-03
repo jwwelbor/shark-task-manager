@@ -138,15 +138,15 @@ steps:
 `
 
 func TestB110_SharedBackwardDestination(t *testing.T) {
-	env := NewZeroConfigEnv(t)
-	t.Cleanup(env.Cleanup)
-	b110Workflow(t, env, "task", b110SharedRoutes)
-	ctx := context.Background()
-	env.SeedTask(ctx, "IT-E01", "IT-E01-F01", b110TaskKey, "Shared route", "development")
-	b110CLI(t, env)
-	svc := cli.GetTaskService()
 	for _, key := range []string{"fail", "revise"} {
 		t.Run(key, func(t *testing.T) {
+			env := NewZeroConfigEnv(t)
+			t.Cleanup(env.Cleanup)
+			b110Workflow(t, env, "task", b110SharedRoutes)
+			ctx := context.Background()
+			env.SeedTask(ctx, "IT-E01", "IT-E01-F01", b110TaskKey, "Shared route", "development")
+			b110CLI(t, env)
+			svc := cli.GetTaskService()
 			var history []b110Move
 			for i := 0; i < 24; i++ {
 				_, err := env.DB.Exec("UPDATE tasks SET status='development' WHERE key=?", b110TaskKey)
@@ -158,13 +158,6 @@ func TestB110_SharedBackwardDestination(t *testing.T) {
 				require.Len(t, tr.attempts, 1)
 				b110Observe(t, "identity.guard-outcome", key, tr.attempts[0].opts.Outcome)
 				history = append(history, b110Move{"development", "draft", "release outcome: " + key})
-			}
-			if key == "revise" {
-				prior := make([]b110Move, len(history))
-				for i := range prior {
-					prior[i] = b110Move{"development", "draft", failReason}
-				}
-				history = append(prior, history...)
 			}
 			b110TaskHistory(t, env, "identity.history", history)
 		})
@@ -189,4 +182,18 @@ func TestB110_BackwardDefaultHoldDoesNotSynthesize(t *testing.T) {
 	b110TaskStatus(t, env, "development")
 	b110TaskHistory(t, env, "hold.backward-history", nil)
 	b110Observe(t, "hold.backward-no-notes", 0, b110Count(t, env, "entity_notes"))
+}
+
+func TestB110_ExplicitBackwardBlocked(t *testing.T) {
+	env := NewZeroConfigEnv(t)
+	t.Cleanup(env.Cleanup)
+	b110Workflow(t, env, "task", strings.Replace(b110SharedRoutes, "revise: draft", "blocked: draft", 1))
+	env.SeedTask(context.Background(), "IT-E01", "IT-E01-F01", b110TaskKey, "Backward blocked", "development")
+	b110CLI(t, env)
+	tr := &b110Transitioner{EntityTransitioner: cli.GetTaskService()}
+	result := b110Run(t, context.Background(), env, tr, &b110Dispatcher{t: t, replies: []string{"RECOMMENDED OUTCOME: blocked"}}, "blocked-session")
+	require.Equal(t, b110Stop{"paused", "draft", ""}, b110Stopped(result))
+	require.Len(t, tr.attempts, 1)
+	b110Observe(t, "blocked.explicit-outcome", "blocked", tr.attempts[0].opts.Outcome)
+	b110TaskHistory(t, env, "blocked.history", []b110Move{{"development", "draft", "release outcome: blocked"}})
 }

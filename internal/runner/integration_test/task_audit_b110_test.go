@@ -161,6 +161,9 @@ func b110TaskHistory(t *testing.T, env *Env, clause string, moves []b110Move) {
 		FROM task_history h JOIN tasks t ON h.task_id=t.id WHERE t.key=? ORDER BY h.id`, b110TaskKey, moves)
 	b110History(t, env, clause+".entity", `SELECT h.from_status, h.to_status, COALESCE(h.rejection_reason, '')
 		FROM entity_history h JOIN tasks t ON h.entity_id=t.id WHERE h.entity_type='task' AND t.key=? ORDER BY h.id`, b110TaskKey, moves)
+	var nonempty int
+	require.NoError(t, env.DB.QueryRow(`SELECT COUNT(*) FROM entity_history h JOIN tasks t ON h.entity_id=t.id WHERE h.entity_type='task' AND t.key=? AND COALESCE(h.notes, '') <> ''`, b110TaskKey).Scan(&nonempty))
+	b110Observe(t, clause+".entity-notes", 0, nonempty)
 }
 
 func b110History(t *testing.T, env *Env, clause, query, key string, want []b110Move) {

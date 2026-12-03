@@ -129,6 +129,6 @@ func TestB096Preservation_Q7_EvidenceBeforeUpdate(t *testing.T) {
 
 func b110AssertOrderNoWrite(t *testing.T, rig *preservationRig) {
 	t.Helper()
-	require.Equal(t, [4]int{}, [4]int{len(rig.updates), len(rig.history.rows), len(rig.notes.calls), len(rig.guard.recorded)})
+	rig.requireNoWrite(t)
 	t.Log("B110_WITNESS manual.order-no-write")
 }

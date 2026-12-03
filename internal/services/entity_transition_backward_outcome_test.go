@@ -85,7 +85,7 @@ func TestB110_TaskAdapterReceivesSynthesizedReason(t *testing.T) {
 		svc := rig.service(workflow.LevelTask)
 		tr := &transition{repo: adapter, source: "development", target: "draft",
 			opts: TransitionOptions{SynthesizeBackwardReason: "fail"}}
-		svc.synthesizeOutcomeReason(tr, DefaultTransitionFeatures())
+		svc.synthesizeOutcomeReason(tr, DefaultTransitionFeatures(), true)
 		require.NotNil(t, adapter.opts.reason)
 		assert.Equal(t, "release outcome: fail", *adapter.opts.reason)
 	})
@@ -94,7 +94,16 @@ func TestB110_TaskAdapterReceivesSynthesizedReason(t *testing.T) {
 		svc := rig.service(workflow.LevelTask)
 		tr := &transition{repo: fresh, source: "draft", target: "development",
 			opts: TransitionOptions{SynthesizeBackwardReason: "pass"}}
-		svc.synthesizeOutcomeReason(tr, DefaultTransitionFeatures())
+		svc.synthesizeOutcomeReason(tr, DefaultTransitionFeatures(), false)
 		assert.Nil(t, fresh.opts.reason)
 	})
+}
+
+func TestB110_SynthesisHelperExcludesForce(t *testing.T) {
+	rig := newPreservationRig("development")
+	adapter := &taskEntityRepoAdapter{opts: &statusTransitionOpts{}}
+	tr := &transition{repo: adapter, opts: TransitionOptions{Force: true, SynthesizeBackwardReason: "fail"}}
+	rig.service(workflow.LevelTask).synthesizeOutcomeReason(tr, DefaultTransitionFeatures(), true)
+	require.Empty(t, tr.opts.Reason)
+	require.Nil(t, adapter.opts.reason)
 }

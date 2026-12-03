@@ -20,7 +20,7 @@ def task(test, *clauses):
 
 
 def both_histories(clause):
-    return f"{clause}.task", f"{clause}.entity"
+    return f"{clause}.task", f"{clause}.entity", f"{clause}.entity-notes"
 
 
 INVENTORY = {
@@ -62,6 +62,7 @@ INVENTORY = {
                  *both_histories("hold.history"))
             for case in ("missing", "decorated")
         ],
+        task("ExplicitBackwardBlocked", "blocked.explicit-outcome", *both_histories("blocked.history")),
         task("BackwardDefaultHoldDoesNotSynthesize", "hold.backward-options", "hold.backward-failed",
              "hold.backward-target", "hold.backward-no-notes", "task.stored-status", *both_histories("hold.backward-history")),
     ],
@@ -123,7 +124,7 @@ INVENTORY = {
              "task.production-ledger", *both_histories("continuation.history")),
         task("RunLoop_RepeatedFailContinuesUntilCancelled", "continuation.cancel", "continuation.cancel-launches",
              "task.stored-status", *both_histories("continuation.cancel-history")),
-        task("RunLoop_GuardedReplay", "continuation.replay-stop", "continuation.replay-launches", "continuation.replay-attempt",
+        task("RunLoop_GuardedReplay", "continuation.replay-stop", "continuation.replay-launches", "continuation.replay-attempt", "continuation.replay-pre", "continuation.replay-post",
              *both_histories("continuation.replay-history"), "continuation.replay-ledger",
              "task.stored-status", "task.single-note", "task.note-link", "task.note-content"),
     ],
@@ -202,8 +203,12 @@ def shipped_inventory(passed):
         {test.removeprefix(suite + "/") for pkg, test in passed if pkg == package and test.startswith(suite + "/")}
         for package, suite, _ in suites
     ]
-    if not steps[0] or steps[0] != steps[1]:
-        raise ValueError("A8 and A9 must account for the same nonempty shipped-step inventory")
+    expected = {"bug/research", "change/research", "epic/assessment", "epic/decomposition",
+                "epic/design", "epic/integration_review", "epic/refinement", "epic/research",
+                "feature/assessment", "feature/research", "feature/task_generation",
+                "sprint/active", "sprint/closing", "sprint/planning", "task/development", "tech_debt/research"}
+    if any(step_set != expected for step_set in steps):
+        raise ValueError("A8 and A9 must each cover the pinned shipped-step inventory")
     return [
         witness(package, f"{suite}/{step}", clause)
         for package, suite, clause in suites
