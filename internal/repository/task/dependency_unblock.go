@@ -1,0 +1,224 @@
+package task
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+)
+
+// Constants for dependency block reason prefixes.
+// These are used to identify tasks blocked due to dependency relationships
+// (as opposed to manual blocks) for auto-unblock eligibility.
+const (
+	DependencyReopenedBlockReasonPrefix = "Prerequisite task "
+	AutoBlockedReasonPrefix             = "Auto-blocked:"
+)
+
+// defaultTaskTerminalStatuses is the fallback terminal-status list used when a
+// caller does not supply terminalStatuses. It preserves the historical
+// hardcoded pair so existing callers keep their behavior. New callers should
+// pass workflow.Service.ForLevel(workflow.LevelTask).GetTerminalStatuses()
+// instead — the repository layer must not own this business rule, it only
+// applies the list the service hands it. Same contract as
+// defaultBugTerminalStatuses / defaultChangeCardTerminalStatuses.
+var defaultTaskTerminalStatuses = []string{"completed", "archived"}
+
+var defaultTaskExecutionStatuses = []string{"in_progress"}
+
+var defaultTaskBlockedStatuses = []string{"blocked"}
+
+const defaultTaskUnblockedStatus models.TaskStatus = "todo"
+
+const defaultTaskReopenStatus models.TaskStatus = "in_progress"
+
+// isTerminalTaskStatus reports whether status appears in terminalStatuses
+// (case-insensitively), falling back to defaultTaskTerminalStatuses when the
+// caller supplied none.
+func isTerminalTaskStatus(terminalStatuses []string, status models.TaskStatus) bool {
+	return taskStatusInList(terminalStatuses, defaultTaskTerminalStatuses, status)
+}
+
+func isExecutionTaskStatus(executionStatuses []string, status models.TaskStatus) bool {
+	return taskStatusInList(executionStatuses, defaultTaskExecutionStatuses, status)
+}
+
+func isBlockedTaskStatus(blockedStatuses []string, status models.TaskStatus) bool {
+	return taskStatusInList(blockedStatuses, defaultTaskBlockedStatuses, status)
+}
+
+func taskStatusInList(statuses, fallback []string, status models.TaskStatus) bool {
+	list := statuses
+	if len(list) == 0 {
+		list = fallback
+	}
+	for _, t := range list {
+		if strings.EqualFold(t, string(status)) {
+			return true
+		}
+	}
+	return false
+}
+
+// AutoUnblockDependents checks all tasks that depend on the completed task and
+// unblocks those whose dependencies are all satisfied. Only tasks blocked with
+// a dependency-pattern reason (set by ReopenTaskWithAutoBlock) are eligible.
+// Returns the keys of tasks that were auto-unblocked.
+//
+// terminalStatuses is the caller-supplied (service-resolved) terminal-status
+// list used to decide dependency satisfaction; pass nil to accept the
+// documented default.
+func (r *TaskRepository) AutoUnblockDependents(ctx context.Context, tx *sql.Tx, completedTaskKey string, terminalStatuses []string) ([]string, error) {
+	return r.AutoUnblockDependentsWithPolicy(ctx, tx, completedTaskKey, terminalStatuses, nil, "")
+}
+
+// AutoUnblockDependentsWithPolicy applies a service-resolved dependency status
+// policy while retaining the historical AutoUnblockDependents API for direct
+// repository callers.
+func (r *TaskRepository) AutoUnblockDependentsWithPolicy(ctx context.Context, tx *sql.Tx, completedTaskKey string, terminalStatuses, blockedStatuses []string, unblockedStatus models.TaskStatus) ([]string, error) {
+	// Get dependents of the completed task
+	dependents, err := r.getTaskDependentsInTx(ctx, tx, completedTaskKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get dependents: %w", err)
+	}
+
+	var unblocked []string
+	for _, dependent := range dependents {
+		// Only consider blocked tasks
+		if !isBlockedTaskStatus(blockedStatuses, dependent.Status) {
+			continue
+		}
+
+		// Only auto-unblock tasks blocked due to dependencies (not manual blocks)
+		if !isDependencyBlocked(dependent) {
+			continue
+		}
+
+		// Check if ALL dependencies of this task are now terminal
+		allSatisfied, err := r.allDependenciesSatisfiedInTx(ctx, tx, dependent, terminalStatuses)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check dependencies for %s: %w", dependent.Key, err)
+		}
+
+		if !allSatisfied {
+			continue
+		}
+
+		// Unblock the task: set status to todo, clear blocked_at and blocked_reason
+		if err := r.unblockTaskInTx(ctx, tx, dependent, unblockedStatus); err != nil {
+			return nil, fmt.Errorf("failed to unblock %s: %w", dependent.Key, err)
+		}
+
+		unblocked = append(unblocked, dependent.Key)
+	}
+
+	return unblocked, nil
+}
+
+// isDependencyBlocked returns true if the task was blocked due to a dependency
+// (by ReopenTaskWithAutoBlock), not a manual block.
+func isDependencyBlocked(task *models.Task) bool {
+	if task.BlockedReason == nil || *task.BlockedReason == "" {
+		return false
+	}
+	reason := *task.BlockedReason
+	return strings.HasPrefix(reason, DependencyReopenedBlockReasonPrefix) ||
+		strings.HasPrefix(reason, AutoBlockedReasonPrefix)
+}
+
+// allDependenciesSatisfiedInTx checks whether every dependency of the task is
+// in a terminal status. It checks both the legacy depends_on JSON field and the
+// entity_relationships table.
+//
+// Terminality is decided by the caller-supplied terminalStatuses list (resolved
+// from the task workflow by the service layer) rather than a hardcoded
+// completed/archived pair, so custom workflows that rename terminal statuses
+// keep unblocking correctly. Empty list => documented default.
+func (r *TaskRepository) allDependenciesSatisfiedInTx(ctx context.Context, tx *sql.Tx, task *models.Task, terminalStatuses []string) (bool, error) {
+	// 1. Check legacy depends_on JSON field
+	satisfied, err := legacyDependenciesSatisfiedInTx(ctx, tx, task, terminalStatuses)
+	if err != nil || !satisfied {
+		return false, err
+	}
+
+	// 2. Check entity_relationships table for outgoing depends_on relationships
+	relQuery := `
+		SELECT t.status FROM entity_relationships er
+		JOIN tasks t ON t.id = er.to_entity_id
+		WHERE er.from_entity_type = 'task' AND er.from_entity_id = ?
+		  AND er.to_entity_type = 'task'
+		  AND er.relationship_type = 'depends_on'
+	`
+	rows, err := tx.QueryContext(ctx, relQuery, task.ID)
+	if err != nil {
+		return false, fmt.Errorf("failed to query entity_relationships for %s: %w", task.Key, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var status string
+		if err := rows.Scan(&status); err != nil {
+			return false, fmt.Errorf("failed to scan relationship dependency status: %w", err)
+		}
+
+		if !isTerminalTaskStatus(terminalStatuses, models.TaskStatus(status)) {
+			return false, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("error iterating relationship dependencies for %s: %w", task.Key, err)
+	}
+
+	return true, nil
+}
+
+func legacyDependenciesSatisfiedInTx(ctx context.Context, tx *sql.Tx, task *models.Task, terminalStatuses []string) (bool, error) {
+	if task.DependsOn == nil || *task.DependsOn == "" || *task.DependsOn == "[]" {
+		return true, nil
+	}
+	var deps []string
+	if err := json.Unmarshal([]byte(*task.DependsOn), &deps); err != nil {
+		return false, fmt.Errorf("invalid depends_on JSON for %s: %w", task.Key, err)
+	}
+
+	for _, depKey := range deps {
+		var status string
+		err := tx.QueryRowContext(ctx, "SELECT status FROM tasks WHERE key = ?", depKey).Scan(&status)
+		if err == sql.ErrNoRows {
+			// Dependency task doesn't exist - treat as unsatisfied
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("failed to check status of dependency %s: %w", depKey, err)
+		}
+		if !isTerminalTaskStatus(terminalStatuses, models.TaskStatus(status)) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// unblockTaskInTx transitions a task from blocked to todo within a transaction,
+// clearing blocked_at and blocked_reason, and recording history.
+func (r *TaskRepository) unblockTaskInTx(ctx context.Context, tx *sql.Tx, task *models.Task, unblockedStatus models.TaskStatus) error {
+	if unblockedStatus == "" {
+		unblockedStatus = defaultTaskUnblockedStatus
+	}
+	query := `UPDATE tasks SET status = ?, blocked_at = NULL, blocked_reason = NULL WHERE id = ?`
+	_, err := tx.ExecContext(ctx, query, unblockedStatus, task.ID)
+	if err != nil {
+		return fmt.Errorf("failed to unblock task: %w", err)
+	}
+
+	notes := "Auto-unblocked: all dependencies satisfied"
+	historyQuery := `INSERT INTO task_history (task_id, old_status, new_status, agent, notes, forced) VALUES (?, ?, ?, ?, ?, ?)`
+	_, err = tx.ExecContext(ctx, historyQuery, task.ID, task.Status, unblockedStatus, nil, notes, false)
+	if err != nil {
+		return fmt.Errorf("failed to create history record: %w", err)
+	}
+
+	return nil
+}
