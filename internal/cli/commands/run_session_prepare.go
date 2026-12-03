@@ -51,6 +51,7 @@ func (s *runInvocation) prepare(ctx context.Context) (paused bool, err error) {
 }
 
 func (s *runInvocation) preflightAndClaim(ctx context.Context) (bool, error) {
+	observeRunPreflightEntry(s)
 	w := &s.wiring
 	block, status, err := preflightCascadeQuestionBlock(ctx, w.transitioner, w.actionSvcRoot, w.childrenSvc, w.blocker, buildTransitioner, s.entityType, s.key)
 	if err != nil {

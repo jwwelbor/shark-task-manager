@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
@@ -221,7 +222,8 @@ func initializeB108GitProject(t *testing.T, root string) {
 func assertB108CompiledCleanupResult(t *testing.T, stdout, stderr string, creator *b108CompiledBoundRefusal, root, runID string, order []string) {
 	t.Helper()
 	wantWarning := "warning: keeping checkout " + creator.path + ": bound removal refused\n"
-	require.Contains(t, stderr, wantWarning)
+	require.Equal(t, 1, strings.Count(stderr, wantWarning), "compiled cleanup must emit the exact warning once on stderr")
+	require.NotContains(t, stdout, "warning: keeping checkout", "cleanup diagnostics must not leak to JSON stdout")
 	var result runner.RunResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &result))
 	require.Equal(t, "completed", result.Outcome)

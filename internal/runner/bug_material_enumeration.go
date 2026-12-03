@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 )
@@ -123,8 +124,8 @@ func parseMaterialApplicability(path string, current *frozenMaterialDecision, li
 	if current == nil {
 		return fmt.Errorf("frozen decision source %s declares applicability outside a decision", path)
 	}
-	value := strings.TrimSpace(strings.TrimPrefix(line, materialAppliesToMarker))
-	if current.AppliesTo != "" || value == "" || strings.ContainsAny(value, " \t\r\n") {
+	value := strings.Trim(strings.TrimPrefix(line, materialAppliesToMarker), " \t")
+	if current.AppliesTo != "" || value == "" || strings.IndexFunc(value, unicode.IsSpace) >= 0 {
 		return fmt.Errorf("frozen decision source %s declares invalid or repeated applicability", path)
 	}
 	current.AppliesTo = value

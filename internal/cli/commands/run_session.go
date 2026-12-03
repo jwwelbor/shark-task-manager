@@ -27,6 +27,8 @@ var newRunLivenessRecorder = func(root, runID, key string, jsonMode bool, start 
 	return runner.NewLivenessRecorder(root, runID, key, jsonMode, start)
 }
 
+var observeRunPreflightEntry = func(*runInvocation) {}
+
 // runInvocation carries one `shark run` invocation's state. Teardown reads its
 // fields when it runs, never when it is deferred, so the final result,
 // lease and recorder are the ones that exist at return time.

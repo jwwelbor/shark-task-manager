@@ -84,6 +84,27 @@ func TestB108RecorderIsStartedWhenTheRunClaimIsAcquired(t *testing.T) {
 	require.True(t, observed, "the command must acquire the expected run claim")
 }
 
+func TestB108RecorderIsStartedAtPreflightEntry(t *testing.T) {
+	root := setupB108RunCommandFixture(t, false)
+	recordB108LivenessWorker(t, "pass")
+	probe := observeB108Recorder(t)
+	original := observeRunPreflightEntry
+	var observed bool
+	observeRunPreflightEntry = func(invocation *runInvocation) {
+		observed = true
+		require.Same(t, probe, invocation.rec, "preflight must observe the actual recorder")
+		require.True(t, probe.started, "the actual recorder Start must complete before entering preflight")
+	}
+	t.Cleanup(func() { observeRunPreflightEntry = original })
+	withRunClaimSvcOverride(t, &b108ExecutingClaimRecorder{})
+	defer isolateRootTestObservability(t)()
+	cli.RootCmd.SetArgs([]string{"run", b108LeaseChild, "--json", "--db", filepath.Join(root, "fixture.db"),
+		"--config", filepath.Join(root, ".sharkconfig.json")})
+	_, _, err := b108CaptureRun(t, cli.RootCmd.Execute)
+	require.NoError(t, err)
+	require.True(t, observed, "the production invocation must enter preflight")
+}
+
 func assertB108InvocationLiveness(t *testing.T, workerOutcome, outcome, finalStatus string) {
 	t.Helper()
 	root := setupB108RunCommandFixture(t, false)

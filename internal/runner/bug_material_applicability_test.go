@@ -61,6 +61,10 @@ func TestParseFrozenMaterialSourceRejectsMalformedApplicability(t *testing.T) {
 		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\nMATERIAL_APPLIES_TO: B119\n",
 		"MATERIAL_APPLIES_TO: B108\nMATERIAL_DECISION_SOURCE: DEC-1\n",
 		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B 108\n",
+		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\u00a0alias\n",
+		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\u2003alias\n",
+		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: \u00a0B108\n",
+		"MATERIAL_DECISION_SOURCE: DEC-1\nMATERIAL_APPLIES_TO: B108\u2003\n",
 	}
 	for _, source := range trials {
 		found := map[string]*frozenMaterialDecision{}
@@ -94,8 +98,25 @@ func TestB108R39MaterialDecisionSourcePinsApprovedScopes(t *testing.T) {
 	require.NotNil(t, liveness)
 	require.Equal(t, "B108", cleanup.AppliesTo)
 	require.Equal(t, "B108", liveness.AppliesTo)
-	require.Len(t, cleanup.Artifacts, 3)
-	require.Len(t, cleanup.Criteria, 3)
-	require.Len(t, liveness.Artifacts, 3)
-	require.Len(t, liveness.Criteria, 4)
+	require.Equal(t, map[string]bool{
+		"docs/plan/bugs/B108.repair-plan-r39.md":      true,
+		"docs/plan/bugs/B108.repair-plan-evidence.md": true,
+		"tests/contracts/b108_cleanup_test.go":        true,
+	}, cleanup.Artifacts)
+	require.Equal(t, map[materialCriterionKey]bool{
+		{"T-E40-F04-005", "internal/cli/commands/run_checkout.go", "AC-T4"}: true,
+		{"E40-F04", "internal/cli/commands/run_checkout.go", "TC-013"}:      true,
+		{"B119", "internal/runner/worktree_owned.go", "R11"}:                true,
+	}, cleanup.Criteria)
+	require.Equal(t, map[string]bool{
+		"docs/plan/bugs/B108.repair-plan-r39.md":      true,
+		"docs/plan/bugs/B108.repair-plan-evidence.md": true,
+		"tests/contracts/b108_liveness_test.go":       true,
+	}, liveness.Artifacts)
+	require.Equal(t, map[materialCriterionKey]bool{
+		{"T-E40-F04-005", "internal/cli/commands/run_session.go", "AC-T2"}: true,
+		{"E40-F04", "internal/cli/commands/run_session.go", "TC-018"}:      true,
+		{"E40-F04", "internal/runner/liveness.go", "TC-016a"}:              true,
+		{"E40-F04", "internal/cli/commands/run_session.go", "TC-016b"}:     true,
+	}, liveness.Criteria)
 }
