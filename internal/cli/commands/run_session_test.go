@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -27,18 +29,24 @@ func TestRunExplicitConfigOutsideProjectRecordsFailedLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(projectlessDir))
 	t.Cleanup(func() { require.NoError(t, os.Chdir(previousDir)) })
-	previousConfig := cli.GlobalConfig
-	cli.GlobalConfig = &cli.Config{ConfigFile: configPath}
-	t.Cleanup(func() { cli.GlobalConfig = previousConfig })
-	oldFind := findRunProjectRoot
-	findRunProjectRoot = func() (string, error) { return "", errors.New("root unavailable") }
-	t.Cleanup(func() { findRunProjectRoot = oldFind })
-	previousContext := runCmd.Context()
-	runCmd.SetContext(context.Background())
-	t.Cleanup(func() { runCmd.SetContext(previousContext) })
+	var explicitConfig string
+	cmd := &cobra.Command{Use: "run <entity-key>", Args: cobra.ExactArgs(1)}
+	cmd.Flags().StringVar(&explicitConfig, "config", "", "config path")
+	cmd.Flags().String("harness", "", "harness")
+	cmd.Flags().String("harness-version", "", "harness version")
+	cmd.Flags().String("harness-model", "", "harness model")
+	createInvocation := func(cmd *cobra.Command, args []string) *runInvocation {
+		return newRunInvocationWithDependencies(cmd, args, func() (*config.Config, error) {
+			return config.NewManager(explicitConfig).Load()
+		}, cli.FindProjectRoot, false)
+	}
+	cmd.SetContext(context.WithValue(context.Background(), runInvocationFactoryContextKey{}, createInvocation))
+	cmd.RunE = runRun
+	cmd.SetArgs([]string{"--config", configPath, "E07-F01-001"})
 	var runErr error
-	lines := captureLog(func() { runErr = runRun(runCmd, []string{"E07-F01-001"}) })
-	require.ErrorContains(t, runErr, "root unavailable")
+	lines := captureLog(func() { runErr = cmd.Execute() })
+	require.Equal(t, configPath, explicitConfig, "the fresh command must parse --config")
+	require.ErrorContains(t, runErr, "task not found")
 	events := parseLogLines(t, lines)
 	require.Len(t, events, 2)
 	start, end := requireLifecycleEvents(t, events)
@@ -49,7 +57,7 @@ func TestRunExplicitConfigOutsideProjectRecordsFailedLifecycle(t *testing.T) {
 	require.True(t, ok)
 	assertLifecycleRunIDs(t, start, end, runID)
 	require.Equal(t, "failed", end["outcome"])
-	require.Contains(t, end["error"], "root unavailable")
+	require.Equal(t, "run did not complete", end["error"])
 }
 
 type recordingCreator struct {

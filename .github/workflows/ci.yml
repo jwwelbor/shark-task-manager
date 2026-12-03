@@ -29,7 +29,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23' # Match version from go.mod
+          go-version-file: go.mod
           cache: true # Cache Go modules for faster builds
 
       - name: Download dependencies
@@ -75,7 +75,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
           cache: true
 
       - name: Test native file operations
@@ -87,7 +87,7 @@ jobs:
 
       - name: Test Windows worktree creation and cleanup
         if: matrix.go-os == 'windows'
-        run: go test ./internal/runner -run '^TestB119(OwnedWorktreeCreationAndCleanup|OwnedWorktreeOrdinaryCleanup|R10RemovalRetriesAnInterruptedQuarantine)$' -count=1
+        run: go test ./internal/runner -run '^TestB119(OwnedWorktreeCreationAndCleanup|OwnedWorktreeOrdinaryCleanup|RejectedOwnedCreationClosesReservationBeforeRollback|R10RemovalRetriesAnInterruptedQuarantine)$' -count=1
 
       - name: Test Windows resumed cleanup
         if: matrix.go-os == 'windows'
@@ -126,7 +126,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
           cache: true
 
       - name: golangci-lint

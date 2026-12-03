@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -26,4 +27,28 @@ func TestB119OwnedWorktreeCreationAndCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, creator.RemoveBoundWorktree(context.Background(), parent, path, binding))
 	require.NoDirExists(t, path)
+}
+
+func TestB119RejectedOwnedCreationClosesReservationBeforeRollback(t *testing.T) {
+	parent, _ := b119Repo(t)
+	path := filepath.Join(t.TempDir(), "rejected")
+	ctx := context.Background()
+	common, err := worktreeCommonDir(ctx, parent)
+	require.NoError(t, err)
+	before, err := worktreeRegistrations(common)
+	require.NoError(t, err)
+	creator := &GitWorktreeCreator{cmdFactory: func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) == 5 && args[0] == "worktree" && args[1] == "add" {
+			args = append([]string(nil), args...)
+			args[4] = "b119-unexpected-branch"
+		}
+		return worktreeGitCommand(ctx, name, args...)
+	}}
+
+	_, err = creator.CreateOwnedWorktree(ctx, parent, path, "b119-requested-branch")
+	require.ErrorContains(t, err, "branch")
+	require.NoDirExists(t, path)
+	registrations, err := worktreeRegistrations(common)
+	require.NoError(t, err)
+	require.Equal(t, before, registrations)
 }

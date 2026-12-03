@@ -20,7 +20,16 @@ func (g *GitWorktreeCreator) CreateOwnedWorktree(ctx context.Context, project, p
 	if err != nil {
 		return checkout.Binding{}, err
 	}
-	defer func() { _ = selected.Close() }()
+	defer func() {
+		if selected != nil {
+			_ = selected.Close()
+		}
+	}()
+	rollback := func(binding checkout.Binding, cause error) error {
+		reservation := selected
+		selected = nil
+		return g.rollbackOwnedCreationWithReservation(ctx, project, path, reservation, binding, cause)
+	}
 	common, err := worktreeCommonDir(ctx, project)
 	if err != nil {
 		return checkout.Binding{}, err
@@ -36,22 +45,30 @@ func (g *GitWorktreeCreator) CreateOwnedWorktree(ctx context.Context, project, p
 	if err != nil {
 		return checkout.Binding{}, err
 	}
+	if err := verifyOwnedCreation(ctx, project, branch, common, before, binding); err != nil {
+		return checkout.Binding{}, rollback(binding, err)
+	}
+	return binding, nil
+}
+
+func verifyOwnedCreation(ctx context.Context, project, branch, common string, before map[string]bool, binding checkout.Binding) error {
 	after, err := worktreeRegistrations(common)
 	if err != nil {
-		return checkout.Binding{}, g.rollbackOwnedCreation(ctx, project, path, binding, err)
+		return err
 	}
 	expected, err := newWorktreeRegistration(common, before, after, binding.GitDir)
 	if err != nil {
-		return checkout.Binding{}, g.rollbackOwnedCreation(ctx, project, path, binding, err)
+		return err
 	}
 	if binding.GitDir != expected {
-		err := fmt.Errorf("%w: created registration changed", checkout.ErrMismatch)
-		return checkout.Binding{}, g.rollbackOwnedCreation(ctx, project, path, binding, err)
+		return fmt.Errorf("%w: created registration changed", checkout.ErrMismatch)
 	}
-	if err := binding.VerifyCreatedProvenance(ctx, project, branch); err != nil {
-		return checkout.Binding{}, g.rollbackOwnedCreation(ctx, project, path, binding, err)
-	}
-	return binding, nil
+	return binding.VerifyCreatedProvenance(ctx, project, branch)
+}
+
+func (g *GitWorktreeCreator) rollbackOwnedCreationWithReservation(ctx context.Context, project, path string, reservation *os.Root, binding checkout.Binding, cause error) error {
+	closeErr := reservation.Close()
+	return errors.Join(g.rollbackOwnedCreation(ctx, project, path, binding, cause), closeErr)
 }
 
 func (g *GitWorktreeCreator) rollbackOwnedCreation(ctx context.Context, project, path string, binding checkout.Binding, cause error) error {

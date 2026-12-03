@@ -15,20 +15,22 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
-var findRunProjectRoot = cli.FindProjectRoot
-
 // runInvocation carries one `shark run` invocation's state. Teardown reads its
 // fields when it runs, never when it is deferred, so the final result,
 // lease and recorder are the ones that exist at return time.
+type runInvocationFactoryContextKey struct{}
+
 type runInvocation struct {
-	args       []string
-	obs        config.ObservabilityConfig
-	runID      string
-	entityType string
-	key        string
-	harness    services.HarnessIdentity
-	start      time.Time
-	project    string
+	args        []string
+	obs         config.ObservabilityConfig
+	runID       string
+	entityType  string
+	key         string
+	harness     services.HarnessIdentity
+	start       time.Time
+	project     string
+	projectRoot func() (string, error)
+	jsonOutput  bool
 
 	result   *runner.RunResult
 	lease    *activeRunLease
@@ -39,8 +41,14 @@ type runInvocation struct {
 }
 
 func newRunInvocation(cmd *cobra.Command, args []string) *runInvocation {
+	return newRunInvocationWithDependencies(cmd, args, cli.GetConfig, cli.FindProjectRoot, cli.GlobalConfig.JSON)
+}
+
+func newRunInvocationWithDependencies(cmd *cobra.Command, args []string, loadConfig func() (*config.Config, error), projectRoot func() (string, error), jsonOutput bool) *runInvocation {
 	s := &runInvocation{args: args, runID: generateRunID()}
-	if cfg, err := cli.GetConfig(); err == nil {
+	s.projectRoot = projectRoot
+	s.jsonOutput = jsonOutput
+	if cfg, err := loadConfig(); err == nil {
 		s.obs = cfg.GetObservability()
 	}
 	return s
@@ -49,7 +57,11 @@ func newRunInvocation(cmd *cobra.Command, args []string) *runInvocation {
 // runRun is deliberately a short sequence: short-circuit surfaces, begin the
 // observable run, prepare adapters and the lease, then launch the controller.
 func runRun(cmd *cobra.Command, args []string) error {
-	s := newRunInvocation(cmd, args)
+	create := newRunInvocation
+	if injected, ok := cmd.Context().Value(runInvocationFactoryContextKey{}).(func(*cobra.Command, []string) *runInvocation); ok {
+		create = injected
+	}
+	s := create(cmd, args)
 	if handled, err := s.shortCircuit(cmd); handled || err != nil {
 		return err
 	}
@@ -97,7 +109,11 @@ func (s *runInvocation) begin() error {
 		Args: s.args, EntityKey: s.key, EntityType: s.entityType,
 		DryRun: runDryRun, Worktree: runWorktree, WorktreePath: runWorkDir, RunID: s.runID,
 	})
-	root, err := findRunProjectRoot()
+	findProjectRoot := s.projectRoot
+	if findProjectRoot == nil {
+		findProjectRoot = cli.FindProjectRoot
+	}
+	root, err := findProjectRoot()
 	if err != nil {
 		wrapped := fmt.Errorf("failed to locate project root: %w", err)
 		result := &runner.RunResult{EntityKey: s.key, Outcome: "failed", Error: wrapped.Error()}
@@ -105,7 +121,7 @@ func (s *runInvocation) begin() error {
 		return wrapped
 	}
 	s.project = root
-	s.rec = runner.NewLivenessRecorder(s.project, s.runID, s.key, cli.GlobalConfig.JSON, s.start)
+	s.rec = runner.NewLivenessRecorder(s.project, s.runID, s.key, s.jsonOutput, s.start)
 	s.rec.Start()
 	return nil
 }
