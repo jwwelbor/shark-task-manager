@@ -88,10 +88,13 @@ func TestRunInvocationBeginLeavesLogForEarlyStop(t *testing.T) {
 func TestRunCheckoutCleanupWarnsOnWriterNotStdout(t *testing.T) {
 	creator := &recordingCreator{removeErr: errors.New("busy")}
 	var warn bytes.Buffer
-	wt := bindWorktree(t, t.TempDir(), "cleanup-warning")
+	project := t.TempDir()
+	wt := bindWorktree(t, project, "cleanup-warning")
 	binding, err := checkout.Bind(context.Background(), wt)
 	require.NoError(t, err)
-	(&runCheckout{creator: creator, path: wt, entityType: "task", binding: binding}).cleanup(&warn, t.TempDir(), nil)
+	c := &runCheckout{creator: creator, path: wt, entityType: "task", binding: binding}
+	require.NoError(t, c.publishOwner(context.Background(), project))
+	c.cleanup(&warn, project, nil)
 	if len(creator.removed) != 1 || !strings.Contains(warn.String(), "warning: failed to remove worktree "+wt+": busy") {
 		t.Fatalf("removed=%v warn=%q", creator.removed, warn.String())
 	}
