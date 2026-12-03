@@ -28,7 +28,11 @@ func IngestSelectedGateResult(ctx context.Context, req GateIngestRequest, sel Re
 	if err != nil {
 		return nil, fmt.Errorf("gate ingestion: %w", err)
 	}
-	return IngestGateResult(bound, req)
+	binding := checkout.FromContext(bound)
+	if binding == nil {
+		return IngestGateResult(bound, req)
+	}
+	return ingestResearchUnderCheckoutLock(bound, req, *binding)
 }
 
 func researchIngestContext(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (context.Context, error) {
@@ -46,6 +50,15 @@ func researchIngestContext(ctx context.Context, req GateIngestRequest, sel Resea
 	if exists {
 		return replayResearchContext(ctx, req, sel, identity)
 	}
+	_, accepted, err := gaterun.ReadResult(runDir)
+	if err != nil {
+		return ctx, fmt.Errorf("read accepted result for %s: %w", req.RunID, err)
+	}
+	if accepted {
+		// The coordinator checks durable provenance under the run lock.
+		// A missing identity cannot authorize creating a checkout marker.
+		return ctx, nil
+	}
 	return freshResearchContext(ctx, req, sel)
 }
 
@@ -61,12 +74,6 @@ func freshResearchContext(ctx context.Context, req GateIngestRequest, sel Resear
 	if binding == nil {
 		return ctx, nil
 	}
-	// A fresh binding must be usable before any result becomes recoverable.
-	handle, err := binding.Open(ctx)
-	if err != nil {
-		return ctx, fmt.Errorf("selected checkout is not usable: %w", err)
-	}
-	_ = handle.Close() // Verification only.
 	return checkout.WithBinding(ctx, binding), nil
 }
 
@@ -76,41 +83,71 @@ func replayResearchContext(ctx context.Context, req GateIngestRequest, sel Resea
 	if err != nil {
 		return ctx, fmt.Errorf("run %s identity is unusable: %w", req.RunID, err)
 	}
-	selected := sel.Binding
-	if selected == nil && sel.Gated && req.WorkingDir != "" {
-		if selected, err = bindResearchDir(ctx, req.ProjectRoot, req.WorkingDir); err != nil {
-			return ctx, err
-		}
-	}
-	switch {
-	case selected != nil && stored == nil:
-		return ctx, fmt.Errorf("run %s is bound to the parent project; a selected checkout cannot be attached to it", req.RunID)
-	case selected != nil && *selected != *stored:
-		return ctx, fmt.Errorf("selected checkout conflicts with the checkout run %s is bound to", req.RunID)
+	if err := verifyReplaySelection(ctx, req, sel, stored); err != nil {
+		return ctx, err
 	}
 	return checkout.WithBinding(ctx, stored), nil
 }
 
-// bindResearchDir resolves and binds a selected directory of a fresh run. A
-// directory that is the parent project itself selects nothing.
+// verifyReplaySelection validates an explicit selection without creating a marker.
+func verifyReplaySelection(ctx context.Context, req GateIngestRequest, sel ResearchSelection, stored *checkout.Binding) error {
+	if sel.Binding != nil {
+		if stored == nil || *sel.Binding != *stored {
+			return fmt.Errorf("selected checkout conflicts with the checkout run %s is bound to", req.RunID)
+		}
+		return nil
+	}
+	if req.WorkingDir == "" || (!sel.Gated && stored == nil) {
+		return nil
+	}
+	return verifyRequestedReplayDir(ctx, req, stored)
+}
+
+func verifyRequestedReplayDir(ctx context.Context, req GateIngestRequest, stored *checkout.Binding) error {
+	project, isParent, err := resolveResearchDir(ctx, req.ProjectRoot, req.WorkingDir)
+	if err != nil {
+		return err
+	}
+	if stored == nil {
+		if isParent {
+			return nil
+		}
+		return fmt.Errorf("run %s is bound to the parent project; a selected checkout cannot be attached to it", req.RunID)
+	}
+	if isParent || project != stored.Root {
+		return fmt.Errorf("selected checkout conflicts with the checkout run %s is bound to", req.RunID)
+	}
+	handle, err := stored.Open(ctx)
+	if err != nil {
+		return fmt.Errorf("explicit checkout conflicts with run %s: %w", req.RunID, err)
+	}
+	return handle.Close()
+}
+
+// bindResearchDir resolves and binds a selected directory of a fresh run.
 func bindResearchDir(ctx context.Context, parentProject, workingDir string) (*checkout.Binding, error) {
-	if err := ValidateBugWorkingDir(ctx, parentProject, workingDir); err != nil {
-		return nil, fmt.Errorf("research working directory: %w", err)
-	}
-	project, err := BugWorktreeProjectRoot(ctx, parentProject, workingDir)
-	if err != nil {
-		return nil, fmt.Errorf("research working directory: %w", err)
-	}
-	parent, err := canonicalBugProject(parentProject)
-	if err != nil {
-		return nil, fmt.Errorf("resolve parent project: %w", err)
-	}
-	if project == parent {
-		return nil, nil
+	project, isParent, err := resolveResearchDir(ctx, parentProject, workingDir)
+	if err != nil || isParent {
+		return nil, err
 	}
 	binding, err := checkout.Bind(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("bind research checkout %q: %w", project, err)
 	}
 	return &binding, nil
+}
+
+func resolveResearchDir(ctx context.Context, parentProject, workingDir string) (string, bool, error) {
+	if err := ValidateBugWorkingDir(ctx, parentProject, workingDir); err != nil {
+		return "", false, fmt.Errorf("research working directory: %w", err)
+	}
+	project, err := BugWorktreeProjectRoot(ctx, parentProject, workingDir)
+	if err != nil {
+		return "", false, fmt.Errorf("research working directory: %w", err)
+	}
+	parent, err := canonicalBugProject(parentProject)
+	if err != nil {
+		return "", false, fmt.Errorf("resolve parent project: %w", err)
+	}
+	return project, project == parent, nil
 }

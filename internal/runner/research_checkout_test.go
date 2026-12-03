@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
 func b119Git(t *testing.T, dir string, args ...string) {
@@ -119,4 +120,27 @@ func TestB119O7UngatedWorkdirLaunchesInUnrelatedDirectory(t *testing.T) {
 	assert.Equal(t, []string{elsewhere}, launch.dirs)
 	require.Len(t, tr.options, 1)
 	assert.Nil(t, tr.options[0].ResearchCheckout)
+}
+
+func TestB119R14UnrelatedStageCanLaunchOutsideGit(t *testing.T) {
+	parent, _ := b119Repo(t)
+	unrelated := t.TempDir()
+	tr, launch, err := b119Drive(t, "feature", "specification", map[string]string{"pass": "design"}, parent, unrelated)
+	require.NoError(t, err)
+	require.Equal(t, []string{unrelated}, launch.dirs)
+	require.Len(t, tr.options, 1)
+	require.Nil(t, tr.options[0].ResearchCheckout)
+}
+
+func TestB119R14TerminalStageDoesNotBindWorkdir(t *testing.T) {
+	parent, _ := b119Repo(t)
+	tr := &b099Transitioner{reads: []b099Read{{info: &services.NextStatusInfo{CurrentStatus: "completed", IsTerminal: true}}}}
+	ctrl, err := NewRunController(b099Deps(tr, b099Actions(nil)))
+	require.NoError(t, err)
+	result, err := ctrl.Run(context.Background(), b099Key, RunOptions{
+		EntityType: "feature", SessionID: "s", RunID: "terminal", ProjectRoot: parent, WorkingDir: t.TempDir(),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "already_terminal", result.Outcome)
+	require.Empty(t, tr.targets)
 }

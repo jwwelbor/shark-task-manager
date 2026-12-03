@@ -35,11 +35,5 @@ func ValidateEntityInRoot(ctx context.Context, projectRoot, checkoutRoot string,
 	if err != nil {
 		return fmt.Errorf("research report: %w", err)
 	}
-	if report.ResearchSchema == 0 {
-		return validateLegacyReport(catalog, entity, report, body)
-	}
-	if report.ResearchSchema != 2 {
-		return fmt.Errorf("research report has unsupported research_schema %d", report.ResearchSchema)
-	}
-	return validateV2Report(catalog, entity, report, body)
+	return validateReport(catalog, entity, report, body)
 }

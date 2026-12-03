@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
@@ -170,13 +172,49 @@ func TestB119O1_UnreadableWorkerReportFailsDespiteValidParent(t *testing.T) {
 
 func TestB119O1_RecipeCatalogComesFromTheParentNotTheCheckout(t *testing.T) {
 	f := newB119Fixture(t)
-	f.write(t, f.wt, b119ValidReport)
-	override := filepath.Join(f.wt, "shark-data", "overrides", research.CatalogResourcePath)
-	require.NoError(t, os.MkdirAll(filepath.Dir(override), 0o755))
-	require.NoError(t, os.WriteFile(override, []byte("version: \"1\"\nrecipes:\n  other:\n    entity_types: [feature]\n"), 0o600))
+	report := strings.Replace(b119ValidReport, "rigor: standard", "recipe: parent-only\nrigor: standard", 1)
+	f.write(t, f.wt, report)
+	require.ErrorContains(t, research.ValidateEntityAt(t.TempDir(), f.wt, f.feature), "unknown research recipe")
+	writeB119Catalog(t, f.wt, "worker-only")
+	require.ErrorContains(t, research.ValidateEntityAt(f.wt, f.wt, f.feature), "unknown research recipe")
+	writeB119Catalog(t, f.parent, "parent-only")
 	rig, err := f.transition(t)
-	require.NoError(t, err, "the worker checkout's catalog must not decide validity")
+	require.NoError(t, err)
 	require.Equal(t, []string{"set:specification"}, rig.updates)
+	require.Len(t, rig.history.rows, 1)
+	require.Equal(t, "specification", rig.history.rows[0].ToStatus)
+}
+
+func writeB119Catalog(t *testing.T, root, name string) {
+	t.Helper()
+	override := filepath.Join(root, "shark-data", "overrides", research.CatalogResourcePath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(override), 0o755))
+	catalog := "version: \"1\"\nrecipes:\n  " + name + ":\n    entity_types: [feature]\n    categories: [backend]\n    rigor: {standard: {description: fixture}}\n"
+	require.NoError(t, os.WriteFile(override, []byte(catalog), 0o600))
+}
+
+func TestB119R02LookupCannotAuthenticateAnOpenedReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX recording Git executable")
+	}
+	f := newB119Fixture(t)
+	original := f.wt + "-original"
+	b119Git(t, f.parent, "worktree", "move", f.wt, original)
+	b119Git(t, f.parent, "worktree", "add", "--detach", f.wt, "HEAD")
+	f.write(t, f.wt, b119ValidReport)
+	f.write(t, f.parent, b119ValidReport)
+
+	// Model a pathname-based Git observation of the original registration
+	// while both the opened project and its current path name the substitute.
+	dir := t.TempDir()
+	t.Setenv("B119_ORIGINAL_ADMIN", f.binding.GitDir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	git := "#!/bin/sh\nprintf '%s\\n' \"$B119_ORIGINAL_ADMIN\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(git), 0o700))
+
+	rig, err := f.transition(t)
+	require.ErrorIs(t, err, checkout.ErrMismatch)
+	rig.requireNoWrite(t)
 }
 
 func TestB119O1_NoSelectionUsesParentOutsideGit(t *testing.T) {

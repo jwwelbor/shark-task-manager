@@ -56,6 +56,10 @@ func ValidateEntityAtContext(ctx context.Context, projectRoot, artifactRoot stri
 	if err != nil {
 		return fmt.Errorf("research report: %w", err)
 	}
+	return validateReport(catalog, entity, report, reportBody)
+}
+
+func validateReport(catalog *Catalog, entity models.Entity, report artifact, reportBody string) error {
 	if report.ResearchSchema == 0 {
 		return validateLegacyReport(catalog, entity, report, reportBody)
 	}
@@ -131,28 +135,12 @@ func parseChecklist(body string) ([]checklistEntry, error) {
 		if !strings.HasPrefix(line, "- [") {
 			continue
 		}
-		for index+1 < len(lines) {
-			continuation := strings.TrimSpace(lines[index+1])
-			if continuation == "" || isMarkdownListItem(continuation) {
-				break
-			}
-			line += " " + continuation
-			index++
+		line, index = foldChecklistEntry(lines, index, line)
+		entry, err := parseChecklistEntry(line)
+		if err != nil {
+			return nil, err
 		}
-		if len(line) < 6 || line[4] != ']' {
-			return nil, fmt.Errorf("invalid checklist entry %q", line)
-		}
-		rest := strings.TrimSpace(line[5:])
-		fields := strings.Fields(rest)
-		if len(fields) == 0 {
-			return nil, fmt.Errorf("checklist entry is missing a module ID")
-		}
-		id := strings.Trim(fields[0], "`")
-		evidenceAt := strings.Index(strings.ToLower(rest), "evidence:")
-		if evidenceAt < 0 || strings.TrimSpace(rest[evidenceAt+len("evidence:"):]) == "" {
-			return nil, fmt.Errorf("checklist module %q is missing evidence", id)
-		}
-		entries = append(entries, checklistEntry{ID: id, Completed: strings.EqualFold(line[3:4], "x"), Evidence: strings.TrimSpace(rest[evidenceAt+len("evidence:"):])})
+		entries = append(entries, entry)
 	}
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("research checklist must select at least one module")
@@ -165,45 +153,98 @@ func parseChecklist(body string) ([]checklistEntry, error) {
 	return entries, nil
 }
 
+func foldChecklistEntry(lines []string, index int, line string) (string, int) {
+	for index+1 < len(lines) {
+		continuation := strings.TrimSpace(lines[index+1])
+		if continuation == "" || isMarkdownListItem(continuation) {
+			break
+		}
+		line += " " + continuation
+		index++
+	}
+	return line, index
+}
+
+func parseChecklistEntry(line string) (checklistEntry, error) {
+	if len(line) < 6 || line[4] != ']' {
+		return checklistEntry{}, fmt.Errorf("invalid checklist entry %q", line)
+	}
+	rest := strings.TrimSpace(line[5:])
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return checklistEntry{}, fmt.Errorf("checklist entry is missing a module ID")
+	}
+	id := strings.Trim(fields[0], "`")
+	evidenceAt := strings.Index(strings.ToLower(rest), "evidence:")
+	if evidenceAt < 0 {
+		return checklistEntry{}, fmt.Errorf("checklist module %q is missing evidence", id)
+	}
+	evidence := strings.TrimSpace(rest[evidenceAt+len("evidence:"):])
+	if evidence == "" {
+		return checklistEntry{}, fmt.Errorf("checklist module %q is missing evidence", id)
+	}
+	return checklistEntry{ID: id, Completed: strings.EqualFold(line[3:4], "x"), Evidence: evidence}, nil
+}
+
 func isMarkdownListItem(line string) bool {
-	if len(line) >= 2 && (line[0] == '-' || line[0] == '*' || line[0] == '+') && line[1] == ' ' {
+	if len(line) >= 2 && strings.ContainsRune("-*+", rune(line[0])) && line[1] == ' ' {
 		return true
 	}
+	return isOrderedMarkdownItem(line)
+}
+
+func isOrderedMarkdownItem(line string) bool {
 	index := 0
 	for index < len(line) && line[index] >= '0' && line[index] <= '9' {
 		index++
 	}
-	if index > 0 && index+1 < len(line) && (line[index] == '.' || line[index] == ')') && line[index+1] == ' ' {
-		return true
-	}
-	return false
+	return index > 0 && index+1 < len(line) && (line[index] == '.' || line[index] == ')') && line[index+1] == ' '
 }
 
 func validateSelectedModules(recipe Recipe, entity models.Entity, report artifact, entries []checklistEntry) error {
+	selected, err := selectedModules(recipe, entity, report.Categories, entries)
+	if err != nil {
+		return err
+	}
+	if err := requireBaseModules(selected, entity.GetEntityType(), report.Rigor); err != nil {
+		return err
+	}
+	return requireRigorModules(selected, report)
+}
+
+func selectedModules(recipe Recipe, entity models.Entity, categories []string, entries []checklistEntry) (map[string]bool, error) {
 	selected := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if selected[entry.ID] {
-			return fmt.Errorf("research checklist selects module %q more than once", entry.ID)
+			return nil, fmt.Errorf("research checklist selects module %q more than once", entry.ID)
 		}
 		selected[entry.ID] = true
 		module, ok := recipe.Modules[entry.ID]
 		if !ok {
-			return fmt.Errorf("research checklist selects unknown module %q", entry.ID)
+			return nil, fmt.Errorf("research checklist selects unknown module %q", entry.ID)
 		}
-		if !moduleApplies(module, entity, report.Categories) {
-			return fmt.Errorf("research checklist module %q is not applicable to the selected entity or categories", entry.ID)
+		if !moduleApplies(module, entity, categories) {
+			return nil, fmt.Errorf("research checklist module %q is not applicable to the selected entity or categories", entry.ID)
 		}
 	}
+	return selected, nil
+}
+
+func requireBaseModules(selected map[string]bool, entityType models.EntityType, rigor string) error {
 	for _, core := range []string{"scope_vocabulary", "affected_implementation_or_contract"} {
 		if !selected[core] {
-			return fmt.Errorf("research rigor %q requires module %q", report.Rigor, core)
+			return fmt.Errorf("research rigor %q requires module %q", rigor, core)
 		}
 	}
-	if entity.GetEntityType() == models.EntityTypeEpic || entity.GetEntityType() == models.EntityTypeFeature {
+	if entityType == models.EntityTypeEpic || entityType == models.EntityTypeFeature {
 		if !selected["related_work"] {
-			return fmt.Errorf("research %s requires module %q", entity.GetEntityType(), "related_work")
+			return fmt.Errorf("research %s requires module %q", entityType, "related_work")
 		}
 	}
+	return nil
+}
+
+func requireRigorModules(selected map[string]bool, report artifact) error {
 	switch report.Rigor {
 	case "simple":
 		return nil
@@ -268,17 +309,21 @@ func validateLegacyReport(catalog *Catalog, entity models.Entity, report artifac
 	if len(report.SourceSet) == 0 {
 		return fmt.Errorf("legacy research report must include source references")
 	}
-	sections := recipe.RequiredReportSections
-	if len(sections) == 0 || contains(sections, "Research checklist") {
-		sections = []string{"Scope", "Capability map", "Ubiquitous vocabulary", "Findings", "Decisions", "Sources"}
-	}
-	if err := requireSections(body, sections); err != nil {
+	if err := requireSections(body, legacyReportSections(recipe)); err != nil {
 		return fmt.Errorf("legacy research report: %w", err)
 	}
 	if report.RelatedWork != nil && *report.RelatedWork && !capabilityMapHasDecision(body) {
 		return fmt.Errorf("legacy research report: capability map is required when related work exists")
 	}
 	return nil
+}
+
+func legacyReportSections(recipe Recipe) []string {
+	sections := recipe.RequiredReportSections
+	if len(sections) == 0 || contains(sections, "Research checklist") {
+		return []string{"Scope", "Capability map", "Ubiquitous vocabulary", "Findings", "Decisions", "Sources"}
+	}
+	return sections
 }
 
 func capabilityMapHasDecision(body string) bool {

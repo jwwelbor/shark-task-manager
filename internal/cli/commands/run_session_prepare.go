@@ -146,7 +146,7 @@ func runChildController(ctx context.Context, c *runner.RunController, lease *act
 		outcome = result.Outcome
 	}
 	if releaseErr := lease.Release(outcome); releaseErr != nil {
-		return nil, fmt.Errorf("release cascade child claim for %s %s: %w", childType, key, releaseErr)
+		return result, fmt.Errorf("release cascade child claim for %s %s: %w", childType, key, releaseErr)
 	}
 	if runErr != nil {
 		return nil, runErr

@@ -61,3 +61,62 @@ func TestBindingRejectsMissingCheckout(t *testing.T) {
 	_, err = binding.Open(context.Background())
 	require.Error(t, err)
 }
+
+func TestB119R01BindRejectsIncompleteExistingMarker(t *testing.T) {
+	_, wt := repoWithWorktree(t)
+	_, admin, err := locate(context.Background(), wt)
+	require.NoError(t, err)
+	path := filepath.Join(admin, markerName)
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	_, err = Bind(context.Background(), wt)
+	require.Error(t, err)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Empty(t, data, "invalid existing marker must remain untouched")
+}
+
+func TestB119R01CompetingBindersUseOneCompleteMarker(t *testing.T) {
+	_, worktree := repoWithWorktree(t)
+	type observation struct {
+		binding Binding
+		err     error
+	}
+	const attempts = 12
+	results := make(chan observation, attempts)
+	start := make(chan struct{})
+	for range attempts {
+		go func() {
+			<-start
+			bound, err := Bind(context.Background(), worktree)
+			results <- observation{bound, err}
+		}()
+	}
+	close(start)
+	first := <-results
+	require.NoError(t, first.err)
+	require.Len(t, first.binding.Marker, markerBytes*2)
+	for i := 1; i < attempts; i++ {
+		got := <-results
+		require.NoError(t, got.err)
+		require.Equal(t, first.binding, got.binding)
+		handle, err := got.binding.Open(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, handle.Close())
+	}
+}
+
+func TestB119R01FailedMarkerPublicationKeepsWinner(t *testing.T) {
+	admin, err := os.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, admin.Close()) }()
+	const winner = "0123456789abcdef0123456789abcdef"
+	const loser = "fedcba9876543210fedcba9876543210"
+	require.NoError(t, publishMarker(admin, winner))
+	require.ErrorIs(t, publishMarker(admin, loser), os.ErrExist)
+	current, err := readMarker(admin)
+	require.NoError(t, err)
+	require.Equal(t, winner, current)
+	files, err := os.ReadDir(admin.Name())
+	require.NoError(t, err)
+	require.Len(t, files, 1, "the loser leaves no partially published or staged file")
+}

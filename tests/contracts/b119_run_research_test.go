@@ -159,8 +159,13 @@ type b119HistoryRow struct {
 
 func (c b119CLI) history(t *testing.T) []b119HistoryRow {
 	t.Helper()
+	return c.historyFor(t, researchrig.Key)
+}
+
+func (c b119CLI) historyFor(t *testing.T, key string) []b119HistoryRow {
+	t.Helper()
 	var result struct{ History []b119HistoryRow }
-	require.NoError(t, json.Unmarshal(c.success(t, "status", "history", researchrig.Key), &result))
+	require.NoError(t, json.Unmarshal(c.success(t, "status", "history", key), &result))
 	return result.History
 }
 

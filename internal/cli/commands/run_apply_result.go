@@ -257,9 +257,9 @@ func attachApplyObservation(deps applyResultDeps, envelopeBytes []byte) ([]byte,
 
 // applyResultResearchGated reports whether the entity's step can consume a
 // research report, so a supplied --workdir must then be bound to a checkout.
-func applyResultResearchGated(checker terminalStatusChecker) bool {
+func applyResultResearchGated(checker terminalStatusChecker, status string) bool {
 	svc, ok := checker.(*workflow.Service)
-	return ok && services.HasResearchGate(svc)
+	return ok && services.CanReadResearchAt(svc, status)
 }
 
 // applyResultIngest is the pure, directly-testable core of --apply-result:
@@ -307,7 +307,7 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 		ParentObservationInjected: deps.ParentObservationPath != "",
 	}
 
-	sel := runner.ResearchSelection{Gated: applyResultResearchGated(deps.WorkflowSvc)}
+	sel := runner.ResearchSelection{Gated: applyResultResearchGated(deps.WorkflowSvc, nextInfo.CurrentStatus)}
 	req := baseReq
 	req.RetirementConfirmed = false
 	result, err := runner.IngestSelectedGateResult(ctx, req, sel)
@@ -335,6 +335,11 @@ func retireIfTerminal(ctx context.Context, deps applyResultDeps, baseReq runner.
 		retireReq := baseReq
 		retireReq.RetirementConfirmed = true
 		retireReq.RunConcluded = true
+		if retireReq.EntityType != models.EntityTypeBug {
+			// The first application persisted the selected registration.
+			retireReq.WorkingDir = ""
+			sel = runner.ResearchSelection{}
+		}
 		retireResult, retireErr := runner.IngestSelectedGateResult(ctx, retireReq, sel)
 		if retireErr != nil {
 			return nil, retireErr

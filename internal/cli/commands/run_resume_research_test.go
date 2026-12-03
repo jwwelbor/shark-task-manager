@@ -173,7 +173,7 @@ func TestB119O3PreChangeSidecarKeepsBaselineDigest(t *testing.T) {
 	assert.Empty(t, identity.EvidenceRoot)
 	assert.Equal(t, baseline, identity.OperationDigest)
 
-	require.NoError(t, verifyUninitializedResumeIdentity(identity, researchrig.Key, "feature", "research", []byte(b119ResumeEnvelope)))
+	require.NoError(t, verifyUninitializedResumeIdentity(identity, "run-baseline", researchrig.Key, "feature", "research", []byte(b119ResumeEnvelope)))
 }
 
 // TC-O3-apply-attach: direct --apply-result cannot attach a selected checkout

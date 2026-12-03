@@ -49,9 +49,10 @@ type resumeRunOutput struct {
 	// already_transitioned's own idempotent verify-only branch (the
 	// transition already happened on a prior call); Ingested/ToStatus are
 	// still set because the coordinator ran.
-	Ingested     bool   `json:"ingested,omitempty"`
-	ToStatus     string `json:"to_status,omitempty"`
-	Transitioned bool   `json:"transitioned,omitempty"`
+	Ingested          bool   `json:"ingested,omitempty"`
+	ToStatus          string `json:"to_status,omitempty"`
+	Transitioned      bool   `json:"transitioned,omitempty"`
+	transitionApplied bool
 
 	// LeaseReleased reports gatepersist.Coordinator's own
 	// Result.LeaseReleased (F-2/T-E34-F05-004 rework): true when this call
@@ -301,10 +302,6 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 	if err != nil {
 		return fmt.Errorf("get status for %s: %w", entityKey, err)
 	}
-	if nextInfo.ResultContract != resultContractGateResultV1 {
-		return nil
-	}
-
 	// UAT round 4 finding (note #2926): compute the full replay-identity
 	// contract for THIS resume attempt — SourceStatus/Gate from the entity's
 	// live status (this branch's only source of truth, per the doc comment
@@ -313,8 +310,11 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 	// the durably bound identity.json BEFORE the coordinator is built or
 	// called, so any drift on source status, gate, or digest fails closed
 	// with zero coordinator side effects.
-	if err := verifyUninitializedResumeIdentity(identity, entityKey, entityType, nextInfo.CurrentStatus, decision.Result); err != nil {
+	if err := verifyUninitializedResumeIdentity(identity, runResumeID, entityKey, entityType, nextInfo.CurrentStatus, decision.Result); err != nil {
 		return err
+	}
+	if nextInfo.ResultContract != resultContractGateResultV1 {
+		return nil
 	}
 
 	return finishGateIngest(ctx, out, runner.GateIngestRequest{
@@ -342,13 +342,16 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 
 // verifyUninitializedResumeIdentity checks the live status, gate and digest of
 // a resume against the durably bound identity.
-func verifyUninitializedResumeIdentity(identity *gaterun.RunIdentity, entityKey, entityType, status string, result []byte) error {
+func verifyUninitializedResumeIdentity(identity *gaterun.RunIdentity, runID, entityKey, entityType, status string, result []byte) error {
+	if identity.RunID != runID {
+		return fmt.Errorf("resume identity mismatch for run_id %q: stored run ID %q differs", runID, identity.RunID)
+	}
 	digest, err := gaterun.ComputeBoundOperationDigest(entityKey, entityType, status, status, result, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
 	if err == nil {
 		digest, err = gaterun.BindSelectedCheckout(digest, identity.EvidenceRoot)
 	}
 	if err != nil {
-		return fmt.Errorf("compute operation digest for run_id %q: %w", runResumeID, err)
+		return fmt.Errorf("compute operation digest for run_id %q: %w", runID, err)
 	}
 	if err := gaterun.VerifyRunIdentity(identity, gaterun.RunIdentity{
 		EntityKey:       entityKey,
@@ -361,7 +364,7 @@ func verifyUninitializedResumeIdentity(identity *gaterun.RunIdentity, entityKey,
 		PlanCommit:      identity.PlanCommit,
 		PlanBlob:        identity.PlanBlob,
 	}); err != nil {
-		return fmt.Errorf("resume identity mismatch for run_id %q: %w", runResumeID, err)
+		return fmt.Errorf("resume identity mismatch for run_id %q: %w", runID, err)
 	}
 	return nil
 }
@@ -387,6 +390,7 @@ func finishGateIngest(ctx context.Context, out *resumeRunOutput, req runner.Gate
 	out.Ingested = true
 	out.ToStatus = result.ToStatus
 	out.Transitioned = result.Transitioned
+	out.transitionApplied = result.TransitionApplied
 	out.LeaseReleased = result.LeaseReleased
 	return nil
 }

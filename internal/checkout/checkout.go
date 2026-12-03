@@ -4,8 +4,6 @@ package checkout
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,11 +37,25 @@ func Bind(ctx context.Context, root string) (Binding, error) {
 	if err != nil {
 		return Binding{}, err
 	}
-	marker, err := ensureMarker(gitDir)
+	binding := Binding{Root: canonical, GitDir: gitDir}
+	project, err := os.OpenRoot(canonical)
 	if err != nil {
 		return Binding{}, err
 	}
-	return Binding{Root: canonical, GitDir: gitDir, Marker: marker}, nil
+	defer func() { _ = project.Close() }()
+	admin, err := binding.openRegistration(ctx, project)
+	if err != nil {
+		return Binding{}, err
+	}
+	defer func() { _ = admin.Close() }()
+	binding.Marker, err = ensureMarker(admin)
+	if err != nil {
+		return Binding{}, err
+	}
+	if err := binding.verifyRegistration(admin, project); err != nil {
+		return Binding{}, fmt.Errorf("%w: %w", ErrMismatch, err)
+	}
+	return binding, nil
 }
 
 // Open verifies the registration and returns a handle on the project
@@ -65,23 +77,13 @@ func (b Binding) Open(ctx context.Context) (*os.Root, error) {
 }
 
 func (b Binding) verify(ctx context.Context, handle *os.Root) error {
-	opened, err := handle.Stat(".")
+	admin, err := b.openRegistration(ctx, handle)
 	if err != nil {
-		return fmt.Errorf("stat bound checkout: %w", err)
+		return err
 	}
-	canonical, gitDir, err := locate(ctx, b.Root)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrMismatch, err)
-	}
-	current, err := os.Stat(canonical)
-	if err != nil || !os.SameFile(opened, current) || canonical != b.Root {
-		return fmt.Errorf("%w: project directory changed", ErrMismatch)
-	}
-	if gitDir != b.GitDir {
-		return fmt.Errorf("%w: Git directory %q is not %q", ErrMismatch, gitDir, b.GitDir)
-	}
-	data, err := os.ReadFile(filepath.Join(gitDir, markerName))
-	if err != nil || strings.TrimSpace(string(data)) != b.Marker {
+	defer func() { _ = admin.Close() }()
+	marker, err := readMarker(admin)
+	if err != nil || marker != b.Marker {
 		return fmt.Errorf("%w: registration marker is missing or different", ErrMismatch)
 	}
 	return nil
@@ -105,36 +107,6 @@ func locate(ctx context.Context, root string) (string, string, error) {
 		return "", "", fmt.Errorf("resolve Git directory: %w", err)
 	}
 	return canonical, gitDir, nil
-}
-
-func ensureMarker(gitDir string) (string, error) {
-	path := filepath.Join(gitDir, markerName)
-	if data, err := os.ReadFile(path); err == nil {
-		return strings.TrimSpace(string(data)), nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("read checkout marker: %w", err)
-	}
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("create checkout marker: %w", err)
-	}
-	marker := hex.EncodeToString(raw)
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		data, readErr := os.ReadFile(path)
-		return strings.TrimSpace(string(data)), readErr
-	}
-	if err != nil {
-		return "", fmt.Errorf("create checkout marker: %w", err)
-	}
-	if _, err := file.WriteString(marker + "\n"); err != nil {
-		_ = file.Close() // The write error is the result.
-		return "", fmt.Errorf("write checkout marker: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return "", fmt.Errorf("write checkout marker: %w", err)
-	}
-	return marker, nil
 }
 
 type contextKey struct{}

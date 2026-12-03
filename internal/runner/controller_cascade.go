@@ -100,6 +100,9 @@ func (c *RunController) runCascadeChildren(ctx context.Context, stage stageRun, 
 		childOpts := stage.opts
 		childOpts.EntityType = string(child.EntityType)
 		childResult, err := c.runChild(ctx, string(child.EntityType), child.Key, childOpts)
+		if childResult != nil && childResult.Outstanding != nil {
+			stage.result.Outstanding = childResult.Outstanding
+		}
 		if err != nil {
 			stage.fail(ctx, "cascade_child_run", fmt.Sprintf("failed to run cascade child %s %s: %v", child.EntityType, child.Key, err))
 			return tally, false
@@ -109,9 +112,6 @@ func (c *RunController) runCascadeChildren(ctx context.Context, stage stageRun, 
 			continue
 		}
 		stage.result.Stages = append(stage.result.Stages, childResult.Stages...)
-		if childResult.Outstanding != nil {
-			stage.result.Outstanding = childResult.Outstanding
-		}
 		stage.result.StagesCompleted += childResult.StagesCompleted
 		// A directly blocked cascade child is parked. Preserve its compact I-03
 		// handoff in case every child is parked, but continue to later siblings

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -226,37 +225,4 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {
 	return opts.EntityType == "bug" && opts.WorkingDir != "" &&
 		c.workflowSvc.ForLevel("bug").NormalizeStatus(status) == "research"
-}
-
-// outstandingFor reports the accepted-result handoff when a non-bug research
-// run bound a selected checkout and persisted a result whose transition has
-// not applied, so the caller keeps that checkout until a resume finishes it.
-// A failure before anything was persisted leaves nothing to resume.
-func outstandingFor(stage spawnStage) *OutstandingTransition {
-	binding := stage.opts.ResearchCheckout
-	if binding == nil {
-		return nil
-	}
-	runID := gateStageRunID(stage.opts.RunID, stage.key, stage.stageN)
-	dir, err := gaterun.RunDir(stage.opts.ProjectRoot, runID)
-	if err != nil {
-		return nil
-	}
-	if evidenceDefinitelyAbsent(dir) {
-		return nil
-	}
-	if state, exists, err := gaterun.LoadOperationState(dir); err == nil && exists && state.PersistenceState == gaterun.PersistenceStateTransitioned {
-		return nil
-	}
-	return &OutstandingTransition{EntityKey: stage.key, RunID: runID, CheckoutPath: binding.Root}
-}
-
-// A missing run directory or missing sidecars means there is no durable
-// recovery to protect. A sidecar read error leaves persistence uncertain.
-func evidenceDefinitelyAbsent(dir string) bool {
-	_, identity, identityErr := gaterun.ReadIdentity(dir)
-	_, result, resultErr := gaterun.ReadResult(dir)
-	return !identity && !result &&
-		(identityErr == nil || errors.Is(identityErr, fs.ErrNotExist)) &&
-		(resultErr == nil || errors.Is(resultErr, fs.ErrNotExist))
 }

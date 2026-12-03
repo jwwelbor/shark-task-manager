@@ -151,9 +151,10 @@ type RunResult struct {
 // OutstandingTransition identifies the entity, per-stage run and checkout of
 // an accepted result that still has to be applied.
 type OutstandingTransition struct {
-	EntityKey    string `json:"entity_key"`
-	RunID        string `json:"run_id"`
-	CheckoutPath string `json:"checkout_path"`
+	EntityKey         string `json:"entity_key"`
+	RunID             string `json:"run_id"`
+	CheckoutPath      string `json:"checkout_path"`
+	RecoveryUncertain bool   `json:"recovery_uncertain,omitempty"`
 }
 
 // StageLog captures per-stage execution details.

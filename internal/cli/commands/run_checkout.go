@@ -46,30 +46,60 @@ func (c *runCheckout) cleanup(warn io.Writer, projectRoot string, result *runner
 		c.retainForResume(warn, projectRoot, result.Outstanding)
 		return
 	}
-	ctx := context.Background()
-	if err := verifyCheckoutRegistration(ctx, c.binding); err != nil {
-		fmt.Fprintf(warn, "warning: keeping checkout %s: %v\n", c.path, err)
-		return
-	}
-	if err := c.creator.RemoveWorktree(ctx, c.path); err != nil {
-		fmt.Fprintf(warn, "warning: failed to remove worktree %s: %v\n", c.path, err)
+	if err := c.cleanupOwned(context.Background(), projectRoot); err != nil {
+		fmt.Fprintf(warn, "warning: %v\n", err)
 	}
 }
 
 // retainForResume keeps the checkout and tells the operator how to finish.
 func (c *runCheckout) retainForResume(warn io.Writer, projectRoot string, o *runner.OutstandingTransition) {
-	if err := c.recordCreatedOwnership(projectRoot, o.RunID); err != nil {
+	record := c.recordCreatedOwnership
+	stageID := o.RunID
+	if o.RecoveryUncertain {
+		record = c.recordUncertainOwnership
+		stageID = ""
+	}
+	if err := record(projectRoot, stageID); err != nil {
 		fmt.Fprintf(warn, "warning: could not record created checkout for %s: %v\n", o.RunID, err)
+	}
+	if o.RecoveryUncertain {
+		fmt.Fprintf(warn, "worktree retained: recovery state for %s (run %s) is uncertain; inspect parent run records before resuming; checkout %s\n", o.EntityKey, o.RunID, o.CheckoutPath)
+		return
 	}
 	fmt.Fprintf(warn, "worktree retained: accepted result for %s (run %s) has an outstanding research transition; checkout %s\n", o.EntityKey, o.RunID, o.CheckoutPath)
 	fmt.Fprintf(warn, "claim %s for a new active session, then resume: shark run %s --resume-run=%s --session=<active-session-id>\n", o.EntityKey, o.EntityKey, o.RunID)
 }
 
 func (c *runCheckout) recordCreatedOwnership(projectRoot, runID string) error {
-	if err := verifyCreatedOwnership(context.Background(), projectRoot, runID, c.path, &c.binding); err != nil {
+	ctx := context.Background()
+	journal, err := gaterun.LockCheckoutRuns(ctx, projectRoot, c.binding)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = journal.Close() }()
+	if err := verifyCreatedOwnership(ctx, projectRoot, runID, c.path, &c.binding); err != nil {
+		return err
+	}
+	if err := journal.Track(runID); err != nil {
+		return err
+	}
+	if err := journal.RecordOwner(gaterun.CheckoutOwner{Path: c.path, StageRunID: runID}); err != nil {
 		return err
 	}
 	return writeCreatedCheckout(projectRoot, runID, c.path)
+}
+
+func (c *runCheckout) recordUncertainOwnership(projectRoot, _ string) error {
+	ctx := context.Background()
+	journal, err := gaterun.LockCheckoutRuns(ctx, projectRoot, c.binding)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = journal.Close() }()
+	if err := verifyCheckoutRegistration(ctx, c.binding); err != nil {
+		return err
+	}
+	return journal.RecordOwner(gaterun.CheckoutOwner{Path: c.path})
 }
 
 func createdCheckoutPath(projectRoot, runID string) (string, error) {
@@ -93,36 +123,6 @@ func writeCreatedCheckout(projectRoot, runID, path string) error {
 		return err
 	}
 	return os.WriteFile(file, data, 0o600)
-}
-
-// reapCreatedCheckout removes the checkout Shark created for a run once its
-// transition has applied. It removes nothing unless a created-checkout record
-// exists AND the run identity's bound checkout is that same path and still
-// opens as the registered checkout, so a user-selected or replaced checkout
-// survives.
-func reapCreatedCheckout(ctx context.Context, creator runner.WorktreeCreator, projectRoot, runID string) error {
-	file, err := createdCheckoutPath(projectRoot, runID)
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(file)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var rec createdCheckout
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return fmt.Errorf("decode %s: %w", createdCheckoutFile, err)
-	}
-	if err := verifyCreatedOwnership(ctx, projectRoot, runID, rec.Path, nil); err != nil {
-		return fmt.Errorf("keeping checkout %s: %w", rec.Path, err)
-	}
-	if err := creator.RemoveWorktree(ctx, rec.Path); err != nil {
-		return fmt.Errorf("remove created checkout %s: %w", rec.Path, err)
-	}
-	return os.Remove(file)
 }
 
 func verifyCreatedOwnership(ctx context.Context, projectRoot, runID, path string, created *checkout.Binding) error {
@@ -187,7 +187,7 @@ func authorizeResume(ctx context.Context, entityType, entityKey string) error {
 // reapAfterResume removes the checkout Shark created for a run once the
 // resumed transition applied. A failure only warns: the transition is done.
 func reapAfterResume(ctx context.Context, projectRoot, runID string, out *resumeRunOutput) {
-	if !out.Transitioned {
+	if !out.transitionApplied {
 		return
 	}
 	if err := reapCreatedCheckout(ctx, runner.NewGitWorktreeCreator(), projectRoot, runID); err != nil {

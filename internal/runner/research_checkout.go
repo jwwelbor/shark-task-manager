@@ -5,30 +5,20 @@ import (
 	"fmt"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
-	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
-
-// researchGatedLevels lists the levels whose research gate a run of the entity
-// type can reach: its own level and, through cascades, the levels below it.
-func researchGatedLevels(entityType string) []string {
-	switch entityType {
-	case workflow.LevelEpic:
-		return []string{workflow.LevelEpic, workflow.LevelFeature, workflow.LevelTask}
-	case workflow.LevelFeature:
-		return []string{workflow.LevelFeature, workflow.LevelTask}
-	default:
-		return []string{entityType}
-	}
-}
 
 // bindResearchCheckout binds a selected working directory for a non-bug run
 // whose workflow can consume a research report. The worker's cwd becomes the
 // selected checkout's corresponding project root so report paths agree, and
 // the registration is recorded for the shared transition reader. A run that
 // cannot consume research evidence keeps its directory unchanged.
-func (c *RunController) bindResearchCheckout(ctx context.Context, opts RunOptions) (RunOptions, error) {
-	if opts.EntityType == "bug" || opts.WorkingDir == "" || opts.ResearchCheckout != nil || !c.canConsumeResearch(opts.EntityType) {
+func (c *RunController) bindResearchCheckout(ctx context.Context, opts RunOptions, status, action string) (RunOptions, error) {
+	if !needsResearchBinding(opts) {
+		return opts, nil
+	}
+	if !researchActionCanTransition(action) || !services.CanReadResearchAt(c.workflowSvc.ForLevel(opts.EntityType), status) {
 		return opts, nil
 	}
 	project, err := researchLaunchProject(ctx, opts)
@@ -51,13 +41,17 @@ func (c *RunController) bindResearchCheckout(ctx context.Context, opts RunOption
 	return opts, nil
 }
 
-func (c *RunController) canConsumeResearch(entityType string) bool {
-	for _, level := range researchGatedLevels(entityType) {
-		if services.HasResearchGate(c.workflowSvc.ForLevel(level)) {
-			return true
-		}
+func needsResearchBinding(opts RunOptions) bool {
+	return !opts.DryRun && opts.EntityType != "bug" && opts.WorkingDir != "" && opts.ResearchCheckout == nil
+}
+
+func researchActionCanTransition(action string) bool {
+	switch action {
+	case config.ActionSpawnAgent, config.ActionCheckOrResume, config.ActionAdvanceStatus, config.ActionCascade:
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // researchLaunchProject requires a supplied directory to name the project

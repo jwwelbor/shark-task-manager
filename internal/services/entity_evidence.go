@@ -111,6 +111,15 @@ func HasResearchGate(svc *workflow.Service) bool {
 	return false
 }
 
+// CanReadResearchAt reports whether execution at status can invoke the
+// shared report reader. A parking exit may inherit its recorded origin.
+func CanReadResearchAt(svc *workflow.Service, status string) bool {
+	if svc.IsParkingStatus(status) {
+		return HasResearchGate(svc)
+	}
+	return strings.EqualFold(svc.GetStatusMetadata(status).Phase, "research") && svc.GetOutcomes(status)["pass"] != ""
+}
+
 func (s *EntityService) isResearchStatus(status string) bool {
 	return strings.EqualFold(s.workflowSvc.GetStatusMetadata(status).Phase, "research")
 }

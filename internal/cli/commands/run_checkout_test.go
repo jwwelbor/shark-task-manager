@@ -142,3 +142,20 @@ func TestB119O4ReplacementCannotInheritCreatedOwnership(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(dir, createdCheckoutFile))
 	require.DirExists(t, wt)
 }
+
+func TestB119R12UncertainHandoffOmitsResumeCommand(t *testing.T) {
+	project := t.TempDir()
+	creator := &recordingCreator{}
+	var warn bytes.Buffer
+	wt := bindWorktree(t, project, "r12-uncertain")
+	binding, err := checkout.Bind(context.Background(), wt)
+	require.NoError(t, err)
+	c := &runCheckout{creator: creator, path: wt, entityType: "feature", binding: binding}
+	c.cleanup(&warn, project, &runner.RunResult{Outstanding: &runner.OutstandingTransition{
+		EntityKey: "E01-F01", RunID: "r12-uncertain", CheckoutPath: wt, RecoveryUncertain: true,
+	}})
+	require.Contains(t, warn.String(), "recovery state for E01-F01 (run r12-uncertain) is uncertain")
+	require.Contains(t, warn.String(), wt)
+	require.NotContains(t, warn.String(), "--resume-run")
+	require.Empty(t, creator.removed)
+}

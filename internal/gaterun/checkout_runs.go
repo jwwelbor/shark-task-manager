@@ -1,0 +1,154 @@
+package gaterun
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
+)
+
+const checkoutDependencyPrefix = "depends-"
+const checkoutOwnerFile = "created-owner.json"
+
+// CheckoutRuns serializes acceptance and removal for one registration.
+type CheckoutRuns struct {
+	projectRoot, dir string
+	binding          checkout.Binding
+	lock             *os.File
+}
+
+// LockCheckoutRuns uses the parent project and registration as the shared key.
+func LockCheckoutRuns(ctx context.Context, projectRoot string, binding checkout.Binding) (*CheckoutRuns, error) {
+	key := sha256.Sum256([]byte(binding.GitDir + "\x00" + binding.Marker))
+	dir, err := RunDir(projectRoot, fmt.Sprintf("checkout-%x", key))
+	if err != nil {
+		return nil, err
+	}
+	lock, err := lockCheckoutFile(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return &CheckoutRuns{projectRoot: projectRoot, dir: dir, binding: binding, lock: lock}, nil
+}
+
+func (r *CheckoutRuns) Close() error { return r.lock.Close() }
+
+// Track records a potential dependency before its result can be accepted.
+// Entries with no result bytes do not prevent cleanup.
+func (r *CheckoutRuns) Track(runID string) error {
+	if err := ValidateRunID(runID); err != nil {
+		return err
+	}
+	_, err := createOnceSidecar(r.dir, checkoutDependencyPrefix+runID, ".checkout-dependency-", []byte(runID))
+	return err
+}
+
+// Pending returns a dependent run whose transition remains outstanding.
+func (r *CheckoutRuns) Pending() (string, error) {
+	dir, err := openRunDirNoFollow(r.dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		runID, ok := strings.CutPrefix(entry.Name(), checkoutDependencyPrefix)
+		if !ok {
+			continue
+		}
+		pending, err := r.isPending(runID)
+		if err != nil || pending {
+			return runID, err
+		}
+	}
+	return "", nil
+}
+
+func (r *CheckoutRuns) isPending(runID string) (bool, error) {
+	dir, err := RunDir(r.projectRoot, runID)
+	if err != nil {
+		return false, err
+	}
+	_, accepted, err := ReadResult(dir)
+	if err != nil || !accepted {
+		return false, err
+	}
+	identity, found, err := ReadIdentity(dir)
+	if err != nil || !found {
+		return false, fmt.Errorf("accepted run %s has uncertain checkout identity", runID)
+	}
+	binding, err := checkout.Decode(identity.EvidenceRoot)
+	if err != nil || binding == nil {
+		return false, err
+	}
+	if binding.GitDir != r.binding.GitDir || binding.Marker != r.binding.Marker {
+		return false, nil // Another registration won this run identity.
+	}
+	return checkoutRunPending(dir, runID, identity)
+}
+
+// A readable result with no initialized state remains pending.
+func checkoutRunPending(dir, runID string, identity *RunIdentity) (bool, error) {
+	state, found, err := LoadOperationState(dir)
+	if err != nil || !found {
+		return true, err
+	}
+	if state.RunID != runID || identity.RunID != runID || state.OperationDigest != identity.OperationDigest {
+		return false, fmt.Errorf("accepted run %s has uncertain operation state", runID)
+	}
+	return state.PersistenceState != PersistenceStateTransitioned, nil
+}
+
+// CheckoutOwner identifies a Shark-created and retained registration.
+type CheckoutOwner struct {
+	Path       string `json:"path"`
+	StageRunID string `json:"stage_run_id,omitempty"`
+}
+
+func (r *CheckoutRuns) RecordOwner(owner CheckoutOwner) error {
+	existing, found, err := r.Owner()
+	if err != nil {
+		return err
+	}
+	if found && existing.Path == owner.Path {
+		return nil
+	}
+	raw, err := json.Marshal(owner)
+	if err != nil {
+		return err
+	}
+	_, err = createOnceSidecar(r.dir, checkoutOwnerFile, ".checkout-owner-", raw)
+	return err
+}
+
+func (r *CheckoutRuns) Owner() (CheckoutOwner, bool, error) {
+	raw, found, err := readOnceSidecar(r.dir, checkoutOwnerFile)
+	if err != nil || !found {
+		return CheckoutOwner{}, found, err
+	}
+	var owner CheckoutOwner
+	if err := json.Unmarshal(raw, &owner); err != nil || owner.Path == "" {
+		return CheckoutOwner{}, false, fmt.Errorf("invalid checkout ownership record")
+	}
+	return owner, true, nil
+}
+
+func (r *CheckoutRuns) ClearOwner() error {
+	dir, err := openRunDirNoFollow(r.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if err := removeAt(dir, checkoutOwnerFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
