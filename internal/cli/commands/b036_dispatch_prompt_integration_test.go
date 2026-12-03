@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +34,34 @@ func TestNext_RendersRepresentativeDispatchPromptsFromWorkflowIndexBundle(t *tes
 
 	runCLI := func(args ...string) string { return runB036CLI(t, projectDir, dbPath, args...) }
 
+	createB036NextFixtures(t, projectDir, fixture, runCLI)
+
+	for _, tc := range b036NextPromptCases {
+		out := runCLI("next", tc.key, "--json")
+		if tc.key == "E01" {
+			assertB036EpicRenderer(t, fixture)
+		}
+
+		var resp struct {
+			Prompt string `json:"prompt"`
+		}
+		if err := json.Unmarshal([]byte(out), &resp); err != nil {
+			t.Fatalf("parse next output for %s: %v\nbody:\n%s", tc.key, err, out)
+		}
+		if !strings.Contains(resp.Prompt, tc.want) {
+			t.Fatalf("prompt for %s missing %q\nprompt:\n%s", tc.key, tc.want, resp.Prompt)
+		}
+		if !strings.Contains(resp.Prompt, tc.agentWant) {
+			t.Fatalf("prompt for %s missing configured agent body %q\nprompt:\n%s", tc.key, tc.agentWant, resp.Prompt)
+		}
+		if strings.Contains(out, tc.notWant) {
+			t.Fatalf("next output for %s still contains empty instruction payload\nbody:\n%s", tc.key, out)
+		}
+	}
+}
+
+func createB036NextFixtures(t *testing.T, projectDir string, fixture testutil.WorkflowIndexFixture, runCLI func(...string) string) {
+	t.Helper()
 	runCLI("admin", "init", "--non-interactive", "--force")
 	writeB036Config(t, projectDir, fixture)
 
@@ -59,60 +86,42 @@ func TestNext_RendersRepresentativeDispatchPromptsFromWorkflowIndexBundle(t *tes
 	runCLI("status", "set", "CC-002", "code_review", "--force", "--reason", "test setup")
 	runCLI("status", "set", "TD-001", "in_progress", "--force", "--reason", "test setup")
 	runCLI("status", "set", "TD-002", "code_review", "--force", "--reason", "test setup")
+}
 
-	cases := []struct {
-		key       string
-		want      string
-		agentWant string
-		notWant   string
-	}{
-		{key: "E01", want: "ROUTE FIXTURE EPIC ASSESSMENT", agentWant: "ROUTE FIXTURE AGENT RESEARCHER", notWant: "\"instruction\":\"\""},
-		{key: "E01-F01", want: "ROUTE FIXTURE FEATURE ASSESSMENT", agentWant: "ROUTE FIXTURE AGENT PRODUCT MANAGER", notWant: "\"instruction\":\"\""},
-		{key: "E01-F01-001", want: "ROUTE FIXTURE TASK DEVELOPMENT", agentWant: "ROUTE FIXTURE AGENT DEVELOPER", notWant: "\"instruction\":\"\""},
-		{key: "B001", want: "ROUTE FIXTURE BUG DEVELOPMENT", agentWant: "ROUTE FIXTURE AGENT DEVELOPER", notWant: "\"instruction\":\"\""},
-		{key: "B002", want: "ROUTE FIXTURE BUG CODE REVIEW", agentWant: "ROUTE FIXTURE AGENT REVIEWER", notWant: "\"instruction\":\"\""},
-		{key: "B003", want: "ROUTE FIXTURE BUG QA", agentWant: "ROUTE FIXTURE AGENT QA", notWant: "\"instruction\":\"\""},
-		{key: "CC-001", want: "ROUTE FIXTURE CHANGE DEVELOPMENT", agentWant: "ROUTE FIXTURE AGENT DEVELOPER", notWant: "\"instruction\":\"\""},
-		{key: "CC-002", want: "ROUTE FIXTURE CHANGE CODE REVIEW", agentWant: "ROUTE FIXTURE AGENT REVIEWER", notWant: "\"instruction\":\"\""},
-		{key: "TD-001", want: "ROUTE FIXTURE TECH DEBT IN PROGRESS", agentWant: "ROUTE FIXTURE AGENT DEVELOPER", notWant: "\"instruction\":\"\""},
-		{key: "TD-002", want: "ROUTE FIXTURE TECH DEBT CODE REVIEW", agentWant: "ROUTE FIXTURE AGENT REVIEWER", notWant: "\"instruction\":\"\""},
+var b036NextPromptCases = []struct {
+	key       string
+	want      string
+	agentWant string
+	notWant   string
+}{
+	{key: "E01", want: "ROUTE FIXTURE EPIC ASSESSMENT", agentWant: "ROUTE FIXTURE AGENT RESEARCHER", notWant: "\"instruction\":\"\""},
+	{key: "E01-F01", want: "ROUTE FIXTURE FEATURE ASSESSMENT", agentWant: "ROUTE FIXTURE AGENT PRODUCT MANAGER", notWant: "\"instruction\":\"\""},
+	{key: "E01-F01-001", want: "ROUTE FIXTURE TASK DEVELOPMENT", agentWant: "ROUTE FIXTURE AGENT DEVELOPER", notWant: "\"instruction\":\"\""},
+	{key: "B001", want: "ROUTE FIXTURE BUG DEVELOPMENT", agentWant: "ROUTE FIXTURE AGENT DEVELOPER", notWant: "\"instruction\":\"\""},
+	{key: "B002", want: "ROUTE FIXTURE BUG CODE REVIEW", agentWant: "ROUTE FIXTURE AGENT REVIEWER", notWant: "\"instruction\":\"\""},
+	{key: "B003", want: "ROUTE FIXTURE BUG QA", agentWant: "ROUTE FIXTURE AGENT QA", notWant: "\"instruction\":\"\""},
+	{key: "CC-001", want: "ROUTE FIXTURE CHANGE DEVELOPMENT", agentWant: "ROUTE FIXTURE AGENT DEVELOPER", notWant: "\"instruction\":\"\""},
+	{key: "CC-002", want: "ROUTE FIXTURE CHANGE CODE REVIEW", agentWant: "ROUTE FIXTURE AGENT REVIEWER", notWant: "\"instruction\":\"\""},
+	{key: "TD-001", want: "ROUTE FIXTURE TECH DEBT IN PROGRESS", agentWant: "ROUTE FIXTURE AGENT DEVELOPER", notWant: "\"instruction\":\"\""},
+	{key: "TD-002", want: "ROUTE FIXTURE TECH DEBT CODE REVIEW", agentWant: "ROUTE FIXTURE AGENT REVIEWER", notWant: "\"instruction\":\"\""},
+}
+
+func assertB036EpicRenderer(t *testing.T, fixture testutil.WorkflowIndexFixture) {
+	t.Helper()
+	wantTemplateDir := fixture.ExpectedPromptsDir
+	if got := templates.GetTemplateDirName(); got != wantTemplateDir {
+		t.Fatalf("configured template dir = %q, want %q", got, wantTemplateDir)
 	}
-
-	for _, tc := range cases {
-		out := runCLI("next", tc.key, "--json")
-		if tc.key == "E01" {
-			wantTemplateDir := fixture.ExpectedPromptsDir
-			if got := templates.GetTemplateDirName(); got != wantTemplateDir {
-				t.Fatalf("configured template dir = %q, want %q", got, wantTemplateDir)
-			}
-			rendered, err := templates.GetOrchestratorEngine().Render("epic/assessment.tmpl", map[string]string{
-				"id":        "E01",
-				"title":     "Epic prompt coverage",
-				"file_path": "docs/plan/epic.md",
-			})
-			if err != nil {
-				t.Fatalf("direct renderer check failed: %v", err)
-			}
-			if !strings.Contains(rendered, "ROUTE FIXTURE EPIC ASSESSMENT") {
-				t.Fatalf("direct renderer check missing assessment instructions:\n%s", rendered)
-			}
-		}
-
-		var resp struct {
-			Prompt string `json:"prompt"`
-		}
-		if err := json.Unmarshal([]byte(out), &resp); err != nil {
-			t.Fatalf("parse next output for %s: %v\nbody:\n%s", tc.key, err, out)
-		}
-		if !strings.Contains(resp.Prompt, tc.want) {
-			t.Fatalf("prompt for %s missing %q\nprompt:\n%s", tc.key, tc.want, resp.Prompt)
-		}
-		if !strings.Contains(resp.Prompt, tc.agentWant) {
-			t.Fatalf("prompt for %s missing configured agent body %q\nprompt:\n%s", tc.key, tc.agentWant, resp.Prompt)
-		}
-		if strings.Contains(out, tc.notWant) {
-			t.Fatalf("next output for %s still contains empty instruction payload\nbody:\n%s", tc.key, out)
-		}
+	rendered, err := templates.GetOrchestratorEngine().Render("epic/assessment.tmpl", map[string]string{
+		"id":        "E01",
+		"title":     "Epic prompt coverage",
+		"file_path": "docs/plan/epic.md",
+	})
+	if err != nil {
+		t.Fatalf("direct renderer check failed: %v", err)
+	}
+	if !strings.Contains(rendered, "ROUTE FIXTURE EPIC ASSESSMENT") {
+		t.Fatalf("direct renderer check missing assessment instructions:\n%s", rendered)
 	}
 }
 
@@ -138,6 +147,66 @@ func TestRunController_RendersRepresentativeDispatchPromptsFromWorkflowIndexBund
 	writeB036Config(t, projectDir, fixture)
 	setupB036Project(t, projectDir, dbPath, fixture)
 
+	configureB036ControllerProject(t, projectDir, dbPath, fixture)
+
+	ctx := context.Background()
+	actionSvcRoot, err := cli.GetActionService(ctx)
+	if err != nil {
+		t.Fatalf("GetActionService: %v", err)
+	}
+	workflowSvc := cli.GetWorkflowService()
+
+	for _, tc := range b036RunCases {
+		t.Run(tc.key, func(t *testing.T) {
+			dispatcher := &b036RecordingDispatcher{}
+			transitioner, err := buildTransitioner(ctx, tc.entityType)
+			if err != nil {
+				t.Fatalf("buildTransitioner(%s): %v", tc.entityType, err)
+			}
+			controller, err := runner.NewRunController(runner.RunControllerDeps{
+				Transitioner: transitioner,
+				Placeholders: buildPlaceholderGenerator(ctx, tc.entityType),
+				ActionSvc:    narrowActionServiceForEntity(actionSvcRoot, tc.entityType),
+				WorkflowSvc:  workflowSvc,
+				Dispatchers:  map[string]runner.AgentDispatcher{"": dispatcher},
+				PromptAssembler: runner.PromptAssemblerFunc(func(ctx context.Context, input runner.PromptAssemblyInput) (string, error) {
+					return assembleDispatchPrompt(input.Instruction, input.AgentType, input.Vars)
+				}),
+			})
+			if err != nil {
+				t.Fatalf("NewRunController: %v", err)
+			}
+
+			runB036Controller(t, ctx, controller, tc.key, tc.entityType, projectDir)
+			assertB036RunPrompt(t, dispatcher, tc.key, tc.instruction, tc.agentBody)
+
+		})
+	}
+}
+
+func runB036Controller(t *testing.T, ctx context.Context, controller *runner.RunController, key, entityType, projectDir string) {
+	t.Helper()
+	if _, err := controller.Run(ctx, key, runner.RunOptions{EntityType: entityType, WorkingDir: projectDir}); err != nil {
+		t.Fatalf("RunController.Run(%s): %v", key, err)
+	}
+}
+
+var b036RunCases = []struct {
+	key         string
+	entityType  string
+	instruction string
+	agentBody   string
+}{
+	{key: "E01", entityType: "epic", instruction: "ROUTE FIXTURE EPIC ASSESSMENT", agentBody: "ROUTE FIXTURE AGENT RESEARCHER"},
+	{key: "E01-F01", entityType: "feature", instruction: "ROUTE FIXTURE FEATURE ASSESSMENT", agentBody: "ROUTE FIXTURE AGENT PRODUCT MANAGER"},
+	{key: "T-E01-F01-001", entityType: "task", instruction: "ROUTE FIXTURE TASK DEVELOPMENT", agentBody: "ROUTE FIXTURE AGENT DEVELOPER"},
+	{key: "B001", entityType: "bug", instruction: "ROUTE FIXTURE BUG DEVELOPMENT", agentBody: "ROUTE FIXTURE AGENT DEVELOPER"},
+	{key: "CC-001", entityType: "change", instruction: "ROUTE FIXTURE CHANGE DEVELOPMENT", agentBody: "ROUTE FIXTURE AGENT DEVELOPER"},
+	{key: "TD-001", entityType: "tech_debt", instruction: "ROUTE FIXTURE TECH DEBT IN PROGRESS", agentBody: "ROUTE FIXTURE AGENT DEVELOPER"},
+}
+
+func configureB036ControllerProject(t *testing.T, projectDir, dbPath string, fixture testutil.WorkflowIndexFixture) {
+	t.Helper()
 	origWd, err := os.Getwd()
 	if err != nil {
 		t.Fatalf("getwd: %v", err)
@@ -168,62 +237,19 @@ func TestRunController_RendersRepresentativeDispatchPromptsFromWorkflowIndexBund
 	templates.SetConfiguredTemplateDir(fixture.ExpectedPromptsDir)
 	templates.SetConfiguredSharkDataPath(fixture.BundleRoot)
 
-	ctx := context.Background()
-	actionSvcRoot, err := cli.GetActionService(ctx)
-	if err != nil {
-		t.Fatalf("GetActionService: %v", err)
+}
+
+func assertB036RunPrompt(t *testing.T, dispatcher *b036RecordingDispatcher, key, instruction, agentBody string) {
+	t.Helper()
+	if len(dispatcher.inputs) != 1 {
+		t.Fatalf("dispatch count for %s = %d, want 1", key, len(dispatcher.inputs))
 	}
-	workflowSvc := cli.GetWorkflowService()
-
-	cases := []struct {
-		key         string
-		entityType  string
-		instruction string
-		agentBody   string
-	}{
-		{key: "E01", entityType: "epic", instruction: "ROUTE FIXTURE EPIC ASSESSMENT", agentBody: "ROUTE FIXTURE AGENT RESEARCHER"},
-		{key: "E01-F01", entityType: "feature", instruction: "ROUTE FIXTURE FEATURE ASSESSMENT", agentBody: "ROUTE FIXTURE AGENT PRODUCT MANAGER"},
-		{key: "T-E01-F01-001", entityType: "task", instruction: "ROUTE FIXTURE TASK DEVELOPMENT", agentBody: "ROUTE FIXTURE AGENT DEVELOPER"},
-		{key: "B001", entityType: "bug", instruction: "ROUTE FIXTURE BUG DEVELOPMENT", agentBody: "ROUTE FIXTURE AGENT DEVELOPER"},
-		{key: "CC-001", entityType: "change", instruction: "ROUTE FIXTURE CHANGE DEVELOPMENT", agentBody: "ROUTE FIXTURE AGENT DEVELOPER"},
-		{key: "TD-001", entityType: "tech_debt", instruction: "ROUTE FIXTURE TECH DEBT IN PROGRESS", agentBody: "ROUTE FIXTURE AGENT DEVELOPER"},
+	prompt := dispatcher.inputs[0].Instruction
+	if !strings.Contains(prompt, instruction) {
+		t.Fatalf("run prompt for %s missing status instruction %q\nprompt:\n%s", key, instruction, prompt)
 	}
-
-	for _, tc := range cases {
-		t.Run(tc.key, func(t *testing.T) {
-			dispatcher := &b036RecordingDispatcher{}
-			transitioner, err := buildTransitioner(ctx, tc.entityType)
-			if err != nil {
-				t.Fatalf("buildTransitioner(%s): %v", tc.entityType, err)
-			}
-			controller, err := runner.NewRunController(runner.RunControllerDeps{
-				Transitioner: transitioner,
-				Placeholders: buildPlaceholderGenerator(ctx, tc.entityType),
-				ActionSvc:    narrowActionServiceForEntity(actionSvcRoot, tc.entityType),
-				WorkflowSvc:  workflowSvc,
-				Dispatchers:  map[string]runner.AgentDispatcher{"": dispatcher},
-				PromptAssembler: runner.PromptAssemblerFunc(func(ctx context.Context, input runner.PromptAssemblyInput) (string, error) {
-					return assembleDispatchPrompt(input.Instruction, input.AgentType, input.Vars)
-				}),
-			})
-			if err != nil {
-				t.Fatalf("NewRunController: %v", err)
-			}
-
-			if _, err := controller.Run(ctx, tc.key, runner.RunOptions{EntityType: tc.entityType, WorkingDir: projectDir}); err != nil {
-				t.Fatalf("RunController.Run(%s): %v", tc.key, err)
-			}
-			if len(dispatcher.inputs) != 1 {
-				t.Fatalf("dispatch count for %s = %d, want 1", tc.key, len(dispatcher.inputs))
-			}
-			prompt := dispatcher.inputs[0].Instruction
-			if !strings.Contains(prompt, tc.instruction) {
-				t.Fatalf("run prompt for %s missing status instruction %q\nprompt:\n%s", tc.key, tc.instruction, prompt)
-			}
-			if !strings.Contains(prompt, tc.agentBody) {
-				t.Fatalf("run prompt for %s missing configured agent body %q\nprompt:\n%s", tc.key, tc.agentBody, prompt)
-			}
-		})
+	if !strings.Contains(prompt, agentBody) {
+		t.Fatalf("run prompt for %s missing configured agent body %q\nprompt:\n%s", key, agentBody, prompt)
 	}
 }
 
@@ -292,53 +318,25 @@ func runB036CLI(t *testing.T, projectDir, dbPath string, args ...string) string 
 	config.ClearWorkflowCache()
 	resetB036TemplateState()
 
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	rOut, wOut, err := testcapture.NewDrainingPipe()
-	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
-	}
-	rErr, wErr, err := testcapture.NewDrainingPipe()
-	if err != nil {
-		t.Fatalf("stderr pipe: %v", err)
-	}
-	os.Stdout = wOut
-	os.Stderr = wErr
-	defer func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-	}()
+	return captureB036Execution(t, testcapture.NewDrainingPipe, args, func() error {
+		cli.RootCmd.SetArgs(append([]string{"--config", filepath.Join(projectDir, ".sharkconfig.json"), "--db", dbPath}, args...))
+		return cli.RootCmd.Execute()
+	})
+}
 
-	cli.RootCmd.SetArgs(append([]string{"--config", filepath.Join(projectDir, ".sharkconfig.json"), "--db", dbPath}, args...))
-	execErr := cli.RootCmd.Execute()
-
-	if err := wOut.Close(); err != nil {
-		t.Fatalf("close stdout writer: %v", err)
-	}
-	if err := wErr.Close(); err != nil {
-		t.Fatalf("close stderr writer: %v", err)
-	}
-	outBytes, readOutErr := io.ReadAll(rOut)
-	errBytes, readErrErr := io.ReadAll(rErr)
-	if err := rOut.Close(); err != nil {
-		t.Errorf("close stdout reader: %v", err)
-	}
-	if err := rErr.Close(); err != nil {
-		t.Errorf("close stderr reader: %v", err)
-	}
-	if readOutErr != nil {
-		t.Fatalf("read shark stdout: %v", readOutErr)
-	}
-	if readErrErr != nil {
-		t.Fatalf("read shark stderr: %v", readErrErr)
+func captureB036Execution(t *testing.T, open testcapture.PipeOpener, args []string, execute func() error) string {
+	t.Helper()
+	out, stderr, execErr, captureErr := captureCommandStreams(open, execute)
+	if captureErr != nil {
+		t.Fatal(captureErr)
 	}
 	if execErr != nil {
-		t.Fatalf("shark %s failed: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), execErr, string(outBytes), string(errBytes))
+		t.Fatalf("shark %s failed: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), execErr, out, stderr)
 	}
-	if strings.Contains(string(errBytes), "agent body inline skipped") {
-		t.Fatalf("shark %s unexpectedly skipped fixture agent body:\n%s", strings.Join(args, " "), string(errBytes))
+	if strings.Contains(stderr, "agent body inline skipped") {
+		t.Fatalf("shark %s unexpectedly skipped fixture agent body:\n%s", strings.Join(args, " "), stderr)
 	}
-	return string(outBytes)
+	return out
 }
 
 func resetB036TemplateState() {

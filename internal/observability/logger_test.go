@@ -18,20 +18,19 @@ func TestInitLogger_Disabled_NoOutput(t *testing.T) {
 	}
 
 	// Capture stderr
-	origStderr := os.Stderr
-	r, w, err := testcapture.NewDrainingPipe()
+	defer slog.SetDefault(slog.Default())
+	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stderr = w
+	defer stop()
 
 	InitLogger(cfg)
 	slog.Info("this should not appear")
 	slog.Warn("this should not appear either")
 	slog.Error("even errors should be suppressed")
 
-	w.Close()
+	_ = stop()
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	os.Stderr = origStderr
 
 	assert.Empty(t, buf.String(), "disabled logger should produce no output")
 }
@@ -45,18 +44,17 @@ func TestInitLogger_Enabled_JSONFormat(t *testing.T) {
 	}
 
 	// Capture stderr
-	origStderr := os.Stderr
-	r, w, err := testcapture.NewDrainingPipe()
+	defer slog.SetDefault(slog.Default())
+	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stderr = w
+	defer stop()
 
 	InitLogger(cfg)
 	slog.Info("test message")
 
-	w.Close()
+	_ = stop()
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	os.Stderr = origStderr
 
 	output := buf.String()
 	assert.NotEmpty(t, output, "enabled logger should produce output")
@@ -75,18 +73,17 @@ func TestInitLogger_Enabled_TextFormat(t *testing.T) {
 		ServiceName: "test-svc",
 	}
 
-	origStderr := os.Stderr
-	r, w, err := testcapture.NewDrainingPipe()
+	defer slog.SetDefault(slog.Default())
+	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stderr = w
+	defer stop()
 
 	InitLogger(cfg)
 	slog.Info("text message")
 
-	w.Close()
+	_ = stop()
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	os.Stderr = origStderr
 
 	output := buf.String()
 	assert.NotEmpty(t, output)
@@ -103,19 +100,18 @@ func TestInitLogger_NoStdoutOutput(t *testing.T) {
 	}
 
 	// Capture stdout
-	origStdout := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	defer slog.SetDefault(slog.Default())
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stdout = w
+	defer stop()
 
 	InitLogger(cfg)
 	slog.Info("test stdout protection")
 	slog.Debug("debug message")
 
-	w.Close()
+	_ = stop()
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	os.Stdout = origStdout
 
 	assert.Empty(t, buf.String(), "logger must not write to stdout")
 }
@@ -143,39 +139,43 @@ func TestInitLogger_LogLevelFiltering(t *testing.T) {
 				ServiceName: "test",
 			}
 
-			origStderr := os.Stderr
-			r, w, err := testcapture.NewDrainingPipe()
+			defer slog.SetDefault(slog.Default())
+			r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 			require.NoError(t, err)
-			os.Stderr = w
+			defer stop()
 
 			InitLogger(cfg)
 			slog.Debug("DEBUG_MARKER")
 			slog.Info("INFO_MARKER")
 			slog.Warn("WARN_MARKER")
 
-			w.Close()
+			_ = stop()
 			var buf bytes.Buffer
 			_, _ = buf.ReadFrom(r)
-			os.Stderr = origStderr
 
 			output := buf.String()
 
-			if tt.debugVisible {
-				assert.Contains(t, output, "DEBUG_MARKER")
-			} else {
-				assert.NotContains(t, output, "DEBUG_MARKER")
-			}
-			if tt.infoVisible {
-				assert.Contains(t, output, "INFO_MARKER")
-			} else {
-				assert.NotContains(t, output, "INFO_MARKER")
-			}
-			if tt.warnVisible {
-				assert.Contains(t, output, "WARN_MARKER")
-			} else {
-				assert.NotContains(t, output, "WARN_MARKER")
-			}
+			assertLogLevelMarkers(t, output, tt.debugVisible, tt.infoVisible, tt.warnVisible)
 		})
+	}
+}
+
+func assertLogLevelMarkers(t *testing.T, output string, debugVisible, infoVisible, warnVisible bool) {
+	t.Helper()
+	if debugVisible {
+		assert.Contains(t, output, "DEBUG_MARKER")
+	} else {
+		assert.NotContains(t, output, "DEBUG_MARKER")
+	}
+	if infoVisible {
+		assert.Contains(t, output, "INFO_MARKER")
+	} else {
+		assert.NotContains(t, output, "INFO_MARKER")
+	}
+	if warnVisible {
+		assert.Contains(t, output, "WARN_MARKER")
+	} else {
+		assert.NotContains(t, output, "WARN_MARKER")
 	}
 }
 
@@ -187,18 +187,17 @@ func TestInitLogger_DefaultServiceName(t *testing.T) {
 		// ServiceName left empty
 	}
 
-	origStderr := os.Stderr
-	r, w, err := testcapture.NewDrainingPipe()
+	defer slog.SetDefault(slog.Default())
+	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stderr = w
+	defer stop()
 
 	InitLogger(cfg)
 	slog.Info("default name test")
 
-	w.Close()
+	_ = stop()
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	os.Stderr = origStderr
 
 	output := buf.String()
 	assert.Contains(t, output, "shark-task-manager")
@@ -314,10 +313,10 @@ func TestInitLogger_FileDestination_BadPath_FallsBackToStderr(t *testing.T) {
 	}
 
 	// Capture stderr
-	origStderr := os.Stderr
-	r, w, err := testcapture.NewDrainingPipe()
+	defer slog.SetDefault(slog.Default())
+	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stderr = w
+	defer stop()
 
 	closer := InitLoggerWithRoot(cfg, tmpDir)
 	if closer != nil {
@@ -325,10 +324,9 @@ func TestInitLogger_FileDestination_BadPath_FallsBackToStderr(t *testing.T) {
 	}
 	slog.Info("fallback-marker")
 
-	w.Close()
+	_ = stop()
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	os.Stderr = origStderr
 
 	output := buf.String()
 	// Must contain a raw warning (not via slog — no JSON wrapper required)

@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"strings"
 	"testing"
 )
@@ -14,18 +13,26 @@ import (
 // (`_, _ = fmt.Fprint*`) with a local rationale (coding-standards §Error Handling).
 // The errcheck config excludes fmt.Fprint*, so only this guard can tell the two apart.
 
+// A declaration and its format distinguish the two identical reap warnings
+// even when either one moves to another file.
 type advisorySite struct {
-	file, fn, marker string
+	fn, marker string
 }
 
-// advisorySites lists the fixed fingerprints. The run.go release/worktree-removal
-// sites and the next.go placeholder warning are still open (see B108 evidence,
-// "Revision 17 development"): editing those files trips whole-file limits.
 var advisorySites = []advisorySite{
-	{"sprint_assignment.go", "addSingleSprintEntity", "cmd.ErrOrStderr()"},
-	{"sharkdata_cmd.go", "runSharkInstallData", "failed to update .sharkconfig.json"},
-	{"sharkdata_cmd.go", "runSharkUpgrade", "failed to compute overrides status"},
-	{"sprint_lifecycle.go", "runSprintStart", "items have no sprint order"},
+	{"addSingleSprintEntity", "cmd.ErrOrStderr()"},
+	{"runSharkInstallData", "failed to update .sharkconfig.json"},
+	{"runSharkUpgrade", "failed to compute overrides status"},
+	{"runSprintStart", "items have no sprint order"},
+	{"warnUnresolvedPlaceholdersToStderr", "unresolved placeholders"},
+	{"teardown", "failed to release run claim"},
+	{"cleanup", "warning: %v"},
+	{"cleanup", "release checkout creator lock"},
+	{"retainForResume", "recovery state for"},
+	{"retainForResume", "has an outstanding research transition"},
+	{"retainForResume", "claim %s for a new active session"},
+	{"runApplyResult", "warning: %v"},
+	{"reapAfterResume", "warning: %v"},
 }
 
 func isFmtPrint(call *ast.CallExpr) bool {
@@ -56,15 +63,19 @@ func stmtCall(n ast.Node) (call *ast.CallExpr, discarded bool) {
 	return call, discarded
 }
 
-// hasRationale reports whether a comment ending within 3 lines above the call mentions the discard.
-func hasRationale(fset *token.FileSet, f *ast.File, line int) bool {
-	for _, cg := range f.Comments {
-		end := fset.Position(cg.End()).Line
-		if end < line && line-end <= 3 && strings.Contains(strings.ToLower(cg.Text()), "discard") {
-			return true
+// rationaleFor requires the comment to precede this write directly.
+func rationaleFor(file *ast.File, fset *token.FileSet, src []byte, stmt token.Position) string {
+	for _, comment := range file.Comments {
+		end := fset.Position(comment.End())
+		if end.Offset >= stmt.Offset || stmt.Line-end.Line > 3 {
+			continue
 		}
+		if !strings.Contains(strings.ToLower(comment.Text()), "discard") || strings.TrimSpace(string(src[end.Offset:stmt.Offset])) != "" {
+			continue
+		}
+		return string(src[fset.Position(comment.Pos()).Offset:end.Offset])
 	}
-	return false
+	return ""
 }
 
 func findFunc(f *ast.File, name string) *ast.FuncDecl {
@@ -76,73 +87,113 @@ func findFunc(f *ast.File, name string) *ast.FuncDecl {
 	return nil
 }
 
-// checkAdvisorySite returns the number of matching writes and a list of policy violations.
-func checkAdvisorySite(t *testing.T, src []byte, s advisorySite) (int, []string) {
+type advisoryWrite struct {
+	text      string
+	line      string
+	rationale string
+	discarded bool
+}
+
+func advisoryWrites(t *testing.T, src []byte, fn string) []advisoryWrite {
 	t.Helper()
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, s.file, src, parser.ParseComments)
+	f, err := parser.ParseFile(fset, fn+".go", src, parser.ParseComments)
 	if err != nil {
-		t.Fatalf("parse %s: %v", s.file, err)
+		t.Fatalf("parse %s: %v", fn, err)
 	}
-	fd := findFunc(f, s.fn)
-	if fd == nil {
-		return 0, nil
-	}
-	var found int
-	var problems []string
-	ast.Inspect(fd, func(n ast.Node) bool {
+	var writes []advisoryWrite
+	ast.Inspect(findFunc(f, fn), func(n ast.Node) bool {
 		call, discarded := stmtCall(n)
 		if call == nil || !isFmtPrint(call) {
 			return true
 		}
-		text := string(src[fset.Position(call.Pos()).Offset:fset.Position(call.End()).Offset])
-		if !strings.Contains(text, s.marker) {
-			return true
-		}
-		found++
-		switch {
-		case !discarded:
-			problems = append(problems, "bare write without explicit `_, _ =` discard: "+s.marker)
-		case !hasRationale(fset, f, fset.Position(call.Pos()).Line):
-			problems = append(problems, "explicit discard without rationale comment: "+s.marker)
-		}
+		start := fset.Position(call.Pos())
+		end := fset.Position(call.End())
+		stmt := fset.Position(n.Pos())
+		line := string(src[stmt.Offset:end.Offset])
+		rationale := rationaleFor(f, fset, src, stmt)
+		writes = append(writes, advisoryWrite{string(src[start.Offset:end.Offset]), line, rationale, discarded})
 		return true
 	})
-	return found, problems
+	return writes
 }
 
-func readProdSource(t *testing.T, name string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
+func advisoryPolicyProblems(writes []advisoryWrite, site advisorySite) (int, []string) {
+	var count int
+	var problems []string
+	for _, write := range writes {
+		matched := strings.Contains(write.text, site.marker)
+		if matched {
+			count++
+		} else if outsideAdvisoryPolicy(write, site.fn) {
+			continue
+		}
+		switch {
+		case !write.discarded:
+			problems = append(problems, "bare write without explicit discard: "+write.text)
+		case write.rationale == "":
+			problems = append(problems, "explicit discard without a local reason: "+write.text)
+		}
 	}
-	return b
+	return count, problems
+}
+
+func outsideAdvisoryPolicy(write advisoryWrite, fn string) bool {
+	if fn == "cleanup" && strings.Contains(write.text, "bug worktree retained for evidence and review") {
+		return true
+	}
+	// Admin human summaries are primary output. Additional warnings on
+	// those paths are advisory even if sent to stdout.
+	admin := fn == "runSharkInstallData" || fn == "runSharkUpgrade"
+	return admin && strings.HasPrefix(write.text, "fmt.Print") &&
+		!strings.Contains(strings.ToLower(write.text), "warning")
 }
 
 func TestB108_AdvisoryWritesDiscardExplicitlyWithRationale(t *testing.T) {
-	for _, s := range advisorySites {
-		n, problems := checkAdvisorySite(t, readProdSource(t, s.file), s)
-		if n != 1 {
-			t.Errorf("%s %s %q: expected exactly 1 matching write, found %d", s.file, s.fn, s.marker, n)
+	for _, site := range advisorySites {
+		writes := advisoryWrites(t, findProdDeclaration(t, site.fn).src, site.fn)
+		count, problems := advisoryPolicyProblems(writes, site)
+		if count != 1 {
+			t.Errorf("%s %q: expected one matching write, found %d", site.fn, site.marker, count)
 		}
-		for _, p := range problems {
-			t.Errorf("%s %s: %s", s.file, s.fn, p)
+		for _, problem := range problems {
+			t.Errorf("%s: %s", site.fn, problem)
 		}
 	}
 }
 
-// Counterfactual: restoring the bare call or dropping the rationale must fail the guard.
+// Restore each bare call and drop each rationale independently.
 func TestB108_AdvisoryGuardCounterfactuals(t *testing.T) {
-	for _, s := range advisorySites {
-		src := string(readProdSource(t, s.file))
-		bare := strings.ReplaceAll(src, "_, _ = fmt.", "fmt.")
-		if _, p := checkAdvisorySite(t, []byte(bare), s); len(p) == 0 {
-			t.Errorf("%s %q: bare-call overlay not detected", s.file, s.marker)
-		}
-		norat := strings.ReplaceAll(strings.ReplaceAll(src, "discarded", "kept"), "discard", "keep")
-		if _, p := checkAdvisorySite(t, []byte(norat), s); len(p) == 0 {
-			t.Errorf("%s %q: rationale-removal overlay not detected", s.file, s.marker)
+	for _, site := range advisorySites {
+		t.Run(site.fn+"/"+site.marker, func(t *testing.T) {
+			src := string(findProdDeclaration(t, site.fn).src)
+			writes := advisoryWrites(t, []byte(src), site.fn)
+			for _, w := range writes {
+				if strings.Contains(w.text, site.marker) {
+					checkAdvisoryMutations(t, src, site, w)
+					return
+				}
+			}
+			t.Fatal("could not find the write to mutate")
+		})
+	}
+}
+
+func checkAdvisoryMutations(t *testing.T, src string, site advisorySite, w advisoryWrite) {
+	t.Helper()
+	count, problems := advisoryPolicyProblems(advisoryWrites(t, []byte(src), site.fn), site)
+	if count != 1 || len(problems) != 0 {
+		t.Fatalf("guard on original: matching %d, problems %v", count, problems)
+	}
+	mutations := []string{
+		strings.Replace(src, w.line, w.text, 1),
+		strings.Replace(src, w.rationale, "", 1),
+		strings.Replace(src, w.line, w.line+"\n\tfmt.Fprintln(os.Stderr, \"introduced sibling advisory\")", 1),
+	}
+	for i, mutated := range mutations {
+		count, problems := advisoryPolicyProblems(advisoryWrites(t, []byte(mutated), site.fn), site)
+		if count != 1 || len(problems) == 0 {
+			t.Errorf("mutation %d: matching %d, problems %v", i+1, count, problems)
 		}
 	}
 }

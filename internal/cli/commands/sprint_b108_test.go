@@ -43,28 +43,21 @@ func b108Capture(t *testing.T, cmd *cobra.Command, args []string) (string, strin
 
 func b108CaptureRun(t *testing.T, run func() error) (string, string, error) {
 	t.Helper()
-	oldOut, oldErr := os.Stdout, os.Stderr
-	outR, outW, err := testcapture.NewDrainingPipe()
-	require.NoError(t, err)
-	defer func() { _ = outW.Close(); _ = outR.Close() }()
-	errR, errW, err := testcapture.NewDrainingPipe()
-	require.NoError(t, err)
-	defer func() { _ = errW.Close(); _ = errR.Close() }()
-	os.Stdout, os.Stderr = outW, errW
-	oldWarning, oldSuccess, oldInfo := pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer
-	pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer = outW, outW, outW
-	defer func() {
-		os.Stdout, os.Stderr = oldOut, oldErr
-		pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer = oldWarning, oldSuccess, oldInfo
-	}()
-	runErr := run()
-	require.NoError(t, outW.Close())
-	require.NoError(t, errW.Close())
-	out, err := io.ReadAll(outR)
-	require.NoError(t, err)
-	stderr, err := io.ReadAll(errR)
-	require.NoError(t, err)
-	return string(out), string(stderr), runErr
+	return b108CaptureWithPipe(t, testcapture.NewDrainingPipe, run)
+}
+
+func b108CaptureWithPipe(t *testing.T, open testcapture.PipeOpener, run func() error) (string, string, error) {
+	t.Helper()
+	stdout, stderr, runErr, captureErr := captureCommandStreams(open, func() error {
+		oldWarning, oldSuccess, oldInfo := pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer
+		pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer = os.Stdout, os.Stdout, os.Stdout
+		defer func() {
+			pterm.Warning.Writer, pterm.Success.Writer, pterm.Info.Writer = oldWarning, oldSuccess, oldInfo
+		}()
+		return run()
+	})
+	require.NoError(t, captureErr)
+	return stdout, stderr, runErr
 }
 
 func TestB108_CapturePreservesCommandErrorWriter(t *testing.T) {
@@ -72,11 +65,10 @@ func TestB108_CapturePreservesCommandErrorWriter(t *testing.T) {
 	require.Same(t, os.Stderr, root.ErrOrStderr(), "root must start with the default stderr")
 	_, _, err := b108CaptureRun(t, func() error { return nil })
 	require.NoError(t, err)
-	previous := os.Stderr
-	reader, replacement, err := testcapture.NewDrainingPipe()
+	_, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stderr = replacement
-	defer func() { os.Stderr = previous; replacement.Close(); reader.Close() }()
+	defer stop()
+	replacement := os.Stderr
 	require.Same(t, replacement, root.ErrOrStderr(), "root must continue to resolve stderr dynamically")
 
 	cmd := &cobra.Command{}
@@ -237,7 +229,7 @@ func TestB108_BulkJSONAndHuman(t *testing.T) {
 	old := *cli.GlobalConfig
 	defer func() { *cli.GlobalConfig = old }()
 	cli.GlobalConfig.NoColor = true
-	result := &services.BulkAddResult{AddedByType: map[string]int{"task": 2, "bug": 3}, SkippedByType: map[string]int{"task": 1}, CapacityWarnings: []*services.CapacityWarning{{AgentType: "backend", Capacity: 30, Allocated: 35}}}
+	result := b108BulkFixture()
 	var inputs []services.BulkAddInput
 	mock := &MockSprintService{BulkAddToSprintFunc: func(_ context.Context, input services.BulkAddInput) (*services.BulkAddResult, error) {
 		inputs = append(inputs, input)
@@ -252,11 +244,7 @@ func TestB108_BulkJSONAndHuman(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stderr)
 	require.Equal(t, []services.BulkAddInput{{SprintKey: "S024", FeatureKey: "E07-F01", OverrideReason: b108OverrideReason}}, inputs)
-	dec := json.NewDecoder(bytes.NewBufferString(out))
-	var got map[string]interface{}
-	require.NoError(t, dec.Decode(&got))
-	require.Equal(t, io.EOF, dec.Decode(&struct{}{}))
-	require.Equal(t, map[string]interface{}{"AddedByType": map[string]interface{}{"task": float64(2), "bug": float64(3)}, "SkippedByType": map[string]interface{}{"task": float64(1)}, "CapacityWarnings": []interface{}{map[string]interface{}{"AgentType": "backend", "Capacity": float64(30), "Allocated": float64(35)}}}, got)
+	assertB108BulkJSON(t, out)
 	cli.GlobalConfig.JSON = false
 	out, stderr, err = b108Capture(t, cmd, []string{"S024"})
 	require.NoError(t, err)

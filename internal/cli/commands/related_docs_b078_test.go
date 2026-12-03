@@ -12,7 +12,6 @@ import (
 	repoerr "github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/spf13/cobra"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -223,28 +222,13 @@ func newRelatedDocsHandlerCommand(t *testing.T, handler func(*cobra.Command, []s
 
 func captureRelatedDocsHandlerOutput(t *testing.T, run func() error) (string, error) {
 	t.Helper()
-	reader, writer, err := testcapture.NewDrainingPipe()
+	reader, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	if err != nil {
 		return "", err
 	}
-	originalStdout := os.Stdout
-	os.Stdout = writer
-	writerClosed, readerClosed := false, false
-	defer func() {
-		os.Stdout = originalStdout
-		if !readerClosed {
-			assert.NoError(t, reader.Close(), "close captured stdout reader")
-		}
-		if !writerClosed {
-			assert.NoError(t, writer.Close(), "close captured stdout writer")
-		}
-	}()
+	defer stop()
 	runErr := run()
-	closeErr := writer.Close()
-	writerClosed = true
-	os.Stdout = originalStdout
+	closeErr := stop()
 	output, readErr := io.ReadAll(reader)
-	readerErr := reader.Close()
-	readerClosed = true
-	return string(output), errors.Join(runErr, closeErr, readErr, readerErr)
+	return string(output), errors.Join(runErr, closeErr, readErr)
 }

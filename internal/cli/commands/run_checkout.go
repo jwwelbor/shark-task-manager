@@ -45,7 +45,8 @@ func (c *runCheckout) cleanup(warn io.Writer, projectRoot string, result *runner
 	}
 	if c.active != nil {
 		if err := c.active.Close(); err != nil {
-			fmt.Fprintf(warn, "warning: release checkout creator lock for %s: %v\n", c.path, err)
+			// Discard the advisory write error so cleanup can continue after close fails.
+			_, _ = fmt.Fprintf(warn, "warning: release checkout creator lock for %s: %v\n", c.path, err)
 		}
 	}
 	if result != nil && result.Outstanding != nil {
@@ -55,18 +56,22 @@ func (c *runCheckout) cleanup(warn io.Writer, projectRoot string, result *runner
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := c.cleanupOwned(ctx, projectRoot); err != nil {
-		fmt.Fprintf(warn, "warning: %v\n", err)
+		// Discard the advisory write error so the completed run result remains intact.
+		_, _ = fmt.Fprintf(warn, "warning: %v\n", err)
 	}
 }
 
 // retainForResume keeps the checkout and tells the operator how to finish.
 func (c *runCheckout) retainForResume(warn io.Writer, o *runner.OutstandingTransition) {
 	if o.RecoveryUncertain {
-		fmt.Fprintf(warn, "worktree retained: recovery state for %s (run %s) is uncertain; inspect parent run records before resuming; checkout %s\n", o.EntityKey, o.RunID, o.CheckoutPath)
+		// Discard the write error because checkout retention already took effect.
+		_, _ = fmt.Fprintf(warn, "worktree retained: recovery state for %s (run %s) is uncertain; inspect parent run records before resuming; checkout %s\n", o.EntityKey, o.RunID, o.CheckoutPath)
 		return
 	}
-	fmt.Fprintf(warn, "worktree retained: accepted result for %s (run %s) has an outstanding research transition; checkout %s\n", o.EntityKey, o.RunID, o.CheckoutPath)
-	fmt.Fprintf(warn, "claim %s for a new active session, then resume: shark run %s --resume-run=%s --session=<active-session-id>\n", o.EntityKey, o.EntityKey, o.RunID)
+	// Discard the write error because checkout retention already took effect.
+	_, _ = fmt.Fprintf(warn, "worktree retained: accepted result for %s (run %s) has an outstanding research transition; checkout %s\n", o.EntityKey, o.RunID, o.CheckoutPath)
+	// Discard the write error because resume guidance does not change the saved result.
+	_, _ = fmt.Fprintf(warn, "claim %s for a new active session, then resume: shark run %s --resume-run=%s --session=<active-session-id>\n", o.EntityKey, o.EntityKey, o.RunID)
 }
 
 func (c *runCheckout) publishOwner(ctx context.Context, projectRoot string) error {
@@ -131,6 +136,7 @@ func reapAfterResume(ctx context.Context, projectRoot, runID string, out *resume
 		return
 	}
 	if err := reapCreatedCheckout(ctx, runner.NewGitWorktreeCreator(), projectRoot, runID); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+		// Discard the write error because the resumed transition already took effect.
+		_, _ = fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 	}
 }

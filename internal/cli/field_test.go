@@ -17,17 +17,15 @@ import (
 // captureStdout captures stdout output from a function call
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
-	oldStdout := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
 	}
-	os.Stdout = w
+	defer stop()
 
 	fn()
 
-	w.Close()
-	os.Stdout = oldStdout
+	_ = stop()
 
 	var buf bytes.Buffer
 	if _, err := io.Copy(&buf, r); err != nil {

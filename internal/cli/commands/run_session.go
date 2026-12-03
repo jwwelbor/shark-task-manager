@@ -122,7 +122,8 @@ func (s *runInvocation) teardown(ctx context.Context, warn io.Writer) {
 			outcome = s.result.Outcome
 		}
 		if err := s.lease.Release(outcome); err != nil {
-			fmt.Fprintf(warn, "warning: failed to release run claim for %s: %v\n", s.key, err)
+			// Discard the advisory write error so teardown can finish after release fails.
+			_, _ = fmt.Fprintf(warn, "warning: failed to release run claim for %s: %v\n", s.key, err)
 		}
 	}
 	r := s.result
