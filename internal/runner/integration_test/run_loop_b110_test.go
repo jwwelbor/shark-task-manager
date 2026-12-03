@@ -159,8 +159,7 @@ func TestB110_RunLoop_GuardedReplay(t *testing.T) {
 	tr := &b110Transitioner{EntityTransitioner: svc}
 	disp.beforeReply = func(launch int) {
 		if launch == 2 {
-			b110AssertReplayWrites(t, env, session)
-			t.Log("B110_WITNESS continuation.replay-pre")
+			t.Run("pre", func(t *testing.T) { b110AssertReplayWrites(t, env, session) })
 		}
 	}
 	result := b110Run(t, context.Background(), env, tr, disp, session)
@@ -170,8 +169,7 @@ func TestB110_RunLoop_GuardedReplay(t *testing.T) {
 	b110Observe(t, "continuation.replay-stop", b110Stop{"failed", "development",
 		fmt.Sprintf("transition to draft failed: %v", services.ErrAdvanceGuardRepeatRejected)}, b110Stopped(result))
 	b110Observe(t, "continuation.replay-launches", 2, disp.launches)
-	b110AssertReplayWrites(t, env, session)
-	t.Log("B110_WITNESS continuation.replay-post")
+	t.Run("post", func(t *testing.T) { b110AssertReplayWrites(t, env, session) })
 }
 
 func b110AssertReplayWrites(t *testing.T, env *Env, session string) {

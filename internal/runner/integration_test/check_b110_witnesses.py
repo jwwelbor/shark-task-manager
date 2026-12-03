@@ -124,9 +124,10 @@ INVENTORY = {
              "task.production-ledger", *both_histories("continuation.history")),
         task("RunLoop_RepeatedFailContinuesUntilCancelled", "continuation.cancel", "continuation.cancel-launches",
              "task.stored-status", *both_histories("continuation.cancel-history")),
-        task("RunLoop_GuardedReplay", "continuation.replay-stop", "continuation.replay-launches", "continuation.replay-attempt", "continuation.replay-pre", "continuation.replay-post",
-             *both_histories("continuation.replay-history"), "continuation.replay-ledger",
-             "task.stored-status", "task.single-note", "task.note-link", "task.note-content"),
+        task("RunLoop_GuardedReplay", "continuation.replay-stop", "continuation.replay-launches", "continuation.replay-attempt"),
+        *[task(f"RunLoop_GuardedReplay/{phase}", *both_histories("continuation.replay-history"),
+               "continuation.replay-ledger", "task.stored-status", "task.single-note", "task.note-link", "task.note-content")
+          for phase in ("pre", "post")],
     ],
     "09 dispatcher, model and checkout": [
         witness("runner", "TestB110_ParentAndCascadeChildDispatchInputs", "dispatch.parent", "dispatch.cascade-child",
