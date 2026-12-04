@@ -231,10 +231,11 @@ func (s *candidateSnapshot) runtimeProject(ctx context.Context, projectRoot stri
 	}
 	projectCommon, err := s.commonDir(ctx, resolved)
 	if err != nil {
-		if strings.Contains(err.Error(), "not a git repository") {
+		if absentErr := proveNoProjectRepository(ctx, resolved, err); absentErr == nil {
 			return "", nil
+		} else {
+			return "", fmt.Errorf("identify runtime project repository: %w", absentErr)
 		}
-		return "", fmt.Errorf("identify runtime project repository: %w", err)
 	}
 	checkoutCommon, err := s.commonDir(ctx, s.root)
 	if err != nil {
