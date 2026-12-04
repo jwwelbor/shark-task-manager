@@ -64,6 +64,8 @@ func TestB106_O9_CascadeDoesNotEchoDecodedOutcomeValue(t *testing.T) {
 	require.NotContains(t, result.Error, "private-worker-marker")
 	require.Empty(t, childTransitions.targets)
 	require.NotNil(t, childResult)
+	require.Zero(t, childResult.StagesCompleted)
+	require.Zero(t, result.StagesCompleted)
 	require.NotContains(t, childResult.Error, "private-worker-marker")
 	require.Empty(t, childResult.Stages[0].OutputSummary)
 }

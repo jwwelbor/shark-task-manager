@@ -128,7 +128,7 @@ func TestB106_O9_ConflictDiagnosticsUsePinnedOutcomeVocabulary(t *testing.T) {
 	deps.Dispatchers = map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{cmdFactory: helperCommand(t, "stdout", string(encoded)), lookPathFunc: successLookPath}}
 	result := b099Run(t, deps, RunOptions{EntityType: "task"}, b099Want{
 		outcome: "failed", final: "in_progress", errText: "conflicting outcome lines: first pass, second unrecognized outcome",
-		phase: "outcome", completed: 1, stages: 1,
+		phase: "outcome", completed: 0, stages: 1,
 	})
 	require.NotContains(t, result.Error, "future-only-marker")
 	require.Empty(t, result.Stages[0].OutputSummary)
@@ -149,6 +149,7 @@ func b106LegacyReply(t *testing.T, entity, reply, target, errText string) {
 	require.NoError(t, err)
 	if errText != "" {
 		require.Equal(t, "failed", result.Outcome)
+		require.Zero(t, result.StagesCompleted)
 		require.Equal(t, errText, result.Error)
 		require.Empty(t, result.Stages[0].OutputSummary)
 		require.Empty(t, transitioner.targets)

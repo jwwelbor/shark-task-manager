@@ -260,6 +260,7 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 }
 
 func (c *RunController) failDecodedOutcome(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, dispatchResult *DispatchResult, cause error) stageOutcome {
+	stage.result.StagesCompleted--
 	if len(stage.result.Stages) > 0 {
 		stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
 	}
