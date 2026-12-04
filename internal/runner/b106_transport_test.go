@@ -117,10 +117,33 @@ func TestB106_A1_TransportMatrix(t *testing.T) {
 		})
 	}
 	d := &ClaudeDispatcher{cmdFactory: helperCommand(t, "stdout", reply), lookPathFunc: successLookPath}
-	result, err := d.Dispatch(context.Background(), DispatchInput{EntityType: "bug", ResultContract: resultContractGateResultV1})
+	gateInput := DispatchInput{EntityType: "bug", ResultContract: resultContractGateResultV1}
+	command, err := d.BuildCommand(gateInput)
+	require.NoError(t, err)
+	args := buildClaudeArgs(gateInput)
+	require.True(t, containsConsecutive(args, "--output-format", "text"))
+	require.Contains(t, command, "--output-format text")
+	result, err := d.Dispatch(context.Background(), gateInput)
 	require.NoError(t, err)
 	require.Nil(t, result.WorkerReply)
 	require.Equal(t, reply, result.Reply())
+}
+
+func TestB106_O6_ClaudeTransportSelector(t *testing.T) {
+	for _, tc := range []struct {
+		name, entity, contract, want string
+	}{
+		{name: "bug legacy", entity: "bug", contract: "legacy", want: "json"},
+		{name: "bug structured gate", entity: "bug", contract: resultContractGateResultV1, want: "text"},
+		{name: "task gate contract", entity: "task", contract: resultContractGateResultV1, want: "json"},
+		{name: "question legacy", entity: "question", contract: "legacy", want: "json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := DispatchInput{EntityType: tc.entity, ResultContract: tc.contract}
+			require.Equal(t, tc.want, claudeOutputFormat(input))
+			require.True(t, containsConsecutive(buildClaudeArgs(input), "--output-format", tc.want))
+		})
+	}
 }
 
 func TestB106_A6_FailureTranscriptIsolation(t *testing.T) {
