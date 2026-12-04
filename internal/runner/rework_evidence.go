@@ -122,11 +122,9 @@ func normalizeGateResult(value any) (any, error) {
 		slices.Sort(result.Findings[i].AffectedIDs)
 		slices.Sort(result.Findings[i].EvidencePointers)
 	}
-	slices.SortFunc(result.Findings, func(a, b gateresult.Finding) int {
-		aJSON, _ := json.Marshal(a)
-		bJSON, _ := json.Marshal(b)
-		return bytes.Compare(aJSON, bJSON)
-	})
+	if result.Findings, err = sortedByEncoding(result.Findings); err != nil {
+		return nil, fmt.Errorf("order findings: %w", err)
+	}
 	canonical, err := json.Marshal(result)
 	if err != nil {
 		return nil, err
@@ -142,10 +140,10 @@ func normalizeGateResult(value any) (any, error) {
 
 // sortedByEncoding orders values by their canonical JSON, whose map keys
 // encoding/json already sorts.
-func sortedByEncoding(values []any) ([]any, error) {
+func sortedByEncoding[T any](values []T) ([]T, error) {
 	type entry struct {
 		encoded []byte
-		value   any
+		value   T
 	}
 	entries := make([]entry, len(values))
 	for i, value := range values {
@@ -156,7 +154,7 @@ func sortedByEncoding(values []any) ([]any, error) {
 		entries[i] = entry{encoded, value}
 	}
 	slices.SortFunc(entries, func(a, b entry) int { return bytes.Compare(a.encoded, b.encoded) })
-	out := make([]any, len(entries))
+	out := make([]T, len(entries))
 	for i, e := range entries {
 		out[i] = e.value
 	}

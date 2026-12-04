@@ -122,15 +122,17 @@ func gateStageRunID(runID, entityKey string, stageN int) string {
 // Run() main loop (the `for c.runStage(ctx, loop)` loop in
 // controller_run.go) keeps dispatching further stages for the SAME
 // entity and claim/lease session while this invocation has another stage.
-// A terminal target or stalled bug ends the invocation, as stopsRun decides.
+// The invocation ends on a terminal target or stalled bug, as stopsRun
+// decides, and when the repeat guard halts: an applied rework route that
+// repeats without progress, or whose progress cannot be identified (B092).
 // Confirming retirement (which releases the lease via
 // gatepersist.Coordinator's Lease.Release)
 // unconditionally on the first gate stage would free the lease while later
 // stages are still about to dispatch agents against the same entity,
 // exactly the cross-stage lease-lifetime bug the UAT report identified.
 // So: ingest once with RetirementConfirmed: false to learn the resolved
-// target status, then — only if `stopsRun` says the invocation will stop
-// (terminal target or stalled bug) — ingest again with
+// target status, then — only if `stopsRun` or the repeat guard says the
+// invocation will stop — ingest again with
 // RetirementConfirmed: true to finalize retirement. The second call is safe
 // and non-duplicating: per
 // gatepersist.Coordinator.Persist's PersistenceStateTransitioned branch, it

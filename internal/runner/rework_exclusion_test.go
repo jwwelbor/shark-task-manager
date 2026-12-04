@@ -6,8 +6,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,23 +105,11 @@ func TestB092_C24_OtherCheckoutsStayInIdentity(t *testing.T) {
 	}
 }
 
-// registerBeforeListing puts a git in front of the real one that adds a run
-// worktree immediately before the first untracked listing.
+// registerBeforeListing adds a run worktree immediately before the first
+// untracked listing.
 func registerBeforeListing(t *testing.T, repo, dir string) {
 	t.Helper()
-	real, err := exec.LookPath("git")
-	require.NoError(t, err)
-	bin := t.TempDir()
-	marker := filepath.Join(bin, "registered")
-	script := fmt.Sprintf(`#!/bin/sh
-case " $* " in
-*" ls-files "*"--others"*)
-	[ -e '%[1]s' ] || { : > '%[1]s'; '%[2]s' -C '%[3]s' worktree add -q --detach '%[4]s' || exit 99; } ;;
-esac
-exec '%[2]s' "$@"
-`, marker, real, repo, dir)
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	hookListing(t, 1, repo, "worktree add -q --detach '"+dir+"'")
 }
 
 var untrackedInventories = map[string]func(t *testing.T, root string) string{

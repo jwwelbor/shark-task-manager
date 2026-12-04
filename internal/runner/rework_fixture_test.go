@@ -4,8 +4,13 @@ package runner
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // isolateGit keeps the operator's Git configuration out of a fixture.
@@ -22,6 +27,27 @@ func addSubmodule(t *testing.T, repo, name string) string {
 	reworkGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, name)
 	reworkGit(t, repo, "commit", "-qm", "add "+name)
 	return filepath.Join(repo, name)
+}
+
+// hookListing puts a git in front of the real one that runs `git <command>` in
+// repo immediately before the nth untracked listing.
+func hookListing(t *testing.T, nth int, repo, command string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin := t.TempDir()
+	script := fmt.Sprintf(`#!/bin/sh
+case " $* " in
+*" ls-files "*"--others"*)
+	echo >> '%[1]s'
+	if [ "$(wc -l < '%[1]s')" -eq %[2]d ]; then
+		'%[3]s' -C '%[4]s' -c user.name=t -c user.email=t@example.invalid %[5]s || exit 99
+	fi ;;
+esac
+exec '%[3]s' "$@"
+`, filepath.Join(bin, "listings"), nth, real, repo, command)
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // nestedRepo is a committed repository embedded, untracked, in another.

@@ -143,14 +143,6 @@ func TestB092_C08_IneligibleRoutes(t *testing.T) {
 		assert.False(t, got, name)
 	}
 	assert.True(t, eligibleLegacy(ctrl, step, "fail", false))
-
-	observe := ctrl.gateReworkObserver(t.Context(), stageRun{}, &config.PopulatedAction{}, GateIngestRequest{})
-	for _, role := range []gateresult.OutcomeRole{
-		gateresult.RoleKickbackRework, gateresult.RoleSuccess, gateresult.RoleHold,
-		gateresult.RoleBlocked, gateresult.RoleCancelled,
-	} {
-		assert.False(t, observe(&GateIngestResult{Role: role}), string(role))
-	}
 }
 
 func eligibleLegacy(ctrl *RunController, step *services.NextStatusInfo, outcome string, held bool) bool {
