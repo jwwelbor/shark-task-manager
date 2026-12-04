@@ -699,10 +699,9 @@ func TestSprintVelocity_UnsizedCompletedInJSONOutput(t *testing.T) {
 	cli.GlobalConfig.JSON = true
 
 	var jsonBuf bytes.Buffer
-	origOut := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -710,8 +709,7 @@ func TestSprintVelocity_UnsizedCompletedInJSONOutput(t *testing.T) {
 
 	runErr := runSprintVelocity(cmd, []string{})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	jsonBuf.ReadFrom(r)
 
 	assert.NoError(t, runErr)
@@ -748,10 +746,9 @@ func TestSprintVelocity_JSONSchema(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -759,8 +756,7 @@ func TestSprintVelocity_JSONSchema(t *testing.T) {
 
 	runErr := runSprintVelocity(cmd, []string{})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
@@ -769,6 +765,10 @@ func TestSprintVelocity_JSONSchema(t *testing.T) {
 	var result map[string]interface{}
 	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &result))
 
+	assertVelocityJSONSchema(t, result)
+}
+
+func assertVelocityJSONSchema(t *testing.T, result map[string]interface{}) {
 	// Verify top-level schema
 	assert.Contains(t, result, "sprints")
 	assert.Contains(t, result, "trailing_average")
@@ -815,30 +815,36 @@ func TestSprintBurndown_ASCIIOnlyHumanOutput(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
 	runErr := runSprintBurndown(cmd, []string{"S024"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
 	assert.NoError(t, runErr)
 
 	output := buf.String()
+	assertBurndownNoBlockCharacters(t, output)
+	assertBurndownPrintableCharacters(t, output)
+}
+
+func assertBurndownNoBlockCharacters(t *testing.T, output string) {
 	// Verify no Unicode block elements (U+2580–U+259F) are present
 	for _, r := range output {
 		if r >= 0x2580 && r <= 0x259F {
 			t.Errorf("Unicode block char found in human output: U+%04X (%s)", r, string(r))
 		}
 	}
+}
+
+func assertBurndownPrintableCharacters(t *testing.T, output string) {
 	// Verify only printable ASCII + common Unicode (em-dash U+2014 is allowed)
 	for _, r := range output {
 		if r > unicode.MaxASCII && r != 0x2014 && r != '\n' && r != '\t' {
@@ -878,18 +884,16 @@ func TestSprintBurndown_JSONSchema(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
 	runErr := runSprintBurndown(cmd, []string{"S024"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
@@ -944,18 +948,16 @@ func TestSprintBurndown_FutureDaysDash(t *testing.T) {
 	defer pterm.SetDefaultOutput(os.Stdout)
 
 	// Also capture plain fmt.Printf output via os.Stdout pipe.
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
 	runErr := runSprintBurndown(cmd, []string{"S024"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var stdoutBuf bytes.Buffer
 	stdoutBuf.ReadFrom(r)
 
@@ -996,17 +998,15 @@ func TestPrintSummaryTable_NilSizeWithNonNilCount(t *testing.T) {
 	}
 
 	// Redirect stdout so Printf output does not pollute test output.
-	origOut := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stdout = w
+	defer stop()
 
 	assert.NotPanics(t, func() {
 		_ = printSummaryTable(result, true)
 	})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
@@ -1029,17 +1029,15 @@ func TestPrintSummaryDetailed_WritesBothSections(t *testing.T) {
 		RemovedMidSprintSize:  &removedSize,
 	}
 
-	origOut := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stdout = w
+	defer stop()
 
 	assert.NotPanics(t, func() {
 		printSummaryDetailed(result)
 	})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
@@ -1050,17 +1048,15 @@ func TestPrintSummaryDetailed_WritesBothSections(t *testing.T) {
 }
 
 func TestPrintSummarySections(t *testing.T) {
-	origOut := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stdout = w
+	defer stop()
 
 	assert.NoError(t, printCycleTime([]services.PhaseTime{{Phase: "done", AverageDays: 2.5}}))
 	assert.NoError(t, printSizeDistribution([]services.SizeBand{{Label: "M", Count: 3}}))
 	assert.NoError(t, printCarryover([]services.CarryoverEntity{{Key: "T-1", EntityType: "task"}}))
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
@@ -1102,10 +1098,9 @@ func TestSprintSummary_JSONSchemaDetailedFalse(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -1113,8 +1108,7 @@ func TestSprintSummary_JSONSchemaDetailedFalse(t *testing.T) {
 
 	runErr := runSprintSummary(cmd, []string{"S024"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
@@ -1124,6 +1118,10 @@ func TestSprintSummary_JSONSchemaDetailedFalse(t *testing.T) {
 	var raw map[string]interface{}
 	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &raw))
 
+	assertSummaryBaseAndNullFields(t, raw)
+}
+
+func assertSummaryBaseAndNullFields(t *testing.T, raw map[string]interface{}) {
 	// Base fields must be present
 	assert.Contains(t, raw, "sprint_key")
 	assert.Contains(t, raw, "sprint_name")
@@ -1159,7 +1157,37 @@ func TestSprintSummary_JSONSchemaDetailedFalse(t *testing.T) {
 
 func TestSprintSummary_JSONSchemaDetailedTrueNilPhase(t *testing.T) {
 	// TC-S-08: Even when detailed=true, if CycleTimeByPhase=nil it must be null in JSON.
-	mock := &MockSprintAnalyticsService{
+	mock := newNilPhaseSummaryMock(t)
+	cleanup := setupAnalyticsTest(t, mock)
+	defer cleanup()
+
+	origJSON := cli.GlobalConfig.JSON
+	defer func() { cli.GlobalConfig.JSON = origJSON }()
+	cli.GlobalConfig.JSON = true
+
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
+	require.NoError(t, err)
+	defer stop()
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.Flags().Bool("detailed", false, "")
+	cmd.Flags().Set("detailed", "true")
+
+	runErr := runSprintSummary(cmd, []string{"S024"})
+
+	_ = stop()
+	var jsonBuf bytes.Buffer
+	jsonBuf.ReadFrom(r)
+
+	assert.NoError(t, runErr)
+
+	assertSummaryWithNilPhase(t, jsonBuf)
+
+}
+
+func newNilPhaseSummaryMock(t *testing.T) *MockSprintAnalyticsService {
+	return &MockSprintAnalyticsService{
 		GetSummaryFunc: func(ctx context.Context, sprintKey string, detailed bool) (*services.SprintSummaryResult, error) {
 			assert.True(t, detailed)
 			addedCount := 1
@@ -1188,32 +1216,9 @@ func TestSprintSummary_JSONSchemaDetailedTrueNilPhase(t *testing.T) {
 			}, nil
 		},
 	}
-	cleanup := setupAnalyticsTest(t, mock)
-	defer cleanup()
+}
 
-	origJSON := cli.GlobalConfig.JSON
-	defer func() { cli.GlobalConfig.JSON = origJSON }()
-	cli.GlobalConfig.JSON = true
-
-	r, w, err := testcapture.NewDrainingPipe()
-	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
-
-	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
-	cmd.Flags().Bool("detailed", false, "")
-	cmd.Flags().Set("detailed", "true")
-
-	runErr := runSprintSummary(cmd, []string{"S024"})
-
-	w.Close()
-	os.Stdout = origOut
-	var jsonBuf bytes.Buffer
-	jsonBuf.ReadFrom(r)
-
-	assert.NoError(t, runErr)
-
+func assertSummaryWithNilPhase(t *testing.T, jsonBuf bytes.Buffer) {
 	var raw map[string]interface{}
 	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &raw))
 
@@ -1358,10 +1363,9 @@ func TestSprintAdd_JSONOutputContainsAssignmentFields(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -1373,13 +1377,16 @@ func TestSprintAdd_JSONOutputContainsAssignmentFields(t *testing.T) {
 
 	runErr := runSprintAdd(cmd, []string{"S024", "E07-F01-001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
 	assert.NoError(t, runErr)
 
+	assertAssignmentJSONFields(t, jsonBuf)
+}
+
+func assertAssignmentJSONFields(t *testing.T, jsonBuf bytes.Buffer) {
 	var result map[string]interface{}
 	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &result))
 
@@ -1458,18 +1465,16 @@ func TestSprintRemove_JSONOutput(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
 	runErr := runSprintRemove(cmd, []string{"S024", "E07-F01-001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
@@ -1517,10 +1522,9 @@ func TestSprintBacklog_JSONOutputEntityTypeOnEveryItem(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -1529,13 +1533,16 @@ func TestSprintBacklog_JSONOutputEntityTypeOnEveryItem(t *testing.T) {
 
 	runErr := runSprintBacklog(cmd, []string{"S024"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
 	assert.NoError(t, runErr)
 
+	assertBacklogJSONEntityTypes(t, jsonBuf)
+}
+
+func assertBacklogJSONEntityTypes(t *testing.T, jsonBuf bytes.Buffer) {
 	var result map[string]interface{}
 	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &result))
 
@@ -1623,10 +1630,9 @@ func TestSprintAdd_CapacityWarningEmittedBeforeSuccess(t *testing.T) {
 	// instead of pterm (which writes to its own internal writer, not the redirected os.Stdout).
 	cli.GlobalConfig.NoColor = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -1639,11 +1645,14 @@ func TestSprintAdd_CapacityWarningEmittedBeforeSuccess(t *testing.T) {
 	// No error expected — capacity warning is advisory; assignment still succeeds
 	runErr := runSprintAdd(cmd, []string{"S024", "E07-F01-001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
+	assertCapacityWarningPrecedesSuccess(t, runErr, buf)
+}
+
+func assertCapacityWarningPrecedesSuccess(t *testing.T, runErr error, buf bytes.Buffer) {
 	assert.NoError(t, runErr, "capacity warning must not cause an error — assignment should succeed")
 	output := buf.String()
 	assert.Contains(t, output, "Capacity warning", "output must contain the capacity warning message")
@@ -1712,10 +1721,9 @@ func TestSprintClose_CarryoverNextOutputShowsMovedCountAndNextKey(t *testing.T) 
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -1724,8 +1732,7 @@ func TestSprintClose_CarryoverNextOutputShowsMovedCountAndNextKey(t *testing.T) 
 
 	runErr := runSprintClose(cmd, []string{"S024"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -1767,10 +1774,9 @@ func TestSprintClose_CarryoverBacklogOutputShowsDroppedCount(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -1779,8 +1785,7 @@ func TestSprintClose_CarryoverBacklogOutputShowsDroppedCount(t *testing.T) {
 
 	runErr := runSprintClose(cmd, []string{"S024"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -1933,17 +1938,15 @@ func TestSprintPlan_JSONOutput(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 	runErr := runSprintPlan(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
@@ -1981,17 +1984,15 @@ func TestSprintPlan_HumanOutputSections(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 	runErr := runSprintPlan(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -2030,17 +2031,15 @@ func TestSprintReadiness_JSONOutput(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 	runErr := runSprintReadiness(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
@@ -2087,17 +2086,15 @@ func TestSprintReadiness_HumanFactorTable(t *testing.T) {
 	pterm.SetDefaultOutput(&ptermBuf)
 	defer pterm.SetDefaultOutput(os.Stdout)
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 	runErr := runSprintReadiness(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var stdoutBuf bytes.Buffer
 	stdoutBuf.ReadFrom(r)
 
@@ -2132,17 +2129,15 @@ func TestSprintCapacityShow_JSONOutput(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 	runErr := runSprintCapacityShow(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
@@ -2181,17 +2176,15 @@ func TestSprintCapacityShow_NegativeRemaining(t *testing.T) {
 	pterm.SetDefaultOutput(&ptermBuf)
 	defer pterm.SetDefaultOutput(os.Stdout)
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 	runErr := runSprintCapacityShow(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var stdoutBuf bytes.Buffer
 	stdoutBuf.ReadFrom(r)
 
@@ -2350,10 +2343,9 @@ func TestSprintAdd_BulkBugs_JSONOutput(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -2366,8 +2358,7 @@ func TestSprintAdd_BulkBugs_JSONOutput(t *testing.T) {
 
 	runErr := runSprintAdd(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var jsonBuf bytes.Buffer
 	jsonBuf.ReadFrom(r)
 
@@ -2489,10 +2480,9 @@ func TestSprintClose_TC022_CarryoverNextPrintsOrderPreservedYes(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -2501,8 +2491,7 @@ func TestSprintClose_TC022_CarryoverNextPrintsOrderPreservedYes(t *testing.T) {
 
 	runErr := runSprintClose(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -2538,10 +2527,9 @@ func TestSprintClose_TC022_CarryoverBacklogPrintsOrderPreservedNo(t *testing.T) 
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -2550,8 +2538,7 @@ func TestSprintClose_TC022_CarryoverBacklogPrintsOrderPreservedNo(t *testing.T) 
 
 	runErr := runSprintClose(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -2590,31 +2577,12 @@ func TestSprintReorder_TC014_TopFlagPassesReorderTargetTop(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	// Capture stdout
-	r, w, err := testcapture.NewDrainingPipe()
-	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
-
-	cmd := sprintReorderCmd
-	cmd.SetContext(context.Background())
-
-	runErr := runSprintReorder(cmd, []string{"S001", "E07-F01-001"})
-
-	// Trigger --top via the flag on the command
-	// We test by calling runSprintReorder directly with the flag pre-set
-	// This approach sets up the reorder cmd flags before calling
-	_ = runErr // ignore error from no-flag invocation; we need to test via the real command path
-
-	w.Close()
-	os.Stdout = origOut
-	var buf bytes.Buffer
-	buf.ReadFrom(r)
+	runReorderWithoutPosition(t)
 
 	// Now test via command with --top flag
-	r2, w2, err2 := testcapture.NewDrainingPipe()
+	r2, stop2, err2 := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err2)
-	os.Stdout = w2
+	defer stop2()
 
 	capturedTarget = services.ReorderTarget{} // reset
 	cmd2 := &cobra.Command{}
@@ -2626,8 +2594,7 @@ func TestSprintReorder_TC014_TopFlagPassesReorderTargetTop(t *testing.T) {
 
 	runErr2 := runSprintReorder(cmd2, []string{"S001", "E07-F01-001"})
 
-	w2.Close()
-	os.Stdout = origOut
+	_ = stop2()
 	var buf2 bytes.Buffer
 	buf2.ReadFrom(r2)
 
@@ -2639,6 +2606,28 @@ func TestSprintReorder_TC014_TopFlagPassesReorderTargetTop(t *testing.T) {
 	assert.False(t, capturedTarget.Bottom, "CLI must NOT set Bottom when --top flag is used")
 	// stdout should contain the pull queue header
 	assert.Contains(t, buf2.String(), "S001", "human output must mention sprint key")
+}
+
+func runReorderWithoutPosition(t *testing.T) {
+	t.Helper()
+	// Capture stdout
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
+	require.NoError(t, err)
+	defer stop()
+
+	cmd := sprintReorderCmd
+	cmd.SetContext(context.Background())
+
+	runErr := runSprintReorder(cmd, []string{"S001", "E07-F01-001"})
+
+	// Trigger --top via the flag on the command
+	// We test by calling runSprintReorder directly with the flag pre-set
+	// This approach sets up the reorder cmd flags before calling
+	_ = runErr // ignore error from no-flag invocation; we need to test via the real command path
+
+	_ = stop()
+	var buf bytes.Buffer
+	buf.ReadFrom(r)
 }
 
 // TC-014 negative: --top and --bottom together returns CLI parse error.
@@ -2709,10 +2698,9 @@ func TestSprintAdd_TC014b_AtFlagPassesPositionAndJSONIncludesSprintOrder(t *test
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -2726,8 +2714,7 @@ func TestSprintAdd_TC014b_AtFlagPassesPositionAndJSONIncludesSprintOrder(t *test
 
 	runErr := runSprintAdd(cmd, []string{"S001", "E07-F01-001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -2737,6 +2724,10 @@ func TestSprintAdd_TC014b_AtFlagPassesPositionAndJSONIncludesSprintOrder(t *test
 	require.NotNil(t, capturedInput.Position, "CLI must pass Position to service when --at flag is set")
 	assert.Equal(t, 1, *capturedInput.Position)
 
+	assertSprintAssignmentOrder(t, buf)
+}
+
+func assertSprintAssignmentOrder(t *testing.T, buf bytes.Buffer) {
 	// JSON output must include sprint_order
 	var result map[string]interface{}
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &result), "output must be valid JSON")
@@ -2772,13 +2763,11 @@ func TestSprintAdd_AtFlagAbsentPassesNilPosition(t *testing.T) {
 	cmd.Flags().Int("at", 0, "")
 	// --at not set
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 	runErr := runSprintAdd(cmd, []string{"S001", "E07-F01-001"})
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	buf := &bytes.Buffer{}
 	buf.ReadFrom(r)
 
@@ -2854,10 +2843,9 @@ func TestSprintBacklog_TC017_ViewOrderedPassedToService(t *testing.T) {
 	pterm.SetDefaultOutput(&ptermBuf)
 	defer pterm.SetDefaultOutput(os.Stdout)
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -2869,11 +2857,14 @@ func TestSprintBacklog_TC017_ViewOrderedPassedToService(t *testing.T) {
 
 	runErr := runSprintBacklog(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var stdoutBuf bytes.Buffer
 	stdoutBuf.ReadFrom(r)
 
+	assertOrderedBacklogView(t, runErr, capturedOpts, stdoutBuf, ptermBuf)
+}
+
+func assertOrderedBacklogView(t *testing.T, runErr error, capturedOpts services.BacklogOptions, stdoutBuf, ptermBuf bytes.Buffer) {
 	assert.NoError(t, runErr)
 	assert.Equal(t, "ordered", capturedOpts.View, "CLI must pass View='ordered' to service when --view=ordered flag is set")
 	// Human output should show # column (pull queue format; rendered via pterm table).
@@ -2914,10 +2905,9 @@ func TestSprintBacklog_TC018_NoViewFlagPassesEmptyViewToService(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -2929,8 +2919,7 @@ func TestSprintBacklog_TC018_NoViewFlagPassesEmptyViewToService(t *testing.T) {
 
 	runErr := runSprintBacklog(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -2960,10 +2949,9 @@ func TestSprintBacklog_TC018b_ViewGroupedPassedToService(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -2975,8 +2963,7 @@ func TestSprintBacklog_TC018b_ViewGroupedPassedToService(t *testing.T) {
 
 	runErr := runSprintBacklog(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3005,10 +2992,9 @@ func TestSprintBacklog_AllFlagPassesIncludeCompletedToService(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -3021,8 +3007,7 @@ func TestSprintBacklog_AllFlagPassesIncludeCompletedToService(t *testing.T) {
 
 	runErr := runSprintBacklog(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3062,10 +3047,9 @@ func TestSprintBacklog_TC017_UnorderedItemShowsTildeInPosColumn(t *testing.T) {
 	pterm.SetDefaultOutput(&ptermBuf)
 	defer pterm.SetDefaultOutput(os.Stdout)
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -3077,11 +3061,14 @@ func TestSprintBacklog_TC017_UnorderedItemShowsTildeInPosColumn(t *testing.T) {
 
 	runErr := runSprintBacklog(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var stdoutBuf bytes.Buffer
 	stdoutBuf.ReadFrom(r)
 
+	assertBacklogTilde(t, runErr, stdoutBuf, ptermBuf)
+}
+
+func assertBacklogTilde(t *testing.T, runErr error, stdoutBuf, ptermBuf bytes.Buffer) {
 	assert.NoError(t, runErr)
 	output := stdoutBuf.String() + ptermBuf.String()
 	// Ordered items show their position number (in pterm-rendered table).
@@ -3092,6 +3079,68 @@ func TestSprintBacklog_TC017_UnorderedItemShowsTildeInPosColumn(t *testing.T) {
 }
 
 func TestSprintBacklog_OrderedViewUsesWorkflowDisplayToken(t *testing.T) {
+	restoreWorkflow := setBacklogTestWorkflow(t, orderedBacklogWorkflow(t))
+	defer restoreWorkflow()
+
+	mock := newOrderedDisplayTokenMock()
+	cleanup := setupSprintTest(t, mock)
+	defer cleanup()
+
+	origJSON := cli.GlobalConfig.JSON
+	origNoColor := cli.GlobalConfig.NoColor
+	defer func() {
+		cli.GlobalConfig.JSON = origJSON
+		cli.GlobalConfig.NoColor = origNoColor
+	}()
+	cli.GlobalConfig.JSON = false
+	cli.GlobalConfig.NoColor = true
+
+	var ptermBuf bytes.Buffer
+	pterm.SetDefaultOutput(&ptermBuf)
+	defer pterm.SetDefaultOutput(os.Stdout)
+
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
+	require.NoError(t, err)
+	defer stop()
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.Flags().String("type", "", "")
+	cmd.Flags().Bool("blocked", false, "")
+	cmd.Flags().String("view", "", "")
+	cmd.Flags().Bool("include-completed", false, "")
+	require.NoError(t, cmd.Flags().Set("view", "ordered"))
+
+	runErr := runSprintBacklog(cmd, []string{"S001"})
+
+	_ = stop()
+	var stdoutBuf bytes.Buffer
+	stdoutBuf.ReadFrom(r)
+
+	require.NoError(t, runErr)
+	output := stdoutBuf.String() + ptermBuf.String()
+	assert.Contains(t, output, "ST", "ordered backlog should include compact status column")
+	assert.Contains(t, output, "IP", "ordered backlog should render configured display token")
+}
+
+func newOrderedDisplayTokenMock() *MockSprintService {
+	pos1 := 1
+	return &MockSprintService{
+		GetSprintBacklogFunc: func(ctx context.Context, sprintKey string, opts services.BacklogOptions) (*services.SprintBacklog, error) {
+			return &services.SprintBacklog{
+				SprintKey:  sprintKey,
+				SprintName: "Sprint 1",
+				View:       "ordered",
+				Items: []*services.BacklogItemView{
+					{Key: "E07-F01-001", EntityType: "task", Status: "in_progress", Title: "Implement token display", Position: &pos1, SprintOrder: &pos1},
+				},
+			}, nil
+		},
+	}
+}
+
+func orderedBacklogWorkflow(t *testing.T) string {
+	t.Helper()
 	tmpDir := t.TempDir()
 	configJSON := `{
   "status_flow_version": "1.0",
@@ -3120,31 +3169,14 @@ func TestSprintBacklog_OrderedViewUsesWorkflowDisplayToken(t *testing.T) {
   }
 }`
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, ".sharkconfig.json"), []byte(configJSON), 0644))
+	return tmpDir
+}
 
-	origWD, err := os.Getwd()
-	require.NoError(t, err)
-	require.NoError(t, os.Chdir(tmpDir))
-	defer func() {
-		_ = os.Chdir(origWD)
-		cli.ResetWorkflowService()
-		config.ClearWorkflowCache()
-	}()
-	cli.ResetWorkflowService()
-	config.ClearWorkflowCache()
+func TestSprintBacklog_GroupedViewFallsBackWhenDisplayTokenMissing(t *testing.T) {
+	restoreWorkflow := setBacklogTestWorkflow(t, groupedBacklogWorkflow(t))
+	defer restoreWorkflow()
 
-	pos1 := 1
-	mock := &MockSprintService{
-		GetSprintBacklogFunc: func(ctx context.Context, sprintKey string, opts services.BacklogOptions) (*services.SprintBacklog, error) {
-			return &services.SprintBacklog{
-				SprintKey:  sprintKey,
-				SprintName: "Sprint 1",
-				View:       "ordered",
-				Items: []*services.BacklogItemView{
-					{Key: "E07-F01-001", EntityType: "task", Status: "in_progress", Title: "Implement token display", Position: &pos1, SprintOrder: &pos1},
-				},
-			}, nil
-		},
-	}
+	mock := newGroupedDisplayTokenMock()
 	cleanup := setupSprintTest(t, mock)
 	defer cleanup()
 
@@ -3161,10 +3193,9 @@ func TestSprintBacklog_OrderedViewUsesWorkflowDisplayToken(t *testing.T) {
 	pterm.SetDefaultOutput(&ptermBuf)
 	defer pterm.SetDefaultOutput(os.Stdout)
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -3172,22 +3203,43 @@ func TestSprintBacklog_OrderedViewUsesWorkflowDisplayToken(t *testing.T) {
 	cmd.Flags().Bool("blocked", false, "")
 	cmd.Flags().String("view", "", "")
 	cmd.Flags().Bool("include-completed", false, "")
-	require.NoError(t, cmd.Flags().Set("view", "ordered"))
+	require.NoError(t, cmd.Flags().Set("view", "grouped"))
 
 	runErr := runSprintBacklog(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var stdoutBuf bytes.Buffer
 	stdoutBuf.ReadFrom(r)
 
 	require.NoError(t, runErr)
 	output := stdoutBuf.String() + ptermBuf.String()
-	assert.Contains(t, output, "ST", "ordered backlog should include compact status column")
-	assert.Contains(t, output, "IP", "ordered backlog should render configured display token")
+	assert.Contains(t, output, "ST", "grouped backlog should include compact status column")
+	assert.Contains(t, output, "RFR", "grouped backlog should fall back to deterministic token when display_token is missing")
 }
 
-func TestSprintBacklog_GroupedViewFallsBackWhenDisplayTokenMissing(t *testing.T) {
+func newGroupedDisplayTokenMock() *MockSprintService {
+	return &MockSprintService{
+		GetSprintBacklogFunc: func(ctx context.Context, sprintKey string, opts services.BacklogOptions) (*services.SprintBacklog, error) {
+			return &services.SprintBacklog{
+				SprintKey:  sprintKey,
+				SprintName: "Sprint 1",
+				View:       "grouped",
+				TotalCount: 1,
+				Groups: []*services.BacklogGroup{
+					{
+						StatusCategory: "review",
+						Items: []*services.BacklogItemView{
+							{Key: "E07-F01-001", EntityType: "task", Status: "ready_for_review", Title: "Review work"},
+						},
+					},
+				},
+			}, nil
+		},
+	}
+}
+
+func groupedBacklogWorkflow(t *testing.T) string {
+	t.Helper()
 	tmpDir := t.TempDir()
 	configJSON := `{
   "status_flow_version": "1.0",
@@ -3213,76 +3265,7 @@ func TestSprintBacklog_GroupedViewFallsBackWhenDisplayTokenMissing(t *testing.T)
   }
 }`
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, ".sharkconfig.json"), []byte(configJSON), 0644))
-
-	origWD, err := os.Getwd()
-	require.NoError(t, err)
-	require.NoError(t, os.Chdir(tmpDir))
-	defer func() {
-		_ = os.Chdir(origWD)
-		cli.ResetWorkflowService()
-		config.ClearWorkflowCache()
-	}()
-	cli.ResetWorkflowService()
-	config.ClearWorkflowCache()
-
-	mock := &MockSprintService{
-		GetSprintBacklogFunc: func(ctx context.Context, sprintKey string, opts services.BacklogOptions) (*services.SprintBacklog, error) {
-			return &services.SprintBacklog{
-				SprintKey:  sprintKey,
-				SprintName: "Sprint 1",
-				View:       "grouped",
-				TotalCount: 1,
-				Groups: []*services.BacklogGroup{
-					{
-						StatusCategory: "review",
-						Items: []*services.BacklogItemView{
-							{Key: "E07-F01-001", EntityType: "task", Status: "ready_for_review", Title: "Review work"},
-						},
-					},
-				},
-			}, nil
-		},
-	}
-	cleanup := setupSprintTest(t, mock)
-	defer cleanup()
-
-	origJSON := cli.GlobalConfig.JSON
-	origNoColor := cli.GlobalConfig.NoColor
-	defer func() {
-		cli.GlobalConfig.JSON = origJSON
-		cli.GlobalConfig.NoColor = origNoColor
-	}()
-	cli.GlobalConfig.JSON = false
-	cli.GlobalConfig.NoColor = true
-
-	var ptermBuf bytes.Buffer
-	pterm.SetDefaultOutput(&ptermBuf)
-	defer pterm.SetDefaultOutput(os.Stdout)
-
-	r, w, err := testcapture.NewDrainingPipe()
-	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
-
-	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
-	cmd.Flags().String("type", "", "")
-	cmd.Flags().Bool("blocked", false, "")
-	cmd.Flags().String("view", "", "")
-	cmd.Flags().Bool("include-completed", false, "")
-	require.NoError(t, cmd.Flags().Set("view", "grouped"))
-
-	runErr := runSprintBacklog(cmd, []string{"S001"})
-
-	w.Close()
-	os.Stdout = origOut
-	var stdoutBuf bytes.Buffer
-	stdoutBuf.ReadFrom(r)
-
-	require.NoError(t, runErr)
-	output := stdoutBuf.String() + ptermBuf.String()
-	assert.Contains(t, output, "ST", "grouped backlog should include compact status column")
-	assert.Contains(t, output, "RFR", "grouped backlog should fall back to deterministic token when display_token is missing")
+	return tmpDir
 }
 
 // =============================================================================
@@ -3324,10 +3307,9 @@ func TestSprintNext_TC015_JSONIncludesNewFields(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -3335,14 +3317,17 @@ func TestSprintNext_TC015_JSONIncludesNewFields(t *testing.T) {
 
 	runErr := runSprintNext(cmd, []string{})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
 	assert.NoError(t, runErr)
 	output := buf.String()
 
+	assertSprintNextJSONFields(t, output)
+}
+
+func assertSprintNextJSONFields(t *testing.T, output string) {
 	// Parse JSON and verify all three new fields are present.
 	var result map[string]interface{}
 	require.NoError(t, json.Unmarshal([]byte(output), &result), "output must be valid JSON: %s", output)
@@ -3391,10 +3376,9 @@ func TestSprintNext_TC015b_NullSprintOrderInJSON(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -3402,8 +3386,7 @@ func TestSprintNext_TC015b_NullSprintOrderInJSON(t *testing.T) {
 
 	runErr := runSprintNext(cmd, []string{})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3454,10 +3437,9 @@ func TestSprintNext_TC016_HumanOutputShowsSprintOrderAndReason(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -3465,8 +3447,7 @@ func TestSprintNext_TC016_HumanOutputShowsSprintOrderAndReason(t *testing.T) {
 
 	runErr := runSprintNext(cmd, []string{})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3507,10 +3488,9 @@ func TestSprintNext_TC016b_HumanOutputUnorderedItem(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -3518,8 +3498,7 @@ func TestSprintNext_TC016b_HumanOutputUnorderedItem(t *testing.T) {
 
 	runErr := runSprintNext(cmd, []string{})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3548,11 +3527,9 @@ func TestSprintNext_E38F06_ForwardsExactRoleWithoutMutation(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
-	defer func() { os.Stdout = origOut }()
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -3560,7 +3537,7 @@ func TestSprintNext_E38F06_ForwardsExactRoleWithoutMutation(t *testing.T) {
 	require.NoError(t, cmd.Flags().Set("agent", "qa"))
 
 	runErr := runSprintNext(cmd, []string{})
-	require.NoError(t, w.Close())
+	require.NoError(t, stop())
 	var output bytes.Buffer
 	_, err = output.ReadFrom(r)
 	require.NoError(t, err)
@@ -3672,18 +3649,16 @@ func TestSprintStart_TC024_HumanModeWarningWhenNullOrdersExist(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
 	runErr := runSprintStart(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3717,18 +3692,16 @@ func TestSprintStart_TC024_JSONModeNoWarning(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
 	runErr := runSprintStart(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3766,18 +3739,16 @@ func TestSprintStart_TC024_HumanModeNoWarningWhenAllOrdered(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
 	runErr := runSprintStart(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3809,18 +3780,16 @@ func TestSprintStart_TC024_JSONModeNoWarningWhenAllOrdered(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 	cli.GlobalConfig.JSON = true
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	origOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
 	runErr := runSprintStart(cmd, []string{"S001"})
 
-	w.Close()
-	os.Stdout = origOut
+	_ = stop()
 	var buf bytes.Buffer
 	buf.ReadFrom(r)
 
@@ -3873,19 +3842,31 @@ func TestSprintNext_E19F09_HumanOutputMarksExpansionCandidate(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = originalJSON }()
 	cli.GlobalConfig.JSON = false
 
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	originalOut := os.Stdout
-	os.Stdout = w
+	defer stop()
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 	cmd.Flags().String("agent", "", "")
 	runErr := runSprintNext(cmd, nil)
-	w.Close()
-	os.Stdout = originalOut
+	_ = stop()
 	var output bytes.Buffer
 	_, _ = output.ReadFrom(r)
 
 	require.NoError(t, runErr)
 	assert.Contains(t, output.String(), "expand via shark plan E19-F09")
+}
+
+func setBacklogTestWorkflow(t *testing.T, tmpDir string) func() {
+	t.Helper()
+	origWD, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(tmpDir))
+	cli.ResetWorkflowService()
+	config.ClearWorkflowCache()
+	return func() {
+		_ = os.Chdir(origWD)
+		cli.ResetWorkflowService()
+		config.ClearWorkflowCache()
+	}
 }

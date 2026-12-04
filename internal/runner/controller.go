@@ -6,6 +6,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -51,6 +52,18 @@ type RunOptions struct {
 
 	// WorkingDir is an optional working directory override for agent processes.
 	WorkingDir string
+
+	// CreatedWorktree is the verified Git registration Shark created for
+	// this invocation. The controller maps it to the worker project root.
+	CreatedWorktree *checkout.Binding
+
+	// ResearchCheckout is the registration of the selected checkout whose
+	// research report gates non-bug transitions. The controller sets it when
+	// it binds WorkingDir.
+	ResearchCheckout *checkout.Binding
+	// researchParentSelected records that binding resolved WorkingDir to
+	// the parent itself before the stage ran.
+	researchParentSelected bool
 
 	// RunID is a correlation identifier generated once at the top of runRun.
 	// It is threaded through all stage events so a single run can be grepped
@@ -131,6 +144,20 @@ type RunResult struct {
 	// QuestionBlock is the optional compact I-03 handoff when a directly
 	// linked open blocking Question pauses this run before dispatch work.
 	QuestionBlock *services.QuestionBlock `json:"question_block,omitempty"`
+
+	// Outstanding names an accepted worker result whose research transition
+	// did not apply. The result and the selected checkout it reads from are
+	// kept so `--resume-run` can finish the transition.
+	Outstanding *OutstandingTransition `json:"outstanding_transition,omitempty"`
+}
+
+// OutstandingTransition identifies the entity, per-stage run and checkout of
+// an accepted result that still has to be applied.
+type OutstandingTransition struct {
+	EntityKey         string `json:"entity_key"`
+	RunID             string `json:"run_id"`
+	CheckoutPath      string `json:"checkout_path"`
+	RecoveryUncertain bool   `json:"recovery_uncertain,omitempty"`
 }
 
 // StageLog captures per-stage execution details.

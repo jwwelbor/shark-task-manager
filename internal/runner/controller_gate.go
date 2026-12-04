@@ -10,6 +10,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -142,20 +143,34 @@ func (c *RunController) ingestGateResultForDispatch(
 	nextInfo *services.NextStatusInfo, action *config.PopulatedAction, opts RunOptions,
 	dispatchResult *DispatchResult, transcriptDisabled *bool, stageN int, triageNotesBefore int,
 ) (string, *gaterun.StatusProjection, error) {
+	ingestResult, err := c.ingestGateStage(ctx, key, currentStatus, nextInfo, action, opts, dispatchResult, transcriptDisabled, stageN, triageNotesBefore)
+	if err != nil {
+		return "", nil, err
+	}
+	return ingestResult.ToStatus, ingestResult.Status, nil
+}
+
+// ingestGateStage is ingestGateResultForDispatch returning the full ingestion
+// result, so the caller can classify the admitted outcome role.
+func (c *RunController) ingestGateStage(
+	ctx context.Context, key, currentStatus string,
+	nextInfo *services.NextStatusInfo, action *config.PopulatedAction, opts RunOptions,
+	dispatchResult *DispatchResult, transcriptDisabled *bool, stageN int, triageNotesBefore int,
+) (*GateIngestResult, error) {
 	if c.gateIngest == nil || c.gateIngest.Coordinator == nil {
-		return "", nil, fmt.Errorf("gate_result_v1 step %s requires a configured GateResult persistence coordinator", key)
+		return nil, fmt.Errorf("gate_result_v1 step %s requires a configured GateResult persistence coordinator", key)
 	}
 
 	baseReq := c.gateRequest(key, currentStatus, nextInfo, opts, dispatchResult, stageN)
 	observed, injected, err := c.observeBugTriage(ctx, opts, key, currentStatus, baseReq, triageNotesBefore, dispatchResult.Started)
 	if err != nil {
-		return "", nil, fmt.Errorf("parent triage observation: %w", err)
+		return nil, fmt.Errorf("parent triage observation: %w", err)
 	}
 	baseReq.EnvelopeBytes, baseReq.ParentObservationInjected = observed, injected
 
-	ingestResult, err := c.ingestAndRetire(ctx, baseReq)
+	ingestResult, err := c.ingestAndRetire(ctx, baseReq, ResearchSelection{Binding: opts.ResearchCheckout})
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 
 	stage := spawnStage{
@@ -169,7 +184,7 @@ func (c *RunController) ingestGateResultForDispatch(
 		ToStatus:   ingestResult.ToStatus,
 		RunID:      opts.RunID,
 	})
-	return ingestResult.ToStatus, ingestResult.Status, nil
+	return ingestResult, nil
 }
 
 // gateRequest builds the ingestion request for one dispatched gate stage.
@@ -202,17 +217,17 @@ func (c *RunController) gateRequest(key, currentStatus string, nextInfo *service
 
 // ingestAndRetire ingests the envelope and confirms retirement when this
 // invocation will stop on the resolved target.
-func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestRequest) (*GateIngestResult, error) {
+func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestRequest, sel ResearchSelection) (*GateIngestResult, error) {
 	req := baseReq
 	req.RetirementConfirmed = false
-	ingestResult, err := IngestGateResult(ctx, req)
+	ingestResult, err := IngestSelectedGateResult(ctx, req, sel)
 	if err != nil {
 		return nil, err
 	}
 
 	// Confirm retirement when this invocation will stop: a terminal target or
 	// a same-stage result that cannot make progress without another invocation.
-	if !c.stopsRun(string(baseReq.EntityType), baseReq.SourceStatus, ingestResult.ToStatus) {
+	if !c.stopsRun(string(baseReq.EntityType), baseReq.SourceStatus, ingestResult.ToStatus, isHoldRole(ingestResult.Role)) {
 		return ingestResult, nil
 	}
 	retireReq := baseReq
@@ -222,20 +237,32 @@ func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestR
 	// outcome. Both signals gatepersist.Coordinator requires for release are
 	// true here.
 	retireReq.RunConcluded = true
-	return IngestGateResult(ctx, retireReq)
+	return IngestSelectedGateResult(ctx, retireReq, sel)
+}
+
+// isHoldRole reports whether an admitted outcome role holds the entity.
+func isHoldRole(role gateresult.OutcomeRole) bool {
+	return role == gateresult.RoleBlocked || role == gateresult.RoleHold
+}
+
+// sameStatus reports whether two statuses are the same step of an entity level.
+func (c *RunController) sameStatus(entityType, a, b string) bool {
+	level := c.workflowSvc.ForLevel(entityType)
+	return strings.EqualFold(level.NormalizeStatus(a), level.NormalizeStatus(b))
 }
 
 // stopsRun reports whether the run loop stops after moving from one status to
-// another.
-func (c *RunController) stopsRun(entityType, fromStatus, toStatus string) bool {
+// another. A hold that lands on the dispatched step stops the run, since
+// dispatching the same step again cannot change the verdict. A bug stops on any
+// same-status result.
+func (c *RunController) stopsRun(entityType, fromStatus, toStatus string, hold bool) bool {
 	if c.workflowSvc.ForLevel(entityType).IsTerminalStatus(toStatus) {
 		return true
 	}
-	if entityType != "bug" {
+	if !hold && entityType != "bug" {
 		return false
 	}
-	bug := c.workflowSvc.ForLevel("bug")
-	return strings.EqualFold(bug.NormalizeStatus(toStatus), bug.NormalizeStatus(fromStatus))
+	return c.sameStatus(entityType, fromStatus, toStatus)
 }
 
 // bugReviewGate reports whether the dispatch is a bug code-review gate that

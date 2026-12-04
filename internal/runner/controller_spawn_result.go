@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
@@ -175,19 +174,19 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 		return c.applyLegacyResult(ctx, stage, stepInfo, postInfo, run.result)
 	}
 
-	var gateStatus *gaterun.StatusProjection
-	toStatus, gateStatus, err := c.ingestGateResultForDispatch(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
+	ingested, err := c.ingestGateStage(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
 	if err != nil {
+		stage.result.Outstanding = outstandingFor(stage)
 		stage.result.StagesCompleted--
 		if len(stage.result.Stages) > 0 {
 			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
 		}
 		return stage.fail(ctx, "gate_ingest", safeGateDispatchError(err))
 	}
-	if gateStatus != nil && len(stage.result.Stages) > 0 {
-		stage.result.Stages[len(stage.result.Stages)-1].GateStatus = gateStatus
+	if ingested.Status != nil && len(stage.result.Stages) > 0 {
+		stage.result.Stages[len(stage.result.Stages)-1].GateStatus = ingested.Status
 	}
-	return c.continueFrom(stage.stageRun, toStatus)
+	return c.continueFrom(stage.stageRun, ingested.ToStatus, isHoldRole(ingested.Role))
 }
 
 func safeGateDispatchError(err error) string {
@@ -219,7 +218,7 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		if dispatchResult.WorkerReply != nil {
 			return c.failDecodedOutcome(ctx, stage, stepInfo, dispatchResult, err)
 		}
-		return stage.fail(ctx, "outcome", err.Error())
+		return c.failOutcomeWithTranscript(ctx, stage, dispatchResult, err)
 	}
 	if held {
 		emitOutcomeHeld(ctx, outcomeHeldParams{
@@ -237,6 +236,11 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 	if outcomeKey != "" {
 		// Two keys may share a target, so record the key routing resolved.
 		transitionOpts.Outcome = outcomeKey
+		if !held {
+			// An explicit worker outcome may route backward; the shared flow
+			// supplies the reason only if the move is backward.
+			transitionOpts.SynthesizeBackwardReason = outcomeKey
+		}
 	}
 	if c.needsResearchRoot(stage.opts, stage.status) {
 		transitionOpts.ResearchArtifactRoot, err = BugWorktreeProjectRoot(ctx, stage.opts.ProjectRoot, stage.opts.WorkingDir)
@@ -256,7 +260,7 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		ToStatus:   transResult.ToStatus,
 		RunID:      stage.opts.RunID,
 	})
-	return c.continueFrom(stage.stageRun, transResult.ToStatus)
+	return c.continueFrom(stage.stageRun, transResult.ToStatus, outcomeKey == blockedOutcome)
 }
 
 func (c *RunController) failDecodedOutcome(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, dispatchResult *DispatchResult, cause error) stageOutcome {
@@ -279,4 +283,17 @@ func (c *RunController) failDecodedOutcome(ctx context.Context, stage spawnStage
 func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {
 	return opts.EntityType == "bug" && opts.WorkingDir != "" &&
 		c.workflowSvc.ForLevel("bug").NormalizeStatus(status) == "research"
+}
+
+// failOutcomeWithTranscript captures the admitted dispatch before reporting a routing error.
+func (c *RunController) failOutcomeWithTranscript(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult, err error) stageOutcome {
+	relPath := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled,
+		stage.key, stage.stageN, stage.status, stage.action.Provider,
+		dispatchResult.Command, dispatchResult.ExitCode, dispatchResult.Duration.Milliseconds(),
+		dispatchResult.Stdout, dispatchResult.Stderr)
+	recordStageFailure(ctx, stage.opts, stage.result, stage.startTime, stageErrorParams{
+		EntityKey: stage.key, Status: stage.status, Phase: "outcome", Error: err.Error(),
+		RunID: stage.opts.RunID, TranscriptPath: relPath,
+	})
+	return stageOutcome{done: true}
 }
