@@ -39,7 +39,9 @@ func (g *GitWorktreeCreator) CreateOwnedWorktree(ctx context.Context, project, p
 		return g.rollbackOwnedCreationWithReservation(ctx, project, path, reservation, binding, cause)
 	}
 	if err := g.CreateWorktree(ctx, project, path, branch); err != nil {
-		return checkout.Binding{}, err
+		reservation := selected
+		selected = nil
+		return checkout.Binding{}, errors.Join(err, cleanupFailedReservation(path, common, before, reservation, identity))
 	}
 	binding, err := checkout.BindMatching(ctx, path, identity)
 	if err != nil {
