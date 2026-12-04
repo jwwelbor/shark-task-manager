@@ -222,13 +222,15 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		ToStatus:   transResult.ToStatus,
 		RunID:      stage.opts.RunID,
 	})
-	if role, eligible := c.legacyReworkRole(stage.opts.EntityType, stepInfo, outcomeKey, held, targetStatus); eligible {
+	hold := outcomeKey == blockedOutcome
+	if role, eligible := c.legacyReworkRole(stage.opts.EntityType, stepInfo, outcomeKey, held, targetStatus); eligible &&
+		!c.stopsRun(stage.opts.EntityType, stage.status, transResult.ToStatus, hold) {
 		c.observeReplyRework(ctx, reworkRoute{
 			stage: stage.stageRun, action: stage.action.Action, outcome: outcomeKey, role: role,
 			configured: targetStatus, applied: transResult.ToStatus,
 		}, dispatchResult.Stdout)
 	}
-	return c.continueFrom(stage.stageRun, transResult.ToStatus, outcomeKey == blockedOutcome)
+	return c.continueFrom(stage.stageRun, transResult.ToStatus, hold)
 }
 
 // observeReplyRework observes a rework route taken from a legacy reply. The

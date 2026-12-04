@@ -51,7 +51,7 @@ func newReworkGuard(opts RunOptions) *reworkGuard {
 func (c *RunController) observeRework(ctx context.Context, route reworkRoute) bool {
 	opts := route.stage.opts
 	guard := opts.rework
-	if guard == nil || opts.DryRun || c.stopsRun(opts.EntityType, route.stage.status, route.applied) {
+	if guard == nil || opts.DryRun || c.stopsRun(opts.EntityType, route.stage.status, route.applied, false) {
 		return false
 	}
 	observation := reworkObservation{key: c.failureKey(route)}
