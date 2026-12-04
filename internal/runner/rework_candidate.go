@@ -25,7 +25,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 )
 
-const reworkCandidateVersion = "rework-candidate/v2"
+const reworkCandidateVersion = "rework-candidate/v3"
 
 // candidateLimits bounds one identity snapshot.
 type candidateLimits struct {
@@ -136,7 +136,11 @@ func (s *candidateSnapshot) contents(ctx context.Context, projectRoot string) er
 	}
 	// Closing a read-only directory handle cannot affect the inventory.
 	defer func() { _ = confined.Close() }()
-	s.confined, s.project = confined, s.runtimeProject(ctx, projectRoot)
+	s.confined = confined
+	s.project, err = s.runtimeProject(ctx, projectRoot)
+	if err != nil {
+		return err
+	}
 	if err := s.tracked(ctx); err != nil {
 		return err
 	}
@@ -214,24 +218,54 @@ func (s *candidateSnapshot) untracked(ctx context.Context) error {
 // runtimeProject locates the Shark project inside the checkout: where the
 // project root sits in it, or in its own repository when the checkout is a
 // separate worktree.
-func (s *candidateSnapshot) runtimeProject(ctx context.Context, projectRoot string) string {
+func (s *candidateSnapshot) runtimeProject(ctx context.Context, projectRoot string) (string, error) {
 	if projectRoot == "" {
-		return "."
+		return "", nil
 	}
 	resolved, err := filepath.EvalSymlinks(projectRoot)
 	if err != nil {
-		return "."
+		return "", fmt.Errorf("resolve runtime project: %w", err)
 	}
 	if rel, err := filepath.Rel(s.root, resolved); err == nil && filepath.IsLocal(rel) {
-		return filepath.ToSlash(rel)
+		return filepath.ToSlash(rel), nil
 	}
-	// A failure here repeats, and is reported, on the next snapshot command.
+	projectCommon, err := s.commonDir(ctx, resolved)
+	if err != nil {
+		if strings.Contains(err.Error(), "not a git repository") {
+			return "", nil
+		}
+		return "", fmt.Errorf("identify runtime project repository: %w", err)
+	}
+	checkoutCommon, err := s.commonDir(ctx, s.root)
+	if err != nil {
+		return "", fmt.Errorf("identify selected checkout repository: %w", err)
+	}
+	if projectCommon != checkoutCommon {
+		return "", nil
+	}
+	return s.projectRelativeToRepository(ctx, resolved)
+}
+
+func (s *candidateSnapshot) projectRelativeToRepository(ctx context.Context, resolved string) (string, error) {
 	top, err := s.git(ctx, resolved, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "."
+		return "", fmt.Errorf("identify runtime project root: %w", err)
 	}
-	if rel, err := filepath.Rel(strings.TrimSpace(string(top)), resolved); err == nil && filepath.IsLocal(rel) {
-		return filepath.ToSlash(rel)
+	root, err := filepath.EvalSymlinks(strings.TrimSpace(string(top)))
+	if err != nil {
+		return "", fmt.Errorf("resolve runtime project root: %w", err)
 	}
-	return "."
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("runtime project is outside its repository")
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+func (s *candidateSnapshot) commonDir(ctx context.Context, dir string) (string, error) {
+	out, err := s.git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(strings.TrimSpace(string(out)))
 }

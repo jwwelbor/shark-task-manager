@@ -28,6 +28,7 @@ func (s *candidateSnapshot) submodules(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.field(index)
 	for _, name := range gitlinks(index) {
 		s.field([]byte(name))
 		if err := s.gitlink(ctx, name, 1); err != nil {
