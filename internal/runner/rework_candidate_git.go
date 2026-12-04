@@ -8,22 +8,32 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 )
 
-// boundedOutput fails a Git command whose output exceeds what is left of the
-// snapshot's byte budget.
+// outputBudget is shared by the concurrently drained stdout and stderr pipes.
+type outputBudget struct {
+	mu        sync.Mutex
+	remaining int64
+	exceeded  bool
+}
+
 type boundedOutput struct {
-	data  []byte
-	limit int64
+	budget *outputBudget
+	data   []byte
 }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
-	if int64(len(b.data)+len(p)) > b.limit {
+	b.budget.mu.Lock()
+	defer b.budget.mu.Unlock()
+	if int64(len(p)) > b.budget.remaining {
+		b.budget.exceeded = true
 		return 0, errCandidateTooLarge
 	}
 	b.data = append(b.data, p...)
+	b.budget.remaining -= int64(len(p))
 	return len(p), nil
 }
 
@@ -32,13 +42,18 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 func (s *candidateSnapshot) git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	command := gitutil.Command(ctx, append([]string{"-c", "core.fsmonitor=false", "-C", dir}, args...)...)
 	command.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	stdout := &boundedOutput{limit: s.remaining}
-	stderr := &strings.Builder{}
+	budget := &outputBudget{remaining: s.remaining}
+	stdout := &boundedOutput{budget: budget}
+	stderr := &boundedOutput{budget: budget}
 	command.Stdout, command.Stderr = stdout, stderr
-	if err := command.Run(); err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], errors.Join(ctx.Err(), err), strings.TrimSpace(stderr.String()))
+	err := command.Run()
+	s.remaining = budget.remaining
+	if budget.exceeded {
+		err = errors.Join(err, errCandidateTooLarge)
 	}
-	s.remaining -= int64(len(stdout.data))
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], errors.Join(ctx.Err(), err), strings.TrimSpace(string(stderr.data)))
+	}
 	return stdout.data, nil
 }
 

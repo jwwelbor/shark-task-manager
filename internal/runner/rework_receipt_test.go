@@ -143,11 +143,11 @@ func TestB092_C06_C20_RetainedReferencesStayInEvidenceIdentity(t *testing.T) {
 		assert.NotEqual(t, base, receiptDigest(t, evidenceRef(kind, ".shark/runs/run-a/report.md", 2)), kind+" summary")
 		assert.NotEqual(t, base, receiptDigest(t, evidenceRef(kind, ".shark/runs/run-b/report.md", 1)), kind+" pointer is verbatim")
 	}
-	route := reworkRoute{outcome: "fail", role: gateRole}
+	route := reworkRoute{outcome: "fail", role: gateRole, configured: "development", applied: "development"}
 	changed := strings.Replace(reworkEnvelope("fail", "gate finding"), "gate finding", "other finding", 1)
 	digest, err := gateEvidenceDigest([]byte(changed), route)
 	require.NoError(t, err)
-	assert.NotEqual(t, receiptDigest(t), digest, "findings")
+	assert.NotEqual(t, receiptDigest(t), digest, "changed summary")
 }
 
 // The parent observation keeps its shape check before it is left out.
