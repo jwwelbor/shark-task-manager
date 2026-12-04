@@ -238,6 +238,9 @@ func TestB092_C21_LevelsShareTheLimits(t *testing.T) {
 }
 
 var unusableRepositories = map[string]func(t *testing.T, root string){
+	"hidden index flag in the checkout": func(t *testing.T, root string) {
+		reworkGit(t, root, "update-index", "--assume-unchanged", "source.txt")
+	},
 	"non-repository submodule directory": func(t *testing.T, root string) {
 		sub := addSubmodule(t, root, "sm")
 		require.NoError(t, os.Remove(filepath.Join(sub, ".git")))
