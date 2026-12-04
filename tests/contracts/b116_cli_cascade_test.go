@@ -30,7 +30,7 @@ func TestB116CLICascadeHeldChildDoesNotPreventSibling(t *testing.T) {
 	f.shark(t, "task", "create", "E01-F01", "Second fixture")
 	f.shark(t, "status", "set", "E01-F01-002", "development", "--force", "--reason", "fixture setup")
 	f.shark(t, "status", "set", "E01-F01", "active", "--force", "--reason", "fixture setup")
-	script := "#!/bin/sh\nset -eu\nprintf 'call\\n' >> \"$B116_CALLS\"\ncase $(wc -l < \"$B116_CALLS\") in\n1) printf 'RECOMMENDED OUTCOME: blocked\\n';;\n2) printf 'RECOMMENDED OUTCOME: pass\\n';;\n*) exit 88;;\nesac\n"
+	script := "#!/bin/sh\nset -eu\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = --model ]; then shift; printf \"%s\\n\" \"$1\" >> \"$B116_MODEL\"; fi; shift; done\nprintf 'call\\n' >> \"$B116_CALLS\"\ncase $(wc -l < \"$B116_CALLS\") in\n1) printf 'RECOMMENDED OUTCOME: blocked\\n';;\n2) printf 'RECOMMENDED OUTCOME: pass\\n';;\n*) exit 88;;\nesac\n"
 	require.NoError(t, os.WriteFile(filepath.Join(f.workerDir, "claude"), []byte(script), 0700))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -52,6 +52,9 @@ func TestB116CLICascadeHeldChildDoesNotPreventSibling(t *testing.T) {
 	calls, err := os.ReadFile(f.count)
 	require.NoError(t, err)
 	require.Equal(t, "call\ncall\n", string(calls))
+	models, err := os.ReadFile(filepath.Join(f.workerDir, "model"))
+	require.NoError(t, err)
+	require.Equal(t, "sonnet\nsonnet\n", string(models))
 	stages := map[string]int{}
 	for _, s := range result.Stages {
 		stages[s.EntityKey]++

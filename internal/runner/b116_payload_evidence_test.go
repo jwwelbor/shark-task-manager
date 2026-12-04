@@ -69,7 +69,7 @@ func testB116HoldPayload(t *testing.T, role gateresult.OutcomeRole, name, fields
 	if fields != "" {
 		suffix = "," + fields
 	}
-	envelope := fmt.Sprintf(`{"kind":"final","recommended_outcome":"park","evidence":[],"gate_result":{"schema_version":1,"summary":"held"%s}}`, suffix)
+	envelope := fmt.Sprintf(`{"kind":"final","recommended_outcome":"park","evidence":[{"kind":"test","pointer":"proof.txt","summary":"proof"}],"gate_result":{"schema_version":1,"summary":"held"%s}}`, suffix)
 	base := &e2eGateTransitioner{status: map[string]string{key: "todo", "E01-F01-002": "in_review"}, resultContract: "gate_result_v1", outcomeRoles: map[string]gateresult.OutcomeRole{"park": role}, outcomes: map[string]string{"park": "todo"}}
 	store := &b116DistinctTransitioner{e2eGateTransitioner: base}
 	// Use the base's self-route status projection, not the distinct-target fixture.
@@ -130,7 +130,7 @@ func (r b116PayloadResult) verify(t *testing.T, name string) {
 		require.Len(t, r.rework.reasons, 1)
 		require.Regexp(t, `^redo \[gatepersist:sub=[0-9a-f]{64}:digest=[0-9a-f]{64}:run=b116-payload-E01-F01-001-g1\]$`, r.rework.reasons[0])
 	}
-	require.Equal(t, "[todo] held", r.notes.notes[0].content)
+	r.verifySummary(t)
 	if name == "kickback" {
 		require.Len(t, r.notes.notes, 1)
 	} else {
@@ -167,4 +167,12 @@ func (r b116PayloadResult) verifyRejected(t *testing.T) {
 	require.Zero(t, r.lease.releases)
 	path := filepath.Join(r.root, ".shark", "runs", gateStageRunID("b116-payload", "E01-F01-001", 1), "result.json")
 	require.NoFileExists(t, path)
+}
+
+func (r b116PayloadResult) verifySummary(t *testing.T) {
+	t.Helper()
+	require.Equal(t, "[todo] held", r.notes.notes[0].content)
+	require.Contains(t, r.notes.notes[0].metadata, `"role":"`+string(r.role)+`"`)
+	require.Contains(t, r.notes.notes[0].metadata, `"outcome_key":"park"`)
+	require.Contains(t, r.notes.notes[0].metadata, `"evidence":[{"kind":"test","pointer":"proof.txt","summary":"proof"}]`)
 }
