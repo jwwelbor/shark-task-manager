@@ -16,6 +16,14 @@ import (
 // CreateOwnedWorktree captures the one registration created by Git, then
 // binds that registration before the caller can publish ownership.
 func (g *GitWorktreeCreator) CreateOwnedWorktree(ctx context.Context, project, path, branch string) (checkout.Binding, error) {
+	common, err := worktreeCommonDir(ctx, project)
+	if err != nil {
+		return checkout.Binding{}, err
+	}
+	before, err := worktreeRegistrations(common)
+	if err != nil {
+		return checkout.Binding{}, err
+	}
 	selected, identity, err := reserveOwnedWorktree(path)
 	if err != nil {
 		return checkout.Binding{}, err
@@ -30,16 +38,10 @@ func (g *GitWorktreeCreator) CreateOwnedWorktree(ctx context.Context, project, p
 		selected = nil
 		return g.rollbackOwnedCreationWithReservation(ctx, project, path, reservation, binding, cause)
 	}
-	common, err := worktreeCommonDir(ctx, project)
-	if err != nil {
-		return checkout.Binding{}, err
-	}
-	before, err := worktreeRegistrations(common)
-	if err != nil {
-		return checkout.Binding{}, err
-	}
 	if err := g.CreateWorktree(ctx, project, path, branch); err != nil {
-		return checkout.Binding{}, err
+		reservation := selected
+		selected = nil
+		return checkout.Binding{}, errors.Join(err, cleanupFailedReservation(path, common, before, reservation, identity))
 	}
 	binding, err := checkout.BindMatching(ctx, path, identity)
 	if err != nil {
@@ -81,20 +83,24 @@ func (g *GitWorktreeCreator) rollbackOwnedCreation(ctx context.Context, project,
 }
 
 func reserveOwnedWorktree(path string) (*os.Root, os.FileInfo, error) {
+	return reserveOwnedWorktreeWithOpen(path, os.OpenRoot)
+}
+
+func reserveOwnedWorktreeWithOpen(path string, open func(string) (*os.Root, error)) (*os.Root, os.FileInfo, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, nil, err
 	}
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("reserve worktree directory: %w", err)
 	}
-	selected, err := os.OpenRoot(path)
+	selected, err := open(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("reservation may be retained at %s: %w", path, err)
 	}
 	identity, err := selected.Stat(".")
 	if err != nil {
 		_ = selected.Close()
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("reservation may be retained at %s: %w", path, err)
 	}
 	return selected, identity, nil
 }
