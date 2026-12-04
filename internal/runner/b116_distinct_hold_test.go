@@ -17,8 +17,9 @@ import (
 
 type b116DistinctTransitioner struct {
 	*e2eGateTransitioner
-	guards []gatepersist.TransitionGuard
-	role   gateresult.OutcomeRole
+	guards           []gatepersist.TransitionGuard
+	role             gateresult.OutcomeRole
+	beforeTransition func()
 }
 
 func (s *b116DistinctTransitioner) GetNextStatus(_ context.Context, key string) (*services.NextStatusInfo, error) {
@@ -39,6 +40,9 @@ func (s *b116DistinctTransitioner) GetNextStatus(_ context.Context, key string) 
 
 func (s *b116DistinctTransitioner) Transition(ctx context.Context, entity models.EntityType, key, target, reason, agent string, guard gatepersist.TransitionGuard) (string, bool, error) {
 	s.guards = append(s.guards, guard)
+	if s.beforeTransition != nil {
+		s.beforeTransition()
+	}
 	return s.e2eGateTransitioner.Transition(ctx, entity, key, target, reason, agent, guard)
 }
 

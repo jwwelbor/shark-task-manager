@@ -76,6 +76,11 @@ func testB116HoldPayload(t *testing.T, role gateresult.OutcomeRole, name, fields
 	lease := &b116IdempotentLease{}
 	notes := &fakeNoteWriter{}
 	rework := &b116PayloadRework{}
+	store.beforeTransition = func() {
+		if name == "kickback" || name == "both" {
+			require.Equal(t, []string{"E01-F01-002"}, rework.keys, "task rework must precede the main transition")
+		}
+	}
 	coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true}}, store, store, lease, store)
 	coordinator.ReworkRoutes, coordinator.QuestionBlocker, coordinator.RoutedRework = rework, rework, rework
 	calls := 0

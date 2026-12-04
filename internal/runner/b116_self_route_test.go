@@ -315,13 +315,15 @@ func TestB116_C2_StructuredHoldWithoutReasonOrKickbackFails(t *testing.T) {
 func TestB116_C5_DryRunSelfRouteDoesNotDispatchOrTransition(t *testing.T) {
 	read := b099Step("development", map[string]string{"pass": "completed", "blocked": "development"}, "completed")
 	transitioner := &b099Transitioner{reads: []b099Read{read}}
-	deps := b099Deps(transitioner, b099Actions(map[string]string{"development": config.ActionSpawnAgent}))
+	deps := b099Deps(transitioner, b099Actions(map[string]string{"development": config.ActionSpawnAgent, "completed": config.ActionArchive}))
 	count := 0
 	deps.Dispatchers = b116Dispatcher(&count, "RECOMMENDED OUTCOME: blocked")
 	ctrl, err := NewRunController(deps)
 	require.NoError(t, err)
-	_, err = ctrl.Run(context.Background(), b099Key, RunOptions{EntityType: "task", DryRun: true, SessionID: "s", RunID: "r"})
+	result, err := ctrl.Run(context.Background(), b099Key, RunOptions{EntityType: "task", DryRun: true, SessionID: "s", RunID: "r"})
 	require.NoError(t, err)
+	assert.Equal(t, "completed", result.Outcome, result.Error)
+	assert.Equal(t, "completed", result.FinalStatus)
 	assert.Zero(t, count, "dry run never dispatches")
 	assert.Empty(t, transitioner.targets, "dry run never transitions")
 }
