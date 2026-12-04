@@ -102,16 +102,14 @@ func TestOutputProgressJSON(t *testing.T) {
 	}
 
 	// Capture stdout
-	old := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stdout = w
+	defer stop()
 
 	outputErr := outputProgressJSON(dashboard)
 
-	err = w.Close()
+	err = stop()
 	require.NoError(t, err)
-	os.Stdout = old
 
 	var buf bytes.Buffer
 	_, err = io.Copy(&buf, r)

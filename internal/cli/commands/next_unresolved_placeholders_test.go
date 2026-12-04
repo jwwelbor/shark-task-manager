@@ -17,14 +17,15 @@ import (
 // what was written. Mirrors capturingOutput (analytics_test.go) but for
 // stderr.
 func captureStderrOutput(fn func()) string {
-	old := os.Stderr
-	defer func() { os.Stderr = old }()
-	r, w, _ := testcapture.NewDrainingPipe()
-	os.Stderr = w
+	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
+	if err != nil {
+		panic(err)
+	}
+	defer stop()
 
 	fn()
 
-	w.Close()
+	_ = stop()
 
 	var buf bytes.Buffer
 	_, _ = io.Copy(&buf, r)

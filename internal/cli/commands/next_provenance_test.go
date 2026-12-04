@@ -143,15 +143,13 @@ func TestTC002_05_FieldPromptDiffersFromPromptOutByExactlyOneTrailingNewline(t *
 	resp, err := resolveNext(context.Background(), provenanceCache(f09AdversarialPrompt()), "task", "T-E01-F01-001", 0)
 	require.NoError(t, err)
 
-	oldStdout := os.Stdout
-	r, w, pipeErr := testcapture.NewDrainingPipe()
+	r, stop, pipeErr := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, pipeErr)
-	os.Stdout = w
+	defer stop()
 
 	fieldErr := cli.OutputField(resp, "prompt")
 
-	require.NoError(t, w.Close())
-	os.Stdout = oldStdout
+	require.NoError(t, stop())
 	require.NoError(t, fieldErr)
 
 	out, readErr := io.ReadAll(r)
@@ -214,9 +212,7 @@ func TestTC002_07_ProvenanceFieldsCarryNoPromptText(t *testing.T) {
 // benchmark: it proves runNext's OTel prompt_bytes span attribute reuses the
 // once-computed resp.PromptBytes rather than a second len(resp.Prompt) pass.
 func TestTC002_08_OTelPromptBytesReusesResponseValueNotRecomputed(t *testing.T) {
-	src, err := os.ReadFile("next.go")
-	require.NoError(t, err)
-	body := string(src)
+	body := readProdDeclaration(t, "renderNextDispatch")
 
 	assert.Contains(t, body, `attribute.Int("prompt_bytes", resp.PromptBytes)`,
 		"runNext's OTel prompt_bytes span attribute must reuse resp.PromptBytes (computed once in resolveEntity)")

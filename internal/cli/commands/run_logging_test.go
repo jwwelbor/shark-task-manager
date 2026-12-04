@@ -17,6 +17,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
+	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 )
 
 // ─── generateRunID ────────────────────────────────────────────────────────────
@@ -45,9 +46,8 @@ func TestGenerateRunID_Unique(t *testing.T) {
 func captureLog(fn func()) []string {
 	var buf bytes.Buffer
 	handler := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
-	old := slog.Default()
+	defer testcapture.SaveLoggerState()()
 	slog.SetDefault(slog.New(handler))
-	defer slog.SetDefault(old)
 
 	fn()
 

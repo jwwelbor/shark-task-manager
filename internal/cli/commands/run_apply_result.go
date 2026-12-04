@@ -161,7 +161,8 @@ func runApplyResult(cmd *cobra.Command, entityType, entityKey string) error {
 		return err
 	}
 	if err := reapCreatedCheckout(cmd.Context(), runner.NewGitWorktreeCreator(), projectRoot, runApplyRunID); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+		// Discard the write error because the applied result already took effect.
+		_, _ = fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 	}
 
 	return cli.OutputJSON(applyResultOutput{
