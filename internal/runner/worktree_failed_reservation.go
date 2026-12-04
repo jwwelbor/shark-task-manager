@@ -39,7 +39,7 @@ func cleanupFailedReservationWithRename(path, common string, before map[string]b
 		if restoreErr := rename(private, path); restoreErr != nil {
 			return errors.Join(err, fmt.Errorf("reservation retained at %s: %w", private, restoreErr))
 		}
-		return err
+		return fmt.Errorf("reservation retained at %s: %w", path, err)
 	}
 	return nil
 }

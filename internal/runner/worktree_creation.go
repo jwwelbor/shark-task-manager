@@ -83,20 +83,24 @@ func (g *GitWorktreeCreator) rollbackOwnedCreation(ctx context.Context, project,
 }
 
 func reserveOwnedWorktree(path string) (*os.Root, os.FileInfo, error) {
+	return reserveOwnedWorktreeWithOpen(path, os.OpenRoot)
+}
+
+func reserveOwnedWorktreeWithOpen(path string, open func(string) (*os.Root, error)) (*os.Root, os.FileInfo, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, nil, err
 	}
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("reserve worktree directory: %w", err)
 	}
-	selected, err := os.OpenRoot(path)
+	selected, err := open(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("reservation may be retained at %s: %w", path, err)
 	}
 	identity, err := selected.Stat(".")
 	if err != nil {
 		_ = selected.Close()
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("reservation may be retained at %s: %w", path, err)
 	}
 	return selected, identity, nil
 }

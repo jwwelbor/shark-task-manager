@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +24,8 @@ func TestB119_FailedGitCreationPreservesReplacement(t *testing.T) {
 		return exec.CommandContext(ctx, "git", "-C", parent, "branch", "--bad-option")
 	}}
 	_, err := creator.CreateOwnedWorktree(context.Background(), parent, path, "b119-failed")
-	require.Error(t, err)
+	require.ErrorContains(t, err, "git worktree add failed")
+	require.ErrorContains(t, err, "reservation retained at "+path)
 	data, err := os.ReadFile(filepath.Join(path, "keep"))
 	require.NoError(t, err)
 	require.Equal(t, "replacement", string(data))
@@ -37,7 +39,8 @@ func TestB119_FailedGitCreationPreservesNonemptyReservation(t *testing.T) {
 		return exec.CommandContext(ctx, "git", "-C", parent, "branch", "--bad-option")
 	}}
 	_, err := creator.CreateOwnedWorktree(context.Background(), parent, path, "b119-failed")
-	require.Error(t, err)
+	require.ErrorContains(t, err, "git worktree add failed")
+	require.ErrorContains(t, err, "reservation retained at "+path)
 	data, err := os.ReadFile(filepath.Join(path, "keep"))
 	require.NoError(t, err)
 	require.Equal(t, "partial", string(data))
@@ -102,4 +105,20 @@ func TestB119_FailedGitCreationPreservesEmptyReplacement(t *testing.T) {
 	_, err := creator.CreateOwnedWorktree(context.Background(), parent, path, "b119-failed")
 	require.ErrorContains(t, err, "identity changed")
 	require.DirExists(t, path, "an empty replacement is not our reservation")
+}
+
+func TestB119_ReservationOpenFailurePreservesConcurrentReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "candidate")
+	expected := errors.New("injected open failure")
+	_, _, err := reserveOwnedWorktreeWithOpen(path, func(string) (*os.Root, error) {
+		require.NoError(t, os.Rename(path, path+"-original"))
+		require.NoError(t, os.Mkdir(path, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(path, "keep"), []byte("replacement"), 0600))
+		return nil, expected
+	})
+	require.ErrorIs(t, err, expected)
+	require.ErrorContains(t, err, "reservation may be retained at "+path)
+	data, err := os.ReadFile(filepath.Join(path, "keep"))
+	require.NoError(t, err)
+	require.Equal(t, "replacement", string(data))
 }
