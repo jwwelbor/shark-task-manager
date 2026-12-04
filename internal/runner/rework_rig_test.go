@@ -20,6 +20,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
@@ -57,6 +58,32 @@ type reworkRig struct {
 	ctrl        *RunController
 	runs        int
 	planRef     string
+	workdir     string
+	// gateMoves counts transitions the gate coordinator applied.
+	gateMoves     int
+	transitionErr error
+}
+
+// reworkTransitioner counts the coordinator's transitions and can fail the
+// runner's own.
+type reworkTransitioner struct {
+	embeddedTransitioner
+	rig *reworkRig
+}
+
+func (t reworkTransitioner) Transition(ctx context.Context, entityType models.EntityType, key, target, reason, agent string, guard gatepersist.TransitionGuard) (string, bool, error) {
+	from, applied, err := t.embeddedTransitioner.Transition(ctx, entityType, key, target, reason, agent, guard)
+	if applied {
+		t.rig.gateMoves++
+	}
+	return from, applied, err
+}
+
+func (t reworkTransitioner) TransitionStatus(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
+	if t.rig.transitionErr != nil {
+		return nil, t.rig.transitionErr
+	}
+	return t.embeddedTransitioner.TransitionStatus(ctx, key, target, opts)
 }
 
 // recordingActions remembers the action the controller resolved last.
@@ -118,7 +145,7 @@ func newReworkRig(t *testing.T, level, start string) *reworkRig {
 }
 
 func (rig *reworkRig) build() {
-	transitioner := embeddedTransitioner{fakeTransitioner: rig.items, workflowSvc: rig.service}
+	transitioner := reworkTransitioner{embeddedTransitioner{fakeTransitioner: rig.items, workflowSvc: rig.service}, rig}
 	coordinator := gatepersist.NewCoordinator(rig.notes, fakeNoteReader{}, fakeHistoryReader{},
 		embeddedStatusValidator{workflowSvc: rig.service}, transitioner, transitioner, rig.lease, transitioner)
 	dispatcher := &MockDispatcher{DispatchFunc: rig.dispatch}
@@ -169,6 +196,7 @@ func (rig *reworkRig) run() *RunResult {
 	rig.runs++
 	result, err := rig.ctrl.Run(ctx, rig.key, RunOptions{
 		ProjectRoot: rig.repo, RunID: fmt.Sprintf("run-b092-%d", rig.runs), SessionID: "sess-1", EntityType: rig.level,
+		WorkingDir: rig.workdir,
 	})
 	require.NoError(rig.t, err)
 	return result

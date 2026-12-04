@@ -106,6 +106,9 @@ func TestB092_C09_C10_C11_C13_ShippedReworkRoutes(t *testing.T) {
 			rig.script(tc.source, tc.outcome)
 			var keys []reworkKey
 			rig.ctrl.reworkRecorder = func(key reworkKey) { keys = append(keys, key) }
+			rig.beforeReply = func(status string, _ int) {
+				assert.False(t, rig.lease.released, "lease released while %s was still to run", status)
+			}
 
 			result := rig.run()
 
@@ -126,6 +129,7 @@ func TestB092_C09_C10_C11_C13_ShippedReworkRoutes(t *testing.T) {
 				}
 			}
 			assert.Equal(t, gateDispatches, len(rig.notes.notes), "one persisted gate note per structured dispatch")
+			assert.Equal(t, gateDispatches, rig.gateMoves, "one applied transition per structured dispatch")
 			if rig.service.GetResultContract(tc.source) == resultContractGateResultV1 {
 				assert.True(t, rig.lease.released, "repeated structured result retires its concluded run")
 			}

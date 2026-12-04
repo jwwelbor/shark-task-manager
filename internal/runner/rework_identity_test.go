@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -225,26 +226,50 @@ var expectedRolelessOutcomeInventory = map[string]bool{
 	"tech_debt research wont_fix":     false,
 }
 
-func TestB092_C08_C18_RolelessOutcomeInventory(t *testing.T) {
-
-	root := workflow.NewService("")
+// rolelessInventory classifies every undeclared outcome of the worker steps in
+// the owner-named workflows.
+func rolelessInventory(root *workflow.Service) map[string]bool {
+	found := map[string]bool{}
 	for _, level := range rolelessReworkLevels {
-		flow := root.ForLevel(level)
-		for name, step := range flow.GetWorkflow().Steps {
-			if step.Action != config.ActionSpawnAgent && step.Action != config.ActionCheckOrResume {
-				continue
-			}
-			for outcome, target := range step.Outcomes {
-				if _, roleDeclared := step.OutcomeRoles[outcome]; roleDeclared {
-					continue
-				}
-				key := level + " " + name + " " + outcome
-				want, ok := expectedRolelessOutcomeInventory[key]
-				require.True(t, ok, "unreviewed roleless outcome %q", key)
-				require.Equal(t, want, rolelessRework(flow, name, outcome, target), key)
-				delete(expectedRolelessOutcomeInventory, key)
-			}
+		maps.Copy(found, rolelessLevelInventory(level, root.ForLevel(level)))
+	}
+	return found
+}
+
+func rolelessLevelInventory(level string, flow *workflow.Service) map[string]bool {
+	found := map[string]bool{}
+	eachWorkerOutcome(flow, func(step, outcome, target string, declared bool) {
+		if !declared {
+			found[level+" "+step+" "+outcome] = rolelessRework(flow, step, outcome, target)
+		}
+	})
+	return found
+}
+
+func eachWorkerOutcome(flow *workflow.Service, visit func(step, outcome, target string, declared bool)) {
+	for name, step := range flow.GetWorkflow().Steps {
+		if step.Action != config.ActionSpawnAgent && step.Action != config.ActionCheckOrResume {
+			continue
+		}
+		for outcome, target := range step.Outcomes {
+			_, declared := step.OutcomeRoles[outcome]
+			visit(name, outcome, target, declared)
 		}
 	}
-	require.Empty(t, expectedRolelessOutcomeInventory, "pinned roleless route inventory changed")
+}
+
+func TestB092_C08_C18_RolelessOutcomeInventory(t *testing.T) {
+	root := workflow.NewService("")
+	require.Equal(t, expectedRolelessOutcomeInventory, rolelessInventory(root))
+
+	t.Run("an added back-route fails the inventory", func(t *testing.T) {
+		flow := root.ForLevel("task")
+		step, ok := flow.GetWorkflow().Steps["development"]
+		require.True(t, ok)
+		step.Outcomes["redo"] = "draft"
+		defer delete(step.Outcomes, "redo")
+		found := rolelessLevelInventory("task", flow)
+		require.True(t, found["task development redo"])
+		require.NotContains(t, expectedRolelessOutcomeInventory, "task development redo")
+	})
 }
