@@ -50,14 +50,17 @@ func (c *RunController) completeTransitionedStage(ctx context.Context, s stageRu
 	entry.Duration = time.Since(s.stageStart)
 	s.result.Stages = append(s.result.Stages, entry)
 	s.result.StagesCompleted++
-	return c.continueFrom(s, toStatus)
+	return c.continueFrom(s, toStatus, false)
 }
 
 // continueFrom ends the run on a terminal status and otherwise continues the
-// loop from it.
-func (c *RunController) continueFrom(s stageRun, toStatus string) stageOutcome {
+// loop from it. A hold that landed on the dispatched step pauses the run.
+func (c *RunController) continueFrom(s stageRun, toStatus string, hold bool) stageOutcome {
 	if c.workflowSvc.ForLevel(s.opts.EntityType).IsTerminalStatus(toStatus) {
 		return finishRun(s.result, toStatus, "completed", s.startTime)
+	}
+	if hold && c.sameStatus(s.opts.EntityType, s.status, toStatus) {
+		return finishRun(s.result, toStatus, "paused", s.startTime)
 	}
 	return stageOutcome{nextStatus: toStatus}
 }
