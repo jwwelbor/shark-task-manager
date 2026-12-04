@@ -25,7 +25,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
@@ -114,116 +113,33 @@ type GateIngestResult struct {
 // structured results must fail closed when the envelope is absent or
 // malformed."
 func IngestGateResult(ctx context.Context, req GateIngestRequest) (*GateIngestResult, error) {
-	if req.Coordinator == nil {
-		return nil, fmt.Errorf("gate ingestion: coordinator is required")
-	}
-
-	env, err := workercontrol.Decode(req.EnvelopeBytes)
+	env, result, err := decodeGateEnvelope(req)
 	if err != nil {
-		return nil, fmt.Errorf("gate ingestion: decode worker-control envelope: %w", err)
-	}
-	if env.Kind != workercontrol.KindFinal {
-		return nil, fmt.Errorf("gate ingestion: expected worker-control envelope kind %q for a gate_result_v1 step, got %q", workercontrol.KindFinal, env.Kind)
-	}
-	if len(env.GateResult) == 0 {
-		return nil, fmt.Errorf("gate ingestion: worker-control envelope is missing the required nested gate_result payload")
-	}
-
-	result, err := gateresult.Decode(env.GateResult)
-	if err != nil {
-		return nil, fmt.Errorf("gate ingestion: decode gate_result payload: %w", err)
-	}
-
-	role, ok := req.OutcomeRoles[env.RecommendedOutcome]
-	if !ok {
-		return nil, fmt.Errorf("gate ingestion: recommended_outcome %q has no configured outcome role", env.RecommendedOutcome)
-	}
-	if err := validateWorkerHandoff(req, role, result, env.Evidence); err != nil {
 		return nil, err
 	}
-	if req.EntityType == models.EntityTypeBug && req.Gate == "plan_review" && role == gateresult.RoleSuccess && req.Coordinator.BeforeTransition == nil {
-		return nil, fmt.Errorf("gate ingestion: bug plan approval requires snapshot preparation")
-	}
-
-	targetStatus, ok := req.Outcomes[env.RecommendedOutcome]
-	if !ok {
-		return nil, fmt.Errorf("gate ingestion: recommended_outcome %q has no configured target status", env.RecommendedOutcome)
-	}
-	if req.EntityType == models.EntityTypeBug && bugEvidenceGate(req.Gate) {
-		for success, target := range req.Outcomes {
-			if req.OutcomeRoles[success] != gateresult.RoleSuccess {
-				continue
-			}
-			for outcome, other := range req.Outcomes {
-				role := req.OutcomeRoles[outcome]
-				if (role == gateresult.RoleRouteRework || role == gateresult.RoleKickbackRework) && strings.EqualFold(target, other) {
-					return nil, fmt.Errorf("gate ingestion: bug success and rework outcomes share target %q", target)
-				}
-			}
-		}
-	}
-
-	runDir, err := gaterun.RunDir(req.ProjectRoot, req.RunID)
+	role, target, err := resolveGateRoute(req, env, result)
 	if err != nil {
-		return nil, fmt.Errorf("gate ingestion: resolve run directory: %w", err)
+		return nil, err
 	}
-
-	evidenceRoot, err := gateEvidenceRoot(ctx, req, runDir, role)
+	roots, err := resolveGateRoots(ctx, req, role)
 	if err != nil {
-		return nil, fmt.Errorf("gate ingestion: resolve evidence root: %w", err)
+		return nil, err
 	}
-	var planRoot, planCommit, planBlob string
-	if req.EntityType == models.EntityTypeBug && req.Gate == "plan_review" && role == gateresult.RoleSuccess {
-		identity, exists, identityErr := gaterun.ReadIdentity(runDir)
-		if identityErr != nil {
-			return nil, identityErr
-		}
-		if exists {
-			planRoot, planCommit, planBlob = identity.PlanRoot, identity.PlanCommit, identity.PlanBlob
-			if planRoot == "" || planCommit == "" || planBlob == "" {
-				return nil, fmt.Errorf("gate ingestion: approved plan provenance is missing from run identity")
-			}
-		} else {
-			planRoot, planCommit, planBlob, err = bugPlanProvenance(ctx, gatepersist.Request{RunDir: runDir, EvidenceRoot: evidenceRoot, EnvelopeJSON: req.EnvelopeBytes})
-			if err != nil {
-				return nil, fmt.Errorf("gate ingestion: resolve committed plan: %w", err)
-			}
-		}
-	}
-
-	evidenceJSON, err := marshalEvidence(env.Evidence)
+	evidence, err := marshalEvidence(env.Evidence)
 	if err != nil {
 		return nil, fmt.Errorf("gate ingestion: encode evidence: %w", err)
 	}
-
-	persisted, err := req.Coordinator.Persist(ctx, gatepersist.Request{
-		RunDir:                    runDir,
-		EvidenceRoot:              evidenceRoot,
-		PlanRoot:                  planRoot,
-		PlanCommit:                planCommit,
-		PlanBlob:                  planBlob,
-		RunID:                     req.RunID,
-		EntityKey:                 req.EntityKey,
-		EntityType:                req.EntityType,
-		SourceStatus:              req.SourceStatus,
-		Gate:                      req.Gate,
-		Session:                   req.Session,
-		EnvelopeJSON:              req.EnvelopeBytes,
-		Result:                    result,
-		Role:                      role,
-		OutcomeKey:                env.RecommendedOutcome,
-		Evidence:                  evidenceJSON,
-		TargetStatus:              targetStatus,
-		RetirementConfirmed:       req.RetirementConfirmed,
-		RunConcluded:              req.RunConcluded,
-		ParentObservationInjected: req.ParentObservationInjected,
-	})
+	persisted, err := persistGateEnvelope(ctx, req, env, result, role, target, roots, evidence)
 	if err != nil {
-		return nil, fmt.Errorf("gate ingestion: persist gate_result: %w", err)
+		return nil, err
 	}
-
+	if normalizer, ok := req.Coordinator.Validator.(interface {
+		NormalizeStatus(models.EntityType, string) string
+	}); ok {
+		persisted.ToStatus = normalizer.NormalizeStatus(req.EntityType, persisted.ToStatus)
+	}
 	out := &GateIngestResult{Result: persisted, OutcomeKey: env.RecommendedOutcome, Role: role}
-	if state, exists, stateErr := gaterun.LoadOperationState(runDir); stateErr == nil && exists {
+	if state, exists, stateErr := gaterun.LoadOperationState(roots.runDir); stateErr == nil && exists {
 		projection := gaterun.ProjectStatus(state, time.Now())
 		out.Status = &projection
 	}

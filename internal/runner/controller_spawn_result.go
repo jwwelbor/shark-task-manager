@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -166,16 +165,15 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 		return c.applyLegacyResult(ctx, stage, stepInfo, postInfo, run.result)
 	}
 
-	var gateStatus *gaterun.StatusProjection
-	toStatus, gateStatus, err := c.ingestGateResultForDispatch(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
+	ingested, err := c.ingestGateStage(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
 	if err != nil {
 		stage.result.Outstanding = outstandingFor(stage)
 		return stage.fail(ctx, "gate_ingest", err.Error())
 	}
-	if gateStatus != nil && len(stage.result.Stages) > 0 {
-		stage.result.Stages[len(stage.result.Stages)-1].GateStatus = gateStatus
+	if ingested.Status != nil && len(stage.result.Stages) > 0 {
+		stage.result.Stages[len(stage.result.Stages)-1].GateStatus = ingested.Status
 	}
-	return c.continueFrom(stage.stageRun, toStatus)
+	return c.continueFrom(stage.stageRun, ingested.ToStatus, isHoldRole(ingested.Role))
 }
 
 // applyLegacyResult routes a legacy text reply and transitions the entity.
@@ -224,7 +222,7 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		ToStatus:   transResult.ToStatus,
 		RunID:      stage.opts.RunID,
 	})
-	return c.continueFrom(stage.stageRun, transResult.ToStatus)
+	return c.continueFrom(stage.stageRun, transResult.ToStatus, outcomeKey == blockedOutcome)
 }
 
 func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {
