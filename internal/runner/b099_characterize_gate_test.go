@@ -57,7 +57,7 @@ func TestB099_P5_GateIngestFailures(t *testing.T) {
 			opts := RunOptions{EntityType: "task", ProjectRoot: t.TempDir(), RunID: "run-b099", SessionID: "sess-1"}
 			b099Run(t, deps, opts, b099Want{
 				outcome: "failed", final: "in_progress", phase: "gate_ingest",
-				errText: tc.errText, completed: 1, stages: 1,
+				errText: tc.errText, completed: 0, stages: 1,
 			})
 		})
 	}

@@ -146,8 +146,12 @@ type DispatchResult struct {
 	Started time.Time
 }
 
-// Reply returns decoded worker text when present, otherwise raw stdout.
+// Reply returns decoded worker text when present, otherwise raw stdout. A nil
+// receiver returns an empty string.
 func (r *DispatchResult) Reply() string {
+	if r == nil {
+		return ""
+	}
 	if r.WorkerReply != nil {
 		return *r.WorkerReply
 	}

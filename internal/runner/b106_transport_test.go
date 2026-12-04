@@ -25,6 +25,11 @@ func TestB106_A3_ClaudeEnvelopeRoutesWorkerOutcome(t *testing.T) {
 	require.Equal(t, "blocked", outcome)
 }
 
+func TestB106_DispatchResultReplyNilReceiver(t *testing.T) {
+	var result *DispatchResult
+	require.Empty(t, result.Reply())
+}
+
 func TestB106_A2_RejectInvalidProviderEnvelope(t *testing.T) {
 	cases := []string{
 		`not json`, `{}`, `[]`, `{"type":"result","subtype":"success","is_error":false,"result":"ok"} {}`,

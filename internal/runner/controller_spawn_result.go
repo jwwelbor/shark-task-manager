@@ -178,6 +178,7 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 	var gateStatus *gaterun.StatusProjection
 	toStatus, gateStatus, err := c.ingestGateResultForDispatch(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
 	if err != nil {
+		stage.result.StagesCompleted--
 		if len(stage.result.Stages) > 0 {
 			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
 		}

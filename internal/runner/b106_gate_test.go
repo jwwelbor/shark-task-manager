@@ -169,6 +169,7 @@ func b106InvalidGate(t *testing.T, worker string, providerError bool) {
 	if providerError {
 		require.Zero(t, result.StagesCompleted)
 	} else {
+		require.Zero(t, result.StagesCompleted)
 		require.Len(t, result.Stages, 1)
 		require.Empty(t, result.Stages[0].OutputSummary)
 	}
