@@ -130,8 +130,10 @@ so they cannot be missed during a trial.
   `tracer.Start(ctx, "shark.next")` / `span.End()`.
 - Span attributes set after `outputNextJSON`: `entity_key`,
   `entity_type`, `status`, `action`, `agent_type`, `model`,
-  `prompt_bytes` (= `len(resp.Prompt)`), `unresolved_placeholders` (count
-  of `<[a-zA-Z][a-zA-Z0-9_-]*>` matches in `resp.Prompt`), `exit_status`.
+  `prompt_bytes` (= `len(resp.Prompt)`), `unresolved_placeholders` (count of
+  distinct `<[a-z][a-z0-9_-]*>` tokens in `resp.Prompt`, excluding fenced code
+  blocks, inline code spans, `<br>`, `<hr>`, `<wbr>`, and opening tags that
+  have a matching closing tag), `exit_status`.
 - When `unresolved_placeholders > 0` also emit `[shark-stats] WARN:
   <entity_key> has N unresolved placeholders` to stderr.
 - The response JSON also carries the token identities as

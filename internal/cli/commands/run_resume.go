@@ -49,9 +49,10 @@ type resumeRunOutput struct {
 	// already_transitioned's own idempotent verify-only branch (the
 	// transition already happened on a prior call); Ingested/ToStatus are
 	// still set because the coordinator ran.
-	Ingested     bool   `json:"ingested,omitempty"`
-	ToStatus     string `json:"to_status,omitempty"`
-	Transitioned bool   `json:"transitioned,omitempty"`
+	Ingested          bool   `json:"ingested,omitempty"`
+	ToStatus          string `json:"to_status,omitempty"`
+	Transitioned      bool   `json:"transitioned,omitempty"`
+	transitionApplied bool
 
 	// LeaseReleased reports gatepersist.Coordinator's own
 	// Result.LeaseReleased (F-2/T-E34-F05-004 rework): true when this call
@@ -98,16 +99,8 @@ var (
 // "operator polling independent of chat notifications" — it always emits
 // JSON regardless of the global --json flag).
 func runResumeRun(ctx context.Context, entityType, entityKey string) error {
-	if runSession == "" {
-		return fmt.Errorf("--resume-run requires --session=<authorized-session-id>")
-	}
-
-	// REQ-F-002 authorization gate (UAT CRITICAL finding #1): --session must
-	// name the ACTIVE claim/lease session on this entity, not merely be a
-	// non-empty string. Verified before any coordinator call/mutation so a
-	// mismatched/nonexistent/expired session produces zero writes.
-	if err := verifyClaimSession(ctx, entityType, entityKey, runSession); err != nil {
-		return fmt.Errorf("resume-run authorization failed: %w", err)
+	if err := authorizeResume(ctx, entityType, entityKey); err != nil {
+		return err
 	}
 
 	projectRoot, err := cli.FindProjectRoot()
@@ -144,6 +137,7 @@ func runResumeRun(ctx context.Context, entityType, entityKey string) error {
 		}
 	}
 
+	reapAfterResume(ctx, projectRoot, runResumeID, out)
 	return cli.OutputJSON(out)
 }
 
@@ -177,8 +171,23 @@ func runResumeRun(ctx context.Context, entityType, entityKey string) error {
 // released=false, not an error). This is what closes the "transition
 // succeeded, crashed before release" crash window feature.md's "Replay a
 // committed result" acceptance scenario names (F-2).
+type resumeIngestDeps struct {
+	runID, session string
+	resolver       gateStepResolver
+	coordinator    *gatepersist.Coordinator
+	transitioner   runner.EntityTransitioner
+}
+
+func globalResumeIngestDeps() resumeIngestDeps {
+	return resumeIngestDeps{runID: runResumeID, session: runSession, resolver: runResumeWorkflowServiceOverride, coordinator: runResumeCoordinatorOverride, transitioner: runResumeTransitionerOverride}
+}
+
 func resumeGateIngestIfConfigured(ctx context.Context, projectRoot, entityType, entityKey string, decision *gaterun.ResumeDecision, out *resumeRunOutput) error {
-	resolver := runResumeWorkflowServiceOverride
+	return resumeGateIngestIfConfiguredWithDeps(ctx, projectRoot, entityType, entityKey, decision, out, globalResumeIngestDeps())
+}
+
+func resumeGateIngestIfConfiguredWithDeps(ctx context.Context, projectRoot, entityType, entityKey string, decision *gaterun.ResumeDecision, out *resumeRunOutput, deps resumeIngestDeps) error {
+	resolver := deps.resolver
 	if resolver == nil {
 		resolver = cli.GetWorkflowService().ForLevel(normalizeEntityTypeForWorkflow(entityType))
 	}
@@ -187,19 +196,19 @@ func resumeGateIngestIfConfigured(ctx context.Context, projectRoot, entityType, 
 		return nil
 	}
 
-	return finishGateIngest(ctx, out, runner.GateIngestRequest{
+	return finishGateIngestWithDeps(ctx, out, deps.coordinator, runner.GateIngestRequest{
 		EnvelopeBytes:             decision.Result,
 		ProjectRoot:               projectRoot,
-		RunID:                     runResumeID,
+		RunID:                     deps.runID,
 		EntityKey:                 entityKey,
 		EntityType:                models.EntityType(entityType),
 		SourceStatus:              decision.State.SourceStatus,
 		Gate:                      decision.State.Gate,
-		Session:                   gatepersist.Session{ID: runSession},
+		Session:                   gatepersist.Session{ID: deps.session},
 		OutcomeRoles:              resolver.GetOutcomeRoles(decision.State.Gate),
 		Outcomes:                  resolver.GetOutcomes(decision.State.Gate),
 		RetirementConfirmed:       true,
-		ParentObservationInjected: runner.RunOwnParentObservationInjected(projectRoot, runResumeID, decision.Result),
+		ParentObservationInjected: runner.RunOwnParentObservationInjected(projectRoot, deps.runID, decision.Result),
 		// RunConcluded: true — --resume-run acquires no claim and dispatches
 		// no agent itself (see this file's package doc comment); this call
 		// is the parent's one and only action for this entity/session, so it
@@ -279,23 +288,27 @@ func resumeGateIngestIfConfigured(ctx context.Context, projectRoot, entityType, 
 // the prior entity-only verifier has no remaining production callers after
 // this fix.
 func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, entityType, entityKey string, decision *gaterun.ResumeDecision, out *resumeRunOutput) error {
+	return resumeGateIngestForUninitializedStateWithDeps(ctx, projectRoot, entityType, entityKey, decision, out, globalResumeIngestDeps())
+}
+
+func resumeGateIngestForUninitializedStateWithDeps(ctx context.Context, projectRoot, entityType, entityKey string, decision *gaterun.ResumeDecision, out *resumeRunOutput, deps resumeIngestDeps) error {
 	// UAT-3-1: read the durable identity.json binding (written before
 	// result.json by gatepersist.Coordinator.Persist) so it can be checked
 	// against the CURRENT resume attempt's full replay-identity context
 	// below, before any further lookup or coordinator call.
-	dir, err := gaterun.RunDir(projectRoot, runResumeID)
+	dir, err := gaterun.RunDir(projectRoot, deps.runID)
 	if err != nil {
-		return fmt.Errorf("resolve run directory for run_id %q: %w", runResumeID, err)
+		return fmt.Errorf("resolve run directory for run_id %q: %w", deps.runID, err)
 	}
 	identity, exists, err := gaterun.ReadIdentity(dir)
 	if err != nil {
-		return fmt.Errorf("read run identity for run_id %q: %w", runResumeID, err)
+		return fmt.Errorf("read run identity for run_id %q: %w", deps.runID, err)
 	}
 	if !exists {
-		return fmt.Errorf("gaterun: run_id %q has a durable result but no durable identity binding; refusing to resume", runResumeID)
+		return fmt.Errorf("gaterun: run_id %q has a durable result but no durable identity binding; refusing to resume", deps.runID)
 	}
 
-	transitioner := runResumeTransitionerOverride
+	transitioner := deps.transitioner
 	if transitioner == nil {
 		var err error
 		transitioner, err = buildTransitioner(ctx, entityType)
@@ -308,10 +321,6 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 	if err != nil {
 		return fmt.Errorf("get status for %s: %w", entityKey, err)
 	}
-	if nextInfo.ResultContract != resultContractGateResultV1 {
-		return nil
-	}
-
 	// UAT round 4 finding (note #2926): compute the full replay-identity
 	// contract for THIS resume attempt — SourceStatus/Gate from the entity's
 	// live status (this branch's only source of truth, per the doc comment
@@ -320,37 +329,26 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 	// the durably bound identity.json BEFORE the coordinator is built or
 	// called, so any drift on source status, gate, or digest fails closed
 	// with zero coordinator side effects.
-	digest, err := gaterun.ComputeBoundOperationDigest(entityKey, entityType, nextInfo.CurrentStatus, nextInfo.CurrentStatus, decision.Result, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
-	if err != nil {
-		return fmt.Errorf("compute operation digest for run_id %q: %w", runResumeID, err)
+	if err := verifyUninitializedResumeIdentity(identity, deps.runID, entityKey, entityType, nextInfo.CurrentStatus, decision.Result); err != nil {
+		return err
 	}
-	if err := gaterun.VerifyRunIdentity(identity, gaterun.RunIdentity{
-		EntityKey:       entityKey,
-		EntityType:      entityType,
-		SourceStatus:    nextInfo.CurrentStatus,
-		Gate:            nextInfo.CurrentStatus,
-		OperationDigest: digest,
-		EvidenceRoot:    identity.EvidenceRoot,
-		PlanRoot:        identity.PlanRoot,
-		PlanCommit:      identity.PlanCommit,
-		PlanBlob:        identity.PlanBlob,
-	}); err != nil {
-		return fmt.Errorf("resume identity mismatch for run_id %q: %w", runResumeID, err)
+	if nextInfo.ResultContract != resultContractGateResultV1 {
+		return nil
 	}
 
-	return finishGateIngest(ctx, out, runner.GateIngestRequest{
+	return finishGateIngestWithDeps(ctx, out, deps.coordinator, runner.GateIngestRequest{
 		EnvelopeBytes:             decision.Result,
 		ProjectRoot:               projectRoot,
-		RunID:                     runResumeID,
+		RunID:                     deps.runID,
 		EntityKey:                 entityKey,
 		EntityType:                models.EntityType(entityType),
 		SourceStatus:              nextInfo.CurrentStatus,
 		Gate:                      nextInfo.CurrentStatus,
-		Session:                   gatepersist.Session{ID: runSession},
+		Session:                   gatepersist.Session{ID: deps.session},
 		OutcomeRoles:              nextInfo.OutcomeRoles,
 		Outcomes:                  nextInfo.Outcomes,
 		RetirementConfirmed:       true,
-		ParentObservationInjected: runner.RunOwnParentObservationInjected(projectRoot, runResumeID, decision.Result),
+		ParentObservationInjected: runner.RunOwnParentObservationInjected(projectRoot, deps.runID, decision.Result),
 		// RunConcluded: true — --resume-run acquires no claim and dispatches
 		// no agent itself (see this file's package doc comment); this call
 		// is the parent's one and only action for this entity/session, so it
@@ -361,10 +359,38 @@ func resumeGateIngestForUninitializedState(ctx context.Context, projectRoot, ent
 	})
 }
 
+// verifyUninitializedResumeIdentity checks the live status, gate and digest of
+// a resume against the durably bound identity.
+func verifyUninitializedResumeIdentity(identity *gaterun.RunIdentity, runID, entityKey, entityType, status string, result []byte) error {
+	if identity.RunID != runID {
+		return fmt.Errorf("resume identity mismatch for run_id %q: stored run ID %q differs", runID, identity.RunID)
+	}
+	digest, err := gaterun.ComputeBoundOperationDigest(entityKey, entityType, status, status, result, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
+	if err == nil {
+		digest, err = gaterun.BindSelectedCheckout(digest, identity.EvidenceRoot)
+	}
+	if err != nil {
+		return fmt.Errorf("compute operation digest for run_id %q: %w", runID, err)
+	}
+	if err := gaterun.VerifyRunIdentity(identity, gaterun.RunIdentity{
+		EntityKey:       entityKey,
+		EntityType:      entityType,
+		SourceStatus:    status,
+		Gate:            status,
+		OperationDigest: digest,
+		EvidenceRoot:    identity.EvidenceRoot,
+		PlanRoot:        identity.PlanRoot,
+		PlanCommit:      identity.PlanCommit,
+		PlanBlob:        identity.PlanBlob,
+	}); err != nil {
+		return fmt.Errorf("resume identity mismatch for run_id %q: %w", runID, err)
+	}
+	return nil
+}
+
 // finishGateIngest supplies the shared coordinator and projects the common
 // ingest result for both durable-resume paths.
-func finishGateIngest(ctx context.Context, out *resumeRunOutput, req runner.GateIngestRequest) error {
-	coordinator := runResumeCoordinatorOverride
+func finishGateIngestWithDeps(ctx context.Context, out *resumeRunOutput, coordinator *gatepersist.Coordinator, req runner.GateIngestRequest) error {
 	if coordinator == nil {
 		var err error
 		coordinator, err = buildGateCoordinator(ctx)
@@ -373,7 +399,8 @@ func finishGateIngest(ctx context.Context, out *resumeRunOutput, req runner.Gate
 		}
 	}
 	req.Coordinator = coordinator
-	result, err := runner.IngestGateResult(ctx, req)
+	// The persisted run identity, not this invocation, owns any checkout binding.
+	result, err := runner.IngestSelectedGateResult(ctx, req, runner.ResearchSelection{})
 	if err != nil {
 		return err
 	}
@@ -381,6 +408,7 @@ func finishGateIngest(ctx context.Context, out *resumeRunOutput, req runner.Gate
 	out.Ingested = true
 	out.ToStatus = result.ToStatus
 	out.Transitioned = result.Transitioned
+	out.transitionApplied = result.TransitionApplied
 	out.LeaseReleased = result.LeaseReleased
 	return nil
 }

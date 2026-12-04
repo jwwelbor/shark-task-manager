@@ -145,7 +145,9 @@ func TestTwelvePromptsInvokeProductCriticalPathGuardExactlyOnce(t *testing.T) {
 // B081 after the active-sprint selection-prompt change, and for the
 // dispatch-prompt defect corrections (durable sources, quality-gate sources,
 // precedence and unclear-requirement text, and the task baseline by E31-F01
-// after its quality-block change). Originally
+// after its quality-block change), and by B099, which adds the outcome-line
+// directive to six of these prompts and rewrites the task prompt's
+// missing-line sentence. Originally
 // the values recorded content exactly as it existed before T-E34-F10-002
 // added the guard invocation (captured from the pre-edit checked-in files).
 // TestTwelvePromptsAddGuardAsPureAddition reconstructs each file's
@@ -154,18 +156,18 @@ func TestTwelvePromptsInvokeProductCriticalPathGuardExactlyOnce(t *testing.T) {
 // altered pre-existing line) changes the hash and fails this test
 // (test-plan.md TC-003, spec.md AC-3/REQ-NF-001).
 var productCriticalPathGuardBaselineSHA256 = map[string]string{
-	"sprint/planning.md":         "f27d56ae7e922347d611389a6d5797fa39402b4887e41bb1dc815a10799d4248",
-	"sprint/active.md":           "a8150439c3ee91ffdf636b69587f88da96dbd7be415c919a42eee7f759c10853",
-	"sprint/closing.md":          "94f8057747fae8ffa85b95fab0cf86146c8f8298e285322737c5457f4f9e3a59",
-	"epic/assessment.md":         "1b3affa6488e62d866923e6ec8a4e56e29c3ed0e31be349039e934596111f825",
-	"epic/decomposition.md":      "65156f2adb679d23dac78d90456627ab6de94c3533362182345c55c057d2869f",
+	"sprint/planning.md":         "e3c4533ef84d2b034269fd35e513ebc6a3713db07aa1026707760d166e0e0f20",
+	"sprint/active.md":           "53c5a726dccf182415ab1e7df850494bbc5f4563dd4d4eed94aaf36d29ed05ca",
+	"sprint/closing.md":          "7517ac01f0008edca09291f1c595adb63c16a39e9868f83d376f767a88480e1b",
+	"epic/assessment.md":         "17df72765163a155c73c07640e77d5d224069d87abd8974eca9572b09ae5a028",
+	"epic/decomposition.md":      "8e56d601f3324a0ae8eb0b17d566c338ae7af37bf4a98d70136a269d0b091fc1",
 	"epic/active.md":             "d821d8ffef1ed1f3422133397e318c9bb92e7be702ec2e695ce0430f04c9f23a",
 	"feature/specification.md":   "94f0e0c9dff600be5f0a05a00ad061d02254db0e651d91fdbf41f64087bfedce",
 	"feature/test_planning.md":   "2cf2ba57af7d65bb392f3af6ceb2e887134486851cd430860182a863256615c7",
-	"feature/task_generation.md": "3100315ace5f1aaaa817d5ceaf945fc22a8543cfba261ff314cb2a28e0d6d577",
+	"feature/task_generation.md": "289b32b6b0920303830adc08cbf0366c5166caad3a423c47949efc8022d6b023",
 	"feature/task_review.md":     "0360562975bb8a1dbb908e3be0a49dace76b4434b3deba973c8101d7ac009c16",
 	"feature/approval.md":        "b555814fcb69df48ce3d1b777c1ffafe37bf3eaaa770b9f8157f11b8e873f41a",
-	"task/development.md":        "d8ed62794afd167415877ab0ccce83cebb4013d96f940ddce957683f998ce181",
+	"task/development.md":        "f7ca457b2577e201e77fe3af21ad1999e780e23df6312794455b98a0098add80",
 }
 
 // stripProductCriticalPathGuardParagraph removes the guard invocation's

@@ -192,6 +192,28 @@ func createExclRel(root windows.Handle, name string) (windows.Handle, error) {
 	return h, nil
 }
 
+func openOrCreateRelNoFollow(root windows.Handle, name string) (windows.Handle, error) {
+	options := uint32(windows.FILE_NON_DIRECTORY_FILE | windows.FILE_SYNCHRONOUS_IO_NONALERT)
+	h, _, err := ntCreateFileRel(root, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_OPEN_IF, options)
+	if err != nil {
+		return 0, classifyOpenErr(err, name)
+	}
+	info, err := getFileAttributesByHandle(h)
+	if err != nil {
+		_ = windows.CloseHandle(h)
+		return 0, err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		_ = windows.CloseHandle(h)
+		return 0, &UnsafePathError{Path: name, Reason: "refusing to follow symlink"}
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		_ = windows.CloseHandle(h)
+		return 0, &UnsafePathError{Path: name, Reason: "target is not a regular file"}
+	}
+	return h, nil
+}
+
 // encodeRelativeName UTF-16-encodes name (without a NUL terminator) for use
 // in a fileRenameInformation buffer.
 func encodeRelativeName(name string) ([]uint16, error) {

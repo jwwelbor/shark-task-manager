@@ -139,3 +139,5 @@ EXIT GATE:
 - Multi-feature epic: {{.id}}-interaction-map.md exists with at least one I-##
   row, every row's shape source resolves to a section in architecture.md, and
   every `contract-only` row has its complete declaration and readiness shape
+
+{{template "_outcome_line_directive" .}}

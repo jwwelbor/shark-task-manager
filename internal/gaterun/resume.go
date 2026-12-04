@@ -76,19 +76,25 @@ func DecideResume(dir string) (*ResumeDecision, error) {
 		}, nil
 	}
 
-	var action ResumeAction
-	switch state.PersistenceState {
-	case PersistenceStateTransitioned:
-		action = ResumeActionAlreadyTransitioned
-	case PersistenceStateComplete:
-		action = ResumeActionResumeTransition
-	case PersistenceStatePending:
-		action = ResumeActionResumeNextOperation
-	default:
-		return nil, fmt.Errorf("gaterun: unknown persistence state %q in operation-state.json", state.PersistenceState)
+	action, err := ClassifyPersistenceState(state.PersistenceState)
+	if err != nil {
+		return nil, err
 	}
-
 	return &ResumeDecision{Action: action, State: state, Result: result}, nil
+}
+
+// ClassifyPersistenceState rejects unknown journal states consistently.
+func ClassifyPersistenceState(state PersistenceState) (ResumeAction, error) {
+	switch state {
+	case PersistenceStateTransitioned:
+		return ResumeActionAlreadyTransitioned, nil
+	case PersistenceStateComplete:
+		return ResumeActionResumeTransition, nil
+	case PersistenceStatePending:
+		return ResumeActionResumeNextOperation, nil
+	default:
+		return "", fmt.Errorf("gaterun: unknown persistence state %q in operation-state.json", state)
+	}
 }
 
 // VerifyResumeIdentity fails closed when the caller's expected bound

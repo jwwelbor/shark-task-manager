@@ -53,10 +53,10 @@ func (s *EntityService) hasEvidenceGate(entityType models.EntityType) bool {
 	if wf == nil {
 		return false
 	}
+	if HasResearchGate(s.workflowSvc) {
+		return true
+	}
 	for status := range wf.Steps {
-		if s.isResearchStatus(status) && s.workflowSvc.GetOutcomes(status)["pass"] != "" {
-			return true
-		}
 		if entityType == models.EntityTypeBug && s.hasAdmittedSuccess(status) {
 			return true
 		}

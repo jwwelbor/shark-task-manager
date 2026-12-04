@@ -33,3 +33,5 @@ one report is complete.
 Explain the causal failure, affected production callers and sibling risks, linked decisions, prior findings, preserved behavior and uncertainties. Unresolved causal work stays in research; unavailable external evidence is blocked. Brief evidence is appropriate for simple bugs; recurrent, uncertain, stateful, accounting and cross-boundary repairs require deeper analysis.
 
 End with `RECOMMENDED OUTCOME: pass` for a supported diagnosis, `RECOMMENDED OUTCOME: fail` for unresolved causal work, or `RECOMMENDED OUTCOME: blocked` for unavailable external evidence.
+
+{{template "_outcome_line_directive" .}}

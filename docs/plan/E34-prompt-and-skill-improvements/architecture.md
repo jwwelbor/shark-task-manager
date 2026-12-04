@@ -86,12 +86,15 @@ threshold, so this design creates no Q### record.
    guarded transition; a partial persistence state resumes its next operation.
    A different digest for the same stable identity is a conflict.
 7. The coordinator applies individually idempotent persistence operations in
-   this order: gate-summary/evidence `review` note, finding `review-finding` notes,
+   this order: gate-summary/evidence `review` note, the `review` note with
+   `record_kind: no_kickback_reason` when the result carries a non-empty
+   `no_kickback_reason`, finding `review-finding` notes,
    remediation-sweep `reference` notes, I-04 change-impact `reference` notes,
    task kickbacks, then `persistence_complete`. Each suboperation has a stable
    ID derived from the run operation digest, operation kind, and stable item
    identity: finding fingerprint, sweep `class_key`, impact source kind/key,
-   kickback entity key, or the singleton gate-summary key.
+   kickback entity key, the singleton gate-summary key, or the singleton
+   no-kickback-reason key.
    Notes store it in typed metadata; kickback reasons/history store its bounded
    machine token. The target service holds the per-run lock and applies an
    identical suboperation only when no matching durable target record exists.
