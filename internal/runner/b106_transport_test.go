@@ -36,6 +36,7 @@ func TestB106_A2_RejectInvalidProviderEnvelope(t *testing.T) {
 		`{"type":"result","type":"result","subtype":"success","is_error":false,"result":"ok"}`,
 		`{"type":"result","subtype":"success","is_error":false,"result":" "}`,
 		`{"type":"result","subtype":"error","is_error":true,"result":"secret-marker"}`,
+		`{"type":"result","subtype":"error","is_error":false,"result":"secret-marker"}`,
 		`{"outcome":"blocked"}`,
 		`{"subtype":"success","is_error":false,"result":"ok"}`,
 		`{"type":"result","is_error":false,"result":"ok"}`,
