@@ -1,9 +1,10 @@
 // The identity of the checkout a failing stage worked in (B092).
 //
 // Two equal identities mean the rework changed nothing: same repository,
-// worktree and HEAD, same staged and unstaged differences, and the same
-// non-ignored untracked files. Only the Shark run directory and registered Shark
-// worktrees are left out, as in the bug candidate inventory.
+// worktree and HEAD, same staged and unstaged differences, the same non-ignored
+// untracked files, and the same content in every submodule and embedded
+// repository. Only the Shark run directory and registered Shark worktrees are
+// left out, as in the bug candidate inventory.
 
 package runner
 
@@ -15,19 +16,16 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
-	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 )
 
-const reworkCandidateVersion = "rework-candidate/v1"
+const reworkCandidateVersion = "rework-candidate/v2"
 
 // candidateLimits bounds one identity snapshot.
 type candidateLimits struct {
@@ -96,29 +94,30 @@ func verifySelectedCheckout(ctx context.Context, opts RunOptions, pin checkoutPi
 
 // candidateSnapshot accumulates one length-framed inventory of a checkout.
 type candidateSnapshot struct {
-	ctx       context.Context
-	root      string
-	limits    candidateLimits
+	root string // top level of the checkout
+	// project is the Shark project's location relative to root.
+	project  string
+	confined *os.Root
+	limits   candidateLimits
+	// remaining and entries are the byte and path budgets all levels share.
 	remaining int64
+	entries   int
 	hash      hash.Hash
 }
 
 func snapshotCheckout(ctx context.Context, dir, projectRoot string, limits candidateLimits) (string, error) {
-	snapshot := &candidateSnapshot{ctx: ctx, root: dir, limits: limits, remaining: limits.totalBytes, hash: sha256.New()}
+	snapshot := &candidateSnapshot{root: dir, limits: limits, remaining: limits.totalBytes, entries: limits.untracked, hash: sha256.New()}
 	snapshot.field([]byte(reworkCandidateVersion))
-	identity, err := snapshot.identity()
+	identity, err := snapshot.identity(ctx)
 	if err != nil {
 		return "", err
 	}
 	snapshot.root, _, _ = strings.Cut(identity, "\n")
 	snapshot.field([]byte(identity))
-	if err := snapshot.tracked(); err != nil {
+	if err := snapshot.contents(ctx, projectRoot); err != nil {
 		return "", err
 	}
-	if err := snapshot.untracked(projectRoot); err != nil {
-		return "", err
-	}
-	after, err := snapshot.identity()
+	after, err := snapshot.identity(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -126,6 +125,25 @@ func snapshotCheckout(ctx context.Context, dir, projectRoot string, limits candi
 		return "", fmt.Errorf("repository identity of %q changed during the snapshot", dir)
 	}
 	return hex.EncodeToString(snapshot.hash.Sum(nil)), nil
+}
+
+// contents adds the differences, submodules and untracked paths of the
+// checkout.
+func (s *candidateSnapshot) contents(ctx context.Context, projectRoot string) error {
+	confined, err := os.OpenRoot(s.root)
+	if err != nil {
+		return err
+	}
+	// Closing a read-only directory handle cannot affect the inventory.
+	defer func() { _ = confined.Close() }()
+	s.confined, s.project = confined, s.runtimeProject(ctx, projectRoot)
+	if err := s.tracked(ctx); err != nil {
+		return err
+	}
+	if err := s.submodules(ctx); err != nil {
+		return err
+	}
+	return s.untracked(ctx)
 }
 
 func (s *candidateSnapshot) field(data []byte) {
@@ -138,26 +156,29 @@ func (s *candidateSnapshot) field(data []byte) {
 
 // identity reads the repository root, worktree identity and full HEAD, one per
 // line, root first.
-func (s *candidateSnapshot) identity() (string, error) {
-	out, err := s.git("rev-parse", "--show-toplevel", "--absolute-git-dir", "HEAD")
+func (s *candidateSnapshot) identity(ctx context.Context) (string, error) {
+	out, err := s.git(ctx, s.root, "rev-parse", "--show-toplevel", "--absolute-git-dir", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("identify repository of %q: %w", s.root, err)
 	}
 	return string(out), nil
 }
 
+// outerDiff reports gitlink commit changes without running diff or status
+// inside a submodule, whatever the project's ignore settings say.
+var outerDiff = []string{"diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--submodule=short"}
+
 // tracked adds the index-to-HEAD and worktree-to-index differences.
-func (s *candidateSnapshot) tracked() error {
-	flags, err := s.git("ls-files", "-v", "-z")
+func (s *candidateSnapshot) tracked(ctx context.Context) error {
+	flags, err := s.git(ctx, s.root, "ls-files", "-v", "-z")
 	if err != nil {
 		return err
 	}
 	if err := rejectHiddenIndexFlags(flags); err != nil {
 		return err
 	}
-	diff := []string{"diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--submodule=diff"}
-	for _, args := range [][]string{append(slices.Clone(diff), "--cached"), diff} {
-		out, err := s.git(args...)
+	for _, args := range [][]string{append(slices.Clone(outerDiff), "--cached"), outerDiff} {
+		out, err := s.git(ctx, s.root, args...)
 		if err != nil {
 			return err
 		}
@@ -166,135 +187,51 @@ func (s *candidateSnapshot) tracked() error {
 	return nil
 }
 
-// untracked adds every non-ignored untracked path with its type, executable
-// mode and content.
-func (s *candidateSnapshot) untracked(projectRoot string) error {
-	project := s.runtimeProject(projectRoot)
-	prefix, err := reviewRuntimePrefix(project)
+// untracked adds every non-ignored untracked path: files and links by content,
+// repositories by sub-snapshot.
+func (s *candidateSnapshot) untracked(ctx context.Context) error {
+	names, err := untrackedOutsideRunner(s.root, s.project, s.runner(ctx, s.root))
 	if err != nil {
 		return err
-	}
-	worktrees, err := reviewWorktreePrefixes(s.root, project, s.git)
-	if err != nil {
-		return err
-	}
-	listed, err := s.git("ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return err
-	}
-	names := slices.DeleteFunc(strings.Split(string(listed), "\x00"), func(name string) bool {
-		return name == "" || reviewRuntimeUntracked(name, prefix, worktrees)
-	})
-	if len(names) > s.limits.untracked {
-		return fmt.Errorf("%w: %d untracked files", errCandidateTooLarge, len(names))
 	}
 	slices.Sort(names)
-	return s.entries(names)
-}
-
-// runtimeProject locates the Shark project inside the checkout: where the
-// project root sits in it, or in its own repository when the checkout is a
-// separate worktree.
-func (s *candidateSnapshot) runtimeProject(projectRoot string) string {
-	if projectRoot == "" {
-		return "."
-	}
-	if resolved, err := filepath.EvalSymlinks(projectRoot); err == nil {
-		if rel, err := filepath.Rel(s.root, resolved); err == nil && filepath.IsLocal(rel) {
-			return filepath.ToSlash(rel)
-		}
-	}
-	if _, rel, err := candidateRepository(s.ctx, projectRoot); err == nil && filepath.IsLocal(rel) {
-		return filepath.ToSlash(rel)
-	}
-	return "."
-}
-
-func (s *candidateSnapshot) entries(names []string) error {
-	confined, err := os.OpenRoot(s.root)
-	if err != nil {
-		return err
-	}
-	// Closing a read-only directory handle cannot affect the inventory.
-	defer func() { _ = confined.Close() }()
 	for _, name := range names {
-		if err := s.ctx.Err(); err != nil {
-			return fmt.Errorf("identify checkout: %w", err)
+		if err := s.visit(ctx, name); err != nil {
+			return err
 		}
-		if err := s.entry(confined, name); err != nil {
+		if directory, isRepository := strings.CutSuffix(name, "/"); isRepository {
+			err = s.repository(ctx, directory, 1)
+		} else {
+			err = s.entry(name)
+		}
+		if err != nil {
 			return fmt.Errorf("identify untracked %q: %w", name, err)
 		}
 	}
 	return nil
 }
 
-func (s *candidateSnapshot) entry(root *os.Root, name string) error {
-	info, err := root.Lstat(name)
+// runtimeProject locates the Shark project inside the checkout: where the
+// project root sits in it, or in its own repository when the checkout is a
+// separate worktree.
+func (s *candidateSnapshot) runtimeProject(ctx context.Context, projectRoot string) string {
+	if projectRoot == "" {
+		return "."
+	}
+	resolved, err := filepath.EvalSymlinks(projectRoot)
 	if err != nil {
-		return err
+		return "."
 	}
-	s.field([]byte(name))
-	switch {
-	case info.Mode()&os.ModeSymlink != 0:
-		kind, target, err := bugInventoryLink(root, name, info)
-		if err != nil {
-			return err
-		}
-		s.field([]byte(kind))
-		s.field(target)
-		return nil
-	case info.Mode().IsRegular():
-		s.field([]byte("file executable=" + strconv.FormatBool(info.Mode()&0o111 != 0)))
-		return s.content(root, name, info)
-	default:
-		return fmt.Errorf("unsupported untracked file type %s", info.Mode().Type())
+	if rel, err := filepath.Rel(s.root, resolved); err == nil && filepath.IsLocal(rel) {
+		return filepath.ToSlash(rel)
 	}
-}
-
-func (s *candidateSnapshot) content(root *os.Root, name string, info os.FileInfo) error {
-	file, err := bugOpenVerifiedInventoryFile(root, name, info)
+	// A failure here repeats, and is reported, on the next snapshot command.
+	top, err := s.git(ctx, resolved, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return err
+		return "."
 	}
-	limit := min(s.limits.fileBytes, s.remaining)
-	digest := sha256.New()
-	read, copyErr := io.Copy(digest, io.LimitReader(file, limit+1))
-	if err := errors.Join(copyErr, file.Close()); err != nil {
-		return err
+	if rel, err := filepath.Rel(strings.TrimSpace(string(top)), resolved); err == nil && filepath.IsLocal(rel) {
+		return filepath.ToSlash(rel)
 	}
-	if read > limit {
-		return errCandidateTooLarge
-	}
-	s.remaining -= read
-	s.field(digest.Sum(nil))
-	return nil
-}
-
-// boundedOutput fails a Git command whose output exceeds what is left of the
-// snapshot's byte budget.
-type boundedOutput struct {
-	data  []byte
-	limit int64
-}
-
-func (b *boundedOutput) Write(p []byte) (int, error) {
-	if int64(len(b.data)+len(p)) > b.limit {
-		return 0, errCandidateTooLarge
-	}
-	b.data = append(b.data, p...)
-	return len(p), nil
-}
-
-// git runs a read-only Git command at the snapshot root.
-func (s *candidateSnapshot) git(args ...string) ([]byte, error) {
-	command := gitutil.Command(s.ctx, append([]string{"-c", "core.fsmonitor=false", "-C", s.root}, args...)...)
-	command.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	stdout := &boundedOutput{limit: s.remaining}
-	stderr := &strings.Builder{}
-	command.Stdout, command.Stderr = stdout, stderr
-	if err := command.Run(); err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], errors.Join(s.ctx.Err(), err), strings.TrimSpace(stderr.String()))
-	}
-	s.remaining -= int64(len(stdout.data))
-	return stdout.data, nil
+	return "."
 }
