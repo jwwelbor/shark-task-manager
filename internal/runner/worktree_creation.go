@@ -16,6 +16,14 @@ import (
 // CreateOwnedWorktree captures the one registration created by Git, then
 // binds that registration before the caller can publish ownership.
 func (g *GitWorktreeCreator) CreateOwnedWorktree(ctx context.Context, project, path, branch string) (checkout.Binding, error) {
+	common, err := worktreeCommonDir(ctx, project)
+	if err != nil {
+		return checkout.Binding{}, err
+	}
+	before, err := worktreeRegistrations(common)
+	if err != nil {
+		return checkout.Binding{}, err
+	}
 	selected, identity, err := reserveOwnedWorktree(path)
 	if err != nil {
 		return checkout.Binding{}, err
@@ -29,14 +37,6 @@ func (g *GitWorktreeCreator) CreateOwnedWorktree(ctx context.Context, project, p
 		reservation := selected
 		selected = nil
 		return g.rollbackOwnedCreationWithReservation(ctx, project, path, reservation, binding, cause)
-	}
-	common, err := worktreeCommonDir(ctx, project)
-	if err != nil {
-		return checkout.Binding{}, err
-	}
-	before, err := worktreeRegistrations(common)
-	if err != nil {
-		return checkout.Binding{}, err
 	}
 	if err := g.CreateWorktree(ctx, project, path, branch); err != nil {
 		return checkout.Binding{}, err
