@@ -209,7 +209,7 @@ func safeGateDispatchError(err error) string {
 	if strings.Contains(strings.ToLower(err.Error()), "kickback") {
 		return "invalid GateResult v1 kickback directive"
 	}
-	return err.Error()
+	return "GateResult v1 ingestion failed"
 }
 
 // applyLegacyResult routes a legacy text reply and transitions the entity.

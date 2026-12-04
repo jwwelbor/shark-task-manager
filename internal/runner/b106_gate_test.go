@@ -12,6 +12,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/stretchr/testify/require"
 )
 
@@ -222,6 +223,65 @@ func TestB106_O2_UnconfiguredGateOutcomesDoNotLeak(t *testing.T) {
 			require.False(t, lease.released)
 		})
 	}
+}
+
+func TestB106_O2_CoordinatorWriteErrorsDoNotExposeWorkerIdentity(t *testing.T) {
+	const marker = "private-fingerprint-marker"
+	shared := &e2eGateTransitioner{
+		status:         map[string]string{"E01-F01-001": "todo"},
+		resultContract: resultContractGateResultV1,
+		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
+		outcomes:       map[string]string{"pass": "in_review"},
+		transitionErr:  errAssertLegacyTransitionNotCalled,
+	}
+	notes := &b106FailingNoteWriter{failAt: 2}
+	lease := &fakeLeaseReleaser{}
+	coordinator := gatepersist.NewCoordinator(
+		notes, fakeNoteReader{}, fakeHistoryReader{},
+		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
+		shared, shared, lease, shared,
+	)
+	worker := `{"kind":"final","recommended_outcome":"pass","evidence":[],` +
+		`"gate_result":{"schema_version":1,"summary":"checked","findings":[` +
+		`{"severity":"low","class_key":"safe-class","class_statement":"checked",` +
+		`"fingerprint":"` + marker + `","disposition":"fixed"}]}}`
+	encoded, err := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": worker})
+	require.NoError(t, err)
+	ctrl, err := NewRunController(RunControllerDeps{
+		Transitioner: shared, ActionSvc: b106SpawnActionAt("todo"), WorkflowSvc: defaultWorkflowSvc(),
+		GateIngest: &GateIngestDeps{Coordinator: coordinator},
+		Dispatchers: map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{
+			cmdFactory: helperCommand(t, "stdout", string(encoded)), lookPathFunc: successLookPath,
+		}},
+	})
+	require.NoError(t, err)
+	logs := captureSlog(t)
+	result, err := ctrl.Run(context.Background(), "E01-F01-001", RunOptions{
+		ProjectRoot: t.TempDir(), RunID: "b106-write-error", SessionID: "session", EntityType: "task",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Outcome)
+	require.Equal(t, "GateResult v1 ingestion failed", result.Error)
+	require.NotContains(t, result.Error, marker)
+	require.NotContains(t, logs.String(), marker)
+	require.Zero(t, result.StagesCompleted)
+	require.Empty(t, result.Stages[0].OutputSummary)
+	require.Equal(t, 2, notes.calls)
+	require.Equal(t, "todo", shared.status["E01-F01-001"])
+	require.False(t, lease.released)
+}
+
+type b106FailingNoteWriter struct {
+	calls  int
+	failAt int
+}
+
+func (w *b106FailingNoteWriter) AddNoteWithMetadata(context.Context, models.EntityType, string, string, string, string, string) (*models.EntityNote, error) {
+	w.calls++
+	if w.calls == w.failAt {
+		return nil, errors.New("storage write failed")
+	}
+	return &models.EntityNote{}, nil
 }
 
 func TestB106_A4_A6_BugGateTextTranscript(t *testing.T) {
