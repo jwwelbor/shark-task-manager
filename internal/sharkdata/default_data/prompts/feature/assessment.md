@@ -50,3 +50,5 @@ Release the tier as a semantic outcome — never name a target status:
 - All valid tiers -> end with `RECOMMENDED OUTCOME: pass` to enter research.
 - Research selects the final SIMPLE/STANDARD/COMPLEX outcome after the report is complete.
 - Do NOT run Shark status commands yourself; the parent loop will apply the outcome.
+
+{{template "_outcome_line_directive" .}}
