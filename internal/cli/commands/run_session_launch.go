@@ -6,9 +6,18 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 )
+
+type ownedRunWorktreeCreator interface {
+	runner.WorktreeCreator
+	CreateOwnedWorktree(context.Context, string, string, string) (checkout.Binding, error)
+	RemoveBoundWorktree(context.Context, string, string, checkout.Binding) error
+}
+
+var newRunWorktreeCreator = func() ownedRunWorktreeCreator { return runner.NewGitWorktreeCreator() }
 
 // launch resolves the working directory, builds the controller and runs it.
 func (s *runInvocation) launch(ctx context.Context) error {
@@ -88,7 +97,7 @@ func (s *runInvocation) validateSelectedBugDir(ctx context.Context, projectRoot,
 // createWorktree makes (or, for bugs, reuses) the run's worktree and records
 // it for teardown. It returns the directory the worker should run in.
 func (s *runInvocation) createWorktree(ctx context.Context, projectRoot string) (string, error) {
-	creator := runner.NewGitWorktreeCreator()
+	creator := newRunWorktreeCreator()
 	if s.entityType != "bug" {
 		path, branch := runner.WorktreePaths(runner.DefaultWorktreeBaseDir, s.key, time.Now())
 		path, err := filepath.Abs(path)

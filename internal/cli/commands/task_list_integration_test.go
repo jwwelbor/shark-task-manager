@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 	"testing"
 
@@ -15,7 +13,6 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/test"
-	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/spf13/cobra"
 )
 
@@ -90,37 +87,13 @@ func TestB074UnifiedListProductionBoundary(t *testing.T) {
 			cmd.Flags().Bool("all", tt.all, "all")
 			cmd.Flags().StringSlice("tag", nil, "tag")
 
-			oldStdout := os.Stdout
-			reader, writer, err := testcapture.NewDrainingPipe()
-			if err != nil {
-				t.Fatalf("create stdout pipe: %v", err)
-			}
-			os.Stdout = writer
-			err = runList(cmd, []string{"E04", "F01"})
-			_ = writer.Close()
-			os.Stdout = oldStdout
-			output, readErr := io.ReadAll(reader)
-			_ = reader.Close()
+			output, err := captureStdoutForTest(t, func() error {
+				return runList(cmd, []string{"E04", "F01"})
+			})
 			if err != nil {
 				t.Fatalf("runList: %v", err)
 			}
-			if readErr != nil {
-				t.Fatalf("read JSON output: %v", readErr)
-			}
-			trimmed := bytes.TrimSpace(output)
-			if !tt.all {
-				if got := string(trimmed); got != tt.wantJSON {
-					t.Fatalf("JSON output = %q, want %q", got, tt.wantJSON)
-				}
-			} else {
-				var tasks []*models.Task
-				if err := json.Unmarshal(trimmed, &tasks); err != nil {
-					t.Fatalf("decode --all JSON output: %v", err)
-				}
-				if len(tasks) != 1 || tasks[0].Key != "T-E04-F01-001" || tasks[0].Status != models.TaskStatus("completed") {
-					t.Fatalf("--all JSON tasks = %#v, want one completed task", tasks)
-				}
-			}
+			assertB074ListJSON(t, []byte(output), tt.all, tt.wantJSON)
 			if queryRepo.featureKey != "E04-F01" {
 				t.Fatalf("repository feature key = %q, want E04-F01", queryRepo.featureKey)
 			}
@@ -128,119 +101,28 @@ func TestB074UnifiedListProductionBoundary(t *testing.T) {
 	}
 }
 
+func assertB074ListJSON(t *testing.T, output []byte, all bool, wantJSON string) {
+	t.Helper()
+	trimmed := bytes.TrimSpace(output)
+	if !all {
+		if got := string(trimmed); got != wantJSON {
+			t.Fatalf("JSON output = %q, want %q", got, wantJSON)
+		}
+	} else {
+		var tasks []*models.Task
+		if err := json.Unmarshal(trimmed, &tasks); err != nil {
+			t.Fatalf("decode --all JSON output: %v", err)
+		}
+		if len(tasks) != 1 || tasks[0].Key != "T-E04-F01-001" || tasks[0].Status != models.TaskStatus("completed") {
+			t.Fatalf("--all JSON tasks = %#v, want one completed task", tasks)
+		}
+	}
+}
+
 // TestParseTaskListArgsIntegration verifies positional argument parsing for task list
 func TestParseTaskListArgsIntegration(t *testing.T) {
-	tests := []struct {
-		name        string
-		args        []string
-		wantEpic    *string
-		wantFeature *string
-		wantErr     bool
-		errMessage  string
-	}{
-		// No arguments - list all tasks
-		{
-			name:        "No args lists all tasks",
-			args:        []string{},
-			wantEpic:    nil,
-			wantFeature: nil,
-			wantErr:     false,
-		},
 
-		// Single epic argument
-		{
-			name:        "Single epic E04",
-			args:        []string{"E04"},
-			wantEpic:    strPtr("E04"),
-			wantFeature: nil,
-			wantErr:     false,
-		},
-
-		// Single feature key (combined format)
-		{
-			name:        "Combined feature E04-F01",
-			args:        []string{"E04-F01"},
-			wantEpic:    strPtr("E04"),
-			wantFeature: strPtr("F01"),
-			wantErr:     false,
-		},
-
-		// Two arguments - epic and feature suffix
-		{
-			name:        "Two args E04 F01",
-			args:        []string{"E04", "F01"},
-			wantEpic:    strPtr("E04"),
-			wantFeature: strPtr("F01"),
-			wantErr:     false,
-		},
-
-		// Two arguments - epic and full feature key
-		{
-			name:        "Two args E04 E04-F01",
-			args:        []string{"E04", "E04-F01"},
-			wantEpic:    strPtr("E04"),
-			wantFeature: strPtr("F01"),
-			wantErr:     false,
-		},
-
-		// Invalid single argument
-		{
-			name:        "Invalid format E1",
-			args:        []string{"E1"},
-			wantEpic:    nil,
-			wantFeature: nil,
-			wantErr:     true,
-			errMessage:  "invalid",
-		},
-
-		{
-			name:        "Valid lowercase epic e04",
-			args:        []string{"e04"},
-			wantEpic:    strPtr("E04"),
-			wantFeature: nil,
-			wantErr:     false,
-		},
-
-		{
-			name:        "Feature suffix only F01",
-			args:        []string{"F01"},
-			wantEpic:    nil,
-			wantFeature: nil,
-			wantErr:     true,
-			errMessage:  "invalid",
-		},
-
-		// Invalid two arguments
-		{
-			name:        "Invalid second arg",
-			args:        []string{"E04", "invalid"},
-			wantEpic:    nil,
-			wantFeature: nil,
-			wantErr:     true,
-			errMessage:  "invalid",
-		},
-
-		// Too many arguments
-		{
-			name:        "Three arguments not allowed",
-			args:        []string{"E04", "F01", "extra"},
-			wantEpic:    nil,
-			wantFeature: nil,
-			wantErr:     true,
-			errMessage:  "too many arguments",
-		},
-
-		{
-			name:        "Four arguments not allowed",
-			args:        []string{"E04", "F01", "extra", "more"},
-			wantEpic:    nil,
-			wantFeature: nil,
-			wantErr:     true,
-			errMessage:  "too many arguments",
-		},
-	}
-
-	for _, tt := range tests {
+	for _, tt := range taskListArgCases {
 		t.Run(tt.name, func(t *testing.T) {
 			epic, feature, err := ParseTaskListArgs(tt.args)
 
@@ -256,25 +138,133 @@ func TestParseTaskListArgsIntegration(t *testing.T) {
 				return
 			}
 
-			if (epic == nil) != (tt.wantEpic == nil) {
-				t.Errorf("ParseTaskListArgs(%v) epic = %v, want %v", tt.args, epic, tt.wantEpic)
-				return
-			}
-
-			if epic != nil && tt.wantEpic != nil && *epic != *tt.wantEpic {
-				t.Errorf("ParseTaskListArgs(%v) epic = %q, want %q", tt.args, *epic, *tt.wantEpic)
-			}
-
-			if (feature == nil) != (tt.wantFeature == nil) {
-				t.Errorf("ParseTaskListArgs(%v) feature = %v, want %v", tt.args, feature, tt.wantFeature)
-				return
-			}
-
-			if feature != nil && tt.wantFeature != nil && *feature != *tt.wantFeature {
-				t.Errorf("ParseTaskListArgs(%v) feature = %q, want %q", tt.args, *feature, *tt.wantFeature)
+			if verifyTaskListKey(t, tt.args, "epic", epic, tt.wantEpic) {
+				verifyTaskListKey(t, tt.args, "feature", feature, tt.wantFeature)
 			}
 		})
 	}
+}
+
+var taskListArgCases = []struct {
+	name        string
+	args        []string
+	wantEpic    *string
+	wantFeature *string
+	wantErr     bool
+	errMessage  string
+}{
+	// No arguments - list all tasks
+	{
+		name:        "No args lists all tasks",
+		args:        []string{},
+		wantEpic:    nil,
+		wantFeature: nil,
+		wantErr:     false,
+	},
+
+	// Single epic argument
+	{
+		name:        "Single epic E04",
+		args:        []string{"E04"},
+		wantEpic:    strPtr("E04"),
+		wantFeature: nil,
+		wantErr:     false,
+	},
+
+	// Single feature key (combined format)
+	{
+		name:        "Combined feature E04-F01",
+		args:        []string{"E04-F01"},
+		wantEpic:    strPtr("E04"),
+		wantFeature: strPtr("F01"),
+		wantErr:     false,
+	},
+
+	// Two arguments - epic and feature suffix
+	{
+		name:        "Two args E04 F01",
+		args:        []string{"E04", "F01"},
+		wantEpic:    strPtr("E04"),
+		wantFeature: strPtr("F01"),
+		wantErr:     false,
+	},
+
+	// Two arguments - epic and full feature key
+	{
+		name:        "Two args E04 E04-F01",
+		args:        []string{"E04", "E04-F01"},
+		wantEpic:    strPtr("E04"),
+		wantFeature: strPtr("F01"),
+		wantErr:     false,
+	},
+
+	// Invalid single argument
+	{
+		name:        "Invalid format E1",
+		args:        []string{"E1"},
+		wantEpic:    nil,
+		wantFeature: nil,
+		wantErr:     true,
+		errMessage:  "invalid",
+	},
+
+	{
+		name:        "Valid lowercase epic e04",
+		args:        []string{"e04"},
+		wantEpic:    strPtr("E04"),
+		wantFeature: nil,
+		wantErr:     false,
+	},
+
+	{
+		name:        "Feature suffix only F01",
+		args:        []string{"F01"},
+		wantEpic:    nil,
+		wantFeature: nil,
+		wantErr:     true,
+		errMessage:  "invalid",
+	},
+
+	// Invalid two arguments
+	{
+		name:        "Invalid second arg",
+		args:        []string{"E04", "invalid"},
+		wantEpic:    nil,
+		wantFeature: nil,
+		wantErr:     true,
+		errMessage:  "invalid",
+	},
+
+	// Too many arguments
+	{
+		name:        "Three arguments not allowed",
+		args:        []string{"E04", "F01", "extra"},
+		wantEpic:    nil,
+		wantFeature: nil,
+		wantErr:     true,
+		errMessage:  "too many arguments",
+	},
+
+	{
+		name:        "Four arguments not allowed",
+		args:        []string{"E04", "F01", "extra", "more"},
+		wantEpic:    nil,
+		wantFeature: nil,
+		wantErr:     true,
+		errMessage:  "too many arguments",
+	},
+}
+
+func verifyTaskListKey(t *testing.T, args []string, keyType string, got, want *string) bool {
+	t.Helper()
+	if (got == nil) != (want == nil) {
+		t.Errorf("ParseTaskListArgs(%v) %s = %v, want %v", args, keyType, got, want)
+		return false
+	}
+	if got != nil && want != nil && *got != *want {
+		t.Errorf("ParseTaskListArgs(%v) %s = %q, want %q", args, keyType, *got, *want)
+	}
+	return true
 }
 
 // TestTaskListQueryWithDatabase verifies task list with real database
@@ -313,8 +303,7 @@ func TestTaskListQueryWithDatabase(t *testing.T) {
 	execOrder := 1
 	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: testFeatureKey,
 
-		Title: "Task List Test Feature",
-
+		Title:    "Task List Test Feature",
 		FilePath: &featureFilePath}, EpicID: createdEpic.ID,
 
 		Status: models.FeatureStatusDraft,
@@ -330,6 +319,12 @@ func TestTaskListQueryWithDatabase(t *testing.T) {
 		t.Fatalf("Failed to retrieve created feature: %v", err)
 	}
 
+	createTaskListQueryFixtures(t, ctx, taskRepo, testFeatureKey, createdFeature.ID)
+
+	assertTaskListQueryResults(t, ctx, taskRepo, testEpicKey, createdFeature.ID)
+}
+func createTaskListQueryFixtures(t *testing.T, ctx context.Context, taskRepo *repository.TaskRepository, testFeatureKey string, featureID int64) {
+	t.Helper()
 	// Create tasks under the feature
 	for i := 1; i <= 3; i++ {
 		taskKey := fmt.Sprintf("T-%s-%03d", testFeatureKey, i)
@@ -340,7 +335,7 @@ func TestTaskListQueryWithDatabase(t *testing.T) {
 			Title:       fmt.Sprintf("Test Task %d", i),
 			Description: strPtr("Task for integration testing"),
 
-			FilePath: &taskFilePath}, FeatureID: createdFeature.ID,
+			FilePath: &taskFilePath}, FeatureID: featureID,
 
 			Status:    models.TaskStatus("todo"),
 			AgentType: &agentType,
@@ -351,6 +346,10 @@ func TestTaskListQueryWithDatabase(t *testing.T) {
 		}
 	}
 
+}
+
+func assertTaskListQueryResults(t *testing.T, ctx context.Context, taskRepo *repository.TaskRepository, testEpicKey string, featureID int64) {
+	t.Helper()
 	// Test: List all tasks (no filter)
 	allTasks, err := taskRepo.List(ctx)
 	if err != nil {
@@ -370,7 +369,7 @@ func TestTaskListQueryWithDatabase(t *testing.T) {
 	}
 
 	// Test: Filter by feature
-	featureTasks, err := taskRepo.ListByFeature(ctx, createdFeature.ID)
+	featureTasks, err := taskRepo.ListByFeature(ctx, featureID)
 	if err != nil {
 		t.Fatalf("Failed to list tasks by feature: %v", err)
 	}

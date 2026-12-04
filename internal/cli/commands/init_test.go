@@ -9,6 +9,7 @@ import (
 )
 
 func TestInitCommand(t *testing.T) {
+	defer isolateRootTestObservability(t)()
 	tests := []struct {
 		name    string
 		args    []string
@@ -21,44 +22,14 @@ func TestInitCommand(t *testing.T) {
 			args:    []string{"admin", "init", "--non-interactive", "--db", "test-shark.db"},
 			setup:   nil,
 			wantErr: false,
-			verify: func(t *testing.T, tempDir string) {
-				// Verify database exists
-				dbPath := filepath.Join(tempDir, "test-shark.db")
-				if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-					t.Error("Database file was not created")
-				}
-
-				// Verify docs/plan folder exists.
-				folderPath := filepath.Join(tempDir, "docs/plan")
-				if _, err := os.Stat(folderPath); os.IsNotExist(err) {
-					t.Error("Folder docs/plan was not created")
-				}
-
-				// Verify the retired prompt tree is NOT created.
-				retiredPromptTree := "shark" + "-templates"
-				if _, err := os.Stat(filepath.Join(tempDir, retiredPromptTree)); err == nil {
-					t.Error("retired prompt tree should not be created by shark admin init")
-				}
-
-				// Verify config exists
-				configPath := filepath.Join(tempDir, ".sharkconfig.json")
-				if _, err := os.Stat(configPath); os.IsNotExist(err) {
-					t.Error("Config file was not created")
-				}
-			},
+			verify:  verifyBasicInit,
 		},
 		{
 			name:    "init with custom db path",
 			args:    []string{"admin", "init", "--non-interactive", "--db", "custom-db.db"},
 			setup:   nil,
 			wantErr: false,
-			verify: func(t *testing.T, tempDir string) {
-				// Verify custom database exists
-				dbPath := filepath.Join(tempDir, "custom-db.db")
-				if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-					t.Error("Custom database file was not created")
-				}
-			},
+			verify:  verifyCustomDBInit,
 		},
 		{
 			name: "init with force flag",
@@ -69,18 +40,7 @@ func TestInitCommand(t *testing.T) {
 				return os.WriteFile(configPath, []byte(`{"old":"config"}`), 0644)
 			},
 			wantErr: false,
-			verify: func(t *testing.T, tempDir string) {
-				// Verify config was overwritten
-				configPath := filepath.Join(tempDir, ".sharkconfig.json")
-				data, err := os.ReadFile(configPath)
-				if err != nil {
-					t.Fatalf("Failed to read config: %v", err)
-				}
-				// Should contain new default config, not old one
-				if string(data) == `{"old":"config"}` {
-					t.Error("Config was not overwritten with --force")
-				}
-			},
+			verify:  verifyForceInit,
 		},
 		{
 			name: "idempotent initialization",
@@ -91,56 +51,98 @@ func TestInitCommand(t *testing.T) {
 				return cli.RootCmd.Execute()
 			},
 			wantErr: false,
-			verify: func(t *testing.T, tempDir string) {
-				// Verify database exists after second run
-				dbPath := filepath.Join(tempDir, "test-idempotent.db")
-				if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-					t.Error("Database file does not exist after second init")
-				}
-			},
+			verify:  verifyIdempotentInit,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Create temp directory
-			tempDir := t.TempDir()
-			originalDir, err := os.Getwd()
-			if err != nil {
-				t.Fatalf("Failed to get working directory: %v", err)
-			}
-			defer func() { _ = os.Chdir(originalDir) }()
-
-			if err := os.Chdir(tempDir); err != nil {
-				t.Fatalf("Failed to change to temp directory: %v", err)
-			}
-
-			// Setup
-			if tt.setup != nil {
-				if err := tt.setup(tempDir); err != nil {
-					t.Logf("Setup completed: %v", err)
-				}
-			}
-
-			// Execute command
-			cli.RootCmd.SetArgs(tt.args)
-			err = cli.RootCmd.Execute()
-
-			// Assert
-			if (err != nil) != tt.wantErr {
-				t.Errorf("Command error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-
-			// Verify
-			if tt.verify != nil && !tt.wantErr {
-				tt.verify(t, tempDir)
-			}
+			runInitFixture(t, tt.args, tt.setup, tt.wantErr, tt.verify)
 		})
 	}
 }
 
+func runInitFixture(t *testing.T, args []string, setup func(string) error, wantErr bool, verify func(*testing.T, string)) {
+	t.Helper()
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+	if setup != nil {
+		if err := setup(tempDir); err != nil {
+			t.Logf("Setup completed: %v", err)
+		}
+	}
+	cli.RootCmd.SetArgs(args)
+	err := cli.RootCmd.Execute()
+	if (err != nil) != wantErr {
+		t.Errorf("Command error = %v, wantErr %v", err, wantErr)
+		return
+	}
+	if verify != nil && !wantErr {
+		verify(t, tempDir)
+	}
+}
+
+func verifyBasicInit(t *testing.T, tempDir string) {
+	t.Helper()
+	// Verify database exists
+	dbPath := filepath.Join(tempDir, "test-shark.db")
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		t.Error("Database file was not created")
+	}
+
+	// Verify docs/plan folder exists.
+	folderPath := filepath.Join(tempDir, "docs/plan")
+	if _, err := os.Stat(folderPath); os.IsNotExist(err) {
+		t.Error("Folder docs/plan was not created")
+	}
+
+	// Verify the retired prompt tree is NOT created.
+	retiredPromptTree := "shark" + "-templates"
+	if _, err := os.Stat(filepath.Join(tempDir, retiredPromptTree)); err == nil {
+		t.Error("retired prompt tree should not be created by shark admin init")
+	}
+
+	// Verify config exists
+	configPath := filepath.Join(tempDir, ".sharkconfig.json")
+	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+		t.Error("Config file was not created")
+	}
+}
+
+func verifyCustomDBInit(t *testing.T, tempDir string) {
+	t.Helper()
+	// Verify custom database exists
+	dbPath := filepath.Join(tempDir, "custom-db.db")
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		t.Error("Custom database file was not created")
+	}
+}
+
+func verifyForceInit(t *testing.T, tempDir string) {
+	t.Helper()
+	// Verify config was overwritten
+	configPath := filepath.Join(tempDir, ".sharkconfig.json")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("Failed to read config: %v", err)
+	}
+	// Should contain new default config, not old one
+	if string(data) == `{"old":"config"}` {
+		t.Error("Config was not overwritten with --force")
+	}
+}
+
+func verifyIdempotentInit(t *testing.T, tempDir string) {
+	t.Helper()
+	// Verify database exists after second run
+	dbPath := filepath.Join(tempDir, "test-idempotent.db")
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		t.Error("Database file does not exist after second init")
+	}
+}
+
 func TestInitCommandJSON(t *testing.T) {
+	defer isolateRootTestObservability(t)()
 	// Create temp directory
 	tempDir := t.TempDir()
 	originalDir, err := os.Getwd()

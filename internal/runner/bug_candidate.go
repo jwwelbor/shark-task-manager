@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 )
 
 type bugCandidateScope struct {
+	EntityKey        string             `json:"-"`
 	ProjectRoot      string             `json:"project_root"`
 	RuntimeProject   string             `json:"runtime_project"`
 	BaseCommit       string             `json:"base_commit"`
@@ -328,6 +330,102 @@ func validateCleanBugHead(scope bugCandidateScope, run bugGitRunner) error {
 	status, err := cleanReviewStatus(scope.RuntimeProject, run)
 	if err != nil || len(status) != 0 {
 		return fmt.Errorf("candidate worktree changed")
+	}
+	return nil
+}
+func validateBugSnapshot(ctx context.Context, root string, scope bugCandidateScope, git bugGitWithEnv, run bugGitRunner) error {
+	if err := validateRetainedSnapshot(ctx, root, scope); err != nil {
+		return err
+	}
+	if err := validateSnapshotSource(root, scope, run); err != nil {
+		return err
+	}
+	return reconstructSnapshotTree(scope, git)
+}
+func validateSnapshotSource(root string, scope bugCandidateScope, run bugGitRunner) error {
+	source := scope.Source
+	if err := sameBugProject(root, source.SourceRoot); err != nil {
+		return fmt.Errorf("snapshot source mismatch: %w", err)
+	}
+	if err := validateSnapshotSelection(root, scope, run); err != nil {
+		return err
+	}
+	head, err := run("rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(string(head)) != source.SourceCommit {
+		return fmt.Errorf("snapshot source commit changed")
+	}
+	return validateSnapshotInventory(root, source, run)
+}
+func validateSnapshotSelection(root string, scope bugCandidateScope, run bugGitRunner) error {
+	source := scope.Source
+	if normalizedRuntimeProject(source.RuntimeProject) != scope.RuntimeProject || source.CandidateCommit != scope.CandidateCommit || source.CandidateTree != scope.CandidateTree || len(source.SelectedPaths) == 0 {
+		return fmt.Errorf("snapshot identity mismatch")
+	}
+	prefix, err := reviewRuntimePrefix(scope.RuntimeProject)
+	if err != nil {
+		return err
+	}
+	worktrees, err := reviewWorktreePrefixes(root, scope.RuntimeProject, run)
+	if err != nil {
+		return err
+	}
+	return validateSnapshotPaths(source.SelectedPaths, prefix, worktrees)
+}
+
+func validateSnapshotPaths(paths []string, prefix string, worktrees []string) error {
+	for _, path := range paths {
+		if !filepath.IsLocal(path) || path == "." || selectionOverlapsRuntime(filepath.ToSlash(path), prefix) {
+			return fmt.Errorf("invalid selected path")
+		}
+		for _, worktree := range worktrees {
+			if selectionOverlapsRuntime(filepath.ToSlash(path), worktree) {
+				return fmt.Errorf("invalid selected path")
+			}
+		}
+	}
+	return nil
+}
+
+func validateSnapshotInventory(root string, source *bugSourceSnapshot, run bugGitRunner) error {
+	inventory, err := bugSourceInventory(root, normalizedRuntimeProject(source.RuntimeProject), run)
+	if err != nil {
+		return err
+	}
+	if inventory != source.SourceInventorySHA256 {
+		return fmt.Errorf("source change inventory changed")
+	}
+	args := append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--cached", "--binary", source.SourceCommit, "--"}, source.SelectedPaths...)
+	staged, err := run(args...)
+	if err != nil {
+		return err
+	}
+	hash := sha256.Sum256(staged)
+	if hex.EncodeToString(hash[:]) != source.SelectedIndexSHA256 {
+		return fmt.Errorf("source index changed")
+	}
+	return nil
+}
+func reconstructSnapshotTree(scope bugCandidateScope, git bugGitWithEnv) (resultErr error) {
+	temp, err := os.MkdirTemp("", "shark-review-index-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := os.RemoveAll(temp); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("remove temporary review index: %w", err))
+		}
+	}()
+	env := append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(temp, "index"))
+	if _, err = git(env, "read-tree", scope.Source.SourceCommit); err != nil {
+		return err
+	}
+	args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, scope.Source.SelectedPaths...)
+	if _, err = git(env, args...); err != nil {
+		return err
+	}
+	actual, err := git(env, "write-tree")
+	if err != nil || strings.TrimSpace(string(actual)) != scope.CandidateTree {
+		return fmt.Errorf("source candidate changed")
 	}
 	return nil
 }

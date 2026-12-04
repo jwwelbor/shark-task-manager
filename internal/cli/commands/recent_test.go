@@ -46,14 +46,15 @@ func (m *mockRecentService) ListRecent(ctx context.Context, filters services.Rec
 // captureRecentOutput redirects stdout and returns what was printed.
 // (capturingOutput already defined in analytics_test.go for other tests.)
 func captureRecentOutput(fn func()) string {
-	old := os.Stdout
-	r, w, _ := testcapture.NewDrainingPipe()
-	os.Stdout = w
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
+	if err != nil {
+		panic(err)
+	}
+	defer stop()
 
 	fn()
 
-	w.Close()
-	os.Stdout = old
+	_ = stop()
 
 	var buf bytes.Buffer
 	_, _ = io.Copy(&buf, r)
@@ -131,13 +132,11 @@ func TestRunRecent_LimitFlagOverridesPositional(t *testing.T) {
 	defer func() { cli.GlobalConfig.JSON = origJSON }()
 
 	// Redirect stdout to suppress table output
-	old := os.Stdout
-	_, w, _ := testcapture.NewDrainingPipe()
-	os.Stdout = w
-	defer func() {
-		w.Close()
-		os.Stdout = old
-	}()
+	_, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
+	if err != nil {
+		panic(err)
+	}
+	defer stop()
 
 	cmd := buildRecentCmd(mock, 5)
 	cmd.SetArgs([]string{"5", "--limit=20"})
