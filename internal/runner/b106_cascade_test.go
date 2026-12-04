@@ -102,7 +102,7 @@ func TestB106_O2_CascadeDoesNotEchoRejectedGateOutcome(t *testing.T) {
 	}
 	parent, err := NewRunController(parentDeps)
 	require.NoError(t, err)
-	result, err := parent.Run(context.Background(), b099Key, RunOptions{EntityType: "feature"})
+	result, err := parent.Run(context.Background(), b099Key, RunOptions{EntityType: "feature", ProjectRoot: t.TempDir(), RunID: "b106-cascade", SessionID: "session"})
 	require.NoError(t, err)
 	require.Equal(t, "failed", result.Outcome)
 	require.Contains(t, result.Error, "invalid GateResult v1 recommended outcome")

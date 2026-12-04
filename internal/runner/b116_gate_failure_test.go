@@ -56,7 +56,8 @@ func TestB116_C2_GateFailuresNeverRetireOrFallBack(t *testing.T) {
 			if tc.admitted {
 				require.Equal(t, 1, store.attempts)
 				require.FileExists(t, resultPath)
-				require.Contains(t, result.Error, "injected transition failure")
+				require.Equal(t, "GateResult v1 ingestion failed", result.Error)
+				require.NotContains(t, result.Error, "injected transition failure")
 			} else {
 				require.Zero(t, store.attempts)
 				require.Empty(t, notes.notes)
