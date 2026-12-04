@@ -3,6 +3,9 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
@@ -89,8 +92,32 @@ func b110Run(t *testing.T, ctx context.Context, env *Env, tr runner.EntityTransi
 	return result
 }
 
+// b110Checkout makes the fixture directory a repository, which a run needs to
+// judge whether a rework cycle made progress (B092). The database and config
+// are excluded, as in a real project.
+func b110Checkout(t *testing.T, env *Env) {
+	t.Helper()
+	b110Git(t, env, "init", "-q")
+	require.NoError(t, os.WriteFile(filepath.Join(env.Dir, ".git", "info", "exclude"), []byte("*\n"), 0o600))
+	b110Progress(t, env)
+}
+
+// b110Progress records new work in the fixture repository.
+func b110Progress(t *testing.T, env *Env) {
+	t.Helper()
+	b110Git(t, env, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+		"commit", "-q", "--allow-empty", "-m", "work")
+}
+
+func b110Git(t *testing.T, env *Env, args ...string) {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", env.Dir}, args...)...).CombinedOutput()
+	require.NoError(t, err, "git %v: %s", args, out)
+}
+
 func TestB110_RunLoop_FailThenPass(t *testing.T) {
 	env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true})
+	b110Checkout(t, env)
 	disp := &b110Dispatcher{t: t, replies: []string{failReply, passReply}}
 	tr := &b110Transitioner{EntityTransitioner: svc}
 	result := b110Run(t, context.Background(), env, tr, disp, "")
@@ -110,6 +137,7 @@ func TestB110_RunLoop_FinalJSONOutcomeMatchesBareLine(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true})
+			b110Checkout(t, env)
 			tr := &b110Transitioner{EntityTransitioner: svc}
 			disp := &b110Dispatcher{t: t, replies: []string{reply, passReply}}
 			result := b110Run(t, context.Background(), env, tr, disp, "json-session")
@@ -125,11 +153,14 @@ func TestB110_RunLoop_FinalJSONOutcomeMatchesBareLine(t *testing.T) {
 	}
 }
 
+// A repeated fail continues while each rework cycle changes the candidate.
 func TestB110_RunLoop_RepeatedFailContinuesUntilCancelled(t *testing.T) {
 	env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true})
+	b110Checkout(t, env)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	disp := &b110Dispatcher{t: t, replies: []string{failReply, failReply}}
+	disp.beforeReply = func(int) { b110Progress(t, env) }
 	tr := &b110Transitioner{EntityTransitioner: svc}
 	tr.afterRead = func(info *services.NextStatusInfo) {
 		// At this refresh both automatic returns to development have committed.
@@ -150,6 +181,7 @@ func TestB110_RunLoop_RepeatedFailContinuesUntilCancelled(t *testing.T) {
 
 func TestB110_RunLoop_GuardedReplay(t *testing.T) {
 	env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true, creator: true, guard: true})
+	b110Checkout(t, env)
 	claim, err := cli.GetClaimService().Claim(context.Background(), services.ClaimInput{
 		EntityType: "task", EntityKey: b110TaskKey, ClaimedBy: "b110-test", SessionID: "sess-b110-replay",
 	})

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -153,7 +154,8 @@ func (c *RunController) ingestGateResultForDispatch(
 	}
 	baseReq.EnvelopeBytes, baseReq.ParentObservationInjected = observed, injected
 
-	ingestResult, err := c.ingestAndRetire(ctx, baseReq, ResearchSelection{Binding: opts.ResearchCheckout})
+	halts := c.gateReworkObserver(ctx, stageRun{key: key, status: currentStatus, opts: opts}, action, baseReq)
+	ingestResult, err := c.ingestAndRetire(ctx, baseReq, ResearchSelection{Binding: opts.ResearchCheckout}, halts)
 	if err != nil {
 		return "", nil, err
 	}
@@ -200,9 +202,25 @@ func (c *RunController) gateRequest(key, currentStatus string, nextInfo *service
 	}
 }
 
+// gateReworkObserver observes an applied route_rework result and reports
+// whether the run has to stop on it.
+func (c *RunController) gateReworkObserver(ctx context.Context, stage stageRun, action *config.PopulatedAction, req GateIngestRequest) func(*GateIngestResult) bool {
+	return func(result *GateIngestResult) bool {
+		if result.Role != gateresult.RoleRouteRework {
+			return false
+		}
+		route := reworkRoute{
+			stage: stage, action: action.Action, outcome: result.OutcomeKey, role: string(result.Role),
+			configured: req.Outcomes[result.OutcomeKey], applied: result.ToStatus,
+		}
+		route.evidence = func() (string, error) { return gateEvidenceDigest(req.EnvelopeBytes, route, req.RunID) }
+		return c.observeRework(ctx, route)
+	}
+}
+
 // ingestAndRetire ingests the envelope and confirms retirement when this
 // invocation will stop on the resolved target.
-func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestRequest, sel ResearchSelection) (*GateIngestResult, error) {
+func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestRequest, sel ResearchSelection, halts func(*GateIngestResult) bool) (*GateIngestResult, error) {
 	req := baseReq
 	req.RetirementConfirmed = false
 	ingestResult, err := IngestSelectedGateResult(ctx, req, sel)
@@ -210,16 +228,17 @@ func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestR
 		return nil, err
 	}
 
-	// Confirm retirement when this invocation will stop: a terminal target or
-	// a same-stage result that cannot make progress without another invocation.
-	if !c.stopsRun(string(baseReq.EntityType), baseReq.SourceStatus, ingestResult.ToStatus) {
+	// Confirm retirement when this invocation will stop: a terminal target, a
+	// same-stage result that cannot make progress without another invocation,
+	// or a rework route that repeated without progress.
+	if !c.stopsRun(string(baseReq.EntityType), baseReq.SourceStatus, ingestResult.ToStatus) && !halts(ingestResult) {
 		return ingestResult, nil
 	}
 	retireReq := baseReq
 	retireReq.RetirementConfirmed = true
 	// RunConcluded: true — this IS the Run() loop's last dispatch for
-	// this entity/session: runStage stops on the resolved terminal or stalled
-	// outcome. Both signals gatepersist.Coordinator requires for release are
+	// this entity/session: runStage stops on the resolved terminal, stalled or
+	// repeated outcome. Both signals gatepersist.Coordinator requires for release are
 	// true here.
 	retireReq.RunConcluded = true
 	return IngestSelectedGateResult(ctx, retireReq, sel)
