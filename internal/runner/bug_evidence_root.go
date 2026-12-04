@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"os"
 	"path/filepath"
 
@@ -16,7 +17,14 @@ import (
 // gateEvidenceRoot keeps run sidecars in the parent while resolving bug
 // evidence in the parent-selected worktree. A stored identity owns replay.
 func gateEvidenceRoot(ctx context.Context, req GateIngestRequest, runDir string, role gateresult.OutcomeRole) (string, error) {
-	if req.EntityType != models.EntityTypeBug || role != gateresult.RoleSuccess || !bugEvidenceGate(req.Gate) {
+	if req.EntityType != models.EntityTypeBug {
+		// A selected non-bug checkout is the run identity's evidence root.
+		if binding := checkout.FromContext(ctx); binding != nil {
+			return binding.Encode()
+		}
+		return "", nil
+	}
+	if role != gateresult.RoleSuccess || !bugEvidenceGate(req.Gate) {
 		return "", nil
 	}
 	identity, exists, err := gaterun.ReadIdentity(runDir)

@@ -168,7 +168,7 @@ func (c *RunController) ingestGateStage(
 	}
 	baseReq.EnvelopeBytes, baseReq.ParentObservationInjected = observed, injected
 
-	ingestResult, err := c.ingestAndRetire(ctx, baseReq)
+	ingestResult, err := c.ingestAndRetire(ctx, baseReq, ResearchSelection{Binding: opts.ResearchCheckout})
 	if err != nil {
 		return nil, err
 	}
@@ -217,10 +217,10 @@ func (c *RunController) gateRequest(key, currentStatus string, nextInfo *service
 
 // ingestAndRetire ingests the envelope and confirms retirement when this
 // invocation will stop on the resolved target.
-func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestRequest) (*GateIngestResult, error) {
+func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestRequest, sel ResearchSelection) (*GateIngestResult, error) {
 	req := baseReq
 	req.RetirementConfirmed = false
-	ingestResult, err := IngestGateResult(ctx, req)
+	ingestResult, err := IngestSelectedGateResult(ctx, req, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (c *RunController) ingestAndRetire(ctx context.Context, baseReq GateIngestR
 	// outcome. Both signals gatepersist.Coordinator requires for release are
 	// true here.
 	retireReq.RunConcluded = true
-	return IngestGateResult(ctx, retireReq)
+	return IngestSelectedGateResult(ctx, retireReq, sel)
 }
 
 // isHoldRole reports whether an admitted outcome role holds the entity.
