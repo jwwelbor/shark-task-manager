@@ -15,6 +15,20 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
+// runLiveness is the lifecycle boundary between the command and its recorder.
+type runLiveness interface {
+	Start()
+	Observe(runner.RunProgress)
+	Stop()
+	Finish(*runner.RunResult)
+}
+
+var newRunLivenessRecorder = func(root, runID, key string, jsonMode bool, start time.Time) runLiveness {
+	return runner.NewLivenessRecorder(root, runID, key, jsonMode, start)
+}
+
+var observeRunPreflightEntry = func(*runInvocation) {}
+
 // runInvocation carries one `shark run` invocation's state. Teardown reads its
 // fields when it runs, never when it is deferred, so the final result,
 // lease and recorder are the ones that exist at return time.
@@ -30,7 +44,7 @@ type runInvocation struct {
 
 	result   *runner.RunResult
 	lease    *activeRunLease
-	rec      *runner.LivenessRecorder
+	rec      runLiveness
 	checkout *runCheckout
 
 	wiring runWiring
@@ -103,7 +117,7 @@ func (s *runInvocation) begin() error {
 		return wrapped
 	}
 	s.project = root
-	s.rec = runner.NewLivenessRecorder(s.project, s.runID, s.key, cli.GlobalConfig.JSON, s.start)
+	s.rec = newRunLivenessRecorder(s.project, s.runID, s.key, cli.GlobalConfig.JSON, s.start)
 	s.rec.Start()
 	return nil
 }
@@ -122,7 +136,8 @@ func (s *runInvocation) teardown(ctx context.Context, warn io.Writer) {
 			outcome = s.result.Outcome
 		}
 		if err := s.lease.Release(outcome); err != nil {
-			fmt.Fprintf(warn, "warning: failed to release run claim for %s: %v\n", s.key, err)
+			// Discard the advisory write error so teardown can finish after release fails.
+			_, _ = fmt.Fprintf(warn, "warning: failed to release run claim for %s: %v\n", s.key, err)
 		}
 	}
 	r := s.result

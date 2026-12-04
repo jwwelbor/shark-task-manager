@@ -62,6 +62,7 @@ func verifyBugReviewEvidence(ctx context.Context, req gatepersist.Request, credi
 	if err := json.Unmarshal(scopeData, &scope); err != nil {
 		return err
 	}
+	scope.EntityKey = req.EntityKey
 	_, data, err := readBugEvidence(req, "bug_review_report")
 	if err != nil {
 		return err
@@ -91,10 +92,6 @@ func validateBugReviewArtifacts(ctx context.Context, req gatepersist.Request, sc
 		return err
 	}
 	verdict := bugReviewVerdict.FindStringSubmatch(header)[1]
-	six, err := bugReviewRunnerIsSix(header)
-	if err != nil {
-		return err
-	}
 	decisions, err := validateBugReviewDecisions(decisionData, scope, verdict)
 	if err != nil {
 		return err
@@ -107,23 +104,28 @@ func validateBugReviewArtifacts(ctx context.Context, req gatepersist.Request, sc
 	if err := requireBugFindingDecisions(body, decisions.byFinding); err != nil {
 		return err
 	}
-	var raw map[bugFindingKey]string
-	if !six {
-		if err := decisions.validateCLI(scope); err != nil {
-			return err
-		}
-	} else {
-		if err := verifyBugAngleArtifact(ctx, req, scope, header, decisions, decisionData, verdict, credit); err != nil {
-			return err
-		}
-		if raw, err = rawBugFindingSeverities(req); err != nil {
-			return err
-		}
+	raw, err := validateReviewRunnerEvidence(ctx, req, scope, header, decisions, decisionData, verdict, credit)
+	if err != nil {
+		return err
 	}
 	if err := validateBugReviewMaterialImpacts(ctx, req, scope, header, body); err != nil {
 		return err
 	}
 	return validateBugParentTriageObservationRaw(req, scope, decisions.byFinding, raw)
+}
+
+func validateReviewRunnerEvidence(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, header string, decisions *bugReviewDecisionIndex, decisionData []byte, verdict string, credit *bugCredit) (map[bugFindingKey]string, error) {
+	six, err := bugReviewRunnerIsSix(header)
+	if err != nil {
+		return nil, err
+	}
+	if !six {
+		return nil, decisions.validateCLI(scope)
+	}
+	if err := verifyBugAngleArtifact(ctx, req, scope, header, decisions, decisionData, verdict, credit); err != nil {
+		return nil, err
+	}
+	return rawBugFindingSeverities(req)
 }
 
 func verifyBugAngleArtifact(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, header string, decisions *bugReviewDecisionIndex, decisionData []byte, verdict string, credit *bugCredit) error {
@@ -228,35 +230,51 @@ func statusSafeBody(body string) bool {
 	if bugExplicitUnfinished.MatchString(body) {
 		return false
 	}
-	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
-	current, history := 0, 0
-	footer := false
-	for _, line := range lines {
-		if bugCurrentField.MatchString(line) {
-			current++
-			if !bugCurrentComplete.MatchString(line) {
-				return false
-			}
-		}
-		historical, finding := bugHistoricalStatus.MatchString(line), bugFindingDetail.MatchString(line)
-		if historical {
-			history++
-		}
-		if historical || finding {
-			footer = true
-		} else if footer && strings.TrimSpace(line) != "" {
-			return false
-		}
-		if bugIncompleteReport.MatchString(line) && !finding {
+	var status reviewBodyStatus
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if !status.accept(line) {
 			return false
 		}
 	}
-	return current <= 1 && history <= 1 && (!footer || current == 1)
+	return status.current <= 1 && status.history <= 1 && (!status.footer || status.current == 1)
 }
+
+type reviewBodyStatus struct {
+	current int
+	history int
+	footer  bool
+}
+
+func (status *reviewBodyStatus) accept(line string) bool {
+	if bugCurrentField.MatchString(line) {
+		status.current++
+		if !bugCurrentComplete.MatchString(line) {
+			return false
+		}
+	}
+	historical, finding := bugHistoricalStatus.MatchString(line), bugFindingDetail.MatchString(line)
+	if historical {
+		status.history++
+	}
+	if historical || finding {
+		status.footer = true
+	} else if status.footer && strings.TrimSpace(line) != "" {
+		return false
+	}
+	return !bugIncompleteReport.MatchString(line) || finding
+}
+
 func validateBugReviewBody(header, body string) error {
 	if !utf8.ValidString(body) || !statusSafeBody(body) || utf8.RuneCountInString(strings.TrimSpace(body)) < 80 {
 		return fmt.Errorf("review report is incomplete")
 	}
+	if err := validateReviewBodyVerdicts(header, body); err != nil {
+		return err
+	}
+	return validateBugReviewBodyCoverage(body)
+}
+
+func validateReviewBodyVerdicts(header, body string) error {
 	verdict := bugReviewVerdict.FindStringSubmatch(header)
 	verdicts := bugReviewVerdict.FindAllStringSubmatch(body, -1)
 	if len(verdict) == 0 || len(verdicts) == 0 {
@@ -274,7 +292,7 @@ func validateBugReviewBody(header, body string) error {
 			return fmt.Errorf("review verdict is not a consistent pass")
 		}
 	}
-	return validateBugReviewBodyCoverage(body)
+	return nil
 }
 func validateBugReviewBodyCoverage(body string) error {
 	lower := strings.ToLower(body)
@@ -325,167 +343,6 @@ func validBugFallback(header string) bool {
 func meaningfulBugReviewMetadata(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(value), "`")))
 	return value != "" && value != "none" && value != "unknown"
-}
-
-func validateBugReviewAngles(data []byte, scope bugCandidateScope, decisions *bugReviewDecisionIndex, verdict string) error {
-	return validateBugReviewAnglesWith(data, scope, decisions, verdict, nil)
-}
-
-func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions *bugReviewDecisionIndex, verdict string, verify bugUnitVerifier) error {
-	var angles map[string]bugAngle
-	if err := json.Unmarshal(data, &angles); err != nil || len(angles) != 6 {
-		return fmt.Errorf("six angle results are required")
-	}
-	version := angles["a"].ReviewContractVersion
-	if version != 0 && version != 2 {
-		return fmt.Errorf("unsupported angle review contract version")
-	}
-	if version != decisions.version {
-		return fmt.Errorf("angle and decision review contract versions differ")
-	}
-	matches := newBugAngleMatcher(angles, decisions)
-	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
-		angle, found := angles[name]
-		if !found {
-			return fmt.Errorf("angle %s missing", name)
-		}
-		if angle.ReviewContractVersion != version {
-			return fmt.Errorf("angle review contract versions differ")
-		}
-		if err := validateBugReviewAngle(name, angle, scope, matches, verdict, verify); err != nil {
-			return fmt.Errorf("angle %s: %w", name, err)
-		}
-	}
-	return matches.checkRemaining()
-}
-
-func (k bugFindingKey) site() bugFindingKey {
-	k.Origin, k.Evidence = "", ""
-	return k
-}
-
-func (f bugAngleFinding) site() bugFindingKey {
-	return bugFindingKey{File: f.File, Line: f.Line, Rule: f.Rule, Summary: f.Summary, Diagnosis: f.Diagnosis}
-}
-
-type bugAngleMatcher struct {
-	decisions  *bugReviewDecisionIndex
-	siteCounts map[bugFindingKey]int
-	matched    map[bugFindingKey]bool
-}
-
-func newBugAngleMatcher(angles map[string]bugAngle, decisions *bugReviewDecisionIndex) *bugAngleMatcher {
-	counts := make(map[bugFindingKey]int)
-	for _, angle := range angles {
-		for _, finding := range angle.Findings {
-			counts[finding.site()]++
-		}
-	}
-	return &bugAngleMatcher{decisions: decisions, siteCounts: counts, matched: make(map[bugFindingKey]bool)}
-}
-
-func (m *bugAngleMatcher) match(origin string, f bugAngleFinding) (bugReviewDecision, bool) {
-	site := f.site()
-	key := site
-	if m.decisions.version == 0 {
-		decision, ok := m.decisions.byFinding[key]
-		return decision, ok
-	}
-	key.Origin, key.Evidence = origin, f.Evidence
-	decision, ok := m.decisions.byFinding[key]
-	if !ok && m.siteCounts[site] == 1 {
-		key = site
-		decision, ok = m.decisions.byFinding[key]
-	}
-	if !ok || m.matched[key] || decision.Evidence != f.Evidence {
-		return bugReviewDecision{}, false
-	}
-	m.matched[key] = true
-	return decision, true
-}
-
-func (m *bugAngleMatcher) checkRemaining() error {
-	if m.decisions.version == 0 {
-		return nil
-	}
-	for key, decision := range m.decisions.byFinding {
-		if key.Origin == "" && !m.matched[key] && m.siteCounts[key] > 0 {
-			return fmt.Errorf("ambiguous extra decision %s at %s:%d", decision.FindingID, quoteReviewGitPath(string(key.File)), key.Line)
-		}
-		if key.Origin == "single-reviewer" || (isReviewAngle(key.Origin) && !m.matched[key]) {
-			return fmt.Errorf("angle %s has no raw observation for %s at %s:%d", key.Origin, decision.FindingID, quoteReviewGitPath(string(key.File)), key.Line)
-		}
-	}
-	return nil
-}
-
-func validateBugReviewAngle(name string, angle bugAngle, scope bugCandidateScope, matches *bugAngleMatcher, verdict string, verify bugUnitVerifier) error {
-	if !angle.CandidateIdentity.matches(scope) {
-		return fmt.Errorf("candidate mismatch")
-	}
-	if err := checkBugAngleCoverage(name, angle, scope, verify); err != nil {
-		return err
-	}
-	if angle.Findings == nil {
-		return fmt.Errorf("findings missing")
-	}
-	for _, finding := range angle.Findings {
-		if err := validateFindingSupport(angle.ReviewContractVersion, finding.Severity, finding.Impact, finding.Evidence); err != nil {
-			return err
-		}
-		if err := validateBugAngleFinding(name, finding, matches, verdict); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-func verifyDeclaredReviewPaths(inspected, required []string) error {
-	if inspected == nil {
-		return fmt.Errorf("reviewed_files missing")
-	}
-	seen := make(map[string]bool, len(inspected))
-	for _, path := range inspected {
-		if !validReviewGitPath(path) {
-			return fmt.Errorf("invalid reviewed_files path %s", quoteReviewGitPath(path))
-		}
-		seen[path] = true
-	}
-	for _, path := range required {
-		if !seen[path] {
-			return fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))
-		}
-	}
-	return nil
-}
-
-func validateBugAngleFinding(name string, f bugAngleFinding, matches *bugAngleMatcher, verdict string) error {
-	if !validBugAngleFinding(f) {
-		return fmt.Errorf("finding malformed")
-	}
-	decision, found := matches.match(name, f)
-	if !found {
-		if f.Severity == "blocker" {
-			return fmt.Errorf("unresolved blocker")
-		}
-		return fmt.Errorf("finding has no explicit disposition at %s:%d", quoteReviewGitPath(string(f.File)), f.Line)
-	}
-	if f.Severity == "blocker" && !resolvedBugRawBlocker(decision, verdict) {
-		return fmt.Errorf("unresolved blocker")
-	}
-	return nil
-}
-
-func resolvedBugRawBlocker(decision bugReviewDecision, verdict string) bool {
-	if decision.Severity == "blocker" {
-		return decision.Disposition == "refuted"
-	}
-	return strings.EqualFold(verdict, "PASS-WITH-TRIAGE") && decision.Disposition != "refuted"
-}
-func validBugAngleFinding(f bugAngleFinding) bool {
-	if f.Severity != "blocker" && f.Severity != "non-blocker" && f.Severity != "nit" {
-		return false
-	}
-	return f.File != "" && f.Line > 0 && f.Rule != "" && f.Summary != "" && f.Diagnosis != ""
 }
 
 // requireHistoricalReview admits an unversioned packet only for an operation

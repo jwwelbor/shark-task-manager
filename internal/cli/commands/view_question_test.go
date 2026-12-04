@@ -18,29 +18,9 @@ import (
 // a future change that sends Q001 back through file-scope resolution (or
 // serializes the persistence model directly) fails this test.
 func TestViewQuestionReadsPersistedMetadataWithoutContextData(t *testing.T) {
+	defer isolateRootTestObservability(t)()
 	dbPath := filepath.Join(t.TempDir(), "questions.db")
-	sqlDB, err := db.InitDB(dbPath)
-	if err != nil {
-		t.Fatalf("InitDB() error = %v", err)
-	}
-	questionRepo := repository.NewQuestionRepository(repository.NewDB(sqlDB))
-	contextData := `{"current_step":"view-question-context-must-not-leak"}`
-	question := &models.Question{
-		BaseEntity: models.BaseEntity{
-			Title:       "Persisted view question",
-			ContextData: &contextData,
-		},
-		Status:    models.QuestionStatusDraft,
-		Summary:   "Read through the generic view command",
-		Requester: "cli-regression",
-	}
-	if err := questionRepo.Create(context.Background(), question); err != nil {
-		_ = sqlDB.Close()
-		t.Fatalf("seed Question error = %v", err)
-	}
-	if err := sqlDB.Close(); err != nil {
-		t.Fatalf("close seed database: %v", err)
-	}
+	question := seedViewQuestionFixture(t, dbPath)
 
 	cli.ResetServices()
 	cli.ResetDB()
@@ -72,4 +52,32 @@ func TestViewQuestionReadsPersistedMetadataWithoutContextData(t *testing.T) {
 	if got.Status != models.QuestionStatusDraft {
 		t.Fatalf("shark view Q001 status = %q, want %q", got.Status, models.QuestionStatusDraft)
 	}
+}
+
+func seedViewQuestionFixture(t *testing.T, dbPath string) *models.Question {
+	t.Helper()
+	sqlDB, err := db.InitDB(dbPath)
+	if err != nil {
+		t.Fatalf("InitDB() error = %v", err)
+	}
+	questionRepo := repository.NewQuestionRepository(repository.NewDB(sqlDB))
+	contextData := `{"current_step":"view-question-context-must-not-leak"}`
+	question := &models.Question{
+		BaseEntity: models.BaseEntity{
+			Title:       "Persisted view question",
+			ContextData: &contextData,
+		},
+		Status:    models.QuestionStatusDraft,
+		Summary:   "Read through the generic view command",
+		Requester: "cli-regression",
+	}
+	if err := questionRepo.Create(context.Background(), question); err != nil {
+		_ = sqlDB.Close()
+		t.Fatalf("seed Question error = %v", err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatalf("close seed database: %v", err)
+	}
+
+	return question
 }
