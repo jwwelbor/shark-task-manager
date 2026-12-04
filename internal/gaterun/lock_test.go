@@ -1,10 +1,32 @@
 package gaterun
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestCheckoutLock_RejectsSymlinkedRunDirectory(t *testing.T) {
+	dir := newRunDir(t)
+	runsDir := filepath.Dir(dir)
+	attacker := t.TempDir()
+	if err := os.Rename(dir, filepath.Join(runsDir, "run-1-real")); err != nil {
+		t.Fatalf("move run directory: %v", err)
+	}
+	if err := os.Symlink(attacker, dir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	_, err := openCheckoutLockFile(dir, "registration.lock")
+	if err == nil {
+		t.Fatal("open lock through replaced run directory: want error, got nil")
+	}
+	if _, statErr := os.Stat(filepath.Join(attacker, "registration.lock")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("attacker lock file stat error = %v, want not-exist", statErr)
+	}
+}
 
 func TestRunLock_ExcludesConcurrentHolders(t *testing.T) {
 	dir := newRunDir(t)

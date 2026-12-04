@@ -210,6 +210,10 @@ func (s *EntityService) DetectBackward(currentStatus, targetStatus string, force
 		}
 		return false, nil
 	}
+	return s.enforceBackwardReason(currentStatus, targetStatus, force, reason, isBackward)
+}
+
+func (s *EntityService) enforceBackwardReason(currentStatus, targetStatus string, force bool, reason string, isBackward bool) (bool, error) {
 	if isBackward && !force {
 		wf := s.workflowSvc.GetWorkflow()
 		requireReason := wf == nil || wf.RequireRejectionReason

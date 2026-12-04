@@ -132,6 +132,66 @@ send the claim session id and expected current status:
 shark status advance E07-F01-001 --outcome fail --session "$SID" --from-status qa
 ```
 
+### Research reports and the selected checkout
+
+For feature, epic, change, tech debt and other non-bug entities, `shark run
+--workdir <dir>` or `--worktree` binds that checkout before a stage that
+can use a research report runs. The gate reads the report from that checkout,
+including uncommitted reports, and takes the catalog from the parent project.
+The binding is stored in the run identity, so a resume reads the same checkout
+and rejects a re-created checkout at the same path.
+On Linux, Shark syncs the registration marker's directory before accepting the
+binding. On Windows, the marker directory is not synced; a sudden power loss
+may leave a pending run unable to verify its original checkout.
+If an entity enters research during a stage whose selected checkout was
+unbound, the transition stops. Run again from the current status so the
+research stage binds its checkout before dispatch.
+
+If an accepted result cannot apply its transition, `shark run` keeps an
+automatically created worktree and prints the entity key, per-stage run ID,
+checkout path and the resume command. A normal failure releases the lease.
+If release also fails, the error accompanies the retained stage handoff.
+Claim the reported entity, which may be a cascade child, and use its new
+active session.
+
+```bash
+shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
+```
+
+`--workdir` is rejected with `--resume-run` for non-bug entities. Shark records
+ownership before dispatch and removes the checkout once its creator exits and
+all accepted results that depend on it have applied. A later resume of an
+applied stage can retry unfinished cleanup. After a process crash, find the
+stage's identity and accepted result in the parent project's `.shark/runs/`.
+Confirm the original process is gone before clearing a stale per-run lock and
+claim, then resume with a new active session. When the result's recovery state
+is uncertain, Shark keeps the checkout for inspection.
+
+### How `shark run` reads a worker reply
+
+For a worker step with the `legacy` result contract, `shark run` takes the
+outcome from the reply text:
+
+- A **bare outcome line** is a whole line that reads `RECOMMENDED OUTCOME:`
+  followed by an outcome key. Case and surrounding spaces are ignored. A final
+  line holding the JSON object `{"outcome": "<key>"}` also works; a bare line
+  takes precedence over it.
+- Decorated lines are not parsed. A line in bold or backticks, in a list or
+  quote, or inside prose counts as no outcome.
+- All bare lines must agree. Different values fail the stage with an error that
+  names both, and the entity does not move.
+- A reply with no outcome on a step that defines `outcomes:` takes the
+  dispatched step's `blocked` outcome and logs a warning. If the step has no
+  `blocked` outcome, the stage fails and the entity does not move.
+- A step without `outcomes:` (a legacy `status_flow` workflow) still takes the
+  first, pass-first transition.
+- An unknown outcome key fails the stage.
+
+Every prompt for such a step must ask the worker for the bare line. The shipped
+prompts do. If you use extracted or overridden prompts, add the same
+instruction (shipped partial: `_outcome_line_directive`), or `shark run` holds
+the work as blocked.
+
 ---
 
 ## 3. Master index & bundle-rooted resolution

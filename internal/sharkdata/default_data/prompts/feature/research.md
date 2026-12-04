@@ -32,3 +32,5 @@ parent, sibling, and related capabilities. Cite upstream reports rather than
 copying them, and record whether this feature extends or creates a capability.
 Route from rigor: SIMPLE ends `RECOMMENDED OUTCOME: simple`; STANDARD ends
 `RECOMMENDED OUTCOME: standard`; COMPLEX ends `RECOMMENDED OUTCOME: pass`.
+
+{{template "_outcome_line_directive" .}}

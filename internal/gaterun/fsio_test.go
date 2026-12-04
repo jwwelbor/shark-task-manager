@@ -20,6 +20,30 @@ func newRunDir(t *testing.T) string {
 	return dir
 }
 
+func TestLegacyCheckoutRecord_RejectsReplacedRunDirectory(t *testing.T) {
+	dir := newRunDir(t)
+	runsDir := filepath.Dir(dir)
+	attacker := t.TempDir()
+	if err := os.WriteFile(filepath.Join(attacker, legacyCheckoutFileName), []byte(`{"path":"outside"}`), 0o600); err != nil {
+		t.Fatalf("write attacker record: %v", err)
+	}
+	if err := os.Rename(dir, filepath.Join(runsDir, "run-1-real")); err != nil {
+		t.Fatalf("move run directory: %v", err)
+	}
+	if err := os.Symlink(attacker, dir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, _, err := ReadLegacyCheckoutRecord(dir); err == nil {
+		t.Fatal("read through replaced run directory: want error, got nil")
+	}
+	if err := RemoveLegacyCheckoutRecord(dir); err == nil {
+		t.Fatal("remove through replaced run directory: want error, got nil")
+	}
+	if _, err := os.Stat(filepath.Join(attacker, legacyCheckoutFileName)); err != nil {
+		t.Fatalf("attacker record was changed: %v", err)
+	}
+}
+
 func TestCreateResult_CreatesOnceWithOwnerOnlyMode(t *testing.T) {
 	dir := newRunDir(t)
 	created, err := CreateResult(dir, []byte(`{"a":1}`))
@@ -211,13 +235,7 @@ func TestWriteOperationState_AtomicReplaceAndReadBack(t *testing.T) {
 	if err := WriteOperationState(dir, []byte(`{"phase":"done"}`)); err != nil {
 		t.Fatalf("second write (replace): %v", err)
 	}
-	got, exists, err := ReadOperationState(dir)
-	if err != nil || !exists {
-		t.Fatalf("ReadOperationState: exists=%v err=%v", exists, err)
-	}
-	if string(got) != `{"phase":"done"}` {
-		t.Errorf("operation-state.json = %s, want the latest replace", got)
-	}
+	requireOperationState(t, dir, `{"phase":"done"}`)
 
 	path := filepath.Join(dir, operationStateFileName)
 	fi, err := os.Stat(path)
@@ -227,8 +245,22 @@ func TestWriteOperationState_AtomicReplaceAndReadBack(t *testing.T) {
 	if perm := fi.Mode().Perm(); perm != 0o600 {
 		t.Errorf("operation-state.json mode = %o, want 0600", perm)
 	}
+	requireNoTemporaryFiles(t, dir)
+}
 
-	// No leftover temp files after a clean replace.
+func requireOperationState(t *testing.T, dir, want string) {
+	t.Helper()
+	got, exists, err := ReadOperationState(dir)
+	if err != nil || !exists {
+		t.Fatalf("ReadOperationState: exists=%v err=%v", exists, err)
+	}
+	if string(got) != want {
+		t.Errorf("operation-state.json = %s, want the latest replace", got)
+	}
+}
+
+func requireNoTemporaryFiles(t *testing.T, dir string) {
+	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("readdir: %v", err)
@@ -353,15 +385,8 @@ func TestReadResult_SymlinkSwapRaceNeverFollowsLink(t *testing.T) {
 				return
 			default:
 			}
-			// Swap in a symlink to the secret file.
-			_ = os.Remove(linkTmp)
-			if err := os.Symlink(secretPath, linkTmp); err == nil {
-				_ = os.Rename(linkTmp, path)
-			}
-			// Swap back to a legit regular file.
-			if err := os.WriteFile(regTmp, legit, 0o600); err == nil {
-				_ = os.Rename(regTmp, path)
-			}
+			swapTestSymlink(linkTmp, path, secretPath)
+			swapTestRegularFile(regTmp, path, legit)
 		}
 	}()
 
@@ -371,6 +396,19 @@ func TestReadResult_SymlinkSwapRaceNeverFollowsLink(t *testing.T) {
 		if err == nil && exists && bytes.Contains(data, []byte("secret")) {
 			t.Fatal("ReadResult returned the symlink target's content: TOCTOU symlink follow observed")
 		}
+	}
+}
+
+func swapTestSymlink(linkTmp, path, target string) {
+	_ = os.Remove(linkTmp)
+	if err := os.Symlink(target, linkTmp); err == nil {
+		_ = os.Rename(linkTmp, path)
+	}
+}
+
+func swapTestRegularFile(temp, path string, content []byte) {
+	if err := os.WriteFile(temp, content, 0o600); err == nil {
+		_ = os.Rename(temp, path)
 	}
 }
 
