@@ -94,7 +94,17 @@ func (c *RunController) handleTransitionlessDispatch(ctx context.Context, stage 
 		if len(stage.result.Stages) > 0 {
 			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
 		}
-		return stage.fail(ctx, "gate_ingest", "structured gate status changed to a terminal or transitionless state before result admission")
+		message := "structured gate status changed to a terminal or transitionless state before result admission"
+		transcriptPath := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled,
+			stage.key, stage.stageN, stage.status, stage.action.Provider,
+			dispatchResult.Command, dispatchResult.ExitCode, dispatchResult.Duration.Milliseconds(),
+			dispatchResult.Stdout, dispatchResult.Stderr)
+		recordStageFailure(ctx, stage.opts, stage.result, stage.startTime, stageErrorParams{
+			EntityKey: stage.key, Status: stage.status, Phase: "gate_ingest", Error: message,
+			ExitCode: dispatchResult.ExitCode, Command: dispatchResult.Command,
+			RunID: stage.opts.RunID, TranscriptPath: transcriptPath,
+		})
+		return stageOutcome{done: true}
 	}
 	return c.completeWithoutTransition(ctx, stage, dispatchResult, postInfo)
 }

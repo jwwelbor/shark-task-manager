@@ -63,7 +63,7 @@ func TestB106_O9_CascadeDoesNotEchoDecodedOutcomeValue(t *testing.T) {
 	require.Contains(t, result.Error, "unrecognized outcome")
 	require.NotContains(t, result.Error, "private-worker-marker")
 	require.Empty(t, childTransitions.targets)
-	require.NotNil(t, childResult)
+	require.NotNil(t, childResult, "cascade result: %s; stages: %+v", result.Error, result.Stages)
 	require.Zero(t, childResult.StagesCompleted)
 	require.Zero(t, result.StagesCompleted)
 	require.NotContains(t, childResult.Error, "private-worker-marker")
@@ -112,4 +112,50 @@ func TestB106_O2_CascadeDoesNotEchoRejectedGateOutcome(t *testing.T) {
 	require.Empty(t, childResult.Stages[0].OutputSummary)
 	require.Equal(t, "todo", childTransitions.status[childKey])
 	require.Empty(t, notes.notes)
+}
+
+func TestB106_O8_CascadeDoesNotRestoreTransitionlessGateSummary(t *testing.T) {
+	const childKey = "E01-F01-002"
+	worker := `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"private-worker-marker"}}`
+	child, childTransitions, notes, lease, _ := b106O8GateController(t, childKey, worker)
+	parentTransitions := &b099Transitioner{reads: []b099Read{b099Parent}}
+	parentDeps := b099Deps(parentTransitions, b099Actions(map[string]string{"in_progress": config.ActionCascade}))
+	parentDeps.ChildrenSvc = b099Children(b099OneChild)
+	var childResult *RunResult
+	parentDeps.RunChild = func(ctx context.Context, entityType, key string, opts RunOptions) (*RunResult, error) {
+		opts.EntityType = entityType
+		var runErr error
+		childResult, runErr = child.Run(ctx, key, opts)
+		return childResult, runErr
+	}
+	parent, err := NewRunController(parentDeps)
+	require.NoError(t, err)
+
+	root := t.TempDir()
+	result, err := parent.Run(context.Background(), b099Key, RunOptions{
+		EntityType: "feature", ProjectRoot: root, RunID: "b106-o8-cascade",
+		Observability: obsWithTranscripts(0, true),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Outcome)
+	require.Contains(t, result.Error, "transitionless state before result admission")
+	require.NotContains(t, result.Error, "private-worker-marker")
+	require.Zero(t, result.StagesCompleted)
+	require.NotNil(t, childResult)
+	require.Equal(t, "failed", childResult.Outcome)
+	require.Zero(t, childResult.StagesCompleted)
+	require.Len(t, childResult.Stages, 1)
+	require.Empty(t, childResult.Stages[0].OutputSummary)
+	for _, stage := range result.Stages {
+		require.Empty(t, stage.OutputSummary)
+	}
+	encoded, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "private-worker-marker")
+	require.Empty(t, parentTransitions.targets)
+	require.Zero(t, childTransitions.legacyCalls)
+	require.Zero(t, childTransitions.guardedCalls)
+	require.Equal(t, "todo", childTransitions.status[childKey])
+	require.Empty(t, notes.notes)
+	require.False(t, lease.released)
 }

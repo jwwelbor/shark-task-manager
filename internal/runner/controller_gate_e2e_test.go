@@ -37,9 +37,22 @@ type e2eGateTransitioner struct {
 	outcomeRoles   map[string]gateresult.OutcomeRole
 	outcomes       map[string]string
 	transitionErr  error // set to prove the legacy TransitionStatus path is never called for a gate step
+	statusReads    []*services.NextStatusInfo
+	statusReadAt   int
+	legacyCalls    int
+	guardedCalls   int
 }
 
 func (t *e2eGateTransitioner) GetNextStatus(_ context.Context, key string) (*services.NextStatusInfo, error) {
+	if len(t.statusReads) > 0 {
+		index := t.statusReadAt
+		if index >= len(t.statusReads) {
+			index = len(t.statusReads) - 1
+		} else {
+			t.statusReadAt++
+		}
+		return t.statusReads[index], nil
+	}
 	status := t.status[key]
 	info := &services.NextStatusInfo{
 		CurrentStatus:  status,
@@ -61,11 +74,13 @@ func (t *e2eGateTransitioner) GetNextStatus(_ context.Context, key string) (*ser
 }
 
 func (t *e2eGateTransitioner) TransitionStatus(_ context.Context, _, _ string, _ services.TransitionOptions) (*services.TransitionResult, error) {
+	t.legacyCalls++
 	return nil, t.transitionErr
 }
 
 // gatepersist.Transitioner
 func (t *e2eGateTransitioner) Transition(_ context.Context, _ models.EntityType, entityKey, targetStatus, _, _ string, _ gatepersist.TransitionGuard) (string, bool, error) {
+	t.guardedCalls++
 	from := t.status[entityKey]
 	t.status[entityKey] = targetStatus
 	return from, from != targetStatus, nil

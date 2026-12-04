@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -83,33 +86,109 @@ func b106SpawnActionAt(onlyStatus string) *MockActionService {
 }
 
 func TestB106_O8_TransitionlessRefreshRejectsStructuredGateBeforeCompletion(t *testing.T) {
-	for name, reply := range map[string]string{
-		"valid":   `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`,
-		"invalid": `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			initial := b099Status("todo", "review")
-			initial.info.ResultContract = resultContractGateResultV1
-			transitioner := &b099Transitioner{reads: []b099Read{initial, b099Status("completed")}}
-			deps := b099Deps(transitioner, b099Actions(map[string]string{"todo": config.ActionSpawnAgent}))
-			deps.Dispatchers = b099Dispatch(&DispatchResult{ExitCode: 0, Stdout: reply}, nil)
-			buf := captureSlog(t)
-			ctrl, err := NewRunController(deps)
-			require.NoError(t, err)
-			result, err := ctrl.Run(context.Background(), b099Key, RunOptions{EntityType: "task", Observability: obsEnabled(0)})
-			require.NoError(t, err)
-			require.Equal(t, "failed", result.Outcome)
-			require.Contains(t, result.Error, "transitionless state before result admission")
-			require.Zero(t, result.StagesCompleted)
-			require.Len(t, result.Stages, 1)
-			require.Empty(t, result.Stages[0].OutputSummary)
-			require.Empty(t, transitioner.targets)
-			events := parseEvents(t, buf)
-			require.Empty(t, eventsByMsg(events, "run.stage.complete"))
-			require.Empty(t, eventsByMsg(events, "run.stage.transition"))
-			require.Len(t, eventsByMsg(events, "run.stage.error"), 1)
-		})
+	workers := map[string]string{
+		"valid":   `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"private-worker-marker"}}`,
+		"invalid": `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"private-worker-marker",`,
 	}
+	for name, workerReply := range workers {
+		for _, capture := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/capture-%t", name, capture), func(t *testing.T) {
+				ctrl, transitioner, notes, lease, rawProviderOutput := b106O8GateController(t, b099Key, workerReply)
+				buf := captureSlog(t)
+				root := t.TempDir()
+				runID := "b106-o8-" + name
+				obs := obsWithTranscripts(0, capture)
+				result, err := ctrl.Run(context.Background(), b099Key, RunOptions{
+					EntityType: "task", RunID: runID, SessionID: "session-o8",
+					ProjectRoot: root, Observability: obs,
+				})
+				require.NoError(t, err)
+				events := parseEvents(t, buf)
+				failures := eventsByMsg(events, "run.stage.error")
+				requireB106O8Rejected(t, result, transitioner, notes, lease, events, buf.String())
+
+				transcriptPath := filepath.Join(root, relPathFor(runID, b099Key, 1, "todo", "anthropic"))
+				transcript, readErr := os.ReadFile(transcriptPath)
+				if !capture {
+					require.True(t, os.IsNotExist(readErr))
+					require.NotContains(t, failures[0], "transcript_path")
+					return
+				}
+				require.NoError(t, readErr)
+				require.Equal(t, relPathFor(runID, b099Key, 1, "todo", "anthropic"), failures[0]["transcript_path"])
+				require.Contains(t, string(transcript), "private-worker-marker")
+				require.True(t, strings.HasSuffix(string(transcript), "---STDOUT---\n"+rawProviderOutput+"\n---STDERR---\n"))
+			})
+		}
+	}
+}
+
+func requireB106O8Rejected(t *testing.T, result *RunResult, transitioner *e2eGateTransitioner, notes *fakeNoteWriter, lease *fakeLeaseReleaser, events []map[string]any, output string) {
+	t.Helper()
+	require.Equal(t, "failed", result.Outcome)
+	require.Contains(t, result.Error, "transitionless state before result admission")
+	require.Zero(t, result.StagesCompleted)
+	require.Len(t, result.Stages, 1)
+	require.Empty(t, result.Stages[0].OutputSummary)
+	require.Empty(t, notes.notes)
+	require.False(t, lease.released)
+	require.Zero(t, transitioner.legacyCalls)
+	require.Zero(t, transitioner.guardedCalls)
+	require.Equal(t, "todo", transitioner.status[b099Key])
+	require.Empty(t, eventsByMsg(events, "run.stage.complete"))
+	require.Empty(t, eventsByMsg(events, "run.stage.transition"))
+	failures := eventsByMsg(events, "run.stage.error")
+	require.Len(t, failures, 1)
+	require.Equal(t, "gate_ingest", failures[0]["phase"])
+	require.Equal(t, result.Error, failures[0]["error"])
+	require.NotContains(t, output, "private-worker-marker")
+	serializedResult, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.NotContains(t, string(serializedResult), "private-worker-marker")
+}
+
+func b106O8GateController(t *testing.T, key, workerReply string) (*RunController, *e2eGateTransitioner, *fakeNoteWriter, *fakeLeaseReleaser, string) {
+	t.Helper()
+	initial := &services.NextStatusInfo{
+		CurrentStatus: "todo",
+		AvailableTransitions: []services.TransitionInfoWithAction{{
+			TransitionInfo: workflow.TransitionInfo{TargetStatus: "in_review"},
+		}},
+		ResultContract: resultContractGateResultV1,
+		OutcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
+		Outcomes:       map[string]string{"pass": "in_review"},
+	}
+	postDispatch := &services.NextStatusInfo{CurrentStatus: "completed", IsTerminal: true, ResultContract: resultContractGateResultV1}
+	transitioner := &e2eGateTransitioner{
+		status:         map[string]string{key: "todo"},
+		resultContract: resultContractGateResultV1,
+		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
+		outcomes:       map[string]string{"pass": "in_review"},
+		transitionErr:  errAssertLegacyTransitionNotCalled,
+		statusReads:    []*services.NextStatusInfo{initial, postDispatch},
+	}
+	notes := &fakeNoteWriter{}
+	lease := &fakeLeaseReleaser{}
+	coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{},
+		fakeStatusValidator{valid: map[string]bool{"todo": true, "completed": true, "in_review": true}},
+		transitioner, transitioner, lease, transitioner)
+	providerOutput, err := json.Marshal(map[string]any{
+		"type": "result", "subtype": "success", "is_error": false, "result": workerReply,
+	})
+	require.NoError(t, err)
+	rawProviderOutput := string(providerOutput)
+	deps := RunControllerDeps{
+		Transitioner: transitioner,
+		ActionSvc:    b106SpawnActionAt("todo"),
+		WorkflowSvc:  defaultWorkflowSvc(),
+		GateIngest:   &GateIngestDeps{Coordinator: coordinator},
+		Dispatchers: map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{
+			cmdFactory: helperCommand(t, "stdout", rawProviderOutput), lookPathFunc: successLookPath,
+		}},
+	}
+	controller, err := NewRunController(deps)
+	require.NoError(t, err)
+	return controller, transitioner, notes, lease, rawProviderOutput
 }
 
 func requireGateEvidence(t *testing.T, notes []fakeNote, key string) {

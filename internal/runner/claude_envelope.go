@@ -11,6 +11,7 @@ import (
 // InvalidProviderEnvelopeError indicates an unusable Claude transport result.
 type InvalidProviderEnvelopeError struct{}
 
+// Error returns a bounded diagnostic for an invalid Claude provider envelope.
 func (*InvalidProviderEnvelopeError) Error() string { return "invalid Claude provider envelope" }
 
 func decodeClaudeEnvelope(raw string) (string, error) {
