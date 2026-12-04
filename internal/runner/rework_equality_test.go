@@ -20,21 +20,21 @@ const equalityEnvelope = `{"evidence":[{"kind":"bug_parent_triage_observation","
 func TestB092_C05_C06_StructuredEvidenceFields(t *testing.T) {
 	route := reworkRoute{outcome: "fail", role: gateRole, configured: "development", applied: "development"}
 	digest := func(envelope string) string {
-		got, err := gateEvidenceDigest([]byte(envelope), route, "run-a")
+		got, err := gateEvidenceDigest([]byte(envelope), route)
 		require.NoError(t, err)
 		return got
 	}
 	base := fmt.Sprintf(equalityEnvelope, 1)
+	assert.Equal(t, digest(base), digest(fmt.Sprintf(equalityEnvelope, 2)), "a new observation of the same failure")
 	assert.Equal(t, digest(base), digest(strings.Replace(base, `one\ntwo`, `one\r\ntwo`, 1)), "line endings")
 	for name, changed := range map[string]string{
-		"observation digest at the same path": fmt.Sprintf(equalityEnvelope, 2),
-		"severity":                            strings.Replace(base, `"major"`, `"minor"`, 1),
-		"disposition":                         strings.Replace(base, `"open"`, `"fixed"`, 1),
-		"finding statement":                   strings.Replace(base, `"class_statement":"s"`, `"class_statement":"t"`, 1),
+		"severity":          strings.Replace(base, `"major"`, `"minor"`, 1),
+		"disposition":       strings.Replace(base, `"open"`, `"fixed"`, 1),
+		"finding statement": strings.Replace(base, `"class_statement":"s"`, `"class_statement":"t"`, 1),
 	} {
 		assert.NotEqual(t, digest(base), digest(changed), name)
 	}
-	_, err := gateEvidenceDigest([]byte(strings.Replace(base, fmt.Sprintf("sha256:%064d", 1), "", 1)), route, "run-a")
+	_, err := gateEvidenceDigest([]byte(strings.Replace(base, fmt.Sprintf("sha256:%064d", 1), "", 1)), route)
 	assert.ErrorContains(t, err, "content digest")
 }
 

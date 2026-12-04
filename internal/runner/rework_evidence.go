@@ -19,10 +19,18 @@ const reworkEvidenceVersion = "rework-evidence/v1"
 
 const parentTriageKind = "bug_parent_triage_observation"
 
+// reworkReceiptKinds are the outer references that record one capture or
+// observation. The GateResult carries the findings and the candidate snapshot
+// carries the work, so these never decide whether a failure repeated.
+var reworkReceiptKinds = []string{
+	parentTriageKind, "bug_review_scope", "bug_review_report", "bug_review_decisions",
+	"bug_review_angles", "bug_review_material_impacts", "bug_review_material_dispositions",
+}
+
 // gateEvidenceDigest identifies a validated structured result: its semantic
-// fields and the route it took, independent of ordering, line endings and the
-// per-stage run directory of the parent's triage observation.
-func gateEvidenceDigest(envelope []byte, route reworkRoute, runID string) (string, error) {
+// fields, its retained references and the route it took, independent of
+// ordering and line endings.
+func gateEvidenceDigest(envelope []byte, route reworkRoute) (string, error) {
 	var body struct {
 		GateResult any              `json:"gate_result"`
 		Evidence   []map[string]any `json:"evidence"`
@@ -32,13 +40,9 @@ func gateEvidenceDigest(envelope []byte, route reworkRoute, runID string) (strin
 	if err := decoder.Decode(&body); err != nil {
 		return "", fmt.Errorf("read rework evidence: %w", err)
 	}
-	refs := make([]any, 0, len(body.Evidence))
-	for _, ref := range body.Evidence {
-		normalized, err := normalizeEvidenceRef(ref, runID)
-		if err != nil {
-			return "", err
-		}
-		refs = append(refs, normalized)
+	refs, err := retainedEvidence(body.Evidence)
+	if err != nil {
+		return "", err
 	}
 	result, err := normalizeGateResult(body.GateResult)
 	if err != nil {
@@ -50,26 +54,34 @@ func gateEvidenceDigest(envelope []byte, route reworkRoute, runID string) (strin
 	return digestEvidence(route, map[string]any{"gate_result": result, "evidence": refs})
 }
 
-// normalizeEvidenceRef keeps every field of a reference. Counts and skip lists
-// keep their order.
-func normalizeEvidenceRef(ref map[string]any, runID string) (map[string]any, error) {
-	out := map[string]any{}
-	for name, value := range ref {
-		out[name] = normalizeText(value)
+// retainedEvidence keeps every field of each reference that is not a receipt.
+func retainedEvidence(refs []map[string]any) ([]any, error) {
+	retained := make([]any, 0, len(refs))
+	for _, ref := range refs {
+		kind, _ := ref["kind"].(string)
+		if kind == parentTriageKind {
+			if err := requireContentDigest(ref); err != nil {
+				return nil, err
+			}
+		}
+		if !slices.Contains(reworkReceiptKinds, kind) {
+			retained = append(retained, normalizeText(ref))
+		}
 	}
-	if out["kind"] != parentTriageKind {
-		return out, nil
+	return retained, nil
+}
+
+// requireContentDigest checks the shape of the parent observation's digest.
+func requireContentDigest(ref map[string]any) error {
+	summary, _ := ref["summary"].(string)
+	digest, found := strings.CutPrefix(summary, "sha256:")
+	if !found || len(digest) != 2*sha256.Size {
+		return fmt.Errorf("parent triage observation has no content digest")
 	}
-	summary, _ := out["summary"].(string)
-	if !strings.HasPrefix(summary, "sha256:") || len(summary) != len("sha256:")+2*sha256.Size {
-		return nil, fmt.Errorf("parent triage observation has no content digest")
+	if _, err := hex.DecodeString(digest); err != nil {
+		return fmt.Errorf("parent triage observation has an invalid content digest: %w", err)
 	}
-	if _, err := hex.DecodeString(strings.TrimPrefix(summary, "sha256:")); err != nil {
-		return nil, fmt.Errorf("parent triage observation has an invalid content digest")
-	}
-	pointer, _ := out["pointer"].(string)
-	out["pointer"] = strings.Replace(pointer, "/"+runID+"/", "/", 1)
-	return out, nil
+	return nil
 }
 
 // normalizeText canonicalizes line endings in every string of a JSON value.

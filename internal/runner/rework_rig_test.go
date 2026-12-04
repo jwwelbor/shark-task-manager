@@ -56,6 +56,7 @@ type reworkRig struct {
 	visits      map[string]int
 	resolved    *config.PopulatedAction
 	ctrl        *RunController
+	coordinator *gatepersist.Coordinator
 	runs        int
 	planRef     string
 	workdir     string
@@ -164,7 +165,7 @@ func (rig *reworkRig) build() {
 	// Plan approval needs a snapshot hook; the shipped one writes to the
 	// bug service, which this rig has no database for.
 	coordinator.BeforeTransition = func(context.Context, gatepersist.Request) error { return nil }
-	rig.ctrl = ctrl
+	rig.ctrl, rig.coordinator = ctrl, coordinator
 }
 
 // settledChildren lets a cascade step pass: its only child is already terminal.

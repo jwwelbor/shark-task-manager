@@ -213,7 +213,7 @@ func (c *RunController) gateReworkObserver(ctx context.Context, stage stageRun, 
 			stage: stage, action: action.Action, outcome: result.OutcomeKey, role: string(result.Role),
 			configured: req.Outcomes[result.OutcomeKey], applied: result.ToStatus,
 		}
-		route.evidence = func() (string, error) { return gateEvidenceDigest(req.EnvelopeBytes, route, req.RunID) }
+		route.evidence = func() (string, error) { return gateEvidenceDigest(req.EnvelopeBytes, route) }
 		return c.observeRework(ctx, route)
 	}
 }
