@@ -40,7 +40,6 @@ package contracts
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -50,14 +49,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
-	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 // ---------------------------------------------------------------------------
@@ -138,263 +134,48 @@ func TestTC001_I03LivenessContract(t *testing.T) {
 	root := t.TempDir()
 	runID := uuid.New().String()
 	entityKey := "T-E40-F04-006"
-	start := time.Now()
 
 	// Capture stderr through an os.Pipe swap (D7's mechanism) via a
-	// background reader so we can inspect partial output while the run is
-	// still mid-flight (needed for the heartbeat poll below).
-	origStderr := os.Stderr
+	// background reader so partial output can be inspected mid-run.
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	var stderrMu sync.Mutex
-	var stderrBuf strings.Builder
-	readerDone := make(chan struct{})
+	stderr := &e40I03Stderr{orig: os.Stderr, pw: pw, pr: pr, mu: &sync.Mutex{}, buf: &strings.Builder{}, done: make(chan struct{})}
+	os.Stderr = pw
 	go func() {
-		defer close(readerDone)
-		buf := make([]byte, 4096)
+		defer close(stderr.done)
+		chunk := make([]byte, 4096)
 		for {
-			n, rerr := pr.Read(buf)
-			if n > 0 {
-				stderrMu.Lock()
-				stderrBuf.Write(buf[:n])
-				stderrMu.Unlock()
-			}
+			n, rerr := pr.Read(chunk)
+			stderr.write(chunk[:n])
 			if rerr != nil {
 				return
 			}
 		}
 	}()
-	os.Stderr = pw
+	defer stderr.restoreIfActive()
 
-	restoreStderr := func() {
-		os.Stderr = origStderr
-		_ = pw.Close()
-		<-readerDone
-		_ = pr.Close()
-	}
-	// Belt-and-braces: if a t.Fatalf below exits the goroutine early, still
-	// put stderr back for any later test in the same package binary.
-	defer func() {
-		if os.Stderr == pw {
-			restoreStderr()
-		}
-	}()
-
-	rec := runner.NewLivenessRecorder(root, runID, entityKey, true /* jsonMode */, start)
-	rec.Start()
-	// Stop() is idempotent (stopOnce-guarded) so this is safe alongside the
-	// explicit rec.Stop() call below on the success path — it exists so a
-	// t.Fatal between Start() and that call doesn't leak the ticker
-	// goroutine into the rest of the package's test binary.
-	t.Cleanup(rec.Stop)
-
-	dispatchEntered := make(chan struct{})
-	proceed := make(chan struct{})
-	dispatcher := &e40I03StubDispatcher{
-		dispatchFunc: func(ctx context.Context, input runner.DispatchInput) (*runner.DispatchResult, error) {
-			close(dispatchEntered)
-			<-proceed
-			return &runner.DispatchResult{ExitCode: 0, Duration: time.Millisecond}, nil
-		},
-	}
-
-	calls := 0
-	transitioner := &e40I03StubTransitioner{
-		getNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			calls++
-			if calls == 1 {
-				// Pre-loop status read: not terminal, so the loop proceeds
-				// to the spawn_agent action.
-				return &services.NextStatusInfo{CurrentStatus: "in_development"}, nil
-			}
-			// Post-dispatch status read (handleSpawnAgent): zero available
-			// transitions with a changed status ends the run as "completed"
-			// without a second iteration/second dispatch — keeping this a
-			// deliberate single-stage flow.
-			return &services.NextStatusInfo{CurrentStatus: "completed"}, nil
-		},
-	}
-
-	actionSvc := &config.MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionSpawnAgent,
-				AgentType:   "developer",
-				Provider:    "anthropic",
-				Instruction: "do the work",
-			}, nil
-		},
-	}
-
-	controller, err := runner.NewRunController(runner.RunControllerDeps{
-		Transitioner: transitioner,
-		ActionSvc:    actionSvc,
-		WorkflowSvc:  workflow.NewService(""),
-		Dispatchers:  map[string]runner.AgentDispatcher{"anthropic": dispatcher},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
-
-	type runOutcome struct {
-		result *runner.RunResult
-		err    error
-	}
-	runDone := make(chan runOutcome, 1)
-	go func() {
-		result, runErr := controller.Run(context.Background(), entityKey, runner.RunOptions{
-			Progress:    rec.Observe,
-			ProjectRoot: root,
-			RunID:       runID,
-		})
-		runDone <- runOutcome{result, runErr}
-	}()
-
-	select {
-	case <-dispatchEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the controller to open the dispatch stage")
-	}
+	rec, proceed, runDone := e40I03StartLiveRun(t, root, runID, entityKey)
 
 	// AC-T1/AC-07: run.log is durable while the stage is still open and
-	// Finish() has not been called anywhere yet. Line-scoped (not
-	// whole-file Contains) so this actually pins the fields to the
-	// stage_start line itself, rather than passing vacuously because some
-	// other line in the file happens to contain the same tokens.
+	// Finish() has not been called anywhere yet.
 	logPath := rec.LogPath()
-	stageStartLine := e40I03LastLineContaining(e40I03MustReadFile(t, logPath), "  stage_start  ")
-	if stageStartLine == "" {
-		t.Fatalf("run.log (pre-close) has no stage_start line; got:\n%s", e40I03MustReadFile(t, logPath))
-	}
-	for _, want := range []string{entityKey, "status=in_development", "agent=developer", "provider=anthropic"} {
-		if !strings.Contains(stageStartLine, want) {
-			t.Errorf("run.log stage_start line missing %q: %q", want, stageStartLine)
-		}
-	}
+	e40I03RequireOpenStageLine(t, logPath, "  stage_start  ", entityKey, false)
+	e40I03RequireOpenStageLine(t, logPath, "  heartbeat  ", entityKey, true)
 
-	// Poll (not sleep-then-read, to avoid flake) for a real heartbeat line —
-	// see the heartbeat design-decision note in the function doc comment.
-	deadline := time.Now().Add(30 * time.Second)
-	var heartbeatLine string
-	for time.Now().Before(deadline) {
-		heartbeatLine = e40I03LastLineContaining(e40I03MustReadFile(t, logPath), "  heartbeat  ")
-		if heartbeatLine != "" {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if heartbeatLine == "" {
-		t.Fatal("run.log did not contain a heartbeat line for the open stage within 30s")
-	}
-	// Same line-scoping rationale as the stage_start check above: this must
-	// pin the fields to the heartbeat line, since the earlier stage_start
-	// line already carries the same entity/status/agent/provider tokens and
-	// would make a whole-file Contains check pass regardless of what the
-	// heartbeat renderer actually emits.
-	for _, want := range []string{entityKey, "status=in_development", "agent=developer", "provider=anthropic"} {
-		if !strings.Contains(heartbeatLine, want) {
-			t.Errorf("run.log heartbeat line missing %q: %q", want, heartbeatLine)
-		}
-	}
-
-	// Unblock the dispatch and let the run finish.
-	close(proceed)
-
-	var outcome runOutcome
-	select {
-	case outcome = <-runDone:
-	case <-time.After(10 * time.Second):
-		t.Fatal("controller.Run did not return after the dispatch was unblocked")
-	}
-	if outcome.err != nil {
-		t.Fatalf("controller.Run() error = %v", outcome.err)
-	}
+	close(proceed) // unblock the dispatch and let the run finish
+	result := e40I03AwaitRun(t, runDone)
 
 	// Mirror run.go's teardown order (D6 edit 2): Stop() before Finish().
 	rec.Stop()
-	rec.Finish(outcome.result)
+	rec.Finish(result)
+	stderr.restore()
 
-	restoreStderr()
-
-	finalLog := e40I03MustReadFile(t, logPath)
-	if !strings.Contains(finalLog, "stage_end") {
+	if finalLog := e40I03MustReadFile(t, logPath); !strings.Contains(finalLog, "stage_end") {
 		t.Errorf("run.log missing stage_end after Finish(); got:\n%s", finalLog)
 	}
-
-	stderrMu.Lock()
-	stderrOut := stderrBuf.String()
-	stderrMu.Unlock()
-
-	sawEvents := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimRight(stderrOut, "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "run.log: ") {
-			// D3's consumer rule: Start()'s one-time path announcement is
-			// plain text, not NDJSON, and a consumer must skip it.
-			continue
-		}
-		var fields map[string]json.RawMessage
-		if jerr := json.Unmarshal([]byte(line), &fields); jerr != nil {
-			t.Fatalf("stderr line failed to parse as JSON (I-03 consumer-rule violation for a non-plain-text line): %q: %v", line, jerr)
-		}
-		for _, key := range e40I03NDJSONRequiredKeys {
-			if _, ok := fields[key]; !ok {
-				t.Errorf("NDJSON line missing required key %q: %s", key, line)
-			}
-		}
-		if _, ok := fields["phase"]; ok {
-			t.Errorf("NDJSON line unexpectedly carries a phase key (D3: phase is deliberately absent): %s", line)
-		}
-		var event string
-		if raw, ok := fields["event"]; ok {
-			_ = json.Unmarshal(raw, &event)
-		}
-		switch event {
-		case "stage_start", "heartbeat", "stage_end":
-			sawEvents[event] = true
-		default:
-			t.Errorf("NDJSON line has event %q, want one of stage_start/heartbeat/stage_end: %s", event, line)
-		}
-	}
-	for _, want := range []string{"stage_start", "heartbeat", "stage_end"} {
-		if !sawEvents[want] {
-			t.Errorf("stderr never emitted a %q event across the whole run", want)
-		}
-	}
-}
-
-// e40I03MustReadFile reads path and fails the test on error. Helper name is
-// prefixed e40I03 (distinct from e40_i01_corpus_contract_test.go's e40*
-// helpers) since both files share package contracts.
-func e40I03MustReadFile(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	return string(data)
-}
-
-// e40I03LastLineContaining returns the last line of content containing
-// substr, or "" if none does. "Last" matters for the heartbeat check: run.log
-// can accumulate more than one heartbeat line while the test polls, and
-// AC-T1/AC-07 ask for the *latest* heartbeat. Line-scoping (vs. a whole-file
-// strings.Contains) is what makes these field checks non-vacuous: without
-// it, an earlier stage_start line's entity/status/agent/provider tokens
-// would satisfy a heartbeat-field assertion even if the heartbeat renderer
-// dropped those fields entirely.
-func e40I03LastLineContaining(content, substr string) string {
-	var last string
-	for _, line := range strings.Split(content, "\n") {
-		if strings.Contains(line, substr) {
-			last = line
-		}
-	}
-	return last
+	e40I03CheckNDJSON(t, stderr.text())
 }
 
 // ---------------------------------------------------------------------------
@@ -466,12 +247,25 @@ func TestTC002_X08StdoutPurity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
 	}
-	runGoPath := filepath.Join(repoRoot, "internal", "cli", "commands", "run.go")
+	commandsDir := filepath.Join(repoRoot, "internal", "cli", "commands")
 
 	t.Run("every_stdout_write_site_is_inside_outputRunResult", func(t *testing.T) {
-		violations := e40I03FindStdoutWriteViolations(t, runGoPath, "outputRunResult")
+		// run.go was split; every non-test run*.go file is part of the run path.
+		var violations []string
+		for _, name := range e40I03RunSourceFiles(t, commandsDir) {
+			safe := ""
+			switch name {
+			case "run.go":
+				safe = "outputRunResult"
+			case "run_apply_result.go":
+				// This explicit option prints environment assignments for the
+				// launching shell; it is not the JSON run-result stdout path.
+				safe = "runTrackerLedgerSetup"
+			}
+			violations = append(violations, e40I03FindStdoutWriteViolations(t, filepath.Join(commandsDir, name), safe)...)
+		}
 		if len(violations) != 0 {
-			t.Fatalf("run.go has stdout-writer call sites outside outputRunResult (X-08 violation):\n%s", strings.Join(violations, "\n"))
+			t.Fatalf("run path has stdout-writer call sites outside outputRunResult (X-08 violation):\n%s", strings.Join(violations, "\n"))
 		}
 	})
 
@@ -481,7 +275,7 @@ func TestTC002_X08StdoutPurity(t *testing.T) {
 	// above" (a missing warning call entirely would also pass that
 	// vacuously).
 	t.Run("worktree_cleanup_warning_targets_stderr", func(t *testing.T) {
-		e40I03AssertWorktreeCleanupWarningTargetsStderr(t, runGoPath)
+		e40I03AssertWorktreeCleanupWarningTargetsStderr(t, commandsDir)
 	})
 
 	t.Run("well_formed_fixture_has_no_violations", func(t *testing.T) {
@@ -524,18 +318,12 @@ func e40I03FindStdoutWriteViolations(t *testing.T, path, safeFuncName string) []
 		t.Fatalf("parse %s: %v", path, err)
 	}
 
-	var safeFunc *ast.FuncDecl
-	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == safeFuncName {
-			safeFunc = fn
-			break
-		}
-	}
-	if safeFunc == nil {
+	safeFunc := e40I03FindFunc(file, safeFuncName)
+	if safeFunc == nil && safeFuncName != "" {
 		t.Fatalf("%s does not declare a %s function", path, safeFuncName)
 	}
 	within := func(pos token.Pos) bool {
-		return pos >= safeFunc.Pos() && pos <= safeFunc.End()
+		return safeFunc != nil && pos >= safeFunc.Pos() && pos <= safeFunc.End()
 	}
 
 	var violations []string
@@ -561,44 +349,51 @@ func e40I03ClassifyStdoutCall(call *ast.CallExpr) (string, bool) {
 	if !ok {
 		return "", false
 	}
-
-	// os.Stdout.Write(...)
 	if sel.Sel.Name == "Write" {
-		if inner, ok := sel.X.(*ast.SelectorExpr); ok {
-			if pkg, ok := inner.X.(*ast.Ident); ok && pkg.Name == "os" && inner.Sel.Name == "Stdout" {
-				return "os.Stdout.Write", true
-			}
-		}
-		return "", false
+		return e40I03ClassifyOsStdoutWrite(sel)
 	}
-
 	pkgIdent, ok := sel.X.(*ast.Ident)
 	if !ok {
 		return "", false
 	}
-
 	switch pkgIdent.Name {
 	case "fmt":
-		switch sel.Sel.Name {
-		case "Print", "Printf", "Println":
-			return "fmt." + sel.Sel.Name, true
-		case "Fprint", "Fprintf", "Fprintln":
-			if len(call.Args) == 0 {
-				return "", false
-			}
-			target, ok := call.Args[0].(*ast.SelectorExpr)
-			if !ok {
-				return "", false
-			}
-			if targetPkg, ok := target.X.(*ast.Ident); ok && targetPkg.Name == "os" && target.Sel.Name == "Stdout" {
-				return "fmt." + sel.Sel.Name + "(os.Stdout, ...)", true
-			}
-			return "", false
-		}
+		return e40I03ClassifyFmt(call, sel)
 	case "cli":
 		switch sel.Sel.Name {
 		case "Success", "Warning", "Info", "OutputTable", "Title":
 			return "cli." + sel.Sel.Name, true
+		}
+	}
+	return "", false
+}
+
+// e40I03IsOsStdout reports whether expr is the selector os.Stdout.
+func e40I03IsOsStdout(expr ast.Expr) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "os" && sel.Sel.Name == "Stdout"
+}
+
+// e40I03ClassifyOsStdoutWrite matches os.Stdout.Write(...).
+func e40I03ClassifyOsStdoutWrite(sel *ast.SelectorExpr) (string, bool) {
+	if e40I03IsOsStdout(sel.X) {
+		return "os.Stdout.Write", true
+	}
+	return "", false
+}
+
+// e40I03ClassifyFmt matches fmt.Print* and fmt.Fprint* targeting os.Stdout.
+func e40I03ClassifyFmt(call *ast.CallExpr, sel *ast.SelectorExpr) (string, bool) {
+	switch sel.Sel.Name {
+	case "Print", "Printf", "Println":
+		return "fmt." + sel.Sel.Name, true
+	case "Fprint", "Fprintf", "Fprintln":
+		if len(call.Args) > 0 && e40I03IsOsStdout(call.Args[0]) {
+			return "fmt." + sel.Sel.Name + "(os.Stdout, ...)", true
 		}
 	}
 	return "", false
@@ -613,61 +408,29 @@ func e40I03ContainsSubstring(items []string, substr string) bool {
 	return false
 }
 
-// e40I03AssertWorktreeCleanupWarningTargetsStderr locates the --worktree
-// cleanup defer's if-block inside runRun and asserts its warning call is
-// fmt.Fprintf(os.Stderr, ...). This mirrors
-// internal/cli/commands/run_worktree_test.go's
-// TestRunWorktreeCleanupWarningTargetsStderr (TC-013) — duplicated rather
-// than imported because that test's helpers are unexported and package
-// commands is not importable from package contracts. AC-T4 asks this
-// file's guard to confirm AC-03 directly, so the duplication is deliberate,
-// not an oversight.
-func e40I03AssertWorktreeCleanupWarningTargetsStderr(t *testing.T, runGoPath string) {
+// e40I03AssertWorktreeCleanupWarningTargetsStderr confirms the worktree
+// cleanup warnings can only reach stderr: runCheckout.cleanup writes solely
+// through fmt.Fprintf to its warn writer (never fmt.Print*), and runRun
+// hands teardown os.Stderr as that writer. The runtime half is
+// internal/cli/commands/run_session_test.go.
+func e40I03AssertWorktreeCleanupWarningTargetsStderr(t *testing.T, commandsDir string) {
 	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, runGoPath, nil, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", runGoPath, err)
+	cleanup := e40I03ParseFunc(t, filepath.Join(commandsDir, "run_checkout.go"), "cleanup")
+	if e40I03CountFmtCalls(t, cleanup) == 0 {
+		t.Fatal("runCheckout.cleanup writes no warning through fmt.Fprintf")
 	}
+	runRun := e40I03ParseFunc(t, filepath.Join(commandsDir, "run_session.go"), "runRun")
+	if !e40I03DefersTeardownWithStderr(runRun) {
+		t.Fatal("runRun must defer teardown with os.Stderr so cleanup warnings stay off stdout")
+	}
+}
 
-	var runRunDecl *ast.FuncDecl
-	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "runRun" {
-			runRunDecl = fn
-			break
-		}
-	}
-	if runRunDecl == nil {
-		t.Fatalf("%s does not declare a runRun function", runGoPath)
-	}
-
-	var cleanupIf *ast.IfStmt
-	ast.Inspect(runRunDecl, func(n ast.Node) bool {
-		ifStmt, ok := n.(*ast.IfStmt)
-		if !ok || ifStmt.Init == nil {
-			return true
-		}
-		assign, ok := ifStmt.Init.(*ast.AssignStmt)
-		if !ok || len(assign.Rhs) != 1 {
-			return true
-		}
-		call, ok := assign.Rhs[0].(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if ok && sel.Sel.Name == "RemoveWorktree" {
-			cleanupIf = ifStmt
-		}
-		return true
-	})
-	if cleanupIf == nil {
-		t.Fatal("could not find the --worktree cleanup if-block inside runRun")
-	}
-
-	var warnCall *ast.CallExpr
-	var warnSel *ast.SelectorExpr
-	ast.Inspect(cleanupIf.Body, func(n ast.Node) bool {
+// e40I03CountFmtCalls counts fmt calls in fn, failing on any that is not
+// fmt.Fprintf.
+func e40I03CountFmtCalls(t *testing.T, fn *ast.FuncDecl) int {
+	t.Helper()
+	count := 0
+	ast.Inspect(fn, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
@@ -676,30 +439,60 @@ func e40I03AssertWorktreeCleanupWarningTargetsStderr(t *testing.T, runGoPath str
 		if !ok {
 			return true
 		}
-		pkg, ok := sel.X.(*ast.Ident)
-		if !ok || pkg.Name != "fmt" {
-			return true
-		}
-		if sel.Sel.Name == "Printf" || sel.Sel.Name == "Fprintf" {
-			warnCall, warnSel = call, sel
+		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "fmt" {
+			if sel.Sel.Name != "Fprintf" {
+				t.Errorf("runCheckout.cleanup calls fmt.%s; only fmt.Fprintf to the warn writer is allowed", sel.Sel.Name)
+			}
+			count++
 		}
 		return true
 	})
-	if warnCall == nil {
-		t.Fatal("worktree cleanup if-block contains no fmt.Printf/Fprintf call")
+	return count
+}
+
+// e40I03DefersTeardownWithStderr checks the teardown's warning writer.
+func e40I03DefersTeardownWithStderr(fn *ast.FuncDecl) bool {
+	found := false
+	ast.Inspect(fn, func(n ast.Node) bool {
+		def, ok := n.(*ast.DeferStmt)
+		if !ok {
+			return true
+		}
+		sel, ok := def.Call.Fun.(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == "teardown" && len(def.Call.Args) > 0 {
+			arg, isSel := def.Call.Args[len(def.Call.Args)-1].(*ast.SelectorExpr)
+			pkg, isIdent := ast.Expr(nil), false
+			if isSel {
+				pkg = arg.X
+				_, isIdent = pkg.(*ast.Ident)
+			}
+			if isSel && isIdent && pkg.(*ast.Ident).Name == "os" && arg.Sel.Name == "Stderr" {
+				found = true
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func e40I03FindFunc(file *ast.File, name string) *ast.FuncDecl {
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == name {
+			return fn
+		}
 	}
-	if warnSel.Sel.Name != "Fprintf" {
-		t.Fatalf("worktree cleanup warning call is fmt.%s(...), want fmt.Fprintf(os.Stderr, ...)", warnSel.Sel.Name)
+	return nil
+}
+
+func e40I03ParseFunc(t *testing.T, path, name string) *ast.FuncDecl {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
 	}
-	if len(warnCall.Args) == 0 {
-		t.Fatal("fmt.Fprintf call has no arguments")
+	fn := e40I03FindFunc(file, name)
+	if fn == nil {
+		t.Fatalf("%s does not declare %s", path, name)
 	}
-	firstArg, ok := warnCall.Args[0].(*ast.SelectorExpr)
-	if !ok {
-		t.Fatalf("fmt.Fprintf's first argument is %T, want os.Stderr", warnCall.Args[0])
-	}
-	pkgIdent, ok := firstArg.X.(*ast.Ident)
-	if !ok || pkgIdent.Name != "os" || firstArg.Sel.Name != "Stderr" {
-		t.Fatal("fmt.Fprintf's first argument is not os.Stderr")
-	}
+	return fn
 }

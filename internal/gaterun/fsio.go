@@ -20,8 +20,9 @@ const (
 	// UAT-3-1 fix): it is created before result.json ever becomes durable, so
 	// any run directory that has a result.json also, by construction, already
 	// has its owning entity/run identity durably and immutably bound.
-	identityFileName     = "identity.json"
-	approvedPlanFileName = "approved-plan.md"
+	identityFileName       = "identity.json"
+	approvedPlanFileName   = "approved-plan.md"
+	legacyCheckoutFileName = "created-checkout.json"
 )
 
 // Every exported function below re-derives a fresh no-follow-verified run
@@ -71,6 +72,26 @@ func readRegularBounded(dh *os.File, name string, maxBytes int) ([]byte, error) 
 	return data, nil
 }
 
+// ReadLegacyCheckoutRecord reads the older checkout owner record from a run
+// directory using the same no-follow descriptor chain as other run sidecars.
+func ReadLegacyCheckoutRecord(dir string) ([]byte, bool, error) {
+	return readOnceSidecar(dir, legacyCheckoutFileName)
+}
+
+// RemoveLegacyCheckoutRecord removes the older checkout owner record relative
+// to a no-follow-verified run directory handle.
+func RemoveLegacyCheckoutRecord(dir string) error {
+	dh, err := openRunDirNoFollow(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dh.Close() }()
+	if err := removeAt(dh, legacyCheckoutFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // rejectUnsafeExistingTarget verifies that, if name (relative to dh) already
 // exists, it is a real regular file (not a symlink, directory, FIFO,
 // socket, or device). A non-existent target is not an error here — the
@@ -112,6 +133,23 @@ func createTempAt(dh *os.File, prefix, suffix string) (name string, f *os.File, 
 		}
 	}
 	return "", nil, fmt.Errorf("gaterun: failed to create a unique temp file after repeated collisions")
+}
+
+func writeTempAt(dh *os.File, prefix, suffix, label string, data []byte) (string, error) {
+	name, file, err := createTempAt(dh, prefix, suffix)
+	if err != nil {
+		return "", err
+	}
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		_ = removeAt(dh, name)
+		return "", fmt.Errorf("gaterun: chmod temp %s file: %w", label, err)
+	}
+	if err := writeSyncClose(file, data); err != nil {
+		_ = removeAt(dh, name)
+		return "", err
+	}
+	return name, nil
 }
 
 // fsyncDir fsyncs dh, which is what makes a preceding rename or file-create
@@ -189,19 +227,11 @@ func createOnceSidecar(dir, fileName, tempPrefix string, data []byte) (created b
 	}
 	defer func() { _ = dh.Close() }()
 
-	tmpName, tmp, err := createTempAt(dh, tempPrefix, ".tmp")
+	tmpName, err := writeTempAt(dh, tempPrefix, ".tmp", fileName, data)
 	if err != nil {
 		return false, fmt.Errorf("gaterun: create temp %s file: %w", fileName, err)
 	}
 	defer func() { _ = removeAt(dh, tmpName) }() // always cleaned up: linked content keeps its own inode.
-
-	if cherr := tmp.Chmod(0o600); cherr != nil {
-		_ = tmp.Close()
-		return false, fmt.Errorf("gaterun: chmod temp %s file: %w", fileName, cherr)
-	}
-	if werr := writeSyncClose(tmp, data); werr != nil {
-		return false, werr
-	}
 
 	linkErr := linkAt(dh, tmpName, fileName)
 	if linkErr == nil {
@@ -293,7 +323,7 @@ func WriteOperationState(dir string, data []byte) error {
 		return err
 	}
 
-	tmpName, tmp, err := createTempAt(dh, ".operation-state-", ".tmp")
+	tmpName, err := writeTempAt(dh, ".operation-state-", ".tmp", "operation-state", data)
 	if err != nil {
 		return fmt.Errorf("gaterun: create temp operation-state file: %w", err)
 	}
@@ -304,13 +334,6 @@ func WriteOperationState(dir string, data []byte) error {
 		}
 	}()
 
-	if cherr := tmp.Chmod(0o600); cherr != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("gaterun: chmod temp operation-state file: %w", cherr)
-	}
-	if werr := writeSyncClose(tmp, data); werr != nil {
-		return werr
-	}
 	if rerr := renameAt(dh, tmpName, operationStateFileName); rerr != nil {
 		return rerr
 	}

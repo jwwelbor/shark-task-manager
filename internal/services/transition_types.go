@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -66,6 +67,16 @@ func (e *BackwardReasonError) Is(target error) bool {
 // TransitionOptions controls behavior of status transitions.
 // Used by EpicService.TransitionStatus() and FeatureService.TransitionStatus().
 type TransitionOptions struct {
+	// ResearchCheckout is the verified registration of the checkout whose
+	// non-bug research report gates the transition.
+	ResearchCheckout *checkout.Binding `json:"-"`
+	// UnboundResearchCheckout prevents a stage that selected a working
+	// directory before the source became research from using the parent.
+	UnboundResearchCheckout bool `json:"-"`
+	// VerifyResearchSource pins the source of a structured result even when
+	// the optional general advance guard is disabled.
+	VerifyResearchSource bool `json:"-"`
+
 	Force bool `json:"force,omitempty"`
 	// ForceTerminalReopen permits Force only for a coordinator-authorized
 	// transition whose observed source remains terminal. It also requires a
@@ -76,14 +87,19 @@ type TransitionOptions struct {
 	GateAdmissionVerified bool `json:"-"`
 	// ResearchArtifactRoot is a parent-selected linked-worktree project root.
 	ResearchArtifactRoot string `json:"-"`
-	Reason               string `json:"reason,omitempty"`
-	DocumentPath         string `json:"document_path,omitempty"`
-	Agent                string `json:"agent,omitempty"`
-	SessionID            string `json:"session_id,omitempty"`
-	FromStatus           string `json:"from_status,omitempty"`
-	Outcome              string `json:"outcome,omitempty"`
-	ForceRepeat          bool   `json:"force_repeat,omitempty"`
-	GuardAdvance         bool   `json:"guard_advance,omitempty"`
+	// SynthesizeBackwardReason is set only by the run controller for an
+	// explicit legacy worker outcome (the resolved outcome key). When the
+	// transition is backward, unforced and carries no reason, the shared flow
+	// records "release outcome: <key>" as the reason. Never serialized.
+	SynthesizeBackwardReason string `json:"-"`
+	Reason                   string `json:"reason,omitempty"`
+	DocumentPath             string `json:"document_path,omitempty"`
+	Agent                    string `json:"agent,omitempty"`
+	SessionID                string `json:"session_id,omitempty"`
+	FromStatus               string `json:"from_status,omitempty"`
+	Outcome                  string `json:"outcome,omitempty"`
+	ForceRepeat              bool   `json:"force_repeat,omitempty"`
+	GuardAdvance             bool   `json:"guard_advance,omitempty"`
 	// reviewRework marks a configured review-rework route. Only the transition
 	// flow can set it; such a route may leave any parking step.
 	reviewRework bool
