@@ -11,7 +11,7 @@ Check each applicable decision constraint against the approved coverage index be
 
 Apply `skills/quality/workflows/defect-class-sweep.md` (if the bundle is not extracted, read it with `shark skill get quality workflows/defect-class-sweep.md`) to rejection defect classes, preserving valid dispositions and existing retry policy.
 
-REOPENED OR REWORK DISPATCH: before you change any code, read the latest transition note and the gate report that note cites, and the work item's decision notes. Also read every `review-finding` note and every `review` note (including a `no_kickback_reason` note) with `shark bug notes {{.id}} --json`, which shows the `disposition` metadata; read them all, however many. A finding whose `disposition` is not `open` is already dispositioned; fix each `open` or `severity_conflict` finding, or record a cited reason it does not apply.
+REOPENED OR REWORK DISPATCH: before you change any code, read the latest transition note and the gate report that note cites, and the work item's decision notes. Also read every `review-finding` note and every `review` note (including a `no_kickback_reason` note) with `shark bug notes {{.id}} --json`, which shows the `disposition` metadata; read them all, however many. Treat `open` and `severity_conflict` as unresolved: fix each finding or record a cited reason it does not apply. Findings marked `fixed`, `already_dispositioned`, or `not_reproducible` are already dispositioned.
 
 ---
 

@@ -273,6 +273,8 @@ func TestB098_ReopenLineReadsPersistedReviewFindings(t *testing.T) {
 			command, ok := reworkNotesCommand[prompt.name]
 			require.True(t, ok, "no notes command registered for %s", prompt.name)
 			assertContainsAll(t, line, []string{"review-finding", "disposition", "no_kickback_reason", "--json", command})
+			assert.Contains(t, line, "Treat `open` and `severity_conflict` as unresolved")
+			assert.NotContains(t, line, "is not `open` is already dispositioned")
 			assert.NotContains(t, line, "shark notes ")
 			assert.NotContains(t, line, "shark tech_debt notes")
 		})
