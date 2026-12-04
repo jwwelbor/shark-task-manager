@@ -141,9 +141,28 @@ func (s *candidateSnapshot) head(ctx context.Context, dir string) ([]byte, error
 	return []byte("unborn"), nil
 }
 
+// exitedWith recognizes only the expected process exit. Joined budget,
+// cancellation, or other errors must never be mistaken for an absent ref.
 func exitedWith(err error, code int) bool {
-	var exit *exec.ExitError
-	return errors.As(err, &exit) && exit.ExitCode() == code
+	switch e := err.(type) {
+	case *exec.ExitError:
+		return e.ExitCode() == code
+	case interface{ Unwrap() []error }:
+		children := e.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !exitedWith(child, code) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return exitedWith(e.Unwrap(), code)
+	default:
+		return false
+	}
 }
 
 // repositoryPaths lists the tracked and non-ignored untracked paths of one
