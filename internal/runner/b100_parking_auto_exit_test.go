@@ -13,6 +13,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 // b100Parked is a read of the parking status "blocked" whose sorted-first exit
@@ -178,4 +179,21 @@ func TestB100AdvanceStopsWhenParkingChangesAtRefresh(t *testing.T) {
 			require.Zero(t, dispatches)
 		})
 	}
+}
+
+func TestB100DryRunStopsAtSyntheticParkingStep(t *testing.T) {
+	wf := workflow.NewService(b117WorkflowRoot(t, false))
+	initial := b099Status("development", "on_hold")
+	result, transitioner, dispatches := b100Run(t, config.ActionAdvanceStatus, RunOptions{DryRun: true}, func(d *RunControllerDeps) {
+		d.WorkflowSvc = wf
+		d.ActionSvc = b099Actions(map[string]string{"development": config.ActionAdvanceStatus, "on_hold": config.ActionAdvanceStatus})
+	}, initial)
+	require.Equal(t, "paused", result.Outcome)
+	require.Equal(t, "on_hold", result.FinalStatus)
+	require.Contains(t, result.Error, "dry run stopped")
+	require.Empty(t, transitioner.targets)
+	require.Zero(t, dispatches)
+	require.Equal(t, 1, result.StagesCompleted)
+	require.Len(t, result.Stages, 1)
+	require.Equal(t, "development", result.Stages[0].Status)
 }
