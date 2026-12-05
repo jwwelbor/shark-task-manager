@@ -1,0 +1,144 @@
+package task
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/stretchr/testify/require"
+	"modernc.org/sqlite"
+)
+
+type graphWorkCounts struct{ candidateQueries, candidateRows, edgeQueries, edgeRows int }
+type graphWorkConnector struct {
+	dsn    string
+	counts *graphWorkCounts
+}
+
+func (c graphWorkConnector) Driver() driver.Driver { return &sqlite.Driver{} }
+func (c graphWorkConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := c.Driver().Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return graphWorkConn{Conn: conn, counts: c.counts}, nil
+}
+
+type graphWorkConn struct {
+	driver.Conn
+	counts *graphWorkCounts
+}
+
+func (c graphWorkConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	return c.Conn.(driver.ConnBeginTx).BeginTx(ctx, opts)
+}
+func (c graphWorkConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	return c.Conn.(driver.ExecerContext).ExecContext(ctx, query, args)
+}
+func (c graphWorkConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	rows, err := c.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+	if err != nil {
+		return nil, err
+	}
+	var counter *int
+	if strings.Contains(query, "FROM tasks\n\t\tWHERE feature_id IN") {
+		c.counts.candidateQueries++
+		counter = &c.counts.candidateRows
+	}
+	if strings.Contains(query, "SELECT er.from_entity_id, er.to_entity_id FROM entity_relationships er") {
+		c.counts.edgeQueries++
+		counter = &c.counts.edgeRows
+	}
+	return graphWorkRows{Rows: rows, counter: counter}, nil
+}
+
+type graphWorkRows struct {
+	driver.Rows
+	counter *int
+}
+
+func (r graphWorkRows) Next(values []driver.Value) error {
+	err := r.Rows.Next(values)
+	if err == nil && r.counter != nil {
+		*r.counter++
+	}
+	return err
+}
+
+func TestFeatureBatchGraphReadsAreBoundedAcrossRoots(t *testing.T) {
+	for _, roots := range []int{1, 8, 32} {
+		t.Run(fmt.Sprintf("roots=%d", roots), func(t *testing.T) {
+			fixture := newSplitFixture(t, nil)
+			ctx := context.Background()
+			transitions := make([]models.TaskStatusTransition, 0, roots)
+			keys := make([]string, 0, roots)
+			for i := 1; i <= roots; i++ {
+				task := fixture.task(t, fmt.Sprintf("T-E91-F01-%03d", i), "root", "active", 5, nil)
+				keys = append(keys, task.Key)
+				transitions = append(transitions, models.TaskStatusTransition{TaskID: task.ID, TaskKey: task.Key, FeatureID: task.FeatureID, From: "active", To: "shipped"})
+			}
+			_, err := fixture.db.Exec(`UPDATE tasks SET status='shipped'`)
+			require.NoError(t, err)
+			var seq int
+			var name, path string
+			require.NoError(t, fixture.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path))
+			counts := &graphWorkCounts{}
+			measured := sql.OpenDB(graphWorkConnector{dsn: path, counts: counts})
+			t.Cleanup(func() { _ = measured.Close() })
+			repo := NewTaskRepository(dbconn.NewDB(measured))
+			tx, err := measured.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			mutation, err := repo.ApplyTaskDependencyTransitionsWithTx(ctx, tx, transitions, keys, models.TaskDependencyStatusPolicy{TerminalStatuses: []string{"shipped"}})
+			require.NoError(t, err)
+			require.Empty(t, mutation.Changes)
+			require.Equal(t, 1, counts.candidateQueries)
+			require.Equal(t, roots, counts.candidateRows)
+			require.Equal(t, 1, counts.edgeQueries)
+			require.Zero(t, counts.edgeRows)
+		})
+	}
+}
+
+func TestFeatureBatchGraphVisitsRelevantEdgesOnce(t *testing.T) {
+	const count = 12
+	fixture := newSplitFixture(t, nil)
+	ctx := context.Background()
+	var transitions []models.TaskStatusTransition
+	var keys, expected []string
+	for i := 1; i <= count; i++ {
+		root := fixture.task(t, fmt.Sprintf("T-E91-F01-%03d", i), "root", "active", 5, nil)
+		child := fixture.task(t, fmt.Sprintf("T-E91-F01-%03d", i+count), "child", "dependency_hold", 5, nil)
+		linkDependency(t, fixture, child.ID, root.ID)
+		setSelectionReason(t, fixture, child, stringPointer("Auto-blocked: waiting"))
+		keys = append(keys, root.Key)
+		expected = append(expected, child.Key)
+		transitions = append(transitions, models.TaskStatusTransition{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "active", To: "shipped"})
+	}
+	for _, key := range keys {
+		_, err := fixture.db.Exec(`UPDATE tasks SET status='shipped' WHERE key=?`, key)
+		require.NoError(t, err)
+	}
+	var seq int
+	var name, path string
+	require.NoError(t, fixture.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path))
+	counts := &graphWorkCounts{}
+	measured := sql.OpenDB(graphWorkConnector{dsn: path, counts: counts})
+	t.Cleanup(func() { _ = measured.Close() })
+	tx, err := measured.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	mutation, err := NewTaskRepository(dbconn.NewDB(measured)).ApplyTaskDependencyTransitionsWithTx(ctx, tx, transitions, keys, models.TaskDependencyStatusPolicy{TerminalStatuses: []string{"shipped"}, BlockedPhaseConfigured: true, BlockedStatuses: []string{"dependency_hold"}, UnblockedStatus: "queued"})
+	require.NoError(t, err)
+	require.Equal(t, expected, mutation.UnblockedKeys)
+	require.Len(t, mutation.Changes, count)
+	require.Equal(t, 1, counts.candidateQueries)
+	require.Equal(t, count*2, counts.candidateRows)
+	require.Equal(t, 1, counts.edgeQueries)
+	require.Equal(t, count, counts.edgeRows)
+}
