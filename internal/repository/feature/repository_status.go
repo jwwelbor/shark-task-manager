@@ -229,23 +229,7 @@ func (r *FeatureRepository) GetRecent(ctx context.Context, limit int) (_ []*mode
 	features := []*models.Feature{}
 	for rows.Next() {
 		f := &models.Feature{}
-		err := rows.Scan(
-			&f.ID,
-			&f.EpicID,
-			&f.Key,
-			&f.Title,
-			&f.Slug,
-			&f.Description,
-			&f.Status,
-			&f.StatusOverride,
-			&f.ProgressPct,
-			&f.ExecutionOrder,
-			&f.FilePath,
-			&f.ContextData,
-			&f.Size,
-			&f.CreatedAt,
-			&f.UpdatedAt,
-		)
+		err := rows.Scan(featureScanTargets(f)...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan feature: %w", err)
 		}

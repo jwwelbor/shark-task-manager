@@ -73,93 +73,99 @@ func (r *FeatureRepository) updateRowDirect(ctx context.Context, feature *models
 // The needsCascade flag indicates whether execution_order cascade is required.
 // Validation must be performed by the caller before invoking this method.
 func (r *FeatureRepository) updateWithTx(ctx context.Context, tx *sql.Tx, feature *models.Feature, needsCascade bool) error {
-	// If cascade is needed, get all features BEFORE updating, then resequence ALL features
 	if needsCascade {
-		// Get all features in the same epic (before any updates)
-		allFeatures, err := r.listByEpicInTx(ctx, tx, feature.EpicID)
+		return r.updateFeatureWithCascade(ctx, tx, feature)
+	}
+	return r.updateFeatureWithoutCascade(ctx, tx, feature)
+}
+
+func (r *FeatureRepository) updateFeatureWithCascade(ctx context.Context, tx *sql.Tx, feature *models.Feature) error {
+	// Get all features in the same epic (before any updates)
+	allFeatures, err := r.listByEpicInTx(ctx, tx, feature.EpicID)
+	if err != nil {
+		return fmt.Errorf("failed to list features for cascade: %w", err)
+	}
+
+	// Convert to repoutil.OrderedItem format
+	var items []repoutil.OrderedItem
+	for _, f := range allFeatures {
+		items = append(items, repoutil.OrderedItem{
+			ID:             f.ID,
+			ExecutionOrder: f.ExecutionOrder,
+		})
+	}
+
+	// Resequence
+	resequenced := repoutil.ResequenceOrders(items, feature.ID, feature.ExecutionOrder)
+
+	// Update ALL features with new orders
+	updateQuery := "UPDATE features SET execution_order = ? WHERE id = ?"
+	for _, item := range resequenced {
+		_, err := tx.ExecContext(ctx, updateQuery, item.ExecutionOrder, item.ID)
 		if err != nil {
-			return fmt.Errorf("failed to list features for cascade: %w", err)
-		}
-
-		// Convert to repoutil.OrderedItem format
-		var items []repoutil.OrderedItem
-		for _, f := range allFeatures {
-			items = append(items, repoutil.OrderedItem{
-				ID:             f.ID,
-				ExecutionOrder: f.ExecutionOrder,
-			})
-		}
-
-		// Resequence
-		resequenced := repoutil.ResequenceOrders(items, feature.ID, feature.ExecutionOrder)
-
-		// Update ALL features with new orders
-		updateQuery := "UPDATE features SET execution_order = ? WHERE id = ?"
-		for _, item := range resequenced {
-			_, err := tx.ExecContext(ctx, updateQuery, item.ExecutionOrder, item.ID)
-			if err != nil {
-				return fmt.Errorf("failed to cascade update order for feature %d: %w", item.ID, err)
-			}
-		}
-
-		// Now update the main feature's other fields (execution_order already updated above)
-		query := `
-			UPDATE features
-			SET title = ?, description = ?, status = ?, progress_pct = ?, file_path = ?, size = ?
-			WHERE id = ?
-		`
-
-		result, err := tx.ExecContext(ctx, query,
-			feature.Title,
-			feature.Description,
-			feature.Status,
-			feature.ProgressPct,
-			feature.FilePath,
-			feature.Size,
-			feature.ID,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to update feature: %w", err)
-		}
-
-		rows, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to get rows affected: %w", err)
-		}
-		if rows == 0 {
-			return fmt.Errorf("feature not found with id %d: %w", feature.ID, repoerr.ErrNotFound)
-		}
-	} else {
-		// No cascade needed, just update the feature normally
-		query := `
-			UPDATE features
-			SET title = ?, description = ?, status = ?, progress_pct = ?, execution_order = ?, file_path = ?, size = ?
-			WHERE id = ?
-		`
-
-		result, err := tx.ExecContext(ctx, query,
-			feature.Title,
-			feature.Description,
-			feature.Status,
-			feature.ProgressPct,
-			feature.ExecutionOrder,
-			feature.FilePath,
-			feature.Size,
-			feature.ID,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to update feature: %w", err)
-		}
-
-		rows, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to get rows affected: %w", err)
-		}
-		if rows == 0 {
-			return fmt.Errorf("feature not found with id %d: %w", feature.ID, repoerr.ErrNotFound)
+			return fmt.Errorf("failed to cascade update order for feature %d: %w", item.ID, err)
 		}
 	}
 
+	// Now update the main feature's other fields (execution_order already updated above)
+	query := `
+		UPDATE features
+		SET title = ?, description = ?, status = ?, progress_pct = ?, file_path = ?, size = ?
+		WHERE id = ?
+	`
+
+	result, err := tx.ExecContext(ctx, query,
+		feature.Title,
+		feature.Description,
+		feature.Status,
+		feature.ProgressPct,
+		feature.FilePath,
+		feature.Size,
+		feature.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update feature: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("feature not found with id %d: %w", feature.ID, repoerr.ErrNotFound)
+	}
+	return nil
+}
+
+func (r *FeatureRepository) updateFeatureWithoutCascade(ctx context.Context, tx *sql.Tx, feature *models.Feature) error {
+	// No cascade needed, just update the feature normally
+	query := `
+		UPDATE features
+		SET title = ?, description = ?, status = ?, progress_pct = ?, execution_order = ?, file_path = ?, size = ?
+		WHERE id = ?
+	`
+
+	result, err := tx.ExecContext(ctx, query,
+		feature.Title,
+		feature.Description,
+		feature.Status,
+		feature.ProgressPct,
+		feature.ExecutionOrder,
+		feature.FilePath,
+		feature.Size,
+		feature.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update feature: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("feature not found with id %d: %w", feature.ID, repoerr.ErrNotFound)
+	}
 	return nil
 }
 

@@ -28,25 +28,8 @@ func (s *FeatureService) DeleteFeature(ctx context.Context, key string) error {
 	}
 
 	if s.aggregateCoordinator != nil {
-		txRepo, ok := s.repo.(featureAggregateTxRepository)
-		if !ok {
-			return fmt.Errorf("feature repository does not support aggregate transactions")
-		}
-		tx, err := txRepo.BeginTx(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to begin feature aggregate transaction: %w", err)
-		}
-		defer rollbackAfterAggregateMutation(tx)
-		if err := txRepo.DeleteWithTx(ctx, tx, feature.ID); err != nil {
-			return fmt.Errorf("failed to delete feature %s: %w", key, err)
-		}
-		if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{
-			triggerKey: feature.Key, triggerKind: "deletion", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.EpicID,
-		}); err != nil {
-			return fmt.Errorf("failed to maintain epic aggregate: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("failed to commit feature aggregate transaction: %w", err)
+		if err := s.deleteFeatureWithAggregates(ctx, key, feature); err != nil {
+			return err
 		}
 	} else if err := s.repo.Delete(ctx, feature.ID); err != nil {
 		return fmt.Errorf("failed to delete feature %s: %w", key, err)
@@ -55,6 +38,30 @@ func (s *FeatureService) DeleteFeature(ctx context.Context, key string) error {
 		return err
 	}
 
+	return nil
+}
+
+func (s *FeatureService) deleteFeatureWithAggregates(ctx context.Context, key string, feature *models.Feature) error {
+	txRepo, ok := s.repo.(featureAggregateTxRepository)
+	if !ok {
+		return fmt.Errorf("feature repository does not support aggregate transactions")
+	}
+	tx, err := txRepo.BeginTx(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin feature aggregate transaction: %w", err)
+	}
+	defer rollbackAfterAggregateMutation(tx)
+	if err := txRepo.DeleteWithTx(ctx, tx, feature.ID); err != nil {
+		return fmt.Errorf("failed to delete feature %s: %w", key, err)
+	}
+	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{
+		triggerKey: feature.Key, triggerKind: "deletion", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.EpicID,
+	}); err != nil {
+		return fmt.Errorf("failed to maintain epic aggregate: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit feature aggregate transaction: %w", err)
+	}
 	return nil
 }
 
@@ -211,10 +218,31 @@ func (s *FeatureService) GetFeatureDisplayData(ctx context.Context, feature *mod
 		return nil, fmt.Errorf("failed to get display data for feature %s: %w", feature.Key, err)
 	}
 
-	// Unmarshal tasks
-	tasksRaw, err := unmarshalJSONArray[featureTaskJSON](raw.TasksJSON)
+	if err := populateFeatureDisplayTasks(result, feature, raw.TasksJSON); err != nil {
+		return nil, err
+	}
+	// Unmarshal task status breakdown
+	breakdownRaw, err := unmarshalJSONArray[featureTaskBreakdownJSON](raw.TaskBreakdownJSON)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal tasks for feature %s: %w", feature.Key, err)
+		return nil, fmt.Errorf("failed to unmarshal task breakdown for feature %s: %w", feature.Key, err)
+	}
+	for _, b := range breakdownRaw {
+		result.StatusBreakdown[b.Status] = b.Count
+	}
+
+	if err := populateFeatureDisplayDocuments(result, feature, raw.DocumentsJSON, raw.NotesJSON); err != nil {
+		return nil, err
+	}
+	populateFeatureDisplayContext(result, feature)
+
+	return result, nil
+}
+
+func populateFeatureDisplayTasks(result *FeatureDisplayData, feature *models.Feature, tasksJSON string) error {
+	// Unmarshal tasks
+	tasksRaw, err := unmarshalJSONArray[featureTaskJSON](tasksJSON)
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal tasks for feature %s: %w", feature.Key, err)
 	}
 	for _, tj := range tasksRaw {
 		task := &models.Task{BaseEntity: models.BaseEntity{ID: tj.ID,
@@ -240,19 +268,14 @@ func (s *FeatureService) GetFeatureDisplayData(ctx context.Context, feature *mod
 		result.Tasks = append(result.Tasks, task)
 	}
 
-	// Unmarshal task status breakdown
-	breakdownRaw, err := unmarshalJSONArray[featureTaskBreakdownJSON](raw.TaskBreakdownJSON)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal task breakdown for feature %s: %w", feature.Key, err)
-	}
-	for _, b := range breakdownRaw {
-		result.StatusBreakdown[b.Status] = b.Count
-	}
+	return nil
+}
 
+func populateFeatureDisplayDocuments(result *FeatureDisplayData, feature *models.Feature, documentsJSON, notesJSON string) error {
 	// Unmarshal related documents (reuse documentJSON from epic_service.go — same package)
-	docsRaw, err := unmarshalJSONArray[documentJSON](raw.DocumentsJSON)
+	docsRaw, err := unmarshalJSONArray[documentJSON](documentsJSON)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal documents for feature %s: %w", feature.Key, err)
+		return fmt.Errorf("failed to unmarshal documents for feature %s: %w", feature.Key, err)
 	}
 	for _, d := range docsRaw {
 		result.RelatedDocs = append(result.RelatedDocs, &models.Document{
@@ -263,9 +286,9 @@ func (s *FeatureService) GetFeatureDisplayData(ctx context.Context, feature *mod
 	}
 
 	// Unmarshal notes (reuse noteJSON from epic_service.go — same package)
-	notesRaw, err := unmarshalJSONArray[noteJSON](raw.NotesJSON)
+	notesRaw, err := unmarshalJSONArray[noteJSON](notesJSON)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal notes for feature %s: %w", feature.Key, err)
+		return fmt.Errorf("failed to unmarshal notes for feature %s: %w", feature.Key, err)
 	}
 	for _, n := range notesRaw {
 		result.Notes = append(result.Notes, &models.EntityNote{
@@ -279,6 +302,10 @@ func (s *FeatureService) GetFeatureDisplayData(ctx context.Context, feature *mod
 		})
 	}
 
+	return nil
+}
+
+func populateFeatureDisplayContext(result *FeatureDisplayData, feature *models.Feature) {
 	// Parse context data from feature's stored context_data column
 	if feature.ContextData != nil && *feature.ContextData != "" {
 		cd, parseErr := models.FromJSON(*feature.ContextData)
@@ -286,8 +313,6 @@ func (s *FeatureService) GetFeatureDisplayData(ctx context.Context, feature *mod
 			result.ContextData = cd
 		}
 	}
-
-	return result, nil
 }
 
 // ============================================================

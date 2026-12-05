@@ -104,23 +104,7 @@ func (r *FeatureRepository) getBySluggedKey(ctx context.Context, sluggedKey stri
 	slugLower := strings.ToLower(slugPart)
 
 	feature := &models.Feature{}
-	err := r.db.QueryRowContext(ctx, query, pattern, slugLower).Scan(
-		&feature.ID,
-		&feature.EpicID,
-		&feature.Key,
-		&feature.Title,
-		&feature.Slug,
-		&feature.Description,
-		&feature.Status,
-		&feature.StatusOverride,
-		&feature.ProgressPct,
-		&feature.ExecutionOrder,
-		&feature.FilePath,
-		&feature.ContextData,
-		&feature.Size,
-		&feature.CreatedAt,
-		&feature.UpdatedAt,
-	)
+	err := r.db.QueryRowContext(ctx, query, pattern, slugLower).Scan(featureScanTargets(feature)...)
 
 	return feature, err
 }
@@ -191,23 +175,7 @@ func (r *FeatureRepository) ListByEpic(ctx context.Context, epicID int64) (_ []*
 	var features []*models.Feature
 	for rows.Next() {
 		feature := &models.Feature{}
-		err := rows.Scan(
-			&feature.ID,
-			&feature.EpicID,
-			&feature.Key,
-			&feature.Title,
-			&feature.Slug,
-			&feature.Description,
-			&feature.Status,
-			&feature.StatusOverride,
-			&feature.ProgressPct,
-			&feature.ExecutionOrder,
-			&feature.FilePath,
-			&feature.ContextData,
-			&feature.Size,
-			&feature.CreatedAt,
-			&feature.UpdatedAt,
-		)
+		err := rows.Scan(featureScanTargets(feature)...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan feature: %w", err)
 		}
@@ -247,23 +215,7 @@ func (r *FeatureRepository) List(ctx context.Context) (_ []*models.Feature, retE
 	var features []*models.Feature
 	for rows.Next() {
 		feature := &models.Feature{}
-		err := rows.Scan(
-			&feature.ID,
-			&feature.EpicID,
-			&feature.Key,
-			&feature.Title,
-			&feature.Slug,
-			&feature.Description,
-			&feature.Status,
-			&feature.StatusOverride,
-			&feature.ProgressPct,
-			&feature.ExecutionOrder,
-			&feature.FilePath,
-			&feature.ContextData,
-			&feature.Size,
-			&feature.CreatedAt,
-			&feature.UpdatedAt,
-		)
+		err := rows.Scan(featureScanTargets(feature)...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan feature: %w", err)
 		}

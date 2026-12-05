@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"time"
@@ -35,67 +36,10 @@ func (s *FeatureService) transitionStatus(ctx context.Context, featureKey string
 
 	var result *TransitionResult
 	if s.aggregateCoordinator != nil {
-		featureForAggregate, err := s.repo.GetByKey(ctx, featureKey)
-		if err != nil {
-			return nil, recordSpanError(span, fmt.Errorf("failed to get feature %s for aggregate transition: %w", featureKey, err))
-		}
-		if featureForAggregate == nil {
-			return nil, recordSpanError(span, fmt.Errorf("feature not found: %s", featureKey))
-		}
-		txRepo, ok := s.repo.(featureAggregateTxRepository)
-		if !ok {
-			return nil, recordSpanError(span, fmt.Errorf("feature repository does not support aggregate transactions"))
-		}
-		tx, err := txRepo.BeginTx(ctx)
-		if err != nil {
-			return nil, recordSpanError(span, fmt.Errorf("failed to begin feature transition transaction: %w", err))
-		}
-		defer rollbackAfterAggregateMutation(tx)
-		txEntityRepo := &transactionalEntityRepo{
-			EntityRepository: s.entityRepo,
-			updateStatus: func(ctx context.Context, id int64, status string) error {
-				return txRepo.UpdateStatusTx(ctx, tx, id, status, nil, nil)
-			},
-			updateStatusIfCurrent: func(ctx context.Context, id int64, expected, status string) (bool, error) {
-				return txRepo.UpdateStatusIfCurrentTx(ctx, tx, id, models.FeatureStatus(expected), models.FeatureStatus(status))
-			},
-		}
-		if rework != nil {
-			result, err = s.entitySvc.TransitionReviewReworkWithTx(ctx, tx, txEntityRepo,
-				models.EntityTypeFeature, featureKey, rework.outcomeKey, targetStatus, opts,
-				DefaultTransitionFeatures(), s.makeResolveActionFn(ctx), rework.parent, rework.leaseVerifier)
-		} else {
-			result, err = s.entitySvc.TransitionStatusWithTx(
-				ctx, tx, txEntityRepo, models.EntityTypeFeature, featureKey, targetStatus, opts,
-				DefaultTransitionFeatures(), s.makeResolveActionFn(ctx),
-			)
-		}
+		var err error
+		result, err = s.transitionFeatureWithAggregates(ctx, featureKey, targetStatus, opts, rework)
 		if err != nil {
 			return nil, recordSpanError(span, err)
-		}
-		triggerKind := "transition"
-		featureWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature)
-		if result.Transitioned && featureWf.IsTerminalStatus(result.FromStatus) && !featureWf.IsTerminalStatus(result.ToStatus) {
-			triggerKind = "regression"
-		}
-		// T-E34-F08-008 AC-T2: mirrors the regression check immediately
-		// above, but for the opposite direction — ToStatus newly reaching a
-		// terminal status. Recorded as a bool here and acted on only after
-		// tx.Commit() succeeds below: an IntegrationEvent file claiming a
-		// completion that then rolled back would be a lie on disk.
-		newlyTerminal := result.Transitioned && !featureWf.IsTerminalStatus(result.FromStatus) && featureWf.IsTerminalStatus(result.ToStatus)
-		if result.Transitioned {
-			if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, featureForAggregate.EpicID, cascadeTrigger{
-				triggerKey: featureKey, triggerKind: triggerKind, triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic,
-			}); err != nil {
-				return nil, recordSpanError(span, fmt.Errorf("failed to maintain feature aggregates: %w", err))
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return nil, recordSpanError(span, fmt.Errorf("failed to commit feature transition: %w", err))
-		}
-		if newlyTerminal {
-			s.recordIntegrationEventForTerminalTransition(ctx, featureKey)
 		}
 	} else {
 		if rework != nil {
@@ -120,6 +64,15 @@ func (s *FeatureService) transitionStatus(ctx context.Context, featureKey string
 		}
 	}
 
+	s.applyFeatureTransitionPostHooks(ctx, featureKey, result)
+	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeFeature, result.EntityID); err != nil {
+		return nil, recordSpanError(span, err)
+	}
+
+	return result, nil
+}
+
+func (s *FeatureService) applyFeatureTransitionPostHooks(ctx context.Context, featureKey string, result *TransitionResult) {
 	// Post-hook: count child tasks
 	if s.taskRepo != nil {
 		tasks, listErr := s.taskRepo.ListByFeature(ctx, result.EntityID)
@@ -142,11 +95,85 @@ func (s *FeatureService) transitionStatus(ctx context.Context, featureKey string
 			})
 		}
 	}
-	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeFeature, result.EntityID); err != nil {
-		return nil, recordSpanError(span, err)
-	}
+}
 
+func (s *FeatureService) transitionFeatureWithAggregates(ctx context.Context, featureKey, targetStatus string, opts TransitionOptions, rework *reviewReworkTransitionRequest) (*TransitionResult, error) {
+	var result *TransitionResult
+	featureForAggregate, err := s.repo.GetByKey(ctx, featureKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get feature %s for aggregate transition: %w", featureKey, err)
+	}
+	if featureForAggregate == nil {
+		return nil, fmt.Errorf("feature not found: %s", featureKey)
+	}
+	txRepo, ok := s.repo.(featureAggregateTxRepository)
+	if !ok {
+		return nil, fmt.Errorf("feature repository does not support aggregate transactions")
+	}
+	tx, err := txRepo.BeginTx(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin feature transition transaction: %w", err)
+	}
+	defer rollbackAfterAggregateMutation(tx)
+	txEntityRepo := s.featureTransactionRepository(txRepo, tx)
+	result, err = s.applyFeatureTransitionTx(ctx, tx, txEntityRepo, featureKey, targetStatus, opts, rework)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.finishFeatureTransitionTx(ctx, tx, featureForAggregate, featureKey, result); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+func (s *FeatureService) featureTransactionRepository(txRepo featureAggregateTxRepository, tx *sql.Tx) *transactionalEntityRepo {
+	return &transactionalEntityRepo{
+		EntityRepository: s.entityRepo,
+		updateStatus: func(ctx context.Context, id int64, status string) error {
+			return txRepo.UpdateStatusTx(ctx, tx, id, status, nil, nil)
+		},
+		updateStatusIfCurrent: func(ctx context.Context, id int64, expected, status string) (bool, error) {
+			return txRepo.UpdateStatusIfCurrentTx(ctx, tx, id, models.FeatureStatus(expected), models.FeatureStatus(status))
+		},
+	}
+}
+
+func (s *FeatureService) applyFeatureTransitionTx(ctx context.Context, tx *sql.Tx, txEntityRepo *transactionalEntityRepo, featureKey, targetStatus string, opts TransitionOptions, rework *reviewReworkTransitionRequest) (*TransitionResult, error) {
+	if rework != nil {
+		return s.entitySvc.TransitionReviewReworkWithTx(ctx, tx, txEntityRepo,
+			models.EntityTypeFeature, featureKey, rework.outcomeKey, targetStatus, opts,
+			DefaultTransitionFeatures(), s.makeResolveActionFn(ctx), rework.parent, rework.leaseVerifier)
+	}
+	return s.entitySvc.TransitionStatusWithTx(ctx, tx, txEntityRepo, models.EntityTypeFeature, featureKey, targetStatus, opts,
+		DefaultTransitionFeatures(), s.makeResolveActionFn(ctx))
+}
+
+func (s *FeatureService) finishFeatureTransitionTx(ctx context.Context, tx *sql.Tx, featureForAggregate *models.Feature, featureKey string, result *TransitionResult) error {
+	triggerKind := "transition"
+	featureWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature)
+	if result.Transitioned && featureWf.IsTerminalStatus(result.FromStatus) && !featureWf.IsTerminalStatus(result.ToStatus) {
+		triggerKind = "regression"
+	}
+	// T-E34-F08-008 AC-T2: mirrors the regression check immediately
+	// above, but for the opposite direction — ToStatus newly reaching a
+	// terminal status. Recorded as a bool here and acted on only after
+	// tx.Commit() succeeds below: an IntegrationEvent file claiming a
+	// completion that then rolled back would be a lie on disk.
+	newlyTerminal := result.Transitioned && !featureWf.IsTerminalStatus(result.FromStatus) && featureWf.IsTerminalStatus(result.ToStatus)
+	if result.Transitioned {
+		if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, featureForAggregate.EpicID, cascadeTrigger{
+			triggerKey: featureKey, triggerKind: triggerKind, triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic,
+		}); err != nil {
+			return fmt.Errorf("failed to maintain feature aggregates: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit feature transition: %w", err)
+	}
+	if newlyTerminal {
+		s.recordIntegrationEventForTerminalTransition(ctx, featureKey)
+	}
+	return nil
 }
 
 // maxTerminalCandidateFoldAttempts bounds how many times
@@ -241,21 +268,8 @@ const terminalCandidateFoldRetryDelay = 5 * time.Millisecond
 // caller, since both share this exact call site rather than each having
 // their own copy.
 func (s *FeatureService) recordIntegrationEventForTerminalTransition(ctx context.Context, featureKey string) {
-	if s.cascadeEpicRepo == nil {
-		return
-	}
-	feature, err := s.repo.GetByKey(ctx, featureKey)
-	if err != nil || feature == nil {
-		return
-	}
-	epic, err := s.cascadeEpicRepo.GetByID(ctx, feature.EpicID)
-	if err != nil || epic == nil {
-		return
-	}
-	run, err := integration.GetRun(ctx, epic.Key)
-	if err != nil || run == nil {
-		// No active IntegrationRun for this epic (or the run record could
-		// not be read) — nothing to record against.
+	epic, run := s.featureIntegrationRun(ctx, featureKey)
+	if run == nil {
 		return
 	}
 	commit, err := integration.CurrentCommit(ctx)
@@ -301,6 +315,27 @@ func (s *FeatureService) recordIntegrationEventForTerminalTransition(ctx context
 			"feature_key", featureKey, "epic_key", epic.Key, "epic_run_id", run.EpicRunID, "error", err)
 		s.recordIntegrationFailureNote(ctx, epic.Key, featureKey, run.EpicRunID, "register_run", err)
 	}
+}
+
+func (s *FeatureService) featureIntegrationRun(ctx context.Context, featureKey string) (*models.Epic, *integration.IntegrationRun) {
+	if s.cascadeEpicRepo == nil {
+		return nil, nil
+	}
+	feature, err := s.repo.GetByKey(ctx, featureKey)
+	if err != nil || feature == nil {
+		return nil, nil
+	}
+	epic, err := s.cascadeEpicRepo.GetByID(ctx, feature.EpicID)
+	if err != nil || epic == nil {
+		return nil, nil
+	}
+	run, err := integration.GetRun(ctx, epic.Key)
+	if err != nil || run == nil {
+		// No active IntegrationRun for this epic (or the run record could
+		// not be read) — nothing to record against.
+		return nil, nil
+	}
+	return epic, run
 }
 
 // foldIntegrationEventIfMissing returns epicRunID's IntegrationCandidate

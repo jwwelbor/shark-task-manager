@@ -211,22 +211,12 @@ func (s *FeatureService) ListFeatures(ctx context.Context, filters FeatureFilter
 	defer span.End()
 
 	// Block 1: pre-filter by tag IDs (E28-F05 §2.5.2).
-	var taggedIDSet map[int64]struct{}
-	if len(filters.Tags) > 0 {
-		if s.tagSvc == nil {
-			return nil, recordSpanError(span, &TagFilterUnavailableError{})
-		}
-		ids, err := s.tagSvc.EntityIDsByTags(ctx, models.EntityTypeFeature, filters.Tags, TagQueryOpAnd)
-		if err != nil {
-			return nil, recordSpanError(span, err)
-		}
-		if len(ids) == 0 {
-			return []*models.Feature{}, nil // REQ-F-017 short-circuit
-		}
-		taggedIDSet = make(map[int64]struct{}, len(ids))
-		for _, id := range ids {
-			taggedIDSet[id] = struct{}{}
-		}
+	taggedIDSet, empty, err := s.featureTagFilter(ctx, filters.Tags)
+	if err != nil {
+		return nil, recordSpanError(span, err)
+	}
+	if empty {
+		return []*models.Feature{}, nil // REQ-F-017 short-circuit
 	}
 
 	features, err := s.repo.List(ctx)
@@ -249,6 +239,27 @@ func (s *FeatureService) ListFeatures(ctx context.Context, filters FeatureFilter
 	features = filterByTagIDs(features, taggedIDSet, func(f *models.Feature) int64 { return f.ID })
 
 	return features, nil
+}
+
+func (s *FeatureService) featureTagFilter(ctx context.Context, tags []string) (map[int64]struct{}, bool, error) {
+	if len(tags) == 0 {
+		return nil, false, nil
+	}
+	if s.tagSvc == nil {
+		return nil, false, &TagFilterUnavailableError{}
+	}
+	ids, err := s.tagSvc.EntityIDsByTags(ctx, models.EntityTypeFeature, tags, TagQueryOpAnd)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(ids) == 0 {
+		return nil, true, nil
+	}
+	set := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	return set, false, nil
 }
 
 // ListFeaturesByEpicKey retrieves features for a specific epic using filters.EpicKey,
@@ -275,22 +286,12 @@ func (s *FeatureService) ListFeaturesByEpicKey(ctx context.Context, filters Feat
 	}
 
 	// Block 1: pre-filter by tag IDs (E28-F05 §2.5.2).
-	var taggedIDSet map[int64]struct{}
-	if len(filters.Tags) > 0 {
-		if s.tagSvc == nil {
-			return nil, recordSpanError(span, &TagFilterUnavailableError{})
-		}
-		ids, err := s.tagSvc.EntityIDsByTags(ctx, models.EntityTypeFeature, filters.Tags, TagQueryOpAnd)
-		if err != nil {
-			return nil, recordSpanError(span, err)
-		}
-		if len(ids) == 0 {
-			return []*models.Feature{}, nil // REQ-F-017 short-circuit
-		}
-		taggedIDSet = make(map[int64]struct{}, len(ids))
-		for _, id := range ids {
-			taggedIDSet[id] = struct{}{}
-		}
+	taggedIDSet, empty, err := s.featureTagFilter(ctx, filters.Tags)
+	if err != nil {
+		return nil, recordSpanError(span, err)
+	}
+	if empty {
+		return []*models.Feature{}, nil // REQ-F-017 short-circuit
 	}
 
 	var features []*models.Feature
