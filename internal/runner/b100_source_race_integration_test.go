@@ -31,11 +31,13 @@ func (a *b100InterleavedTask) TransitionStatus(ctx context.Context, key, target 
 
 func TestB100AutomaticAdvanceRejectsCompetingParkingThroughTaskService(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
-		t.Run(fmt.Sprintf("guard=%t", enabled), func(t *testing.T) { b100AdvanceSourceRace(t, enabled) })
+		for _, aggregate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("guard=%t/aggregate=%t", enabled, aggregate), func(t *testing.T) { b100AdvanceSourceRace(t, enabled, aggregate) })
+		}
 	}
 }
 
-func b100AdvanceSourceRace(t *testing.T, enabled bool) {
+func b100AdvanceSourceRace(t *testing.T, enabled, aggregate bool) {
 	t.Helper()
 	ctx := context.Background()
 	root := b117WorkflowRoot(t, false)
@@ -52,7 +54,11 @@ func b100AdvanceSourceRace(t *testing.T, enabled bool) {
 	entity := services.NewEntityService(wf)
 	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
 	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
-	adapter := &b100InterleavedTask{TaskService: services.NewTaskService(tasks, entity, nil), db: raw}
+	taskService := services.NewTaskService(tasks, entity, nil)
+	if aggregate {
+		taskService.SetAggregateMutationCoordinator(services.NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), wf))
+	}
+	adapter := &b100InterleavedTask{TaskService: taskService, db: raw}
 	deps := b099Deps(adapter, b099Actions(map[string]string{"development": config.ActionAdvanceStatus}))
 	deps.WorkflowSvc = wf
 	deps.Dispatchers = b099Dispatch(&DispatchResult{Stdout: "no outcome"}, nil)
@@ -74,6 +80,11 @@ func b100AdvanceSourceRace(t *testing.T, enabled bool) {
 	require.Zero(t, count)
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
+	var featureStatus, epicStatus string
+	require.NoError(t, raw.QueryRow("SELECT status FROM features WHERE id=?", feature.ID).Scan(&featureStatus))
+	require.NoError(t, raw.QueryRow("SELECT status FROM epics WHERE id=?", epic.ID).Scan(&epicStatus))
+	require.Equal(t, "active", featureStatus)
+	require.Equal(t, "active", epicStatus)
 }
 
 type b100RacingTaskRepo struct {
