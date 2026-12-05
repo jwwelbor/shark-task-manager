@@ -121,3 +121,35 @@ func TestFeatureBatchRejectsMixedDestinations(t *testing.T) {
 	}, nil, configuredSelectionPolicy())
 	require.ErrorContains(t, err, "mixed destination statuses")
 }
+
+func TestBatchRecoveryRechecksWhenReleasedPrerequisiteBecomesTerminal(t *testing.T) {
+	ctx := context.Background()
+	s := newSplitFixture(t, nil)
+	a := s.task(t, "T-E91-F01-001", "A", "shipped", 5, nil)
+	b := s.task(t, "T-E91-F01-002", "B", "shipped", 5, nil)
+	x := s.task(t, "T-E91-F01-003", "X", "dependency_hold", 5, nil)
+	y := s.task(t, "T-E91-F01-004", "Y", "dependency_hold", 5, nil)
+	linkDependency(t, s, x.ID, b.ID)
+	linkDependency(t, s, y.ID, a.ID)
+	linkDependency(t, s, y.ID, b.ID)
+	linkDependency(t, s, y.ID, x.ID)
+	setSelectionReason(t, s, x, stringPointer("Auto-blocked: waiting"))
+	setSelectionReason(t, s, y, stringPointer("Auto-blocked: waiting"))
+	tx, err := s.db.BeginTxContext(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	graph, err := loadDependencyGraph(ctx, tx, a.Key)
+	require.NoError(t, err)
+	// Fix the observed edge order: X is released before Y is reconsidered on B.
+	graph.relationshipChildren[b.ID] = []*models.Task{graph.byID[x.ID], graph.byID[y.ID]}
+	policy := models.TaskDependencyStatusPolicy{TerminalStatuses: []string{"shipped"}, BlockedPhaseConfigured: true, BlockedStatuses: []string{"dependency_hold"}, UnblockedStatus: "shipped"}
+	checked := map[string]bool{}
+	first, err := s.repo.autoUnblockFromGraph(ctx, tx, graph, a.Key, policy, nil, checked)
+	require.NoError(t, err)
+	require.Empty(t, first.UnblockedKeys)
+	second, err := s.repo.autoUnblockFromGraph(ctx, tx, graph, b.Key, policy, nil, checked)
+	require.NoError(t, err)
+	require.Equal(t, []string{x.Key, y.Key}, second.UnblockedKeys)
+	require.NoError(t, tx.Commit())
+	requireSelectedReleases(t, s, second.UnblockedKeys, []*models.Task{x, y}, "shipped")
+}

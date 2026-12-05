@@ -19,7 +19,7 @@ import (
 type graphWorkCounts struct {
 	candidateQueries, candidateRows, edgeQueries, edgeRows int
 	failCandidates, failEdges, failSatisfaction            bool
-	satisfactionRows                                       int
+	satisfactionRows, satisfactionQueries                  int
 }
 type graphWorkConnector struct {
 	dsn    string
@@ -64,6 +64,7 @@ func (c graphWorkConn) QueryContext(ctx context.Context, query string, args []dr
 		fail = c.counts.failEdges
 	}
 	if strings.Contains(query, "SELECT t.status FROM entity_relationships er") {
+		c.counts.satisfactionQueries++
 		counter = &c.counts.satisfactionRows
 		fail = c.counts.failSatisfaction
 	}
@@ -279,6 +280,53 @@ func TestFeatureBatchOverlappingRootsVisitEachDownstreamEdgeOnce(t *testing.T) {
 				snapshot := selectionSnapshots(t, fixture, child)[0]
 				requireDependencyHold(t, fixture, child, snapshot, "dependency_hold", "Prerequisite task T-E91-F01-001 was reopened")
 			}
+		})
+	}
+}
+
+func TestFeatureBatchChecksSharedUnsatisfiedDependentOnce(t *testing.T) {
+	for _, roots := range []int{1, 8, 32} {
+		t.Run(fmt.Sprintf("roots=%d", roots), func(t *testing.T) {
+			fixture := newSplitFixture(t, nil)
+			ctx := context.Background()
+			var transitions []models.TaskStatusTransition
+			var keys []string
+			var tasks []*models.Task
+			for i := 1; i <= roots; i++ {
+				root := fixture.task(t, fmt.Sprintf("T-E91-F01-%03d", i), "root", "active", 5, nil)
+				tasks = append(tasks, root)
+				keys = append(keys, root.Key)
+				transitions = append(transitions, models.TaskStatusTransition{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "active", To: "shipped"})
+			}
+			other := &models.Feature{BaseEntity: models.BaseEntity{Key: "E91-F02", Title: "Other"}, EpicID: fixture.feat.EpicID, Status: models.FeatureStatusActive}
+			require.NoError(t, feature.NewFeatureRepository(fixture.db).Create(ctx, other))
+			held := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E91-F02-001", Title: "held"}, FeatureID: other.ID, Status: "dependency_hold", Priority: 5}
+			require.NoError(t, fixture.repo.Create(ctx, held))
+			setSelectionReason(t, fixture, held, stringPointer("Auto-blocked: waiting"))
+			blocker := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E91-F02-002", Title: "active prerequisite"}, FeatureID: other.ID, Status: "active", Priority: 5}
+			require.NoError(t, fixture.repo.Create(ctx, blocker))
+			for _, root := range tasks {
+				linkDependency(t, fixture, held.ID, root.ID)
+			}
+			linkDependency(t, fixture, held.ID, blocker.ID)
+			for _, root := range tasks {
+				_, err := fixture.db.Exec(`UPDATE tasks SET status='shipped' WHERE id=?`, root.ID)
+				require.NoError(t, err)
+			}
+			var seq int
+			var name, path string
+			require.NoError(t, fixture.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path))
+			counts := &graphWorkCounts{}
+			measured := sql.OpenDB(graphWorkConnector{dsn: path, counts: counts})
+			t.Cleanup(func() { _ = measured.Close() })
+			tx, err := measured.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			mutation, err := NewTaskRepository(dbconn.NewDB(measured)).ApplyTaskDependencyTransitionsWithTx(ctx, tx, transitions, keys, models.TaskDependencyStatusPolicy{TerminalStatuses: []string{"shipped"}, BlockedPhaseConfigured: true, BlockedStatuses: []string{"dependency_hold"}})
+			require.NoError(t, err)
+			require.Empty(t, mutation.Changes)
+			require.Equal(t, 1, counts.satisfactionQueries)
+			require.Equal(t, roots+1, counts.satisfactionRows)
 		})
 	}
 }

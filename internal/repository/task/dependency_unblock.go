@@ -107,44 +107,27 @@ func (r *TaskRepository) autoUnblockDependentsDetailed(ctx context.Context, tx *
 	if err != nil {
 		return result, fmt.Errorf("failed to get dependents: %w", err)
 	}
-	return r.autoUnblockFromGraph(ctx, tx, graph, completedTaskKey, policy, nil)
+	return r.autoUnblockFromGraph(ctx, tx, graph, completedTaskKey, policy, nil, nil)
 }
 
-func (r *TaskRepository) autoUnblockFromGraph(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, completedTaskKey string, policy models.TaskDependencyStatusPolicy, excluded map[string]bool) (models.TaskDependencyMutation, error) {
+func (r *TaskRepository) autoUnblockFromGraph(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, completedTaskKey string, policy models.TaskDependencyStatusPolicy, excluded, checked map[string]bool) (models.TaskDependencyMutation, error) {
 	var result models.TaskDependencyMutation
 	root := graph.byKey[completedTaskKey]
 	if root == nil {
 		return result, fmt.Errorf("failed to get dependents: task %s has no resolvable epic", completedTaskKey)
 	}
 
+	if checked == nil {
+		checked = make(map[string]bool)
+	}
 	for _, dependent := range graph.dependents(root) {
-		if excluded[dependent.Key] {
-			continue
-		}
-		if !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, dependent.Status) ||
-			!isDependencyBlocked(dependent) {
-			continue
-		}
-
-		// Check if ALL dependencies of this task are now terminal
-		allSatisfied, err := r.allDependenciesSatisfiedInTx(ctx, tx, dependent, policy.TerminalStatuses)
+		released, err := r.tryDependencyRecovery(ctx, tx, graph, dependent, policy, excluded, checked)
 		if err != nil {
-			return result, fmt.Errorf("failed to check dependencies for %s: %w", dependent.Key, err)
+			return result, err
 		}
-
-		if !allSatisfied {
+		if !released {
 			continue
 		}
-
-		// Unblock the task: set status to todo, clear blocked_at and blocked_reason
-		if err := r.unblockTaskInTx(ctx, tx, dependent, policy.UnblockedStatus); err != nil {
-			return result, fmt.Errorf("failed to unblock %s: %w", dependent.Key, err)
-		}
-		dependent.Status = policy.UnblockedStatus
-		if dependent.Status == "" {
-			dependent.Status = defaultTaskUnblockedStatus
-		}
-		dependent.BlockedReason = nil
 
 		result.UnblockedKeys = append(result.UnblockedKeys, dependent.Key)
 		result.Changes = append(result.Changes, models.TaskDependencyChange{TaskID: dependent.ID, TaskKey: dependent.Key, FeatureID: dependent.FeatureID, Kind: models.TaskDependencyUnblocked})
@@ -259,4 +242,50 @@ func (r *TaskRepository) unblockTaskInTx(ctx context.Context, tx *sql.Tx, task *
 	}
 
 	return nil
+}
+
+func (r *TaskRepository) tryDependencyRecovery(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, dependent *models.Task, policy models.TaskDependencyStatusPolicy, excluded, checked map[string]bool) (bool, error) {
+	if excluded[dependent.Key] || checked[dependent.Key] {
+		return false, nil
+	}
+	if !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, dependent.Status) ||
+		!isDependencyBlocked(dependent) {
+		return false, nil
+	}
+
+	// Check if ALL dependencies of this task are now terminal
+	allSatisfied, err := r.allDependenciesSatisfiedInTx(ctx, tx, dependent, policy.TerminalStatuses)
+	if err != nil {
+		return false, fmt.Errorf("failed to check dependencies for %s: %w", dependent.Key, err)
+	}
+
+	checked[dependent.Key] = true
+	if !allSatisfied {
+		return false, nil
+	}
+
+	wasTerminal := isTerminalTaskStatus(policy.TerminalStatuses, dependent.Status)
+	// Unblock the task: set status to todo, clear blocked_at and blocked_reason
+	if err := r.unblockTaskInTx(ctx, tx, dependent, policy.UnblockedStatus); err != nil {
+		return false, fmt.Errorf("failed to unblock %s: %w", dependent.Key, err)
+	}
+	dependent.Status = policy.UnblockedStatus
+	if dependent.Status == "" {
+		dependent.Status = defaultTaskUnblockedStatus
+	}
+	dependent.BlockedReason = nil
+	invalidateRecoveryChecks(graph, dependent, policy.TerminalStatuses, wasTerminal, checked)
+
+	return true, nil
+}
+
+// A release can change terminality in a custom workflow. Revisit only the
+// previously checked dependents whose prerequisite answer may have changed.
+func invalidateRecoveryChecks(graph *dependencyGraph, task *models.Task, terminal []string, before bool, checked map[string]bool) {
+	if before == isTerminalTaskStatus(terminal, task.Status) {
+		return
+	}
+	for _, child := range graph.dependents(task) {
+		delete(checked, child.Key)
+	}
 }

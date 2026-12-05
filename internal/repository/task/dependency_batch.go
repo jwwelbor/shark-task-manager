@@ -31,7 +31,7 @@ func (r *TaskRepository) ApplyTaskDependencyTransitionsWithTx(ctx context.Contex
 	return r.applyBatchDependencyGraph(ctx, tx, graph, ordered, protectedKeys, policy)
 }
 
-func (r *TaskRepository) applyOneBatchDependencyTransition(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, transition models.TaskStatusTransition, policy models.TaskDependencyStatusPolicy, excluded, visited map[string]bool) (models.TaskDependencyMutation, error) {
+func (r *TaskRepository) applyOneBatchDependencyTransition(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, transition models.TaskStatusTransition, policy models.TaskDependencyStatusPolicy, excluded, visited, checked map[string]bool) (models.TaskDependencyMutation, error) {
 	var result models.TaskDependencyMutation
 	oldTerminal := isTerminalTaskStatus(policy.TerminalStatuses, transition.From)
 	newTerminal := isTerminalTaskStatus(policy.TerminalStatuses, transition.To)
@@ -43,7 +43,7 @@ func (r *TaskRepository) applyOneBatchDependencyTransition(ctx context.Context, 
 		result.Changes = changes
 	} else if newTerminal {
 		var err error
-		result, err = r.autoUnblockFromGraph(ctx, tx, graph, transition.TaskKey, policy, excluded)
+		result, err = r.autoUnblockFromGraph(ctx, tx, graph, transition.TaskKey, policy, excluded, checked)
 		if err != nil {
 			return models.TaskDependencyMutation{}, fmt.Errorf("release dependents of %s: %w", transition.TaskKey, err)
 		}
@@ -60,12 +60,13 @@ func (r *TaskRepository) applyBatchDependencyGraph(ctx context.Context, tx *sql.
 	// A feature batch has one destination, so it cannot mix releases with
 	// regressions; shared visited state preserves the first regressed root.
 	visited := make(map[string]bool)
+	checked := make(map[string]bool)
 	for _, transition := range ordered {
 		task := graph.byKey[transition.TaskKey]
 		if task == nil || task.ID != transition.TaskID || task.FeatureID != transition.FeatureID || task.Status != transition.To {
 			return models.TaskDependencyMutation{}, fmt.Errorf("batch task %s does not match the transaction snapshot", transition.TaskKey)
 		}
-		mutation, err := r.applyOneBatchDependencyTransition(ctx, tx, graph, transition, policy, excluded, visited)
+		mutation, err := r.applyOneBatchDependencyTransition(ctx, tx, graph, transition, policy, excluded, visited, checked)
 		if err != nil {
 			return models.TaskDependencyMutation{}, err
 		}
