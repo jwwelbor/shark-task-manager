@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -63,4 +64,41 @@ func b115AssertMetadataClearState(t *testing.T, f *progressCoherencyFixture, roo
 	require.Zero(t, rowCount(t, f.db, "task_history", "1=1"))
 	require.Zero(t, rowCount(t, f.db, "entity_history", "1=1"))
 	require.Equal(t, 0.0, featureProgress(t, f.db, f.featureID))
+}
+
+func TestB115MetadataSetDependenciesPreservesRelationshipsAndRejectsMissing(t *testing.T) {
+	for _, parallel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parallel=%t", parallel), func(t *testing.T) { checkB115MetadataSetDependencies(t, parallel) })
+	}
+}
+
+func checkB115MetadataSetDependencies(t *testing.T, parallel bool) {
+	t.Helper()
+	f := newProgressCoherencyFixture(t, "active", "active", 0)
+	root := insertProgressTask(t, f.db, f.featureID, "todo")
+	var others []int64
+	for i := 2; i <= 3; i++ {
+		created, err := f.db.Exec(`INSERT INTO tasks (feature_id,key,title,status,priority,agent_type) VALUES (?,?,'Other','todo',5,'general')`, f.featureID, fmt.Sprintf("T-E01-F01-%03d", i))
+		require.NoError(t, err)
+		id, err := created.LastInsertId()
+		require.NoError(t, err)
+		others = append(others, id)
+	}
+	_, err := f.db.Exec(`INSERT INTO entity_relationships (from_entity_type,from_entity_id,to_entity_type,to_entity_id,relationship_type) VALUES ('task',?,'task',?,'depends_on')`, root, others[0])
+	require.NoError(t, err)
+	attempts := 0
+	f.services.TaskService.SetSearchIndexer(b117TaskIndexer(func(models.EntityType, int64) error { attempts++; return nil }))
+	title, depends := "valid edit", `["T-E01-F01-003"]`
+	result, err := f.services.TaskService.UpdateTask(context.Background(), "T-E01-F01-001", services.TaskUpdates{Title: &title, DependsOn: &depends, SkipResequence: parallel})
+	require.NoError(t, err)
+	require.Equal(t, &depends, result.DependsOn)
+	b115AssertMetadataClearState(t, f, root, title, depends, 1)
+	require.Equal(t, 1, rowCount(t, f.db, "entity_relationships", "from_entity_id=? AND to_entity_id=? AND relationship_type='depends_on'", root, others[0]))
+	badTitle, missing := "must not persist", `["T-E01-F01-999"]`
+	result, err = f.services.TaskService.UpdateTask(context.Background(), "T-E01-F01-001", services.TaskUpdates{Title: &badTitle, DependsOn: &missing, SkipResequence: parallel})
+	require.Error(t, err)
+	require.Nil(t, result)
+	b115AssertMetadataClearState(t, f, root, title, depends, 1)
+	require.Equal(t, 1, rowCount(t, f.db, "entity_relationships", "from_entity_id=? AND to_entity_id=? AND relationship_type='depends_on'", root, others[0]))
+	require.Equal(t, 1, attempts)
 }
