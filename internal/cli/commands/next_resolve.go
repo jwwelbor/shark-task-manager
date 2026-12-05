@@ -35,6 +35,10 @@ func nextResolutionStrategy(cache *nextAdapterCache) entityResolutionStrategy {
 }
 
 func planResolutionStrategy(cache *planAdapterCache) entityResolutionStrategy {
+	if cache.nextAdapterCache.planOverlay == nil {
+		cache.nextAdapterCache.planOverlay = newPlanOverlay()
+		cache.nextAdapterCache.planOverlay.validator = cache.nextAdapterCache.previewValidator
+	}
 	return entityResolutionStrategy{
 		mode: planResolutionMode, commandLabel: "plan", planCache: cache,
 	}

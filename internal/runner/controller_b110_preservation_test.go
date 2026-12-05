@@ -65,7 +65,7 @@ func TestB110_AutomaticAndCascadeKeepTransitionMetadata(t *testing.T) {
 	for name, entity := range map[string]string{config.ActionAdvanceStatus: "task", config.ActionCascade: "feature"} {
 		t.Run(name, func(t *testing.T) {
 			initial := b099Step("active", map[string]string{"finished": "completed"}, "completed", "blocked")
-			post := b099Step("refreshed", map[string]string{"pass": "blocked", "published": "completed"}, "completed", "blocked")
+			post := b099Step("active", map[string]string{"pass": "blocked", "published": "completed"}, "completed", "blocked")
 			tr := &b099Transitioner{reads: []b099Read{initial, post}}
 			deps := b099Deps(tr, b099Actions(map[string]string{"active": name}))
 			deps.ChildrenSvc = b099Children(b099AllTerminal)
@@ -78,7 +78,7 @@ func TestB110_AutomaticAndCascadeKeepTransitionMetadata(t *testing.T) {
 			b110Witness(t, "auto.target", []string{"completed"}, tr.targets)
 			outcome := map[string]string{config.ActionAdvanceStatus: "published", config.ActionCascade: "finished"}[name]
 			b110Witness(t, "auto.metadata", []services.TransitionOptions{{
-				FromStatus: "active", Outcome: outcome, SessionID: "auto-session", GuardAdvance: true,
+				FromStatus: "active", Outcome: outcome, SessionID: "auto-session", GuardAdvance: true, ExpectedSource: "active",
 			}}, tr.options)
 		})
 	}

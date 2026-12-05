@@ -55,6 +55,13 @@ func checkB119AutomaticReports(t *testing.T, route b119AutoRoute, copies b119Opp
 	r.WriteReport(t, r.Linked, copies.worker)
 	r.WriteReport(t, r.Parent, copies.parent)
 	result := runB119AutomaticRoute(t, r, route, copies.selected)
+	if route.source == "shelved" {
+		require.Equal(t, "failed", result.Outcome)
+		require.Contains(t, result.Error, "automatic exit from parking status")
+		require.Equal(t, route.source, r.Status())
+		r.RequireNoWrites(t)
+		return
+	}
 	if !copies.advances {
 		require.Equal(t, "failed", result.Outcome)
 		require.Contains(t, result.Error, "cannot advance feature "+researchrig.Key+" from research")
@@ -101,13 +108,13 @@ func runB119AutomaticRoute(t *testing.T, r *researchrig.Rig, route b119AutoRoute
 	return result
 }
 
-// Parking steps do not support an advance_status action. A cascade can
-// automatically take a legal exit once the children are terminal.
-func TestB119O5ParkedCascadeExemptAndIllegalRoutes(t *testing.T) {
-	for _, tc := range []struct{ name, config, target, rejected string }{
-		{"exempt_fail", strings.ReplaceAll(customFeatureWorkflow, "intake", "assessment"), "assessment", ""},
-		{"resume_origin", strings.ReplaceAll(customFeatureWorkflow, "discovery", "analysis"), "analysis", ""},
-		{"illegal_exit", b119WithUnrelatedFirst(), "abandoned", "parking exit not allowed"},
+// Automatic cascade exits from parking fail closed before choosing any target.
+// Explicit worker outcomes and operator routes retain separate B119 coverage.
+func TestB119O5ParkedCascadeAlwaysRefusesAutomaticExit(t *testing.T) {
+	for _, tc := range []struct{ name, config string }{
+		{"exempt_fail", strings.ReplaceAll(customFeatureWorkflow, "intake", "assessment")},
+		{"resume_origin", strings.ReplaceAll(customFeatureWorkflow, "discovery", "analysis")},
+		{"illegal_exit", b119WithUnrelatedFirst()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := researchrig.NewWith(t, researchrig.Options{FeatureWorkflow: tc.config, Status: "shelved"})
@@ -118,15 +125,10 @@ func TestB119O5ParkedCascadeExemptAndIllegalRoutes(t *testing.T) {
 				r.ParkAlong("discovery", "shelved")
 			}
 			result := runB119AutomaticRoute(t, r, b119AutoRoute{source: "shelved", action: config.ActionCascade}, true)
-			if tc.rejected != "" {
-				require.Equal(t, "failed", result.Outcome)
-				require.Contains(t, result.Error, tc.rejected)
-				require.Contains(t, result.Error, tc.target)
-				r.RequireNoWrites(t)
-				return
-			}
-			require.Empty(t, result.Error)
-			requireB119RouteWrite(t, r, "shelved", tc.target)
+			require.Equal(t, "failed", result.Outcome)
+			require.Contains(t, result.Error, "automatic exit from parking status")
+			require.Equal(t, "shelved", r.Status())
+			r.RequireNoWrites(t)
 		})
 	}
 }

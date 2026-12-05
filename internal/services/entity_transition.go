@@ -147,12 +147,9 @@ func (s *EntityService) transitionStatus(
 	leaseVerifier ParentLeaseTxVerifier,
 ) (*TransitionResult, error) {
 	// Step 1: Get entity
-	entity, err := repo.GetByKey(ctx, key)
+	entity, err := loadTransitionEntity(ctx, repo, entityType, key)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get %s: %w", entityType, err)
-	}
-	if entity == nil {
-		return nil, fmt.Errorf("%s not found: %s", entityType, key)
+		return nil, err
 	}
 
 	current := entity.GetStatus()
@@ -165,6 +162,9 @@ func (s *EntityService) transitionStatus(
 		if err := s.applyReworkRoute(ctx, t, rework, parent, leaseVerifier); err != nil {
 			return nil, err
 		}
+	}
+	if !s.matchesExpectedSource(t) {
+		return nil, ErrAdvanceGuardStaleFromStatus
 	}
 	// Step 2: Idempotency check — if already at target status, return early without writing
 	if strings.EqualFold(t.source, t.target) {
@@ -184,6 +184,21 @@ func (s *EntityService) transitionStatus(
 	}
 	// Step 10: Build result
 	return t.result(action), nil
+}
+
+func loadTransitionEntity(ctx context.Context, repo EntityRepository, entityType models.EntityType, key string) (models.Entity, error) {
+	entity, err := repo.GetByKey(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get %s: %w", entityType, err)
+	}
+	if entity == nil {
+		return nil, fmt.Errorf("%s not found: %s", entityType, key)
+	}
+	return entity, nil
+}
+
+func (s *EntityService) matchesExpectedSource(t *transition) bool {
+	return t.opts.ExpectedSource == "" || strings.EqualFold(t.source, s.workflowSvc.NormalizeStatus(t.opts.ExpectedSource))
 }
 
 func (t *transition) unchanged() *TransitionResult {
@@ -390,7 +405,7 @@ func (s *EntityService) updateTransitionStatus(
 		// Preserve the observed source for terminal reopens and unforced bug
 		// transitions even without the optional replay ledger. Otherwise a
 		// concurrent transition can invalidate the evidence checks above.
-		conditional := requireConditionalSource || opts.ForceTerminalReopen || (entityType == models.EntityTypeBug && !opts.Force)
+		conditional := requireConditionalSource || opts.ExpectedSource != "" || opts.ForceTerminalReopen || (entityType == models.EntityTypeBug && !opts.Force)
 		return updateUnguardedStatus(ctx, repo, entityType, entityID, currentStatus, targetStatus, conditional)
 	}
 

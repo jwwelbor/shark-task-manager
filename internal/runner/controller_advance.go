@@ -25,9 +25,19 @@ func (c *RunController) handleAdvanceStatus(
 		return c.dryRunAction(ctx, stage, nextInfo, action, "advance_status")
 	}
 
+	original := nextInfo
 	nextInfo, err := c.transitioner.GetNextStatus(ctx, key)
 	if err != nil {
 		return stage.fail(ctx, "advance_status", err.Error())
+	}
+	// B100: compare the action snapshot and its refresh before choosing a
+	// target; a parking step on either side has no sorted-first default.
+	if c.anyParking(opts.EntityType, currentStatus, original, nextInfo) {
+		return c.failParkingAutoExit(ctx, stage, "parking_auto_exit")
+	}
+
+	if !strings.EqualFold(c.workflowSvc.ForLevel(opts.EntityType).NormalizeStatus(currentStatus), c.workflowSvc.ForLevel(opts.EntityType).NormalizeStatus(nextInfo.CurrentStatus)) {
+		return stage.fail(ctx, "advance_status", services.ErrAdvanceGuardStaleFromStatus.Error())
 	}
 
 	if len(nextInfo.AvailableTransitions) == 0 {
@@ -35,7 +45,9 @@ func (c *RunController) handleAdvanceStatus(
 	}
 
 	targetStatus := nextInfo.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
-	transResult, err := c.transitioner.TransitionStatus(ctx, key, targetStatus, guardedTransitionOptions(opts, currentStatus, targetStatus, nextInfo))
+	transitionOpts := guardedTransitionOptions(opts, currentStatus, targetStatus, nextInfo)
+	transitionOpts.ExpectedSource = currentStatus
+	transResult, err := c.transitioner.TransitionStatus(ctx, key, targetStatus, transitionOpts)
 	if err != nil {
 		return stage.fail(ctx, "transition", fmt.Sprintf("transition to %s failed: %v", targetStatus, err))
 	}
@@ -52,6 +64,9 @@ func (c *RunController) handleAdvanceStatus(
 // dryRunAction logs the stage a dry run would run and follows its next outcome.
 // phase names the failure phase of the status read.
 func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextInfo *services.NextStatusInfo, action *config.PopulatedAction, phase string) stageOutcome {
+	if c.anyParking(stage.opts.EntityType, stage.status, nextInfo) {
+		return pauseParkingDryRun(stage.result, stage.status, stage.startTime)
+	}
 	stage.result.Stages = append(stage.result.Stages, StageLog{
 		EntityKey: stage.key,
 		Status:    stage.status,

@@ -144,7 +144,8 @@ Unlike 'shark run', which executes the full dispatch loop in-process,
 'shark next <entity-key>' returns a single step and lets the harness drive the loop.
 This is the canonical entry point for harness-side dispatch in Shark 2.0.
 While resolving the dispatch, the engine may auto-advance cascade-complete
-parents or agentless advance_status placeholders.
+parents or agentless advance_status placeholders. Automatic exits from
+parking steps stop with an error; inspect status history and resume explicitly.
 
 Keyed dispatch JSON shape:
   {

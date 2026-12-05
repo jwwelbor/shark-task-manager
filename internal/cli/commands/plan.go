@@ -192,13 +192,7 @@ type ParallelPlanResponse struct {
 	Prompt            string         `json:"prompt"`
 }
 
-var planCmd = newPlanCommand()
-
-func newPlanCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "plan [entity-key|collection]",
-		Short: "Select the next epic, hierarchy tier, or standalone-collection root as JSON",
-		Long: `With no entity key, select the next eligible epic. Return one epic
+const planCommandHelp = `With no entity key, select the next eligible epic. Return one epic
 normally, or an epic-only parallel candidate list when equally ranked roots
 are ready. Bare plan never resolves features or tasks and never assembles a
 worker prompt.
@@ -207,7 +201,9 @@ With an entity key, evaluate only that entity and one hierarchy edge. An epic
 at a cascade step selects feature(s); a feature at a cascade step selects
 task(s). The command never skips from an epic directly to tasks. A leaf entity
 or a parent at its own agent step returns that entity's dispatch prompt,
-exactly like 'shark next' would.
+exactly like 'shark next' would. Keyed plan previews automatic status hops
+without writing them; it resolves a parking return from history and stops if
+the virtual route repeats a status.
 
 Collection roots select non-terminal, unclaimed standalone work by stored
 priority tier:
@@ -266,9 +262,17 @@ Examples:
 Errors:
   - Unknown entity key  → exit 1
   - Entity in a state with no orchestrator action → action="pause" (not error)
-	  - Internal failure rendering the prompt → exit 2 with stderr context`,
-		Args: cobra.MaximumNArgs(1),
-		RunE: runPlan,
+	  - Internal failure rendering the prompt → exit 2 with stderr context`
+
+var planCmd = newPlanCommand()
+
+func newPlanCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "plan [entity-key|collection]",
+		Short: "Select the next epic, hierarchy tier, or standalone-collection root as JSON",
+		Long:  planCommandHelp,
+		Args:  cobra.MaximumNArgs(1),
+		RunE:  runPlan,
 	}
 	cmd.Flags().String("agent", "", "Filter sprint candidates by current workflow role")
 	return cmd
