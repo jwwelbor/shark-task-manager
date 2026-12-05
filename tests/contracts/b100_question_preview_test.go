@@ -31,6 +31,7 @@ func TestB100QuestionPlanAndNextRejectReservedTarget(t *testing.T) {
 	var beforeStatus, beforeContext string
 	require.NoError(t, db.QueryRow("SELECT status, context_data FROM questions WHERE key='Q001'").Scan(&beforeStatus, &beforeContext))
 	before := c.historyFor(t, "Q001")
+	beforeNotes, beforeLedger := b100QuestionSideEffects(t, db)
 	for _, command := range []string{"plan", "next"} {
 		out, stderr, err := c.command(t, command, "Q001")
 		require.Error(t, err, "%s %s", out, stderr)
@@ -40,6 +41,9 @@ func TestB100QuestionPlanAndNextRejectReservedTarget(t *testing.T) {
 		require.Equal(t, beforeStatus, status)
 		require.Equal(t, beforeContext, state)
 		require.Equal(t, before, c.historyFor(t, "Q001"))
+		notes, ledger := b100QuestionSideEffects(t, db)
+		require.Equal(t, beforeNotes, notes)
+		require.Equal(t, beforeLedger, ledger)
 	}
 }
 
@@ -64,4 +68,12 @@ func TestB100QuestionAllowedTargetStillSelectsResponder(t *testing.T) {
 	out, stderr, err = c.command(t, "next", "Q001")
 	require.NoError(t, err, "%s %s", out, stderr)
 	require.Contains(t, string(out), "alice")
+}
+
+func b100QuestionSideEffects(t *testing.T, db *sql.DB) (int, int) {
+	t.Helper()
+	var notes, ledger int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes WHERE entity_type='question' AND entity_id=(SELECT id FROM questions WHERE key='Q001')").Scan(&notes))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&ledger))
+	return notes, ledger
 }

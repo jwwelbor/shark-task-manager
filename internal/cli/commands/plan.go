@@ -192,13 +192,7 @@ type ParallelPlanResponse struct {
 	Prompt            string         `json:"prompt"`
 }
 
-var planCmd = newPlanCommand()
-
-func newPlanCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "plan [entity-key|collection]",
-		Short: "Select the next epic, hierarchy tier, or standalone-collection root as JSON",
-		Long: `With no entity key, select the next eligible epic. Return one epic
+const planCommandHelp = `With no entity key, select the next eligible epic. Return one epic
 normally, or an epic-only parallel candidate list when equally ranked roots
 are ready. Bare plan never resolves features or tasks and never assembles a
 worker prompt.
@@ -268,9 +262,17 @@ Examples:
 Errors:
   - Unknown entity key  → exit 1
   - Entity in a state with no orchestrator action → action="pause" (not error)
-	  - Internal failure rendering the prompt → exit 2 with stderr context`,
-		Args: cobra.MaximumNArgs(1),
-		RunE: runPlan,
+	  - Internal failure rendering the prompt → exit 2 with stderr context`
+
+var planCmd = newPlanCommand()
+
+func newPlanCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "plan [entity-key|collection]",
+		Short: "Select the next epic, hierarchy tier, or standalone-collection root as JSON",
+		Long:  planCommandHelp,
+		Args:  cobra.MaximumNArgs(1),
+		RunE:  runPlan,
 	}
 	cmd.Flags().String("agent", "", "Filter sprint candidates by current workflow role")
 	return cmd
