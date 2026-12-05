@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -32,4 +34,21 @@ func TestFeatureCompleteReturnsDependencyHoldError(t *testing.T) {
 			require.Equal(t, original.Error(), err.Error())
 		})
 	}
+}
+
+func TestForceFeatureCompletionSkipsLocalBackupForCloudDatabase(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte(`{"database":{"backend":"turso","url":"libsql://example.invalid"}}`), 0o600))
+	previous := featureCompletionCall
+	t.Cleanup(func() { featureCompletionCall = previous })
+	calls := 0
+	featureCompletionCall = func(_ context.Context, key string, force bool) (*services.FeatureCompleteResult, error) {
+		calls++
+		require.Equal(t, "E01-F01", key)
+		require.False(t, force)
+		return &services.FeatureCompleteResult{RequiresForce: true}, nil
+	}
+	require.NoError(t, prepareFeatureCompletionBackup(context.Background(), "E01-F01"))
+	require.Equal(t, 1, calls)
 }
