@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/projectdocs"
@@ -105,6 +106,31 @@ func reviewWorktreePrefixes(root, project string, run bugGitRunner) ([]string, e
 		result = append(result, filepath.ToSlash(rel)+"/")
 	}
 	return result, nil
+}
+
+// untrackedOutsideRunner lists the non-ignored untracked paths of the
+// repository at root, leaving out the run directory and registered run
+// worktrees of the Shark project at project; an empty project owns nothing
+// there. Registration is read after the listing, so a worktree created before
+// the listing is never missed.
+func untrackedOutsideRunner(root, project string, run bugGitRunner) ([]string, error) {
+	listed, err := run("ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	names := slices.DeleteFunc(strings.Split(string(listed), "\x00"), func(name string) bool { return name == "" })
+	if project == "" {
+		return names, nil
+	}
+	prefix, err := reviewRuntimePrefix(project)
+	if err != nil {
+		return nil, err
+	}
+	worktrees, err := reviewWorktreePrefixes(root, project, run)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(names, func(name string) bool { return reviewRuntimeUntracked(name, prefix, worktrees) }), nil
 }
 
 func selectionOverlapsRuntime(selected, prefix string) bool {

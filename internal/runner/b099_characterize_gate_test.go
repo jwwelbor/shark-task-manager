@@ -45,9 +45,9 @@ func TestB099_P5_GateIngestFailures(t *testing.T) {
 		name, errText, stdout string
 		gate                  *GateIngestDeps
 	}{
-		{name: "missing coordinator", stdout: b099Envelope, errText: "requires a configured GateResult persistence coordinator"},
-		{name: "retirement", stdout: b099Envelope, errText: "release lease", gate: &GateIngestDeps{Coordinator: failingRelease}},
-		{name: "malformed envelope", stdout: "done", errText: "decode worker-control envelope", gate: &GateIngestDeps{Coordinator: newFakeCoordinator(b099Key)}},
+		{name: "missing coordinator", stdout: b099Envelope, errText: "GateResult v1 ingestion failed"},
+		{name: "retirement", stdout: b099Envelope, errText: "GateResult v1 ingestion failed", gate: &GateIngestDeps{Coordinator: failingRelease}},
+		{name: "malformed envelope", stdout: "done", errText: "invalid worker-control envelope (shape)", gate: &GateIngestDeps{Coordinator: newFakeCoordinator(b099Key)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			transitioner := &b099Transitioner{reads: []b099Read{b099GateStep("in_progress", "completed")}}
@@ -57,7 +57,7 @@ func TestB099_P5_GateIngestFailures(t *testing.T) {
 			opts := RunOptions{EntityType: "task", ProjectRoot: t.TempDir(), RunID: "run-b099", SessionID: "sess-1"}
 			b099Run(t, deps, opts, b099Want{
 				outcome: "failed", final: "in_progress", phase: "gate_ingest",
-				errText: tc.errText, completed: 1, stages: 1,
+				errText: tc.errText, completed: 0, stages: 1,
 			})
 		})
 	}

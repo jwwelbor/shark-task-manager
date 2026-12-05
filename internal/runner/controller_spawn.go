@@ -73,15 +73,40 @@ func (c *RunController) handleSpawnAgent(
 	}
 
 	result.StagesCompleted++
-
 	postInfo, err := c.transitioner.GetNextStatus(ctx, key)
 	if err != nil {
 		return stage.fail(ctx, "post_dispatch", err.Error())
 	}
 	if len(postInfo.AvailableTransitions) == 0 {
-		return c.completeWithoutTransition(ctx, stage, run.result, postInfo)
+		return c.handleTransitionlessDispatch(ctx, stage, stepInfo, run.result, postInfo)
 	}
 	return c.applyDispatchResult(ctx, stage, stepInfo, postInfo, run)
+}
+
+func (c *RunController) handleTransitionlessDispatch(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, dispatchResult *DispatchResult, postInfo *services.NextStatusInfo) stageOutcome {
+	contract, err := resultContractFor(stepInfo)
+	if err != nil {
+		stage.result.StagesCompleted--
+		return stage.fail(ctx, "result_contract", err.Error())
+	}
+	if contract == resultContractGateResultV1 {
+		stage.result.StagesCompleted--
+		if len(stage.result.Stages) > 0 {
+			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
+		}
+		message := "structured gate status changed to a terminal or transitionless state before result admission"
+		transcriptPath := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled,
+			stage.key, stage.stageN, stage.status, stage.action.Provider,
+			dispatchResult.Command, dispatchResult.ExitCode, dispatchResult.Duration.Milliseconds(),
+			dispatchResult.Stdout, dispatchResult.Stderr)
+		recordStageFailure(ctx, stage.opts, stage.result, stage.startTime, stageErrorParams{
+			EntityKey: stage.key, Status: stage.status, Phase: "gate_ingest", Error: message,
+			ExitCode: dispatchResult.ExitCode, Command: dispatchResult.Command,
+			RunID: stage.opts.RunID, TranscriptPath: transcriptPath,
+		})
+		return stageOutcome{done: true}
+	}
+	return c.completeWithoutTransition(ctx, stage, dispatchResult, postInfo)
 }
 
 // prepareDispatch selects the dispatcher and builds its input.

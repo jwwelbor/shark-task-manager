@@ -3,6 +3,7 @@ package gatepersist
 import (
 	"context"
 	"fmt"
+	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -205,6 +206,10 @@ func (t *EntityServiceTransitioner) Transition(ctx context.Context, entityType m
 			FromStatus:            guard.FromStatus,
 			Outcome:               guard.Outcome,
 			GuardAdvance:          true,
+			// The runner carries a persisted checkout binding for a selected
+			// non-bug run; the service opens it only if a research report is read.
+			ResearchCheckout:     checkout.FromContext(ctx),
+			VerifyResearchSource: true,
 		},
 		services.SimpleTransitionFeatures(),
 		nil,

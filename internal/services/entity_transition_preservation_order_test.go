@@ -11,7 +11,6 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,9 +36,9 @@ func TestB096Preservation_Q7_RouteBeforeEvidence(t *testing.T) {
 	rig := newPreservationRig("research")
 	_, err := rig.apply(rig.wire(NewEntityService(root).ForLevel(workflow.LevelBug)),
 		preservationMove{level: workflow.LevelBug, target: "repair_plan"})
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "from research")
-	rig.requireNoWrite(t)
+	var routeError *config.WorkflowValidationError
+	require.ErrorAs(t, err, &routeError)
+	b110AssertOrderNoWrite(t, rig)
 }
 
 // A bug success target placed in an earlier phase is both unadmitted and
@@ -62,7 +61,7 @@ func TestB096Preservation_Q7_EvidenceBeforeBackwardReason(t *testing.T) {
 	_, err = rig.apply(rig.wire(svc), preservationMove{level: workflow.LevelBug, target: "code_review",
 		features: DefaultTransitionFeatures()})
 	require.ErrorContains(t, err, "validated gate result is required")
-	rig.requireNoWrite(t)
+	b110AssertOrderNoWrite(t, rig)
 }
 
 // The force-reason check cannot fail together with the evidence check or the
@@ -81,7 +80,7 @@ func TestB096Preservation_Q7_ForceReasonExcludesEvidenceAndBackwardReason(t *tes
 			rig := newPreservationRig(tc.status)
 			_, err := rig.move(tc.move)
 			require.ErrorIs(t, err, ErrForceReasonRequired)
-			rig.requireNoWrite(t)
+			b110AssertOrderNoWrite(t, rig)
 		})
 	}
 }
@@ -92,7 +91,7 @@ func TestB096Preservation_Q7_ForceReasonBeforeGuard(t *testing.T) {
 	_, err := rig.apply(svc, preservationMove{level: workflow.LevelTask, target: "development",
 		opts: TransitionOptions{Force: true, GuardAdvance: true}})
 	require.ErrorIs(t, err, ErrForceReasonRequired)
-	rig.requireNoWrite(t)
+	b110AssertOrderNoWrite(t, rig)
 }
 
 func TestB096Preservation_Q7_BackwardReasonBeforeGuard(t *testing.T) {
@@ -104,7 +103,7 @@ func TestB096Preservation_Q7_BackwardReasonBeforeGuard(t *testing.T) {
 	_, err := rig.apply(svc, backwardTask(TransitionOptions{GuardAdvance: true}))
 	var backward *BackwardReasonError
 	require.ErrorAs(t, err, &backward)
-	rig.requireNoWrite(t)
+	b110AssertOrderNoWrite(t, rig)
 }
 
 func TestB096Preservation_Q7_GuardBeforeUpdate(t *testing.T) {
@@ -114,7 +113,7 @@ func TestB096Preservation_Q7_GuardBeforeUpdate(t *testing.T) {
 	_, err := rig.apply(svc, preservationMove{level: workflow.LevelTask, target: "development",
 		opts: TransitionOptions{GuardAdvance: true}})
 	require.ErrorIs(t, err, ErrAdvanceGuardSessionRequired)
-	rig.requireNoWrite(t)
+	b110AssertOrderNoWrite(t, rig)
 }
 
 // Q7: the evidence check runs against the resolved source, before the update.
@@ -124,5 +123,11 @@ func TestB096Preservation_Q7_EvidenceBeforeUpdate(t *testing.T) {
 	_, err := rig.move(preservationMove{level: workflow.LevelBug, target: "code_review"})
 	require.ErrorContains(t, err, "validated gate result is required")
 	require.NotErrorIs(t, err, errPreservationBoom)
+	b110AssertOrderNoWrite(t, rig)
+}
+
+func b110AssertOrderNoWrite(t *testing.T, rig *preservationRig) {
+	t.Helper()
 	rig.requireNoWrite(t)
+	t.Log("B110_WITNESS manual.order-no-write")
 }
