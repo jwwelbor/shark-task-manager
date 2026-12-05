@@ -56,6 +56,10 @@ func TestB104_CustomForwardUsesBoundResearchCheckout(t *testing.T) {
 					require.NotEmpty(t, rig.updates)
 				} else {
 					require.Error(t, err)
+					var transition *ResearchTransitionError
+					var rejection *TransitionRejectedError
+					require.ErrorAs(t, err, &transition)
+					require.ErrorAs(t, err, &rejection)
 					rig.requireNoWrite(t)
 				}
 			})

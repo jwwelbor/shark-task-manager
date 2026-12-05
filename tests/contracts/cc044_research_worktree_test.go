@@ -20,29 +20,18 @@ func TestBugResearchWorktreeUsesParentRecordsAndWorkerReport(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture worker uses a POSIX shell")
 	}
-	repo, err := filepath.Abs(filepath.Join("..", ".."))
-	require.NoError(t, err)
-	binary := filepath.Join(t.TempDir(), "shark")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/shark")
-	build.Dir = repo
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, string(out))
+	binary := buildB106ContractShark(t)
+	var out []byte
+	var err error
 	project := t.TempDir()
 	initCC044Baseline(t, project)
 	db := filepath.Join(project, "fixture.db")
-	shark := func(args ...string) []byte {
-		t.Helper()
-		cmd := exec.Command(binary, append(args, "--db", db, "--json")...)
-		cmd.Dir = project
-		data, err := cmd.CombinedOutput()
-		require.NoError(t, err, string(data))
-		return data
-	}
+	shark := b106ContractShark(t, binary, project, db)
 	shark("admin", "init", "--non-interactive")
 	shark("bug", "create", "Research in a worktree")
 	shark("status", "set", "B001", "research", "--force", "--reason", "fixture setup")
 	blocked := `{"kind":"final","recommended_outcome":"blocked","evidence":[],"gate_result":{"schema_version":1,"summary":"Fixture stops after research","no_kickback_reason":"Fixture stops after research"}}`
-	script := fmt.Sprintf("#!/bin/sh\nset -eu\nreport=docs/plan/bugs/B001.research-report.md\nif [ -f \"$report\" ]; then printf '%%s\\n' '%s'; exit 0; fi\nmkdir -p docs/plan/bugs\ncat > \"$report\" <<'REPORT'\n---\nresearch_schema: 2\nrigor: simple\ncategories: [backend]\nrelated_work: false\n---\n# Research report\n## Scope\nBug diagnosis.\n## Research checklist\n- [x] `scope_vocabulary` — Evidence: `app`.\n- [x] `affected_implementation_or_contract` — Evidence: `app`.\n## Findings\nThe cause is isolated.\n## Decisions\nRepair the existing boundary.\n## Sources\n- `app`\nREPORT\ngit add \"$report\"\ngit -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -m 'Record research' >/dev/null\n(cd %q && %q --db %q related-docs add 'Research report' docs/plan/bugs/B001.research-report.md --bug=B001 >/dev/null)\nprintf 'RECOMMENDED OUTCOME: pass\\n'\n", blocked, project, binary, db)
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nreport=docs/plan/bugs/B001.research-report.md\nif [ -f \"$report\" ]; then printf '%%s\\n' '%s'; exit 0; fi\nmkdir -p docs/plan/bugs\ncat > \"$report\" <<'REPORT'\n---\nresearch_schema: 2\nrigor: simple\ncategories: [backend]\nrelated_work: false\n---\n# Research report\n## Scope\nBug diagnosis.\n## Research checklist\n- [x] `scope_vocabulary` — Evidence: `app`.\n- [x] `affected_implementation_or_contract` — Evidence: `app`.\n## Findings\nThe cause is isolated.\n## Decisions\nRepair the existing boundary.\n## Sources\n- `app`\nREPORT\ngit add \"$report\"\ngit -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -m 'Record research' >/dev/null\n(cd %q && %q --db %q related-docs add 'Research report' docs/plan/bugs/B001.research-report.md --bug=B001 >/dev/null)\nprintf '%%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"RECOMMENDED OUTCOME: pass\"}'\n", blocked, project, binary, db)
 	fakeDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(fakeDir, "claude"), []byte(script), 0700))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -130,24 +119,11 @@ func TestBugRejectsIncompatibleResearchAndRenamedGateBeforeAdvancement(t *testin
 }
 
 func TestBugResearchRiderAdvanceUsesWorkerWorkdir(t *testing.T) {
-	repo, err := filepath.Abs(filepath.Join("..", ".."))
-	require.NoError(t, err)
-	binary := filepath.Join(t.TempDir(), "shark")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/shark")
-	build.Dir = repo
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, string(out))
+	binary := buildB106ContractShark(t)
 	project := t.TempDir()
 	initCC044Baseline(t, project)
 	db := filepath.Join(project, "fixture.db")
-	shark := func(args ...string) []byte {
-		t.Helper()
-		cmd := exec.Command(binary, append(args, "--db", db, "--json")...)
-		cmd.Dir = project
-		data, err := cmd.CombinedOutput()
-		require.NoError(t, err, string(data))
-		return data
-	}
+	shark := b106ContractShark(t, binary, project, db)
 	shark("admin", "init", "--non-interactive")
 	shark("bug", "create", "Rider research")
 	shark("status", "set", "B001", "research", "--force", "--reason", "fixture setup")
@@ -162,7 +138,7 @@ func TestBugResearchRiderAdvanceUsesWorkerWorkdir(t *testing.T) {
 	}
 	worker := filepath.Join(t.TempDir(), "worker")
 	git := exec.Command("git", "-C", project, "worktree", "add", "--detach", worker, "HEAD")
-	out, err = git.CombinedOutput()
+	out, err := git.CombinedOutput()
 	require.NoError(t, err, string(out))
 	conflict := exec.Command(binary, "run", "B001", "--worktree", "--workdir", worker, "--db", db, "--json")
 	conflict.Dir = project
@@ -198,23 +174,13 @@ func TestBugSelfReworkAliasStopsAndRetires(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture worker uses a POSIX shell")
 	}
-	repo, err := filepath.Abs(filepath.Join("..", ".."))
-	require.NoError(t, err)
-	binary := filepath.Join(t.TempDir(), "shark")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/shark")
-	build.Dir = repo
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, string(out))
+	binary := buildB106ContractShark(t)
+	var out []byte
+	var err error
 	project := t.TempDir()
 	initCC044Baseline(t, project)
 	db := filepath.Join(project, "fixture.db")
-	shark := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command(binary, append(args, "--db", db, "--json")...)
-		cmd.Dir = project
-		data, err := cmd.CombinedOutput()
-		require.NoError(t, err, string(data))
-	}
+	shark := b106ContractShark(t, binary, project, db)
 	shark("admin", "init", "--non-interactive")
 	shark("admin", "install-shark-data")
 	path := filepath.Join(project, "shark-data", "workflow", "bug.yaml")
@@ -312,4 +278,28 @@ func TestBugResearchCLIRejectsUncommittedProjectReport(t *testing.T) {
 	require.NoError(t, err, string(out))
 	require.NoError(t, json.Unmarshal(out, &bug))
 	require.Equal(t, "repair_plan", bug.Status)
+}
+
+func buildB106ContractShark(t *testing.T) string {
+	t.Helper()
+	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	require.NoError(t, err)
+	binary := filepath.Join(t.TempDir(), "shark")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/shark")
+	build.Dir = repo
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, string(out))
+	return binary
+}
+
+func b106ContractShark(t *testing.T, binary, project, db string) func(...string) []byte {
+	t.Helper()
+	return func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.Command(binary, append(args, "--db", db, "--json")...)
+		cmd.Dir = project
+		data, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(data))
+		return data
+	}
 }

@@ -99,7 +99,7 @@ func TestB110_InvalidStructuredEnvelopeDoesNotFallBack(t *testing.T) {
 	r := newB110StructuredRig(t)
 	result := r.dispatch("RECOMMENDED OUTCOME: fail")
 	require.Equal(t, "failed", result.Outcome)
-	require.Contains(t, result.Error, "decode worker-control envelope")
+	require.Equal(t, "invalid worker-control envelope (shape)", result.Error)
 	b110Witness(t, "structured.invalid-status", "code_review", result.FinalStatus)
 	b110Witness(t, "structured.invalid-writes", [3]int{}, [3]int{len(r.admitted), len(r.transition.calls), len(r.notes.notes)})
 }

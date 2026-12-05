@@ -35,7 +35,7 @@ func (s *EntityService) validateTransitionEvidence(ctx context.Context, entityTy
 		return fmt.Errorf("cannot advance bug %s from %s: a validated gate result is required; use shark run to submit it", key, source)
 	}
 	if s.transitionNeedsReport(source, targetStatus, opts) {
-		return s.validateResearchTransition(ctx, entityType, key, entity, fromStatus, opts)
+		return wrapResearchTransition(s.validateResearchTransition(ctx, entityType, key, entity, fromStatus, opts))
 	}
 	return nil
 }

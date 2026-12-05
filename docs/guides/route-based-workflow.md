@@ -195,8 +195,10 @@ outcome from the reply text:
   takes precedence over it.
 - Decorated lines are not parsed. A line in bold or backticks, in a list or
   quote, or inside prose counts as no outcome.
-- All bare lines must agree. Different values fail the stage with an error that
-  names both, and the entity does not move.
+- All bare lines must agree. Different values fail the stage and the entity
+  does not move. The error reports both positions, shows configured outcomes
+  by their canonical keys, and replaces empty or unknown values with
+  `empty outcome` or `unrecognized outcome`.
 - A reply with no outcome on a step that defines `outcomes:` takes the
   dispatched step's `blocked` outcome and logs a warning. If the step has no
   `blocked` outcome, the stage fails and the entity does not move.
@@ -204,10 +206,12 @@ outcome from the reply text:
   first, pass-first transition.
 - An unknown outcome key fails the stage.
 
-Every prompt for such a step must ask the worker for the bare line. The shipped
-prompts do. If you use extracted or overridden prompts, add the same
-instruction (shipped partial: `_outcome_line_directive`), or `shark run` holds
-the work as blocked.
+Every prompt whose reply uses generic legacy outcome routing must ask the
+worker for the bare line. The shipped prompts on that path do. Question
+responder prompts use the separate `QUESTION_RESPONSE_JSON` handoff instead.
+If you use extracted or overridden prompts for generic legacy routing, add the
+same instruction (shipped partial: `_outcome_line_directive`), or `shark run`
+holds the work as blocked.
 
 ---
 

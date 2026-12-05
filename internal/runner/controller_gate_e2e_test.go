@@ -37,9 +37,22 @@ type e2eGateTransitioner struct {
 	outcomeRoles   map[string]gateresult.OutcomeRole
 	outcomes       map[string]string
 	transitionErr  error // set to prove the legacy TransitionStatus path is never called for a gate step
+	statusReads    []*services.NextStatusInfo
+	statusReadAt   int
+	legacyCalls    int
+	guardedCalls   int
 }
 
 func (t *e2eGateTransitioner) GetNextStatus(_ context.Context, key string) (*services.NextStatusInfo, error) {
+	if len(t.statusReads) > 0 {
+		index := t.statusReadAt
+		if index >= len(t.statusReads) {
+			index = len(t.statusReads) - 1
+		} else {
+			t.statusReadAt++
+		}
+		return t.statusReads[index], nil
+	}
 	status := t.status[key]
 	info := &services.NextStatusInfo{
 		CurrentStatus:  status,
@@ -61,11 +74,13 @@ func (t *e2eGateTransitioner) GetNextStatus(_ context.Context, key string) (*ser
 }
 
 func (t *e2eGateTransitioner) TransitionStatus(_ context.Context, _, _ string, _ services.TransitionOptions) (*services.TransitionResult, error) {
+	t.legacyCalls++
 	return nil, t.transitionErr
 }
 
 // gatepersist.Transitioner
 func (t *e2eGateTransitioner) Transition(_ context.Context, _ models.EntityType, entityKey, targetStatus, _, _ string, _ gatepersist.TransitionGuard) (string, bool, error) {
+	t.guardedCalls++
 	from := t.status[entityKey]
 	t.status[entityKey] = targetStatus
 	return from, from != targetStatus, nil
@@ -107,11 +122,7 @@ func TestRunController_Run_GateResultV1StepRoutesThroughGateIngest(t *testing.T)
 	envelope := `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
 		` "gate_result": {"schema_version": 1, "summary": "all checks passed"}}`
 
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(_ context.Context, status string, _ map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{Action: config.ActionSpawnAgent, AgentType: "developer", Provider: "anthropic", Instruction: "do work"}, nil
-		},
-	}
+	actionSvc := b106SpawnActionAt("todo")
 	dispatchers := map[string]AgentDispatcher{
 		"anthropic": &MockDispatcher{DispatchFunc: func(_ context.Context, _ DispatchInput) (*DispatchResult, error) {
 			return &DispatchResult{ExitCode: 0, Stdout: envelope}, nil
@@ -133,20 +144,16 @@ func TestRunController_Run_GateResultV1StepRoutesThroughGateIngest(t *testing.T)
 	if err != nil {
 		t.Fatalf("Run() returned unexpected error: %v", err)
 	}
-	if result.Outcome != "completed" {
-		t.Fatalf("expected Outcome=completed, got %s (error=%s)", result.Outcome, result.Error)
+	requireSingleGateAccepted(t, result, shared, key)
+}
+
+func requireSingleGateAccepted(t *testing.T, result *RunResult, shared *e2eGateTransitioner, key string) {
+	t.Helper()
+	if result.Outcome != "no_action" || result.FinalStatus != "in_review" || shared.status[key] != "in_review" {
+		t.Fatalf("accepted gate result = outcome %q, final %q, stored %q; want no_action/in_review/in_review (error=%s)", result.Outcome, result.FinalStatus, shared.status[key], result.Error)
 	}
-	if result.FinalStatus != "in_review" {
-		t.Fatalf("expected FinalStatus=in_review (via gate coordinator), got %q", result.FinalStatus)
-	}
-	if shared.status[key] != "in_review" {
-		t.Fatalf("expected shared status to be updated by the gate coordinator, got %q", shared.status[key])
-	}
-	if len(result.Stages) == 0 || result.Stages[0].GateStatus == nil {
-		t.Fatal("expected the gate stage to carry a GateStatus operator projection (T-E34-F05-004 REQ-F-005 item 5)")
-	}
-	if result.Stages[0].GateStatus.PersistenceState != "transition_applied" {
-		t.Fatalf("expected GateStatus.PersistenceState=transition_applied, got %q", result.Stages[0].GateStatus.PersistenceState)
+	if len(result.Stages) == 0 || result.Stages[0].GateStatus == nil || result.Stages[0].GateStatus.PersistenceState != "transition_applied" {
+		t.Fatal("expected the gate stage to carry a transition_applied GateStatus projection")
 	}
 }
 
@@ -306,17 +313,13 @@ func TestRunController_Run_MultiStageGateResultV1DispatchDoesNotReuseRunID(t *te
 	if err != nil {
 		t.Fatalf("Run() returned unexpected error: %v", err)
 	}
-	if result.Outcome != "completed" {
-		t.Fatalf("expected Outcome=completed, got %s (error=%s)", result.Outcome, result.Error)
-	}
-	if shared.status[key] != "completed" {
-		t.Fatalf("expected both gate stages to apply, got final status %q", shared.status[key])
-	}
-	if callCount != 2 {
-		t.Fatalf("expected exactly 2 agent dispatches (code_review, qa), got %d", callCount)
-	}
-	if len(result.Stages) != 2 {
-		t.Fatalf("expected 2 recorded stages, got %d", len(result.Stages))
+	requireMultiStageGateAccepted(t, result, shared, key, callCount)
+}
+
+func requireMultiStageGateAccepted(t *testing.T, result *RunResult, shared *multiStageE2EGateTransitioner, key string, callCount int) {
+	t.Helper()
+	if result.Outcome != "completed" || shared.status[key] != "completed" || callCount != 2 || len(result.Stages) != 2 {
+		t.Fatalf("multi-stage gate result = outcome %q, stored %q, dispatches %d, stages %d; want completed/completed/2/2 (error=%s)", result.Outcome, shared.status[key], callCount, len(result.Stages), result.Error)
 	}
 }
 

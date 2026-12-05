@@ -111,8 +111,8 @@ func gateStageRunID(runID, entityKey string, stageN int) string {
 }
 
 // ingestGateResultForDispatch is handleSpawnAgent's gate_result_v1
-// continuation: it treats dispatchResult.Stdout as a candidate worker-control
-// envelope (the ENTIRE trimmed stdout must be the envelope JSON object,
+// continuation: it treats the dispatch reply as a candidate worker-control
+// envelope (the ENTIRE trimmed reply must be the envelope JSON object,
 // matching recommendedOutcome's own "whole trimmed value only" safety
 // property) and delegates to the shared IngestGateResult boundary
 // (gate_ingest.go) that Rider's `--apply-result` CLI surface also calls.
@@ -203,7 +203,7 @@ func (c *RunController) gateRequest(key, currentStatus string, nextInfo *service
 	}
 
 	return GateIngestRequest{
-		EnvelopeBytes: []byte(strings.TrimSpace(dispatchResult.Stdout)),
+		EnvelopeBytes: []byte(strings.TrimSpace(dispatchResult.Reply())),
 		Coordinator:   c.gateIngest.Coordinator,
 		ProjectRoot:   opts.ProjectRoot,
 		WorkingDir:    opts.WorkingDir,

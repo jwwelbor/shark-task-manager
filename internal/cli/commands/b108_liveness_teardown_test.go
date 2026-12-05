@@ -165,7 +165,10 @@ func recordB108LivenessWorker(t *testing.T, workerOutcome string) {
 	const worker = `#!/bin/sh
 set -eu
 printf 'worker invoked\n' > worker-ran
-printf 'RECOMMENDED OUTCOME: %s\n' "$B108_LIVENESS_OUTCOME"
+case "${0##*/}" in
+  claude) printf '{"type":"result","subtype":"success","is_error":false,"result":"RECOMMENDED OUTCOME: %s\\n"}\n' "$B108_LIVENESS_OUTCOME" ;;
+  *) printf 'RECOMMENDED OUTCOME: %s\n' "$B108_LIVENESS_OUTCOME" ;;
+esac
 `
 	for _, name := range []string{"claude", "codex"} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(worker), 0o700))
