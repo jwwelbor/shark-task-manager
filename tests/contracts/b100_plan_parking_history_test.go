@@ -42,6 +42,13 @@ func TestB100PlanParkingResumeUsesPersistedHistoryWithoutWrites(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&ledgerAfter))
 	require.Equal(t, notesBefore, notesAfter)
 	require.Equal(t, ledgerBefore, ledgerAfter)
+	out, stderr, err = c.command(t, "next", "E01-F01")
+	require.NoError(t, err, "%s %s", out, stderr)
+	require.NoError(t, json.Unmarshal(out, &result), string(out))
+	require.Equal(t, "error", result["action"])
+	require.Contains(t, result["error"], "parking")
+	c.requireFeatureStatus(t, "on_hold")
+	require.Equal(t, before, c.historyFor(t, "E01-F01"))
 
 	_, err = db.Exec("DELETE FROM entity_history WHERE entity_type='feature' AND entity_id=(SELECT id FROM features WHERE key='E01-F01')")
 	require.NoError(t, err)
