@@ -230,49 +230,71 @@ func TestB100PlanWorkerLeavesPreserveEffortAndHarness(t *testing.T) {
 }
 
 func TestB100NextCascadeWorkerUsesSelectedStepContract(t *testing.T) {
-	for _, structured := range []bool{false, true} {
-		t.Run(fmt.Sprintf("structured=%t", structured), func(t *testing.T) {
-			c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
-			c.success(t, "task", "create", "E01", "F01", "Worker")
-			taskWorkflow := b100PlanWorkerWorkflow
-			if !structured {
-				taskWorkflow = strings.Replace(taskWorkflow, "    result_contract: gate_result_v1\n", "", 1)
-				taskWorkflow = strings.Replace(taskWorkflow, "    outcome_roles: {pass: success, fail: route_rework}\n", "", 1)
-			}
-			b119Write(t, c.dir, "shark-data/workflow/task.yaml", taskWorkflow)
-			db, err := sql.Open("sqlite", c.dbPath)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = db.Close() })
-			_, err = db.Exec(`UPDATE tasks SET status='working' WHERE key='T-E01-F01-001'`)
-			require.NoError(t, err)
-			out, stderr, err := c.command(t, "next", "E01-F01", "--harness=codex", "--harness-version=1.2.3", "--harness-model=literal-harness-model")
-			require.NoError(t, err, "%s %s", out, stderr)
-			var got struct {
-				Key            string            `json:"entity_key"`
-				Status         string            `json:"status"`
-				Provider       string            `json:"provider"`
-				Model          string            `json:"model"`
-				Harness        string            `json:"harness"`
-				HarnessVersion string            `json:"harness_version"`
-				HarnessModel   string            `json:"harness_model"`
-				Contract       string            `json:"result_contract"`
-				Roles          map[string]string `json:"outcome_roles"`
-			}
-			require.NoError(t, json.Unmarshal(out, &got), string(out))
-			require.Equal(t, "T-E01-F01-001", got.Key)
-			require.Equal(t, "design", got.Status)
-			require.Equal(t, "codex", got.Provider)
-			require.Equal(t, "gpt-6.2-sol", got.Model)
-			require.Equal(t, "codex", got.Harness)
-			require.Equal(t, "1.2.3", got.HarnessVersion)
-			require.Equal(t, "literal-harness-model", got.HarnessModel)
-			if structured {
-				require.Equal(t, "gate_result_v1", got.Contract)
-				require.Equal(t, map[string]string{"pass": "success", "fail": "route_rework"}, got.Roles)
-			} else {
-				require.Equal(t, "legacy", got.Contract)
-				require.Empty(t, got.Roles)
-			}
-		})
+	for _, tc := range []struct {
+		name, provider, model string
+		optIn                 bool
+		wantEffort            string
+	}{
+		{"codex_opt_in", "codex", "literal-codex-model", true, "HiGh"},
+		{"codex_default", "codex", "literal-codex-model", false, "high"},
+		{"anthropic_opt_in", "anthropic", "literal-anthropic-model", true, "high"},
+	} {
+		for _, structured := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/structured=%t", tc.name, structured), func(t *testing.T) {
+				c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+				c.success(t, "task", "create", "E01", "F01", "Worker")
+				taskWorkflow := strings.Replace(b100PlanWorkerWorkflow, "provider: codex\n    model: gpt-6.2-sol", "provider: "+tc.provider+"\n    model: "+tc.model+"\n    effort: HiGh", 1)
+				require.NotEqual(t, b100PlanWorkerWorkflow, taskWorkflow)
+				if !structured {
+					taskWorkflow = strings.Replace(taskWorkflow, "    result_contract: gate_result_v1\n", "", 1)
+					taskWorkflow = strings.Replace(taskWorkflow, "    outcome_roles: {pass: success, fail: route_rework}\n", "", 1)
+				}
+				b119Write(t, c.dir, "shark-data/workflow/task.yaml", taskWorkflow)
+				db, err := sql.Open("sqlite", c.dbPath)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = db.Close() })
+				_, err = db.Exec(`UPDATE tasks SET status='working' WHERE key='T-E01-F01-001'`)
+				require.NoError(t, err)
+				args := []string{"next", "E01-F01", "--harness=codex", "--harness-version=1.2.3", "--harness-model=literal-harness-model"}
+				if tc.optIn {
+					args = append(args, "--benchmark-catalog-effort")
+				}
+				out, stderr, err := c.command(t, args...)
+				require.NoError(t, err, "%s %s", out, stderr)
+				b100AssertCascadeWorker(t, out, tc.provider, tc.model, tc.wantEffort, structured)
+			})
+		}
+	}
+}
+
+func b100AssertCascadeWorker(t *testing.T, out []byte, provider, model, wantEffort string, structured bool) {
+	t.Helper()
+	var got struct {
+		Key            string            `json:"entity_key"`
+		Status         string            `json:"status"`
+		Provider       string            `json:"provider"`
+		Model          string            `json:"model"`
+		Effort         string            `json:"effort"`
+		Harness        string            `json:"harness"`
+		HarnessVersion string            `json:"harness_version"`
+		HarnessModel   string            `json:"harness_model"`
+		Contract       string            `json:"result_contract"`
+		Roles          map[string]string `json:"outcome_roles"`
+	}
+	require.NoError(t, json.Unmarshal(out, &got), string(out))
+	require.Equal(t, "T-E01-F01-001", got.Key)
+	require.Equal(t, "design", got.Status)
+	require.Equal(t, provider, got.Provider)
+	require.Equal(t, model, got.Model)
+	require.Equal(t, wantEffort, got.Effort)
+	require.Equal(t, "codex", got.Harness)
+	require.Equal(t, "1.2.3", got.HarnessVersion)
+	require.Equal(t, "literal-harness-model", got.HarnessModel)
+	if structured {
+		require.Equal(t, "gate_result_v1", got.Contract)
+		require.Equal(t, map[string]string{"pass": "success", "fail": "route_rework"}, got.Roles)
+	} else {
+		require.Equal(t, "legacy", got.Contract)
+		require.Empty(t, got.Roles)
 	}
 }
