@@ -54,3 +54,13 @@ func TestB100StaleLegacyFallbackHasNoSuccessEventAndKeepsTranscript(t *testing.T
 	require.NoError(t, err)
 	require.Contains(t, string(data), "worker without an outcome")
 }
+
+func TestB100SuccessfulLegacyFallbackEmitsCompletionAndTransition(t *testing.T) {
+	dev := b099Step("development", nil, "completed")
+	routed := b099Reply(t, "worker without an outcome", dev, dev, b099Status("completed"))
+	require.Equal(t, []string{"completed"}, routed.transitioner.targets)
+	complete := eventsByMsg(routed.events, "run.stage.complete")
+	require.Len(t, complete, 1)
+	require.Equal(t, "completed", complete[0]["next_status"])
+	require.Len(t, eventsByMsg(routed.events, "run.stage.transition"), 1)
+}
