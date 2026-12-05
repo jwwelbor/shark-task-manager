@@ -192,9 +192,9 @@ func (r *TaskRepository) GetTaskDependencies(ctx context.Context, taskKey string
 	}
 
 	relQuery := `
-		SELECT t.id, t.feature_id, t.key, t.title, t.description, t.status
+		SELECT er.to_entity_id, t.id, t.feature_id, t.key, t.title, t.description, t.status
 		FROM entity_relationships er
-		JOIN tasks t ON t.id = er.to_entity_id
+		LEFT JOIN tasks t ON t.id = er.to_entity_id
 		WHERE er.from_entity_type = 'task' AND er.from_entity_id = ?
 		  AND er.to_entity_type = 'task'
 		  AND er.relationship_type = 'depends_on'
@@ -205,19 +205,8 @@ func (r *TaskRepository) GetTaskDependencies(ctx context.Context, taskKey string
 	}
 	defer rows.Close()
 
-	for rows.Next() {
-		dep := &models.Task{}
-		if err := rows.Scan(&dep.ID, &dep.FeatureID, &dep.Key, &dep.Title, &dep.Description, &dep.Status); err != nil {
-			return nil, fmt.Errorf("failed to scan relationship dependency: %w", err)
-		}
-		if seen[dep.Key] {
-			continue
-		}
-		dependencies = append(dependencies, dep)
-		seen[dep.Key] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating relationship dependencies for %s: %w", task.Key, err)
+	if err := appendRelationshipDependencies(rows, task.Key, seen, &dependencies); err != nil {
+		return nil, err
 	}
 
 	return dependencies, nil
@@ -233,6 +222,9 @@ func (r *TaskRepository) getLegacyTaskDependencies(ctx context.Context, task *mo
 	if err := json.Unmarshal([]byte(*task.DependsOn), &deps); err != nil {
 		return nil, fmt.Errorf("invalid depends_on JSON for %s: %w", task.Key, err)
 	}
+	if deps == nil {
+		return nil, fmt.Errorf("invalid depends_on JSON for %s: expected array", task.Key)
+	}
 
 	for _, depKey := range deps {
 		if seen[depKey] {
@@ -246,4 +238,33 @@ func (r *TaskRepository) getLegacyTaskDependencies(ctx context.Context, task *mo
 		seen[dep.Key] = true
 	}
 	return dependencies, nil
+}
+
+func appendRelationshipDependencies(rows *sql.Rows, taskKey string, seen map[string]bool, dependencies *[]*models.Task) error {
+	for rows.Next() {
+		dep := &models.Task{}
+		var targetID int64
+		var id, featureID sql.NullInt64
+		var key, title, description, status sql.NullString
+		if err := rows.Scan(&targetID, &id, &featureID, &key, &title, &description, &status); err != nil {
+			return fmt.Errorf("failed to scan relationship dependency: %w", err)
+		}
+		if !id.Valid {
+			return fmt.Errorf("missing task dependency id %d for %s", targetID, taskKey)
+		}
+		dep.ID, dep.FeatureID, dep.Key, dep.Title, dep.Status = id.Int64, featureID.Int64, key.String, title.String, models.TaskStatus(status.String)
+		if description.Valid {
+			dep.Description = &description.String
+		}
+		if seen[dep.Key] {
+			continue
+		}
+		*dependencies = append(*dependencies, dep)
+		seen[dep.Key] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("error iterating relationship dependencies for %s: %w", taskKey, err)
+	}
+
+	return nil
 }

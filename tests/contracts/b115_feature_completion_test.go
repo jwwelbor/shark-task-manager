@@ -108,6 +108,15 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&before))
 	out, stderr, err := c.command(t, "feature", "complete", "E01-F01", "--force")
 	require.Error(t, err, "%s %s", out, stderr)
+	var envelope struct {
+		Error   bool   `json:"error"`
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal(out, &envelope), string(out))
+	require.True(t, envelope.Error)
+	require.Equal(t, "COMMAND_ERROR", envelope.Code)
+	require.Contains(t, envelope.Message, "ambiguous")
 	output := string(out) + stderr
 	require.Contains(t, output, "ambiguous")
 	require.Contains(t, output, "hold_one")
@@ -116,6 +125,20 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	require.NotContains(t, output, "does not exist")
 	require.NotContains(t, output, "feature list")
 
+	assertB115ConflictingPrimaryText(t, c)
+
+	var status string
+	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
+	require.Equal(t, "shipped", status)
+	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F02-001'").Scan(&status))
+	require.Equal(t, "draft", status)
+	var after int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&after))
+	require.Equal(t, before, after)
+}
+
+func assertB115ConflictingPrimaryText(t *testing.T, c b119CLI) {
+	t.Helper()
 	// Repeat the command in text mode with conflicting primary declarations.
 	multiplePrimaries := strings.ReplaceAll(b115AmbiguousCompletionWorkflow, "phase: blocked, action:", "phase: blocked, primary: true, action:")
 	b119Write(t, c.dir, "shark-data/workflow/task.yaml", multiplePrimaries)
@@ -126,13 +149,6 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	require.Contains(t, string(textOutput), "ambiguous")
 	require.Contains(t, string(textOutput), "hold_one")
 	require.Contains(t, string(textOutput), "hold_two")
+	require.Contains(t, string(textOutput), "primary")
 	require.NotContains(t, string(textOutput), "does not exist")
-	var status string
-	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
-	require.Equal(t, "shipped", status)
-	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F02-001'").Scan(&status))
-	require.Equal(t, "draft", status)
-	var after int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&after))
-	require.Equal(t, before, after)
 }

@@ -249,26 +249,7 @@ func TestDescribeChildEdgesDropsDanglingRowsWithBoundedWarnings(t *testing.T) {
 		t.Fatalf("DescribeChildEdges() error = %v", err)
 	}
 	candidate := found["T-E07-F01-001"]
-	if got := planEdgeSummaries(candidate.DependsOn); len(got) != 0 {
-		t.Fatalf("DependsOn = %#v, want dangling hard edge omitted", got)
-	}
-	if got := planEdgeSummaries(candidate.Links); !reflect.DeepEqual(got, []string{
-		"E07-F01|active|related_to",
-	}) {
-		t.Fatalf("Links = %#v, want resolvable edge preserved", got)
-	}
-	if got := planEdgeWarningSummaries(candidate.Warnings); !reflect.DeepEqual(got, []string{
-		fmt.Sprintf(
-			"DANGLING_RELATIONSHIP|incoming|%d|task|%d|related_to",
-			incomingID, missingTaskID,
-		),
-		fmt.Sprintf(
-			"DANGLING_RELATIONSHIP|outgoing|%d|epic|%d|depends_on",
-			outgoingID, missingEpicID,
-		),
-	}) {
-		t.Fatalf("Warnings = %#v", got)
-	}
+	assertDanglingPlanEdges(t, candidate, incomingID, missingTaskID, outgoingID, missingEpicID)
 }
 
 // TestDescribeChildEdgesTaskTierReturnsRealDependencyAndLinkEdges pins the
@@ -318,39 +299,14 @@ func TestDescribeChildEdgesTaskTierReturnsRealDependencyAndLinkEdges(t *testing.
 		t.Fatalf("edges missing candidate, got keys %#v", edges)
 	}
 
-	// Statuses are reported raw — a shipped prerequisite must still appear, or
-	// a consumer cannot tell a satisfied dependency from a missing one.
-	if got := planEdgeSummaries(candidate.DependsOn); !reflect.DeepEqual(got, []string{
-		"T-E07-F01-002|shipped|depends_on",
-		"T-E07-F01-003|in_progress|blocks",
-		"T-E07-F01-006|shipped|depends_on",
-	}) {
-		t.Fatalf("DependsOn = %#v", got)
-	}
-	if got := planEdgeSummaries(candidate.Blocks); !reflect.DeepEqual(got, []string{
-		"T-E07-F01-004|todo|blocks",
-		"T-E07-F01-005|todo|depends_on",
-	}) {
-		t.Fatalf("Blocks = %#v", got)
-	}
-	if got := planEdgeSummaries(candidate.Links); !reflect.DeepEqual(got, []string{
-		"E07-F01|active|related_to",
-	}) {
-		t.Fatalf("Links = %#v", got)
-	}
+	assertTaskTierPlanEdges(t, candidate)
 }
 
 // TestDescribeChildEdgesDanglingLegacyDependencyPinsCurrentBehavior documents an
 // asymmetry between the two service methods for one and the same row.
 //
-// A tasks.depends_on JSON entry naming a deleted task drops out of the
-// snapshot's join, so DescribeChildren reports the candidate as claimable. The
-// edge load resolves the same legacy keys one-by-one through the task
-// repository, which errors on a miss — so DescribeChildEdges fails where
-// selection succeeded. This is pinned rather than papered over: the caller
-// treats an edge-load failure as fatal, so a stale depends_on entry wedges the
-// fork until the data is repaired. Changing the policy means tolerating
-// unresolvable legacy keys here, and this test is what would flip.
+// A missing prerequisite must not make its dependent dispatchable. The edge
+// reader also reports the missing endpoint to callers that request details.
 func TestDescribeChildEdgesDanglingLegacyDependencyPinsCurrentBehavior(t *testing.T) {
 	fixture := newPlanEdgeFixture(t)
 	epicID := fixture.insertEpic(t, "E07")
@@ -368,8 +324,8 @@ func TestDescribeChildEdgesDanglingLegacyDependencyPinsCurrentBehavior(t *testin
 	if err != nil {
 		t.Fatalf("DescribeChildren() error = %v", err)
 	}
-	if len(state.Children) != 1 || state.Children[0].Key != "T-E07-F01-001" {
-		t.Fatalf("selection children = %#v, want the candidate treated as claimable", state.Children)
+	if len(state.Children) != 0 {
+		t.Fatalf("selection children = %#v, want missing prerequisite to block selection", state.Children)
 	}
 
 	if _, err := fixture.service.DescribeChildEdges(
@@ -514,4 +470,52 @@ func newPlanEdgeWorkflow(t *testing.T) *workflow.Service {
 		t.Fatalf("write workflow config: %v", err)
 	}
 	return workflow.NewService(tmp)
+}
+
+func assertDanglingPlanEdges(t *testing.T, candidate services.PlanHierarchyEdges, incomingID, missingTaskID, outgoingID, missingEpicID int64) {
+	t.Helper()
+	if got := planEdgeSummaries(candidate.DependsOn); len(got) != 0 {
+		t.Fatalf("DependsOn = %#v, want dangling hard edge omitted", got)
+	}
+	if got := planEdgeSummaries(candidate.Links); !reflect.DeepEqual(got, []string{
+		"E07-F01|active|related_to",
+	}) {
+		t.Fatalf("Links = %#v, want resolvable edge preserved", got)
+	}
+	if got := planEdgeWarningSummaries(candidate.Warnings); !reflect.DeepEqual(got, []string{
+		fmt.Sprintf(
+			"DANGLING_RELATIONSHIP|incoming|%d|task|%d|related_to",
+			incomingID, missingTaskID,
+		),
+		fmt.Sprintf(
+			"DANGLING_RELATIONSHIP|outgoing|%d|epic|%d|depends_on",
+			outgoingID, missingEpicID,
+		),
+	}) {
+		t.Fatalf("Warnings = %#v", got)
+	}
+}
+
+func assertTaskTierPlanEdges(t *testing.T, candidate services.PlanHierarchyEdges) {
+	t.Helper()
+	// Statuses are reported raw — a shipped prerequisite must still appear, or
+	// a consumer cannot tell a satisfied dependency from a missing one.
+	if got := planEdgeSummaries(candidate.DependsOn); !reflect.DeepEqual(got, []string{
+		"T-E07-F01-002|shipped|depends_on",
+		"T-E07-F01-003|in_progress|blocks",
+		"T-E07-F01-006|shipped|depends_on",
+	}) {
+		t.Fatalf("DependsOn = %#v", got)
+	}
+	if got := planEdgeSummaries(candidate.Blocks); !reflect.DeepEqual(got, []string{
+		"T-E07-F01-004|todo|blocks",
+		"T-E07-F01-005|todo|depends_on",
+	}) {
+		t.Fatalf("Blocks = %#v", got)
+	}
+	if got := planEdgeSummaries(candidate.Links); !reflect.DeepEqual(got, []string{
+		"E07-F01|active|related_to",
+	}) {
+		t.Fatalf("Links = %#v", got)
+	}
 }
