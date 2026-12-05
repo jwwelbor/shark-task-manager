@@ -73,3 +73,38 @@ func TestB100AutomaticTaskUsesStoredAliasForConditionalWrite(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND old_status='old_development' AND new_status='completed'").Scan(&count))
 	require.Equal(t, 1, count)
 }
+
+func TestB100AutomaticTaskCompletionUnblocksDependent(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	path := filepath.Join(c.dir, "shark-data/workflow/task.yaml")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	text := string(data)
+	start, end := strings.Index(text, "  development:\n"), strings.Index(text, "  draft:\n")
+	require.True(t, start >= 0 && end > start)
+	step := strings.Replace(text[start:end], "action: spawn_agent", "action: advance_status", 1)
+	step = strings.Replace(step, "    agent: developer\n", "", 1)
+	require.NoError(t, os.WriteFile(path, []byte(text[:start]+step+text[end:]), 0o600))
+	c.success(t, "task", "create", "E01", "F01", "Prerequisite")
+	c.success(t, "task", "create", "E01", "F01", "Dependent", "--depends-on", "T-E01-F01-001")
+	c.success(t, "status", "set", "T-E01-F01-001", "development", "--force", "--reason=fixture")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec("UPDATE tasks SET status='blocked', blocked_reason='Prerequisite task T-E01-F01-001 was reopened' WHERE key='T-E01-F01-002'")
+	require.NoError(t, err)
+	out, stderr, err := c.command(t, "next", "T-E01-F01-001")
+	require.NoError(t, err, "%s %s", out, stderr)
+	var status string
+	var completed sql.NullString
+	require.NoError(t, db.QueryRow("SELECT status, completed_at FROM tasks WHERE key='T-E01-F01-001'").Scan(&status, &completed))
+	require.Equal(t, "completed", status)
+	require.True(t, completed.Valid)
+	var reason sql.NullString
+	require.NoError(t, db.QueryRow("SELECT status, blocked_reason FROM tasks WHERE key='T-E01-F01-002'").Scan(&status, &reason))
+	require.Equal(t, "draft", status)
+	require.False(t, reason.Valid)
+	var count int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND old_status='blocked' AND new_status='draft'").Scan(&count))
+	require.Equal(t, 1, count)
+}
