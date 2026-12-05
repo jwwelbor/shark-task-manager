@@ -70,14 +70,15 @@ func TestDependencySelectionReleasesSameEpicCrossFeatureDependent(t *testing.T) 
 	linkDependency(t, s, dependent.ID, root.ID)
 	setSelectionReason(t, s, dependent, stringPointer("Prerequisite task T-E91-F01-001 was reopened"))
 	policy := configuredSelectionPolicy()
-	keys, err := s.repo.StatusUpdateRaw(ctx, models.StatusUpdateParams{
+	mutation, err := s.repo.StatusUpdateRawDetailed(ctx, models.StatusUpdateParams{
 		TaskID: root.ID, TaskKey: root.Key, OldStatus: "active", NewStatus: "shipped",
 		TerminalStatuses: policy.TerminalStatuses, BlockedStatuses: policy.BlockedStatuses,
 		BlockedPhaseConfigured: policy.BlockedPhaseConfigured, UnblockedStatus: "queued",
 	})
 	require.NoError(t, err)
-	require.Equal(t, []string{dependent.Key}, keys)
-	requireSelectedReleases(t, s, keys, []*models.Task{dependent}, "queued")
+	require.Equal(t, []string{dependent.Key}, mutation.UnblockedKeys)
+	require.Equal(t, []models.TaskDependencyChange{{TaskID: dependent.ID, TaskKey: dependent.Key, FeatureID: dependent.FeatureID, Kind: models.TaskDependencyUnblocked}}, mutation.Changes)
+	requireSelectedReleases(t, s, mutation.UnblockedKeys, []*models.Task{dependent}, "queued")
 }
 
 func TestDependencySelectionInvalidLegacyPrerequisitesStopBranch(t *testing.T) {
@@ -159,4 +160,58 @@ func verifyInvalidLegacyRelease(t *testing.T, value string, wantError bool) {
 	require.Empty(t, keys)
 	require.Equal(t, before, selectionSnapshots(t, s, dependent))
 	requireNoSelectionHistory(t, s, dependent)
+}
+
+func TestDependencyRegressionRejectsStaleOrdinarySource(t *testing.T) {
+	for _, transactionOwned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("caller_transaction=%t", transactionOwned), func(t *testing.T) {
+			verifyStaleDependencyRegression(t, transactionOwned)
+		})
+	}
+}
+
+func verifyStaleDependencyRegression(t *testing.T, transactionOwned bool) {
+	t.Helper()
+	ctx := context.Background()
+	s := newSplitFixture(t, nil)
+	root := s.task(t, "T-E91-F01-001", "root", "shipped", 5, nil)
+	dependent := dependencySelectionTask(t, s, "002", "active", root)
+	policy := configuredSelectionPolicy()
+	params := models.StatusUpdateParams{
+		TaskID: root.ID, TaskKey: root.Key, OldStatus: "shipped", NewStatus: "active", Guarded: true,
+		Notes:            stringPointer("fixture regression"),
+		TerminalStatuses: policy.TerminalStatuses, BlockedStatuses: policy.BlockedStatuses,
+		BlockedPhaseConfigured: policy.BlockedPhaseConfigured, DependencyBlockTarget: policy.BlockTarget,
+	}
+	update := func(p models.StatusUpdateParams) error {
+		if !transactionOwned {
+			_, err := s.repo.StatusUpdateRaw(ctx, p)
+			return err
+		}
+		tx, err := s.db.BeginTxContext(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := s.repo.StatusUpdateRawWithTx(ctx, tx, p); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	require.NoError(t, update(params))
+	params.NewStatus = "queued"
+	require.ErrorIs(t, update(params), models.ErrGuardedUpdateStale)
+	rootHistory := singleDependencyHistory(t, s, root.ID)
+	require.Equal(t, "shipped", *rootHistory.OldStatus)
+	require.Equal(t, "active", rootHistory.NewStatus)
+	held := selectionSnapshots(t, s, dependent)[0]
+	requireDependencyHold(t, s, dependent, held, "dependency_hold", "Prerequisite task T-E91-F01-001 was reopened")
+	params.OldStatus = "active"
+	require.NoError(t, update(params))
+	require.Equal(t, selectionSnapshots(t, s, dependent)[0], held)
+	var rootCount, dependentCount int
+	require.NoError(t, s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_history WHERE task_id=?", root.ID).Scan(&rootCount))
+	require.NoError(t, s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_history WHERE task_id=?", dependent.ID).Scan(&dependentCount))
+	require.Equal(t, 2, rootCount)
+	require.Equal(t, 1, dependentCount)
 }

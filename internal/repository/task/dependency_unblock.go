@@ -94,13 +94,21 @@ func (r *TaskRepository) AutoUnblockDependentsWithPolicy(ctx context.Context, tx
 }
 
 func (r *TaskRepository) autoUnblockDependents(ctx context.Context, tx *sql.Tx, completedTaskKey string, policy models.TaskDependencyStatusPolicy) ([]string, error) {
+	result, err := r.autoUnblockDependentsDetailed(ctx, tx, completedTaskKey, policy)
+	if err != nil {
+		return nil, err
+	}
+	return result.UnblockedKeys, nil
+}
+
+func (r *TaskRepository) autoUnblockDependentsDetailed(ctx context.Context, tx *sql.Tx, completedTaskKey string, policy models.TaskDependencyStatusPolicy) (models.TaskDependencyMutation, error) {
+	var result models.TaskDependencyMutation
 	// Get dependents of the completed task
 	dependents, err := r.getTaskDependentsInTx(ctx, tx, completedTaskKey)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get dependents: %w", err)
+		return result, fmt.Errorf("failed to get dependents: %w", err)
 	}
 
-	var unblocked []string
 	for _, dependent := range dependents {
 		if !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, dependent.Status) ||
 			!isDependencyBlocked(dependent) {
@@ -110,7 +118,7 @@ func (r *TaskRepository) autoUnblockDependents(ctx context.Context, tx *sql.Tx, 
 		// Check if ALL dependencies of this task are now terminal
 		allSatisfied, err := r.allDependenciesSatisfiedInTx(ctx, tx, dependent, policy.TerminalStatuses)
 		if err != nil {
-			return nil, fmt.Errorf("failed to check dependencies for %s: %w", dependent.Key, err)
+			return result, fmt.Errorf("failed to check dependencies for %s: %w", dependent.Key, err)
 		}
 
 		if !allSatisfied {
@@ -119,13 +127,14 @@ func (r *TaskRepository) autoUnblockDependents(ctx context.Context, tx *sql.Tx, 
 
 		// Unblock the task: set status to todo, clear blocked_at and blocked_reason
 		if err := r.unblockTaskInTx(ctx, tx, dependent, policy.UnblockedStatus); err != nil {
-			return nil, fmt.Errorf("failed to unblock %s: %w", dependent.Key, err)
+			return result, fmt.Errorf("failed to unblock %s: %w", dependent.Key, err)
 		}
 
-		unblocked = append(unblocked, dependent.Key)
+		result.UnblockedKeys = append(result.UnblockedKeys, dependent.Key)
+		result.Changes = append(result.Changes, models.TaskDependencyChange{TaskID: dependent.ID, TaskKey: dependent.Key, FeatureID: dependent.FeatureID, Kind: models.TaskDependencyUnblocked})
 	}
 
-	return unblocked, nil
+	return result, nil
 }
 
 // isDependencyBlocked returns true if the task was blocked due to a dependency

@@ -43,7 +43,8 @@ type taskEntityRepoAdapter struct {
 	lastTask *models.Task
 	// unblockedKeys captures the auto-unblocked task keys from StatusUpdateRaw,
 	// retrieved by TaskService after EntityService.TransitionStatus returns.
-	unblockedKeys []string
+	unblockedKeys     []string
+	dependencyChanges []models.TaskDependencyChange
 	// The repository applies the workflow's phase and dependency classifications.
 	executionStatuses []string
 	dependencyPolicy  models.TaskDependencyStatusPolicy
@@ -82,7 +83,15 @@ func (a *taskEntityRepoAdapter) UpdateStatus(ctx context.Context, id int64, stat
 	if err != nil {
 		return fmt.Errorf("failed to get task for status update: %w", err)
 	}
-	return a.writeStatus(ctx, a.statusParams(id, task, string(task.Status), status))
+	params := a.statusParams(id, task, string(task.Status), status)
+	// The classification and history source must still be the stored source
+	// when the update executes, even without the optional replay ledger.
+	params.Guarded = true
+	err = a.writeStatus(ctx, params)
+	if errors.Is(err, models.ErrGuardedUpdateStale) {
+		return ErrAdvanceGuardStaleFromStatus
+	}
+	return err
 }
 
 func (a *taskEntityRepoAdapter) UpdateStatusIfCurrent(ctx context.Context, id int64, expectedCurrentStatus, newStatus string) (bool, error) {
@@ -129,15 +138,25 @@ func (a *taskEntityRepoAdapter) statusParams(id int64, task *models.Task, oldSta
 		CompletedAt:     task.CompletedAt,
 		BlockedAt:       task.BlockedAt,
 
-		TerminalStatuses:       a.dependencyPolicy.TerminalStatuses,
-		ExecutionStatuses:      a.executionStatuses,
-		BlockedStatuses:        a.dependencyPolicy.BlockedStatuses,
-		BlockedPhaseConfigured: a.dependencyPolicy.BlockedPhaseConfigured,
-		UnblockedStatus:        a.dependencyPolicy.UnblockedStatus,
+		TerminalStatuses:           a.dependencyPolicy.TerminalStatuses,
+		ExecutionStatuses:          a.executionStatuses,
+		BlockedStatuses:            a.dependencyPolicy.BlockedStatuses,
+		BlockedPhaseConfigured:     a.dependencyPolicy.BlockedPhaseConfigured,
+		UnblockedStatus:            a.dependencyPolicy.UnblockedStatus,
+		DependencyBlockTarget:      a.dependencyPolicy.BlockTarget,
+		DependencyBlockTargetError: a.dependencyPolicy.BlockTargetError,
 	}
 }
 
+type taskDetailedStatusWriter interface {
+	StatusUpdateRawDetailed(context.Context, models.StatusUpdateParams) (models.TaskDependencyMutation, error)
+	StatusUpdateRawDetailedWithTx(context.Context, *sql.Tx, models.StatusUpdateParams) (models.TaskDependencyMutation, error)
+}
+
 func (a *taskEntityRepoAdapter) writeStatus(ctx context.Context, params models.StatusUpdateParams) error {
+	if detailed, ok := a.repo.(taskDetailedStatusWriter); ok {
+		return a.writeDetailedStatus(ctx, detailed, params)
+	}
 	var unblockedKeys []string
 	var err error
 	if a.tx != nil {
@@ -149,6 +168,22 @@ func (a *taskEntityRepoAdapter) writeStatus(ctx context.Context, params models.S
 		return err
 	}
 	a.unblockedKeys = unblockedKeys
+	return nil
+}
+
+func (a *taskEntityRepoAdapter) writeDetailedStatus(ctx context.Context, repo taskDetailedStatusWriter, params models.StatusUpdateParams) error {
+	var result models.TaskDependencyMutation
+	var err error
+	if a.tx != nil {
+		result, err = repo.StatusUpdateRawDetailedWithTx(ctx, a.tx, params)
+	} else {
+		result, err = repo.StatusUpdateRawDetailed(ctx, params)
+	}
+	if err != nil {
+		return err
+	}
+	a.unblockedKeys = result.UnblockedKeys
+	a.dependencyChanges = result.Changes
 	return nil
 }
 

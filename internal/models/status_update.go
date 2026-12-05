@@ -33,6 +33,30 @@ type TaskDependencyStatusPolicy struct {
 	UnblockedStatus        TaskStatus
 }
 
+// TaskDependencyChangeKind distinguishes a new hold from a release.
+type TaskDependencyChangeKind string
+
+const (
+	TaskDependencyBlocked   TaskDependencyChangeKind = "blocked"
+	TaskDependencyUnblocked TaskDependencyChangeKind = "unblocked"
+)
+
+// TaskDependencyChange identifies a dependent whose persisted state changed.
+// Services use it to refresh affected aggregates and search documents.
+type TaskDependencyChange struct {
+	TaskID    int64
+	TaskKey   string
+	FeatureID int64
+	Kind      TaskDependencyChangeKind
+}
+
+// TaskDependencyMutation retains the existing release-key order and the
+// identities needed for transaction-owned aggregate maintenance.
+type TaskDependencyMutation struct {
+	UnblockedKeys []string
+	Changes       []TaskDependencyChange
+}
+
 // DependencyHoldSelectionError retains the task workflow diagnostic for a
 // new dependency hold whose configured target cannot be selected.
 type DependencyHoldSelectionError struct {
@@ -105,6 +129,11 @@ type StatusUpdateParams struct {
 
 	// BlockedPhaseConfigured makes an empty blocked phase authoritative.
 	BlockedPhaseConfigured bool
+
+	// DependencyBlockTarget and DependencyBlockTargetError carry the caller's
+	// configured blocked-phase selection into an atomic regression cascade.
+	DependencyBlockTarget      TaskStatus
+	DependencyBlockTargetError error
 
 	// UnblockedStatus is the workflow-resolved target used when all dependency
 	// prerequisites are satisfied. An empty value retains the historical todo

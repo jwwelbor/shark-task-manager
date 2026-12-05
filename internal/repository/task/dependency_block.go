@@ -57,28 +57,36 @@ func (r *TaskRepository) ReopenTaskWithAutoBlockWithPolicyWithTx(ctx context.Con
 	if err := r.reopenTaskInTx(ctx, tx, taskID, agent, notes, policy.ReopenStatus); err != nil {
 		return fmt.Errorf("failed to reopen task: %w", err)
 	}
+	_, err = r.blockDependentsInTx(ctx, tx, taskKey, policy)
+	return err
+}
+
+// blockDependentsInTx applies dependent holds after the caller has performed
+// the root transition. It does not update or audit that root a second time.
+func (r *TaskRepository) blockDependentsInTx(ctx context.Context, tx *sql.Tx, taskKey string, policy models.TaskDependencyStatusPolicy) ([]models.TaskDependencyChange, error) {
 	if policy.BlockedPhaseConfigured && policy.BlockTarget == "" && policy.BlockTargetError == nil {
-		return nil
+		return nil, nil
 	}
 
 	// Index the epic once before recursively walking the dependency graph.
 	graph, err := loadDependencyGraph(ctx, tx, taskKey)
 	if err != nil {
-		return fmt.Errorf("failed to get dependents: %w", err)
+		return nil, fmt.Errorf("failed to get dependents: %w", err)
 	}
 	root := graph.byKey[taskKey]
 	if root == nil {
-		return fmt.Errorf("failed to get dependents: task %s has no resolvable epic", taskKey)
+		return nil, fmt.Errorf("failed to get dependents: task %s has no resolvable epic", taskKey)
 	}
 
 	visited := map[string]bool{taskKey: true}
+	var changes []models.TaskDependencyChange
 	for _, dependent := range graph.dependents(root) {
-		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, taskKey, visited, policy); err != nil {
-			return fmt.Errorf("failed to block dependent %s: %w", dependent.Key, err)
+		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, taskKey, visited, policy, &changes); err != nil {
+			return nil, fmt.Errorf("failed to block dependent %s: %w", dependent.Key, err)
 		}
 	}
 
-	return nil
+	return changes, nil
 }
 
 // reopenTaskInTx reopens a task within a transaction.
@@ -116,7 +124,7 @@ func (r *TaskRepository) reopenTaskInTx(ctx context.Context, tx *sql.Tx, taskID 
 }
 
 // blockTaskAndDependentsInTx recursively blocks a task and all its dependents within a transaction
-func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, task *models.Task, reopenedTaskKey string, visited map[string]bool, policy models.TaskDependencyStatusPolicy) error {
+func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, task *models.Task, reopenedTaskKey string, visited map[string]bool, policy models.TaskDependencyStatusPolicy, changes *[]models.TaskDependencyChange) error {
 	if visited[task.Key] || isTerminalTaskStatus(policy.TerminalStatuses, task.Status) {
 		return nil
 	}
@@ -130,10 +138,11 @@ func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql
 		if err := writeDependencyHold(ctx, tx, task, reopenedTaskKey, policy); err != nil {
 			return err
 		}
+		*changes = append(*changes, models.TaskDependencyChange{TaskID: task.ID, TaskKey: task.Key, FeatureID: task.FeatureID, Kind: models.TaskDependencyBlocked})
 	}
 
 	for _, dependent := range graph.dependents(task) {
-		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, reopenedTaskKey, visited, policy); err != nil {
+		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, reopenedTaskKey, visited, policy, changes); err != nil {
 			return err
 		}
 	}

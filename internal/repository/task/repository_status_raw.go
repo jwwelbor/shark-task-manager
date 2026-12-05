@@ -22,24 +22,32 @@ import (
 //
 // Returns the list of auto-unblocked task keys.
 func (r *TaskRepository) StatusUpdateRaw(ctx context.Context, params models.StatusUpdateParams) ([]string, error) {
+	result, err := r.StatusUpdateRawDetailed(ctx, params)
+	return result.UnblockedKeys, err
+}
+
+// StatusUpdateRawDetailed returns dependent identities alongside the legacy
+// ordered unblock keys, allowing callers to maintain affected aggregates.
+func (r *TaskRepository) StatusUpdateRawDetailed(ctx context.Context, params models.StatusUpdateParams) (models.TaskDependencyMutation, error) {
+	var empty models.TaskDependencyMutation
 	// Start transaction
 	tx, err := r.db.BeginTxContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to begin transaction: %w", err)
+		return empty, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	unblockedKeys, err := r.StatusUpdateRawWithTx(ctx, tx, params)
+	result, err := r.StatusUpdateRawDetailedWithTx(ctx, tx, params)
 	if err != nil {
-		return nil, err
+		return empty, err
 	}
 
 	// Commit transaction
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("failed to commit transaction: %w", err)
+		return empty, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
-	return unblockedKeys, nil
+	return result, nil
 }
 
 // StatusUpdateRawWithTx performs the raw status update within a caller-provided transaction.
@@ -49,41 +57,66 @@ func (r *TaskRepository) StatusUpdateRaw(ctx context.Context, params models.Stat
 //
 // Returns the list of auto-unblocked task keys.
 func (r *TaskRepository) StatusUpdateRawWithTx(ctx context.Context, tx *sql.Tx, params models.StatusUpdateParams) ([]string, error) {
+	result, err := r.StatusUpdateRawDetailedWithTx(ctx, tx, params)
+	return result.UnblockedKeys, err
+}
+
+// StatusUpdateRawDetailedWithTx performs the status and dependency mutations
+// in the caller's transaction and reports each changed dependent.
+func (r *TaskRepository) StatusUpdateRawDetailedWithTx(ctx context.Context, tx *sql.Tx, params models.StatusUpdateParams) (models.TaskDependencyMutation, error) {
+	var result models.TaskDependencyMutation
 	// Update status and timestamps
 	query, args := rawStatusUpdateQuery(params)
 
 	if err := execGuardedStatusUpdate(ctx, tx, query, args, params.Guarded); err != nil {
-		return nil, err
+		return result, err
 	}
 
 	// Create history record
 	historyID, err := insertStatusHistory(ctx, tx, params.TaskID, params.OldStatus, params.NewStatus, params.Agent, params.Notes, params.RejectionReason, params.Force)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 
 	// Create rejection note if rejection reason is provided and NoteCreator is available
 	if err := r.createRejectionNote(ctx, tx, params.TaskID, historyID, params.OldStatus, params.NewStatus, params.RejectionReason, params.Agent, params.DocumentPath); err != nil {
-		return nil, err
+		return result, err
+	}
+	return r.applyDependencyTransition(ctx, tx, params)
+}
+
+func (r *TaskRepository) applyDependencyTransition(ctx context.Context, tx *sql.Tx, params models.StatusUpdateParams) (models.TaskDependencyMutation, error) {
+	var result models.TaskDependencyMutation
+	var err error
+	policy := models.TaskDependencyStatusPolicy{
+		TerminalStatuses: params.TerminalStatuses, BlockedStatuses: params.BlockedStatuses,
+		BlockedPhaseConfigured: params.BlockedPhaseConfigured, UnblockedStatus: params.UnblockedStatus,
+		BlockTarget: params.DependencyBlockTarget, BlockTargetError: params.DependencyBlockTargetError,
+	}
+	if isTerminalTaskStatus(params.TerminalStatuses, models.TaskStatus(params.OldStatus)) && !isTerminalTaskStatus(params.TerminalStatuses, params.NewStatus) {
+		key := params.TaskKey
+		if key == "" {
+			if err := tx.QueryRowContext(ctx, "SELECT key FROM tasks WHERE id=?", params.TaskID).Scan(&key); err != nil {
+				return result, fmt.Errorf("failed to identify regressed task: %w", err)
+			}
+		}
+		result.Changes, err = r.blockDependentsInTx(ctx, tx, key, policy)
+		if err != nil {
+			return models.TaskDependencyMutation{}, fmt.Errorf("failed to block dependents: %w", err)
+		}
 	}
 
 	// Auto-unblock dependents when transitioning into a terminal status.
 	// Terminality comes from params.TerminalStatuses (resolved by the service
 	// layer from the task workflow), not a hardcoded completed/archived pair.
-	var unblockedKeys []string
 	if isTerminalTaskStatus(params.TerminalStatuses, params.NewStatus) {
-		unblockedKeys, err = r.autoUnblockDependents(ctx, tx, params.TaskKey, models.TaskDependencyStatusPolicy{
-			TerminalStatuses:       params.TerminalStatuses,
-			BlockedStatuses:        params.BlockedStatuses,
-			BlockedPhaseConfigured: params.BlockedPhaseConfigured,
-			UnblockedStatus:        params.UnblockedStatus,
-		})
+		result, err = r.autoUnblockDependentsDetailed(ctx, tx, params.TaskKey, policy)
 		if err != nil {
-			return nil, fmt.Errorf("failed to auto-unblock dependents: %w", err)
+			return models.TaskDependencyMutation{}, fmt.Errorf("failed to auto-unblock dependents: %w", err)
 		}
 	}
 
-	return unblockedKeys, nil
+	return result, nil
 }
 
 // UpdateStatusWithAction updates a task's status and returns the updated task with orchestrator action
