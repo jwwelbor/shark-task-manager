@@ -280,3 +280,5 @@ An instrumented SQLite driver counts graph-discovery queries and returned rows i
 Hosted CI run `47474817427` on `328f47fe` passed all required checks. Its success covers that exact head; later production correction `04ed67ab` and test-only successors have their own focused evidence and need a successor hosted result.
 
 The feature batch's post-commit index list now sorts by entity type and ID before deduplication, matching F17. A focused test verifies the ordering, duplicate removal, and continued attempts when indexing reports failures. Lint passes; real FTS and transaction rollback checks are recorded above, with the remaining multi-dependent rebuild scenario still open.
+
+A production-wired task transition with two dependency-held children now exercises the real search repository. Injecting an index failure for the first child records a warning without changing the successful result or committed task statuses; the second child's exact-key search returns its new status. Rebuilding the index repairs the first child's search result. The focused test passes.
