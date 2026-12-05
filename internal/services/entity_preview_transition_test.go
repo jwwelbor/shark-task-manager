@@ -49,3 +49,15 @@ func TestB100PreviewResearchValidReportContinuesWithoutWrites(t *testing.T) {
 	require.NoError(t, err)
 	rig.requireNoWrite(t)
 }
+
+func TestB100PreviewBackwardUsesProjectedSourceAndReason(t *testing.T) {
+	rig := newPreservationRig("draft")
+	svc := rig.wire(NewEntityService(newTestEpicWorkflowServiceForBackward(t)).ForLevel("epic"))
+	err := svc.ValidatePreviewTransition(context.Background(), rig, models.EntityTypeEpic, "E16", "active", "draft", TransitionOptions{}, DefaultTransitionFeatures())
+	require.ErrorIs(t, err, ErrReasonRequired)
+	require.ErrorContains(t, err, "backward transition from 'active' to 'draft' requires --reason flag")
+	rig.requireNoWrite(t)
+	err = svc.ValidatePreviewTransition(context.Background(), rig, models.EntityTypeEpic, "E16", "active", "draft", TransitionOptions{Reason: "cascade completion: all child work terminal"}, DefaultTransitionFeatures())
+	require.NoError(t, err)
+	rig.requireNoWrite(t)
+}
