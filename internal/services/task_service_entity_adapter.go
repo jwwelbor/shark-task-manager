@@ -87,6 +87,7 @@ func (a *taskEntityRepoAdapter) UpdateStatus(ctx context.Context, id int64, stat
 	// The classification and history source must still be the stored source
 	// when the update executes, even without the optional replay ledger.
 	params.Guarded = true
+	params.ExactSourceStatus = true
 	err = a.writeStatus(ctx, params)
 	if errors.Is(err, models.ErrGuardedUpdateStale) {
 		return ErrAdvanceGuardStaleFromStatus
@@ -109,6 +110,7 @@ func (a *taskEntityRepoAdapter) UpdateStatusIfCurrent(ctx context.Context, id in
 	}
 	params := a.statusParams(id, task, expectedCurrentStatus, newStatus)
 	params.Guarded = true
+	params.ExactSourceStatus = true
 	err = a.writeStatus(ctx, params)
 	if errors.Is(err, models.ErrGuardedUpdateStale) {
 		return false, nil

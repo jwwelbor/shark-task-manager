@@ -203,7 +203,11 @@ func rawStatusUpdateQuery(params models.StatusUpdateParams) (string, []interface
 	query += " WHERE id = ?"
 	args = append(args, params.TaskID)
 	if params.Guarded {
-		query += " AND lower(status) = lower(?)"
+		if params.ExactSourceStatus {
+			query += " AND status = ? COLLATE BINARY"
+		} else {
+			query += " AND lower(status) = lower(?)"
+		}
 		args = append(args, params.OldStatus)
 	}
 	return query, args

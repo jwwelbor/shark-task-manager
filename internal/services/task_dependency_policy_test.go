@@ -128,6 +128,7 @@ func verifyTaskDependencyAdapterPolicy(t *testing.T, holds string) {
 	}
 	for _, p := range captured {
 		require.True(t, p.Guarded, "both writer paths protect the observed source")
+		require.True(t, p.ExactSourceStatus, "service writers preserve the observed spelling")
 		require.True(t, p.BlockedPhaseConfigured)
 		require.ElementsMatch(t, blocked, p.BlockedStatuses)
 		require.ElementsMatch(t, []string{"shipped", "legacy_done"}, p.TerminalStatuses)

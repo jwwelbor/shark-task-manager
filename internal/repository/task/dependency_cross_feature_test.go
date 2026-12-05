@@ -215,3 +215,17 @@ func verifyStaleDependencyRegression(t *testing.T, transactionOwned bool) {
 	require.Equal(t, 2, rootCount)
 	require.Equal(t, 1, dependentCount)
 }
+
+func TestTaskStatusWriteExactObservedSourceRejectsCaseOnlyRace(t *testing.T) {
+	ctx := context.Background()
+	s := newSplitFixture(t, nil)
+	root := s.task(t, "T-E91-F01-001", "root", "SHIPPED", 5, nil)
+	params := models.StatusUpdateParams{TaskID: root.ID, TaskKey: root.Key, OldStatus: "shipped", NewStatus: "active", Guarded: true, ExactSourceStatus: true, TerminalStatuses: []string{"shipped"}}
+	_, err := s.repo.StatusUpdateRaw(ctx, params)
+	require.ErrorIs(t, err, models.ErrGuardedUpdateStale)
+	require.Equal(t, models.TaskStatus("SHIPPED"), selectionSnapshots(t, s, root)[0].Status)
+	requireNoSelectionHistory(t, s, root)
+	params.ExactSourceStatus = false
+	_, err = s.repo.StatusUpdateRaw(ctx, params)
+	require.NoError(t, err)
+}

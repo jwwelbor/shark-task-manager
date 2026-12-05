@@ -150,9 +150,15 @@ type StatusUpdateParams struct {
 	UnblockedStatus TaskStatus
 
 	// Guarded, when true, makes the UPDATE conditional on the row's current
-	// status still matching OldStatus (case-insensitive), evaluated atomically
+	// status still matching OldStatus (case-insensitive unless ExactSourceStatus
+	// is set), evaluated atomically
 	// as part of the single UPDATE statement rather than a separate read. Used
 	// for advance_guard compare-and-swap semantics; see
 	// TaskRepository.StatusUpdateRawWithTx and ErrGuardedUpdateStale.
 	Guarded bool
+
+	// ExactSourceStatus requires byte-for-byte source matching when Guarded is
+	// set. Service transitions use the observed stored spelling for history.
+	// Legacy guarded repository callers retain case-insensitive matching.
+	ExactSourceStatus bool
 }
