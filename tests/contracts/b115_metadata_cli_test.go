@@ -73,3 +73,27 @@ func checkB115MetadataCLI(t *testing.T, c b119CLI, db *sql.DB, unified bool, var
 	require.Equal(t, beforeEntityHistory, afterEntityHistory)
 	require.Equal(t, beforeProgress, afterProgress)
 }
+
+func TestB115MetadataCLISizeSetClearAndOmit(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	c.success(t, "task", "create", "E01", "F01", "Size fixture")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	for _, unified := range []bool{false, true} {
+		args := []string{"task", "update", "T-E01-F01-001"}
+		if unified {
+			args = []string{"update", "T-E01-F01-001"}
+		}
+		c.success(t, append(append([]string{}, args...), "--size=L")...)
+		var size sql.NullInt64
+		require.NoError(t, db.QueryRow(`SELECT size FROM tasks WHERE key='T-E01-F01-001'`).Scan(&size))
+		require.Equal(t, sql.NullInt64{Int64: 5, Valid: true}, size)
+		c.success(t, append(append([]string{}, args...), "--title=unchanged size")...)
+		require.NoError(t, db.QueryRow(`SELECT size FROM tasks WHERE key='T-E01-F01-001'`).Scan(&size))
+		require.Equal(t, sql.NullInt64{Int64: 5, Valid: true}, size)
+		c.success(t, append(append([]string{}, args...), "--size=clear")...)
+		require.NoError(t, db.QueryRow(`SELECT size FROM tasks WHERE key='T-E01-F01-001'`).Scan(&size))
+		require.False(t, size.Valid)
+	}
+}
