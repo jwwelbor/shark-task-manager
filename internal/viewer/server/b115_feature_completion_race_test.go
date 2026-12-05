@@ -15,6 +15,7 @@ import (
 
 type completionRaceConnector struct {
 	path      string
+	match     string
 	afterRead func()
 }
 
@@ -24,11 +25,12 @@ func (c completionRaceConnector) Connect(context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &completionRaceConn{Conn: conn, afterRead: c.afterRead}, nil
+	return &completionRaceConn{Conn: conn, match: c.match, afterRead: c.afterRead}, nil
 }
 
 type completionRaceConn struct {
 	driver.Conn
+	match     string
 	afterRead func()
 }
 
@@ -43,7 +45,11 @@ func (c *completionRaceConn) QueryContext(ctx context.Context, query string, arg
 	if err != nil {
 		return nil, err
 	}
-	if c.afterRead != nil && strings.Contains(query, "SELECT id, key, status FROM tasks WHERE feature_id") {
+	match := c.match
+	if match == "" {
+		match = "SELECT id, key, status FROM tasks WHERE feature_id"
+	}
+	if c.afterRead != nil && strings.Contains(query, match) {
 		callback := c.afterRead
 		c.afterRead = nil
 		return &completionRaceRows{Rows: rows, afterRead: callback}, nil
