@@ -55,7 +55,7 @@ func newB116CLIFixture(t *testing.T, binary, action, reply string) b116CLIFixtur
 	require.NoError(t, os.WriteFile(path, []byte(before+"  development:\n"+tail), 0600))
 	f.shark(t, "status", "set", "E01-F01-001", "development", "--force", "--reason", "fixture setup")
 	script := "#!/bin/sh\nset -eu\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = --model ]; then shift; printf \"%s\\n\" \"$1\" > \"$B116_MODEL\"; fi; shift; done\nprintf 'call\\n' >> \"$B116_CALLS\"\n[ \"$(wc -l < \"$B116_CALLS\")\" -eq 1 ] || exit 88\nprintf '%s\\n' \"$B116_REPLY\"\n"
-	require.NoError(t, os.WriteFile(filepath.Join(f.workerDir, "claude"), []byte(script), 0700))
+	b106WriteWorker(t, filepath.Join(f.workerDir, "claude"), script)
 	t.Setenv("B116_CALLS", f.count)
 	t.Setenv("B116_REPLY", reply)
 	t.Setenv("B116_MODEL", filepath.Join(f.workerDir, "model"))

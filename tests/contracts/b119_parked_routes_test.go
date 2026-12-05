@@ -113,7 +113,11 @@ func checkB119ParkedResult(t *testing.T, binary, caller string, tc b119ParkedCas
 	}
 	resultErr := b119ApplyParkedResult(t, c, worker, caller, payload)
 	if tc.wantError != "" {
-		require.Contains(t, resultErr, tc.wantError)
+		want := tc.wantError
+		if caller == "structured" && strings.Contains(want, "from research") {
+			want = "research transition failed"
+		}
+		require.Contains(t, resultErr, want)
 		c.requireFeatureStatus(t, tc.source)
 		require.Equal(t, before, c.history(t))
 		return

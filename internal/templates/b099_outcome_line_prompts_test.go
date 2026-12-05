@@ -3,6 +3,7 @@ package templates_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -47,6 +48,30 @@ func TestB099_A9_LegacyWorkerPromptsAskForTheOutcomeLine(t *testing.T) {
 
 			b110PromptContains(t, out, "prompts.outcome-line", "RECOMMENDED OUTCOME, then a colon, a space and one outcome word")
 			b110PromptContains(t, out, "prompts.hold-warning", "a runner holds a reply without it as blocked")
+		})
+	}
+}
+
+func TestB099_A9_QuestionRespondersUseTheSeparateHandoff(t *testing.T) {
+	root := workflow.NewService(t.TempDir())
+	question := root.ForLevel(workflow.LevelQuestion)
+	renderer, err := templates.NewOrchestratorRenderer("../../internal/sharkdata/default_data/prompts")
+	require.NoError(t, err)
+
+	for _, status := range []string{"open", "answering"} {
+		t.Run(status, func(t *testing.T) {
+			step, ok := question.GetWorkflow().Steps[status]
+			require.True(t, ok, "Question responder status must be present")
+			require.Equal(t, "question/respond.md", step.Prompt)
+
+			out, err := renderer.Render(step.Prompt, map[string]string{
+				"key":               "Q001",
+				"current_responder": "alice",
+				"summary":           "Review the proposed change",
+			})
+			require.NoError(t, err)
+			assert.Contains(t, out, "QUESTION_RESPONSE_JSON:")
+			assert.NotContains(t, out, "RECOMMENDED OUTCOME:")
 		})
 	}
 }
