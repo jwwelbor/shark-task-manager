@@ -80,7 +80,7 @@ func (c *AggregateMutationCoordinator) refreshDependencyFeatureSet(ctx context.C
 }
 
 func selectTaskEpicTrigger(current cascadeTrigger, selected bool, feature taskFeatureRefresh) (cascadeTrigger, bool) {
-	if selected || !feature.reopened {
+	if !feature.reopened || (selected && current.triggerKey <= feature.key) {
 		return current, selected
 	}
 	return cascadeTrigger{triggerKey: feature.key, triggerKind: "regression", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.epicID}, true

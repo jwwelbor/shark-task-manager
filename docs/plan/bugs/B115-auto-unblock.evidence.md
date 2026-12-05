@@ -252,3 +252,5 @@ Task dependency validation, feature cascade selection, and feature hierarchy sel
 ## Task transition HTTP error projection (incremental)
 
 The task and viewer task-transition routes now share a narrow projection for `DependencyHoldSelectionError`: wrapped typed errors return HTTP 409 with the task diagnostic, without exposing outer wrapper details. Route tests also prove an untyped lookalike retains each route's existing generic 500. The focused tests and lint passed. Feature-command projection, real selector ambiguity through these routes, and the remaining caller/error matrix remain open.
+
+Incremental review of the aggregate trigger selector found that database ID order could select a reopened feature other than the lowest key. The selector now compares reopened feature keys; a focused test checks reverse ID/key order and a non-reopened control. Focused aggregate and cascade service tests pass.
