@@ -73,7 +73,8 @@ func (s *EntityService) validateResearchTransition(ctx context.Context, entityTy
 		}
 	}
 	if err := research.ValidateEntityAtContext(ctx, root, artifactRoot, entity); err != nil {
-		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
+		rejection := fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
+		return markResearchRejection(ctx, entity, err, rejection)
 	}
 	return nil
 }
@@ -87,7 +88,8 @@ func (s *EntityService) validateCheckoutResearch(ctx context.Context, entityType
 	}
 	defer func() { _ = handle.Close() }() // Read-only handle.
 	if err := research.ValidateEntityInRoot(ctx, root, binding.Root, handle, entity); err != nil {
-		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
+		rejection := fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
+		return markResearchRejection(ctx, entity, err, rejection)
 	}
 	return nil
 }
