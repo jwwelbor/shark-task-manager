@@ -76,6 +76,23 @@ func TestB106_O2_KickbackPreflightErrorIsBounded(t *testing.T) {
 	require.NotContains(t, got, "private-status-marker")
 }
 
+func TestB106_GateErrorsKeepSafeActionableCategories(t *testing.T) {
+	private := errors.New("private-worker-marker")
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("wrapped: %w", &services.ResearchTransitionError{Err: private}), "research transition failed; inspect the research source and retry"},
+		{fmt.Errorf("private-worker-marker: %w", services.ErrParkingExitNotAllowed), "parking exit not allowed; resume the parked status or use --force with --reason"},
+		{fmt.Errorf("private-worker-marker: %w", services.ErrParkingResumeUnresolved), "parking resume is unresolved; inspect status history or use --force with --reason"},
+		{private, "GateResult v1 ingestion failed"},
+	} {
+		got := safeGateDispatchError(tc.err)
+		require.Equal(t, tc.want, got)
+		require.NotContains(t, got, "private-worker-marker")
+	}
+}
+
 func b106SpawnActionAt(onlyStatus string) *MockActionService {
 	return &MockActionService{GetStatusActionPopulatedFunc: func(_ context.Context, status string, _ map[string]string) (*config.PopulatedAction, error) {
 		if status != onlyStatus {

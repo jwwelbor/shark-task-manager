@@ -160,12 +160,13 @@ func helperBoth(args []string) {
 // helperCommand returns an exec.Cmd pointing at the test binary's TestHelperProcess.
 func helperCommand(t *testing.T, action string, args ...string) func(ctx context.Context, name string, a ...string) *exec.Cmd {
 	t.Helper()
+	coverageDir := t.TempDir()
 	return func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 		cs := []string{"-test.run=TestHelperProcess", "--"}
 		cs = append(cs, action)
 		cs = append(cs, args...)
 		cmd := exec.CommandContext(ctx, os.Args[0], cs...)
-		cmd.Env = []string{"GO_TEST_HELPER_PROCESS=1"}
+		cmd.Env = []string{"GO_TEST_HELPER_PROCESS=1", "GOCOVERDIR=" + coverageDir}
 		return cmd
 	}
 }

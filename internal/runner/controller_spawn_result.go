@@ -190,6 +190,16 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 }
 
 func safeGateDispatchError(err error) string {
+	var researchErr *services.ResearchTransitionError
+	if errors.As(err, &researchErr) {
+		return "research transition failed; inspect the research source and retry"
+	}
+	if errors.Is(err, services.ErrParkingExitNotAllowed) {
+		return "parking exit not allowed; resume the parked status or use --force with --reason"
+	}
+	if errors.Is(err, services.ErrParkingResumeUnresolved) {
+		return "parking resume is unresolved; inspect status history or use --force with --reason"
+	}
 	var envelopeErr *workercontrol.ValidationError
 	if errors.As(err, &envelopeErr) {
 		return fmt.Sprintf("invalid worker-control envelope (%s)", envelopeErr.Class)
@@ -261,14 +271,19 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		RunID:      stage.opts.RunID,
 	})
 	hold := outcomeKey == blockedOutcome
-	if role, eligible := c.legacyReworkRole(stage.opts.EntityType, stepInfo, outcomeKey, held, targetStatus); eligible &&
-		!c.stopsRun(stage.opts.EntityType, stage.status, transResult.ToStatus, hold) {
-		c.observeReplyRework(ctx, reworkRoute{
-			stage: stage.stageRun, action: stage.action.Action, outcome: outcomeKey, role: role,
-			configured: targetStatus, applied: transResult.ToStatus,
-		}, dispatchResult.Reply())
-	}
+	c.observeLegacyRework(ctx, stage, stepInfo, dispatchResult, targetStatus, transResult.ToStatus, outcomeKey, held, hold)
 	return c.continueFrom(stage.stageRun, transResult.ToStatus, hold)
+}
+
+func (c *RunController) observeLegacyRework(ctx context.Context, stage spawnStage, step *services.NextStatusInfo, result *DispatchResult, target, applied, outcome string, held, hold bool) {
+	role, eligible := c.legacyReworkRole(stage.opts.EntityType, step, outcome, held, target)
+	if !eligible || c.stopsRun(stage.opts.EntityType, stage.status, applied, hold) {
+		return
+	}
+	c.observeReplyRework(ctx, reworkRoute{
+		stage: stage.stageRun, action: stage.action.Action, outcome: outcome, role: role,
+		configured: target, applied: applied,
+	}, result.Reply())
 }
 
 // observeReplyRework observes a rework route taken from a legacy reply. The

@@ -207,7 +207,7 @@ func TestB106_A6_SuccessTranscriptAndSummaryAreRaw(t *testing.T) {
 	path := filepath.Join(root, relPathFor("b106-success", b099Key, 1, "in_progress", "anthropic"))
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.True(t, strings.HasSuffix(string(content), "---STDOUT---\n"+raw+"\n---STDERR---\n"))
+	require.True(t, strings.HasSuffix(string(content), "---STDOUT---\n"+raw+"\n---STDERR---\n"), "%q", content)
 }
 
 func TestB106_A2_InvalidUTF8EnvelopeRejected(t *testing.T) {

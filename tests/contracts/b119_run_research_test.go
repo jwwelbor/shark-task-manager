@@ -123,7 +123,7 @@ printf '%s' "$B119_WORKER_PAYLOAD"
 exit "$B119_WORKER_EXIT"
 `
 	for _, name := range []string{"claude", "codex"} {
-		require.NoError(t, os.WriteFile(filepath.Join(c.recorder, name), []byte(script), 0o700))
+		b106WriteWorker(t, filepath.Join(c.recorder, name), script)
 	}
 }
 
