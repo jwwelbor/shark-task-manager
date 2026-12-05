@@ -270,6 +270,7 @@ func TestB100OtherRunnerCallersRejectParkingBeforeConditionalWrite(t *testing.T)
 
 func b100CallerWriteRace(t *testing.T, action string, enabled bool) {
 	t.Helper()
+	logs := captureSlog(t)
 	ctx := context.Background()
 	wf := workflow.NewService(b117WorkflowRoot(t, false))
 	raw := test.NewIsolatedTestDB(t)
@@ -299,10 +300,13 @@ func b100CallerWriteRace(t *testing.T, action string, enabled bool) {
 	}
 	ctrl, err := NewRunController(deps)
 	require.NoError(t, err)
-	result, err := ctrl.Run(ctx, b117RunKey, RunOptions{EntityType: "task", SessionID: "s"})
+	result, err := ctrl.Run(ctx, b117RunKey, RunOptions{EntityType: "task", SessionID: "s", Observability: obsEnabled(0)})
 	require.NoError(t, err)
 	require.Equal(t, "failed", result.Outcome, "%+v", result)
 	require.Contains(t, result.Error, services.ErrAdvanceGuardStaleFromStatus.Error())
+	events := parseEvents(t, logs)
+	require.Empty(t, eventsByMsg(events, "run.stage.complete"))
+	require.Empty(t, eventsByMsg(events, "run.stage.transition"))
 	require.True(t, race.observed.Guarded)
 	require.Equal(t, "development", race.observed.OldStatus)
 	var status string
