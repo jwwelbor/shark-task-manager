@@ -3,6 +3,9 @@ package runner
 import (
 	"context"
 	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -31,7 +34,7 @@ func (r *b100GuardLockRepo) StatusUpdateRawWithTx(ctx context.Context, tx *sql.T
 
 func TestB100GuardedAggregateSerializesCompetingTaskWrite(t *testing.T) {
 	ctx := context.Background()
-	wf := workflow.NewService(b117WorkflowRoot(t, false))
+	wf := b100UniqueOutcomeWorkflow(t)
 	raw := test.NewIsolatedTestDB(t)
 	db := repository.NewDB(raw)
 	epicRepo, featureRepo, tasks := repository.NewEpicRepository(db), repository.NewFeatureRepository(db), repository.NewTaskRepository(db)
@@ -41,6 +44,24 @@ func TestB100GuardedAggregateSerializesCompetingTaskWrite(t *testing.T) {
 	require.NoError(t, featureRepo.Create(ctx, feature))
 	task := &models.Task{BaseEntity: models.BaseEntity{Key: b117RunKey, Title: "Task"}, FeatureID: feature.ID, Status: "development", Priority: 5}
 	require.NoError(t, tasks.Create(ctx, task))
+	b100AssertGuardLock(t, ctx, wf, raw, db, tasks, task)
+}
+
+func b100UniqueOutcomeWorkflow(t *testing.T) *workflow.Service {
+	t.Helper()
+	root := b117WorkflowRoot(t, false)
+	path := filepath.Join(root, "workflow", "task.yaml")
+	routes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	uniqueOutcome := strings.Replace(string(routes), ", verified: completed", "", 1)
+	require.NotEqual(t, string(routes), uniqueOutcome)
+	require.NoError(t, os.WriteFile(path, []byte(uniqueOutcome), 0o600))
+	config.ClearWorkflowCache()
+	return workflow.NewService(root)
+}
+
+func b100AssertGuardLock(t *testing.T, ctx context.Context, wf *workflow.Service, raw *sql.DB, db *repository.DB, tasks *repository.TaskRepository, task *models.Task) {
+	t.Helper()
 	competitor, err := raw.Conn(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = competitor.Close() })
