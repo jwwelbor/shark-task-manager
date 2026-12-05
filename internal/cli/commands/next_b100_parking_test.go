@@ -22,11 +22,13 @@ type b100WriteRecorder struct {
 	status  string
 	writes  []string
 	reasons []string
+	opts    []services.TransitionOptions
 }
 
 func (r *b100WriteRecorder) TransitionStatus(_ context.Context, _, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
 	r.writes = append(r.writes, target)
 	r.reasons = append(r.reasons, opts.Reason)
+	r.opts = append(r.opts, opts)
 	r.status = target
 	return &services.TransitionResult{ToStatus: target}, nil
 }
@@ -102,6 +104,8 @@ func TestB100_KeyedNext_CascadeFromNonParkingStillAdvances(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"alpha"}, recorder.writes)
 	assert.Equal(t, []string{"cascade completion: all child work terminal"}, recorder.reasons)
+	require.Len(t, recorder.opts, 1)
+	assert.Equal(t, "active", recorder.opts[0].ExpectedSource)
 }
 
 // TC-B100-C4: advance_status without an agent on a parking step (validator
@@ -126,4 +130,6 @@ func TestB100_KeyedNext_AdvancePlaceholderFromNonParkingStillAdvances(t *testing
 	require.NoError(t, err)
 	require.NotEmpty(t, recorder.writes, "nonparking placeholder still transitions")
 	assert.Empty(t, recorder.reasons[0], "agentless advance keeps empty ordinary options")
+	require.NotEmpty(t, recorder.opts)
+	assert.Equal(t, "active", recorder.opts[0].ExpectedSource)
 }
