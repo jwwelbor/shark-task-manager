@@ -31,7 +31,7 @@ func TestB116CLICascadeHeldChildDoesNotPreventSibling(t *testing.T) {
 	f.shark(t, "status", "set", "E01-F01-002", "development", "--force", "--reason", "fixture setup")
 	f.shark(t, "status", "set", "E01-F01", "active", "--force", "--reason", "fixture setup")
 	script := "#!/bin/sh\nset -eu\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = --model ]; then shift; printf \"%s\\n\" \"$1\" >> \"$B116_MODEL\"; fi; shift; done\nprintf 'call\\n' >> \"$B116_CALLS\"\ncase $(wc -l < \"$B116_CALLS\") in\n1) printf 'RECOMMENDED OUTCOME: blocked\\n';;\n2) printf 'RECOMMENDED OUTCOME: pass\\n';;\n*) exit 88;;\nesac\n"
-	require.NoError(t, os.WriteFile(filepath.Join(f.workerDir, "claude"), []byte(script), 0700))
+	b106WriteWorker(t, filepath.Join(f.workerDir, "claude"), script)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "run", "E01-F01", "--db", f.db, "--json")
