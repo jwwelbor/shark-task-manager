@@ -135,3 +135,34 @@ func TestB115AliasFeatureCompletionRollsBackOnSiblingRefreshFailure(t *testing.T
 	require.NoError(t, db.QueryRow(`SELECT status FROM entity_search_fts WHERE entity_type='task' AND key='T-E01-F02-001'`).Scan(&afterIndex))
 	require.Equal(t, beforeIndex, afterIndex)
 }
+
+func TestB115FeatureBatchTraversesProtectedChildToOtherFeature(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	c.success(t, "feature", "create", "E01", "Dependent feature", "--status=active")
+	c.success(t, "task", "create", "E01", "F01", "Root")
+	c.success(t, "task", "create", "E01", "F01", "Protected child")
+	c.success(t, "task", "create", "E01", "F02", "External dependent")
+	c.success(t, "task", "link", "T-E01-F01-002", "--depends-on", "T-E01-F01-001")
+	c.success(t, "task", "link", "T-E01-F02-001", "--depends-on", "T-E01-F01-002")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`UPDATE tasks SET status='legacy_done' WHERE key='T-E01-F01-001'`)
+	require.NoError(t, err)
+	wf := strings.Replace(b115AmbiguousCompletionWorkflow, "terminal: true}", "terminal: true, aliases: [legacy_done]}", 1)
+	wf = strings.Replace(wf, "hold_one: {phase: blocked,", "hold_one: {phase: blocked, primary: true,", 1)
+	b119Write(t, c.dir, "shark-data/workflow/task.yaml", wf)
+	b119Write(t, c.dir, ".sharkconfig.json", `{"workflow_config":"shark-data/workflow","database":{"backend":"sqlite","url":"fixture.db"}}`)
+	c.success(t, "feature", "complete", "E01-F01", "--force")
+	var status string
+	var reason sql.NullString
+	require.NoError(t, db.QueryRow(`SELECT status,blocked_reason FROM tasks WHERE key='T-E01-F01-002'`).Scan(&status, &reason))
+	require.Equal(t, "completed", status)
+	require.False(t, reason.Valid)
+	require.NoError(t, db.QueryRow(`SELECT status,blocked_reason FROM tasks WHERE key='T-E01-F02-001'`).Scan(&status, &reason))
+	require.Equal(t, "hold_one", status)
+	require.Equal(t, "Prerequisite task T-E01-F01-001 was reopened", reason.String)
+	var audits int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND notes='Force-completed via feature cascade'`).Scan(&audits))
+	require.Equal(t, 1, audits)
+}

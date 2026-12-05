@@ -70,3 +70,32 @@ func TestBatchDependenciesProtectExplicitTargetsAndDeduplicateHolds(t *testing.T
 	requireNoSelectionHistory(t, s, protected)
 	requireDependencyHold(t, s, dependent, persisted[1], "dependency_hold", "Prerequisite task T-E91-F01-001 was reopened")
 }
+
+func TestBatchRegressionTraversesProtectedNonterminalChild(t *testing.T) {
+	ctx := context.Background()
+	s := newSplitFixture(t, nil)
+	root := s.task(t, "T-E91-F01-001", "root", "shipped", 5, nil)
+	intermediary := s.task(t, "T-E91-F01-002", "intermediary", "active", 5, nil)
+	linkDependency(t, s, intermediary.ID, root.ID)
+	other := &models.Feature{BaseEntity: models.BaseEntity{Key: "E91-F02", Title: "Other"}, EpicID: s.feat.EpicID, Status: models.FeatureStatusActive}
+	require.NoError(t, feature.NewFeatureRepository(s.db).Create(ctx, other))
+	dependent := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E91-F02-001", Title: "Dependent"}, FeatureID: other.ID, Status: "active", Priority: 5}
+	require.NoError(t, s.repo.Create(ctx, dependent))
+	linkDependency(t, s, dependent.ID, intermediary.ID)
+	tx, err := s.db.BeginTxContext(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.Exec(`UPDATE tasks SET status='completed' WHERE id IN (?,?)`, root.ID, intermediary.ID)
+	require.NoError(t, err)
+	result, err := s.repo.ApplyTaskDependencyTransitionsWithTx(ctx, tx, []models.TaskStatusTransition{
+		{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "shipped", To: "completed"},
+		{TaskID: intermediary.ID, TaskKey: intermediary.Key, FeatureID: intermediary.FeatureID, From: "active", To: "completed"},
+	}, []string{root.Key, intermediary.Key}, configuredSelectionPolicy())
+	require.NoError(t, err)
+	require.Equal(t, []models.TaskDependencyChange{{TaskID: dependent.ID, TaskKey: dependent.Key, FeatureID: other.ID, Kind: models.TaskDependencyBlocked}}, result.Changes)
+	require.NoError(t, tx.Commit())
+	persisted := selectionSnapshots(t, s, intermediary, dependent)
+	require.Equal(t, models.TaskStatus("completed"), persisted[0].Status)
+	requireNoSelectionHistory(t, s, intermediary)
+	requireDependencyHold(t, s, dependent, persisted[1], "dependency_hold", "Prerequisite task T-E91-F01-001 was reopened")
+}

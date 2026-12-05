@@ -86,12 +86,9 @@ func (r *TaskRepository) blockDependentsFromGraph(ctx context.Context, tx *sql.T
 	}
 
 	visited := map[string]bool{taskKey: true}
-	for key := range excluded {
-		visited[key] = true
-	}
 	var changes []models.TaskDependencyChange
 	for _, dependent := range graph.dependents(root) {
-		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, taskKey, visited, policy, &changes); err != nil {
+		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, taskKey, visited, excluded, policy, &changes); err != nil {
 			return nil, fmt.Errorf("failed to block dependent %s: %w", dependent.Key, err)
 		}
 	}
@@ -134,7 +131,7 @@ func (r *TaskRepository) reopenTaskInTx(ctx context.Context, tx *sql.Tx, taskID 
 }
 
 // blockTaskAndDependentsInTx recursively blocks a task and all its dependents within a transaction
-func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, task *models.Task, reopenedTaskKey string, visited map[string]bool, policy models.TaskDependencyStatusPolicy, changes *[]models.TaskDependencyChange) error {
+func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, task *models.Task, reopenedTaskKey string, visited, protected map[string]bool, policy models.TaskDependencyStatusPolicy, changes *[]models.TaskDependencyChange) error {
 	if visited[task.Key] || isTerminalTaskStatus(policy.TerminalStatuses, task.Status) {
 		return nil
 	}
@@ -144,7 +141,7 @@ func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql
 		return nil
 	}
 
-	if !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, task.Status) {
+	if !protected[task.Key] && !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, task.Status) {
 		if err := writeDependencyHold(ctx, tx, task, reopenedTaskKey, policy); err != nil {
 			return err
 		}
@@ -159,7 +156,7 @@ func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql
 	}
 
 	for _, dependent := range graph.dependents(task) {
-		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, reopenedTaskKey, visited, policy, changes); err != nil {
+		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, reopenedTaskKey, visited, protected, policy, changes); err != nil {
 			return err
 		}
 	}
