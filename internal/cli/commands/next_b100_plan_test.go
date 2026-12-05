@@ -5,6 +5,8 @@ package commands
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -153,6 +155,9 @@ func TestB100_KeyedPlan_PromptPlaceholdersCarryVirtualStatus(t *testing.T) {
 	assert.Empty(t, recorder.writes)
 	assert.True(t, strings.HasSuffix(resp.Prompt, "Work the code_review step"), "virtual status rendered into the prompt")
 	assert.Contains(t, seen, "code_review=code_review")
+	sum := sha256.Sum256([]byte(resp.Prompt))
+	assert.Equal(t, hex.EncodeToString(sum[:]), resp.PromptSHA256)
+	assert.Equal(t, len([]byte(resp.Prompt)), resp.PromptBytes)
 }
 
 func TestB100KeyedPlanUsesPreviewValidator(t *testing.T) {
