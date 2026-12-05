@@ -53,6 +53,7 @@ func TestB115FeatureCompletionRegressesStoredTerminalAlias(t *testing.T) {
 	var audits int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND old_status='legacy_done' AND new_status='completed'`).Scan(&audits))
 	require.Equal(t, 1, audits)
+	assertB115AliasBatchRecovery(t, c, db)
 }
 
 func assertB115AliasCompletionRefused(t *testing.T, c b119CLI, db *sql.DB) {
@@ -197,4 +198,22 @@ func TestB115NonterminalFeatureBatchDoesNotChangeDependentHolds(t *testing.T) {
 	var after int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id IN (SELECT id FROM tasks WHERE feature_id=(SELECT id FROM features WHERE key='E01-F02'))`).Scan(&after))
 	require.Equal(t, before, after)
+}
+
+func assertB115AliasBatchRecovery(t *testing.T, c b119CLI, db *sql.DB) {
+	t.Helper()
+	c.success(t, "status", "set", "T-E01-F01-001", "shipped", "--force", "--reason=recovered")
+	var status string
+	var reason sql.NullString
+	var at sql.NullString
+	require.NoError(t, db.QueryRow(`SELECT status,blocked_reason,blocked_at FROM tasks WHERE key='T-E01-F02-001'`).Scan(&status, &reason, &at))
+	require.Equal(t, "draft", status)
+	require.False(t, reason.Valid)
+	require.False(t, at.Valid)
+	var audits int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F02-001') AND old_status='hold_one' AND new_status='draft'`).Scan(&audits))
+	require.Equal(t, 1, audits)
+	var indexed string
+	require.NoError(t, db.QueryRow(`SELECT status FROM entity_search_fts WHERE entity_type='task' AND key='T-E01-F02-001'`).Scan(&indexed))
+	require.Equal(t, "draft", indexed)
 }

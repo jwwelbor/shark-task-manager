@@ -110,3 +110,36 @@ func assertB115AliasRecoveryHistory(t *testing.T, db *sql.DB, terminal bool) {
 		require.Zero(t, recoveryAudits)
 	}
 }
+
+func TestB115SameTargetKeepsStoredTerminalAliasWithoutCascade(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	c.success(t, "task", "create", "E01", "F01", "Root")
+	c.success(t, "task", "create", "E01", "F01", "Dependent")
+	c.success(t, "task", "link", "T-E01-F01-002", "--depends-on", "T-E01-F01-001")
+	b119Write(t, c.dir, "shark-data/workflow/task.yaml", b115AliasTaskWorkflow)
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`UPDATE tasks SET status='legacy_done' WHERE key='T-E01-F01-001'`)
+	require.NoError(t, err)
+	var before int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&before))
+	out := c.success(t, "status", "set", "T-E01-F01-001", "completed", "--force")
+	var result struct {
+		Status  string `json:"status"`
+		Changed bool   `json:"changed"`
+	}
+	require.NoError(t, json.Unmarshal(out, &result))
+	require.Equal(t, "legacy_done", result.Status)
+	require.False(t, result.Changed)
+	var status string
+	var reason sql.NullString
+	require.NoError(t, db.QueryRow(`SELECT status FROM tasks WHERE key='T-E01-F01-001'`).Scan(&status))
+	require.Equal(t, "legacy_done", status)
+	require.NoError(t, db.QueryRow(`SELECT status,blocked_reason FROM tasks WHERE key='T-E01-F01-002'`).Scan(&status, &reason))
+	require.Equal(t, "draft", status)
+	require.False(t, reason.Valid)
+	var after int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&after))
+	require.Equal(t, before, after)
+}
