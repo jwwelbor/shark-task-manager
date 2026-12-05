@@ -424,6 +424,13 @@ func (s *QuestionService) TransitionStatus(ctx context.Context, key, targetStatu
 		return result, nil
 	}
 
+	return s.transitionQuestionFallback(ctx, key, targetStatus, target, opts)
+}
+
+func (s *QuestionService) transitionQuestionFallback(ctx context.Context, key, targetStatus, target string, opts TransitionOptions) (*TransitionResult, error) {
+	if opts.ExpectedSource != "" {
+		return nil, fmt.Errorf("transition question %s: source-bound transition requires the shared transition engine", key)
+	}
 	question, err := s.GetQuestion(ctx, key)
 	if err != nil {
 		return nil, fmt.Errorf("transition question %s: %w", key, err)
