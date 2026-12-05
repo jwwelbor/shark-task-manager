@@ -62,13 +62,15 @@ func b117CompleteTaskWithIndexer(t *testing.T, indexErr error) *services.Transit
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	calls := 0
+	calls := map[models.EntityType]int64{}
 	fixture.services.TaskService.SetSearchIndexer(b117TaskIndexer(func(entityType models.EntityType, id int64) error {
-		calls++
-		require.Equal(t, models.EntityTypeTask, entityType)
-		require.Equal(t, taskID, id)
+		require.NotContains(t, calls, entityType)
+		calls[entityType] = id
 		b117AssertTaskCompletionCommitted(t, fixture, taskID)
-		return indexErr
+		if entityType == models.EntityTypeTask {
+			return indexErr
+		}
+		return nil
 	}))
 	result, err := fixture.services.TaskService.TransitionStatus(ctx, "T-E01-F01-001", "completed", services.TransitionOptions{
 		Force: true, Reason: "B117 forced completion",
@@ -77,7 +79,11 @@ func b117CompleteTaskWithIndexer(t *testing.T, indexErr error) *services.Transit
 	require.True(t, result.Transitioned)
 	require.Equal(t, "todo", result.FromStatus)
 	require.Equal(t, "completed", result.ToStatus)
-	require.Equal(t, 1, calls)
+	require.Equal(t, map[models.EntityType]int64{
+		models.EntityTypeTask:    taskID,
+		models.EntityTypeFeature: fixture.featureID,
+		models.EntityTypeEpic:    fixture.epicID,
+	}, calls)
 	b117AssertTaskCompletionCommitted(t, fixture, taskID)
 	b117AssertIndexWarning(t, &logs, taskID, indexErr)
 	return result

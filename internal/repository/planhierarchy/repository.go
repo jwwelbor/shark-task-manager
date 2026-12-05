@@ -97,7 +97,72 @@ func (r *Repository) readEpicFeatures(
 	claimTTL time.Duration,
 	evaluatedAt time.Time,
 ) (Snapshot, error) {
-	const query = `
+
+	rows, err := r.db.QueryContext(
+		ctx,
+		epicFeaturesQuery,
+		claimNeverExpires(claimTTL),
+		claimCutoff(claimTTL, evaluatedAt),
+		models.EntityTypeFeature,
+		epicKey,
+	)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("query direct features for epic %s: %w", epicKey, err)
+	}
+	defer rows.Close()
+
+	return scanEpicFeatures(rows, epicKey)
+}
+
+func (r *Repository) readFeatureTasks(
+	ctx context.Context,
+	featureKey string,
+	claimTTL time.Duration,
+	evaluatedAt time.Time,
+) (Snapshot, error) {
+
+	rows, err := r.db.QueryContext(
+		ctx,
+		featureTasksQuery,
+		claimNeverExpires(claimTTL),
+		claimCutoff(claimTTL, evaluatedAt),
+		models.EntityTypeTask,
+		models.EntityTypeTask,
+		models.EntityRelDependsOn,
+		models.EntityTypeTask,
+		featureKey,
+	)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("query direct tasks for feature %s: %w", featureKey, err)
+	}
+	defer rows.Close()
+
+	return scanFeatureTasks(rows, featureKey)
+}
+
+func claimNeverExpires(ttl time.Duration) int {
+	if ttl <= 0 {
+		return 1
+	}
+	return 0
+}
+
+func claimCutoff(ttl time.Duration, evaluatedAt time.Time) string {
+	if ttl <= 0 {
+		return dbconn.FormatTime(time.Unix(0, 0))
+	}
+	return dbconn.FormatTime(evaluatedAt.UTC().Add(-ttl))
+}
+
+func nullableInt(value sql.NullInt64) *int {
+	if !value.Valid {
+		return nil
+	}
+	converted := int(value.Int64)
+	return &converted
+}
+
+const epicFeaturesQuery = `
 		SELECT e.id,
 		       f.key,
 		       f.title,
@@ -119,63 +184,7 @@ func (r *Repository) readEpicFeatures(
 		         f.created_at ASC,
 		         f.key ASC
 	`
-	rows, err := r.db.QueryContext(
-		ctx,
-		query,
-		claimNeverExpires(claimTTL),
-		claimCutoff(claimTTL, evaluatedAt),
-		models.EntityTypeFeature,
-		epicKey,
-	)
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("query direct features for epic %s: %w", epicKey, err)
-	}
-	defer rows.Close()
-
-	snapshot := Snapshot{Children: []Child{}}
-	for rows.Next() {
-		var (
-			parentID                int64
-			key, title, status      sql.NullString
-			executionOrder, claimed sql.NullInt64
-		)
-		if err := rows.Scan(
-			&parentID,
-			&key,
-			&title,
-			&status,
-			&executionOrder,
-			&claimed,
-		); err != nil {
-			return Snapshot{}, fmt.Errorf("scan direct feature snapshot for epic %s: %w", epicKey, err)
-		}
-		snapshot.ParentFound = parentID > 0
-		if !key.Valid {
-			continue
-		}
-		snapshot.Children = append(snapshot.Children, Child{
-			Key:            key.String,
-			Title:          title.String,
-			Status:         status.String,
-			EntityType:     models.EntityTypeFeature,
-			ExecutionOrder: nullableInt(executionOrder),
-			Claimed:        claimed.Valid && claimed.Int64 != 0,
-			Dependencies:   []Dependency{},
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return Snapshot{}, fmt.Errorf("iterate direct features for epic %s: %w", epicKey, err)
-	}
-	return snapshot, nil
-}
-
-func (r *Repository) readFeatureTasks(
-	ctx context.Context,
-	featureKey string,
-	claimTTL time.Duration,
-	evaluatedAt time.Time,
-) (Snapshot, error) {
-	const query = `
+const featureTasksQuery = `
 		SELECT f.id,
 		       t.key,
 		       t.title,
@@ -194,14 +203,16 @@ func (r *Repository) readFeatureTasks(
 		           'status', deps.status
 		         ))
 		         FROM (
-		           SELECT dependency.key, dependency.status
-		           FROM tasks dependency
-		           JOIN json_each(COALESCE(t.depends_on, '[]')) legacy
-		             ON dependency.key = legacy.value
+		           SELECT COALESCE(dependency.key, CAST(legacy.value AS TEXT)) AS key, COALESCE(dependency.status, '') AS status
+                   FROM json_each(CASE
+                     WHEN t.depends_on IS NULL OR t.depends_on = '' THEN '[]'
+                     WHEN json_valid(t.depends_on) AND json_type(t.depends_on) = 'array' THEN t.depends_on
+                     ELSE '[""]' END) legacy
+                   LEFT JOIN tasks dependency ON dependency.key = legacy.value
 		           UNION
-		           SELECT dependency.key, dependency.status
+		           SELECT COALESCE(dependency.key, CAST(er.to_entity_id AS TEXT)), COALESCE(dependency.status, '')
 		           FROM entity_relationships er
-		           JOIN tasks dependency ON dependency.id = er.to_entity_id
+		           LEFT JOIN tasks dependency ON dependency.id = er.to_entity_id
 		           WHERE er.from_entity_type = ?
 		             AND er.from_entity_id = t.id
 		             AND er.to_entity_type = ?
@@ -219,22 +230,8 @@ func (r *Repository) readFeatureTasks(
 		         t.created_at ASC,
 		         t.key ASC
 	`
-	rows, err := r.db.QueryContext(
-		ctx,
-		query,
-		claimNeverExpires(claimTTL),
-		claimCutoff(claimTTL, evaluatedAt),
-		models.EntityTypeTask,
-		models.EntityTypeTask,
-		models.EntityRelDependsOn,
-		models.EntityTypeTask,
-		featureKey,
-	)
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("query direct tasks for feature %s: %w", featureKey, err)
-	}
-	defer rows.Close()
 
+func scanFeatureTasks(rows *sql.Rows, featureKey string) (Snapshot, error) {
 	snapshot := Snapshot{Children: []Child{}}
 	for rows.Next() {
 		var (
@@ -287,24 +284,40 @@ func (r *Repository) readFeatureTasks(
 	return snapshot, nil
 }
 
-func claimNeverExpires(ttl time.Duration) int {
-	if ttl <= 0 {
-		return 1
+func scanEpicFeatures(rows *sql.Rows, epicKey string) (Snapshot, error) {
+	snapshot := Snapshot{Children: []Child{}}
+	for rows.Next() {
+		var (
+			parentID                int64
+			key, title, status      sql.NullString
+			executionOrder, claimed sql.NullInt64
+		)
+		if err := rows.Scan(
+			&parentID,
+			&key,
+			&title,
+			&status,
+			&executionOrder,
+			&claimed,
+		); err != nil {
+			return Snapshot{}, fmt.Errorf("scan direct feature snapshot for epic %s: %w", epicKey, err)
+		}
+		snapshot.ParentFound = parentID > 0
+		if !key.Valid {
+			continue
+		}
+		snapshot.Children = append(snapshot.Children, Child{
+			Key:            key.String,
+			Title:          title.String,
+			Status:         status.String,
+			EntityType:     models.EntityTypeFeature,
+			ExecutionOrder: nullableInt(executionOrder),
+			Claimed:        claimed.Valid && claimed.Int64 != 0,
+			Dependencies:   []Dependency{},
+		})
 	}
-	return 0
-}
-
-func claimCutoff(ttl time.Duration, evaluatedAt time.Time) string {
-	if ttl <= 0 {
-		return dbconn.FormatTime(time.Unix(0, 0))
+	if err := rows.Err(); err != nil {
+		return Snapshot{}, fmt.Errorf("iterate direct features for epic %s: %w", epicKey, err)
 	}
-	return dbconn.FormatTime(evaluatedAt.UTC().Add(-ttl))
-}
-
-func nullableInt(value sql.NullInt64) *int {
-	if !value.Valid {
-		return nil
-	}
-	converted := int(value.Int64)
-	return &converted
+	return snapshot, nil
 }

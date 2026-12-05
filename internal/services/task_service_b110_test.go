@@ -47,7 +47,7 @@ func TestB110_TaskServiceWritersCarrySynthesizedReason(t *testing.T) {
 			require.Len(t, got, 1)
 			require.NotNil(t, got[0].RejectionReason)
 			assert.Equal(t, "release outcome: fail", *got[0].RejectionReason)
-			assert.Equal(t, opts.GuardAdvance, got[0].Guarded)
+			assert.True(t, got[0].Guarded, "source CAS applies independently of replay-guard configuration")
 		})
 	}
 }
