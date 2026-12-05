@@ -266,7 +266,7 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		c.observeReplyRework(ctx, reworkRoute{
 			stage: stage.stageRun, action: stage.action.Action, outcome: outcomeKey, role: role,
 			configured: targetStatus, applied: transResult.ToStatus,
-		}, dispatchResult.Stdout)
+		}, dispatchResult.Reply())
 	}
 	return c.continueFrom(stage.stageRun, transResult.ToStatus, hold)
 }
