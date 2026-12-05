@@ -222,7 +222,22 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 		ToStatus:   transResult.ToStatus,
 		RunID:      stage.opts.RunID,
 	})
-	return c.continueFrom(stage.stageRun, transResult.ToStatus, outcomeKey == blockedOutcome)
+	hold := outcomeKey == blockedOutcome
+	if role, eligible := c.legacyReworkRole(stage.opts.EntityType, stepInfo, outcomeKey, held, targetStatus); eligible &&
+		!c.stopsRun(stage.opts.EntityType, stage.status, transResult.ToStatus, hold) {
+		c.observeReplyRework(ctx, reworkRoute{
+			stage: stage.stageRun, action: stage.action.Action, outcome: outcomeKey, role: role,
+			configured: targetStatus, applied: transResult.ToStatus,
+		}, dispatchResult.Stdout)
+	}
+	return c.continueFrom(stage.stageRun, transResult.ToStatus, hold)
+}
+
+// observeReplyRework observes a rework route taken from a legacy reply. The
+// loop reads the verdict from the guard.
+func (c *RunController) observeReplyRework(ctx context.Context, route reworkRoute, reply string) {
+	route.evidence = func() (string, error) { return replyEvidenceDigest(reply, route) }
+	c.observeRework(ctx, route)
 }
 
 func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {

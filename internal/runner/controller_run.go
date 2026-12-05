@@ -55,6 +55,8 @@ func (c *RunController) Run(ctx context.Context, key string, opts RunOptions) (*
 		key: key, opts: opts, result: result, startTime: startTime,
 		status: nextInfo.CurrentStatus, nextInfo: nextInfo,
 	}
+	loop.opts.rework = newReworkGuard(opts)
+	defer loop.opts.rework.pin.close()
 	for c.runStage(ctx, loop) {
 	}
 	if loop.iteration == 1 && loop.bindingErr != nil {
@@ -164,6 +166,9 @@ func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
 	// Stop this invocation rather than repeatedly dispatching without progress.
 	if c.bugStalled(stage, action.Action, outcome.nextStatus) {
 		finishRun(stage.result, stage.status, "paused", stage.startTime)
+		return false
+	}
+	if reworkHalted(ctx, stage, outcome.nextStatus) {
 		return false
 	}
 	return c.advanceLoop(ctx, loop, outcome)
