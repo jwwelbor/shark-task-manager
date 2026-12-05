@@ -101,13 +101,22 @@ func (r *b100RacingTaskRepo) StatusUpdateRaw(ctx context.Context, params models.
 	return r.TaskRepository.StatusUpdateRaw(ctx, params)
 }
 
-func TestB100AutomaticAdvanceRejectsParkingBeforeConditionalWrite(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		t.Run(fmt.Sprintf("guard=%t", enabled), func(t *testing.T) { b100AdvanceWriteRace(t, enabled) })
+func (r *b100RacingTaskRepo) StatusUpdateRawWithTx(ctx context.Context, tx *sql.Tx, params models.StatusUpdateParams) ([]string, error) {
+	r.observed = params
+	if _, err := r.db.ExecContext(ctx, "UPDATE tasks SET status='blocked' WHERE id=?", params.TaskID); err != nil {
+		return nil, err
 	}
+	return r.TaskRepository.StatusUpdateRawWithTx(ctx, tx, params)
 }
 
-func b100AdvanceWriteRace(t *testing.T, enabled bool) {
+func TestB100AutomaticAdvanceRejectsParkingBeforeConditionalWrite(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guard=%t", enabled), func(t *testing.T) { b100AdvanceWriteRace(t, enabled, false) })
+	}
+	t.Run("aggregate_guard_off", func(t *testing.T) { b100AdvanceWriteRace(t, false, true) })
+}
+
+func b100AdvanceWriteRace(t *testing.T, enabled, aggregate bool) {
 	t.Helper()
 	ctx := context.Background()
 	wf := workflow.NewService(b117WorkflowRoot(t, false))
@@ -125,6 +134,9 @@ func b100AdvanceWriteRace(t *testing.T, enabled bool) {
 	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
 	race := &b100RacingTaskRepo{TaskRepository: tasks, db: raw}
 	svc := services.NewTaskService(race, entity, nil)
+	if aggregate {
+		svc.SetAggregateMutationCoordinator(services.NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), wf))
+	}
 	deps := b099Deps(svc, b099Actions(map[string]string{"development": config.ActionAdvanceStatus}))
 	deps.WorkflowSvc = wf
 	ctrl, err := NewRunController(deps)
@@ -146,6 +158,11 @@ func b100AdvanceWriteRace(t *testing.T, enabled bool) {
 	require.Zero(t, count)
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
+	var featureStatus, epicStatus string
+	require.NoError(t, raw.QueryRow("SELECT status FROM features WHERE id=?", feature.ID).Scan(&featureStatus))
+	require.NoError(t, raw.QueryRow("SELECT status FROM epics WHERE id=?", epic.ID).Scan(&epicStatus))
+	require.Equal(t, "active", featureStatus)
+	require.Equal(t, "active", epicStatus)
 }
 
 func TestB100CascadeRejectsCompetingParkingThroughTaskService(t *testing.T) {
