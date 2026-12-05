@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -92,6 +93,13 @@ func (r *b100CompetingFeatureUpdate) UpdateStatusIfCurrent(ctx context.Context, 
 }
 
 func TestB100ExpectedSourceRealConditionalWritePreservesCompetingUpdate(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guard=%t", enabled), func(t *testing.T) { b100FeatureSourceRace(t, enabled) })
+	}
+}
+
+func b100FeatureSourceRace(t *testing.T, enabled bool) {
+	t.Helper()
 	ctx := context.Background()
 	raw := test.NewIsolatedTestDB(t)
 	db := repository.NewDB(raw)
@@ -103,7 +111,8 @@ func TestB100ExpectedSourceRealConditionalWritePreservesCompetingUpdate(t *testi
 	wrapped := &b100CompetingFeatureUpdate{EntityRepository: NewFeatureRepositoryAdapter(features), db: raw}
 	svc := NewEntityService(newTestFeatureWorkflowServiceWithCascade(t)).ForLevel("feature")
 	svc.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
-	_, err := svc.TransitionStatus(ctx, wrapped, models.EntityTypeFeature, feature.Key, "completed", TransitionOptions{ExpectedSource: "active"}, DefaultTransitionFeatures(), nil)
+	svc.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
+	_, err := svc.TransitionStatus(ctx, wrapped, models.EntityTypeFeature, feature.Key, "completed", TransitionOptions{ExpectedSource: "active", GuardAdvance: true, FromStatus: "active", SessionID: "b100", Outcome: "pass"}, DefaultTransitionFeatures(), nil)
 	require.ErrorIs(t, err, ErrAdvanceGuardStaleFromStatus)
 	require.True(t, wrapped.called)
 	current, err := features.GetByKey(ctx, feature.Key)
@@ -111,5 +120,7 @@ func TestB100ExpectedSourceRealConditionalWritePreservesCompetingUpdate(t *testi
 	require.Equal(t, models.FeatureStatus("on_hold"), current.Status)
 	var count int
 	require.NoError(t, raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM entity_history WHERE entity_type='feature' AND entity_id=?", feature.ID).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
 }
