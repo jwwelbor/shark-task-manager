@@ -55,3 +55,40 @@ func TestB100ExpectedSourceFeatureAggregateRollback(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.EpicStatusActive, currentEpic.Status)
 }
+
+type b100CompetingFeatureUpdate struct {
+	EntityRepository
+	db     *sql.DB
+	called bool
+}
+
+func (r *b100CompetingFeatureUpdate) UpdateStatusIfCurrent(ctx context.Context, id int64, source, target string) (bool, error) {
+	r.called = true
+	if _, err := r.db.ExecContext(ctx, "UPDATE features SET status='on_hold' WHERE id=?", id); err != nil {
+		return false, err
+	}
+	return r.EntityRepository.UpdateStatusIfCurrent(ctx, id, source, target)
+}
+
+func TestB100ExpectedSourceRealConditionalWritePreservesCompetingUpdate(t *testing.T) {
+	ctx := context.Background()
+	raw := test.NewIsolatedTestDB(t)
+	db := repository.NewDB(raw)
+	features, epics := repository.NewFeatureRepository(db), repository.NewEpicRepository(db)
+	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E77", Title: "Epic"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
+	require.NoError(t, epics.Create(ctx, epic))
+	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E77-F01", Title: "Feature"}, EpicID: epic.ID, Status: models.FeatureStatusActive}
+	require.NoError(t, features.Create(ctx, feature))
+	wrapped := &b100CompetingFeatureUpdate{EntityRepository: NewFeatureRepositoryAdapter(features), db: raw}
+	svc := NewEntityService(newTestFeatureWorkflowServiceWithCascade(t)).ForLevel("feature")
+	svc.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	_, err := svc.TransitionStatus(ctx, wrapped, models.EntityTypeFeature, feature.Key, "completed", TransitionOptions{ExpectedSource: "active"}, DefaultTransitionFeatures(), nil)
+	require.ErrorIs(t, err, ErrAdvanceGuardStaleFromStatus)
+	require.True(t, wrapped.called)
+	current, err := features.GetByKey(ctx, feature.Key)
+	require.NoError(t, err)
+	require.Equal(t, models.FeatureStatus("on_hold"), current.Status)
+	var count int
+	require.NoError(t, raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM entity_history WHERE entity_type='feature' AND entity_id=?", feature.ID).Scan(&count))
+	require.Zero(t, count)
+}
