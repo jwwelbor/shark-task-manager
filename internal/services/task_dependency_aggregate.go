@@ -44,15 +44,15 @@ func (s *TaskService) refreshTaskAffectedAggregates(ctx context.Context, tx *sql
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return s.refreshTaskFeatureSet(ctx, tx, ids, triggers, rootTrigger)
+	return s.aggregateCoordinator.refreshDependencyFeatureSet(ctx, tx, ids, triggers, rootTrigger)
 }
 
-func (s *TaskService) refreshTaskFeatureSet(ctx context.Context, tx *sql.Tx, ids []int64, triggers map[int64]cascadeTrigger, epicTrigger cascadeTrigger) ([]taskAggregateIndexChange, error) {
+func (c *AggregateMutationCoordinator) refreshDependencyFeatureSet(ctx context.Context, tx *sql.Tx, ids []int64, triggers map[int64]cascadeTrigger, epicTrigger cascadeTrigger) ([]taskAggregateIndexChange, error) {
 	var epicID int64
 	var changed []taskAggregateIndexChange
 	reopened := false
 	for _, id := range ids {
-		feature, err := s.refreshOneTaskFeature(ctx, tx, id, triggers[id])
+		feature, err := c.refreshOneDependencyFeature(ctx, tx, id, triggers[id])
 		if err != nil {
 			return nil, err
 		}
@@ -69,7 +69,7 @@ func (s *TaskService) refreshTaskFeatureSet(ctx context.Context, tx *sql.Tx, ids
 	if epicID == 0 {
 		return changed, nil
 	}
-	epicChanged, err := s.refreshTaskEpic(ctx, tx, epicID, epicTrigger)
+	epicChanged, err := c.refreshDependencyEpic(ctx, tx, epicID, epicTrigger)
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +93,9 @@ type taskFeatureRefresh struct {
 	reopened bool
 }
 
-func (s *TaskService) refreshOneTaskFeature(ctx context.Context, tx *sql.Tx, id int64, trigger cascadeTrigger) (taskFeatureRefresh, error) {
+func (c *AggregateMutationCoordinator) refreshOneDependencyFeature(ctx context.Context, tx *sql.Tx, id int64, trigger cascadeTrigger) (taskFeatureRefresh, error) {
 	var result taskFeatureRefresh
-	coordinator := s.aggregateCoordinator
+	coordinator := c
 	before, err := coordinator.repo.GetFeatureForProgressTx(ctx, tx, id)
 	if err != nil {
 		return result, fmt.Errorf("load affected feature %d: %w", id, err)
@@ -115,8 +115,8 @@ func (s *TaskService) refreshOneTaskFeature(ctx context.Context, tx *sql.Tx, id 
 	return result, nil
 }
 
-func (s *TaskService) refreshTaskEpic(ctx context.Context, tx *sql.Tx, epicID int64, trigger cascadeTrigger) (bool, error) {
-	coordinator := s.aggregateCoordinator
+func (c *AggregateMutationCoordinator) refreshDependencyEpic(ctx context.Context, tx *sql.Tx, epicID int64, trigger cascadeTrigger) (bool, error) {
+	coordinator := c
 	before, err := coordinator.repo.GetEpicForStatusTx(ctx, tx, epicID)
 	if err != nil {
 		return false, fmt.Errorf("load affected epic %d: %w", epicID, err)

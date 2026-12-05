@@ -73,12 +73,22 @@ func (r *TaskRepository) blockDependentsInTx(ctx context.Context, tx *sql.Tx, ta
 	if err != nil {
 		return nil, fmt.Errorf("failed to get dependents: %w", err)
 	}
+	return r.blockDependentsFromGraph(ctx, tx, graph, taskKey, policy, nil)
+}
+
+func (r *TaskRepository) blockDependentsFromGraph(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, taskKey string, policy models.TaskDependencyStatusPolicy, excluded map[string]bool) ([]models.TaskDependencyChange, error) {
+	if policy.BlockedPhaseConfigured && policy.BlockTarget == "" && policy.BlockTargetError == nil {
+		return nil, nil
+	}
 	root := graph.byKey[taskKey]
 	if root == nil {
 		return nil, fmt.Errorf("failed to get dependents: task %s has no resolvable epic", taskKey)
 	}
 
 	visited := map[string]bool{taskKey: true}
+	for key := range excluded {
+		visited[key] = true
+	}
 	var changes []models.TaskDependencyChange
 	for _, dependent := range graph.dependents(root) {
 		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, taskKey, visited, policy, &changes); err != nil {
@@ -138,6 +148,13 @@ func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql
 		if err := writeDependencyHold(ctx, tx, task, reopenedTaskKey, policy); err != nil {
 			return err
 		}
+		target := policy.BlockTarget
+		if target == "" {
+			target = legacyDependencyHoldTarget(policy.BlockedStatuses)
+		}
+		task.Status = target
+		reason := fmt.Sprintf("%s%s was reopened", DependencyReopenedBlockReasonPrefix, reopenedTaskKey)
+		task.BlockedReason = &reason
 		*changes = append(*changes, models.TaskDependencyChange{TaskID: task.ID, TaskKey: task.Key, FeatureID: task.FeatureID, Kind: models.TaskDependencyBlocked})
 	}
 

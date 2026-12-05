@@ -103,13 +103,24 @@ func (r *TaskRepository) autoUnblockDependents(ctx context.Context, tx *sql.Tx, 
 
 func (r *TaskRepository) autoUnblockDependentsDetailed(ctx context.Context, tx *sql.Tx, completedTaskKey string, policy models.TaskDependencyStatusPolicy) (models.TaskDependencyMutation, error) {
 	var result models.TaskDependencyMutation
-	// Get dependents of the completed task
-	dependents, err := r.getTaskDependentsInTx(ctx, tx, completedTaskKey)
+	graph, err := loadDependencyGraph(ctx, tx, completedTaskKey)
 	if err != nil {
 		return result, fmt.Errorf("failed to get dependents: %w", err)
 	}
+	return r.autoUnblockFromGraph(ctx, tx, graph, completedTaskKey, policy, nil)
+}
 
-	for _, dependent := range dependents {
+func (r *TaskRepository) autoUnblockFromGraph(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, completedTaskKey string, policy models.TaskDependencyStatusPolicy, excluded map[string]bool) (models.TaskDependencyMutation, error) {
+	var result models.TaskDependencyMutation
+	root := graph.byKey[completedTaskKey]
+	if root == nil {
+		return result, fmt.Errorf("failed to get dependents: task %s has no resolvable epic", completedTaskKey)
+	}
+
+	for _, dependent := range graph.dependents(root) {
+		if excluded[dependent.Key] {
+			continue
+		}
 		if !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, dependent.Status) ||
 			!isDependencyBlocked(dependent) {
 			continue
@@ -129,6 +140,11 @@ func (r *TaskRepository) autoUnblockDependentsDetailed(ctx context.Context, tx *
 		if err := r.unblockTaskInTx(ctx, tx, dependent, policy.UnblockedStatus); err != nil {
 			return result, fmt.Errorf("failed to unblock %s: %w", dependent.Key, err)
 		}
+		dependent.Status = policy.UnblockedStatus
+		if dependent.Status == "" {
+			dependent.Status = defaultTaskUnblockedStatus
+		}
+		dependent.BlockedReason = nil
 
 		result.UnblockedKeys = append(result.UnblockedKeys, dependent.Key)
 		result.Changes = append(result.Changes, models.TaskDependencyChange{TaskID: dependent.ID, TaskKey: dependent.Key, FeatureID: dependent.FeatureID, Kind: models.TaskDependencyUnblocked})

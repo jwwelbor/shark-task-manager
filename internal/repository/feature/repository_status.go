@@ -132,6 +132,16 @@ func (r *FeatureRepository) CascadeStatusToTasks(ctx context.Context, featureID 
 
 // CascadeStatusToTasksWithTx updates child task statuses and history inside tx.
 func (r *FeatureRepository) CascadeStatusToTasksWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus) error {
+	return r.cascadeStatusToTasksWithTx(ctx, tx, featureID, targetTaskStatus, -1)
+}
+
+// CascadeStatusToTasksObservedWithTx rejects a mutation that does not update
+// the transaction-visible affected set selected by the service.
+func (r *FeatureRepository) CascadeStatusToTasksObservedWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, expectedCount int) error {
+	return r.cascadeStatusToTasksWithTx(ctx, tx, featureID, targetTaskStatus, expectedCount)
+}
+
+func (r *FeatureRepository) cascadeStatusToTasksWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, expectedCount int) error {
 	historyQuery := `
 		INSERT INTO task_history (task_id, old_status, new_status, agent, notes, forced)
 		SELECT id, status, ?, ?, ?, ?
@@ -160,6 +170,9 @@ func (r *FeatureRepository) CascadeStatusToTasksWithTx(ctx context.Context, tx *
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	if expectedCount >= 0 && rows != int64(expectedCount) {
+		return fmt.Errorf("feature completion task set changed: expected %d updates, got %d", expectedCount, rows)
 	}
 
 	// Log the number of tasks updated (optional, for debugging)

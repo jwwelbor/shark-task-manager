@@ -222,6 +222,11 @@ func (s *FeatureService) CompleteFeature(ctx context.Context, featureKey string,
 	if err != nil {
 		return nil, fmt.Errorf("feature %s does not exist: %w", featureKey, err)
 	}
+	if s.aggregateCoordinator != nil && s.taskRepo != nil {
+		if repo, ok := s.repo.(featureCompletionSnapshotRepository); ok {
+			return s.completeFeatureAtomically(ctx, feature, force, repo)
+		}
+	}
 	tasks, err := s.featureCompletionTasks(ctx, feature)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list tasks for feature %s: %w", featureKey, err)

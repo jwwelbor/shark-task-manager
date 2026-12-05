@@ -57,6 +57,15 @@ type TaskDependencyMutation struct {
 	Changes       []TaskDependencyChange
 }
 
+// TaskStatusTransition records an actual task status write inside a batch.
+type TaskStatusTransition struct {
+	TaskID    int64
+	TaskKey   string
+	FeatureID int64
+	From      TaskStatus
+	To        TaskStatus
+}
+
 // DependencyHoldSelectionError retains the task workflow diagnostic for a
 // new dependency hold whose configured target cannot be selected.
 type DependencyHoldSelectionError struct {
