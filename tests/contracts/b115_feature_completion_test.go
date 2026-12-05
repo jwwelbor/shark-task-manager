@@ -3,6 +3,7 @@ package contracts
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -11,6 +12,13 @@ import (
 )
 
 func TestB115FeatureCompletionReleasesCrossFeatureDependent(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) { checkB115FeatureCompletion(t, force) })
+	}
+}
+
+func checkB115FeatureCompletion(t *testing.T, force bool) {
+	t.Helper()
 	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
 	c.success(t, "feature", "create", "E01", "Dependent feature", "--status=active")
 	c.success(t, "task", "create", "E01", "F01", "Prerequisite")
@@ -27,16 +35,30 @@ func TestB115FeatureCompletionReleasesCrossFeatureDependent(t *testing.T) {
 	require.NoError(t, err)
 	c.success(t, "status", "set", "T-E01-F01-001", "development", "--force", "--reason=regression")
 	c.success(t, "status", "set", "T-E01-F01-001", "ready_for_review", "--force", "--reason=fixture")
-	out := c.success(t, "feature", "complete", "E01-F01")
+	args := []string{"feature", "complete", "E01-F01"}
+	if force {
+		args = append(args, "--force")
+	}
+	out := c.success(t, args...)
 	var result struct {
-		TotalCount    int      `json:"total_count"`
-		AffectedTasks []string `json:"affected_tasks"`
-		RequiresForce bool     `json:"requires_force"`
+		TotalCount      int            `json:"total_count"`
+		CompletedCount  int            `json:"completed_count"`
+		StatusBreakdown map[string]int `json:"status_breakdown"`
+		AffectedTasks   []string       `json:"affected_tasks"`
+		RequiresForce   bool           `json:"requires_force"`
 	}
 	require.NoError(t, json.Unmarshal(out, &result), string(out))
 	require.Equal(t, 1, result.TotalCount)
-	require.Equal(t, []string{"T-E01-F01-001"}, result.AffectedTasks)
+	require.Equal(t, 1, result.CompletedCount)
+	if force {
+		require.Empty(t, result.AffectedTasks)
+		require.Equal(t, map[string]int{"completed": 1}, result.StatusBreakdown)
+	} else {
+		require.Equal(t, []string{"T-E01-F01-001"}, result.AffectedTasks)
+		require.Equal(t, map[string]int{"ready_for_review": 1}, result.StatusBreakdown)
+	}
 	require.False(t, result.RequiresForce)
+	assertB115CompletionAudit(t, db)
 	var status string
 	var reason sql.NullString
 	require.NoError(t, db.QueryRow("SELECT status, blocked_reason FROM tasks WHERE key='T-E01-F02-001'").Scan(&status, &reason))
@@ -151,4 +173,11 @@ func assertB115ConflictingPrimaryText(t *testing.T, c b119CLI) {
 	require.Contains(t, string(textOutput), "hold_two")
 	require.Contains(t, string(textOutput), "primary")
 	require.NotContains(t, string(textOutput), "does not exist")
+}
+
+func assertB115CompletionAudit(t *testing.T, db *sql.DB) {
+	t.Helper()
+	var auditCount int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND old_status='ready_for_review' AND new_status='completed' AND agent='shark-cli' AND notes='Force-completed via feature cascade' AND forced=1`).Scan(&auditCount))
+	require.Equal(t, 1, auditCount)
 }
