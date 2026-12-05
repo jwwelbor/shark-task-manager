@@ -26,7 +26,7 @@ func (c *RunController) handleQuestionResponseHandoff(
 	result *RunResult, startTime time.Time,
 	dispatchResult *DispatchResult,
 ) stageOutcome {
-	refreshed, err := c.persistQuestionResponse(ctx, key, vars, opts, dispatchResult.Stdout)
+	refreshed, err := c.persistQuestionResponse(ctx, key, vars, opts, dispatchResult.Reply())
 	if err != nil {
 		stage := stageRun{key: key, status: currentStatus, opts: opts, result: result, startTime: startTime}
 		return stage.fail(ctx, "question_response_handoff", err.Error())

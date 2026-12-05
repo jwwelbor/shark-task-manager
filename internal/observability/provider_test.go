@@ -41,10 +41,9 @@ func TestInitProvider_DisabledTracerDoesNotPanic(t *testing.T) {
 
 func TestInitProvider_StdoutExporter_NoStdoutOutput(t *testing.T) {
 	// Capture stdout to verify nothing is written there
-	origStdout := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	require.NoError(t, err)
-	os.Stdout = w
+	defer stop()
 
 	cfg := config.ObservabilityConfig{
 		Enabled:        true,
@@ -67,10 +66,9 @@ func TestInitProvider_StdoutExporter_NoStdoutOutput(t *testing.T) {
 	assert.NoError(t, shutdown(context.Background()))
 
 	// Close writer and read captured stdout
-	w.Close()
+	_ = stop()
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	os.Stdout = origStdout
 
 	// Stdout must be empty
 	assert.Empty(t, buf.String(), "observability must not write to stdout")
@@ -162,93 +160,8 @@ func TestInitProvider_MetricsOnlyNoTracing(t *testing.T) {
 }
 
 func TestApplyEnvOverrides(t *testing.T) {
-	tests := []struct {
-		name     string
-		envVars  map[string]string
-		initial  config.ObservabilityConfig
-		expected config.ObservabilityConfig
-	}{
-		{
-			name:     "SHARK_OTEL_ENABLED overrides to true",
-			envVars:  map[string]string{"SHARK_OTEL_ENABLED": "true"},
-			initial:  config.ObservabilityConfig{Enabled: false},
-			expected: config.ObservabilityConfig{Enabled: true},
-		},
-		{
-			name:     "SHARK_OTEL_ENABLED overrides to false",
-			envVars:  map[string]string{"SHARK_OTEL_ENABLED": "false"},
-			initial:  config.ObservabilityConfig{Enabled: true},
-			expected: config.ObservabilityConfig{Enabled: false},
-		},
-		{
-			name:     "OTEL_EXPORTER_OTLP_ENDPOINT overrides endpoint",
-			envVars:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317"},
-			initial:  config.ObservabilityConfig{OTLPEndpoint: "localhost:4317"},
-			expected: config.ObservabilityConfig{OTLPEndpoint: "collector:4317"},
-		},
-		{
-			name:     "OTEL_EXPORTER_OTLP_PROTOCOL overrides protocol",
-			envVars:  map[string]string{"OTEL_EXPORTER_OTLP_PROTOCOL": "http"},
-			initial:  config.ObservabilityConfig{OTLPProtocol: "grpc"},
-			expected: config.ObservabilityConfig{OTLPProtocol: "http"},
-		},
-		{
-			name:     "OTEL_SERVICE_NAME overrides service name",
-			envVars:  map[string]string{"OTEL_SERVICE_NAME": "my-service"},
-			initial:  config.ObservabilityConfig{ServiceName: "default"},
-			expected: config.ObservabilityConfig{ServiceName: "my-service"},
-		},
-		{
-			name:     "SHARK_LOG_LEVEL overrides log level",
-			envVars:  map[string]string{"SHARK_LOG_LEVEL": "debug"},
-			initial:  config.ObservabilityConfig{LogLevel: "info"},
-			expected: config.ObservabilityConfig{LogLevel: "debug"},
-		},
-		{
-			name:     "SHARK_LOG_FORMAT overrides log format",
-			envVars:  map[string]string{"SHARK_LOG_FORMAT": "text"},
-			initial:  config.ObservabilityConfig{LogFormat: "json"},
-			expected: config.ObservabilityConfig{LogFormat: "text"},
-		},
-		{
-			name:     "SHARK_LOG_FILE overrides log file",
-			envVars:  map[string]string{"SHARK_LOG_FILE": "/tmp/foo.log"},
-			initial:  config.ObservabilityConfig{LogFile: "original.log"},
-			expected: config.ObservabilityConfig{LogFile: "/tmp/foo.log"},
-		},
-		{
-			name:     "SHARK_LOG_FILE sets log file when initial is empty",
-			envVars:  map[string]string{"SHARK_LOG_FILE": "/var/log/shark.log"},
-			initial:  config.ObservabilityConfig{LogFile: ""},
-			expected: config.ObservabilityConfig{LogFile: "/var/log/shark.log"},
-		},
-		{
-			name:     "empty SHARK_LOG_FILE does not override",
-			envVars:  map[string]string{"SHARK_LOG_FILE": ""},
-			initial:  config.ObservabilityConfig{LogFile: "keep.log"},
-			expected: config.ObservabilityConfig{LogFile: "keep.log"},
-		},
-		{
-			name:     "unset env does not override",
-			envVars:  map[string]string{},
-			initial:  config.ObservabilityConfig{LogLevel: "warn", ServiceName: "test"},
-			expected: config.ObservabilityConfig{LogLevel: "warn", ServiceName: "test"},
-		},
-		{
-			name:     "unset SHARK_LOG_FILE preserves cfg.LogFile",
-			envVars:  map[string]string{},
-			initial:  config.ObservabilityConfig{LogFile: "from-config.log"},
-			expected: config.ObservabilityConfig{LogFile: "from-config.log"},
-		},
-		{
-			name:     "invalid SHARK_OTEL_ENABLED does not change value",
-			envVars:  map[string]string{"SHARK_OTEL_ENABLED": "notabool"},
-			initial:  config.ObservabilityConfig{Enabled: false},
-			expected: config.ObservabilityConfig{Enabled: false},
-		},
-	}
 
-	for _, tt := range tests {
+	for _, tt := range overrideEnvCases {
 		t.Run(tt.name, func(t *testing.T) {
 			// Clear and set env vars
 			envKeys := []string{
@@ -269,6 +182,92 @@ func TestApplyEnvOverrides(t *testing.T) {
 			assert.Equal(t, tt.expected, cfg)
 		})
 	}
+}
+
+var overrideEnvCases = []struct {
+	name     string
+	envVars  map[string]string
+	initial  config.ObservabilityConfig
+	expected config.ObservabilityConfig
+}{
+	{
+		name:     "SHARK_OTEL_ENABLED overrides to true",
+		envVars:  map[string]string{"SHARK_OTEL_ENABLED": "true"},
+		initial:  config.ObservabilityConfig{Enabled: false},
+		expected: config.ObservabilityConfig{Enabled: true},
+	},
+	{
+		name:     "SHARK_OTEL_ENABLED overrides to false",
+		envVars:  map[string]string{"SHARK_OTEL_ENABLED": "false"},
+		initial:  config.ObservabilityConfig{Enabled: true},
+		expected: config.ObservabilityConfig{Enabled: false},
+	},
+	{
+		name:     "OTEL_EXPORTER_OTLP_ENDPOINT overrides endpoint",
+		envVars:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317"},
+		initial:  config.ObservabilityConfig{OTLPEndpoint: "localhost:4317"},
+		expected: config.ObservabilityConfig{OTLPEndpoint: "collector:4317"},
+	},
+	{
+		name:     "OTEL_EXPORTER_OTLP_PROTOCOL overrides protocol",
+		envVars:  map[string]string{"OTEL_EXPORTER_OTLP_PROTOCOL": "http"},
+		initial:  config.ObservabilityConfig{OTLPProtocol: "grpc"},
+		expected: config.ObservabilityConfig{OTLPProtocol: "http"},
+	},
+	{
+		name:     "OTEL_SERVICE_NAME overrides service name",
+		envVars:  map[string]string{"OTEL_SERVICE_NAME": "my-service"},
+		initial:  config.ObservabilityConfig{ServiceName: "default"},
+		expected: config.ObservabilityConfig{ServiceName: "my-service"},
+	},
+	{
+		name:     "SHARK_LOG_LEVEL overrides log level",
+		envVars:  map[string]string{"SHARK_LOG_LEVEL": "debug"},
+		initial:  config.ObservabilityConfig{LogLevel: "info"},
+		expected: config.ObservabilityConfig{LogLevel: "debug"},
+	},
+	{
+		name:     "SHARK_LOG_FORMAT overrides log format",
+		envVars:  map[string]string{"SHARK_LOG_FORMAT": "text"},
+		initial:  config.ObservabilityConfig{LogFormat: "json"},
+		expected: config.ObservabilityConfig{LogFormat: "text"},
+	},
+	{
+		name:     "SHARK_LOG_FILE overrides log file",
+		envVars:  map[string]string{"SHARK_LOG_FILE": "/tmp/foo.log"},
+		initial:  config.ObservabilityConfig{LogFile: "original.log"},
+		expected: config.ObservabilityConfig{LogFile: "/tmp/foo.log"},
+	},
+	{
+		name:     "SHARK_LOG_FILE sets log file when initial is empty",
+		envVars:  map[string]string{"SHARK_LOG_FILE": "/var/log/shark.log"},
+		initial:  config.ObservabilityConfig{LogFile: ""},
+		expected: config.ObservabilityConfig{LogFile: "/var/log/shark.log"},
+	},
+	{
+		name:     "empty SHARK_LOG_FILE does not override",
+		envVars:  map[string]string{"SHARK_LOG_FILE": ""},
+		initial:  config.ObservabilityConfig{LogFile: "keep.log"},
+		expected: config.ObservabilityConfig{LogFile: "keep.log"},
+	},
+	{
+		name:     "unset env does not override",
+		envVars:  map[string]string{},
+		initial:  config.ObservabilityConfig{LogLevel: "warn", ServiceName: "test"},
+		expected: config.ObservabilityConfig{LogLevel: "warn", ServiceName: "test"},
+	},
+	{
+		name:     "unset SHARK_LOG_FILE preserves cfg.LogFile",
+		envVars:  map[string]string{},
+		initial:  config.ObservabilityConfig{LogFile: "from-config.log"},
+		expected: config.ObservabilityConfig{LogFile: "from-config.log"},
+	},
+	{
+		name:     "invalid SHARK_OTEL_ENABLED does not change value",
+		envVars:  map[string]string{"SHARK_OTEL_ENABLED": "notabool"},
+		initial:  config.ObservabilityConfig{Enabled: false},
+		expected: config.ObservabilityConfig{Enabled: false},
+	},
 }
 
 func TestBuildResource_DefaultServiceName(t *testing.T) {

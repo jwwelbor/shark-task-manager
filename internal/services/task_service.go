@@ -292,32 +292,6 @@ func (s *TaskService) getOrInitQueryService() *TaskQueryService {
 	return s.queryService
 }
 
-// SetWritableDocRepo sets the writable document repository for link/unlink operations.
-// This is optional; commands needing document write operations must call this before use.
-func (s *TaskService) SetWritableDocRepo(writableRepo EntityDocumentRepository, linkRepo EntityDocumentLinkRepository, projectRoot string) {
-	s.docSvc = NewEntityDocumentService(
-		writableRepo,
-		linkRepo,
-		EntityLookupFnFromRepo(&taskSvcKeyLookup{repo: s.repo}),
-		projectRoot,
-	)
-}
-
-// taskSvcKeyLookup adapts TaskRepository to EntityKeyLookup.
-type taskSvcKeyLookup struct {
-	repo TaskRepository
-}
-
-func (a *taskSvcKeyLookup) GetByKey(ctx context.Context, key string) (models.Entity, error) {
-	return a.repo.GetByKey(ctx, key)
-}
-
-// GetTaskRepository returns the task repository for use by tree traversal functions.
-// This is a low-level accessor needed by the dependency tree visualization in CLI commands.
-func (s *TaskService) GetTaskRepository() TaskRepository {
-	return s.repo
-}
-
 // SetHistoryRepo sets the task history repository for this service.
 // This is used by CLI global accessors to wire optional history repository
 // after initial construction via NewTaskService.

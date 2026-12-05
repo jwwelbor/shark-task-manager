@@ -282,7 +282,7 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 	if !t.opts.reviewRework {
 		target, err := s.ValidateAndNormalize(t.source, t.target, t.opts.Force)
 		if err != nil {
-			return err
+			return rejectTransition(err, invalidTransitionMessage)
 		}
 		t.target = target
 	}
@@ -294,12 +294,8 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 		return ErrForceReasonRequired
 	}
 	// Step 6: Backward detection (opt-in)
-	if features.DetectBackward {
-		isBackward, err := s.DetectBackward(t.source, t.target, t.opts.Force, t.opts.Reason)
-		if err != nil {
-			return err
-		}
-		t.isBackward = isBackward
+	if err := s.resolveTransitionDirection(t, features); err != nil {
+		return err
 	}
 	return s.enforceAdvanceGuard(ctx, t.tx, t.entityType, t.entity.GetID(), t.from, t.opts)
 }

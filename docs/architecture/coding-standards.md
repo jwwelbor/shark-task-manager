@@ -39,6 +39,12 @@ The measuring command is `make lint`. It measures only the tool-enforced limits,
 - **Nesting depth**: review-enforced because `nestif` scores complexity, not depth.
 - **File length**: review-enforced because no configured linter measures it.
 
+### Limit exceptions
+
+| Unit | Limit | Recorded value | Reason | Decision |
+|---|---|---|---|---|
+| `internal/cli/commands/sprint_test.go` | File length | 3,891 lines | A wholesale split to repair confirmed capture cleanup defects would create a much larger unrelated diff; edits are limited to necessary capture repairs and their prerequisite behavior-preserving limit refactors. | Architect, 2026-12-02, B108 decision note 6157; [revision 8 direction](../plan/bugs/B108.repair-plan-evidence.md#revision-8-review-findings-and-architect-direction). Function length, complexity and nesting remain enforced; growth requires a new decision. |
+
 ## Related Project Guidance
 
 These are intentionally outside coding standards:
@@ -134,6 +140,9 @@ type ValidationError struct {
 
 **Rule**: Check errors with `errors.Is` or `errors.As`. Never string-match error messages.
 
+**Rule** (proposed — confirm): When adding a sentinel classification to a
+lower-level error, preserve the original cause for `errors.Is` and `errors.As`.
+
 ```go
 if errors.Is(err, ErrInvalidTaskStatus) {
     return fmt.Errorf("status rejected: %w", err)
@@ -141,6 +150,8 @@ if errors.Is(err, ErrInvalidTaskStatus) {
 ```
 
 **Rule**: Never ignore errors. Use `_` only with a comment explaining why the error is impossible or intentionally irrelevant.
+
+**Rule** (proposed — confirm): After the primary command result is determined, attempt an advisory diagnostic once on its designated stream. Explicitly discard a write error with a local comment explaining why that failure cannot affect the primary result.
 
 ```go
 id, err := result.LastInsertId()
@@ -162,6 +173,9 @@ func (r *TaskRepository) GetByKey(ctx context.Context, key string) (*models.Task
 **Rule**: Use context for cancellation, deadlines, and request-scoped values only. Do not use context for dependency injection.
 
 **Rule**: CLI commands and handlers should create or inherit a bounded context and pass it down.
+
+**Rule** (proposed — confirm): After acquiring a lease, pass its cancellation
+context to setup operations. Bound cleanup and any independent rollback.
 
 ```go
 ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)

@@ -52,6 +52,13 @@ assert.Equal(t, expected, actual)
 
 **Rule**: Test behavior, not implementation details.
 
+**Rule** (proposed — confirm): Preserve a counterfactual witness when moving
+an operation whose order protects an observable behavior. Test both a real
+entrypoint where feasible and each distinct filesystem guard independently.
+
+**Rule** (proposed — confirm): Share one classifier for persisted state across
+recovery and cleanup, and test how each caller handles unknown states.
+
 **Rule**: Every expected error path needs coverage.
 
 **Rule**: Do not use `time.Sleep` in tests. Use channels, contexts, polling with deadlines, or injected clocks.
