@@ -91,6 +91,13 @@ func (r *b100RacingTaskRepo) StatusUpdateRaw(ctx context.Context, params models.
 }
 
 func TestB100AutomaticAdvanceRejectsParkingBeforeConditionalWrite(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guard=%t", enabled), func(t *testing.T) { b100AdvanceWriteRace(t, enabled) })
+	}
+}
+
+func b100AdvanceWriteRace(t *testing.T, enabled bool) {
+	t.Helper()
 	ctx := context.Background()
 	wf := workflow.NewService(b117WorkflowRoot(t, false))
 	raw := test.NewIsolatedTestDB(t)
@@ -104,6 +111,7 @@ func TestB100AutomaticAdvanceRejectsParkingBeforeConditionalWrite(t *testing.T) 
 	require.NoError(t, tasks.Create(ctx, task))
 	entity := services.NewEntityService(wf)
 	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
 	race := &b100RacingTaskRepo{TaskRepository: tasks, db: raw}
 	svc := services.NewTaskService(race, entity, nil)
 	deps := b099Deps(svc, b099Actions(map[string]string{"development": config.ActionAdvanceStatus}))
@@ -122,6 +130,10 @@ func TestB100AutomaticAdvanceRejectsParkingBeforeConditionalWrite(t *testing.T) 
 	require.Equal(t, "blocked", status)
 	var count int
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", task.ID).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
 }
 
