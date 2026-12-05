@@ -145,7 +145,7 @@ shark status advance <key> [flags]
 | Flag | Description |
 |------|-------------|
 | `--agent <name>` | Agent or user performing the transition |
-| `--force-repeat` | Override a replay rejection when `advance_guard.allow_repeat_with_force` is enabled; requires `--reason` |
+| `--force-repeat` | Override a replay rejection when `advance_guard.allow_repeat_with_force` is enabled. Requires `--reason`. Task prerequisites must still be met. |
 | `--from-status <status>` | Expected current status for guarded advances |
 | `--outcome <name>` | Release a route-based outcome such as `pass`, `fail`, or `blocked` |
 | `--reason <text>` | Reason for backward or forced transitions |
