@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -34,12 +35,29 @@ func TestB100LegacyParkingFallbackRealCLIStops(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture worker uses POSIX shell")
 	}
-	f := newB116CLIFixture(t, b119RecordingCLI(t), "spawn_agent", "no outcome line")
+	binary := b119RecordingCLI(t)
+	for _, guard := range []bool{false, true} {
+		for _, history := range []bool{false, true} {
+			t.Run(fmt.Sprintf("guard=%t/history=%t", guard, history), func(t *testing.T) {
+				b100LegacyParkingCLI(t, binary, guard, history)
+			})
+		}
+	}
+}
+
+func b100LegacyParkingCLI(t *testing.T, binary string, guard, history bool) {
+	t.Helper()
+	f := newB116CLIFixture(t, binary, "spawn_agent", "no outcome line")
 	f.shark(t, "status", "set", "E01-F01-001", "on_hold", "--force", "--reason=fixture")
 	b119Write(t, f.project, "shark-data/workflow/task.yaml", b100LegacyParkingWorkflow)
+	b119Write(t, f.project, ".sharkconfig.json", fmt.Sprintf(`{"workflow_config":"shark-data/workflow","advance_guard":{"enabled":%t}}`, guard))
 	db, err := sql.Open("sqlite", f.db)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
+	if !history {
+		_, err = db.Exec("DELETE FROM task_history")
+		require.NoError(t, err)
+	}
 	var historyBefore int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&historyBefore))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
