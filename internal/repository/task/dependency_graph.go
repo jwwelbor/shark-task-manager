@@ -17,7 +17,8 @@ type dependencyGraph struct {
 	legacyChildren       map[string][]*models.Task
 	relationshipChildren map[int64][]*models.Task
 	ineligible           map[int64]bool
-	examinedEdges        int
+	// examinedEdges tracks traversal work for bounded-discovery verification.
+	examinedEdges int
 }
 
 func loadDependencyGraph(ctx context.Context, tx *sql.Tx, rootKey string) (*dependencyGraph, error) {

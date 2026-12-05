@@ -24,7 +24,6 @@ func (r *TaskRepository) ApplyTaskDependencyTransitionsWithTx(ctx context.Contex
 		return result, fmt.Errorf("load dependency graph for feature batch: %w", err)
 	}
 	return r.applyBatchDependencyGraph(ctx, tx, graph, ordered, protectedKeys, policy)
-
 }
 
 func (r *TaskRepository) applyOneBatchDependencyTransition(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, transition models.TaskStatusTransition, policy models.TaskDependencyStatusPolicy, excluded, visited map[string]bool) (models.TaskDependencyMutation, error) {
