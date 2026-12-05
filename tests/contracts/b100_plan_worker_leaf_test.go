@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -173,6 +174,57 @@ func TestB100NextRecursiveWorkerPreservesDispatchMetadata(t *testing.T) {
 			require.Equal(t, "literal-harness-model", got.HarnessModel)
 			require.Equal(t, "gate_result_v1", got.Contract)
 			require.Equal(t, map[string]string{"pass": "success", "fail": "route_rework"}, got.Roles)
+		})
+	}
+}
+
+func TestB100PlanWorkerLeavesPreserveEffortAndHarness(t *testing.T) {
+	for _, parked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parked=%t", parked), func(t *testing.T) {
+			source := b100PlanWorkerWorkflow
+			if parked {
+				source = b100ParkedWorkerWorkflow
+			}
+			wf := strings.Replace(source, "model: gpt-6.2-sol\n", "model: gpt-6.2-sol\n    effort: HiGh\n", 1)
+			require.NotEqual(t, source, wf)
+			c := newB119CLIWithStatus(t, b119RecordingCLI(t), wf, "working")
+			if parked {
+				c.success(t, "task", "create", "E01", "F01", "Finished child")
+				db, err := sql.Open("sqlite", c.dbPath)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = db.Close() })
+				_, err = db.Exec("UPDATE tasks SET status='completed' WHERE key='T-E01-F01-001'")
+				require.NoError(t, err)
+				c.success(t, "status", "set", "E01-F01", "on_hold", "--reason=fixture")
+			}
+			before := c.historyFor(t, "E01-F01")
+			t.Setenv("SHARK_HARNESS", "codex")
+			t.Setenv("SHARK_HARNESS_VERSION", "1.2.3")
+			t.Setenv("SHARK_HARNESS_MODEL", "literal-harness-model")
+			out, stderr, err := c.command(t, "plan", "E01-F01")
+			require.NoError(t, err, "%s %s", out, stderr)
+			var got struct {
+				Status         string `json:"status"`
+				Provider       string `json:"provider"`
+				Model          string `json:"model"`
+				Effort         string `json:"effort"`
+				Harness        string `json:"harness"`
+				HarnessVersion string `json:"harness_version"`
+				HarnessModel   string `json:"harness_model"`
+			}
+			require.NoError(t, json.Unmarshal(out, &got), string(out))
+			expectedStatus := "design"
+			if parked {
+				expectedStatus = "working"
+			}
+			require.Equal(t, expectedStatus, got.Status)
+			require.Equal(t, "codex", got.Provider)
+			require.Equal(t, "gpt-6.2-sol", got.Model)
+			require.Equal(t, "high", got.Effort)
+			require.Equal(t, "codex", got.Harness)
+			require.Equal(t, "1.2.3", got.HarnessVersion)
+			require.Equal(t, "literal-harness-model", got.HarnessModel)
+			require.Equal(t, before, c.historyFor(t, "E01-F01"))
 		})
 	}
 }
