@@ -3,6 +3,7 @@ package viewer
 import (
 	"encoding/json"
 	"errors"
+	"github.com/jwwelbor/shark-task-manager/internal/api/transitionerror"
 	"net/http"
 	"strings"
 
@@ -346,6 +347,9 @@ func (h *MutationHandler) TransitionTask(w http.ResponseWriter, r *http.Request)
 		Agent:  req.Agent,
 	})
 	if err != nil {
+		if transitionerror.WriteDependencyHold(w, err) {
+			return
+		}
 		handleMutationServiceError(w, "task", err)
 		return
 	}

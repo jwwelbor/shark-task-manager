@@ -227,6 +227,10 @@ func (s *PlanHierarchyService) DescribeChildren(
 	}
 
 	childWorkflow := s.workflowSvc.ForLevel(planHierarchyChildWorkflowLevel(parentType))
+	var taskTerminal []string
+	if parentType == "feature" {
+		taskTerminal = taskTerminalStatuses(childWorkflow)
+	}
 	children := make([]PlanHierarchyChild, 0, len(snapshot.Children))
 	nonTerminal := 0
 	for _, child := range snapshot.Children {
@@ -234,7 +238,7 @@ func (s *PlanHierarchyService) DescribeChildren(
 			continue
 		}
 		nonTerminal++
-		if child.Claimed || !planHierarchyDependenciesSatisfied(childWorkflow, child.Dependencies) {
+		if child.Claimed || !planHierarchyDependenciesSatisfied(childWorkflow, child.Dependencies, parentType == "feature", taskTerminal) {
 			continue
 		}
 		children = append(children, PlanHierarchyChild{
@@ -323,64 +327,11 @@ func (s *PlanHierarchyService) describeEntityEdges(
 	}
 
 	edges := PlanHierarchyEdges{}
-	for _, relationship := range outgoing {
-		if relationship == nil {
-			continue
-		}
-		edge, err := s.resolveEdgeEndpoint(
-			ctx, relationship.ToEntityType, relationship.ToEntityID, relationship.RelationshipType,
-		)
-		if err != nil {
-			if errors.Is(err, repoerr.ErrNotFound) {
-				edges.Warnings = append(edges.Warnings, danglingRelationshipWarning(
-					"outgoing",
-					relationship,
-					relationship.ToEntityType,
-					relationship.ToEntityID,
-				))
-				continue
-			}
-			return PlanHierarchyEdges{}, err
-		}
-		// Outgoing: this entity depends on the target, or blocks the target.
-		switch relationship.RelationshipType {
-		case models.EntityRelDependsOn:
-			edges.DependsOn = append(edges.DependsOn, edge)
-		case models.EntityRelBlocks:
-			edges.Blocks = append(edges.Blocks, edge)
-		default:
-			edges.Links = append(edges.Links, edge)
-		}
+	if err := s.addOutgoingPlanEdges(ctx, outgoing, &edges); err != nil {
+		return PlanHierarchyEdges{}, err
 	}
-	for _, relationship := range incoming {
-		if relationship == nil {
-			continue
-		}
-		edge, err := s.resolveEdgeEndpoint(
-			ctx, relationship.FromEntityType, relationship.FromEntityID, relationship.RelationshipType,
-		)
-		if err != nil {
-			if errors.Is(err, repoerr.ErrNotFound) {
-				edges.Warnings = append(edges.Warnings, danglingRelationshipWarning(
-					"incoming",
-					relationship,
-					relationship.FromEntityType,
-					relationship.FromEntityID,
-				))
-				continue
-			}
-			return PlanHierarchyEdges{}, err
-		}
-		// Incoming inverts the meaning: the source depends on this entity
-		// (so this entity blocks it), or the source blocks this entity.
-		switch relationship.RelationshipType {
-		case models.EntityRelDependsOn:
-			edges.Blocks = append(edges.Blocks, edge)
-		case models.EntityRelBlocks:
-			edges.DependsOn = append(edges.DependsOn, edge)
-		default:
-			edges.Links = append(edges.Links, edge)
-		}
+	if err := s.addIncomingPlanEdges(ctx, incoming, &edges); err != nil {
+		return PlanHierarchyEdges{}, err
 	}
 
 	if err := s.appendLegacyTaskEdges(ctx, entityType, entity.GetKey(), &edges); err != nil {
@@ -514,9 +465,11 @@ func planHierarchyChildWorkflowLevel(parentType string) string {
 func planHierarchyDependenciesSatisfied(
 	childWorkflow *workflow.Service,
 	dependencies []planhierarchyrepo.Dependency,
+	taskLevel bool,
+	terminal []string,
 ) bool {
 	for _, dependency := range dependencies {
-		if childWorkflow == nil || !childWorkflow.IsTerminalStatus(dependency.Status) {
+		if childWorkflow == nil || (taskLevel && !taskTerminalStatusMatches(terminal, dependency.Status)) || (!taskLevel && !childWorkflow.IsTerminalStatus(dependency.Status)) {
 			return false
 		}
 	}
@@ -531,4 +484,72 @@ func (s *PlanHierarchyService) isTerminalStatus(wf *workflow.Service, status str
 		return false
 	}
 	return wf.IsTerminalStatus(status)
+}
+
+func (s *PlanHierarchyService) addOutgoingPlanEdges(ctx context.Context, outgoing []*models.EntityRelationship, edges *PlanHierarchyEdges) error {
+	for _, relationship := range outgoing {
+		if relationship == nil {
+			continue
+		}
+		edge, err := s.resolveEdgeEndpoint(
+			ctx, relationship.ToEntityType, relationship.ToEntityID, relationship.RelationshipType,
+		)
+		if err != nil {
+			if errors.Is(err, repoerr.ErrNotFound) {
+				edges.Warnings = append(edges.Warnings, danglingRelationshipWarning(
+					"outgoing",
+					relationship,
+					relationship.ToEntityType,
+					relationship.ToEntityID,
+				))
+				continue
+			}
+			return err
+		}
+		// Outgoing: this entity depends on the target, or blocks the target.
+		switch relationship.RelationshipType {
+		case models.EntityRelDependsOn:
+			edges.DependsOn = append(edges.DependsOn, edge)
+		case models.EntityRelBlocks:
+			edges.Blocks = append(edges.Blocks, edge)
+		default:
+			edges.Links = append(edges.Links, edge)
+		}
+	}
+	return nil
+}
+
+func (s *PlanHierarchyService) addIncomingPlanEdges(ctx context.Context, incoming []*models.EntityRelationship, edges *PlanHierarchyEdges) error {
+
+	for _, relationship := range incoming {
+		if relationship == nil {
+			continue
+		}
+		edge, err := s.resolveEdgeEndpoint(
+			ctx, relationship.FromEntityType, relationship.FromEntityID, relationship.RelationshipType,
+		)
+		if err != nil {
+			if errors.Is(err, repoerr.ErrNotFound) {
+				edges.Warnings = append(edges.Warnings, danglingRelationshipWarning(
+					"incoming",
+					relationship,
+					relationship.FromEntityType,
+					relationship.FromEntityID,
+				))
+				continue
+			}
+			return err
+		}
+		// Incoming inverts the meaning: the source depends on this entity
+		// (so this entity blocks it), or the source blocks this entity.
+		switch relationship.RelationshipType {
+		case models.EntityRelDependsOn:
+			edges.Blocks = append(edges.Blocks, edge)
+		case models.EntityRelBlocks:
+			edges.DependsOn = append(edges.DependsOn, edge)
+		default:
+			edges.Links = append(edges.Links, edge)
+		}
+	}
+	return nil
 }

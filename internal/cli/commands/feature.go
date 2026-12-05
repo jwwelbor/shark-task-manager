@@ -9,9 +9,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
-	"github.com/jwwelbor/shark-task-manager/internal/fileops"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
-	"github.com/jwwelbor/shark-task-manager/internal/utils"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/spf13/cobra"
 )
@@ -171,54 +169,7 @@ func init() {
 	// E28-F05 REQ-F-010 / REQ-F-018: repeatable --tag flag with AND semantics.
 	featureListCmd.Flags().StringSlice("tag", nil, "Filter by tag (repeatable; AND — all tags must match).")
 
-	// Create flags
-	featureCreateCmd.Flags().StringVar(&featureCreateEpic, "epic", "", "Epic key (e.g., E01)")
-	featureCreateCmd.Flags().StringVar(&featureCreateDescription, "description", "", "Feature description")
-	featureCreateCmd.Flags().IntVar(&featureCreateExecutionOrder, "execution-order", 0, "Execution order")
-	_ = featureCreateCmd.Flags().MarkDeprecated("execution-order", "use --order instead")
-	featureCreateCmd.Flags().IntVar(&featureCreateExecutionOrder, "order", 0, "Execution order (lower runs first)")
-	featureCreateCmd.Flags().StringVar(&featureCreateKey, "key", "", "Custom key for the feature: F07 or E01-F07 (must match the parent epic). If not provided, auto-generates next F## number")
-	featureCreateCmd.Flags().BoolVar(&featureCreateForce, "force", false, "Force reassignment if file already claimed")
-	featureCreateCmd.Flags().String("status", "draft", "Status (default: draft)")
-	featureCreateCmd.Flags().String("file", "", "Full file path (e.g., docs/custom/feature.md)")
-	featureCreateCmd.Flags().String("filename", "", "Alias for --file")
-	featureCreateCmd.Flags().String("path", "", "Alias for --file")
-	_ = featureCreateCmd.Flags().MarkHidden("filename")
-	_ = featureCreateCmd.Flags().MarkHidden("path")
-	// E28-F04 REQ-F-012: repeatable --tag flag. Tag must be registered in
-	// the vocabulary (see `shark tags list` / `shark tags add`).
-	featureCreateCmd.Flags().StringSlice("tag", nil,
-		"Tag to apply (repeatable). Tag must be registered; see 'shark tags list'.")
-	// E07-F42 REQ-F-004: optional size flag (StringVar per Decision D4).
-	featureCreateCmd.Flags().String("size", "", "Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL")
-	featureCreateCmd.Flags().String("content", "", "Pre-populate file body (stdin pipe also accepted)")
-
-	// Complete flags
-	featureCompleteCmd.Flags().Bool("force", false, "Force completion of all tasks")
-
-	// Delete flags
-	featureDeleteCmd.Flags().Bool("force", false, "Force deletion even if feature has tasks")
-
-	// Update flags
-	featureUpdateCmd.Flags().String("title", "", "New title")
-	featureUpdateCmd.Flags().String("description", "", "New description")
-	featureUpdateCmd.Flags().Int("execution-order", -1, "New execution order (-1 = no change)")
-	_ = featureUpdateCmd.Flags().MarkDeprecated("execution-order", "use --order instead")
-	featureUpdateCmd.Flags().Int("order", -1, "New execution order (-1 = no change)")
-	featureUpdateCmd.Flags().Bool("parallel", false, "Set --order without renumbering siblings (preserve duplicate-order parallel groups)")
-	featureUpdateCmd.Flags().String("key", "", "New key (must be unique, no spaces)")
-	featureUpdateCmd.Flags().String("file", "", "New file path")
-	featureUpdateCmd.Flags().String("filename", "", "Alias for --file")
-	featureUpdateCmd.Flags().String("path", "", "Alias for --file")
-	_ = featureUpdateCmd.Flags().MarkHidden("filename")
-	_ = featureUpdateCmd.Flags().MarkHidden("path")
-	// E28-F04 REQ-F-012 / REQ-F-010: `--tag` on update is ADDITIVE (no
-	// detach). Use `shark feature tag rm` to detach a single tag.
-	featureUpdateCmd.Flags().StringSlice("tag", nil,
-		"Tag to apply additively (repeatable). Empty = no change; use 'shark feature tag rm' to detach.")
-	// E07-F42 REQ-F-005: optional size flag with clear-literal support.
-	featureUpdateCmd.Flags().String("size", "",
-		"Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL (use 'clear' to remove on update)")
+	registerFeatureWriteFlags()
 }
 
 // runFeatureList lists features with optional epic and status filtering.
@@ -296,36 +247,7 @@ func runFeatureGet(cmd *cobra.Command, args []string) error {
 	displaySvc := cli.GetDisplayService()
 
 	if displaySvc.DetermineFeatureDisplayMode(feature) == "planning" {
-		info, err := displaySvc.GetFeatureDisplayInfo(ctx, featureKey)
-		if err != nil {
-			cli.Error(fmt.Sprintf("Error: Failed to get feature display info: %v", err))
-			os.Exit(2)
-		}
-		info.ResolvedPath = resolveFeaturePath(ctx, feature)
-		if cli.GlobalConfig.JSON {
-			// Add "tags" to the planning JSON envelope.
-			infoJSON, marshalErr := json.Marshal(info)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			var infoMap map[string]interface{}
-			if unmarshalErr := json.Unmarshal(infoJSON, &infoMap); unmarshalErr != nil {
-				return unmarshalErr
-			}
-			infoMap["tags"] = jsonTags
-			// B032 / E07-F42 REQ-F-006/007: always surface size and size_label at
-			// the top level (null when unset) so `--field size` / `--field
-			// size_label` work for planning-mode features and JSON is consistent
-			// across entity types.
-			ensureSizeFieldsAlwaysPresent(infoMap, feature)
-			// BUG-2: planning-mode JSON nests the feature under "feature", so
-			// promote key/title/status/description to the top level too, the
-			// same way aggregation mode already exposes them.
-			promoteEntityScalarFields(infoMap, feature)
-			return cli.OutputJSON(infoMap)
-		}
-		renderFeaturePlanningWithTags(info, tags)
-		return nil
+		return renderFeatureGetPlanning(ctx, feature, tags, jsonTags)
 	}
 
 	data, err := buildFeatureGetData(ctx, feature)
@@ -344,87 +266,89 @@ func runFeatureGet(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// runFeatureCreate creates a new feature and its markdown file.
-func runFeatureCreate(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+func registerFeatureWriteFlags() {
+	// Create flags
+	featureCreateCmd.Flags().StringVar(&featureCreateEpic, "epic", "", "Epic key (e.g., E01)")
+	featureCreateCmd.Flags().StringVar(&featureCreateDescription, "description", "", "Feature description")
+	featureCreateCmd.Flags().IntVar(&featureCreateExecutionOrder, "execution-order", 0, "Execution order")
+	_ = featureCreateCmd.Flags().MarkDeprecated("execution-order", "use --order instead")
+	featureCreateCmd.Flags().IntVar(&featureCreateExecutionOrder, "order", 0, "Execution order (lower runs first)")
+	featureCreateCmd.Flags().StringVar(&featureCreateKey, "key", "", "Custom key for the feature: F07 or E01-F07 (must match the parent epic). If not provided, auto-generates next F## number")
+	featureCreateCmd.Flags().BoolVar(&featureCreateForce, "force", false, "Force reassignment if file already claimed")
+	featureCreateCmd.Flags().String("status", "draft", "Status (default: draft)")
+	featureCreateCmd.Flags().String("file", "", "Full file path (e.g., docs/custom/feature.md)")
+	featureCreateCmd.Flags().String("filename", "", "Alias for --file")
+	featureCreateCmd.Flags().String("path", "", "Alias for --file")
+	_ = featureCreateCmd.Flags().MarkHidden("filename")
+	_ = featureCreateCmd.Flags().MarkHidden("path")
+	// E28-F04 REQ-F-012: repeatable --tag flag. Tag must be registered in
+	// the vocabulary (see `shark tags list` / `shark tags add`).
+	featureCreateCmd.Flags().StringSlice("tag", nil,
+		"Tag to apply (repeatable). Tag must be registered; see 'shark tags list'.")
+	// E07-F42 REQ-F-004: optional size flag (StringVar per Decision D4).
+	featureCreateCmd.Flags().String("size", "", "Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL")
+	featureCreateCmd.Flags().String("content", "", "Pre-populate file body (stdin pipe also accepted)")
 
-	input, featureTitle, projectRoot, err := parseCreateFeatureInput(cmd, args)
-	if err != nil {
-		cli.Error(fmt.Sprintf("Error: %v", err))
-		os.Exit(1)
-	}
+	// Complete flags
+	featureCompleteCmd.Flags().Bool("force", false, "Force completion of all tasks")
 
-	featureSvc := cli.GetFeatureService()
-	feature, err := featureSvc.CreateFeature(ctx, input)
-	if err != nil {
-		return handleEntityServiceError(cmd, resolveTagService(nil), err, models.EntityTypeFeature, input.EpicKey)
-	}
+	// Delete flags
+	featureDeleteCmd.Flags().Bool("force", false, "Force deletion even if feature has tasks")
 
-	featureFilePath := resolveFeatureFilePath(feature, input.EpicKey, projectRoot)
-	featureSlug := fmt.Sprintf("%s-%s", feature.Key, utils.GenerateSlug(featureTitle))
-	content, err := renderFeatureTemplate(input.EpicKey, feature.Key, featureSlug, featureTitle, featureCreateDescription, featureFilePath)
-	if err != nil {
-		cli.Error(fmt.Sprintf("Error: %v", err))
-		os.Exit(1)
-	}
-	if input.Body != "" {
-		content = []byte(fileops.ReplaceBodyAfterFrontmatter(string(content), input.Body))
-	}
-	fileWasLinked, err := writeFeatureFile(content, featureFilePath, projectRoot)
-	if err != nil {
-		cli.Error(fmt.Sprintf("Error: %v", err))
-		os.Exit(1)
-	}
+	// Update flags
+	featureUpdateCmd.Flags().String("title", "", "New title")
+	featureUpdateCmd.Flags().String("description", "", "New description")
+	featureUpdateCmd.Flags().Int("execution-order", -1, "New execution order (-1 = no change)")
+	_ = featureUpdateCmd.Flags().MarkDeprecated("execution-order", "use --order instead")
+	featureUpdateCmd.Flags().Int("order", -1, "New execution order (-1 = no change)")
+	featureUpdateCmd.Flags().Bool("parallel", false, "Set --order without renumbering siblings (preserve duplicate-order parallel groups)")
+	featureUpdateCmd.Flags().String("key", "", "New key (must be unique, no spaces)")
+	featureUpdateCmd.Flags().String("file", "", "New file path")
+	featureUpdateCmd.Flags().String("filename", "", "Alias for --file")
+	featureUpdateCmd.Flags().String("path", "", "Alias for --file")
+	_ = featureUpdateCmd.Flags().MarkHidden("filename")
+	_ = featureUpdateCmd.Flags().MarkHidden("path")
+	// E28-F04 REQ-F-012 / REQ-F-010: `--tag` on update is ADDITIVE (no
+	// detach). Use `shark feature tag rm` to detach a single tag.
+	featureUpdateCmd.Flags().StringSlice("tag", nil,
+		"Tag to apply additively (repeatable). Empty = no change; use 'shark feature tag rm' to detach.")
+	// E07-F42 REQ-F-005: optional size flag with clear-literal support.
+	featureUpdateCmd.Flags().String("size", "",
+		"Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL (use 'clear' to remove on update)")
+}
 
+func renderFeatureGetPlanning(ctx context.Context, feature *models.Feature, tags, jsonTags []string) error {
+	displaySvc := cli.GetDisplayService()
+	featureKey := feature.Key
+
+	info, err := displaySvc.GetFeatureDisplayInfo(ctx, featureKey)
+	if err != nil {
+		cli.Error(fmt.Sprintf("Error: Failed to get feature display info: %v", err))
+		os.Exit(2)
+	}
+	info.ResolvedPath = resolveFeaturePath(ctx, feature)
 	if cli.GlobalConfig.JSON {
-		return cli.OutputJSON(cli.FormatEntityCreationJSON("feature", feature.Key, featureTitle, featureFilePath, projectRoot))
+		// Add "tags" to the planning JSON envelope.
+		infoJSON, marshalErr := json.Marshal(info)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		var infoMap map[string]interface{}
+		if unmarshalErr := json.Unmarshal(infoJSON, &infoMap); unmarshalErr != nil {
+			return unmarshalErr
+		}
+		infoMap["tags"] = jsonTags
+		// B032 / E07-F42 REQ-F-006/007: always surface size and size_label at
+		// the top level (null when unset) so `--field size` / `--field
+		// size_label` work for planning-mode features and JSON is consistent
+		// across entity types.
+		ensureSizeFieldsAlwaysPresent(infoMap, feature)
+		// BUG-2: planning-mode JSON nests the feature under "feature", so
+		// promote key/title/status/description to the top level too, the
+		// same way aggregation mode already exposes them.
+		promoteEntityScalarFields(infoMap, feature)
+		return cli.OutputJSON(infoMap)
 	}
-	fmt.Print(cli.FormatEntityCreationMessage("feature", feature.Key, featureTitle, featureFilePath, projectRoot, fileWasLinked))
+	renderFeaturePlanningWithTags(info, tags)
 	return nil
-}
-
-// runFeatureComplete completes all tasks in a feature.
-func runFeatureComplete(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	featureKey := args[0]
-	force, _ := cmd.Flags().GetBool("force")
-
-	if err := performFeatureComplete(ctx, featureKey, force); err != nil {
-		handleServiceError(err, "feature", featureKey)
-	}
-	return nil
-}
-
-// runFeatureDelete deletes a feature and all its tasks.
-func runFeatureDelete(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	featureKey := args[0]
-	force, _ := cmd.Flags().GetBool("force")
-
-	if err := performFeatureDelete(ctx, featureKey, force); err != nil {
-		handleServiceError(err, "feature", featureKey)
-	}
-	return nil
-}
-
-// featureUpdateImpl is the function called by runFeatureUpdate to perform the
-// update. It is a package-level variable so tests can override it without
-// touching the real database.
-var featureUpdateImpl = func(ctx context.Context, featureKey string, cmd *cobra.Command) error {
-	return performFeatureUpdate(ctx, featureKey, cmd)
-}
-
-// runFeatureUpdate updates a feature's properties.
-func runFeatureUpdate(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	featureKey := args[0]
-
-	return featureUpdateImpl(ctx, featureKey, cmd)
 }

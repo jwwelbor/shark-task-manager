@@ -75,16 +75,20 @@ func (s *TaskService) transitionStatus(ctx context.Context, key string, targetSt
 		result.Message = fmt.Sprintf("Transitioned: %s -> %s (auto-unblocked: %s)",
 			result.FromStatus, result.ToStatus, strings.Join(adapter.unblockedKeys, ", "))
 	}
+	var aggregateChanges []taskAggregateIndexChange
 	if s.aggregateCoordinator != nil {
-		if err := s.commitTaskTransition(ctx, adapter, key, result); err != nil {
+		aggregateChanges, err = s.commitTaskTransition(ctx, adapter, key, result)
+		if err != nil {
 			return nil, recordSpanError(span, err)
 		}
 	} else {
 		s.refreshLegacyTaskTransition(ctx, adapter.lastTask, key, result)
+		s.refreshLegacyTaskDependents(ctx, adapter.lastTask, adapter.dependencyChanges)
 	}
 	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeTask, result.EntityID); err != nil {
 		return nil, recordSpanError(span, err)
 	}
+	s.indexTaskDependencyChanges(ctx, result.EntityID, adapter.dependencyChanges, aggregateChanges)
 	return result, nil
 }
 
@@ -106,24 +110,19 @@ func (s *TaskService) applyTaskTransition(ctx context.Context, adapter *taskEnti
 		models.EntityTypeTask, key, targetStatus, opts, features, resolve)
 }
 
-func (s *TaskService) commitTaskTransition(ctx context.Context, adapter *taskEntityRepoAdapter, key string, result *TransitionResult) error {
+func (s *TaskService) commitTaskTransition(ctx context.Context, adapter *taskEntityRepoAdapter, key string, result *TransitionResult) ([]taskAggregateIndexChange, error) {
 	task := adapter.lastTask
 	if task == nil {
-		return fmt.Errorf("task %s was not loaded for aggregate maintenance", key)
+		return nil, fmt.Errorf("task %s was not loaded for aggregate maintenance", key)
 	}
-	triggerKind := "transition"
-	if result.Transitioned && s.taskTransitionRegresses(result) {
-		triggerKind = "regression"
-	}
-	if err := s.aggregateCoordinator.RefreshFeatureAndEpic(ctx, adapter.tx, task.FeatureID, cascadeTrigger{
-		triggerKey: task.Key, triggerKind: triggerKind, triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: task.FeatureID,
-	}); err != nil {
-		return fmt.Errorf("failed to maintain task aggregates: %w", err)
+	changes, err := s.refreshTaskAffectedAggregates(ctx, adapter.tx, task, result, adapter.dependencyChanges)
+	if err != nil {
+		return nil, fmt.Errorf("failed to maintain task aggregates: %w", err)
 	}
 	if err := adapter.tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit task aggregate transaction: %w", err)
+		return nil, fmt.Errorf("failed to commit task aggregate transaction: %w", err)
 	}
-	return nil
+	return changes, nil
 }
 
 func (s *TaskService) refreshLegacyTaskTransition(ctx context.Context, task *models.Task, key string, result *TransitionResult) {
@@ -145,7 +144,8 @@ func (s *TaskService) refreshLegacyTaskTransition(ctx context.Context, task *mod
 
 func (s *TaskService) taskTransitionRegresses(result *TransitionResult) bool {
 	taskWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelTask)
-	return taskWf.IsTerminalStatus(result.FromStatus) && !taskWf.IsTerminalStatus(result.ToStatus)
+	terminal := taskTerminalStatuses(taskWf)
+	return taskTerminalStatusMatches(terminal, result.FromStatus) && !taskTerminalStatusMatches(terminal, result.ToStatus)
 }
 
 // SetCascadeDeps wires the optional cascade reopen dependencies.

@@ -186,7 +186,8 @@ func (s *TaskService) UpdateTask(ctx context.Context, key string, updates TaskUp
 	if err := task.Validate(); err != nil {
 		return nil, recordSpanError(span, fmt.Errorf("failed to update task %s: validation error: %w", key, err))
 	}
-	if err := s.persistTaskUpdates(ctx, key, task, updates); err != nil {
+	task, err = s.persistTaskUpdates(ctx, key, task, updates)
+	if err != nil {
 		return nil, recordSpanError(span, err)
 	}
 	// Update tags add links. Detachment is a separate command.
@@ -241,13 +242,24 @@ func applyTaskSizeAndDependencyUpdates(task *models.Task, updates TaskUpdates) {
 	}
 }
 
-func (s *TaskService) persistTaskUpdates(ctx context.Context, key string, task *models.Task, updates TaskUpdates) error {
+type taskMetadataUpdater interface {
+	UpdateTaskMetadata(ctx context.Context, task *models.Task, skipResequence, clearDependencies bool) (*models.Task, error)
+}
+
+func (s *TaskService) persistTaskUpdates(ctx context.Context, key string, task *models.Task, updates TaskUpdates) (*models.Task, error) {
+	if updater, ok := s.repo.(taskMetadataUpdater); ok {
+		updated, err := updater.UpdateTaskMetadata(ctx, task, updates.SkipResequence, updates.ClearDependsOn)
+		if err != nil {
+			return nil, fmt.Errorf("failed to update task %s: %w", key, err)
+		}
+		return updated, nil
+	}
 	var err error
 	switch {
 	case updates.ClearDependsOn:
 		clearer, ok := s.repo.(taskDependencyClearer)
 		if !ok {
-			return fmt.Errorf("task repository does not support clearing dependency relationships")
+			return nil, fmt.Errorf("task repository does not support clearing dependency relationships")
 		}
 		err = clearer.UpdateClearingDependencies(ctx, task, updates.SkipResequence)
 	case updates.SkipResequence:
@@ -256,9 +268,9 @@ func (s *TaskService) persistTaskUpdates(ctx context.Context, key string, task *
 		err = s.repo.Update(ctx, task)
 	}
 	if err != nil {
-		return fmt.Errorf("failed to update task %s: %w", key, err)
+		return nil, fmt.Errorf("failed to update task %s: %w", key, err)
 	}
-	return nil
+	return task, nil
 }
 
 // DeleteTask deletes a task by key.

@@ -64,6 +64,8 @@ func TestB117C08TaskReworkPreservesAuthorityAndTransaction(t *testing.T) {
 			taskID := insertProgressTask(t, fixture.db, fixture.featureID, "completed")
 			authority := &b117RouteAuthority{t: t, taskID: taskID, question: tc.blocked, leaseStale: tc.stale}
 			svc := fixture.services.TaskService
+			indexCalls := 0
+			svc.SetSearchIndexer(b117TaskIndexer(func(models.EntityType, int64) error { indexCalls++; return nil }))
 			svc.SetReviewReworkQuestionBlocker(authority)
 			parent := services.ParentLeaseAuthority{EntityType: models.EntityTypeFeature, EntityKey: "E01-F01", SessionID: "B117-parent-session"}
 			result, err := svc.TransitionReviewRework(context.Background(), b117ChildKey, "fail", tc.target,
@@ -71,6 +73,7 @@ func TestB117C08TaskReworkPreservesAuthorityAndTransaction(t *testing.T) {
 			if tc.expected != nil {
 				require.ErrorIs(t, err, tc.expected)
 				require.Nil(t, result)
+				require.Zero(t, indexCalls)
 				b117AssertUnchangedProgress(t, fixture, taskID, "completed", "completed", 100)
 				return
 			}
