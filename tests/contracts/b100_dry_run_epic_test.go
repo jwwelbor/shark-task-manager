@@ -82,3 +82,26 @@ func TestB100ParkingEpicQuestionPreflightSkipsCapture(t *testing.T) {
 	_, err = os.Stat(filepath.Join(c.dir, ".shark", "integration", "E01", "run.json"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestB100ParkingEpicChildLookupFailureSkipsCapture(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	b119Write(t, c.dir, "shark-data/workflow/epic.yaml", b100ParkingEpicWorkflow)
+	c.success(t, "status", "set", "E01", "on_hold", "--force", "--reason=fixture")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	var beforeNotes int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&beforeNotes))
+	_, err = db.Exec("ALTER TABLE features RENAME TO b100_hidden_features")
+	require.NoError(t, err)
+	out, stderr, err := c.command(t, "run", "E01")
+	require.Error(t, err, "%s %s", out, stderr)
+	require.Contains(t, string(out)+stderr, "list cascade children")
+	require.Contains(t, string(out)+stderr, "features")
+	var afterNotes int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&afterNotes))
+	require.Equal(t, beforeNotes, afterNotes)
+	require.Empty(t, c.launches(t))
+	_, err = os.Stat(filepath.Join(c.dir, ".shark", "integration", "E01", "run.json"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
