@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -21,6 +23,9 @@ func TestB115GuardedReworkPreservesResultWhenDependentIndexFails(t *testing.T) {
 func b115ReworkWithIndexFailure(t *testing.T, fail bool) *services.TransitionResult {
 	t.Helper()
 	fixture := newProgressCoherencyFixture(t, "active", "active", 0)
+	observer, err := sql.Open("sqlite", filepath.Join(fixture.projectRoot, "progress-coherency.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = observer.Close() })
 	b117WireTaskRoutes(t, fixture, b117TaskRoutes)
 	root := insertProgressTask(t, fixture.db, fixture.featureID, "completed")
 	childResult, err := fixture.db.Exec(`INSERT INTO tasks (feature_id,key,title,status,priority,agent_type,depends_on) VALUES (?,'T-E01-F01-002','dependent','development',5,'general',?)`, fixture.featureID, `["T-E01-F01-001"]`)
@@ -38,8 +43,11 @@ func b115ReworkWithIndexFailure(t *testing.T, fail bool) *services.TransitionRes
 	svc.SetSearchIndexer(b117TaskIndexer(func(kind models.EntityType, id int64) error {
 		if kind == models.EntityTypeTask {
 			calls[id]++
-			require.Equal(t, "development", entityStatus(t, fixture.db, "tasks", root))
-			require.Equal(t, "blocked", entityStatus(t, fixture.db, "tasks", child))
+			var rootStatus, childStatus string
+			require.NoError(t, observer.QueryRow("SELECT status FROM tasks WHERE id=?", root).Scan(&rootStatus))
+			require.NoError(t, observer.QueryRow("SELECT status FROM tasks WHERE id=?", child).Scan(&childStatus))
+			require.Equal(t, "development", rootStatus)
+			require.Equal(t, "blocked", childStatus)
 			if fail && id == child {
 				return errors.New("injected dependent index failure")
 			}

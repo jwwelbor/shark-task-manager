@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,6 +28,9 @@ func TestB115FeatureCompletionIndexFailureKeepsResultAndOtherRefreshes(t *testin
 func b115CompleteWithIndexFailure(t *testing.T, fail bool) *services.FeatureCompleteResult {
 	t.Helper()
 	fixture := newProgressCoherencyFixture(t, "active", "active", 0)
+	observer, err := sql.Open("sqlite", filepath.Join(fixture.projectRoot, "progress-coherency.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = observer.Close() })
 	body := strings.Replace(progressCoherencyWorkflow, `"todo": {"phase": "planning", "progress_weight": 0.0},`, `"blocked": {"phase": "blocked", "progress_weight": 0.0}, "todo": {"phase": "planning", "progress_weight": 0.0},`, 1)
 	require.NoError(t, os.WriteFile(filepath.Join(fixture.projectRoot, ".sharkconfig.json"), []byte(body), 0o644))
 	config.ClearWorkflowCache()
@@ -48,8 +52,11 @@ func b115CompleteWithIndexFailure(t *testing.T, fail bool) *services.FeatureComp
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	fixture.services.FeatureService.SetSearchIndexer(b117TaskIndexer(func(kind models.EntityType, id int64) error {
-		require.Equal(t, "completed", entityStatus(t, fixture.db, "tasks", childIDs[0]))
-		require.Equal(t, "completed", entityStatus(t, fixture.db, "tasks", childIDs[1]))
+		for _, child := range childIDs {
+			var status string
+			require.NoError(t, observer.QueryRow("SELECT status FROM tasks WHERE id=?", child).Scan(&status))
+			require.Equal(t, "completed", status)
+		}
 		if fail && kind == models.EntityTypeTask && id == childIDs[0] {
 			return errors.New("injected feature index failure")
 		}

@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -15,6 +17,9 @@ import (
 func TestB115MetadataIndexFailurePreservesPersistedResult(t *testing.T) {
 	fixture := newProgressCoherencyFixture(t, "active", "active", 0)
 	taskID := insertProgressTask(t, fixture.db, fixture.featureID, "todo")
+	observer, err := sql.Open("sqlite", filepath.Join(fixture.projectRoot, "progress-coherency.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = observer.Close() })
 	var logs bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
@@ -25,7 +30,7 @@ func TestB115MetadataIndexFailurePreservesPersistedResult(t *testing.T) {
 		require.Equal(t, models.EntityTypeTask, kind)
 		require.Equal(t, taskID, id)
 		var persisted string
-		require.NoError(t, fixture.db.QueryRow("SELECT title FROM tasks WHERE id=?", id).Scan(&persisted))
+		require.NoError(t, observer.QueryRow("SELECT title FROM tasks WHERE id=?", id).Scan(&persisted))
 		require.Equal(t, "updated metadata", persisted)
 		if fail {
 			return errors.New("injected metadata index failure")
