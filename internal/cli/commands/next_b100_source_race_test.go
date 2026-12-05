@@ -56,6 +56,26 @@ type b100NextRaceRepository struct {
 	competing string
 }
 
+type b100NextAggregateRaceRepository struct {
+	*repository.FeatureRepository
+	db        *sql.DB
+	race      bool
+	called    bool
+	source    string
+	competing string
+}
+
+func (r *b100NextAggregateRaceRepository) UpdateStatusIfCurrentTx(ctx context.Context, tx *sql.Tx, id int64, source, target models.FeatureStatus) (bool, error) {
+	r.called = true
+	r.source = string(source)
+	if r.race {
+		if _, err := r.db.ExecContext(ctx, "UPDATE features SET status=? WHERE id=?", r.competing, id); err != nil {
+			return false, err
+		}
+	}
+	return r.FeatureRepository.UpdateStatusIfCurrentTx(ctx, tx, id, source, target)
+}
+
 func (r *b100NextRaceRepository) UpdateStatusIfCurrent(ctx context.Context, id int64, source, target string) (bool, error) {
 	r.called = true
 	r.source = source
@@ -76,16 +96,18 @@ func TestB100KeyedNextRejectsCompetingParkingThroughFeatureService(t *testing.T)
 		for _, beforeRead := range []bool{true, false} {
 			for _, guard := range []bool{false, true} {
 				for _, competing := range []string{"parked", target} {
-					t.Run(fmt.Sprintf("%s/before_read=%t/guard=%t/competing=%s", action, beforeRead, guard, competing), func(t *testing.T) {
-						b100NextFeatureRace(t, action, beforeRead, guard, competing)
-					})
+					for _, aggregate := range []bool{false, true} {
+						t.Run(fmt.Sprintf("%s/before_read=%t/guard=%t/competing=%s/aggregate=%t", action, beforeRead, guard, competing, aggregate), func(t *testing.T) {
+							b100NextFeatureRace(t, action, beforeRead, guard, competing, aggregate)
+						})
+					}
 				}
 			}
 		}
 	}
 }
 
-func b100NextFeatureRace(t *testing.T, action string, beforeRead, guard bool, competing string) {
+func b100NextFeatureRace(t *testing.T, action string, beforeRead, guard bool, competing string, aggregate bool) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -104,7 +126,11 @@ func b100NextFeatureRace(t *testing.T, action string, beforeRead, guard bool, co
 	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
 	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: guard}, repository.NewAdvanceGuardRepository(db))
 	racing := &b100NextRaceRepository{EntityRepository: services.NewFeatureRepositoryAdapter(features), db: raw, race: !beforeRead, competing: competing}
-	svc := services.NewFeatureService(features, entity, racing, nil, nil)
+	txRacing := &b100NextAggregateRaceRepository{FeatureRepository: features, db: raw, race: !beforeRead, competing: competing}
+	svc := services.NewFeatureService(txRacing, entity, racing, nil, nil)
+	if aggregate {
+		svc.SetAggregateMutationCoordinator(services.NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), wf))
+	}
 	cache, recorder := b100ParkingCache(t, "active", action, "parked")
 	transitioner := &b100NextRaceTransitioner{b100WriteRecorder: recorder, service: svc, db: raw, beforeRead: beforeRead, competing: competing}
 	cache.entries["feature"].transitioner = transitioner
@@ -118,15 +144,31 @@ func b100NextFeatureRace(t *testing.T, action string, beforeRead, guard bool, co
 	}
 	require.False(t, transitioner.options.GuardAdvance, "keyed next retains ordinary guard options")
 	require.Equal(t, "active", transitioner.options.ExpectedSource)
-	require.Equal(t, !beforeRead, racing.called)
-	if !beforeRead {
-		require.Equal(t, "active", racing.source)
+	if aggregate {
+		require.Equal(t, !beforeRead, txRacing.called)
+		if !beforeRead {
+			require.Equal(t, "active", txRacing.source)
+		}
+	} else {
+		require.Equal(t, !beforeRead, racing.called)
+		if !beforeRead {
+			require.Equal(t, "active", racing.source)
+		}
 	}
+	b100AssertFeatureRaceState(t, raw, feature, competing)
+}
+
+func b100AssertFeatureRaceState(t *testing.T, raw *sql.DB, feature *models.Feature, competing string) {
+	t.Helper()
 	var status string
 	var count int
 	require.NoError(t, raw.QueryRow("SELECT status FROM features WHERE key=?", feature.Key).Scan(&status))
 	require.Equal(t, competing, status)
+	require.NoError(t, raw.QueryRow("SELECT status FROM epics WHERE id=?", feature.EpicID).Scan(&status))
+	require.Equal(t, "active", status)
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='feature' AND entity_id=?", feature.ID).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='epic' AND entity_id=?", feature.EpicID).Scan(&count))
 	require.Zero(t, count)
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
