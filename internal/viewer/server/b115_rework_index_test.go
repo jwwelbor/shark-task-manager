@@ -1,0 +1,64 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/stretchr/testify/require"
+)
+
+func TestB115GuardedReworkPreservesResultWhenDependentIndexFails(t *testing.T) {
+	healthy := b115ReworkWithIndexFailure(t, false)
+	failed := b115ReworkWithIndexFailure(t, true)
+	require.Equal(t, healthy, failed)
+}
+
+func b115ReworkWithIndexFailure(t *testing.T, fail bool) *services.TransitionResult {
+	t.Helper()
+	fixture := newProgressCoherencyFixture(t, "active", "active", 0)
+	b117WireTaskRoutes(t, fixture, b117TaskRoutes)
+	root := insertProgressTask(t, fixture.db, fixture.featureID, "completed")
+	childResult, err := fixture.db.Exec(`INSERT INTO tasks (feature_id,key,title,status,priority,agent_type,depends_on) VALUES (?,'T-E01-F01-002','dependent','development',5,'general',?)`, fixture.featureID, `["T-E01-F01-001"]`)
+	require.NoError(t, err)
+	child, err := childResult.LastInsertId()
+	require.NoError(t, err)
+	authority := &b117RouteAuthority{t: t, taskID: root}
+	svc := fixture.services.TaskService
+	svc.SetReviewReworkQuestionBlocker(authority)
+	var warnings bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&warnings, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	calls := map[int64]int{}
+	svc.SetSearchIndexer(b117TaskIndexer(func(kind models.EntityType, id int64) error {
+		if kind == models.EntityTypeTask {
+			calls[id]++
+			require.Equal(t, "development", entityStatus(t, fixture.db, "tasks", root))
+			require.Equal(t, "blocked", entityStatus(t, fixture.db, "tasks", child))
+			if fail && id == child {
+				return errors.New("injected dependent index failure")
+			}
+		}
+		return nil
+	}))
+	parent := services.ParentLeaseAuthority{EntityType: models.EntityTypeFeature, EntityKey: "E01-F01", SessionID: "B117-parent-session"}
+	result, err := svc.TransitionReviewRework(context.Background(), b117ChildKey, "fail", "development", "rework", "reviewer", parent, authority)
+	require.NoError(t, err)
+	require.True(t, result.Transitioned)
+	require.Equal(t, "completed", result.FromStatus)
+	require.Equal(t, "development", result.ToStatus)
+	if fail {
+		require.Contains(t, warnings.String(), "injected dependent index failure")
+	} else {
+		require.Empty(t, warnings.String())
+	}
+	require.Equal(t, map[int64]int{root: 1, child: 1}, calls)
+	require.Equal(t, 1, rowCount(t, fixture.db, "task_history", "task_id=? AND new_status='blocked'", child))
+	require.Equal(t, 1, rowCount(t, fixture.db, "advance_guard_consumptions", "entity_type='task' AND entity_id=?", root))
+	return result
+}
