@@ -111,6 +111,12 @@ func (s *FeatureService) indexCompletionChanges(ctx context.Context, transitions
 	for _, c := range changes {
 		items = append(items, taskAggregateIndexChange{models.EntityTypeTask, c.TaskID})
 	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].entityType != items[j].entityType {
+			return items[i].entityType < items[j].entityType
+		}
+		return items[i].id < items[j].id
+	})
 	seen := map[taskAggregateIndexChange]bool{}
 	for _, item := range items {
 		if !seen[item] {
