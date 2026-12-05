@@ -75,3 +75,63 @@ func assertB115AliasCompletionRefused(t *testing.T, c b119CLI, db *sql.DB) {
 	require.NoError(t, db.QueryRow(`SELECT status FROM tasks WHERE key='T-E01-F01-001'`).Scan(&before))
 	require.Equal(t, "legacy_done", before)
 }
+
+func TestB115ForceCompletionBackupFailureDoesNotMutate(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	c.success(t, "task", "create", "E01", "F01", "Incomplete task")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	var before int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&before))
+	out, stderr, err := c.command(t, "feature", "complete", "E01-F01", "--force")
+	require.Error(t, err, "%s %s", out, stderr)
+	require.Contains(t, string(out)+stderr, "failed to create backup")
+	var state string
+	require.NoError(t, db.QueryRow(`SELECT status FROM tasks WHERE key='T-E01-F01-001'`).Scan(&state))
+	require.Equal(t, "draft", state)
+	var after int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&after))
+	require.Equal(t, before, after)
+}
+
+func TestB115AliasFeatureCompletionRollsBackOnSiblingRefreshFailure(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	c.success(t, "feature", "create", "E01", "Dependent feature", "--status=active")
+	c.success(t, "task", "create", "E01", "F01", "Prerequisite")
+	c.success(t, "task", "create", "E01", "F02", "Dependent")
+	c.success(t, "task", "link", "T-E01-F02-001", "--depends-on", "T-E01-F01-001")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`UPDATE tasks SET status='legacy_done' WHERE key='T-E01-F01-001'`)
+	require.NoError(t, err)
+	wf := strings.Replace(b115AmbiguousCompletionWorkflow, "terminal: true}", "terminal: true, aliases: [legacy_done]}", 1)
+	wf = strings.Replace(wf, "hold_one: {phase: blocked,", "hold_one: {phase: blocked, primary: true,", 1)
+	b119Write(t, c.dir, "shark-data/workflow/task.yaml", wf)
+	b119Write(t, c.dir, ".sharkconfig.json", `{"workflow_config":"shark-data/workflow","database":{"backend":"sqlite","url":"fixture.db"}}`)
+	_, err = db.Exec(`CREATE TRIGGER b115_alias_failure BEFORE UPDATE ON features WHEN OLD.key='E01-F02' BEGIN SELECT RAISE(ABORT,'injected sibling failure'); END`)
+	require.NoError(t, err)
+	var before, beforeEntity int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history`).Scan(&beforeEntity))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&before))
+	var beforeIndex string
+	require.NoError(t, db.QueryRow(`SELECT status FROM entity_search_fts WHERE entity_type='task' AND key='T-E01-F02-001'`).Scan(&beforeIndex))
+	out, stderr, err := c.command(t, "feature", "complete", "E01-F01", "--force")
+	require.Error(t, err, "%s %s", out, stderr)
+	var status string
+	var reason sql.NullString
+	require.NoError(t, db.QueryRow(`SELECT status FROM tasks WHERE key='T-E01-F01-001'`).Scan(&status))
+	require.Equal(t, "legacy_done", status)
+	require.NoError(t, db.QueryRow(`SELECT status, blocked_reason FROM tasks WHERE key='T-E01-F02-001'`).Scan(&status, &reason))
+	require.Equal(t, "draft", status)
+	require.False(t, reason.Valid)
+	var after int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&after))
+	require.Equal(t, before, after)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history`).Scan(&after))
+	require.Equal(t, beforeEntity, after)
+	var afterIndex string
+	require.NoError(t, db.QueryRow(`SELECT status FROM entity_search_fts WHERE entity_type='task' AND key='T-E01-F02-001'`).Scan(&afterIndex))
+	require.Equal(t, beforeIndex, afterIndex)
+}
