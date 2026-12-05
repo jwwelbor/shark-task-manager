@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -96,21 +97,15 @@ func (s *TaskService) ValidateDependencies(ctx context.Context, key string, targ
 		return nil
 	}
 
-	// Terminal classification is config-driven: a dependency is satisfied when
-	// its status is terminal in the *task* workflow. Delegating to
-	// workflow.Service.IsTerminalStatus (rather than a hardcoded
-	// completed/archived pair) keeps custom workflows that rename or add
-	// terminal statuses working, and matches CascadeService.dependenciesSatisfied
-	// so "is this dependency satisfied?" has one answer across the codebase.
-	// A nil workflow yields "not terminal", so a dependency blocks rather than
-	// silently passing (mirrors plan_hierarchy_service.go).
+	// Use the task workflow's canonical terminal statuses and accepted stored
+	// aliases, as do the feature dispatch readers. A nil workflow fails closed.
 	taskWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelTask)
 	var terminal []string
 	if taskWf != nil {
-		terminal = taskWf.GetTerminalStatuses()
+		terminal = taskTerminalStatuses(taskWf)
 	}
 	for _, dep := range dependencies {
-		if taskWf == nil || !taskWf.IsTerminalStatus(string(dep.Status)) {
+		if !slices.Contains(terminal, string(dep.Status)) {
 			return &unmetTaskDependencyError{
 				taskKey: key, prerequisiteKey: dep.Key, prerequisiteStatus: dep.Status, terminalStatuses: terminal,
 			}

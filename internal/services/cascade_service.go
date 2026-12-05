@@ -10,6 +10,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -115,32 +116,7 @@ func NewCascadeService(
 func (s *CascadeService) DescribeDispatchableChildren(ctx context.Context, entityType, key string) (CascadeChildrenState, error) {
 	switch entityType {
 	case "feature":
-		tasks, err := s.taskRepo.ListByFeatureKey(ctx, key)
-		if err != nil {
-			return CascadeChildrenState{}, fmt.Errorf("failed to list tasks for feature %s: %w", key, err)
-		}
-		taskWf := s.workflowSvc.ForLevel(workflow.LevelTask)
-		out := make([]CascadeChild, 0, len(tasks))
-		nonTerminal := 0
-		for _, t := range tasks {
-			if s.isTerminalStatus(taskWf, string(t.Status)) {
-				continue
-			}
-			nonTerminal++
-			ready, err := s.dependenciesSatisfied(ctx, taskWf, t.Key)
-			if err != nil {
-				return CascadeChildrenState{}, err
-			}
-			if !ready {
-				continue
-			}
-			out = append(out, CascadeChild{Key: t.Key, EntityType: models.EntityTypeTask})
-		}
-		return CascadeChildrenState{
-			Children:            out,
-			TotalChildren:       len(tasks),
-			NonTerminalChildren: nonTerminal,
-		}, nil
+		return s.describeFeatureChildren(ctx, key)
 
 	case "epic":
 		epic, err := s.epicRepo.GetByKey(ctx, key)
@@ -191,23 +167,49 @@ func (s *CascadeService) isTerminalStatus(wf *workflow.Service, status string) b
 	return wf.IsTerminalStatus(status)
 }
 
-// dependenciesSatisfied reports whether every dependency of taskKey is
-// terminal under taskWf, the task-level workflow the caller already resolved
-// (DescribeDispatchableChildren's "feature" branch). Terminal classification
-// is delegated to isTerminalStatus rather than a hardcoded status list, so
-// custom workflows that rename the terminal status keep filtering correctly
-// (B028). A nil taskWf is treated as "no terminal classification available"
-// via isTerminalStatus, so any dependency makes the task not-ready rather
-// than defaulting to satisfied.
-func (s *CascadeService) dependenciesSatisfied(ctx context.Context, taskWf *workflow.Service, taskKey string) (bool, error) {
+// dependenciesSatisfied reports whether every prerequisite is terminal under
+// the task workflow, including accepted stored aliases. The caller resolves
+// the terminal set once for the entire feature.
+func (s *CascadeService) dependenciesSatisfied(ctx context.Context, terminal []string, taskKey string) (bool, error) {
 	dependencies, err := s.taskRepo.GetTaskDependencies(ctx, taskKey)
 	if err != nil {
 		return false, fmt.Errorf("failed to list dependencies for task %s: %w", taskKey, err)
 	}
 	for _, dep := range dependencies {
-		if !s.isTerminalStatus(taskWf, string(dep.Status)) {
+		if !slices.Contains(terminal, string(dep.Status)) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+func (s *CascadeService) describeFeatureChildren(ctx context.Context, key string) (CascadeChildrenState, error) {
+	tasks, err := s.taskRepo.ListByFeatureKey(ctx, key)
+	if err != nil {
+		return CascadeChildrenState{}, fmt.Errorf("failed to list tasks for feature %s: %w", key, err)
+	}
+	taskWf := s.workflowSvc.ForLevel(workflow.LevelTask)
+	terminal := taskTerminalStatuses(taskWf)
+	out := make([]CascadeChild, 0, len(tasks))
+	nonTerminal := 0
+	for _, t := range tasks {
+		if s.isTerminalStatus(taskWf, string(t.Status)) {
+			continue
+		}
+		nonTerminal++
+		ready, err := s.dependenciesSatisfied(ctx, terminal, t.Key)
+		if err != nil {
+			return CascadeChildrenState{}, err
+		}
+		if !ready {
+			continue
+		}
+		out = append(out, CascadeChild{Key: t.Key, EntityType: models.EntityTypeTask})
+	}
+	return CascadeChildrenState{
+		Children:            out,
+		TotalChildren:       len(tasks),
+		NonTerminalChildren: nonTerminal,
+	}, nil
+
 }
