@@ -245,3 +245,72 @@ func b100LegacyFallbackSourceRace(t *testing.T, enabled bool) {
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
 }
+
+type b100LegacyTransitioner struct{ EntityTransitioner }
+
+func (a b100LegacyTransitioner) GetNextStatus(ctx context.Context, key string) (*services.NextStatusInfo, error) {
+	info, err := a.EntityTransitioner.GetNextStatus(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	result := *info
+	result.Outcomes = nil
+	return &result, nil
+}
+
+func TestB100OtherRunnerCallersRejectParkingBeforeConditionalWrite(t *testing.T) {
+	for _, action := range []string{config.ActionCascade, config.ActionSpawnAgent} {
+		for _, enabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("action=%s/guard=%t", action, enabled), func(t *testing.T) {
+				b100CallerWriteRace(t, action, enabled)
+			})
+		}
+	}
+}
+
+func b100CallerWriteRace(t *testing.T, action string, enabled bool) {
+	t.Helper()
+	ctx := context.Background()
+	wf := workflow.NewService(b117WorkflowRoot(t, false))
+	raw := test.NewIsolatedTestDB(t)
+	db := repository.NewDB(raw)
+	epics, features, tasks := repository.NewEpicRepository(db), repository.NewFeatureRepository(db), repository.NewTaskRepository(db)
+	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E01", Title: "Epic"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
+	require.NoError(t, epics.Create(ctx, epic))
+	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E01-F01", Title: "Feature"}, EpicID: epic.ID, Status: models.FeatureStatusActive}
+	require.NoError(t, features.Create(ctx, feature))
+	task := &models.Task{BaseEntity: models.BaseEntity{Key: b117RunKey, Title: "Task"}, FeatureID: feature.ID, Status: "development", Priority: 5}
+	require.NoError(t, tasks.Create(ctx, task))
+	entity := services.NewEntityService(wf)
+	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
+	race := &b100RacingTaskRepo{TaskRepository: tasks, db: raw}
+	var transitioner EntityTransitioner = services.NewTaskService(race, entity, nil)
+	if action == config.ActionSpawnAgent {
+		transitioner = b100LegacyTransitioner{transitioner}
+	}
+	deps := b099Deps(transitioner, b099Actions(map[string]string{"development": action}))
+	deps.WorkflowSvc = wf
+	deps.Dispatchers = b099Dispatch(&DispatchResult{Stdout: "no outcome"}, nil)
+	deps.ChildrenSvc = b100Children{state: services.CascadeChildrenState{TotalChildren: 1}}
+	deps.RunChild = func(context.Context, string, string, RunOptions) (*RunResult, error) {
+		t.Fatal("terminal child must not dispatch")
+		return nil, nil
+	}
+	ctrl, err := NewRunController(deps)
+	require.NoError(t, err)
+	result, err := ctrl.Run(ctx, b117RunKey, RunOptions{EntityType: "task", SessionID: "s"})
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Outcome, "%+v", result)
+	require.Contains(t, result.Error, services.ErrAdvanceGuardStaleFromStatus.Error())
+	require.True(t, race.observed.Guarded)
+	require.Equal(t, "development", race.observed.OldStatus)
+	var status string
+	require.NoError(t, raw.QueryRow("SELECT status FROM tasks WHERE key=?", b117RunKey).Scan(&status))
+	require.Equal(t, "blocked", status)
+	var count int
+	for _, query := range []string{"SELECT COUNT(*) FROM task_history", "SELECT COUNT(*) FROM entity_history", "SELECT COUNT(*) FROM advance_guard_consumptions"} {
+		require.NoError(t, raw.QueryRow(query).Scan(&count))
+		require.Zero(t, count, query)
+	}
+}
