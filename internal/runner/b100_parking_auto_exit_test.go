@@ -5,6 +5,7 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -136,5 +137,20 @@ func TestB100_C5_DryRunParkingStopsUnresolved(t *testing.T) {
 	assert.Contains(t, result.Error, "parking")
 	for _, stage := range result.Stages {
 		assert.NotEqual(t, "alpha", stage.Status, "no simulated stage from the sorted-first exit")
+	}
+}
+
+func TestB100AdvanceStopsWhenStatusChangesBeforeSelection(t *testing.T) {
+	for _, refreshed := range []b099Read{b099Status("code_review", "completed"), b099Status("code_review")} {
+		t.Run(fmt.Sprintf("choices=%d", len(refreshed.info.AvailableTransitions)), func(t *testing.T) {
+			initial := b099Status("development", "code_review")
+			result, transitioner, dispatches := b100Run(t, config.ActionAdvanceStatus, RunOptions{}, func(d *RunControllerDeps) {
+				d.ActionSvc = b099Actions(map[string]string{"development": config.ActionAdvanceStatus})
+			}, initial, refreshed)
+			require.Equal(t, "failed", result.Outcome)
+			require.Contains(t, result.Error, services.ErrAdvanceGuardStaleFromStatus.Error())
+			require.Empty(t, transitioner.targets)
+			require.Zero(t, dispatches)
+		})
 	}
 }

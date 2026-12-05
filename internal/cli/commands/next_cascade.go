@@ -195,8 +195,9 @@ func autoAdvanceCascadeParent(
 		targetStatus = origin
 	}
 	opts := services.TransitionOptions{
-		Reason: "cascade completion: all child work terminal",
-		Agent:  "shark-cascade",
+		Reason:         "cascade completion: all child work terminal",
+		Agent:          "shark-cascade",
+		ExpectedSource: resp.Status,
 	}
 	if _, err := transitioner.TransitionStatus(ctx, normalizedKey, targetStatus, opts); err != nil {
 		return NextResponse{}, fmt.Errorf(

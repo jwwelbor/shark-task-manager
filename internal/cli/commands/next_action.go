@@ -58,7 +58,7 @@ func applyWireAction(
 			resp.Action = "pause"
 			return resp, true, nil
 		}
-		if _, err := transitioner.TransitionStatus(ctx, normalizedKey, transitionalTarget, services.TransitionOptions{}); err != nil {
+		if _, err := transitioner.TransitionStatus(ctx, normalizedKey, transitionalTarget, services.TransitionOptions{ExpectedSource: resp.Status}); err != nil {
 			return NextResponse{}, true, fmt.Errorf("auto-advance from %s to %s failed for %s: %w", resp.Status, transitionalTarget, normalizedKey, err)
 		}
 		recursed, err := resolveEntity(

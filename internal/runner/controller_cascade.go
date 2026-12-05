@@ -218,7 +218,9 @@ func (c *RunController) autoAdvanceCascadeParent(
 		return c.dryRunCascadeParent(ctx, stage, nextInfo)
 	}
 
-	transitionResult, err := c.transitioner.TransitionStatus(ctx, key, targetStatus, guardedTransitionOptions(opts, currentStatus, targetStatus, nextInfo))
+	transitionOpts := guardedTransitionOptions(opts, currentStatus, targetStatus, nextInfo)
+	transitionOpts.ExpectedSource = currentStatus
+	transitionResult, err := c.transitioner.TransitionStatus(ctx, key, targetStatus, transitionOpts)
 	if err != nil {
 		return stage.fail(ctx, "cascade_auto_advance", fmt.Sprintf("cascade completion auto-advance from %s to %s failed: %v", currentStatus, targetStatus, err))
 	}

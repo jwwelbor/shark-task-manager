@@ -36,12 +36,18 @@ func (c *RunController) handleAdvanceStatus(
 		return c.failParkingAutoExit(ctx, stage, "parking_auto_exit")
 	}
 
+	if !strings.EqualFold(c.workflowSvc.ForLevel(opts.EntityType).NormalizeStatus(currentStatus), c.workflowSvc.ForLevel(opts.EntityType).NormalizeStatus(nextInfo.CurrentStatus)) {
+		return stage.fail(ctx, "advance_status", services.ErrAdvanceGuardStaleFromStatus.Error())
+	}
+
 	if len(nextInfo.AvailableTransitions) == 0 {
 		return finishRun(result, currentStatus, "completed", startTime)
 	}
 
 	targetStatus := nextInfo.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
-	transResult, err := c.transitioner.TransitionStatus(ctx, key, targetStatus, guardedTransitionOptions(opts, currentStatus, targetStatus, nextInfo))
+	transitionOpts := guardedTransitionOptions(opts, currentStatus, targetStatus, nextInfo)
+	transitionOpts.ExpectedSource = currentStatus
+	transResult, err := c.transitioner.TransitionStatus(ctx, key, targetStatus, transitionOpts)
 	if err != nil {
 		return stage.fail(ctx, "transition", fmt.Sprintf("transition to %s failed: %v", targetStatus, err))
 	}
