@@ -17,7 +17,8 @@ import (
 
 type graphWorkCounts struct {
 	candidateQueries, candidateRows, edgeQueries, edgeRows int
-	failCandidates, failEdges                              bool
+	failCandidates, failEdges, failSatisfaction            bool
+	satisfactionRows                                       int
 }
 type graphWorkConnector struct {
 	dsn    string
@@ -60,6 +61,10 @@ func (c graphWorkConn) QueryContext(ctx context.Context, query string, args []dr
 		c.counts.edgeQueries++
 		counter = &c.counts.edgeRows
 		fail = c.counts.failEdges
+	}
+	if strings.Contains(query, "SELECT t.status FROM entity_relationships er") {
+		counter = &c.counts.satisfactionRows
+		fail = c.counts.failSatisfaction
 	}
 	return &graphWorkRows{Rows: rows, counter: counter, fail: fail}, nil
 }
@@ -178,6 +183,47 @@ func TestFeatureBatchLateGraphReadFailureRollsBack(t *testing.T) {
 			_, err = NewTaskRepository(dbconn.NewDB(measured)).ApplyTaskDependencyTransitionsWithTx(ctx, tx, []models.TaskStatusTransition{{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "active", To: "shipped"}}, []string{root.Key}, models.TaskDependencyStatusPolicy{TerminalStatuses: []string{"shipped"}, BlockedPhaseConfigured: true, BlockedStatuses: []string{"dependency_hold"}})
 			require.ErrorContains(t, err, "injected late graph iteration failure")
 			require.NoError(t, tx.Rollback())
+			require.Equal(t, models.TaskStatus("active"), selectionSnapshots(t, fixture, root)[0].Status)
+			require.Equal(t, models.TaskStatus("dependency_hold"), selectionSnapshots(t, fixture, child)[0].Status)
+			requireNoSelectionHistory(t, fixture, root, child)
+		})
+	}
+}
+
+func TestLatePrerequisiteReadFailureRollsBackTransitionAndBatch(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("batch=%v", batch), func(t *testing.T) {
+			fixture := newSplitFixture(t, nil)
+			ctx := context.Background()
+			root := fixture.task(t, "T-E91-F01-001", "root", "active", 5, nil)
+			other := fixture.task(t, "T-E91-F01-002", "other", "shipped", 5, nil)
+			child := fixture.task(t, "T-E91-F01-003", "child", "dependency_hold", 5, nil)
+			linkDependency(t, fixture, child.ID, root.ID)
+			linkDependency(t, fixture, child.ID, other.ID)
+			setSelectionReason(t, fixture, child, stringPointer("Auto-blocked: waiting"))
+			var seq int
+			var name, path string
+			require.NoError(t, fixture.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path))
+			counts := &graphWorkCounts{failSatisfaction: true}
+			measured := sql.OpenDB(graphWorkConnector{dsn: path, counts: counts})
+			t.Cleanup(func() { _ = measured.Close() })
+			repo := NewTaskRepository(dbconn.NewDB(measured))
+			policy := models.TaskDependencyStatusPolicy{TerminalStatuses: []string{"shipped"}, BlockedPhaseConfigured: true, BlockedStatuses: []string{"dependency_hold"}}
+			var err error
+			if batch {
+				var tx *sql.Tx
+				tx, err = measured.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				_, err = tx.ExecContext(ctx, `UPDATE tasks SET status='shipped' WHERE id=?`, root.ID)
+				require.NoError(t, err)
+				_, err = repo.ApplyTaskDependencyTransitionsWithTx(ctx, tx, []models.TaskStatusTransition{{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "active", To: "shipped"}}, []string{root.Key}, policy)
+				require.ErrorContains(t, err, "injected late graph iteration failure")
+				require.NoError(t, tx.Rollback())
+			} else {
+				_, err = repo.StatusUpdateRaw(ctx, models.StatusUpdateParams{TaskID: root.ID, TaskKey: root.Key, OldStatus: "active", NewStatus: "shipped", TerminalStatuses: policy.TerminalStatuses, BlockedStatuses: policy.BlockedStatuses, BlockedPhaseConfigured: true})
+				require.ErrorContains(t, err, "injected late graph iteration failure")
+			}
+			require.Equal(t, 1, counts.satisfactionRows)
 			require.Equal(t, models.TaskStatus("active"), selectionSnapshots(t, fixture, root)[0].Status)
 			require.Equal(t, models.TaskStatus("dependency_hold"), selectionSnapshots(t, fixture, child)[0].Status)
 			requireNoSelectionHistory(t, fixture, root, child)
