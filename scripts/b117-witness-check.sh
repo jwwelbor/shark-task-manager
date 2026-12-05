@@ -5,7 +5,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 022
-identity() { printf '%s %s' "$(git rev-parse HEAD)" "$( (git diff HEAD; git status --porcelain) | sha256sum | cut -c1-16)"; }
+identity() {
+  if [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+    printf '%s\n' 'B117 witness identity requires all non-ignored files to be tracked' >&2
+    return 1
+  fi
+  printf '%s %s' "$(git rev-parse HEAD)" "$( (git diff HEAD; git status --porcelain) | sha256sum | cut -c1-16)"
+}
 before="$(identity)"
 witnesses="$(mktemp)"
 trap 'rm -f "$witnesses"' EXIT

@@ -61,7 +61,8 @@ type Entry struct {
 }
 
 // Check reconciles the inventory against witness lines and reports every
-// missing, duplicate, unknown, misattributed or stale-identity problem.
+// missing, duplicate inventory ID, unknown, misattributed or stale-identity problem.
+// Repeated witness IDs from valid subtests are permitted.
 func Check(inventory []Entry, witnessIdentity, expectedIdentity string, lines []Line) error {
 	var problems []string
 	if witnessIdentity == "" || witnessIdentity != expectedIdentity {

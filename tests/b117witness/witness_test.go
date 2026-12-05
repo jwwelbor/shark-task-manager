@@ -19,6 +19,11 @@ func TestB117WitnessCheckAcceptsCompleteSet(t *testing.T) {
 	require.NoError(t, Check(sample, "id1", "id1", lines))
 }
 
+func TestB117WitnessCheckAllowsRepeatedIDFromSubtests(t *testing.T) {
+	lines := []Line{{"A", "TestB117A/first"}, {"A", "TestB117A/second"}, {"B", "TestB117B"}}
+	require.NoError(t, Check(sample, "id1", "id1", lines))
+}
+
 // The checker must name exactly the omitted witness while the other
 // assertion and both tests still ran.
 func TestB117WitnessCheckRejectsOmittedWitness(t *testing.T) {
