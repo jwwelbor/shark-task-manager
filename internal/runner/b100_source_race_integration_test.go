@@ -30,6 +30,13 @@ func (a *b100InterleavedTask) TransitionStatus(ctx context.Context, key, target 
 }
 
 func TestB100AutomaticAdvanceRejectsCompetingParkingThroughTaskService(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guard=%t", enabled), func(t *testing.T) { b100AdvanceSourceRace(t, enabled) })
+	}
+}
+
+func b100AdvanceSourceRace(t *testing.T, enabled bool) {
+	t.Helper()
 	ctx := context.Background()
 	root := b117WorkflowRoot(t, false)
 	wf := workflow.NewService(root)
@@ -44,6 +51,7 @@ func TestB100AutomaticAdvanceRejectsCompetingParkingThroughTaskService(t *testin
 	require.NoError(t, tasks.Create(ctx, task))
 	entity := services.NewEntityService(wf)
 	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
 	adapter := &b100InterleavedTask{TaskService: services.NewTaskService(tasks, entity, nil), db: raw}
 	deps := b099Deps(adapter, b099Actions(map[string]string{"development": config.ActionAdvanceStatus}))
 	deps.WorkflowSvc = wf
@@ -63,6 +71,8 @@ func TestB100AutomaticAdvanceRejectsCompetingParkingThroughTaskService(t *testin
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
 	require.Zero(t, count)
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", task.ID).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
 }
 
