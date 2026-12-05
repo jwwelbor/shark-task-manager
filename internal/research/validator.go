@@ -46,17 +46,17 @@ func ValidateEntityAt(projectRoot, artifactRoot string, entity models.Entity) er
 func ValidateEntityAtContext(ctx context.Context, projectRoot, artifactRoot string, entity models.Entity) error {
 	catalog, err := LoadCatalogContext(ctx, projectRoot)
 	if err != nil {
-		return err
+		return failure(SourceCatalog, err)
 	}
 	paths, err := ArtifactPaths(artifactRoot, entity)
 	if err != nil {
-		return err
+		return failure(SourcePath, err)
 	}
 	report, reportBody, err := readResearchArtifact(ctx, artifactRoot, paths.Report, entity.GetEntityType() == models.EntityTypeBug)
 	if err != nil {
 		return fmt.Errorf("research report: %w", err)
 	}
-	return validateReport(catalog, entity, report, reportBody)
+	return failure(SourceValidation, validateReport(catalog, entity, report, reportBody))
 }
 
 func validateReport(catalog *Catalog, entity models.Entity, report artifact, reportBody string) error {
@@ -353,24 +353,26 @@ func readResearchArtifact(ctx context.Context, root, path string, committed bool
 	}
 	relative, err := filepath.Rel(root, path)
 	if err != nil || !filepath.IsLocal(relative) {
-		return artifact{}, "", fmt.Errorf("research report is outside project")
+		return artifact{}, "", failure(SourcePath, fmt.Errorf("research report is outside project"))
 	}
 	data, err := projectdocs.ReadBounded(root, relative, projectdocs.MaxDocumentBytes)
 	if err != nil {
-		return artifact{}, "", err
+		return artifact{}, "", failure(SourceRead, err)
 	}
 	if err := projectdocs.VerifyCommitted(ctx, root, relative, data); err != nil {
-		return artifact{}, "", err
+		return artifact{}, "", failure(SourceRead, err)
 	}
-	return parseArtifact(path, data)
+	value, body, err := parseArtifact(path, data)
+	return value, body, failure(SourceValidation, err)
 }
 
 func readArtifact(path string) (artifact, string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return artifact{}, "", fmt.Errorf("read %s: %w", path, err)
+		return artifact{}, "", failure(SourceRead, fmt.Errorf("read %s: %w", path, err))
 	}
-	return parseArtifact(path, data)
+	value, body, err := parseArtifact(path, data)
+	return value, body, failure(SourceValidation, err)
 }
 
 func parseArtifact(path string, data []byte) (artifact, string, error) {

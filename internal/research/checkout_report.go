@@ -17,23 +17,23 @@ import (
 func ValidateEntityInRoot(ctx context.Context, projectRoot, checkoutRoot string, root *os.Root, entity models.Entity) error {
 	catalog, err := LoadCatalogContext(ctx, projectRoot)
 	if err != nil {
-		return err
+		return failure(SourceCatalog, err)
 	}
 	paths, err := ArtifactPaths(checkoutRoot, entity)
 	if err != nil {
-		return err
+		return failure(SourcePath, err)
 	}
 	relative, err := filepath.Rel(checkoutRoot, paths.Report)
 	if err != nil || !filepath.IsLocal(relative) {
-		return fmt.Errorf("research report: report is outside project")
+		return failure(SourcePath, fmt.Errorf("research report: report is outside project"))
 	}
 	data, err := projectdocs.ReadBoundedRoot(root, relative, projectdocs.MaxDocumentBytes)
 	if err != nil {
-		return fmt.Errorf("research report: %w", err)
+		return fmt.Errorf("research report: %w", failure(SourceRead, err))
 	}
 	report, body, err := parseArtifact(paths.Report, data)
 	if err != nil {
-		return fmt.Errorf("research report: %w", err)
+		return fmt.Errorf("research report: %w", failure(SourceValidation, err))
 	}
-	return validateReport(catalog, entity, report, body)
+	return failure(SourceValidation, validateReport(catalog, entity, report, body))
 }

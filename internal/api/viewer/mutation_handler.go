@@ -3,7 +3,6 @@ package viewer
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 
@@ -148,32 +147,6 @@ func validateAndNormalizeTaskKey(rawKey string) (string, error) {
 		return "", err
 	}
 	return key, nil
-}
-
-func handleMutationServiceError(w http.ResponseWriter, entityLabel string, err error) {
-	if isNotFound(err) {
-		respondError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if isConflict(err) {
-		respondError(w, http.StatusConflict, err.Error())
-		return
-	}
-
-	slog.Error("viewer mutation failed", "entity", entityLabel, "error", err)
-	respondError(w, http.StatusInternalServerError, "mutation failed")
-}
-
-func isConflict(err error) bool {
-	if err == nil {
-		return false
-	}
-	lower := strings.ToLower(err.Error())
-	return strings.Contains(lower, "duplicate") ||
-		strings.Contains(lower, "cycle") ||
-		strings.Contains(lower, "self") ||
-		strings.Contains(lower, "already exists") ||
-		strings.Contains(lower, "conflict")
 }
 
 // UpdateEpic applies partial updates to an existing epic.
