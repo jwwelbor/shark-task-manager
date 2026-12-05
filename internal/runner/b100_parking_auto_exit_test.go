@@ -156,3 +156,26 @@ func TestB100AdvanceStopsWhenStatusChangesBeforeSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestB100AdvanceStopsWhenParkingChangesAtRefresh(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		initial   b099Read
+		refreshed b099Read
+	}{
+		{"parking to active", b100Parked(), b099Status("development", "completed")},
+		{"parking to active without choices", b100Parked(), b099Status("development")},
+		{"active to parking", b099Status("development", "completed"), b100Parked()},
+		{"active to parking without choices", b099Status("development", "completed"), b099Status("blocked")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, transitioner, dispatches := b100Run(t, config.ActionAdvanceStatus, RunOptions{}, func(d *RunControllerDeps) {
+				d.ActionSvc = b099Actions(map[string]string{"blocked": config.ActionAdvanceStatus, "development": config.ActionAdvanceStatus})
+			}, tc.initial, tc.refreshed)
+			require.Equal(t, "failed", result.Outcome)
+			require.Contains(t, result.Error, "parking")
+			require.Empty(t, transitioner.targets)
+			require.Zero(t, dispatches)
+		})
+	}
+}
