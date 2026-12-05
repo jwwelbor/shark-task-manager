@@ -25,15 +25,15 @@ func checkB115AliasPrerequisite(t *testing.T, source string, terminal bool) {
 	c.success(t, "feature", "create", "E01", "Dependent feature", "--status=active")
 	c.success(t, "task", "create", "E01", "F01", "Root")
 	c.success(t, "task", "create", "E01", "F02", "Dependent")
-	c.success(t, "task", "create", "E01", "F02", "Other prerequisite")
+	c.success(t, "task", "create", "E01", "F01", "Other prerequisite")
 	b119Write(t, c.dir, "shark-data/workflow/task.yaml", b115AliasTaskWorkflow)
 	db, err := sql.Open("sqlite", c.dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	linkTarget := "T-E01-F01-001"
-	legacy := `["T-E01-F02-002"]`
+	legacy := `["T-E01-F01-002"]`
 	if source == "relationship" {
-		linkTarget = "T-E01-F02-002"
+		linkTarget = "T-E01-F01-002"
 		legacy = `["T-E01-F01-001"]`
 	}
 	c.success(t, "task", "link", "T-E01-F02-001", "--depends-on", linkTarget)
@@ -47,7 +47,7 @@ func checkB115AliasPrerequisite(t *testing.T, source string, terminal bool) {
 	if terminal {
 		other = "legacy_done"
 	}
-	_, err = db.Exec(`UPDATE tasks SET status=? WHERE key='T-E01-F02-002'`, other)
+	_, err = db.Exec(`UPDATE tasks SET status=? WHERE key='T-E01-F01-002'`, other)
 	require.NoError(t, err)
 	c.success(t, "status", "set", "T-E01-F01-001", "development", "--force", "--reason=regression")
 	var status string
@@ -63,10 +63,11 @@ func checkB115AliasPrerequisite(t *testing.T, source string, terminal bool) {
 		require.Equal(t, "blocked", status)
 		require.True(t, reason.Valid)
 	}
-	require.NoError(t, db.QueryRow(`SELECT status FROM tasks WHERE key='T-E01-F02-002'`).Scan(&status))
+	require.NoError(t, db.QueryRow(`SELECT status FROM tasks WHERE key='T-E01-F01-002'`).Scan(&status))
 	require.Equal(t, other, status)
 	assertB115AliasRecoveryHistory(t, db, terminal)
 	assertB115AliasPreview(t, c, db, terminal)
+	assertB115RecoveredChildReadiness(t, c, db, terminal)
 
 }
 
@@ -92,7 +93,7 @@ func assertB115AliasPreview(t *testing.T, c b119CLI, db *sql.DB, terminal bool) 
 	} else {
 		require.Error(t, err)
 		require.Contains(t, string(out)+stderr, "dependency not met")
-		require.Contains(t, string(out)+stderr, "T-E01-F02-002")
+		require.Contains(t, string(out)+stderr, "T-E01-F01-002")
 		require.Contains(t, string(out)+stderr, "development")
 	}
 	var after int
