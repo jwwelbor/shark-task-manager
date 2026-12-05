@@ -426,6 +426,6 @@ func TestTC017_HarnessTypeAddedAsSpanAttributeVersionModelAreNot(t *testing.T) {
 func TestNewNextAdapterCache_WiresHarnessResolver(t *testing.T) {
 	body := readProdDeclaration(t, "newNextAdapterCache")
 
-	assert.Contains(t, body, `harnessResolver: cli.GetHarnessResolver()`,
+	assert.Regexp(t, `harnessResolver:\s+cli\.GetHarnessResolver\(\)`, body,
 		"newNextAdapterCache must construct the production nextAdapterCache with a real HarnessResolver, or shark next silently resolves no harness identity")
 }

@@ -100,6 +100,8 @@ type TransitionOptions struct {
 	Outcome                  string `json:"outcome,omitempty"`
 	ForceRepeat              bool   `json:"force_repeat,omitempty"`
 	GuardAdvance             bool   `json:"guard_advance,omitempty"`
+	// ExpectedSource binds an automatic transition to the status used to select its target.
+	ExpectedSource string `json:"-"`
 	// reviewRework marks a configured review-rework route. Only the transition
 	// flow can set it; such a route may leave any parking step.
 	reviewRework bool

@@ -166,7 +166,10 @@ func TestB099_A4_EmptyOutcomesKeepPassFirst(t *testing.T) {
 
 			routed := b099Reply(t, "no verdict", step)
 
-			routed.moved(t, "completed", "pass")
+			require.Equal(t, []string{"completed"}, routed.transitioner.targets)
+			b110Witness(t, "routing.options", services.TransitionOptions{
+				SessionID: "sess-b099", FromStatus: "development", Outcome: "pass", GuardAdvance: true, ExpectedSource: "development",
+			}, routed.transitioner.options[0])
 			assert.Empty(t, eventsByMsg(routed.events, b099HoldMessage))
 		})
 	}

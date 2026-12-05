@@ -67,7 +67,7 @@ The `ready_for_X` / `in_X` pair collapses: `in_X` becomes the *claim* (§4),
 
 ### Resuming from a parking step
 
-A parking step has no `outcomes:`. The default target of a plain
+Shipped parking steps have no `outcomes:`. The default target of a plain
 `shark status advance <key>` (and of the automatic path of `next-status`) is the
 step the entity was parked from. Shark computes it from status history: the most
 recent previous status that is not a parking step, walking back past chained
@@ -77,6 +77,22 @@ If the history cannot name that step, the command fails without changing the
 entity. Inspect `shark status history <key>`, then run
 `shark status set <key> <status> --reason "<why>"`, and add `--force` if that
 command is rejected.
+
+### Automatic dispatch at a parking step
+
+A live `shark run` or keyed `shark next <key>` stops if an automatic
+`advance_status`, completed cascade, or legacy no-outcome fallback would leave
+a parking step. It does not choose the first listed exit. Inspect the status
+history and resume explicitly as described above. A `shark run --dry-run`
+stops at the same boundary without simulating the exit.
+
+A keyed `shark plan <key>` can preview an automatic return to the
+history-derived origin without writing a status or history record. For a
+parking step reached within the preview, the origin is the step the preview
+just left. If the virtual route revisits a status, the preview stops and
+reports the repeated state. Other automatic steps in keyed `shark next` may
+write transitions; a terminal feature transition can also record an event in
+an active epic integration run.
 
 ### Research targets that need the report
 

@@ -189,9 +189,15 @@ func autoAdvanceCascadeParent(
 		return resp, nil
 	}
 	targetStatus := nextInfo.AvailableTransitions[0].TargetStatus //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+	if origin, refused := parkingExitTarget(ctx, cache, strategy, entityType, normalizedKey, resp, transitioner); refused != nil {
+		return *refused, nil
+	} else if origin != "" {
+		targetStatus = origin
+	}
 	opts := services.TransitionOptions{
-		Reason: "cascade completion: all child work terminal",
-		Agent:  "shark-cascade",
+		Reason:         "cascade completion: all child work terminal",
+		Agent:          "shark-cascade",
+		ExpectedSource: resp.Status,
 	}
 	if _, err := transitioner.TransitionStatus(ctx, normalizedKey, targetStatus, opts); err != nil {
 		return NextResponse{}, fmt.Errorf(

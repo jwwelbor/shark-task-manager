@@ -128,7 +128,8 @@ var runCmd = &cobra.Command{
 The run command reads the current status of the entity, looks up the
 orchestrator action for that status, dispatches the appropriate AI agent,
 and advances the status upon success. The loop continues until the entity
-reaches a terminal status or a pause/wait action is encountered.
+reaches a terminal status or a pause/wait action is encountered. Automatic
+parking exits stop with an error; --dry-run stops without simulating the exit.
 
 Examples:
   shark run E07-F01-001          # Run a task through its workflow
