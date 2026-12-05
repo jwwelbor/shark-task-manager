@@ -247,16 +247,7 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 	// Emit run.stage.complete now that we know the next status.
 	c.completeDispatchStage(ctx, stage, dispatchResult, targetStatus)
 
-	transitionOpts := guardedTransitionOptions(stage.opts, stage.status, targetStatus, postInfo)
-	if outcomeKey != "" {
-		// Two keys may share a target, so record the key routing resolved.
-		transitionOpts.Outcome = outcomeKey
-		if !held {
-			// An explicit worker outcome may route backward; the shared flow
-			// supplies the reason only if the move is backward.
-			transitionOpts.SynthesizeBackwardReason = outcomeKey
-		}
-	}
+	transitionOpts := legacyTransitionOptions(stage, targetStatus, outcomeKey, held, postInfo)
 	if c.needsResearchRoot(stage.opts, stage.status) {
 		transitionOpts.ResearchArtifactRoot, err = BugWorktreeProjectRoot(ctx, stage.opts.ProjectRoot, stage.opts.WorkingDir)
 		if err != nil {
@@ -278,6 +269,18 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 	hold := outcomeKey == blockedOutcome
 	c.observeLegacyRework(ctx, stage, stepInfo, dispatchResult, targetStatus, transResult.ToStatus, outcomeKey, held, hold)
 	return c.continueFrom(stage.stageRun, transResult.ToStatus, hold)
+}
+
+// legacyTransitionOptions preserves the resolved outcome key and its backward reason.
+func legacyTransitionOptions(stage spawnStage, targetStatus, outcomeKey string, held bool, postInfo *services.NextStatusInfo) services.TransitionOptions {
+	opts := guardedTransitionOptions(stage.opts, stage.status, targetStatus, postInfo)
+	if outcomeKey != "" {
+		opts.Outcome = outcomeKey
+		if !held {
+			opts.SynthesizeBackwardReason = outcomeKey
+		}
+	}
+	return opts
 }
 
 func (c *RunController) observeLegacyRework(ctx context.Context, stage spawnStage, step *services.NextStatusInfo, result *DispatchResult, target, applied, outcome string, held, hold bool) {
