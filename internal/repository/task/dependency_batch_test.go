@@ -106,3 +106,18 @@ func checkProtectedBatchTraversal(t *testing.T, old string) {
 	requireNoSelectionHistory(t, s, intermediary)
 	requireDependencyHold(t, s, dependent, persisted[1], "dependency_hold", "Prerequisite task T-E91-F01-001 was reopened")
 }
+
+func TestFeatureBatchRejectsMixedDestinations(t *testing.T) {
+	ctx := context.Background()
+	s := newSplitFixture(t, nil)
+	first := s.task(t, "T-E91-F01-001", "first", "shipped", 5, nil)
+	second := s.task(t, "T-E91-F01-002", "second", "shipped", 5, nil)
+	tx, err := s.db.BeginTxContext(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = s.repo.ApplyTaskDependencyTransitionsWithTx(ctx, tx, []models.TaskStatusTransition{
+		{TaskID: first.ID, TaskKey: first.Key, FeatureID: first.FeatureID, From: "active", To: "shipped"},
+		{TaskID: second.ID, TaskKey: second.Key, FeatureID: second.FeatureID, From: "shipped", To: "active"},
+	}, nil, configuredSelectionPolicy())
+	require.ErrorContains(t, err, "mixed destination statuses")
+}

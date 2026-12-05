@@ -17,6 +17,11 @@ func (r *TaskRepository) ApplyTaskDependencyTransitionsWithTx(ctx context.Contex
 	if len(transitions) == 0 {
 		return result, nil
 	}
+	for _, transition := range transitions[1:] {
+		if transition.To != transitions[0].To {
+			return result, fmt.Errorf("feature dependency batch has mixed destination statuses")
+		}
+	}
 	ordered := append([]models.TaskStatusTransition(nil), transitions...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].TaskKey < ordered[j].TaskKey })
 	graph, err := loadDependencyGraph(ctx, tx, ordered[0].TaskKey)
@@ -52,6 +57,8 @@ func (r *TaskRepository) applyBatchDependencyGraph(ctx context.Context, tx *sql.
 	for _, key := range protectedKeys {
 		excluded[key] = true
 	}
+	// A feature batch has one destination, so it cannot mix releases with
+	// regressions; shared visited state preserves the first regressed root.
 	visited := make(map[string]bool)
 	for _, transition := range ordered {
 		task := graph.byKey[transition.TaskKey]
