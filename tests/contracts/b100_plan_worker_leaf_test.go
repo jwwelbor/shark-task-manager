@@ -66,3 +66,65 @@ func TestB100PlanWorkerLeafUsesVirtualStatusAndContract(t *testing.T) {
 	require.Equal(t, beforeNotes, notes)
 	require.Equal(t, beforeGuard, guard)
 }
+
+const b100ParkedWorkerWorkflow = `version: "1.0"
+start: working
+steps:
+  alpha: {phase: execution, action: pause, outcomes: {pass: completed}}
+  working:
+    phase: execution
+    action: spawn_agent
+    agent: developer
+    provider: codex
+    model: gpt-6.2-sol
+    prompt: "Work the {status} step"
+    result_contract: gate_result_v1
+    outcomes: {pass: completed, blocked: on_hold}
+    outcome_roles: {pass: success, blocked: hold}
+  on_hold: {phase: paused, parking: true, action: cascade, outcomes: {pass: working}}
+  completed: {phase: done, action: archive, terminal: true}
+`
+
+func TestB100PlanParkedWorkerLeafUsesHistoryAndContract(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b100ParkedWorkerWorkflow, "working")
+	c.success(t, "task", "create", "E01", "F01", "Finished child")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec("UPDATE tasks SET status='completed' WHERE key='T-E01-F01-001'")
+	require.NoError(t, err)
+	c.success(t, "status", "set", "E01-F01", "on_hold", "--reason=fixture")
+	before := c.historyFor(t, "E01-F01")
+	var beforeNotes, beforeGuard int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&beforeNotes))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&beforeGuard))
+	out, stderr, err := c.command(t, "plan", "E01-F01")
+	require.NoError(t, err, "%s %s", out, stderr)
+	var result struct {
+		Status   string            `json:"status"`
+		Provider string            `json:"provider"`
+		Model    string            `json:"model"`
+		Prompt   string            `json:"prompt"`
+		SHA      string            `json:"prompt_sha256"`
+		Bytes    int               `json:"prompt_bytes"`
+		Contract string            `json:"result_contract"`
+		Roles    map[string]string `json:"outcome_roles"`
+	}
+	require.NoError(t, json.Unmarshal(out, &result), string(out))
+	require.Equal(t, "working", result.Status)
+	require.Equal(t, "codex", result.Provider)
+	require.Equal(t, "gpt-6.2-sol", result.Model)
+	require.Contains(t, result.Prompt, "Work the working step")
+	sum := sha256.Sum256([]byte(result.Prompt))
+	require.Equal(t, hex.EncodeToString(sum[:]), result.SHA)
+	require.Equal(t, len([]byte(result.Prompt)), result.Bytes)
+	require.Equal(t, "gate_result_v1", result.Contract)
+	require.Equal(t, map[string]string{"pass": "success", "blocked": "hold"}, result.Roles)
+	c.requireFeatureStatus(t, "on_hold")
+	require.Equal(t, before, c.historyFor(t, "E01-F01"))
+	var notes, guard int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&notes))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&guard))
+	require.Equal(t, beforeNotes, notes)
+	require.Equal(t, beforeGuard, guard)
+}
