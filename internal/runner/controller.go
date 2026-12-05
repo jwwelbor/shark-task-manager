@@ -64,6 +64,8 @@ type RunOptions struct {
 	// researchParentSelected records that binding resolved WorkingDir to
 	// the parent itself before the stage ran.
 	researchParentSelected bool
+	// rework is the repeat history of this Run call; each Run sets its own.
+	rework *reworkGuard
 
 	// RunID is a correlation identifier generated once at the top of runRun.
 	// It is threaded through all stage events so a single run can be grepped
@@ -415,6 +417,10 @@ type RunController struct {
 	integrationGuard  CascadeIntegrationGuard
 	harnessResolver   *services.HarnessResolver
 	gateIngest        *GateIngestDeps
+	// reworkCandidate and reworkRecorder are test seams of the repeat guard.
+	// Both are nil in production, which uses reworkCandidateDigest.
+	reworkCandidate func(context.Context, RunOptions, checkoutPin) (string, error)
+	reworkRecorder  func(reworkKey)
 }
 
 // NewRunController constructs a RunController with the provided dependencies.
