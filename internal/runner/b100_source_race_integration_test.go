@@ -62,3 +62,52 @@ func TestB100AutomaticAdvanceRejectsCompetingParkingThroughTaskService(t *testin
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
 	require.Zero(t, count)
 }
+
+type b100RacingTaskRepo struct {
+	services.TaskRepository
+	db       *sql.DB
+	observed models.StatusUpdateParams
+}
+
+func (r *b100RacingTaskRepo) StatusUpdateRaw(ctx context.Context, params models.StatusUpdateParams) ([]string, error) {
+	r.observed = params
+	if _, err := r.db.ExecContext(ctx, "UPDATE tasks SET status='blocked' WHERE id=?", params.TaskID); err != nil {
+		return nil, err
+	}
+	return r.TaskRepository.StatusUpdateRaw(ctx, params)
+}
+
+func TestB100AutomaticAdvanceRejectsParkingBeforeConditionalWrite(t *testing.T) {
+	ctx := context.Background()
+	wf := workflow.NewService(b117WorkflowRoot(t, false))
+	raw := test.NewIsolatedTestDB(t)
+	db := repository.NewDB(raw)
+	epics, features, tasks := repository.NewEpicRepository(db), repository.NewFeatureRepository(db), repository.NewTaskRepository(db)
+	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E01", Title: "Epic"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
+	require.NoError(t, epics.Create(ctx, epic))
+	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E01-F01", Title: "Feature"}, EpicID: epic.ID, Status: models.FeatureStatusActive}
+	require.NoError(t, features.Create(ctx, feature))
+	task := &models.Task{BaseEntity: models.BaseEntity{Key: b117RunKey, Title: "Task"}, FeatureID: feature.ID, Status: "development", Priority: 5}
+	require.NoError(t, tasks.Create(ctx, task))
+	entity := services.NewEntityService(wf)
+	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	race := &b100RacingTaskRepo{TaskRepository: tasks, db: raw}
+	svc := services.NewTaskService(race, entity, nil)
+	deps := b099Deps(svc, b099Actions(map[string]string{"development": config.ActionAdvanceStatus}))
+	deps.WorkflowSvc = wf
+	ctrl, err := NewRunController(deps)
+	require.NoError(t, err)
+	result, err := ctrl.Run(ctx, b117RunKey, RunOptions{EntityType: "task", SessionID: "s"})
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Outcome, "%+v", result)
+	require.Contains(t, result.Error, services.ErrAdvanceGuardStaleFromStatus.Error())
+	require.True(t, race.observed.Guarded)
+	require.Equal(t, "development", race.observed.OldStatus)
+	require.Zero(t, result.StagesCompleted)
+	var status string
+	require.NoError(t, raw.QueryRow("SELECT status FROM tasks WHERE key=?", b117RunKey).Scan(&status))
+	require.Equal(t, "blocked", status)
+	var count int
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
+	require.Zero(t, count)
+}
