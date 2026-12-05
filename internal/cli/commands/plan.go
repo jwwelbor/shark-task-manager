@@ -207,7 +207,9 @@ With an entity key, evaluate only that entity and one hierarchy edge. An epic
 at a cascade step selects feature(s); a feature at a cascade step selects
 task(s). The command never skips from an epic directly to tasks. A leaf entity
 or a parent at its own agent step returns that entity's dispatch prompt,
-exactly like 'shark next' would.
+exactly like 'shark next' would. Keyed plan previews automatic status hops
+without writing them; it resolves a parking return from history and stops if
+the virtual route repeats a status.
 
 Collection roots select non-terminal, unclaimed standalone work by stored
 priority tier:
