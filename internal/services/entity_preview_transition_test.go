@@ -26,3 +26,11 @@ func TestB100PreviewValidationEnforcesBugAdmissionAtProjectedSource(t *testing.T
 	require.ErrorContains(t, err, "a validated gate result is required")
 	rig.requireNoWrite(t)
 }
+
+func TestB100PreviewValidationEnforcesResearchEvidence(t *testing.T) {
+	root := b104Root(t, "  research: {phase: research, outcomes: "+b104Routes+"}\n")
+	f := newParkedFixture(root, "feature", "research")
+	err := f.svc.ValidatePreviewTransition(context.Background(), f.rig, models.EntityTypeFeature, "KEY", "research", "spec", TransitionOptions{}, DefaultTransitionFeatures())
+	require.ErrorContains(t, err, "cannot advance feature KEY from research")
+	f.rig.requireNoWrite(t)
+}

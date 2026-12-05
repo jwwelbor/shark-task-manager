@@ -19,10 +19,13 @@ import (
 // plan` (B100, SA-001). An automatic hop in plan mode is recorded here and
 // never reaches the entity writer, so a plan preview cannot change status,
 // history or any ledger.
+type previewTransitionValidator func(context.Context, string, string, string, string, services.TransitionOptions) error
+
 type planOverlay struct {
-	status  map[string]string
-	seen    map[string]bool
-	wrapped map[string]*nextAdapters
+	validator previewTransitionValidator
+	status    map[string]string
+	seen      map[string]bool
+	wrapped   map[string]*nextAdapters
 	// chain is the per-entity list of statuses the preview has been in; a
 	// synthetic parking arrival takes its origin from it, never from history.
 	chain      map[string][]string
@@ -114,7 +117,7 @@ func (v *virtualTransitioner) TransitionStatus(ctx context.Context, key, target 
 	if strings.EqualFold(source, to) {
 		return result, nil
 	}
-	if err := v.checkVirtualHop(wf, key, source, to, opts); err != nil {
+	if err := v.checkVirtualHop(ctx, wf, key, source, to, opts); err != nil {
 		return nil, err
 	}
 	if v.overlay.seen[overlayStateKey(v.entityType, key, to)] {
@@ -128,9 +131,12 @@ func (v *virtualTransitioner) TransitionStatus(ctx context.Context, key, target 
 	return result, nil
 }
 
-func (v *virtualTransitioner) checkVirtualHop(wf *workflow.Service, key, source, to string, opts services.TransitionOptions) error {
+func (v *virtualTransitioner) checkVirtualHop(ctx context.Context, wf *workflow.Service, key, source, to string, opts services.TransitionOptions) error {
 	if nextIsParkingStatus(v.entityType, source) && !v.overlay.parkingExitAllowed(v.entityType, key, to) {
 		return fmt.Errorf("plan preview cannot leave parking step %q of %s %s: its return step comes from history and a read-only preview takes no hypothetical exit", source, v.entityType, key)
+	}
+	if !nextIsParkingStatus(v.entityType, source) && v.overlay.validator != nil {
+		return v.overlay.validator(ctx, v.entityType, key, source, to, opts)
 	}
 	if err := wf.ValidateTransition(source, to); err != nil {
 		return err

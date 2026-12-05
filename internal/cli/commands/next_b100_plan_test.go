@@ -6,6 +6,7 @@ package commands
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -152,4 +153,34 @@ func TestB100_KeyedPlan_PromptPlaceholdersCarryVirtualStatus(t *testing.T) {
 	assert.Empty(t, recorder.writes)
 	assert.True(t, strings.HasSuffix(resp.Prompt, "Work the code_review step"), "virtual status rendered into the prompt")
 	assert.Contains(t, seen, "code_review=code_review")
+}
+
+func TestB100KeyedPlanUsesPreviewValidator(t *testing.T) {
+	for _, deny := range []bool{true, false} {
+		t.Run(fmt.Sprintf("deny=%t", deny), func(t *testing.T) {
+			cache, recorder := b100PlanCache(t, "active", "advance_status", "parked")
+			calls := 0
+			sentinel := errors.New("evidence denied")
+			cache.previewValidator = func(_ context.Context, entityType, key, source, target string, _ services.TransitionOptions) error {
+				calls++
+				require.Equal(t, "feature", entityType)
+				require.Equal(t, "E01-F01", key)
+				require.Equal(t, "active", source)
+				require.Equal(t, "code_review", target)
+				if deny {
+					return sentinel
+				}
+				return nil
+			}
+			resp, err := resolvePlanDispatch(context.Background(), cache, "feature", "E01-F01", 0)
+			require.Equal(t, 1, calls)
+			require.Empty(t, recorder.writes)
+			if deny {
+				require.ErrorContains(t, err, sentinel.Error())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "code_review", resp.Status)
+		})
+	}
 }
