@@ -43,7 +43,9 @@ func tasksForDependentLookup(ctx context.Context, tx *sql.Tx, featureID int64, t
 		       completed_by, completion_notes, files_changed, tests_passed,
 		       verification_status, time_spent_minutes, context_data
 		FROM tasks
-		WHERE feature_id = ?
+		WHERE feature_id IN (
+			SELECT id FROM features WHERE epic_id = (SELECT epic_id FROM features WHERE id = ?)
+		)
 	`
 
 	rows, err := tx.QueryContext(ctx, query, featureID)

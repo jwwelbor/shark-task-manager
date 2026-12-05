@@ -61,15 +61,19 @@ func (r *TaskRepository) ReopenTaskWithAutoBlockWithPolicyWithTx(ctx context.Con
 		return nil
 	}
 
-	// Get all dependents (need to query before transaction commits)
-	dependents, err := r.getTaskDependentsInTx(ctx, tx, taskKey)
+	// Index the epic once before recursively walking the dependency graph.
+	graph, err := loadDependencyGraph(ctx, tx, taskKey)
 	if err != nil {
 		return fmt.Errorf("failed to get dependents: %w", err)
 	}
+	root := graph.byKey[taskKey]
+	if root == nil {
+		return fmt.Errorf("failed to get dependents: task %s has no resolvable epic", taskKey)
+	}
 
 	visited := map[string]bool{taskKey: true}
-	for _, dependent := range dependents {
-		if err := r.blockTaskAndDependentsInTx(ctx, tx, dependent, taskKey, visited, policy); err != nil {
+	for _, dependent := range graph.dependents(root) {
+		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, taskKey, visited, policy); err != nil {
 			return fmt.Errorf("failed to block dependent %s: %w", dependent.Key, err)
 		}
 	}
@@ -112,15 +116,14 @@ func (r *TaskRepository) reopenTaskInTx(ctx context.Context, tx *sql.Tx, taskID 
 }
 
 // blockTaskAndDependentsInTx recursively blocks a task and all its dependents within a transaction
-func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql.Tx, task *models.Task, reopenedTaskKey string, visited map[string]bool, policy models.TaskDependencyStatusPolicy) error {
+func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, task *models.Task, reopenedTaskKey string, visited map[string]bool, policy models.TaskDependencyStatusPolicy) error {
 	if visited[task.Key] || isTerminalTaskStatus(policy.TerminalStatuses, task.Status) {
 		return nil
 	}
 	visited[task.Key] = true
 
-	eligible, err := prerequisitesInTaskEpic(ctx, tx, task)
-	if err != nil || !eligible {
-		return err
+	if graph.ineligible[task.ID] {
+		return nil
 	}
 
 	if !isDependencyHoldStatus(policy.BlockedStatuses, policy.BlockedPhaseConfigured, task.Status) {
@@ -129,13 +132,8 @@ func (r *TaskRepository) blockTaskAndDependentsInTx(ctx context.Context, tx *sql
 		}
 	}
 
-	dependents, err := r.getTaskDependentsInTx(ctx, tx, task.Key)
-	if err != nil {
-		return fmt.Errorf("failed to get dependents of %s: %w", task.Key, err)
-	}
-
-	for _, dependent := range dependents {
-		if err := r.blockTaskAndDependentsInTx(ctx, tx, dependent, reopenedTaskKey, visited, policy); err != nil {
+	for _, dependent := range graph.dependents(task) {
+		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, reopenedTaskKey, visited, policy); err != nil {
 			return err
 		}
 	}

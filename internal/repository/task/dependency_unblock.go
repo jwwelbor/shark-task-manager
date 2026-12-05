@@ -157,7 +157,7 @@ func (r *TaskRepository) allDependenciesSatisfiedInTx(ctx context.Context, tx *s
 	// 2. Check entity_relationships table for outgoing depends_on relationships
 	relQuery := `
 		SELECT t.status FROM entity_relationships er
-		JOIN tasks t ON t.id = er.to_entity_id
+		LEFT JOIN tasks t ON t.id = er.to_entity_id
 		WHERE er.from_entity_type = 'task' AND er.from_entity_id = ?
 		  AND er.to_entity_type = 'task'
 		  AND er.relationship_type = 'depends_on'
@@ -169,12 +169,12 @@ func (r *TaskRepository) allDependenciesSatisfiedInTx(ctx context.Context, tx *s
 	defer rows.Close()
 
 	for rows.Next() {
-		var status string
+		var status sql.NullString
 		if err := rows.Scan(&status); err != nil {
 			return false, fmt.Errorf("failed to scan relationship dependency status: %w", err)
 		}
 
-		if !isTerminalTaskStatus(terminalStatuses, models.TaskStatus(status)) {
+		if !status.Valid || !isTerminalTaskStatus(terminalStatuses, models.TaskStatus(status.String)) {
 			return false, nil
 		}
 	}
@@ -192,6 +192,9 @@ func legacyDependenciesSatisfiedInTx(ctx context.Context, tx *sql.Tx, task *mode
 	var deps []string
 	if err := json.Unmarshal([]byte(*task.DependsOn), &deps); err != nil {
 		return false, fmt.Errorf("invalid depends_on JSON for %s: %w", task.Key, err)
+	}
+	if deps == nil {
+		return false, nil
 	}
 
 	for _, depKey := range deps {
