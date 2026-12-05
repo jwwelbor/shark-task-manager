@@ -83,9 +83,9 @@ func TestB117C04ContractReachesDispatcherAndRoutes(t *testing.T) {
 
 func TestB117C04StructuredStepRejectsInvalidRepliesAtGateIngest(t *testing.T) {
 	for name, tc := range map[string]struct{ reply, failure string }{
-		"text only outcome":      {"RECOMMENDED OUTCOME: verified", "gate ingestion: decode worker-control envelope"},
-		"envelope without gate":  {`{"kind": "final", "recommended_outcome": "verified", "evidence": []}`, "missing the required nested gate_result payload"},
-		"malformed gate payload": {`{"kind": "final", "recommended_outcome": "verified", "evidence": [], "gate_result": "x"}`, "gate ingestion: decode gate_result payload"},
+		"text only outcome":      {"RECOMMENDED OUTCOME: verified", "invalid worker-control envelope (shape)"},
+		"envelope without gate":  {`{"kind": "final", "recommended_outcome": "verified", "evidence": []}`, "GateResult v1 ingestion failed"},
+		"malformed gate payload": {`{"kind": "final", "recommended_outcome": "verified", "evidence": [], "gate_result": "x"}`, "invalid GateResult v1 payload (shape)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			buf := captureSlog(t)
@@ -95,7 +95,7 @@ func TestB117C04StructuredStepRejectsInvalidRepliesAtGateIngest(t *testing.T) {
 			require.Equal(t, "failed", result.Outcome)
 			stage := firstStageError(t, parseEvents(t, buf))
 			require.Equal(t, "gate_ingest", stage["phase"])
-			require.Contains(t, stage["error"], tc.failure)
+			require.Equal(t, tc.failure, stage["error"])
 			require.Len(t, world.dispatches, 1)
 			require.Equal(t, "gate_result_v1", world.dispatches[0].ResultContract)
 			require.Zero(t, world.gateWrites)
