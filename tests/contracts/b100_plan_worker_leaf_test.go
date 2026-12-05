@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -127,4 +128,51 @@ func TestB100PlanParkedWorkerLeafUsesHistoryAndContract(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&guard))
 	require.Equal(t, beforeNotes, notes)
 	require.Equal(t, beforeGuard, guard)
+}
+
+// Exercise the recursive keyed-next worker response, including options that
+// are not present in the existing read-only plan fixtures.
+func TestB100NextRecursiveWorkerPreservesDispatchMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, model, effort string
+		optIn                         bool
+		wantEffort                    string
+	}{
+		{"codex_opt_in", "codex", "literal-codex-model", "HiGh", true, "HiGh"},
+		{"codex_default", "codex", "literal-codex-model", "HiGh", false, "high"},
+		{"anthropic_opt_in", "anthropic", "literal-anthropic-model", "HiGh", true, "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workflow := strings.Replace(b100PlanWorkerWorkflow, "provider: codex\n    model: gpt-6.2-sol", "provider: "+tc.provider+"\n    model: "+tc.model+"\n    effort: "+tc.effort, 1)
+			require.NotEqual(t, b100PlanWorkerWorkflow, workflow)
+			c := newB119CLIWithStatus(t, b119RecordingCLI(t), workflow, "working")
+			args := []string{"next", "E01-F01", "--harness=codex", "--harness-version=1.2.3", "--harness-model=literal-harness-model"}
+			if tc.optIn {
+				args = append(args, "--benchmark-catalog-effort")
+			}
+			out, stderr, err := c.command(t, args...)
+			require.NoError(t, err, "%s %s", out, stderr)
+			var got struct {
+				Status         string            `json:"status"`
+				Provider       string            `json:"provider"`
+				Model          string            `json:"model"`
+				Effort         string            `json:"effort"`
+				Harness        string            `json:"harness"`
+				HarnessVersion string            `json:"harness_version"`
+				HarnessModel   string            `json:"harness_model"`
+				Contract       string            `json:"result_contract"`
+				Roles          map[string]string `json:"outcome_roles"`
+			}
+			require.NoError(t, json.Unmarshal(out, &got), string(out))
+			require.Equal(t, "design", got.Status)
+			require.Equal(t, tc.provider, got.Provider)
+			require.Equal(t, tc.model, got.Model)
+			require.Equal(t, tc.wantEffort, got.Effort)
+			require.Equal(t, "codex", got.Harness)
+			require.Equal(t, "1.2.3", got.HarnessVersion)
+			require.Equal(t, "literal-harness-model", got.HarnessModel)
+			require.Equal(t, "gate_result_v1", got.Contract)
+			require.Equal(t, map[string]string{"pass": "success", "fail": "route_rework"}, got.Roles)
+		})
+	}
 }
