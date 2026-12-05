@@ -1,0 +1,64 @@
+package runner
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/test"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
+	"github.com/stretchr/testify/require"
+)
+
+type b100InterleavedTask struct {
+	*services.TaskService
+	db    *sql.DB
+	calls int
+}
+
+func (a *b100InterleavedTask) TransitionStatus(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
+	a.calls++
+	if _, err := a.db.ExecContext(ctx, "UPDATE tasks SET status='blocked' WHERE key=?", key); err != nil {
+		return nil, err
+	}
+	return a.TaskService.TransitionStatus(ctx, key, target, opts)
+}
+
+func TestB100AutomaticAdvanceRejectsCompetingParkingThroughTaskService(t *testing.T) {
+	ctx := context.Background()
+	root := b117WorkflowRoot(t, false)
+	wf := workflow.NewService(root)
+	raw := test.NewIsolatedTestDB(t)
+	db := repository.NewDB(raw)
+	epics, features, tasks := repository.NewEpicRepository(db), repository.NewFeatureRepository(db), repository.NewTaskRepository(db)
+	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E01", Title: "Epic"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
+	require.NoError(t, epics.Create(ctx, epic))
+	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E01-F01", Title: "Feature"}, EpicID: epic.ID, Status: models.FeatureStatusActive}
+	require.NoError(t, features.Create(ctx, feature))
+	task := &models.Task{BaseEntity: models.BaseEntity{Key: b117RunKey, Title: "Task"}, FeatureID: feature.ID, Status: "development", Priority: 5}
+	require.NoError(t, tasks.Create(ctx, task))
+	entity := services.NewEntityService(wf)
+	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	adapter := &b100InterleavedTask{TaskService: services.NewTaskService(tasks, entity, nil), db: raw}
+	deps := b099Deps(adapter, b099Actions(map[string]string{"development": config.ActionAdvanceStatus}))
+	deps.WorkflowSvc = wf
+	deps.Dispatchers = b099Dispatch(&DispatchResult{Stdout: "no outcome"}, nil)
+	ctrl, err := NewRunController(deps)
+	require.NoError(t, err)
+	result, err := ctrl.Run(ctx, b117RunKey, RunOptions{EntityType: "task", SessionID: "s"})
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Outcome, "%+v", result)
+	require.Contains(t, result.Error, services.ErrAdvanceGuardStaleFromStatus.Error())
+	require.Equal(t, 1, adapter.calls)
+	require.Zero(t, result.StagesCompleted)
+	var status string
+	require.NoError(t, raw.QueryRow("SELECT status FROM tasks WHERE key=?", b117RunKey).Scan(&status))
+	require.Equal(t, "blocked", status)
+	var count int
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
+	require.Zero(t, count)
+}
