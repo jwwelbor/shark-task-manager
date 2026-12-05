@@ -35,7 +35,7 @@ func b115CompleteWithIndexFailure(t *testing.T, fail bool) *services.FeatureComp
 	require.NoError(t, os.WriteFile(filepath.Join(fixture.projectRoot, ".sharkconfig.json"), []byte(body), 0o644))
 	config.ClearWorkflowCache()
 	fixture.services = WireServices(fixture.db, fixture.projectRoot)
-	insertProgressTask(t, fixture.db, fixture.featureID, "ready_for_review")
+	root := insertProgressTask(t, fixture.db, fixture.featureID, "ready_for_review")
 	var childIDs []int64
 	for i := 2; i <= 3; i++ {
 		result, err := fixture.db.Exec(`INSERT INTO tasks (feature_id,key,title,status,priority,agent_type,depends_on,blocked_reason) VALUES (?,?,'child','blocked',5,'general',?,?)`, fixture.featureID, fmt.Sprintf("T-E01-F01-%03d", i), `["T-E01-F01-001"]`, "Auto-blocked: waiting")
@@ -57,6 +57,7 @@ func b115CompleteWithIndexFailure(t *testing.T, fail bool) *services.FeatureComp
 			require.NoError(t, observer.QueryRow("SELECT status FROM tasks WHERE id=?", child).Scan(&status))
 			require.Equal(t, "completed", status)
 		}
+		b115AssertCompletionCommitted(t, observer, fixture, append([]int64{root}, childIDs...))
 		if fail && kind == models.EntityTypeTask && id == childIDs[0] {
 			return errors.New("injected feature index failure")
 		}
@@ -74,4 +75,31 @@ func b115CompleteWithIndexFailure(t *testing.T, fail bool) *services.FeatureComp
 		require.Equal(t, "completed", b115IndexedTaskStatus(t, fixture, "T-E01-F01-002"))
 	}
 	return result
+}
+
+func b115AssertCompletionCommitted(t *testing.T, observer *sql.DB, fixture *progressCoherencyFixture, taskIDs []int64) {
+	t.Helper()
+	for _, taskID := range taskIDs {
+		var status string
+		var count int
+		require.NoError(t, observer.QueryRow("SELECT status FROM tasks WHERE id=?", taskID).Scan(&status))
+		require.Equal(t, "completed", status)
+		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&count))
+		require.Equal(t, 1, count)
+	}
+	var featureStatus, epicStatus string
+	var progress float64
+	require.NoError(t, observer.QueryRow("SELECT status,progress_pct FROM features WHERE id=?", fixture.featureID).Scan(&featureStatus, &progress))
+	require.NoError(t, observer.QueryRow("SELECT status FROM epics WHERE id=?", fixture.epicID).Scan(&epicStatus))
+	require.Equal(t, "completed", featureStatus)
+	require.Equal(t, 100.0, progress)
+	require.Equal(t, "completed", epicStatus)
+	for _, entity := range []struct {
+		kind string
+		id   int64
+	}{{"feature", fixture.featureID}, {"epic", fixture.epicID}} {
+		var count int
+		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type=? AND entity_id=?", entity.kind, entity.id).Scan(&count))
+		require.Equal(t, 1, count)
+	}
 }

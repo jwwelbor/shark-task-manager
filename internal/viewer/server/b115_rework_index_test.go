@@ -48,6 +48,7 @@ func b115ReworkWithIndexFailure(t *testing.T, fail bool) *services.TransitionRes
 			require.NoError(t, observer.QueryRow("SELECT status FROM tasks WHERE id=?", child).Scan(&childStatus))
 			require.Equal(t, "development", rootStatus)
 			require.Equal(t, "blocked", childStatus)
+			b115AssertReworkCommitted(t, observer, fixture, root, child)
 			if fail && id == child {
 				return errors.New("injected dependent index failure")
 			}
@@ -69,4 +70,30 @@ func b115ReworkWithIndexFailure(t *testing.T, fail bool) *services.TransitionRes
 	require.Equal(t, 1, rowCount(t, fixture.db, "task_history", "task_id=? AND new_status='blocked'", child))
 	require.Equal(t, 1, rowCount(t, fixture.db, "advance_guard_consumptions", "entity_type='task' AND entity_id=?", root))
 	return result
+}
+
+func b115AssertReworkCommitted(t *testing.T, observer *sql.DB, fixture *progressCoherencyFixture, root, child int64) {
+	t.Helper()
+	for _, taskID := range []int64{root, child} {
+		var count int
+		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&count))
+		require.Equal(t, 1, count)
+	}
+	var count int
+	require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", root).Scan(&count))
+	require.Equal(t, 1, count)
+	require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions WHERE entity_type='task' AND entity_id=?", root).Scan(&count))
+	require.Equal(t, 1, count)
+	require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM entity_notes WHERE entity_type='task' AND entity_id=? AND note_type='rejection'", root).Scan(&count))
+	require.Equal(t, 1, count)
+	var note string
+	require.NoError(t, observer.QueryRow("SELECT content FROM entity_notes WHERE entity_type='task' AND entity_id=? AND note_type='rejection'", root).Scan(&note))
+	require.Contains(t, note, "rework")
+	var featureStatus, epicStatus string
+	var progress float64
+	require.NoError(t, observer.QueryRow("SELECT status, progress_pct FROM features WHERE id=?", fixture.featureID).Scan(&featureStatus, &progress))
+	require.NoError(t, observer.QueryRow("SELECT status FROM epics WHERE id=?", fixture.epicID).Scan(&epicStatus))
+	require.Equal(t, "active", featureStatus)
+	require.Equal(t, 0.0, progress)
+	require.Equal(t, "active", epicStatus)
 }
