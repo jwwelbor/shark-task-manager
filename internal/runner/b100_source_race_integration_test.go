@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -165,6 +166,13 @@ func (a b100LegacyInterleavedTask) GetNextStatus(ctx context.Context, key string
 }
 
 func TestB100LegacyFallbackRejectsCompetingParkingThroughTaskService(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guard=%t", enabled), func(t *testing.T) { b100LegacyFallbackSourceRace(t, enabled) })
+	}
+}
+
+func b100LegacyFallbackSourceRace(t *testing.T, enabled bool) {
+	t.Helper()
 	ctx := context.Background()
 	wf := workflow.NewService(b117WorkflowRoot(t, false))
 	raw := test.NewIsolatedTestDB(t)
@@ -178,6 +186,7 @@ func TestB100LegacyFallbackRejectsCompetingParkingThroughTaskService(t *testing.
 	require.NoError(t, tasks.Create(ctx, task))
 	entity := services.NewEntityService(wf)
 	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
 	interleaved := &b100InterleavedTask{TaskService: services.NewTaskService(tasks, entity, nil), db: raw}
 	adapter := b100LegacyInterleavedTask{interleaved}
 	deps := b099Deps(adapter, b099Actions(map[string]string{"development": config.ActionSpawnAgent}))
@@ -198,5 +207,7 @@ func TestB100LegacyFallbackRejectsCompetingParkingThroughTaskService(t *testing.
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
 	require.Zero(t, count)
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", task.ID).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
 }
