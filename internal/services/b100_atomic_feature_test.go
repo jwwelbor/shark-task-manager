@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/integration"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
@@ -20,10 +21,14 @@ var errB100Aggregate = errors.New("injected aggregate failure")
 type b100FailEpicRefresh struct {
 	AggregateMutationRepository
 	observedStatus string
+	observedLedger int
 }
 
 func (b *b100FailEpicRefresh) GetEpicForStatusTx(ctx context.Context, tx *sql.Tx, _ int64) (*models.Epic, error) {
 	if err := tx.QueryRowContext(ctx, "SELECT status FROM features WHERE key='E77-F01'").Scan(&b.observedStatus); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&b.observedLedger); err != nil {
 		return nil, err
 	}
 	return nil, errB100Aggregate
@@ -41,6 +46,7 @@ func TestB100ExpectedSourceFeatureAggregateRollback(t *testing.T) {
 	wf := newTestFeatureWorkflowServiceWithCascade(t)
 	entity := NewEntityService(wf)
 	entity.SetHistoryRepo(history)
+	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: true}, repository.NewAdvanceGuardRepository(db))
 	svc := NewFeatureService(features, entity, NewFeatureRepositoryAdapter(features), nil, epics)
 	failing := &b100FailEpicRefresh{AggregateMutationRepository: repository.NewProgressMutationRepository()}
 	svc.SetAggregateMutationCoordinator(NewAggregateMutationCoordinator(failing, wf))
@@ -50,9 +56,10 @@ func TestB100ExpectedSourceFeatureAggregateRollback(t *testing.T) {
 	require.NoError(t, features.Create(ctx, feature))
 	run, err := integration.CaptureBase(ctx, epic.Key)
 	require.NoError(t, err)
-	_, err = svc.TransitionStatus(ctx, feature.Key, "completed", TransitionOptions{ExpectedSource: "active"})
+	_, err = svc.TransitionStatus(ctx, feature.Key, "completed", TransitionOptions{ExpectedSource: "active", GuardAdvance: true, FromStatus: "active", Outcome: "pass", SessionID: "b100"})
 	require.ErrorIs(t, err, errB100Aggregate)
 	require.Equal(t, "completed", failing.observedStatus)
+	require.Equal(t, 1, failing.observedLedger)
 	current, err := features.GetByKey(ctx, feature.Key)
 	require.NoError(t, err)
 	require.Equal(t, models.FeatureStatusActive, current.Status)

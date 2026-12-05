@@ -27,3 +27,29 @@ func TestB100ExpectedSourceUsesConditionalWrite(t *testing.T) {
 	require.Empty(t, rig.notes.calls)
 	require.Empty(t, rig.guard.recorded)
 }
+
+func TestB100ExpectedSourceGuardCompensatesFailedConditionalWrite(t *testing.T) {
+	rig := newPreservationRig("draft")
+	rig.stale = true
+	svc := rig.guarded("task", false)
+	opts := fullGuardOpts()
+	opts.ExpectedSource = "draft"
+	_, err := svc.TransitionStatus(context.Background(), rig, models.EntityTypeTask, "KEY", "development", opts, DefaultTransitionFeatures(), nil)
+	require.ErrorIs(t, err, ErrAdvanceGuardStaleFromStatus)
+	require.Equal(t, []string{"cas:draft>development"}, rig.updates)
+	require.Equal(t, []string{"s1|draft|pass"}, rig.guard.recorded)
+	require.Equal(t, rig.guard.recorded, rig.guard.deleted)
+	require.Empty(t, rig.history.rows)
+	require.Empty(t, rig.notes.calls)
+}
+
+func TestB100ExpectedSourceGuardDoesNotRecordStaleRead(t *testing.T) {
+	rig := newPreservationRig("development")
+	svc := rig.guarded("task", false)
+	opts := fullGuardOpts()
+	opts.ExpectedSource = "draft"
+	_, err := svc.TransitionStatus(context.Background(), rig, models.EntityTypeTask, "KEY", "development", opts, DefaultTransitionFeatures(), nil)
+	require.ErrorIs(t, err, ErrAdvanceGuardStaleFromStatus)
+	rig.requireNoWrite(t)
+	require.Empty(t, rig.guard.deleted)
+}
