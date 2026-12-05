@@ -78,3 +78,47 @@ func TestB115FeatureCompletionRollsBackDependentRelease(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&afterEntityHistory))
 	require.Equal(t, entityHistory, afterEntityHistory)
 }
+
+const b115AmbiguousCompletionWorkflow = `version: "1.0"
+start: draft
+steps:
+  draft: {phase: planning, action: pause, outcomes: {pass: completed}}
+  completed: {phase: development, progress_weight: 0.1, action: pause, outcomes: {pass: shipped}}
+  shipped: {phase: done, progress_weight: 1.0, action: archive, terminal: true}
+  hold_one: {phase: blocked, action: pause, parking: true}
+  hold_two: {phase: blocked, action: pause, parking: true}
+`
+
+func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	c.success(t, "feature", "create", "E01", "Dependent feature", "--status=active")
+	c.success(t, "task", "create", "E01", "F01", "Prerequisite")
+	c.success(t, "task", "create", "E01", "F02", "Dependent")
+	c.success(t, "task", "link", "T-E01-F02-001", "--depends-on", "T-E01-F01-001")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`UPDATE tasks SET status='shipped' WHERE key='T-E01-F01-001'`)
+	require.NoError(t, err)
+	b119Write(t, c.dir, "shark-data/workflow/task.yaml", b115AmbiguousCompletionWorkflow)
+	b119Write(t, c.dir, ".sharkconfig.json", `{"workflow_config":"shark-data/workflow","database":{"backend":"sqlite","url":"fixture.db"}}`)
+	var before int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&before))
+	out, stderr, err := c.command(t, "feature", "complete", "E01-F01", "--force")
+	require.Error(t, err, "%s %s", out, stderr)
+	output := string(out) + stderr
+	require.Contains(t, output, "ambiguous")
+	require.Contains(t, output, "hold_one")
+	require.Contains(t, output, "hold_two")
+	require.Contains(t, output, "primary")
+	require.NotContains(t, output, "does not exist")
+	require.NotContains(t, output, "feature list")
+	var status string
+	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
+	require.Equal(t, "shipped", status)
+	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F02-001'").Scan(&status))
+	require.Equal(t, "draft", status)
+	var after int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&after))
+	require.Equal(t, before, after)
+}
