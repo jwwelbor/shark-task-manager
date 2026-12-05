@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"sort"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -152,7 +151,7 @@ func (s *FeatureService) applyFeatureCompletion(ctx context.Context, tx *sql.Tx,
 func completionEpicTrigger(root cascadeTrigger, feature *models.Feature, transitions []models.TaskStatusTransition, policy models.TaskDependencyStatusPolicy) cascadeTrigger {
 	epic := root
 	for _, t := range transitions {
-		if slices.Contains(policy.TerminalStatuses, string(t.From)) && !slices.Contains(policy.TerminalStatuses, string(t.To)) && (epic.triggerType != models.EntityTypeTask || t.TaskKey < epic.triggerKey) {
+		if taskTerminalStatusMatches(policy.TerminalStatuses, string(t.From)) && !taskTerminalStatusMatches(policy.TerminalStatuses, string(t.To)) && (epic.triggerType != models.EntityTypeTask || t.TaskKey < epic.triggerKey) {
 			epic = cascadeTrigger{triggerKey: t.TaskKey, triggerKind: "regression", triggerType: models.EntityTypeTask, startLeg: cascadeLegEpic, epicID: feature.EpicID}
 		}
 	}

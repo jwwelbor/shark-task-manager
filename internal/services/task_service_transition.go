@@ -144,7 +144,8 @@ func (s *TaskService) refreshLegacyTaskTransition(ctx context.Context, task *mod
 
 func (s *TaskService) taskTransitionRegresses(result *TransitionResult) bool {
 	taskWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelTask)
-	return taskWf.IsTerminalStatus(taskWf.NormalizeStatus(result.FromStatus)) && !taskWf.IsTerminalStatus(taskWf.NormalizeStatus(result.ToStatus))
+	terminal := taskTerminalStatuses(taskWf)
+	return taskTerminalStatusMatches(terminal, result.FromStatus) && !taskTerminalStatusMatches(terminal, result.ToStatus)
 }
 
 // SetCascadeDeps wires the optional cascade reopen dependencies.

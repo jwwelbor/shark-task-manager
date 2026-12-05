@@ -10,7 +10,6 @@ package services
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -176,7 +175,7 @@ func (s *CascadeService) dependenciesSatisfied(ctx context.Context, terminal []s
 		return false, fmt.Errorf("failed to list dependencies for task %s: %w", taskKey, err)
 	}
 	for _, dep := range dependencies {
-		if !slices.Contains(terminal, string(dep.Status)) {
+		if !taskTerminalStatusMatches(terminal, string(dep.Status)) {
 			return false, nil
 		}
 	}

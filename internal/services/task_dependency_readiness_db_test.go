@@ -31,7 +31,7 @@ func TestB115ReadinessParityAcrossRealDependencyStores(t *testing.T) {
 		for _, tc := range []struct {
 			status string
 			ready  bool
-		}{{"shipped", true}, {"legacy_done", true}, {"active", false}} {
+		}{{"shipped", true}, {"SHIPPED", true}, {"legacy_done", true}, {"LEGACY_DONE", true}, {"active", false}} {
 			t.Run(fmt.Sprintf("%s/%s", source, tc.status), func(t *testing.T) {
 				fixture := newPlanEdgeFixture(t)
 				epic := fixture.insertEpic(t, "E07")

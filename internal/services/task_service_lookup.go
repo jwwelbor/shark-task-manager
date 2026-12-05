@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -105,7 +104,7 @@ func (s *TaskService) ValidateDependencies(ctx context.Context, key string, targ
 		terminal = taskTerminalStatuses(taskWf)
 	}
 	for _, dep := range dependencies {
-		if !slices.Contains(terminal, string(dep.Status)) {
+		if !taskTerminalStatusMatches(terminal, string(dep.Status)) {
 			return &unmetTaskDependencyError{
 				taskKey: key, prerequisiteKey: dep.Key, prerequisiteStatus: dep.Status, terminalStatuses: terminal,
 			}

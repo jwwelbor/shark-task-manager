@@ -30,7 +30,7 @@ func TestTaskDependencyReadinessReadersAgreeOnStoredAliases(t *testing.T) {
 	for _, tc := range []struct {
 		status string
 		ready  bool
-	}{{"shipped", true}, {"legacy_done", true}, {"active", false}} {
+	}{{"shipped", true}, {"SHIPPED", true}, {"legacy_done", true}, {"LEGACY_DONE", true}, {"active", false}} {
 		t.Run(tc.status, func(t *testing.T) {
 			ctx := context.Background()
 			repo := readinessTaskRepo{status: models.TaskStatus(tc.status)}

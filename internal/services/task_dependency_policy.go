@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	cfgworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -56,4 +57,8 @@ func taskTerminalStatuses(wf *workflow.Service) []string {
 		}
 	}
 	return taskStatusesWithAliases(wf.GetTerminalStatuses(), aliases)
+}
+
+func taskTerminalStatusMatches(statuses []string, status string) bool {
+	return slices.ContainsFunc(statuses, func(candidate string) bool { return strings.EqualFold(candidate, status) })
 }

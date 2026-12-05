@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -470,7 +469,7 @@ func planHierarchyDependenciesSatisfied(
 	terminal []string,
 ) bool {
 	for _, dependency := range dependencies {
-		if childWorkflow == nil || (taskLevel && !slices.Contains(terminal, dependency.Status)) || (!taskLevel && !childWorkflow.IsTerminalStatus(dependency.Status)) {
+		if childWorkflow == nil || (taskLevel && !taskTerminalStatusMatches(terminal, dependency.Status)) || (!taskLevel && !childWorkflow.IsTerminalStatus(dependency.Status)) {
 			return false
 		}
 	}
