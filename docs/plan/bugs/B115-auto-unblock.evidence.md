@@ -384,3 +384,5 @@ Production-wired HTTP PATCH controls now exercise both task and viewer routes wi
 A source-built CLI size control now checks both task-update spellings: `--size=L` persists 5, an omitted size preserves 5, and `--size=clear` persists NULL in the isolated database. Two focused repetitions and lint passed.
 
 A production-wired viewer control now checks global summary and feature hierarchy blocked counts during prerequisite regression and recovery: the dependency marker raises each count from 1 to 2, and clearing it returns each to 1. A separate manual reason on a nonblocked status remains unchanged and continues to count. Five focused repetitions and lint passed.
+
+A production-wired queued/doing/shipped workflow with no blocked phase now verifies successful regression and completion results while the dependent retains its doing status, null hold fields and zero history. No undefined `blocked` state is invented. Five focused repetitions and lint passed; this complements the separately retained legacy no-policy helper tests.
