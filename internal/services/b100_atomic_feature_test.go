@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/integration"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/test"
@@ -27,6 +30,9 @@ func (b *b100FailEpicRefresh) GetEpicForStatusTx(ctx context.Context, tx *sql.Tx
 }
 
 func TestB100ExpectedSourceFeatureAggregateRollback(t *testing.T) {
+	dir := t.TempDir()
+	initFeatureServiceIntegrationGitRepo(t, dir)
+	t.Chdir(dir)
 	ctx := context.Background()
 	raw := test.NewIsolatedTestDB(t)
 	db := repository.NewDB(raw)
@@ -42,7 +48,9 @@ func TestB100ExpectedSourceFeatureAggregateRollback(t *testing.T) {
 	require.NoError(t, epics.Create(ctx, epic))
 	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E77-F01", Title: "Feature"}, EpicID: epic.ID, Status: models.FeatureStatusActive}
 	require.NoError(t, features.Create(ctx, feature))
-	_, err := svc.TransitionStatus(ctx, feature.Key, "completed", TransitionOptions{ExpectedSource: "active"})
+	run, err := integration.CaptureBase(ctx, epic.Key)
+	require.NoError(t, err)
+	_, err = svc.TransitionStatus(ctx, feature.Key, "completed", TransitionOptions{ExpectedSource: "active"})
 	require.ErrorIs(t, err, errB100Aggregate)
 	require.Equal(t, "completed", failing.observedStatus)
 	current, err := features.GetByKey(ctx, feature.Key)
@@ -51,9 +59,15 @@ func TestB100ExpectedSourceFeatureAggregateRollback(t *testing.T) {
 	var count int
 	require.NoError(t, raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM entity_history WHERE entity_type='feature' AND entity_id=?", feature.ID).Scan(&count))
 	require.Zero(t, count)
+	require.NoError(t, raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
+	require.Zero(t, count)
 	currentEpic, err := epics.GetByKey(ctx, epic.Key)
 	require.NoError(t, err)
 	require.Equal(t, models.EpicStatusActive, currentEpic.Status)
+	_, err = os.Stat(filepath.Join(dir, ".shark", "runs", run.EpicRunID, "integration-events"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(filepath.Join(dir, ".shark", "runs", run.EpicRunID, "integration-candidate.json"))
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 type b100CompetingFeatureUpdate struct {
