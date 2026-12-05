@@ -157,6 +157,29 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	var after int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&after))
 	require.Equal(t, before, after)
+	assertB115CorrectedHoldSelection(t, c, db)
+}
+
+func assertB115CorrectedHoldSelection(t *testing.T, c b119CLI, db *sql.DB) {
+	t.Helper()
+	corrected := strings.Replace(b115AmbiguousCompletionWorkflow, "hold_one: {phase: blocked,", "hold_one: {phase: blocked, primary: true,", 1)
+	b119Write(t, c.dir, "shark-data/workflow/task.yaml", corrected)
+	out := c.success(t, "feature", "complete", "E01-F01", "--force")
+	var result struct {
+		TotalCount     int  `json:"total_count"`
+		CompletedCount int  `json:"completed_count"`
+		RequiresForce  bool `json:"requires_force"`
+	}
+	require.NoError(t, json.Unmarshal(out, &result), string(out))
+	require.Equal(t, 1, result.TotalCount)
+	require.Equal(t, 1, result.CompletedCount)
+	require.False(t, result.RequiresForce)
+	var status string
+	var reason sql.NullString
+	require.NoError(t, db.QueryRow("SELECT status, blocked_reason FROM tasks WHERE key='T-E01-F02-001'").Scan(&status, &reason))
+	require.Equal(t, "hold_one", status)
+	require.True(t, reason.Valid)
+	require.Contains(t, reason.String, "T-E01-F01-001")
 }
 
 func assertB115ConflictingPrimaryText(t *testing.T, c b119CLI) {
