@@ -106,6 +106,11 @@ func (v *virtualTransitioner) TransitionStatus(ctx context.Context, key, target 
 	source := wf.NormalizeStatus(info.CurrentStatus)
 	to := wf.NormalizeStatus(target)
 	result := &services.TransitionResult{EntityType: models.EntityType(v.entityType), EntityKey: key, FromStatus: source, ToStatus: source}
+	if v.entityType == string(models.EntityTypeQuestion) {
+		if err := services.ValidateQuestionTransitionTarget(key, source, to); err != nil {
+			return nil, err
+		}
+	}
 	if strings.EqualFold(source, to) {
 		return result, nil
 	}
@@ -126,9 +131,6 @@ func (v *virtualTransitioner) TransitionStatus(ctx context.Context, key, target 
 func (v *virtualTransitioner) checkVirtualHop(wf *workflow.Service, key, source, to string, opts services.TransitionOptions) error {
 	if nextIsParkingStatus(v.entityType, source) && !v.overlay.parkingExitAllowed(v.entityType, key, to) {
 		return fmt.Errorf("plan preview cannot leave parking step %q of %s %s: its return step comes from history and a read-only preview takes no hypothetical exit", source, v.entityType, key)
-	}
-	if v.entityType == string(models.EntityTypeQuestion) {
-		return fmt.Errorf("plan preview cannot validate a Question transition %q → %q of %s without the Question workflow policy", source, to, key)
 	}
 	if err := wf.ValidateTransition(source, to); err != nil {
 		return err

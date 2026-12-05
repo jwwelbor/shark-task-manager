@@ -28,3 +28,18 @@ func (s *QuestionService) SetQuestionStatus(ctx context.Context, key, status str
 	}
 	return question, nil
 }
+
+// QuestionTransitionPolicyError identifies a target reserved for Question workflow commands.
+type QuestionTransitionPolicyError struct{ Key, Source, Target string }
+
+func (e *QuestionTransitionPolicyError) Error() string {
+	return fmt.Sprintf("cannot transition question %s from %q to %q: use the Question workflow commands (respond/resolve/withdraw/supersede)", e.Key, e.Source, e.Target)
+}
+
+// ValidateQuestionTransitionTarget applies the same target restriction as a live transition.
+func ValidateQuestionTransitionTarget(key, source, target string) error {
+	if allowedQuestionTarget(strings.ToLower(strings.TrimSpace(target))) {
+		return nil
+	}
+	return &QuestionTransitionPolicyError{Key: key, Source: source, Target: target}
+}

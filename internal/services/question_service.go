@@ -410,7 +410,7 @@ func (s *QuestionService) TransitionStatus(ctx context.Context, key, targetStatu
 		if err != nil {
 			return nil, fmt.Errorf("transition question %s: %w", key, err)
 		}
-		return nil, fmt.Errorf("cannot transition question %s from %q to %q: use the Question workflow commands (respond/resolve/withdraw/supersede)", key, question.Status, targetStatus)
+		return nil, ValidateQuestionTransitionTarget(key, string(question.Status), targetStatus)
 	}
 
 	if s.entitySvc != nil && s.entityRepo != nil {
