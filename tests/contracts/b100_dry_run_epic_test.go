@@ -50,3 +50,35 @@ func TestB100ParkingEpicDryRunDoesNotCapture(t *testing.T) {
 	_, err = os.Stat(filepath.Join(c.dir, ".shark", "integration", "E01", "run.json"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestB100ParkingEpicQuestionPreflightSkipsCapture(t *testing.T) {
+	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
+	b119Write(t, c.dir, "shark-data/workflow/epic.yaml", b100ParkingEpicWorkflow)
+	c.success(t, "status", "set", "E01", "on_hold", "--force", "--reason=fixture")
+	c.success(t, "question", "create", "Blocking question", "--summary", "Need answer", "--requester", "owner", "--blocking")
+	c.success(t, "question", "configure-workflow", "Q001", "--resolution-owner", "owner", "--responder", "alice")
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`INSERT INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type)
+ VALUES ('question', (SELECT id FROM questions WHERE key='Q001'), 'feature', (SELECT id FROM features WHERE key='E01-F01'), 'question_blocks')`)
+	require.NoError(t, err)
+	before := c.historyFor(t, "E01")
+	var notes int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&notes))
+	out, stderr, err := c.command(t, "run", "E01")
+	require.NoError(t, err, "%s %s", out, stderr)
+	var result runner.RunResult
+	require.NoError(t, json.Unmarshal(out, &result), string(out))
+	require.Equal(t, "paused", result.Outcome)
+	require.NotNil(t, result.QuestionBlock)
+	require.Equal(t, "Q001", result.QuestionBlock.QuestionKey)
+	require.Equal(t, "on_hold", result.FinalStatus)
+	require.Empty(t, c.launches(t))
+	require.Equal(t, before, c.historyFor(t, "E01"))
+	var after int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&after))
+	require.Equal(t, notes, after)
+	_, err = os.Stat(filepath.Join(c.dir, ".shark", "integration", "E01", "run.json"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
