@@ -20,7 +20,10 @@ import (
 
 var errB115CommitFailure = errors.New("injected pre-commit failure")
 
-type b115CommitFailureConnector struct{ path string }
+type b115CommitFailureConnector struct {
+	path           string
+	beforeRollback func(driver.Conn)
+}
 
 func (c b115CommitFailureConnector) Driver() driver.Driver { return &sqlite.Driver{} }
 func (c b115CommitFailureConnector) Connect(context.Context) (driver.Conn, error) {
@@ -28,22 +31,32 @@ func (c b115CommitFailureConnector) Connect(context.Context) (driver.Conn, error
 	if err != nil {
 		return nil, err
 	}
-	return &b115CommitFailureConn{completionRaceConn: &completionRaceConn{Conn: conn}}, nil
+	return &b115CommitFailureConn{completionRaceConn: &completionRaceConn{Conn: conn}, beforeRollback: c.beforeRollback}, nil
 }
 
-type b115CommitFailureConn struct{ *completionRaceConn }
+type b115CommitFailureConn struct {
+	*completionRaceConn
+	beforeRollback func(driver.Conn)
+}
 
 func (c *b115CommitFailureConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	tx, err := c.completionRaceConn.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	return b115FailingCommitTx{Tx: tx}, nil
+	return b115FailingCommitTx{Tx: tx, conn: c.Conn, beforeRollback: c.beforeRollback}, nil
 }
 
-type b115FailingCommitTx struct{ driver.Tx }
+type b115FailingCommitTx struct {
+	driver.Tx
+	conn           driver.Conn
+	beforeRollback func(driver.Conn)
+}
 
 func (t b115FailingCommitTx) Commit() error {
+	if t.beforeRollback != nil {
+		t.beforeRollback(t.conn)
+	}
 	if err := t.Tx.Rollback(); err != nil {
 		return err
 	}
@@ -58,13 +71,19 @@ func TestB115TaskRegressionCommitFailureRollsBackAndSkipsIndex(t *testing.T) {
 	var seq int
 	var name, path string
 	require.NoError(t, f.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path))
-	measured := sql.OpenDB(b115CommitFailureConnector{path: path})
+	observed := false
+	measured := sql.OpenDB(b115CommitFailureConnector{path: path, beforeRollback: func(conn driver.Conn) {
+		observed = true
+		b115RequireStagedStatus(t, conn, "T-E01-F01-002", "todo")
+		b115RequireStagedStatus(t, conn, "T-E01-F01-001", "blocked")
+	}})
 	t.Cleanup(func() { _ = measured.Close() })
 	wired := WireServices(dbconn.NewDB(measured), f.projectRoot)
 	indexCalls := 0
 	wired.TaskService.SetSearchIndexer(b117TaskIndexer(func(models.EntityType, int64) error { indexCalls++; return nil }))
 	_, err := wired.TaskService.TransitionStatus(context.Background(), "T-E01-F01-002", "todo", services.TransitionOptions{Force: true, Reason: "regression"})
 	require.ErrorIs(t, err, errB115CommitFailure)
+	require.True(t, observed)
 	var rootStatus, dependentStatus string
 	var reason, blockedAt any
 	require.NoError(t, f.db.QueryRow(`SELECT status FROM tasks WHERE key='T-E01-F01-002'`).Scan(&rootStatus))
@@ -100,13 +119,19 @@ func TestB115FeatureCompletionCommitFailureRollsBackAndSkipsIndex(t *testing.T) 
 	var seq int
 	var name, path string
 	require.NoError(t, f.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path))
-	measured := sql.OpenDB(b115CommitFailureConnector{path: path})
+	observed := false
+	measured := sql.OpenDB(b115CommitFailureConnector{path: path, beforeRollback: func(conn driver.Conn) {
+		observed = true
+		b115RequireStagedStatus(t, conn, "T-E01-F01-001", "completed")
+		b115RequireStagedStatus(t, conn, "T-E01-F02-001", "todo")
+	}})
 	t.Cleanup(func() { _ = measured.Close() })
 	wired := WireServices(dbconn.NewDB(measured), f.projectRoot)
 	calls := 0
 	wired.FeatureService.SetSearchIndexer(b117TaskIndexer(func(models.EntityType, int64) error { calls++; return nil }))
 	_, err = wired.FeatureService.CompleteFeature(context.Background(), "E01-F01", false)
 	require.ErrorIs(t, err, errB115CommitFailure)
+	require.True(t, observed)
 	require.Equal(t, "ready_for_review", entityStatus(t, f.db, "tasks", root))
 	require.Equal(t, "blocked", entityStatus(t, f.db, "tasks", childID))
 	var reason string
@@ -120,4 +145,15 @@ func TestB115FeatureCompletionCommitFailureRollsBackAndSkipsIndex(t *testing.T) 
 	require.Zero(t, rowCount(t, f.db, "task_history", "1=1"))
 	require.Zero(t, rowCount(t, f.db, "entity_history", "1=1"))
 	require.Zero(t, calls)
+}
+
+// Observe staged rows using the committing connection, before rollback.
+func b115RequireStagedStatus(t *testing.T, conn driver.Conn, key, want string) {
+	t.Helper()
+	rows, err := conn.(driver.QueryerContext).QueryContext(context.Background(), "SELECT status FROM tasks WHERE key=?", []driver.NamedValue{{Ordinal: 1, Value: key}})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	values := make([]driver.Value, 1)
+	require.NoError(t, rows.Next(values))
+	require.Equal(t, want, values[0])
 }
