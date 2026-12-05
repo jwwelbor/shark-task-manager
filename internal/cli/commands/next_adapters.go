@@ -37,9 +37,7 @@ type questionBlockChecker interface {
 // populated lazily on first use and reused for the remainder of the call.
 // Reset between top-level `shark next` calls (no cross-invocation caching).
 type nextAdapterCache struct {
-	entries map[string]*nextAdapters
-	// planOverlay is set only for keyed `shark plan` (B100): it turns every
-	// automatic hop into a virtual, write-free one.
+	entries         map[string]*nextAdapters
 	planOverlay     *planOverlay
 	actionSvcRoot   action.ActionService
 	surfaceForks    bool
@@ -105,8 +103,6 @@ func (c *nextAdapterCache) get(ctx context.Context, entityType string) (*nextAda
 	return c.withOverlay(entityType, a), nil
 }
 
-// withOverlay returns the plan overlay's write-free view of a, or a itself for
-// keyed `shark next`.
 func (c *nextAdapterCache) withOverlay(entityType string, a *nextAdapters) *nextAdapters {
 	if c.planOverlay == nil {
 		return a

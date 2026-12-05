@@ -18,9 +18,14 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/spf13/cobra"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
@@ -28,9 +33,6 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
-	"github.com/spf13/cobra"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -132,8 +134,7 @@ type NextResponse struct {
 	selection *HierarchyPlanSelectionResponse
 }
 
-// nextCommandLong is the `shark next` help text.
-const nextCommandLong = `Return the next dispatch step for the given entity as JSON, then exit.
+const nextCommandHelp = `Return the next dispatch step for the given entity as JSON, then exit.
 
 An entity key is required. Bare 'shark next' (no key) is invalid — use
 'shark plan' to select an epic, hierarchy tier, or standalone-collection root
@@ -193,7 +194,7 @@ func newNextCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "next <entity-key>",
 		Short: "Get the next entity dispatch step as JSON",
-		Long:  nextCommandLong,
+		Long:  nextCommandHelp,
 		Args:  requireNextEntityKey,
 		RunE:  runNext,
 	}
@@ -202,12 +203,6 @@ func newNextCommand() *cobra.Command {
 	// singleton — so every newNextCommand() construction, including the
 	// fresh instances CLI tests build to swap in mocked adapters, carries a
 	// complete, self-contained flag set (spec.md §3.3).
-	registerNextFlags(cmd)
-	return cmd
-}
-
-// registerNextFlags registers every `shark next` flag on cmd.
-func registerNextFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool(
 		"sequential",
 		false,
@@ -239,6 +234,7 @@ func registerNextFlags(cmd *cobra.Command) {
 		false,
 		"Preserve exact catalog effort casing for opted-in Codex/OpenAI benchmark dispatches",
 	)
+	return cmd
 }
 
 // requireNextEntityKey rejects bare `shark next` before any portfolio,
@@ -315,90 +311,6 @@ func writeNextPrompt(cmd *cobra.Command, prompt string) error {
 	return nil
 }
 
-// configureNextAdapters applies the per-invocation flags to the adapter cache.
-func configureNextAdapters(cmd *cobra.Command, adapters *nextAdapterCache, workdir string) error {
-	adapters.surfaceForks = !resolveSequentialDispatch(cmd)
-	adapters.bugWorkingDir = workdir
-
-	benchmarkCatalogEffort, err := cmd.Flags().GetBool("benchmark-catalog-effort")
-	if err != nil {
-		return err
-	}
-	adapters.benchmarkCatalogEffort = benchmarkCatalogEffort
-
-	harnessOverride, err := harnessOverrideFromFlags(cmd)
-	if err != nil {
-		return err
-	}
-	adapters.harnessOverride = harnessOverride
-	return nil
-}
-
-// failNextResolve records a resolution failure on span. Unrendered agent-body
-// tokens surface here via the per-step RenderAndLintAgentBody pass inside
-// attachAgentBody. Action-prompt content is no longer post-render scanned
-// because action prompts legitimately use `<...>` as instructional prose (e.g.
-// `<enhancement-feature>`, `<findings>`); only the agent body region —
-// substituted by RenderAgentBody, which is silent on miss — needs the
-// loudness guarantee.
-func failNextResolve(span trace.Span, entityType, normalizedKey string, err error) error {
-	span.SetStatus(codes.Error, err.Error())
-	span.SetAttributes(
-		attribute.String("entity_key", normalizedKey),
-		attribute.String("entity_type", entityType),
-		attribute.String("exit_status", "error"),
-	)
-	var tokErr *templates.UnrenderedTokenError
-	if errors.As(err, &tokErr) {
-		fmt.Fprintf(os.Stderr, "[shark next] %s (entity %s)\n", tokErr.Error(), normalizedKey)
-		os.Exit(3)
-	}
-	return err
-}
-
-// recordNextDispatchSpan records the per-dispatch span attributes so traces
-// capture the full dispatch decision for this entity step.
-func recordNextDispatchSpan(span trace.Span, resp NextResponse) {
-	span.SetAttributes(
-		attribute.String("entity_key", resp.EntityKey),
-		attribute.String("entity_type", resp.EntityType),
-		attribute.String("status", resp.Status),
-		attribute.String("action", resp.Action),
-		attribute.String("agent_type", resp.AgentType),
-		attribute.String("model", resp.Model),
-		// harness (not harness_version/harness_model) is added as a span
-		// attribute per spec.md §5: the harness type is a small, bounded
-		// vocabulary ("claude", "codex", ...), while version/model are
-		// free-text and would risk unbounded attribute cardinality.
-		attribute.String("harness", resp.Harness),
-		attribute.Int("prompt_bytes", resp.PromptBytes),
-		attribute.Int("unresolved_placeholders", len(resp.UnresolvedPlaceholders)),
-		attribute.String("exit_status", "ok"),
-	)
-}
-
-// emitNextSelection writes a fork selection and records its span attributes.
-func emitNextSelection(span trace.Span, entityType, normalizedKey string, selection HierarchyPlanSelectionResponse) error {
-	span.SetAttributes(
-		attribute.String("entity_key", normalizedKey),
-		attribute.String("entity_type", entityType),
-		attribute.String("action", selection.Action),
-		attribute.String("selection_reason", selection.SelectionReason),
-		attribute.Int("candidates", len(selection.Entities)),
-		attribute.String("exit_status", "ok"),
-	)
-	return outputHierarchyPlanSelectionJSON(selection)
-}
-
-// nextWorkdir reads --workdir and validates it for entityType.
-func nextWorkdir(ctx context.Context, cmd *cobra.Command, entityType string) (string, error) {
-	workdir, err := cmd.Flags().GetString("workdir")
-	if err != nil {
-		return "", err
-	}
-	return workdir, validateNextWorkdir(ctx, entityType, workdir)
-}
-
 func runNext(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 
@@ -418,11 +330,28 @@ func runNext(cmd *cobra.Command, args []string) error {
 		span.SetStatus(codes.Error, err.Error())
 		return fmt.Errorf("invalid entity key %q: %w", args[0], err)
 	}
-	workdir, err := nextWorkdir(ctx, cmd, entityType)
+	workdir, err := cmd.Flags().GetString("workdir")
+	if err != nil {
+		return err
+	}
+	if err := validateNextWorkdir(ctx, entityType, workdir); err != nil {
+		return err
+	}
+
+	adapters, err := configureNextDispatch(ctx, cmd, span, workdir)
 	if err != nil {
 		return err
 	}
 
+	resp, err := resolveNext(ctx, adapters, entityType, normalizedKey, 0)
+	if err != nil {
+		return reportNextResolutionError(span, entityType, normalizedKey, err)
+	}
+
+	return renderNextDispatch(cmd, span, entityType, normalizedKey, resp)
+}
+
+func configureNextDispatch(ctx context.Context, cmd *cobra.Command, span trace.Span, workdir string) (*nextAdapterCache, error) {
 	// Build a per-invocation adapter cache so cascade recursion doesn't
 	// rebuild the same transitioner / placeholder generator / action service
 	// view on every hop (TD-020). Cache is scoped to this top-level call;
@@ -430,24 +359,70 @@ func runNext(cmd *cobra.Command, args []string) error {
 	adapters, err := nextNewAdapterCache(ctx)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return err
+		return nil, err
 	}
 
-	if err := configureNextAdapters(cmd, adapters, workdir); err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return err
-	}
+	adapters.surfaceForks = !resolveSequentialDispatch(cmd)
+	adapters.bugWorkingDir = workdir
 
-	resp, err := resolveNext(ctx, adapters, entityType, normalizedKey, 0)
+	benchmarkCatalogEffort, err := cmd.Flags().GetBool("benchmark-catalog-effort")
 	if err != nil {
-		return failNextResolve(span, entityType, normalizedKey, err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
 	}
+	adapters.benchmarkCatalogEffort = benchmarkCatalogEffort
 
+	harnessOverride, err := harnessOverrideFromFlags(cmd)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	adapters.harnessOverride = harnessOverride
+	return adapters, nil
+}
+
+func reportNextResolutionError(span trace.Span, entityType, normalizedKey string, err error) error {
+	// Unrendered agent-body tokens surface here via the per-step
+	// RenderAndLintAgentBody pass inside attachAgentBody. Action-prompt
+	// content is no longer post-render scanned because action prompts
+	// legitimately use `<...>` as instructional prose (e.g.
+	// `<enhancement-feature>`, `<findings>`); only the agent body
+	// region — substituted by RenderAgentBody, which is silent on miss —
+	// needs the loudness guarantee.
+	var tokErr *templates.UnrenderedTokenError
+	if errors.As(err, &tokErr) {
+		span.SetStatus(codes.Error, err.Error())
+		span.SetAttributes(
+			attribute.String("entity_key", normalizedKey),
+			attribute.String("entity_type", entityType),
+			attribute.String("exit_status", "error"),
+		)
+		fmt.Fprintf(os.Stderr, "[shark next] %s (entity %s)\n", tokErr.Error(), normalizedKey)
+		os.Exit(3)
+	}
+	span.SetStatus(codes.Error, err.Error())
+	span.SetAttributes(
+		attribute.String("entity_key", normalizedKey),
+		attribute.String("entity_type", entityType),
+		attribute.String("exit_status", "error"),
+	)
+	return err
+}
+
+func renderNextDispatch(cmd *cobra.Command, span trace.Span, entityType, normalizedKey string, resp NextResponse) error {
 	// Fan-out stopped at a fork: emit the candidate tier instead of a single
 	// dispatch step. A fork carries no prompt — it is a selection surface, so
 	// the placeholder/agent-body annotation below does not apply.
 	if resp.selection != nil {
-		return emitNextSelection(span, entityType, normalizedKey, *resp.selection)
+		span.SetAttributes(
+			attribute.String("entity_key", normalizedKey),
+			attribute.String("entity_type", entityType),
+			attribute.String("action", resp.selection.Action),
+			attribute.String("selection_reason", resp.selection.SelectionReason),
+			attribute.Int("candidates", len(resp.selection.Entities)),
+			attribute.String("exit_status", "ok"),
+		)
+		return outputHierarchyPlanSelectionJSON(*resp.selection)
 	}
 
 	// Record per-dispatch span attributes so traces capture the full
@@ -463,25 +438,35 @@ func runNext(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	recordNextDispatchSpan(span, resp)
+	span.SetAttributes(
+		attribute.String("entity_key", resp.EntityKey),
+		attribute.String("entity_type", resp.EntityType),
+		attribute.String("status", resp.Status),
+		attribute.String("action", resp.Action),
+		attribute.String("agent_type", resp.AgentType),
+		attribute.String("model", resp.Model),
+		// harness (not harness_version/harness_model) is added as a span
+		// attribute per spec.md §5: the harness type is a small, bounded
+		// vocabulary ("claude", "codex", ...), while version/model are
+		// free-text and would risk unbounded attribute cardinality.
+		attribute.String("harness", resp.Harness),
+		attribute.Int("prompt_bytes", resp.PromptBytes),
+		attribute.Int("unresolved_placeholders", len(resp.UnresolvedPlaceholders)),
+		attribute.String("exit_status", "ok"),
+	)
 	warnUnresolvedPlaceholdersToStderr(resp)
 
 	return outputNextJSON(resp)
 }
 
-// resolveSequentialDispatch reports whether `shark next` should collapse a
-// surviving fork to its first eligible candidate. Precedence: an explicitly
-// passed --sequential flag wins, else the sequential_dispatch config value,
-// else the default (surface forks).
-//
-// This is a named function rather than three lines inline in runNext so a test
-// can exercise the real resolution instead of restating it.
-func resolveSequentialDispatch(cmd *cobra.Command) bool {
-	if cmd != nil && cmd.Flags().Changed("sequential") {
-		sequential, err := cmd.Flags().GetBool("sequential")
-		if err == nil {
-			return sequential
-		}
+// outputNextJSON marshals the response. `shark next` always emits JSON to
+// stdout — the global --json flag is implicit. We do not honor a non-JSON
+// output mode because the entire purpose of this command is the JSON contract.
+func outputNextJSON(resp NextResponse) error {
+	out, err := json.MarshalIndent(resp, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to marshal next response: %w", err)
 	}
-	return nextGetSequentialDispatch()
+	fmt.Println(string(out))
+	return nil
 }

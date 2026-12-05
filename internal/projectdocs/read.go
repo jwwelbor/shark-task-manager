@@ -20,6 +20,18 @@ func ReadBounded(rootPath, path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }() // Read-only handle; close does not affect the verified bytes.
+	return ReadBoundedRoot(root, path, limit)
+}
+
+// ReadBoundedRoot reads a regular file through an already verified root
+// handle. Links that leave the root are rejected by the handle.
+func ReadBoundedRoot(root *os.Root, path string, limit int64) ([]byte, error) {
+	if root == nil {
+		return nil, fmt.Errorf("evidence root is nil")
+	}
+	if !filepath.IsLocal(path) {
+		return nil, fmt.Errorf("evidence path must be local")
+	}
 	file, err := root.OpenFile(path, os.O_RDONLY|readFlags, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open evidence: %w", err)

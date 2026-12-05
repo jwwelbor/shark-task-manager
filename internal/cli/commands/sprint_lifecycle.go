@@ -302,7 +302,9 @@ func runSprintStart(cmd *cobra.Command, args []string) error {
 	// Non-blocking: failure to count doesn't prevent sprint start output.
 	nullCount, countErr := svc.CountNullSprintOrder(cmd.Context(), sprint.Key)
 	if countErr == nil && nullCount > 0 {
-		fmt.Printf("Warning: %d items have no sprint order. Use `shark sprint reorder` to set pull priority.\n", nullCount)
+		// Advisory only: the sprint already started, so a failed stdout write
+		// must not change the result; the write error is discarded.
+		_, _ = fmt.Printf("Warning: %d items have no sprint order. Use `shark sprint reorder` to set pull priority.\n", nullCount)
 	}
 
 	return nil

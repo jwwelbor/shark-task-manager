@@ -30,13 +30,16 @@ For automation/scripting, use --status to specify the target directly.
 Flags:
   --status=<name>   Transition directly to this status (non-interactive)
   --preview         Show available transitions without making changes
-  --force           Bypass workflow validation (administrative override)
+  --force           Bypass workflow validation and unmet task prerequisites
+  --reason          Required when --force changes the task status
 
 Examples:
   shark task next-status E07-F16-001              Interactive selection
   shark task next-status E07-F16-001 --preview    Show available transitions
   shark task next-status E07-F16-001 --status=ready_for_code_review  Direct transition
-  shark task next-status E07-F16-001 --json       JSON output (for scripting)`,
+  shark task next-status E07-F16-001 --json       JSON output (for scripting)
+  shark task next-status E07-F16-001 --preview --force  Preview with unmet prerequisites
+  shark task next-status E07-F16-001 --status=development --force --reason="Administrative override"`,
 	Args: cobra.ExactArgs(1),
 	RunE: runTaskNextStatus,
 }
@@ -49,8 +52,8 @@ func init() {
 func addTaskNextStatusFlags(cmd *cobra.Command) {
 	cmd.Flags().String("status", "", "Target status for direct transition (non-interactive)")
 	cmd.Flags().Bool("preview", false, "Show available transitions without making changes")
-	cmd.Flags().Bool("force", false, "Bypass workflow validation")
-	cmd.Flags().String("reason", "", "Rejection reason for backward transitions")
+	cmd.Flags().Bool("force", false, "Bypass workflow validation and unmet task prerequisites")
+	cmd.Flags().String("reason", "", "Reason for backward transitions or forced status changes")
 	cmd.Flags().String("reason-doc", "", "Path to document detailing rejection reason (relative to project root)")
 }
 
@@ -166,7 +169,11 @@ func runTaskNextStatus(cmd *cobra.Command, args []string) error {
 
 	// Step 2: Call service to get current status and available transitions
 	svc := newTaskNextStatusService()
-	info, err := svc.GetNextStatus(cmd.Context(), taskKey)
+	getNextStatus := svc.GetNextStatus
+	if flags.force {
+		getNextStatus = svc.GetNextStatusIgnoringUnmetDependencies
+	}
+	info, err := getNextStatus(cmd.Context(), taskKey)
 	if err != nil {
 		return fmt.Errorf("failed to get task status: %w", err)
 	}

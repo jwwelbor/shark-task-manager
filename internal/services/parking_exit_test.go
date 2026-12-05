@@ -336,8 +336,8 @@ func TestB096_A2_AdmittedSuccessAloneGatesBugs(t *testing.T) {
 	f.rig.requireNoWrite(t)
 }
 
-// A6: a research step without a pass outcome gates nothing, so the workflow
-// stays ungated.
+// A6: a research step with only fail and parking outcomes gates nothing.
+// The historical test name is retained for B096 evidence references.
 func TestB096_A6_ResearchWithoutPassIsUngated(t *testing.T) {
 	wf := parseGateWorkflow(t, "research: {phase: research, outcomes: {fail: alpha, blocked: blocked}}")
 	root := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Change: wf})

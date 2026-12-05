@@ -52,6 +52,11 @@ func handleServiceError(w http.ResponseWriter, err error, entityLabel string) {
 		respondError(w, http.StatusForbidden, denied.Error())
 		return
 	}
+	var rejected *services.TransitionRejectedError
+	if errors.As(err, &rejected) {
+		respondError(w, http.StatusUnprocessableEntity, rejected.ClientMessage)
+		return
+	}
 	if strings.Contains(err.Error(), "not found") {
 		respondError(w, http.StatusNotFound, err.Error())
 		return

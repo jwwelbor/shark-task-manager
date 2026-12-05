@@ -23,6 +23,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
+	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -139,10 +140,9 @@ func runHarnessNextCommand(t *testing.T, cache *nextAdapterCache, args []string)
 // package) does not reliably capture slog.Warn output — installing a
 // dedicated handler is the deterministic way to observe it.
 func captureSlogOutput(fn func()) string {
-	origLogger := slog.Default()
+	defer testcapture.SaveLoggerState()()
 	var buf bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	defer slog.SetDefault(origLogger)
 	fn()
 	return buf.String()
 }
@@ -424,9 +424,7 @@ func TestTC017_HarnessTypeAddedAsSpanAttributeVersionModelAreNot(t *testing.T) {
 // Source-scan, following TestTC002_08_OTelPromptBytesReusesResponseValueNotRecomputed's
 // established pattern for the same "no real DB in a CLI test" constraint.
 func TestNewNextAdapterCache_WiresHarnessResolver(t *testing.T) {
-	src, err := os.ReadFile("next_adapters.go")
-	require.NoError(t, err)
-	body := string(src)
+	body := readProdDeclaration(t, "newNextAdapterCache")
 
 	assert.Contains(t, body, `harnessResolver: cli.GetHarnessResolver()`,
 		"newNextAdapterCache must construct the production nextAdapterCache with a real HarnessResolver, or shark next silently resolves no harness identity")

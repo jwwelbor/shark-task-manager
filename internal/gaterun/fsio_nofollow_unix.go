@@ -98,6 +98,29 @@ func createExclAt(dh *os.File, name string, mode os.FileMode) (*os.File, error) 
 	return os.NewFile(uintptr(fd), name), nil
 }
 
+// openOrCreateRegularAt opens or creates a read/write regular file relative
+// to dh without following a symlink at the leaf.
+func openOrCreateRegularAt(dh *os.File, name string, mode os.FileMode) (*os.File, error) {
+	fd, err := unix.Openat(int(dh.Fd()), name, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode.Perm()))
+	if err != nil {
+		if errors.Is(err, unix.ELOOP) {
+			return nil, &UnsafePathError{Path: name, Reason: "refusing to follow symlink"}
+		}
+		return nil, fmt.Errorf("gaterun: open %s: %w", name, err)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("gaterun: fstat %s: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, &UnsafePathError{Path: name, Reason: "target is not a regular file"}
+	}
+	return f, nil
+}
+
 // linkAt hard-links oldname to newname, both relative to dh.
 func linkAt(dh *os.File, oldname, newname string) error {
 	dfd := int(dh.Fd())

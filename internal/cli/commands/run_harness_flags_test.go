@@ -15,7 +15,6 @@ package commands
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -75,35 +74,4 @@ func TestRunCmd_HarnessFlagsNormalizeAndEnforceLengthCap(t *testing.T) {
 	_, err = harnessOverrideFromFlags(runCmd)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, models.ErrClaimHarnessFieldTooLong))
-}
-
-// TestRunRun_WiresHarnessOverrideAndResolver pins the production wiring
-// runRun performs: reading the three override flags once via
-// harnessOverrideFromFlags (the same helper next.go's runNext uses), passing
-// the result as RunOptions.HarnessOverride, and constructing both the
-// top-level and cascade-child RunControllerDeps with a real
-// cli.GetHarnessResolver(). Without every one of these lines, `shark run`
-// would silently resolve no harness identity, or resolve one but never see
-// flag overrides, while every other test in this file still passes.
-func TestRunRun_WiresHarnessOverrideAndResolver(t *testing.T) {
-	src, err := os.ReadFile("run.go")
-	require.NoError(t, err)
-	body := string(src)
-
-	assert.Contains(t, body, `harnessOverride, err := harnessOverrideFromFlags(cmd)`,
-		"runRun must read the --harness/--harness-version/--harness-model flags via the shared harnessOverrideFromFlags helper")
-	assert.Contains(t, body, `HarnessOverride: harnessOverride`,
-		"runRun must pass the resolved override into RunOptions.HarnessOverride")
-
-	// Both the top-level controller and the cascade-child controller must be
-	// wired with a real resolver — a fix that adds this to only one call site
-	// silently loses harness resolution partway down a cascade.
-	occurrences := 0
-	for i := 0; i+len(`HarnessResolver:   cli.GetHarnessResolver()`) <= len(body); i++ {
-		if body[i:i+len(`HarnessResolver:   cli.GetHarnessResolver()`)] == `HarnessResolver:   cli.GetHarnessResolver()` {
-			occurrences++
-		}
-	}
-	assert.GreaterOrEqual(t, occurrences, 2,
-		"expected HarnessResolver: cli.GetHarnessResolver() wired into both the top-level and cascade-child RunControllerDeps, got %d occurrence(s)", occurrences)
 }

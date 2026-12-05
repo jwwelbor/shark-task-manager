@@ -99,7 +99,10 @@ func TestE31F01_TC018_CodingStandardsLimitLanguageScope(t *testing.T) {
 	section, err := extractHeadingSection(doc, "Quality Limits")
 	require.NoError(t, err)
 
-	lines := strings.Split(string(section), "\n")
+	// The "### Limit exceptions" subsection holds its own table; measure only the
+	// limits table that precedes it.
+	body, _, _ := strings.Cut(string(section), "\n### ")
+	lines := strings.Split(body, "\n")
 	lastRow := 0
 	for i, line := range lines {
 		if strings.HasPrefix(line, "|") {

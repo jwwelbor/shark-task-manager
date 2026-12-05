@@ -172,102 +172,34 @@ func resolveEntity(
 		}, nil
 	}
 
-	step, final, err := loadEntityStep(ctx, cache, strategy, entityType, normalizedKey)
-	if err != nil {
-		return NextResponse{}, err
-	}
-	if final {
-		return step.resp, nil
-	}
-	resp := step.resp
-	vars, err := buildDispatchVars(ctx, cache, entityType, normalizedKey, step.adapters, &resp)
-	if err != nil {
-		return NextResponse{}, err
-	}
-	populated, final, err := populateStepAction(ctx, strategy, step.adapters, entityType, vars, &resp)
-	if err != nil {
-		return NextResponse{}, err
-	}
-	if final {
-		return resp, nil
-	}
-
-	return routePopulatedAction(ctx, cache, strategy, step, depth, vars, populated, resp)
-}
-
-// routePopulatedAction sends a populated action down the cascade, wire-action
-// or simple-dispatch path.
-func routePopulatedAction(
-	ctx context.Context,
-	cache *nextAdapterCache,
-	strategy entityResolutionStrategy,
-	step entityStep,
-	depth int,
-	vars map[string]string,
-	populated *action.PopulatedAction,
-	resp NextResponse,
-) (NextResponse, error) {
-	entityType, normalizedKey, nextInfo := resp.EntityType, resp.EntityKey, step.nextInfo
-	// Cascade resolution. The YAML's "cascade" verb must never reach the
-	// harness — the engine traverses down to the first dispatchable child
-	// here, then returns that child's dispatch step.
-	internalAction := strings.TrimSpace(populated.Action)
-	if actionRequiresInstruction(internalAction) && strings.TrimSpace(populated.Instruction) == "" {
-		return NextResponse{}, fmt.Errorf("workflow action for %s status %q rendered an empty instruction; check the configured prompt path/template", normalizedKey, resp.Status)
-	}
-	if internalAction == "cascade" {
-		return strategy.resolveCascade(
-			ctx, entityType, normalizedKey, depth, resp, nextInfo, step.adapters.transitioner,
-		)
-	}
-
-	// Verb normalization + action application. The YAML's internal verb
-	// vocabulary is richer than the harness wire vocabulary {spawn_agent,
-	// pause, archive}. applyWireAction maps onto the wire set and handles
-	// the special-case branches (advance_and_recurse, error) inline.
-	wireResp, handled, err := applyWireAction(
-		ctx, cache, strategy, entityType, normalizedKey, depth,
-		internalAction, populated, nextInfo, step.adapters.transitioner, resp,
-	)
-	if err != nil {
-		return NextResponse{}, err
-	}
-	if handled {
-		return wireResp, nil
-	}
-	return finishDispatchResponse(ctx, cache, strategy, entityType, normalizedKey, vars, wireResp)
-}
-
-// entityStep is the status snapshot resolveEntity builds before any placeholder
-// or action work.
-type entityStep struct {
-	resp     NextResponse
-	adapters *nextAdapters
-	nextInfo *services.NextStatusInfo
-}
-
-// loadEntityStep resolves the per-entity-type adapter triple from the
-// per-invocation cache (TD-020), reads the current status, and detects the
-// terminal, archived, claimed and Question-held states. final reports that
-// step.resp is the complete answer.
-func loadEntityStep(
-	ctx context.Context,
-	cache *nextAdapterCache,
-	strategy entityResolutionStrategy,
-	entityType, normalizedKey string,
-) (entityStep, bool, error) {
+	// Step 2: Resolve the per-entity-type adapter triple (transitioner,
+	// placeholder generator, narrowed action service) from the per-invocation
+	// cache. On a cold cache the first call for each entity type does the
+	// construction work; subsequent recursion hops on the same type are O(1)
+	// map lookups (TD-020). Using the same triple as `run` keeps `next` and
+	// `run` semantically identical at the per-step level — the only difference
+	// is who owns the loop.
 	a, err := cache.get(ctx, entityType)
 	if err != nil {
-		return entityStep{}, true, err
+		return NextResponse{}, err
 	}
+	resp, nextInfo, done, err := resolveNextStatus(ctx, cache, strategy, entityType, normalizedKey, a)
+	if done {
+		return resp, err
+	}
+	return resolveNextAction(ctx, cache, strategy, depth, a, nextInfo, resp)
+}
+
+func resolveNextStatus(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, entityType, normalizedKey string, a *nextAdapters) (NextResponse, *services.NextStatusInfo, bool, error) {
 	nextInfo, err := a.transitioner.GetNextStatus(ctx, normalizedKey)
 	if err != nil {
-		return entityStep{}, true, fmt.Errorf("failed to read status for %s: %w", normalizedKey, err)
+		return NextResponse{}, nil, true, fmt.Errorf("failed to read status for %s: %w", normalizedKey, err)
 	}
 	currentStatus := nextInfo.CurrentStatus
 	if err := validateBugNextWorkflow(cache, strategy, entityType); err != nil {
-		return entityStep{}, true, err
+		return NextResponse{}, nil, true, err
 	}
+
 	resp := NextResponse{
 		EntityKey:      normalizedKey,
 		EntityType:     entityType,
@@ -275,71 +207,61 @@ func loadEntityStep(
 		ResultContract: resolvedResultContract(nextInfo),
 		OutcomeRoles:   nextInfo.OutcomeRoles,
 	}
-	step := entityStep{resp: resp, adapters: a, nextInfo: nextInfo}
-	// Terminal status: nothing to dispatch.
-	if nextInfo.IsTerminal || isArchivedStatus(entityType, currentStatus) {
-		step.resp.Action = "pause"
-		if isArchivedStatus(entityType, currentStatus) {
-			step.resp.Action = "archive"
-		}
-		return step, true, nil
+	if terminal, done := terminalNextResponse(entityType, currentStatus, nextInfo, resp); done {
+		return terminal, nil, true, nil
 	}
 	// A live lease is an operational dispatch boundary, not a terminal
 	// workflow state. Pause a competing keyed-next caller, while preserving
 	// the non-terminal NextStatusInfo used by the owning parent to advance and
 	// release its worker stage.
 	if nextInfo.IsClaimed {
-		step.resp.Action = "pause"
-		return step, true, nil
+		resp.Action = "pause"
+		return resp, nil, true, nil
 	}
-	final, err := checkQuestionHold(ctx, cache, strategy, entityType, normalizedKey, &step)
-	return step, final, err
+
+	// Keyed next alone owns the F03 dispatch gate. Planning remains advisory;
+	// it deliberately reuses this resolver without turning ordinary planning
+	// reads into a blocking surface. The check occurs after identity/status are
+	// known and before placeholders, action/prompt work, or cascade traversal.
+	if strategy.mode == nextResolutionMode && cache.questionBlocker != nil {
+		block, err := cache.questionBlocker.Check(ctx, models.EntityType(entityType), normalizedKey)
+		if err != nil {
+			return NextResponse{}, nil, true, fmt.Errorf("check Question block for %s: %w", normalizedKey, err)
+		}
+		if block != nil {
+			resp.Action = action.ActionPause
+			resp.QuestionBlock = block
+			return resp, nil, true, nil
+		}
+	}
+	return resp, nextInfo, false, nil
 }
 
-// checkQuestionHold applies keyed next's F03 dispatch gate. Planning remains
-// advisory; it deliberately reuses this resolver without turning ordinary
-// planning reads into a blocking surface. The check occurs after identity and
-// status are known and before placeholders, action/prompt work, or cascade
-// traversal.
-func checkQuestionHold(
-	ctx context.Context,
-	cache *nextAdapterCache,
-	strategy entityResolutionStrategy,
-	entityType, normalizedKey string,
-	step *entityStep,
-) (bool, error) {
-	if strategy.mode != nextResolutionMode || cache.questionBlocker == nil {
-		return false, nil
+func terminalNextResponse(entityType, currentStatus string, nextInfo *services.NextStatusInfo, resp NextResponse) (NextResponse, bool) {
+	// Terminal status: nothing to dispatch.
+	if nextInfo.IsTerminal || isArchivedStatus(entityType, currentStatus) {
+		if isArchivedStatus(entityType, currentStatus) {
+			resp.Action = "archive"
+		} else {
+			resp.Action = "pause"
+		}
+		return resp, true
 	}
-	block, err := cache.questionBlocker.Check(ctx, models.EntityType(entityType), normalizedKey)
-	if err != nil {
-		return true, fmt.Errorf("check Question block for %s: %w", normalizedKey, err)
-	}
-	if block == nil {
-		return false, nil
-	}
-	step.resp.Action = action.ActionPause
-	step.resp.QuestionBlock = block
-	return true, nil
+	return resp, false
 }
 
-// buildDispatchVars generates the placeholder map consumed by the agent body
-// and instruction template (AugmentPlaceholderAliases adds the dash-form and
-// shorthand keys agent files use), then merges the resolved harness identity
-// into it (spec.md §3.2/§3.4 AC-T2) and mirrors that identity onto resp.
-func buildDispatchVars(
-	ctx context.Context,
-	cache *nextAdapterCache,
-	entityType, normalizedKey string,
-	a *nextAdapters,
-	resp *NextResponse,
-) (map[string]string, error) {
+func resolveNextAction(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, depth int, a *nextAdapters, nextInfo *services.NextStatusInfo, resp NextResponse) (NextResponse, error) {
+	entityType, normalizedKey := resp.EntityType, resp.EntityKey
+	var err error
+	// Step 5: Generate placeholders for template rendering. The agent body
+	// and instruction template both consume this map; AugmentPlaceholderAliases
+	// adds the dash-form and shorthand keys agent files use (e.g. `<task-id>`
+	// resolves against `task_id`).
 	var vars map[string]string
 	if a.generator != nil {
-		var err error
 		vars, err = a.generator.GeneratePlaceholders(ctx, normalizedKey)
 		if err != nil {
-			return nil, fmt.Errorf("failed to generate placeholders for %s: %w", normalizedKey, err)
+			return NextResponse{}, fmt.Errorf("failed to generate placeholders for %s: %w", normalizedKey, err)
 		}
 	}
 	if vars == nil {
@@ -347,71 +269,110 @@ func buildDispatchVars(
 	}
 	templates.AugmentPlaceholderAliases(vars)
 
-	// All three vars keys are always present — HarnessIdentity.Vars() never
-	// omits a key, even when unresolved (D-F01-07) — and
-	// resp.Harness/Version/Model mirror the resolution onto the wire response
-	// (`omitempty` keeps an unresolved run byte-identical, REQ-NF-001).
+	// Resolve harness identity (spec.md §3.2/§3.4 AC-T2) and merge it into
+	// vars before the template renders, so `{{if isClaude .harness}}`
+	// branches see real values. All three vars keys are always present —
+	// HarnessIdentity.Vars() never omits a key, even when unresolved
+	// (D-F01-07) — and resp.Harness/Version/Model mirror the resolution onto
+	// the wire response (`omitempty` keeps an unresolved run byte-identical
+	// to today's JSON, REQ-NF-001).
 	identity, hErr := services.MergeResolvedHarness(ctx, cache.harnessResolver, entityType, normalizedKey, cache.harnessOverride, vars)
 	if hErr != nil {
 		// HarnessResolver.Resolve is documented to always return a nil
 		// error (claim-read failures degrade internally per D-F01-05);
 		// this branch exists only to fail loudly if that contract is
 		// ever violated, rather than silently dropping the error.
-		return nil, fmt.Errorf("failed to resolve harness identity for %s: %w", normalizedKey, hErr)
+		return NextResponse{}, fmt.Errorf("failed to resolve harness identity for %s: %w", normalizedKey, hErr)
 	}
 	resp.Harness = identity.Type
 	resp.HarnessVersion = identity.Version
 	resp.HarnessModel = identity.Model
-	return vars, nil
+
+	return populateNextAction(ctx, cache, strategy, depth, a, nextInfo, vars, resp)
 }
 
-// populateStepAction renders the status action (template rendered + skills
-// inlined). Graceful degradation (B022): a status that the workflow YAML does
-// not define (e.g. a removed legacy "in_approval") is a terminal pause with a
-// stderr warning, not a crash. final reports that resp is the complete answer.
-func populateStepAction(
-	ctx context.Context,
-	strategy entityResolutionStrategy,
-	a *nextAdapters,
-	entityType string,
-	vars map[string]string,
-	resp *NextResponse,
-) (*action.PopulatedAction, bool, error) {
-	currentStatus := resp.Status
+func populateNextAction(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, depth int, a *nextAdapters, nextInfo *services.NextStatusInfo, vars map[string]string, resp NextResponse) (NextResponse, error) {
+	entityType, normalizedKey, currentStatus := resp.EntityType, resp.EntityKey, resp.Status
+	// Step 6: Get the populated action (template rendered + skills inlined
+	// in Shark 2.0 layouts via the orchestrator renderer's {{include:}} pass).
+	//
+	// Graceful degradation (B022): when the entity's current status is not
+	// defined in the workflow YAML (e.g. a legacy status like "in_approval"
+	// or "ready_for_approval" that was removed from the workflow config), we
+	// treat it as a terminal pause rather than crashing. This keeps the
+	// harness from exiting non-zero on databases that contain any legacy
+	// status values — the unknown status is surfaced as a warning on stderr
+	// and the harness receives action="pause" so it can surface the situation
+	// to the user rather than failing opaquely.
 	populated, err := a.actionSvc.GetStatusActionPopulated(ctx, currentStatus, vars)
 	if err != nil {
-		if !isStatusNotFoundError(err) {
-			return nil, true, fmt.Errorf("failed to populate action for status %q: %w", currentStatus, err)
+		if isStatusNotFoundError(err) {
+			// Unknown/legacy status — degrade to pause so the harness can
+			// report it without a non-zero exit.
+			fmt.Fprintf(
+				os.Stderr,
+				"[shark %s] warning: status %q is not defined in the workflow configuration for entity type %q — treating as pause (B022)\n",
+				strategy.commandLabel,
+				currentStatus,
+				entityType,
+			)
+			resp.Action = "pause"
+			resp.Error = fmt.Sprintf("status %q is not defined in the workflow configuration; this may be a legacy status that has been removed", currentStatus)
+			return resp, nil
 		}
-		fmt.Fprintf(
-			os.Stderr,
-			"[shark %s] warning: status %q is not defined in the workflow configuration for entity type %q — treating as pause (B022)\n",
-			strategy.commandLabel,
-			currentStatus,
-			entityType,
-		)
-		resp.Action = "pause"
-		resp.Error = fmt.Sprintf("status %q is not defined in the workflow configuration; this may be a legacy status that has been removed", currentStatus)
-		return nil, true, nil
+		return NextResponse{}, fmt.Errorf("failed to populate action for status %q: %w", currentStatus, err)
 	}
+
 	// No action defined for this status → pause; harness shows it to user.
 	if populated == nil {
 		resp.Action = "pause"
-		return nil, true, nil
+		return resp, nil
 	}
-	return populated, false, nil
+
+	// Step 7: Cascade resolution. The YAML's "cascade" verb must never
+	// reach the harness — the engine traverses down to the first
+	// dispatchable child here, then returns that child's dispatch step.
+	internalAction := strings.TrimSpace(populated.Action)
+	if actionRequiresInstruction(internalAction) && strings.TrimSpace(populated.Instruction) == "" {
+		return NextResponse{}, fmt.Errorf("workflow action for %s status %q rendered an empty instruction; check the configured prompt path/template", normalizedKey, currentStatus)
+	}
+	if internalAction == "cascade" {
+		return strategy.resolveCascade(
+			ctx, entityType, normalizedKey, depth, resp, nextInfo, a.transitioner,
+		)
+	}
+
+	return finalizeNextAction(ctx, cache, strategy, depth, a, nextInfo, vars, resp, internalAction, populated)
 }
 
-// finishDispatchResponse completes a simple wire action: Question handling,
-// agent-body inlining, bug enrichment and the prompt hash.
-func finishDispatchResponse(
-	ctx context.Context,
-	cache *nextAdapterCache,
-	strategy entityResolutionStrategy,
-	entityType, normalizedKey string,
-	vars map[string]string,
-	resp NextResponse,
-) (NextResponse, error) {
+func finalizeNextAction(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, depth int, a *nextAdapters, nextInfo *services.NextStatusInfo, vars map[string]string, resp NextResponse, internalAction string, populated *action.PopulatedAction) (NextResponse, error) {
+	entityType, normalizedKey := resp.EntityType, resp.EntityKey
+	// Step 8: Verb normalization + action application. The YAML's internal
+	// verb vocabulary (spawn_agent, check_or_resume, advance_status, pause,
+	// archive) is richer than the harness wire vocabulary {spawn_agent,
+	// pause, archive}. applyWireAction maps onto the wire set and handles
+	// the special-case branches (advance_and_recurse, error) inline so the
+	// caller only deals with the simple wire-shaped result.
+	wireResp, handled, err := applyWireAction(
+		ctx,
+		cache,
+		strategy,
+		entityType,
+		normalizedKey,
+		depth,
+		internalAction,
+		populated,
+		nextInfo,
+		a.transitioner,
+		resp,
+	)
+	if err != nil {
+		return NextResponse{}, err
+	}
+	if handled {
+		return wireResp, nil
+	}
+	resp = wireResp
 	if entityType == string(models.EntityTypeQuestion) {
 		resp.CurrentResponder = vars["current_responder"]
 	}
@@ -427,16 +388,23 @@ func finishDispatchResponse(
 		return resp, nil
 	}
 
-	// Auto-inline the agent body so the harness receives the agent persona /
-	// config alongside the action prompt. attachAgentBody runs the agent-body
-	// region through RenderAndLintAgentBody, which fails loudly if any
-	// `<token>` is unmapped.
+	return finishNextPrompt(ctx, cache, strategy, resp, vars)
+}
+
+func finishNextPrompt(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, resp NextResponse, vars map[string]string) (NextResponse, error) {
+	entityType, normalizedKey, currentStatus := resp.EntityType, resp.EntityKey, resp.Status
+	// Step 9: Auto-inline the agent body so the harness receives the agent
+	// persona / config alongside the action prompt. attachAgentBody runs
+	// the agent-body region through RenderAndLintAgentBody, which fails
+	// loudly if any `<token>` is unmapped — the lint that used to live as
+	// a post-render guard on the whole prompt, now scoped to just the
+	// agent body region.
 	attached, err := assembleDispatchPrompt(resp.Prompt, resp.AgentType, vars)
 	if err != nil {
 		return NextResponse{}, err
 	}
 	resp.Prompt = attached
-	resp.Prompt, err = enrichBugNextPrompt(ctx, cache, strategy, entityType, normalizedKey, resp.Status, resp.Prompt)
+	resp.Prompt, err = enrichBugNextPrompt(ctx, cache, strategy, entityType, normalizedKey, currentStatus, resp.Prompt)
 	if err != nil {
 		return NextResponse{}, err
 	}
@@ -444,10 +412,13 @@ func finishDispatchResponse(
 	// Hash the fully assembled prompt — post-assembly, including the
 	// ownership preamble and agent body (D-004) — so PromptSHA256/PromptBytes
 	// always describe exactly what the harness receives and what --prompt-out
-	// writes (REQ-NF-007).
+	// writes. Computed once here; runNext's OTel span attribute and the
+	// --prompt-out write both reuse resp.Prompt/resp.PromptBytes rather than
+	// re-hashing or re-measuring (REQ-NF-007).
 	sum := sha256.Sum256([]byte(resp.Prompt))
 	resp.PromptSHA256 = hex.EncodeToString(sum[:])
 	resp.PromptBytes = len(resp.Prompt)
+
 	return resp, nil
 }
 

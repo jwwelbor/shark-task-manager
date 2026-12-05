@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/spf13/cobra"
+
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -34,27 +36,44 @@ func tryCascadeCandidates(
 		return NextResponse{}, fmt.Errorf("cascade lookup failed for %s: %w", normalizedKey, err)
 	}
 
-	remaining := childrenState.Children
-	tally := &cascadeTally{}
-	for len(remaining) > 0 {
+	// Preserve the first compact Question handoff encountered while every
+	// candidate is parked. If a later sibling is dispatchable it is intentionally
+	// discarded with the parked child; if none is, the parent pause must retain
+	// the actionable reason that made the cascade unavailable.
+	var parked nextParkedChildren
+	for remaining := childrenState.Children; len(remaining) > 0; {
 		selected, reason := selectPlanChildTier(remaining)
 		if len(selected) == 0 {
 			break
 		}
-		tier, err := resolveCascadeTier(ctx, cache, strategy, surfaceForks, selected, normalizedKey, depth, tally)
-		if err != nil {
-			return NextResponse{}, err
+
+		dispatchable, firstDispatch, done, err := resolveNextCascadeTier(ctx, cache, strategy, surfaceForks, normalizedKey, depth, selected, &parked)
+		if done {
+			return firstDispatch, err
 		}
-		if tier.early != nil {
-			return *tier.early, nil
-		}
-		if len(tier.dispatchable) == 0 {
+
+		switch {
+		case len(dispatchable) == 0:
 			// The whole tier is parked. Drop it and re-tier over the siblings
 			// behind it. selected is always the leading run of remaining.
 			remaining = remaining[len(selected):]
 			continue
+
+		case len(dispatchable) == 1:
+			return prependFanoutParent(firstDispatch, normalizedKey), nil
 		}
-		return emitCascadeTier(ctx, entityType, normalizedKey, reason, tier, resp)
+
+		// A cap below 2 means the operator has asked for no fan-out. Honor it
+		// by dispatching the first surviving candidate: letting
+		// buildHierarchyPlanSelection truncate the tier to one would emit a
+		// singleton `select_<type>` envelope, which carries no prompt and is
+		// outside the keyed-next wire vocabulary, stalling the harness.
+		maxParallelItems := planGetMaxParallelItems()
+		if maxParallelItems < 2 {
+			return prependFanoutParent(firstDispatch, normalizedKey), nil
+		}
+
+		return buildNextCascadeSelection(ctx, resp, normalizedKey, entityType, reason, dispatchable, maxParallelItems)
 	}
 
 	if childrenState.TotalChildren > 0 && childrenState.NonTerminalChildren == 0 {
@@ -62,131 +81,24 @@ func tryCascadeCandidates(
 			ctx, cache, strategy, entityType, normalizedKey, depth, resp, nextInfo, transitioner,
 		)
 	}
-	// All children either non-dispatchable or absent — pause the parent.
-	resp.Action = "pause"
-	resp.QuestionBlock = tally.parkedQuestionBlock()
-	return resp, nil
+	return parked.pauseParent(resp), nil
 }
 
-// cascadeTally counts parked candidates across tiers. It preserves the first
-// compact Question handoff encountered while every candidate is parked: if a
-// later sibling is dispatchable the handoff is intentionally discarded with
-// the parked child; if none is, the parent pause must retain the actionable
-// reason that made the cascade unavailable.
-type cascadeTally struct {
-	allParkedQuestionBlock    *services.QuestionBlock
-	nonProgressingCandidates  int
-	questionBlockedCandidates int
-}
-
-// record tallies childResp and reports whether it is live work. A nested
-// selection means the child has dispatchable descendants of its own, so it
-// counts as live work.
-func (t *cascadeTally) record(childResp NextResponse) bool {
-	if childResp.QuestionBlock != nil && t.allParkedQuestionBlock == nil {
-		t.allParkedQuestionBlock = childResp.QuestionBlock
-	}
-	if childResp.selection != nil || childResp.Action == "spawn_agent" {
-		return true
-	}
-	t.nonProgressingCandidates++
-	if childResp.QuestionBlock != nil {
-		t.questionBlockedCandidates++
-	}
-	return false
-}
-
-func (t *cascadeTally) parkedQuestionBlock() *services.QuestionBlock {
-	if t.questionBlockedCandidates != t.nonProgressingCandidates {
-		return nil
-	}
-	return t.allParkedQuestionBlock
-}
-
-// cascadeTier is one resolved candidate tier. early is a final response that
-// ends the traversal (a child error, or the first live candidate when forks
-// are not surfaced).
-type cascadeTier struct {
-	dispatchable  []services.PlanHierarchyChild
-	firstDispatch NextResponse
-	early         *NextResponse
-}
-
-// resolveCascadeTier resolves candidates in tier order until the active
-// emission mode has enough information to return. DescribeChildren filters on
-// terminal / claimed / dependency state but has no view of the workflow
-// *action*, so a child it hands back can still resolve to pause (e.g. parked
-// at a human gate). Emitting such a tier as parallel_candidates would strand
-// the run, so parked candidates are dropped, for a tie as much as a lone child.
-func resolveCascadeTier(
-	ctx context.Context,
-	cache *nextAdapterCache,
-	strategy entityResolutionStrategy,
-	surfaceForks bool,
-	selected []services.PlanHierarchyChild,
-	normalizedKey string,
-	depth int,
-	tally *cascadeTally,
-) (cascadeTier, error) {
-	tier := cascadeTier{dispatchable: make([]services.PlanHierarchyChild, 0, len(selected))}
-	for _, child := range selected {
-		childResp, err := resolveEntity(
-			ctx, cache, strategy, string(child.EntityType), child.Key, depth+1,
-		)
-		if err != nil {
-			return cascadeTier{}, err
+// resolveSequentialDispatch reports whether `shark next` should collapse a
+// surviving fork to its first eligible candidate. Precedence: an explicitly
+// passed --sequential flag wins, else the sequential_dispatch config value,
+// else the default (surface forks).
+//
+// This is a named function rather than three lines inline in runNext so a test
+// can exercise the real resolution instead of restating it.
+func resolveSequentialDispatch(cmd *cobra.Command) bool {
+	if cmd != nil && cmd.Flags().Changed("sequential") {
+		sequential, err := cmd.Flags().GetBool("sequential")
+		if err == nil {
+			return sequential
 		}
-		if childResp.Action == "error" {
-			// Propagate child errors up untouched.
-			early := prependFanoutParent(childResp, normalizedKey)
-			return cascadeTier{early: &early}, nil
-		}
-		if !tally.record(childResp) {
-			continue
-		}
-		if !surfaceForks {
-			early := prependFanoutParent(childResp, normalizedKey)
-			return cascadeTier{early: &early}, nil
-		}
-		if len(tier.dispatchable) == 0 {
-			tier.firstDispatch = childResp
-		}
-		tier.dispatchable = append(tier.dispatchable, child)
 	}
-	return tier, nil
-}
-
-// emitCascadeTier returns the response for a tier with live candidates: the
-// lone candidate, or a fork selection for a surviving tie.
-func emitCascadeTier(
-	ctx context.Context,
-	entityType, normalizedKey, reason string,
-	tier cascadeTier,
-	resp NextResponse,
-) (NextResponse, error) {
-	if len(tier.dispatchable) == 1 {
-		return prependFanoutParent(tier.firstDispatch, normalizedKey), nil
-	}
-	// A cap below 2 means the operator has asked for no fan-out. Honor it
-	// by dispatching the first surviving candidate: letting
-	// buildHierarchyPlanSelection truncate the tier to one would emit a
-	// singleton `select_<type>` envelope, which carries no prompt and is
-	// outside the keyed-next wire vocabulary, stalling the harness.
-	maxParallelItems := planGetMaxParallelItems()
-	if maxParallelItems < 2 {
-		return prependFanoutParent(tier.firstDispatch, normalizedKey), nil
-	}
-	// Fork: hand the surviving tied candidates back and let the rider decide
-	// which subset is integration-safe to run concurrently.
-	selection := buildHierarchyPlanSelection(
-		normalizedKey, entityType, tier.dispatchable, reason, maxParallelItems,
-	)
-	if err := attachForkCandidateEdges(ctx, &selection); err != nil {
-		return NextResponse{}, err
-	}
-	selection.ResolvedVia = []string{normalizedKey}
-	resp.selection = &selection
-	return resp, nil
+	return nextGetSequentialDispatch()
 }
 
 // prependFanoutParent records parentKey as the entity traversed to reach this
@@ -293,4 +205,90 @@ func autoAdvanceCascadeParent(
 		)
 	}
 	return resolveEntity(ctx, cache, strategy, entityType, normalizedKey, depth+1)
+}
+
+type nextParkedChildren struct {
+	firstBlock                      *services.QuestionBlock
+	nonProgressing, questionBlocked int
+}
+
+// pauseParent returns a pause when all children are non-dispatchable or absent.
+func (p nextParkedChildren) pauseParent(resp NextResponse) NextResponse {
+	resp.Action = "pause"
+	if p.questionBlocked == p.nonProgressing {
+		resp.QuestionBlock = p.firstBlock
+	}
+	return resp
+}
+
+// record returns whether the child is parked and remembers its Question block.
+func (p *nextParkedChildren) record(child NextResponse) bool {
+	if child.QuestionBlock != nil && p.firstBlock == nil {
+		p.firstBlock = child.QuestionBlock
+	}
+	// A nested selection means the child has dispatchable descendants.
+	if child.selection != nil || child.Action == "spawn_agent" {
+		return false
+	}
+	p.nonProgressing++
+	if child.QuestionBlock != nil {
+		p.questionBlocked++
+	}
+	return true
+}
+
+func resolveNextCascadeTier(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, surfaceForks bool, normalizedKey string, depth int, selected []services.PlanHierarchyChild, parked *nextParkedChildren) ([]services.PlanHierarchyChild, NextResponse, bool, error) {
+	// Resolve candidates in tier order until the active emission mode has
+	// enough information to return.
+	// DescribeChildren filters on terminal / claimed / dependency state but
+	// has no view of the workflow *action*, so a child it hands back can
+	// still resolve to pause (e.g. parked at a human gate). Emitting such a
+	// tier as parallel_candidates would strand the run: the rider
+	// dispatches each candidate, gets pause for each, and stops — never
+	// reaching a dispatchable sibling behind them. That is the fall-through
+	// keyed next has always had, and it has to apply to a tie as much as to
+	// a lone child.
+	dispatchable := make([]services.PlanHierarchyChild, 0, len(selected))
+	var firstDispatch NextResponse
+	for _, child := range selected {
+		childResp, err := resolveEntity(
+			ctx, cache, strategy, string(child.EntityType), child.Key, depth+1,
+		)
+		if err != nil {
+			return nil, NextResponse{}, true, err
+		}
+		if childResp.Action == "error" {
+			// Propagate child errors up untouched.
+			return nil, prependFanoutParent(childResp, normalizedKey), true, nil
+		}
+		if parked.record(childResp) {
+			continue
+		}
+		if !surfaceForks {
+			return nil, prependFanoutParent(childResp, normalizedKey), true, nil
+		}
+		if len(dispatchable) == 0 {
+			firstDispatch = childResp
+		}
+		dispatchable = append(dispatchable, child)
+	}
+	return dispatchable, firstDispatch, false, nil
+}
+
+func buildNextCascadeSelection(ctx context.Context, resp NextResponse, normalizedKey, entityType, reason string, dispatchable []services.PlanHierarchyChild, maxParallelItems int) (NextResponse, error) {
+	// Fork: hand the surviving tied candidates back and let the rider
+	// decide which subset is integration-safe to run concurrently.
+	selection := buildHierarchyPlanSelection(
+		normalizedKey,
+		entityType,
+		dispatchable,
+		reason,
+		maxParallelItems,
+	)
+	if err := attachForkCandidateEdges(ctx, &selection); err != nil {
+		return NextResponse{}, err
+	}
+	selection.ResolvedVia = []string{normalizedKey}
+	resp.selection = &selection
+	return resp, nil
 }
