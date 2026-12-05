@@ -13,7 +13,7 @@ import (
 // B104 decision 5788 distinguishes pass and other configured forward outcomes
 // from fail targets, parking, and abandonment terminals. Exercise the legal
 // direct routes separately from B119's parked-route fixtures. The expected
-// results here pin the delivered pass-only predicate.
+// results pin B104's broader forward-outcome predicate.
 const b119B104Workflow = `version: "1.0"
 start: discovery
 steps:
@@ -48,9 +48,9 @@ func TestB119O5B104ConfiguredTargets(t *testing.T) {
 		requiresReport  bool
 	}{
 		{"pass", "design", true},
-		{"simple", "tasks", false},
-		{"quick", "tasks", false},
-		{"ship", "done", false},
+		{"simple", "tasks", true},
+		{"quick", "tasks", true},
+		{"ship", "done", true},
 		{"fail", "assess", false},
 		{"recheck", "assess", false},
 		{"blocked", "shelved", false},
