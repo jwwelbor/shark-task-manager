@@ -40,6 +40,8 @@ func TestB100PlanWorkerLeafUsesVirtualStatusAndContract(t *testing.T) {
 	require.NoError(t, err, "%s %s", out, stderr)
 	var result struct {
 		Status   string            `json:"status"`
+		Provider string            `json:"provider"`
+		Model    string            `json:"model"`
 		Prompt   string            `json:"prompt"`
 		SHA      string            `json:"prompt_sha256"`
 		Bytes    int               `json:"prompt_bytes"`
@@ -48,6 +50,8 @@ func TestB100PlanWorkerLeafUsesVirtualStatusAndContract(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(out, &result), string(out))
 	require.Equal(t, "design", result.Status)
+	require.Equal(t, "codex", result.Provider)
+	require.Equal(t, "gpt-6.2-sol", result.Model)
 	require.Contains(t, result.Prompt, "Work the design step")
 	sum := sha256.Sum256([]byte(result.Prompt))
 	require.Equal(t, hex.EncodeToString(sum[:]), result.SHA)
