@@ -274,6 +274,9 @@ func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage,
 // legacyTransitionOptions preserves the resolved outcome key and its backward reason.
 func legacyTransitionOptions(stage spawnStage, targetStatus, outcomeKey string, held bool, postInfo *services.NextStatusInfo) services.TransitionOptions {
 	opts := guardedTransitionOptions(stage.opts, stage.status, targetStatus, postInfo)
+	if outcomeKey == "" && !held {
+		opts.ExpectedSource = stage.status
+	}
 	if outcomeKey != "" {
 		opts.Outcome = outcomeKey
 		if !held {

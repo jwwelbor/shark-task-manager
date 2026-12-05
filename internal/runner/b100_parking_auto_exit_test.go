@@ -89,6 +89,8 @@ func TestB100_C2_NonParkingPassFirstUnchanged(t *testing.T) {
 	}, dev, dev, b099Status("alpha"))
 
 	assert.Equal(t, []string{"alpha"}, transitioner.targets)
+	require.Len(t, transitioner.options, 1)
+	assert.Equal(t, "development", transitioner.options[0].ExpectedSource)
 }
 
 // TC-B100-C4: advance_status on a parking step (validator bypassed) is refused.
