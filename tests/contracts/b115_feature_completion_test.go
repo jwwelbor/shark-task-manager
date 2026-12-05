@@ -3,6 +3,8 @@ package contracts
 import (
 	"database/sql"
 	"encoding/json"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -113,6 +115,18 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	require.Contains(t, output, "primary")
 	require.NotContains(t, output, "does not exist")
 	require.NotContains(t, output, "feature list")
+
+	// Repeat the command in text mode with conflicting primary declarations.
+	multiplePrimaries := strings.ReplaceAll(b115AmbiguousCompletionWorkflow, "phase: blocked, action:", "phase: blocked, primary: true, action:")
+	b119Write(t, c.dir, "shark-data/workflow/task.yaml", multiplePrimaries)
+	cmd := exec.Command(c.binary, "--db", c.dbPath, "feature", "complete", "E01-F01", "--force")
+	cmd.Dir = c.dir
+	textOutput, textErr := cmd.CombinedOutput()
+	require.Error(t, textErr, string(textOutput))
+	require.Contains(t, string(textOutput), "ambiguous")
+	require.Contains(t, string(textOutput), "hold_one")
+	require.Contains(t, string(textOutput), "hold_two")
+	require.NotContains(t, string(textOutput), "does not exist")
 	var status string
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
 	require.Equal(t, "shipped", status)
