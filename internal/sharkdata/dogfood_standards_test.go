@@ -65,7 +65,16 @@ func TestE31F01_TC018_CodingStandardsDeclareQualityLimits(t *testing.T) {
 	}, byLimit)
 
 	assert.Contains(t, string(section), "The measuring command is `make lint`.")
-	assert.Contains(t, string(section), "Blank lines count; comment-only lines do not.")
+	for _, literal := range []string{
+		"between them that `funlen` ties to the function.",
+		"Blank lines and the later lines of a multi-line signature count.",
+		"A code line with a trailing comment is normally not counted.",
+		"a `//` comment that follows a blank line at the end of a body can still count.",
+		"A comment removes at most one line, however many lines it spans.",
+	} {
+		assert.Contains(t, string(section), literal)
+	}
+	assert.NotContains(t, string(section), "comment-only lines do not")
 }
 
 // TestE31F01_TC018_CodingStandardsStateEditedFileScope keeps the documented
@@ -90,7 +99,10 @@ func TestE31F01_TC018_CodingStandardsLimitLanguageScope(t *testing.T) {
 	section, err := extractHeadingSection(doc, "Quality Limits")
 	require.NoError(t, err)
 
-	lines := strings.Split(string(section), "\n")
+	// The "### Limit exceptions" subsection holds its own table; measure only the
+	// limits table that precedes it.
+	body, _, _ := strings.Cut(string(section), "\n### ")
+	lines := strings.Split(body, "\n")
 	lastRow := 0
 	for i, line := range lines {
 		if strings.HasPrefix(line, "|") {

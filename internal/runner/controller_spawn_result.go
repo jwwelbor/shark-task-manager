@@ -1,0 +1,259 @@
+// The handling of a spawn_agent stage's dispatch result.
+
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+)
+
+// recordDispatchError records a dispatcher error with the best output source
+// available.
+func (c *RunController) recordDispatchError(ctx context.Context, stage spawnStage, err error, dispatchResult *DispatchResult, dispatchCmd string) {
+	// Prefer *AgentFailedError fields; fall back to the DispatchResult the
+	// dispatcher returned alongside the error (real dispatchers return both;
+	// tests sometimes return result only). Phase is always "dispatch" for
+	// dispatch-path failures.
+	//
+	// A transcript is written on the error path so operators have a captured
+	// record of the failing invocation's stdout/stderr. The transcript path
+	// (when successfully written) rides on the same run.stage.error event
+	// via TranscriptPath.
+	errMsg := err.Error()
+	var agentErr *AgentFailedError
+	switch {
+	case errors.As(err, &agentErr):
+		c.recordDispatchFailure(
+			ctx, stage.opts, stage.result, stage.startTime,
+			stage.transcriptDisabled, stage.stageN,
+			stage.status, stage.action.Provider, errMsg,
+			agentErr.Command, agentErr.ExitCode,
+			0, // *AgentFailedError has no Duration — use 0
+			agentErr.Stdout, agentErr.Stderr,
+		)
+	case dispatchResult != nil:
+		c.recordFailedResult(ctx, stage, errMsg, dispatchResult)
+	default:
+		// No DispatchResult available — fall back to the pre-built command.
+		// A transcript is still attempted (it will record exit=0/duration=0/
+		// empty stdout/stderr, which is operator-visible evidence that the
+		// dispatcher returned an error with no captured output).
+		c.recordDispatchFailure(
+			ctx, stage.opts, stage.result, stage.startTime,
+			stage.transcriptDisabled, stage.stageN,
+			stage.status, stage.action.Provider, errMsg,
+			dispatchCmd, 0, 0, "", "",
+		)
+	}
+}
+
+// recordFailedResult records a dispatch failure from the dispatch result.
+func (c *RunController) recordFailedResult(ctx context.Context, stage spawnStage, errMsg string, dispatchResult *DispatchResult) {
+	c.recordDispatchFailure(
+		ctx, stage.opts, stage.result, stage.startTime,
+		stage.transcriptDisabled, stage.stageN,
+		stage.status, stage.action.Provider, errMsg,
+		dispatchResult.Command, dispatchResult.ExitCode,
+		dispatchResult.Duration.Milliseconds(),
+		dispatchResult.Stdout, dispatchResult.Stderr,
+	)
+}
+
+// admitDispatchResult logs the stage and gates advancement on exit code 0.
+func (c *RunController) admitDispatchResult(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult) bool {
+	entry := StageLog{
+		EntityKey: stage.key,
+		Status:    stage.status,
+		Action:    stage.action.Action,
+		AgentType: stage.action.AgentType,
+		Provider:  stage.action.Provider,
+		Duration:  dispatchResult.Duration,
+		ExitCode:  dispatchResult.ExitCode,
+	}
+	if dispatchResult.ExitCode == 0 && stage.opts.EntityType != string(models.EntityTypeQuestion) {
+		entry.OutputSummary = dispatchResult.Stdout
+	}
+	stage.result.Stages = append(stage.result.Stages, entry)
+
+	// Gate advancement on exit code 0.
+	if dispatchResult.ExitCode != 0 {
+		// Mock-style path where Dispatch returns (result, nil) with a non-zero
+		// ExitCode. The transcript captures the failing stdout/stderr so
+		// operators can debug offline.
+		errMsg := fmt.Sprintf("agent exited with code %d", dispatchResult.ExitCode)
+		c.recordFailedResult(ctx, stage, errMsg, dispatchResult)
+		// The failing stage is already appended to result.Stages above; adjust
+		// StagesCompleted so it reflects only SUCCESSFUL stages.
+		stage.result.StagesCompleted = len(stage.result.Stages) - 1
+		return false
+	}
+	return true
+}
+
+// completeDispatchStage writes the per-dispatch transcript, then emits
+// run.stage.complete. Stdout is DELIBERATELY excluded from the event because
+// transcripts are captured on this separate channel; the complete event is on a
+// hot path. The transcript path is "" when capture is disabled, the run-scoped
+// latch has tripped, or the write failed — matching the contract that the
+// `transcript_path` attribute is emitted ONLY on success.
+func (c *RunController) completeDispatchStage(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult, nextStatus string) {
+	relPath := c.maybeWriteTranscript(
+		ctx, stage.opts, stage.transcriptDisabled,
+		stage.key, stage.stageN, stage.status, stage.action.Provider,
+		dispatchResult.Command, dispatchResult.ExitCode,
+		dispatchResult.Duration.Milliseconds(),
+		dispatchResult.Stdout, dispatchResult.Stderr,
+	)
+	emitStageComplete(ctx, stage.opts.Observability, stageCompleteParams{
+		EntityKey:      stage.key,
+		Status:         stage.status,
+		AgentType:      stage.action.AgentType,
+		Provider:       stage.action.Provider,
+		ExitCode:       dispatchResult.ExitCode,
+		DurationMS:     dispatchResult.Duration.Milliseconds(),
+		NextStatus:     nextStatus,
+		RunID:          stage.opts.RunID,
+		TranscriptPath: relPath,
+	})
+}
+
+// completeWithoutTransition ends the run when no transition is available.
+func (c *RunController) completeWithoutTransition(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult, postInfo *services.NextStatusInfo) stageOutcome {
+	// No transitions available. If the post-dispatch CurrentStatus differs
+	// from the pre-dispatch status, the agent itself advanced the status
+	// (or a transition happened through a side channel) — treat that as an
+	// implicit transition so observers still see complete + transition
+	// events with the actual landing status. Otherwise report the stage
+	// completed with an empty next_status.
+	nextStatus := ""
+	if postInfo.CurrentStatus != "" && postInfo.CurrentStatus != stage.status {
+		nextStatus = postInfo.CurrentStatus
+	}
+
+	c.completeDispatchStage(ctx, stage, dispatchResult, nextStatus)
+
+	if nextStatus == "" {
+		return finishRun(stage.result, stage.status, "completed", stage.startTime)
+	}
+	emitStageTransition(ctx, stage.opts.Observability, stageTransitionParams{
+		EntityKey:  stage.key,
+		FromStatus: stage.status,
+		ToStatus:   nextStatus,
+		RunID:      stage.opts.RunID,
+	})
+	return finishRun(stage.result, nextStatus, "completed", stage.startTime)
+}
+
+// applyDispatchResult applies the worker result under the dispatched step's
+// result contract and ends the run on a terminal status.
+func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStage, stepInfo, postInfo *services.NextStatusInfo, run dispatched) stageOutcome {
+	// T-E34-F05-004/REQ-F-006: resolve this step's result contract before
+	// touching either transition path. A gate_result_v1 step never falls
+	// through to the legacy parser below on any ingestion failure — it fails
+	// closed instead (see ingestGateResultForDispatch/IngestGateResult).
+	// Resolved from stepInfo (the dispatched step's own pinned snapshot),
+	// never from the post-dispatch read.
+	contract, err := resultContractFor(stepInfo)
+	if err != nil {
+		return stage.fail(ctx, "result_contract", err.Error())
+	}
+	if contract != resultContractGateResultV1 {
+		return c.applyLegacyResult(ctx, stage, stepInfo, postInfo, run.result)
+	}
+
+	ingested, err := c.ingestGateStage(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
+	if err != nil {
+		stage.result.Outstanding = outstandingFor(stage)
+		return stage.fail(ctx, "gate_ingest", err.Error())
+	}
+	if ingested.Status != nil && len(stage.result.Stages) > 0 {
+		stage.result.Stages[len(stage.result.Stages)-1].GateStatus = ingested.Status
+	}
+	return c.continueFrom(stage.stageRun, ingested.ToStatus, isHoldRole(ingested.Role))
+}
+
+// applyLegacyResult routes a legacy text reply and transitions the entity.
+func (c *RunController) applyLegacyResult(ctx context.Context, stage spawnStage, stepInfo, postInfo *services.NextStatusInfo, dispatchResult *DispatchResult) stageOutcome {
+	targetStatus, outcomeKey, held, err := targetStatusForDispatch(stepInfo, postInfo, dispatchResult.Stdout)
+	if err != nil {
+		return c.failOutcomeWithTranscript(ctx, stage, dispatchResult, err)
+	}
+	if held {
+		emitOutcomeHeld(ctx, outcomeHeldParams{
+			EntityKey:    stepInfo.EntityKey,
+			Status:       stepInfo.CurrentStatus,
+			TargetStatus: targetStatus,
+			RunID:        stage.opts.RunID,
+		})
+	}
+
+	// Emit run.stage.complete now that we know the next status.
+	c.completeDispatchStage(ctx, stage, dispatchResult, targetStatus)
+
+	transitionOpts := guardedTransitionOptions(stage.opts, stage.status, targetStatus, postInfo)
+	if outcomeKey != "" {
+		// Two keys may share a target, so record the key routing resolved.
+		transitionOpts.Outcome = outcomeKey
+		if !held {
+			// An explicit worker outcome may route backward; the shared flow
+			// supplies the reason only if the move is backward.
+			transitionOpts.SynthesizeBackwardReason = outcomeKey
+		}
+	}
+	if c.needsResearchRoot(stage.opts, stage.status) {
+		transitionOpts.ResearchArtifactRoot, err = BugWorktreeProjectRoot(ctx, stage.opts.ProjectRoot, stage.opts.WorkingDir)
+		if err != nil {
+			return stage.fail(ctx, "research_evidence_root", err.Error())
+		}
+	}
+	transResult, err := c.transitioner.TransitionStatus(ctx, stage.key, targetStatus, transitionOpts)
+	if err != nil {
+		return stage.fail(ctx, "transition", fmt.Sprintf("transition to %s failed: %v", targetStatus, err))
+	}
+
+	// Emit run.stage.transition after a successful transition.
+	emitStageTransition(ctx, stage.opts.Observability, stageTransitionParams{
+		EntityKey:  stage.key,
+		FromStatus: stage.status,
+		ToStatus:   transResult.ToStatus,
+		RunID:      stage.opts.RunID,
+	})
+	hold := outcomeKey == blockedOutcome
+	if role, eligible := c.legacyReworkRole(stage.opts.EntityType, stepInfo, outcomeKey, held, targetStatus); eligible &&
+		!c.stopsRun(stage.opts.EntityType, stage.status, transResult.ToStatus, hold) {
+		c.observeReplyRework(ctx, reworkRoute{
+			stage: stage.stageRun, action: stage.action.Action, outcome: outcomeKey, role: role,
+			configured: targetStatus, applied: transResult.ToStatus,
+		}, dispatchResult.Stdout)
+	}
+	return c.continueFrom(stage.stageRun, transResult.ToStatus, hold)
+}
+
+// observeReplyRework observes a rework route taken from a legacy reply. The
+// loop reads the verdict from the guard.
+func (c *RunController) observeReplyRework(ctx context.Context, route reworkRoute, reply string) {
+	route.evidence = func() (string, error) { return replyEvidenceDigest(reply, route) }
+	c.observeRework(ctx, route)
+}
+
+func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {
+	return opts.EntityType == "bug" && opts.WorkingDir != "" &&
+		c.workflowSvc.ForLevel("bug").NormalizeStatus(status) == "research"
+}
+
+// failOutcomeWithTranscript captures the admitted dispatch before reporting a routing error.
+func (c *RunController) failOutcomeWithTranscript(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult, err error) stageOutcome {
+	relPath := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled,
+		stage.key, stage.stageN, stage.status, stage.action.Provider,
+		dispatchResult.Command, dispatchResult.ExitCode, dispatchResult.Duration.Milliseconds(),
+		dispatchResult.Stdout, dispatchResult.Stderr)
+	recordStageFailure(ctx, stage.opts, stage.result, stage.startTime, stageErrorParams{
+		EntityKey: stage.key, Status: stage.status, Phase: "outcome", Error: err.Error(),
+		RunID: stage.opts.RunID, TranscriptPath: relPath,
+	})
+	return stageOutcome{done: true}
+}

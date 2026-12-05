@@ -1,0 +1,149 @@
+// Routing a legacy worker reply to a workflow status.
+
+package runner
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+)
+
+// blockedOutcome is the route-vocabulary key that holds an entity whose worker
+// gave no verdict.
+const blockedOutcome = "blocked"
+
+// targetStatusForDispatch resolves a legacy worker reply to a target status and
+// the outcome key that selected it. An explicit outcome resolves against the
+// post-dispatch nextInfo. Without one, a step that declares outcomes holds the
+// entity at the dispatched step's "blocked" target; a step without outcomes
+// (a legacy status_flow workflow) keeps the pass-first transition and reports
+// no key. held is true only for that defaulted hold, which the caller logs.
+func targetStatusForDispatch(stepInfo, nextInfo *services.NextStatusInfo, stdout string) (target, outcomeKey string, held bool, err error) {
+	if len(nextInfo.AvailableTransitions) == 0 {
+		return "", "", false, fmt.Errorf("no transition is available")
+	}
+	outcome, specified, err := recommendedOutcome(stdout)
+	if err != nil {
+		return "", "", false, err
+	}
+	if specified {
+		key := strings.ToLower(outcome)
+		target, ok := nextInfo.Outcomes[key]
+		if !ok {
+			return "", "", false, fmt.Errorf("agent recommended unknown outcome %q", outcome)
+		}
+		return target, key, false, nil
+	}
+	if len(stepInfo.Outcomes) == 0 {
+		return nextInfo.AvailableTransitions[0].TargetStatus, "", false, nil //shark:ordered pass-first contract, see uniqueSortedOutcomeTargets
+	}
+	target, outcomeKey, err = heldTarget(stepInfo)
+	return target, outcomeKey, err == nil, err
+}
+
+// heldTarget routes a reply without an outcome to the dispatched step's blocked
+// target, read from the step pinned before dispatch so a mid-dispatch move
+// cannot change the default.
+func heldTarget(stepInfo *services.NextStatusInfo) (string, string, error) {
+	target, ok := stepInfo.Outcomes[blockedOutcome]
+	if !ok {
+		return "", "", fmt.Errorf("agent reply has no outcome line and step %q has no %q outcome", stepInfo.CurrentStatus, blockedOutcome)
+	}
+	return target, blockedOutcome, nil
+}
+
+// guardedTransitionOptions supplies the runner's lease and observed source
+// status to every parent-driven transition. EntityService only enforces these
+// fields when advance_guard is enabled, so legacy workflows keep their existing
+// behavior while guarded deployments cannot bypass replay protection.
+func guardedTransitionOptions(runOpts RunOptions, fromStatus, targetStatus string, nextInfo *services.NextStatusInfo) services.TransitionOptions {
+	outcome := "pass"
+	for candidate, target := range nextInfo.Outcomes {
+		if strings.EqualFold(target, targetStatus) {
+			outcome = candidate
+			break
+		}
+	}
+	return services.TransitionOptions{
+		SessionID:    runOpts.SessionID,
+		FromStatus:   fromStatus,
+		Outcome:      outcome,
+		GuardAdvance: true,
+		// A selected non-bug checkout supplies the research report for every
+		// legacy, automatic and cascade advance that shares this builder.
+		ResearchCheckout:        runOpts.ResearchCheckout,
+		UnboundResearchCheckout: needsResearchBinding(runOpts),
+	}
+}
+
+// recommendedOutcome extracts the explicit final worker recommendation. It
+// intentionally accepts only a whole trimmed line so prose mentioning the
+// phrase cannot alter the workflow route. Decorated lines are not parsed.
+//
+// It also accepts the shark-rider worker-return contract's JSON alternative,
+// `{"outcome": "<key>"}` — but only when the last non-empty stdout line is
+// that JSON object. This lets workers put a human-readable summary before the
+// machine-readable final line while ensuring an outcome-shaped example earlier
+// in prose or a fenced block does not alter the workflow route. A bare outcome
+// line takes precedence over the JSON object.
+//
+// A non-nil error means the bare lines disagree, or the worker's stdout was
+// recognized as an attempted JSON outcome object (it starts with `{`) but
+// failed to parse, or the `outcome` field was the wrong type. B046 was filed
+// because a malformed outcome silently fell through to the pass-first target
+// instead of surfacing a parse error; this mirrors
+// parseQuestionResponseHandoff's fail-loud behavior on invalid JSON rather than
+// repeating that mistake.
+func recommendedOutcome(stdout string) (string, bool, error) {
+	outcome, specified, err := outcomeFromLines(stdout)
+	if err != nil || specified {
+		return outcome, specified, err
+	}
+	return outcomeFromFinalJSON(stdout)
+}
+
+// outcomeFromLines reads every bare outcome line. They must all agree, ignoring
+// case: taking the first or the last one could turn a held verdict into a pass
+// when a reply quotes an example.
+func outcomeFromLines(stdout string) (string, bool, error) {
+	const prefix = "recommended outcome:"
+	outcome, found := "", false
+	for _, line := range strings.Split(stdout, "\n") {
+		line = strings.TrimSpace(line)
+		if len(line) < len(prefix) || !strings.EqualFold(line[:len(prefix)], prefix) {
+			continue
+		}
+		value := strings.TrimSpace(line[len(prefix):])
+		if found && !strings.EqualFold(value, outcome) {
+			return "", false, fmt.Errorf("conflicting outcome lines in worker stdout: %q and %q", outcome, value)
+		}
+		outcome, found = value, true
+	}
+	return outcome, found, nil
+}
+
+// outcomeFromFinalJSON reads the JSON alternative from the last non-empty line.
+func outcomeFromFinalJSON(stdout string) (string, bool, error) {
+	var lastNonEmpty string
+	for _, line := range strings.Split(stdout, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lastNonEmpty = line
+		}
+	}
+	if !strings.HasPrefix(lastNonEmpty, "{") {
+		return "", false, nil
+	}
+	var body struct {
+		Outcome string `json:"outcome"`
+	}
+	if err := json.Unmarshal([]byte(lastNonEmpty), &body); err != nil {
+		return "", false, fmt.Errorf("invalid JSON outcome in worker stdout: %w", err)
+	}
+	// Report as specified even when empty, matching the text-line
+	// format: an empty/unrecognized outcome fails loud downstream in
+	// targetStatusForDispatch's outcome lookup rather than silently
+	// falling back to the pass-first transition.
+	return strings.TrimSpace(body.Outcome), true, nil
+}

@@ -8,22 +8,26 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
+	"github.com/jwwelbor/shark-task-manager/internal/keys"
 )
 
 // A frozen decision source declares its own obligations. The parent enumerates
-// them from the candidate tree, so neither the report markers nor the writer's
-// expected packet can add or remove a controlling decision.
+// them from the candidate tree and applies the source's entity scope, so neither
+// report markers nor the writer's expected packet can add or remove a controlling decision.
 const (
-	materialSourceMarker   = "MATERIAL_DECISION_SOURCE:"
-	materialArtifactMarker = "MATERIAL_AFFECTS_ARTIFACT:"
-	materialCriterionMark  = "MATERIAL_AFFECTS_CRITERION:"
+	materialSourceMarker    = "MATERIAL_DECISION_SOURCE:"
+	materialAppliesToMarker = "MATERIAL_APPLIES_TO:"
+	materialArtifactMarker  = "MATERIAL_AFFECTS_ARTIFACT:"
+	materialCriterionMark   = "MATERIAL_AFFECTS_CRITERION:"
 )
 
 type frozenMaterialDecision struct {
 	ID        string
 	Source    string
+	AppliesTo string
 	Artifacts map[string]bool
 	Criteria  map[materialCriterionKey]bool
 }
@@ -58,30 +62,74 @@ func enumerateFrozenMaterialDecisions(ctx context.Context, scope bugCandidateSco
 			return nil, err
 		}
 	}
+	if err := filterApplicableMaterialDecisions(found, scope.EntityKey); err != nil {
+		return nil, err
+	}
 	return found, nil
+}
+
+func filterApplicableMaterialDecisions(found map[string]*frozenMaterialDecision, entityKey string) error {
+	for id, decision := range found {
+		if decision.AppliesTo == "" { // Unscoped historical declarations apply globally.
+			continue
+		}
+		if strings.TrimSpace(entityKey) == "" {
+			return fmt.Errorf("frozen decision %s has scoped applicability but request entity key is missing", id)
+		}
+		if !strings.EqualFold(decision.AppliesTo, entityKey) {
+			delete(found, id)
+		}
+	}
+	return nil
 }
 
 func parseFrozenMaterialSource(path, content string, found map[string]*frozenMaterialDecision) error {
 	var current *frozenMaterialDecision
 	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
-		switch {
-		case strings.HasPrefix(line, materialSourceMarker):
-			id := strings.TrimSpace(strings.TrimPrefix(line, materialSourceMarker))
-			if id == "" || found[id] != nil {
-				return fmt.Errorf("frozen decision source %s declares an invalid or duplicate decision", path)
-			}
-			current = &frozenMaterialDecision{ID: id, Source: path, Artifacts: map[string]bool{}, Criteria: map[materialCriterionKey]bool{}}
-			found[id] = current
-		case strings.HasPrefix(line, materialArtifactMarker) && current != nil:
-			current.Artifacts[strings.TrimSpace(strings.TrimPrefix(line, materialArtifactMarker))] = true
-		case strings.HasPrefix(line, materialCriterionMark) && current != nil:
-			fields := strings.Fields(strings.TrimPrefix(line, materialCriterionMark))
-			if len(fields) != 3 {
-				return fmt.Errorf("frozen decision source %s declares a malformed criterion", path)
-			}
-			current.Criteria[materialCriterionKey{fields[0], fields[1], fields[2]}] = true
+		if err := parseFrozenMaterialLine(path, line, &current, found); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func parseFrozenMaterialLine(path, line string, current **frozenMaterialDecision, found map[string]*frozenMaterialDecision) error {
+	switch {
+	case strings.HasPrefix(line, materialSourceMarker):
+		id := strings.TrimSpace(strings.TrimPrefix(line, materialSourceMarker))
+		if id == "" || found[id] != nil {
+			return fmt.Errorf("frozen decision source %s declares an invalid or duplicate decision", path)
+		}
+		*current = &frozenMaterialDecision{ID: id, Source: path, Artifacts: map[string]bool{}, Criteria: map[materialCriterionKey]bool{}}
+		found[id] = *current
+	case strings.HasPrefix(line, materialAppliesToMarker):
+		return parseMaterialApplicability(path, *current, line)
+	case strings.HasPrefix(line, materialArtifactMarker) && *current != nil:
+		(*current).Artifacts[strings.TrimSpace(strings.TrimPrefix(line, materialArtifactMarker))] = true
+	case strings.HasPrefix(line, materialCriterionMark) && *current != nil:
+		return parseMaterialCriterion(path, line, *current)
+	}
+	return nil
+}
+
+func parseMaterialCriterion(path, line string, current *frozenMaterialDecision) error {
+	fields := strings.Fields(strings.TrimPrefix(line, materialCriterionMark))
+	if len(fields) != 3 {
+		return fmt.Errorf("frozen decision source %s declares a malformed criterion", path)
+	}
+	current.Criteria[materialCriterionKey{fields[0], fields[1], fields[2]}] = true
+	return nil
+}
+
+func parseMaterialApplicability(path string, current *frozenMaterialDecision, line string) error {
+	if current == nil {
+		return fmt.Errorf("frozen decision source %s declares applicability outside a decision", path)
+	}
+	value := strings.Trim(strings.TrimPrefix(line, materialAppliesToMarker), " \t")
+	if current.AppliesTo != "" || value == "" || strings.IndexFunc(value, unicode.IsSpace) >= 0 || !keys.IsBugKey(value) {
+		return fmt.Errorf("frozen decision source %s declares invalid or repeated applicability", path)
+	}
+	current.AppliesTo = value
 	return nil
 }
 

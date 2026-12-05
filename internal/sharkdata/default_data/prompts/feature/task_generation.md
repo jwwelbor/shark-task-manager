@@ -185,3 +185,5 @@ EXIT GATE:
   relevant task spec's "Integration Contracts > Cross-epic" subsection with
   producer/consumer feature refs, matching contract / shape source, and coverage
   pointer or progress-log deferral
+
+{{template "_outcome_line_directive" .}}

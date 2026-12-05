@@ -52,3 +52,5 @@ Once the target type (and container, for Feature/Task) is determined:
 Genuine epic -> end with `RECOMMENDED OUTCOME: pass`
 
 Do NOT run Shark status commands yourself; the parent loop will apply the outcome.
+
+{{template "_outcome_line_directive" .}}

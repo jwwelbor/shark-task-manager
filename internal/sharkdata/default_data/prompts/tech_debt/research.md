@@ -27,3 +27,5 @@ Record existing remediation and the affected capability, including whether the
 work extends or replaces it. Add a Capability map only when related work is
 discovered or changed, with REUSE, EXTEND, NEW, or CONTRADICTS decisions.
 Return `pass` only after the one report is complete.
+
+{{template "_outcome_line_directive" .}}

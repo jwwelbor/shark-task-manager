@@ -17,17 +17,15 @@ import (
 // captureStdout captures stdout output from a function call
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
-	oldStdout := os.Stdout
-	r, w, err := testcapture.NewDrainingPipe()
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
 	}
-	os.Stdout = w
+	defer stop()
 
 	fn()
 
-	w.Close()
-	os.Stdout = oldStdout
+	_ = stop()
 
 	var buf bytes.Buffer
 	if _, err := io.Copy(&buf, r); err != nil {
@@ -58,23 +56,28 @@ func TestOutputField_SimpleObject(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			output := captureStdout(t, func() {
 				err := OutputField(data, tt.field)
-				if tt.wantErr {
-					if err == nil {
-						t.Error("expected error, got nil")
-					}
-					var fieldErr *FieldNotFoundError
-					if !errors.As(err, &fieldErr) {
-						t.Errorf("expected FieldNotFoundError, got %T", err)
-					}
-				} else if err != nil {
-					t.Errorf("unexpected error: %v", err)
-				}
+				assertSimpleFieldError(t, err, tt.wantErr)
 			})
 
 			if !tt.wantErr && output != tt.expected {
 				t.Errorf("expected output %q, got %q", tt.expected, output)
 			}
 		})
+	}
+}
+
+func assertSimpleFieldError(t *testing.T, err error, wantErr bool) {
+	t.Helper()
+	if wantErr {
+		if err == nil {
+			t.Error("expected error, got nil")
+		}
+		var fieldErr *FieldNotFoundError
+		if !errors.As(err, &fieldErr) {
+			t.Errorf("expected FieldNotFoundError, got %T", err)
+		}
+	} else if err != nil {
+		t.Errorf("unexpected error: %v", err)
 	}
 }
 

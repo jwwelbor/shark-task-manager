@@ -27,15 +27,19 @@ func (s *EntityService) evidenceSource(ctx context.Context, entityType models.En
 	if opts.reviewRework || !s.workflowSvc.IsParkingStatus(fromStatus) || !s.hasEvidenceGate(entityType) {
 		return fromStatus, opts, nil
 	}
-	origin, err := s.parkedOrigin(ctx, entityType, entity.GetID(), fromStatus)
+	origin, fromContent, err := s.parkedOrigin(ctx, entityType, entity.GetID(), fromStatus)
 	if err != nil {
-		return "", opts, unresolvedExit(entityType, key, fromStatus, err)
+		unresolved := unresolvedExit(entityType, key, fromStatus, err)
+		if fromContent {
+			unresolved = rejectTransition(unresolved, parkingResumeMessage)
+		}
+		return "", opts, unresolved
 	}
 	if strings.EqualFold(origin, s.workflowSvc.NormalizeStatus(targetStatus)) {
 		return "", opts, nil
 	}
 	if !s.workflowSvc.IsValidTransition(origin, targetStatus) {
-		return "", opts, parkingExitNotAllowed(entityType, key, fromStatus, targetStatus, origin)
+		return "", opts, rejectTransition(parkingExitNotAllowed(entityType, key, fromStatus, targetStatus, origin), parkingExitMessage)
 	}
 	opts.GateAdmissionVerified = false
 	return origin, opts, nil
@@ -49,22 +53,11 @@ func (s *EntityService) hasEvidenceGate(entityType models.EntityType) bool {
 	if wf == nil {
 		return false
 	}
-	for status := range wf.Steps {
-		if s.gatesResearchOutcome(status) {
-			return true
-		}
-		if entityType == models.EntityTypeBug && s.hasAdmittedSuccess(status) {
-			return true
-		}
+	if HasResearchGate(s.workflowSvc) {
+		return true
 	}
-	return false
-}
-
-// gatesResearchOutcome reports whether any outcome of the step needs the
-// research report.
-func (s *EntityService) gatesResearchOutcome(status string) bool {
-	for _, target := range s.workflowSvc.GetOutcomes(status) {
-		if s.requiresResearchEvidence(status, target) {
+	for status := range wf.Steps {
+		if entityType == models.EntityTypeBug && s.hasAdmittedSuccess(status) {
 			return true
 		}
 	}
@@ -84,17 +77,19 @@ func (s *EntityService) hasAdmittedSuccess(status string) bool {
 }
 
 // parkedOrigin resolves the parked-from step from entity history. A missing or
-// write-only history recorder cannot name it.
-func (s *EntityService) parkedOrigin(ctx context.Context, entityType models.EntityType, entityID int64, parking string) (string, error) {
+// write-only history recorder cannot name it. fromContent reports that history
+// was read and its records do not name the step.
+func (s *EntityService) parkedOrigin(ctx context.Context, entityType models.EntityType, entityID int64, parking string) (origin string, fromContent bool, err error) {
 	reader, ok := s.historyRepo.(EntityHistoryQuerier)
 	if !ok {
-		return "", errors.New("no history reader")
+		return "", false, errors.New("no history reader")
 	}
 	rows, err := newestFirstRows(ctx, reader, entityType, entityID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return parkedFrom(s.workflowSvc, parking, rows)
+	origin, err = parkedFrom(s.workflowSvc, parking, rows)
+	return origin, err != nil, err
 }
 
 func parkingExitNotAllowed(entityType models.EntityType, key, parking, target, origin string) error {
