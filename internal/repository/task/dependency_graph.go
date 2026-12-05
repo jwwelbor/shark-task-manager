@@ -17,6 +17,7 @@ type dependencyGraph struct {
 	legacyChildren       map[string][]*models.Task
 	relationshipChildren map[int64][]*models.Task
 	ineligible           map[int64]bool
+	examinedEdges        int
 }
 
 func loadDependencyGraph(ctx context.Context, tx *sql.Tx, rootKey string) (*dependencyGraph, error) {
@@ -93,6 +94,7 @@ func (g *dependencyGraph) dependents(task *models.Task) []*models.Task {
 	seen := map[int64]bool{}
 	var result []*models.Task
 	for _, group := range [][]*models.Task{g.legacyChildren[task.Key], g.relationshipChildren[task.ID]} {
+		g.examinedEdges += len(group)
 		for _, dependent := range group {
 			if !seen[dependent.ID] {
 				seen[dependent.ID] = true

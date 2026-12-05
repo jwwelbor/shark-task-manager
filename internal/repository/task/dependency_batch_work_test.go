@@ -11,6 +11,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/feature"
 	"github.com/stretchr/testify/require"
 	"modernc.org/sqlite"
 )
@@ -227,6 +228,57 @@ func TestLatePrerequisiteReadFailureRollsBackTransitionAndBatch(t *testing.T) {
 			require.Equal(t, models.TaskStatus("active"), selectionSnapshots(t, fixture, root)[0].Status)
 			require.Equal(t, models.TaskStatus("dependency_hold"), selectionSnapshots(t, fixture, child)[0].Status)
 			requireNoSelectionHistory(t, fixture, root, child)
+		})
+	}
+}
+
+func TestFeatureBatchOverlappingRootsVisitEachDownstreamEdgeOnce(t *testing.T) {
+	for _, roots := range []int{1, 8, 32} {
+		t.Run(fmt.Sprintf("roots=%d", roots), func(t *testing.T) {
+			fixture := newSplitFixture(t, nil)
+			ctx := context.Background()
+			const chain = 12
+			var transitions []models.TaskStatusTransition
+			var keys []string
+			var rootTasks []*models.Task
+			for i := 1; i <= roots; i++ {
+				root := fixture.task(t, fmt.Sprintf("T-E91-F01-%03d", i), "root", "shipped", 5, nil)
+				rootTasks = append(rootTasks, root)
+				keys = append(keys, root.Key)
+				transitions = append(transitions, models.TaskStatusTransition{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "shipped", To: "completed"})
+			}
+			other := &models.Feature{BaseEntity: models.BaseEntity{Key: "E91-F02", Title: "Other"}, EpicID: fixture.feat.EpicID, Status: models.FeatureStatusActive}
+			require.NoError(t, feature.NewFeatureRepository(fixture.db).Create(ctx, other))
+			var tasks []*models.Task
+			for i := 1; i <= chain; i++ {
+				child := &models.Task{BaseEntity: models.BaseEntity{Key: fmt.Sprintf("T-E91-F02-%03d", i), Title: "child"}, FeatureID: other.ID, Status: "active", Priority: 5}
+				require.NoError(t, fixture.repo.Create(ctx, child))
+				tasks = append(tasks, child)
+				if i > 1 {
+					linkDependency(t, fixture, child.ID, tasks[i-2].ID)
+				}
+			}
+			for _, root := range rootTasks {
+				linkDependency(t, fixture, tasks[0].ID, root.ID)
+			}
+			tx, err := fixture.db.BeginTxContext(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			for _, root := range rootTasks {
+				_, err = tx.Exec(`UPDATE tasks SET status='completed' WHERE id=?`, root.ID)
+				require.NoError(t, err)
+			}
+			graph, err := loadDependencyGraph(ctx, tx, rootTasks[0].Key)
+			require.NoError(t, err)
+			mutation, err := fixture.repo.applyBatchDependencyGraph(ctx, tx, graph, transitions, keys, configuredSelectionPolicy())
+			require.NoError(t, err)
+			require.Len(t, mutation.Changes, chain)
+			require.Equal(t, roots+chain-1, graph.examinedEdges)
+			require.NoError(t, tx.Commit())
+			for _, child := range tasks {
+				snapshot := selectionSnapshots(t, fixture, child)[0]
+				requireDependencyHold(t, fixture, child, snapshot, "dependency_hold", "Prerequisite task T-E91-F01-001 was reopened")
+			}
 		})
 	}
 }

@@ -72,10 +72,17 @@ func TestBatchDependenciesProtectExplicitTargetsAndDeduplicateHolds(t *testing.T
 }
 
 func TestBatchRegressionTraversesProtectedNonterminalChild(t *testing.T) {
+	for _, old := range []string{"active", "shipped"} {
+		t.Run(old, func(t *testing.T) { checkProtectedBatchTraversal(t, old) })
+	}
+}
+
+func checkProtectedBatchTraversal(t *testing.T, old string) {
+	t.Helper()
 	ctx := context.Background()
 	s := newSplitFixture(t, nil)
 	root := s.task(t, "T-E91-F01-001", "root", "shipped", 5, nil)
-	intermediary := s.task(t, "T-E91-F01-002", "intermediary", "active", 5, nil)
+	intermediary := s.task(t, "T-E91-F01-002", "intermediary", old, 5, nil)
 	linkDependency(t, s, intermediary.ID, root.ID)
 	other := &models.Feature{BaseEntity: models.BaseEntity{Key: "E91-F02", Title: "Other"}, EpicID: s.feat.EpicID, Status: models.FeatureStatusActive}
 	require.NoError(t, feature.NewFeatureRepository(s.db).Create(ctx, other))
@@ -89,7 +96,7 @@ func TestBatchRegressionTraversesProtectedNonterminalChild(t *testing.T) {
 	require.NoError(t, err)
 	result, err := s.repo.ApplyTaskDependencyTransitionsWithTx(ctx, tx, []models.TaskStatusTransition{
 		{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "shipped", To: "completed"},
-		{TaskID: intermediary.ID, TaskKey: intermediary.Key, FeatureID: intermediary.FeatureID, From: "active", To: "completed"},
+		{TaskID: intermediary.ID, TaskKey: intermediary.Key, FeatureID: intermediary.FeatureID, From: models.TaskStatus(old), To: "completed"},
 	}, []string{root.Key, intermediary.Key}, configuredSelectionPolicy())
 	require.NoError(t, err)
 	require.Equal(t, []models.TaskDependencyChange{{TaskID: dependent.ID, TaskKey: dependent.Key, FeatureID: other.ID, Kind: models.TaskDependencyBlocked}}, result.Changes)

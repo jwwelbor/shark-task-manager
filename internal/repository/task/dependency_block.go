@@ -73,10 +73,10 @@ func (r *TaskRepository) blockDependentsInTx(ctx context.Context, tx *sql.Tx, ta
 	if err != nil {
 		return nil, fmt.Errorf("failed to get dependents: %w", err)
 	}
-	return r.blockDependentsFromGraph(ctx, tx, graph, taskKey, policy, nil)
+	return r.blockDependentsFromGraph(ctx, tx, graph, taskKey, policy, nil, nil)
 }
 
-func (r *TaskRepository) blockDependentsFromGraph(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, taskKey string, policy models.TaskDependencyStatusPolicy, excluded map[string]bool) ([]models.TaskDependencyChange, error) {
+func (r *TaskRepository) blockDependentsFromGraph(ctx context.Context, tx *sql.Tx, graph *dependencyGraph, taskKey string, policy models.TaskDependencyStatusPolicy, excluded, visited map[string]bool) ([]models.TaskDependencyChange, error) {
 	if policy.BlockedPhaseConfigured && policy.BlockTarget == "" && policy.BlockTargetError == nil {
 		return nil, nil
 	}
@@ -85,7 +85,11 @@ func (r *TaskRepository) blockDependentsFromGraph(ctx context.Context, tx *sql.T
 		return nil, fmt.Errorf("failed to get dependents: task %s has no resolvable epic", taskKey)
 	}
 
-	visited := map[string]bool{taskKey: true}
+	if visited == nil {
+		visited = make(map[string]bool)
+	}
+	// Each explicit root must still start its own walk even if reached earlier.
+	visited[taskKey] = true
 	var changes []models.TaskDependencyChange
 	for _, dependent := range graph.dependents(root) {
 		if err := r.blockTaskAndDependentsInTx(ctx, tx, graph, dependent, taskKey, visited, excluded, policy, &changes); err != nil {
