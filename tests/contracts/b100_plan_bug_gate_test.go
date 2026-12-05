@@ -44,4 +44,18 @@ func TestB100PlanBugAdmissionFailsWithoutWrites(t *testing.T) {
 	require.Equal(t, "plan_review", status)
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&afterLedger))
 	require.Equal(t, beforeLedger, afterLedger)
+
+	// Remove the admission contract while keeping the same pass route and source.
+	roleIndex := strings.Index(step, "\n    outcome_roles:")
+	require.Greater(t, roleIndex, 0)
+	ungated := strings.Replace(step[:roleIndex], "    result_contract: gate_result_v1\n", "", 1)
+	require.NoError(t, os.WriteFile(path, []byte(text[:start]+ungated+text[end:]), 0o600))
+	out, stderr, err = c.command(t, "plan", "B001")
+	require.NoError(t, err, "%s %s", out, stderr)
+	require.Contains(t, string(out), `"status": "development"`)
+	require.Equal(t, before, c.historyFor(t, "B001"))
+	require.NoError(t, db.QueryRow("SELECT status FROM bugs WHERE key='B001'").Scan(&status))
+	require.Equal(t, "plan_review", status)
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&afterLedger))
+	require.Equal(t, beforeLedger, afterLedger)
 }
