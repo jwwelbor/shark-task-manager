@@ -116,6 +116,13 @@ func TestB100AutomaticAdvanceRejectsParkingBeforeConditionalWrite(t *testing.T) 
 }
 
 func TestB100CascadeRejectsCompetingParkingThroughTaskService(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guard=%t", enabled), func(t *testing.T) { b100CascadeSourceRace(t, enabled) })
+	}
+}
+
+func b100CascadeSourceRace(t *testing.T, enabled bool) {
+	t.Helper()
 	ctx := context.Background()
 	wf := workflow.NewService(b117WorkflowRoot(t, false))
 	raw := test.NewIsolatedTestDB(t)
@@ -129,6 +136,7 @@ func TestB100CascadeRejectsCompetingParkingThroughTaskService(t *testing.T) {
 	require.NoError(t, tasks.Create(ctx, task))
 	entity := services.NewEntityService(wf)
 	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
 	adapter := &b100InterleavedTask{TaskService: services.NewTaskService(tasks, entity, nil), db: raw}
 	deps := b099Deps(adapter, b099Actions(map[string]string{"development": config.ActionCascade}))
 	deps.WorkflowSvc = wf
@@ -150,6 +158,10 @@ func TestB100CascadeRejectsCompetingParkingThroughTaskService(t *testing.T) {
 	require.Equal(t, "blocked", status)
 	var count int
 	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", task.ID).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
 }
 
