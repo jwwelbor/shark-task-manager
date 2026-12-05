@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,7 +15,10 @@ import (
 	"modernc.org/sqlite"
 )
 
-type graphWorkCounts struct{ candidateQueries, candidateRows, edgeQueries, edgeRows int }
+type graphWorkCounts struct {
+	candidateQueries, candidateRows, edgeQueries, edgeRows int
+	failCandidates, failEdges                              bool
+}
 type graphWorkConnector struct {
 	dsn    string
 	counts *graphWorkCounts
@@ -46,26 +50,35 @@ func (c graphWorkConn) QueryContext(ctx context.Context, query string, args []dr
 		return nil, err
 	}
 	var counter *int
+	fail := false
 	if strings.Contains(query, "FROM tasks\n\t\tWHERE feature_id IN") {
 		c.counts.candidateQueries++
 		counter = &c.counts.candidateRows
+		fail = c.counts.failCandidates
 	}
 	if strings.Contains(query, "SELECT er.from_entity_id, er.to_entity_id FROM entity_relationships er") {
 		c.counts.edgeQueries++
 		counter = &c.counts.edgeRows
+		fail = c.counts.failEdges
 	}
-	return graphWorkRows{Rows: rows, counter: counter}, nil
+	return &graphWorkRows{Rows: rows, counter: counter, fail: fail}, nil
 }
 
 type graphWorkRows struct {
 	driver.Rows
 	counter *int
+	fail    bool
+	seen    int
 }
 
-func (r graphWorkRows) Next(values []driver.Value) error {
+func (r *graphWorkRows) Next(values []driver.Value) error {
+	if r.fail && r.seen == 1 {
+		return errors.New("injected late graph iteration failure")
+	}
 	err := r.Rows.Next(values)
 	if err == nil && r.counter != nil {
 		*r.counter++
+		r.seen++
 	}
 	return err
 }
@@ -141,4 +154,33 @@ func TestFeatureBatchGraphVisitsRelevantEdgesOnce(t *testing.T) {
 	require.Equal(t, count*2, counts.candidateRows)
 	require.Equal(t, 1, counts.edgeQueries)
 	require.Equal(t, count, counts.edgeRows)
+}
+
+func TestFeatureBatchLateGraphReadFailureRollsBack(t *testing.T) {
+	for _, source := range []string{"candidates", "edges"} {
+		t.Run(source, func(t *testing.T) {
+			fixture := newSplitFixture(t, nil)
+			ctx := context.Background()
+			root := fixture.task(t, "T-E91-F01-001", "root", "active", 5, nil)
+			child := fixture.task(t, "T-E91-F01-002", "child", "dependency_hold", 5, nil)
+			linkDependency(t, fixture, child.ID, root.ID)
+			setSelectionReason(t, fixture, child, stringPointer("Auto-blocked: waiting"))
+			var seq int
+			var name, path string
+			require.NoError(t, fixture.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path))
+			counts := &graphWorkCounts{failCandidates: source == "candidates", failEdges: source == "edges"}
+			measured := sql.OpenDB(graphWorkConnector{dsn: path, counts: counts})
+			t.Cleanup(func() { _ = measured.Close() })
+			tx, err := measured.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			_, err = tx.ExecContext(ctx, `UPDATE tasks SET status='shipped' WHERE id=?`, root.ID)
+			require.NoError(t, err)
+			_, err = NewTaskRepository(dbconn.NewDB(measured)).ApplyTaskDependencyTransitionsWithTx(ctx, tx, []models.TaskStatusTransition{{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "active", To: "shipped"}}, []string{root.Key}, models.TaskDependencyStatusPolicy{TerminalStatuses: []string{"shipped"}, BlockedPhaseConfigured: true, BlockedStatuses: []string{"dependency_hold"}})
+			require.ErrorContains(t, err, "injected late graph iteration failure")
+			require.NoError(t, tx.Rollback())
+			require.Equal(t, models.TaskStatus("active"), selectionSnapshots(t, fixture, root)[0].Status)
+			require.Equal(t, models.TaskStatus("dependency_hold"), selectionSnapshots(t, fixture, child)[0].Status)
+			requireNoSelectionHistory(t, fixture, root, child)
+		})
+	}
 }
