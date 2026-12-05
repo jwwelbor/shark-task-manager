@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"github.com/jwwelbor/shark-task-manager/internal/api/transitionerror"
 	"net/http"
 	"strconv"
 
@@ -253,6 +254,9 @@ func (h *TaskHandler) TransitionStatus(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.svc.TransitionStatus(r.Context(), key, req.TargetStatus, opts)
 	if err != nil {
+		if transitionerror.WriteDependencyHold(w, err) {
+			return
+		}
 		handleServiceError(w, err, "task")
 		return
 	}

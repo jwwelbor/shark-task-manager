@@ -248,3 +248,7 @@ This is partial plan evidence, not final acceptance: feature readiness parity, b
 ## Task prerequisite readiness parity (incremental)
 
 Task dependency validation, feature cascade selection, and feature hierarchy selection now use task-terminal statuses plus accepted stored aliases, resolved once per operation; epic-level hierarchy dependency checks retain feature-level canonical behavior. A table-driven service test checks all three readers against a canonical terminal status, its stored alias, and an active prerequisite. Existing service tests and focused cascade/hierarchy tests passed, along with lint after mechanical extraction of existing complex branches. This does not yet establish the plan's real-database edge-store and runner-controller matrix.
+
+## Task transition HTTP error projection (incremental)
+
+The task and viewer task-transition routes now share a narrow projection for `DependencyHoldSelectionError`: wrapped typed errors return HTTP 409 with the task diagnostic, without exposing outer wrapper details. Route tests also prove an untyped lookalike retains each route's existing generic 500. The focused tests and lint passed. Feature-command projection, real selector ambiguity through these routes, and the remaining caller/error matrix remain open.
