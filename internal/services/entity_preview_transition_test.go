@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,4 +34,18 @@ func TestB100PreviewValidationEnforcesResearchEvidence(t *testing.T) {
 	err := f.svc.ValidatePreviewTransition(context.Background(), f.rig, models.EntityTypeFeature, "KEY", "research", "spec", TransitionOptions{}, DefaultTransitionFeatures())
 	require.ErrorContains(t, err, "cannot advance feature KEY from research")
 	f.rig.requireNoWrite(t)
+}
+
+func TestB100PreviewResearchValidReportContinuesWithoutWrites(t *testing.T) {
+	f := newB119Fixture(t)
+	rig := newPreservationRig("research")
+	repo := &b119FeatureRepo{preservationRig: rig, feature: f.feature}
+	svc := rig.wire(NewEntityService(workflow.NewService(f.parent)).ForLevel(workflow.LevelFeature))
+	err := svc.ValidatePreviewTransition(context.Background(), repo, models.EntityTypeFeature, f.feature.Key, "research", "specification", TransitionOptions{}, DefaultTransitionFeatures())
+	require.ErrorContains(t, err, "cannot advance feature")
+	rig.requireNoWrite(t)
+	f.write(t, f.parent, b119ValidReport)
+	err = svc.ValidatePreviewTransition(context.Background(), repo, models.EntityTypeFeature, f.feature.Key, "research", "specification", TransitionOptions{}, DefaultTransitionFeatures())
+	require.NoError(t, err)
+	rig.requireNoWrite(t)
 }
