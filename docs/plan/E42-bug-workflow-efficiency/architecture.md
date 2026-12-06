@@ -65,7 +65,7 @@ Schema/version changes must reject malformed or ambiguous values. Unknown future
 ## 4. Integration approach
 
 1. F01 adds a baseline-relative checker. The development prompt runs it before the full suite; native result admission repeats it before a successful bug development-to-review transition; Rider independently runs it before applying that result. Native failures become parent-generated configured fail results through the same admission boundary. Local provider-route readiness remains a separate pre-claim check. The named file-check result enters existing gate evidence.
-2. F02 consumes persisted results and configured outcome roles. F01 deterministic check names participate as blocker fingerprints, forming I-01 in [interaction map](./E42-interaction-map.md).
+2. I-01 is staged: F01 proves persisted deterministic-check evidence and fresh Shark CLI readback; F02 task 001 owns activation of the production consumer and closure. F02 consumes persisted results and configured outcome roles, using F01's exact deterministic-check identity as a blocker fingerprint. The [interaction map](./E42-interaction-map.md) records the staged gate, activation owner, closure key, counterpart and review basis.
 3. B120 recovery uses existing operation digest and gate replay before relaunch. F02's resume boundary bounds derived rework history and is available to F03 admission.
 4. F03 consumes F02's persisted resume/history boundary, frozen candidate identity, and prior validated review packets. It emits complete fresh/carried/reopened accounting before QA admission.
 5. B121 delivery check runs before development dispatch; tree match surfaces a possible match and Rider supplies PR-head evidence for automatic reconciliation.
@@ -73,7 +73,7 @@ Schema/version changes must reject malformed or ambiguous values. Unknown future
 
 ### Interaction I-01 contract
 
-F01 produces a persisted deterministic-check result containing check identity, baseline, candidate/tree identity, changed paths, outcome, and bounded output. F02 consumes the check identity as a stable open-blocker fingerprint in its derived gate-result set. Shape source: this section, “Integration approach”; style: persisted gate evidence exposed through the Shark CLI. Both features use the same gate result and candidate identity; no separate caller or store is introduced.
+F01 produces a persisted deterministic-check result containing check identity, baseline, candidate/tree identity, changed paths, outcome, and bounded output. F01 acceptance verifies the producer through real admission and a fresh Shark CLI readback. F02 is the activation owner; T-E42-F02-001 extends the shared contract test through the production blocker-set reader and verifies that the exact check identity becomes a stable open-blocker fingerprint and clears on corrected evidence. I-01 remains open until that consumer test passes. Shape source: this section, “Integration approach”; style: persisted gate evidence exposed through the Shark CLI. Both features use the same gate result and candidate identity; no separate caller or store is introduced.
 
 ## 5. Migration and rollout
 

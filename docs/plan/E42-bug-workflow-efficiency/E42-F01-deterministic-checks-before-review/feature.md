@@ -24,4 +24,4 @@ A candidate growing a test file from 498 to 508 lines fails the pre-check with z
 
 ## Cross-feature interactions
 
-- **Produces I-01** for E42-F02. Shape source: [architecture.md §4 Integration approach](../architecture.md#4-integration-approach). Contract test pointer: `tests/contracts/e42_interactions_test.go#TestE42I01_DeterministicCheckEvidenceContract`. The persisted result binds check identity, baseline, candidate/tree identity, changed paths, outcome, and bounded output.
+- **Produces staged I-01** for E42-F02. F01 proves that native admission persists deterministic-check identity, baseline, candidate/tree identity, changed paths, outcome, and bounded output, and that a fresh Shark CLI process reads those fields back. F02 owns activation of the production blocker-set consumer and completion of the shared test at `tests/contracts/e42_interactions_test.go#TestE42I01_DeterministicCheckEvidenceContract`. Keep I-01 open until F02 proves the stable fingerprint and corrected-candidate clearance. See the owner-approved gate split in the [interaction map](../E42-interaction-map.md).
