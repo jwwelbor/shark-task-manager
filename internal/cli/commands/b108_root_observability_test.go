@@ -17,9 +17,7 @@ import (
 func TestB108RootExecutionLeavesTheNextLoggerWritable(t *testing.T) {
 	var nextLogs bytes.Buffer
 	restoreLogger := testcapture.SaveLoggerState()
-	restoreAdminInit, adminInitState := preserveB108AdminInitNonInteractive(t)
 	t.Cleanup(func() {
-		restoreAdminInit()
 		restoreLogger()
 		cli.ResetObservability()
 		resetB036RootState(t)
@@ -29,7 +27,13 @@ func TestB108RootExecutionLeavesTheNextLoggerWritable(t *testing.T) {
 	t.Setenv("SHARK_LOG_FILE", filepath.Join(os.DevNull, "unwritable"))
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte("{}"), 0600))
-	runB036CLI(t, root, filepath.Join(root, "fixture.db"), "admin", "init", "--non-interactive")
+	var adminInitState b108AdminInitFlagState
+	t.Run("restore admin init flag", func(t *testing.T) {
+		restore, state := preserveB108AdminInitNonInteractive(t)
+		adminInitState = state
+		t.Cleanup(restore)
+		runB036CLI(t, root, filepath.Join(root, "fixture.db"), "admin", "init", "--non-interactive")
+	})
 	assertB108AdminInitNonInteractiveRestored(t, adminInitState)
 
 	slog.Info("next test logger is live")
@@ -88,7 +92,9 @@ func isolateRootTestObservability(t *testing.T) func() {
 // of slog. The captured stderr is closed by the time the command returns.
 func TestB108RootFixtureRestoresStandardLoggerAfterCapture(t *testing.T) {
 	restoreLogger := testcapture.SaveLoggerState()
+	restoreAdminInit, _ := preserveB108AdminInitNonInteractive(t)
 	t.Cleanup(func() {
+		restoreAdminInit()
 		restoreLogger()
 		resetB036RootState(t)
 	})
