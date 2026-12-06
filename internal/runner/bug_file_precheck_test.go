@@ -63,6 +63,64 @@ func TestFileCheckPersistenceOmitsUntrustedDiagnosticsAndKeepsStructuredFields(t
 	assertFileCheckPersistence(t, formatted, sentinel)
 }
 
+func TestLongViolationPathPersistenceKeepsBoundedIdentityAndCounts(t *testing.T) {
+	path := strings.Repeat("nested/", 20) + "oversized.go"
+	checked := filelength.Result{
+		Baseline: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40),
+		ChangedFiles: 1, ChangedPaths: []string{path}, InventoryComplete: true,
+	}
+	violation := &filelength.LimitExceededError{Path: path, BaselineLines: 0, CandidateLines: 501, Limit: 500}
+	formatted, err := formatBugFileCheck(bugFileCheckResult{RunID: "tc006-long-path"}, checked, violation)
+	if err == nil || formatted.Passed {
+		t.Fatalf("oversized violation unexpectedly passed: result=%+v err=%v", formatted, err)
+	}
+	if !strings.Contains(formatted.Output, "violation_path_truncated=true") || strings.Contains(formatted.Output, "violation_path_hex=") || !strings.Contains(formatted.Output, "line_counts=baseline:0,candidate:501,limit:500") {
+		t.Fatalf("bounded violation identity or counts missing: %q", formatted.Output)
+	}
+
+	summaries := persistedFileCheckSummaries(t, formatted, formatted.RunID)
+	assertBoundedViolationSummaries(t, summaries, checked.CandidateTree, path)
+}
+
+func persistedFileCheckSummaries(t *testing.T, formatted bugFileCheckResult, runID string) []string {
+	t.Helper()
+	gateBytes, err := json.Marshal(parentFileCheckFailure("B001", formatted))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedGate, err := gateresult.Decode(gateBytes)
+	if err != nil {
+		t.Fatalf("gate summary failed its reader: %v", err)
+	}
+	evidence := makeBugFileCheckEvidence(runID, formatted)
+	envBytes, err := json.Marshal(&workercontrol.Envelope{
+		Kind: workercontrol.KindFinal, RecommendedOutcome: "fail",
+		GateResult: gateBytes, Evidence: []workercontrol.EvidenceRef{evidence},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedEnvelope, err := workercontrol.Decode(envBytes)
+	if err != nil {
+		t.Fatalf("evidence summary failed its reader: %v", err)
+	}
+	return []string{decodedGate.Summary, decodedEnvelope.Evidence[0].Summary}
+}
+
+func assertBoundedViolationSummaries(t *testing.T, summaries []string, tree, path string) {
+	t.Helper()
+	for _, summary := range summaries {
+		for _, expected := range []string{"run_id=tc006-long-path", "candidate_tree=" + tree, "changed_files=1", "violation_path_truncated=true", "line_counts=baseline:0,candidate:501,limit:500"} {
+			if !strings.Contains(summary, expected) {
+				t.Fatalf("persisted summary lacks %q: %q", expected, summary)
+			}
+		}
+		if strings.Contains(summary, "violation_path_hex=") || strings.Contains(summary, path) || len(summary) > workercontrol.SummaryMaxBytes {
+			t.Fatalf("persisted summary contains a partial or unbounded path: %q", summary)
+		}
+	}
+}
+
 func TestFormatBugFileCheckKeepsUnknownCountWhenInventoryFails(t *testing.T) {
 	checked := filelength.Result{Baseline: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40)}
 	formatted, err := formatBugFileCheck(bugFileCheckResult{}, checked, errors.New("enumerate failed"))

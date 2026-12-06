@@ -24,11 +24,12 @@ def bounded(value, limit):
     prefix = encoded[: limit - len(MARKER)].decode("utf-8", "ignore")
     line_start = prefix.rfind("\n") + 1
     line = prefix[line_start:]
-    if line and "changed_path_hex=".startswith(line):
+    if line and ("changed_path_hex=".startswith(line) or "violation_path_hex=".startswith(line)):
         prefix = prefix[:line_start]
-    start = prefix.rfind("changed_path_hex=")
-    if start >= 0 and "\n" not in prefix[start:]:
-        prefix = prefix[:start]
+    for key in ("changed_path_hex=", "violation_path_hex="):
+        start = prefix.rfind(key)
+        if start >= 0 and "\n" not in prefix[start:]:
+            prefix = prefix[:start]
     return (prefix + MARKER).strip()
 
 
@@ -51,6 +52,7 @@ def _empty_check(reason, baseline):
         "baseline": baseline if OBJECT_ID.fullmatch(baseline or "") else "unavailable",
         "candidate_tree": "unavailable",
         "changed_files": None,
+        "inventory_complete": False,
         "changed_paths_hex": [],
         "changed_paths_truncated": False,
         "passed": False,
@@ -103,15 +105,22 @@ def _decode_check_response(raw, expected_baseline):
         raise ValueError("inconsistent check outcome")
     violation = value.get("violation")
     if value["reason"] == "file_length_exceeded":
-        if not isinstance(violation, dict) or set(violation) != {"baseline_lines", "candidate_lines", "limit", "path_hex"}:
+        if not isinstance(violation, dict) or set(violation) != {"baseline_lines", "candidate_lines", "limit", "path_hex", "path_truncated"}:
             raise ValueError("missing line-count evidence")
         counts = [violation[key] for key in ("baseline_lines", "candidate_lines", "limit")]
         if any(not isinstance(number, int) or isinstance(number, bool) or number < 0 for number in counts):
             raise ValueError("invalid line-count evidence")
         if violation["candidate_lines"] <= violation["limit"]:
             raise ValueError("invalid file-length violation")
-        if not isinstance(violation["path_hex"], str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", violation["path_hex"]):
+        if not isinstance(violation["path_truncated"], bool):
+            raise ValueError("invalid violating-path truncation flag")
+        if violation["path_truncated"]:
+            if violation["path_hex"] != "":
+                raise ValueError("truncated violating path includes partial data")
+        elif not isinstance(violation["path_hex"], str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", violation["path_hex"]):
             raise ValueError("invalid violating-path identity")
+        if len(violation["path_hex"]) > 256:
+            raise ValueError("violating path exceeds limit")
     elif violation is not None:
         raise ValueError("unexpected violation details")
     if passed and (tree == "unavailable" or not inventory_complete or baseline == "unavailable"):
@@ -150,17 +159,20 @@ def failure(env, args, check):
     tree = check["candidate_tree"]
     count = "unknown" if check["changed_files"] is None else str(check["changed_files"])
     diagnostic_lines = ["reason=" + check["reason"]]
-    diagnostic_lines.extend("changed_path_hex=" + path.lower() for path in check["changed_paths_hex"])
-    if check["changed_paths_truncated"]:
-        diagnostic_lines.append("changed_paths_truncated=true")
     violation = check.get("violation")
     if violation is not None:
-        diagnostic_lines.append("violation_path_hex=" + violation["path_hex"].lower())
+        if violation["path_truncated"]:
+            diagnostic_lines.append("violation_path_truncated=true")
+        else:
+            diagnostic_lines.append("violation_path_hex=" + violation["path_hex"].lower())
         diagnostic_lines.append(
             "line_counts=baseline:{},candidate:{},limit:{}".format(
                 violation["baseline_lines"], violation["candidate_lines"], violation["limit"]
             )
         )
+    diagnostic_lines.extend("changed_path_hex=" + path.lower() for path in check["changed_paths_hex"])
+    if check["changed_paths_truncated"]:
+        diagnostic_lines.append("changed_paths_truncated=true")
     diagnostic = "\n".join(diagnostic_lines)
     run_id = args.run_id if SAFE_IDENTITY.fullmatch(args.run_id or "") else "unavailable"
     entity = args.entity if SAFE_IDENTITY.fullmatch(args.entity or "") else "unavailable"

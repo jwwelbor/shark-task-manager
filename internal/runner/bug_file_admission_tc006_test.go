@@ -113,3 +113,12 @@ func TestTC009_TruncatedPathKeyIsRemoved(t *testing.T) {
 		require.NotContains(t, result, "changed_path_ [output")
 	}
 }
+
+func TestTC009_TruncatedViolationPathRecordIsRemoved(t *testing.T) {
+	value := "identity\nviolation_path_hex=" + strings.Repeat("ab", 100) + "\nline_counts=baseline:0,candidate:501,limit:500"
+	limit := len("identity\nviolation_path_hex=ab") + len(" [output truncated]")
+	result := truncateFileCheckSummary(value, limit)
+	require.Contains(t, result, "[output truncated]")
+	require.NotContains(t, result, "violation_path_hex=")
+	require.NotContains(t, result, "violation_path_")
+}

@@ -18,3 +18,14 @@ func TestEncodedChangedPathsPreservesBytesAndAppliesOutputBound(t *testing.T) {
 		t.Fatalf("over-budget path records = %v, truncated=%v", encoded, truncated)
 	}
 }
+
+func TestEncodedViolationPathIsWholeOrExplicitlyOmitted(t *testing.T) {
+	encoded, omitted := EncodedViolationPath(strings.Repeat("x", maxViolationPathHexBytes/2))
+	if omitted || len(encoded) != maxViolationPathHexBytes {
+		t.Fatalf("largest fitting path has %d encoded bytes, omitted=%v", len(encoded), omitted)
+	}
+	encoded, omitted = EncodedViolationPath(strings.Repeat("x", maxViolationPathHexBytes/2+1))
+	if !omitted || encoded != "" {
+		t.Fatalf("over-budget path was not omitted as a whole: %d encoded bytes, omitted=%v", len(encoded), omitted)
+	}
+}

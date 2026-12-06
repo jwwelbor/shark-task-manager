@@ -187,7 +187,7 @@ func tc009AssertExactEvidence(t *testing.T, f *bugPlanApprovalFixture, tree stri
 	reason := "passed"
 	diagnostic := fmt.Sprintf("check-file-length %sed baseline=%s candidate_tree=%s changed_files=1\nreason=%s\n%s", outcome, f.baseline, tree, reason, path)
 	if fail {
-		diagnostic = fmt.Sprintf("check-file-length failed baseline=%s candidate_tree=%s changed_files=1\nreason=file_length_exceeded\n%s\nviolation_path_hex=%s\nline_counts=baseline:0,candidate:501,limit:500", f.baseline, tree, path, hex.EncodeToString([]byte("changed file.go")))
+		diagnostic = fmt.Sprintf("check-file-length failed baseline=%s candidate_tree=%s changed_files=1\nreason=file_length_exceeded\nviolation_path_hex=%s\nline_counts=baseline:0,candidate:501,limit:500\n%s", f.baseline, tree, hex.EncodeToString([]byte("changed file.go")), path)
 	}
 	expected := fmt.Sprintf("run_id=tc009-development check=go-file-length-500 baseline=%s candidate_tree=%s outcome=%s changed_files=1 output=%s", f.baseline, tree, outcome, diagnostic)
 	require.Equal(t, expected, tc009ReadSelectedCheck(t, f, "tc009-development"))

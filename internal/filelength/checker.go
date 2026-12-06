@@ -19,6 +19,7 @@ import (
 
 const MaxFileLines = 500
 const maxChangedPathOutput = 512
+const maxViolationPathHexBytes = 256
 
 var fullObjectID = regexp.MustCompile(`(?i)^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
@@ -347,6 +348,16 @@ func EncodedChangedPaths(paths []string) ([]string, bool) {
 		}
 		encoded = append(encoded, record)
 		used += lineBytes
+	}
+	return encoded, false
+}
+
+// EncodedViolationPath keeps one path identity within a small fixed budget.
+// The boolean is true when the path was omitted because it exceeded the bound.
+func EncodedViolationPath(path string) (string, bool) {
+	encoded := hex.EncodeToString([]byte(path))
+	if len(encoded) > maxViolationPathHexBytes {
+		return "", true
 	}
 	return encoded, false
 }

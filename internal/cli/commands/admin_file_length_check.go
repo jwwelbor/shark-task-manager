@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -32,6 +31,7 @@ type fileLengthViolationFields struct {
 	CandidateLines int    `json:"candidate_lines"`
 	Limit          int    `json:"limit"`
 	PathHex        string `json:"path_hex"`
+	PathTruncated  bool   `json:"path_truncated"`
 }
 
 func init() {
@@ -80,9 +80,10 @@ func checkFileLengthWorktree(ctx context.Context, root, baseline string) fileLen
 	var violation *filelength.LimitExceededError
 	if errors.As(err, &violation) {
 		response.Reason = "file_length_exceeded"
+		pathHex, pathTruncated := filelength.EncodedViolationPath(violation.Path)
 		response.Violation = &fileLengthViolationFields{
 			BaselineLines: violation.BaselineLines, CandidateLines: violation.CandidateLines, Limit: violation.Limit,
-			PathHex: hex.EncodeToString([]byte(violation.Path)),
+			PathHex: pathHex, PathTruncated: pathTruncated,
 		}
 	}
 	return response

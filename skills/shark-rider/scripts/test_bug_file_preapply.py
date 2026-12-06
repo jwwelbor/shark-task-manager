@@ -43,6 +43,13 @@ class TestBoundedPaths(unittest.TestCase):
         result = helper["bounded"]((b"\xff" * 4096).decode("utf-8", "replace"), 4096)
         self.assertLessEqual(len(result.encode("utf-8")), 4096)
 
+    def test_partial_violating_path_record_is_removed(self):
+        value = "header\nviolation_path_hex=" + "a" * 300 + "\nline_counts=baseline:0,candidate:501,limit:500"
+        result = helper["bounded"](value, 200)
+        self.assertNotIn("violation_path_hex=", result)
+        self.assertNotIn("violation_path_", result)
+        self.assertIn("[output truncated]", result)
+
 
 class TestReviewRegressions(unittest.TestCase):
     def test_result_read_uses_native_bounded_reader(self):
@@ -76,7 +83,7 @@ class TestReviewRegressions(unittest.TestCase):
             "changed_paths_truncated": False,
             "passed": False,
             "reason": "file_length_exceeded",
-            "violation": {"baseline_lines": 0, "candidate_lines": 501, "limit": 500, "path_hex": "4150c4b05f4b45592e676f"},
+            "violation": {"baseline_lines": 0, "candidate_lines": 501, "limit": 500, "path_hex": "4150c4b05f4b45592e676f", "path_truncated": False},
         }
         raw = json.dumps(response).encode()
         check = helper["_decode_check_response"](raw, baseline)
@@ -93,6 +100,15 @@ class TestReviewRegressions(unittest.TestCase):
             self.assertIn("violation_path_hex=4150c4b05f4b45592e676f", summary)
             self.assertIn("line_counts=baseline:0,candidate:501,limit:500", summary)
             self.assertNotIn("APİ_KEY.go", summary)
+        omitted = dict(response)
+        omitted["violation"] = dict(response["violation"], path_hex="", path_truncated=True)
+        omitted_check = helper["_decode_check_response"](json.dumps(omitted).encode(), baseline)
+        omitted_env = {"evidence": []}
+        omitted_summary = helper["failure"](omitted_env, args, omitted_check).decode()
+        self.assertIn("candidate_tree=" + tree, omitted_summary)
+        self.assertIn("changed_files=1", omitted_summary)
+        self.assertIn("violation_path_truncated=true", omitted_summary)
+        self.assertIn("line_counts=baseline:0,candidate:501,limit:500", omitted_summary)
         secret_error = subprocess.CalledProcessError(1, ["shark"], stderr=b"password=run-secret unlabeled-secret")
         with patch.object(helper["subprocess"], "run", side_effect=secret_error):
             passed, unavailable = helper["run_check"]("/tmp/worktree", baseline)

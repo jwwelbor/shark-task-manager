@@ -28,3 +28,19 @@ func TestTC009_ProductionFormatterBoundsStructuredPathRecordsAndDropsErrorText(t
 	}
 	require.LessOrEqual(t, len(result.Output), maxBugFileCheckOutput)
 }
+
+func TestTC009_ProductionFormatterMarksOverlongViolationPath(t *testing.T) {
+	path := strings.Repeat("nested/", 20) + "oversized.go"
+	checked := filelength.Result{
+		Baseline: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40),
+		ChangedFiles: 1, ChangedPaths: []string{path}, InventoryComplete: true,
+	}
+	violation := &filelength.LimitExceededError{Path: path, BaselineLines: 0, CandidateLines: 501, Limit: 500}
+	result, err := formatBugFileCheck(bugFileCheckResult{}, checked, violation)
+	require.Error(t, err)
+	require.Contains(t, result.Output, "violation_path_truncated=true")
+	require.NotContains(t, result.Output, "violation_path_hex=")
+	require.Contains(t, result.Output, "line_counts=baseline:0,candidate:501,limit:500")
+	require.Contains(t, result.Output, "changed_path_hex=")
+	require.NotContains(t, result.Output, path)
+}

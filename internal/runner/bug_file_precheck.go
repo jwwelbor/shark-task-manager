@@ -104,11 +104,16 @@ func formatBugFileOutput(result bugFileCheckResult, checked filelength.Result, r
 		fmt.Fprintf(output, "check-file-length failed baseline=%s candidate_tree=%s changed_files=%s\n", result.Baseline, result.CandidateTree, result.ChangedFiles)
 	}
 	fmt.Fprintf(output, "reason=%s\n", reason)
-	filelength.WriteChangedPaths(output, checked.ChangedPaths)
 	if violation != nil {
-		fmt.Fprintf(output, "violation_path_hex=%x\n", []byte(violation.Path))
+		pathHex, truncated := filelength.EncodedViolationPath(violation.Path)
+		if truncated {
+			fmt.Fprintln(output, "violation_path_truncated=true")
+		} else {
+			fmt.Fprintf(output, "violation_path_hex=%s\n", pathHex)
+		}
 		fmt.Fprintf(output, "line_counts=baseline:%d,candidate:%d,limit:%d\n", violation.BaselineLines, violation.CandidateLines, violation.Limit)
 	}
+	filelength.WriteChangedPaths(output, checked.ChangedPaths)
 	formatted := strings.TrimSpace(output.data.String())
 	if output.truncated {
 		formatted = truncateUTF8(formatted, 3584) + " [output truncated]"
@@ -233,11 +238,11 @@ func truncateFileCheckSummary(value string, limit int) string {
 	prefix := truncateUTF8(value, limit-len(marker))
 	lineStart := strings.LastIndex(prefix, "\n") + 1
 	line := prefix[lineStart:]
-	if line != "" && strings.HasPrefix("changed_path_hex=", line) {
+	if line != "" && (strings.HasPrefix("changed_path_hex=", line) || strings.HasPrefix("violation_path_hex=", line)) {
 		prefix = prefix[:lineStart]
 	}
-	if start := strings.LastIndex(prefix, "changed_path_hex="); start >= 0 {
-		if !strings.Contains(prefix[start:], "\n") {
+	for _, key := range []string{"changed_path_hex=", "violation_path_hex="} {
+		if start := strings.LastIndex(prefix, key); start >= 0 && !strings.Contains(prefix[start:], "\n") {
 			prefix = prefix[:start]
 		}
 	}
