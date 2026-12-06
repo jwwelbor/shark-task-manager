@@ -191,7 +191,8 @@ type StageLog struct {
 	// Duration is the wall-clock time for this stage.
 	Duration time.Duration `json:"duration_ns"`
 
-	// ExitCode is populated only when a worker process actually ran.
+	// ExitCode is a worker process exit code, zero for live control stages for
+	// compatibility, and null for simulated dry-run stages.
 	ExitCode *int `json:"exit_code"`
 
 	// Simulated marks a stage in a dry-run preview that did not execute.
