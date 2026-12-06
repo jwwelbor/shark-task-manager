@@ -184,15 +184,20 @@ func TestRouteDiagnosticRedactsOpaqueAuthorizationValues(t *testing.T) {
 			}
 		})
 	}
-	if got := routeDiagnosticText("provider=codex model=claude-sonnet-4 dispatcher=codex-cli"); got != "provider=codex model=claude-sonnet-4 dispatcher=codex-cli" {
-		t.Fatalf("ordinary route details changed: %q", got)
-	}
-	if got := routeDiagnosticText("Authorization: Custom.Auth opaque-custom-secret, provider=codex model=claude-sonnet-4"); strings.Contains(got, "provider=codex") || strings.Contains(got, "claude-sonnet-4") {
+}
+
+func TestRouteDiagnosticDropsAuthorizationRemainder(t *testing.T) {
+	got := routeDiagnosticText("Authorization: Custom.Auth opaque-custom-secret, provider=codex model=claude-sonnet-4")
+	if strings.Contains(got, "provider=codex") || strings.Contains(got, "claude-sonnet-4") {
 		t.Fatalf("untrusted fields after authorization value were retained: %q", got)
 	}
-	if got := routeDiagnosticText("provider=codex model=claude-sonnet-4\nAuthorization: Digest response=opaque-proof\r\n folded=opaque-proof"); got != "provider=codex model=claude-sonnet-4\nAuthorization=<redacted>" {
-		t.Fatalf("authorization line redaction changed safe preceding route details: %q", got)
+	got = routeDiagnosticText("provider=codex model=claude-sonnet-4\nAuthorization: Digest response=opaque-proof\r\n folded=opaque-proof")
+	if got != "provider=codex model=claude-sonnet-4\nAuthorization=<redacted>" {
+		t.Fatalf("authorization remainder redaction changed safe preceding route details: %q", got)
 	}
+}
+
+func TestPreflightDiagnosticPreservesTrustedRouteFields(t *testing.T) {
 	dispatcher := &routePreflightDispatcher{preflightErr: errors.New("Authorization: Digest response=opaque-proof\r\n requested_provider=attacker model=secret")}
 	err := preflightRunnableActionRoute(&config.OrchestratorAction{Provider: "codex", Model: "claude-sonnet-4"}, map[string]runner.AgentDispatcher{"codex": dispatcher})
 	if err == nil || strings.Contains(err.Error(), "opaque-proof") || strings.Contains(err.Error(), "attacker") || strings.Contains(err.Error(), "model=secret") {
@@ -202,6 +207,13 @@ func TestRouteDiagnosticRedactsOpaqueAuthorizationValues(t *testing.T) {
 		if !strings.Contains(err.Error(), safe) {
 			t.Fatalf("preflight diagnostic lost trusted route detail %q: %v", safe, err)
 		}
+	}
+}
+
+func TestRouteDiagnosticKeepsOrdinaryDetails(t *testing.T) {
+	const input = "provider=codex model=claude-sonnet-4 dispatcher=codex-cli"
+	if got := routeDiagnosticText(input); got != input {
+		t.Fatalf("ordinary route details changed: %q", got)
 	}
 }
 
