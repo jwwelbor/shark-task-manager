@@ -134,8 +134,9 @@ def commands(structured=False):
     apply = block(run.split("5. **Advance by the resolved outcome**", 1)[1])
     if structured:
         apply_section = run.split("3. Call the shared ingestion", 1)[1].split("4. Release", 1)[0]
+        apply_block = block(apply_section.split("Apply that result once below.", 1)[1])
         return "\n".join([preflight, claim, block(refresh), launch, block(wait),
-                          block(apply_section), 'shark release "$ENTITY_KEY" --session "$SID" --outcome needs_research'])
+                          apply_block, 'shark release "$ENTITY_KEY" --session "$SID" --outcome needs_research'])
     return "\n".join([preflight, claim, block(refresh), launch, block(wait),
                       'OUTCOME=$(sed -n "s/^RECOMMENDED OUTCOME: //p" "$RESULT_FILE")',
                       apply.replace("{response.status}", "research"),

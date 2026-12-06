@@ -24,4 +24,4 @@ See plan §C "Done when": shrinking continues, unchanged or recurring pauses, go
 
 ## Cross-feature interactions
 
-- **Consumes I-01** from E42-F01. Shape source: [architecture.md §4 Integration approach](../architecture.md#4-integration-approach). Planned contract test: `tests/contracts/e42_interactions_test.go#TestE42I01_DeterministicCheckEvidenceContract`. F02 uses the deterministic check identity as a blocker fingerprint in the persisted open-blocker set.
+- **Activates staged I-01** from E42-F01. F01 proves native persistence and fresh CLI readback. F02 owns the production blocker-set consumer and I-01 closure in T-E42-F02-001. Extend the shared test `tests/contracts/e42_interactions_test.go#TestE42I01_DeterministicCheckEvidenceContract` to prove the exact persisted deterministic-check identity becomes an open fingerprint, survives repeated failures, and clears on corrected evidence. Keep I-01 open until this consumer proof passes. See [architecture.md §4](../architecture.md#4-integration-approach) and the [interaction map](../E42-interaction-map.md).

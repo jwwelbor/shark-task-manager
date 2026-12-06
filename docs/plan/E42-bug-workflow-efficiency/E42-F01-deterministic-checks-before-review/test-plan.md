@@ -21,7 +21,9 @@ No scope drift is introduced. These cases elaborate feature acceptance only; imp
 - Use Go temporary repositories and actual Git subprocesses for blob/diff behavior; use the repository's existing test command/process seams only at the worker-launch boundary.
 - Run Make-target cases in subprocesses with an explicit baseline commit and either a current worktree candidate or an explicit candidate commit. Preserve exit code and bounded output; assert the temporary index preserves the caller's real index.
 - Runtime evidence: structured gate result includes check name, baseline/candidate identity, changed paths, outcome, and bounded diagnostic. Route preflight failure reports requested/effective provider/model and a pre-claim stop reason. Do not log credentials or full prompts.
-- Cross-feature contract test: `tests/contracts/e42_interactions_test.go#TestE42I01_DeterministicCheckEvidenceContract`. This exact pointer is shared with E42-F02 and the parent I-01 map. The test is planned and does not yet exist; implementation must create it before the feature review gate.
+- A violating path is stored as complete hex identity up to 256 hex characters; longer paths use an explicit truncation marker while preserving candidate/count/reason/line-count evidence. Keep the violating-path record before optional changed-path inventory records.
+- Exact 4096/4097-byte command-output and 1000/1001-byte persisted-summary helper boundaries are tested directly. The production formatter test uses a real checker-result shape to verify structured records and explicit path-list truncation; the shared CLI contract verifies fresh persisted readback stays within 1000 bytes and reports path-list truncation. The structured response's 512-byte path-record budget and fixed fields normally keep this producer below the separate 1000-byte persistence cap, which remains a defensive bound.
+- Staged I-01 contract test: `tests/contracts/e42_interactions_test.go#TestE42I01_DeterministicCheckEvidenceContract`. F01 creates the shared test and proves the real producer, persisted gate-summary evidence, fresh CLI readback, candidate binding, stale replay rejection, production upper bounds, and explicit path-list truncation. Direct helper tests prove the exact command-output and persisted-summary boundaries. F02 task 001 extends this same test through the production blocker-set reader and proves fingerprint derivation and clearance. The interaction-map entry records the staged gate, activation owner, closure key, counterpart, and review basis. Keep I-01 open until the F02 consumer proof passes.
 
 ## Acceptance Test Cases
 
@@ -101,7 +103,7 @@ No scope drift is introduced. These cases elaborate feature acceptance only; imp
 **ISO 25010 Characteristic(s):** Reliability, Security
 
 **Caller-Path Contract:**
-- **Entrypoint:** Make target selects candidate from `HEAD` and accepts `BASELINE=<sha>`. Test missing, malformed, and non-ancestor baseline refs with a valid candidate, then independently use a valid baseline and unborn/unresolvable candidate `HEAD`.
+- **Entrypoint:** Run `make check-file-length BASELINE=<sha>` with the default worktree candidate and with explicit `CANDIDATE=<full-object-id>`. Test missing, malformed, and non-ancestor baseline refs with a valid candidate, then independently use a valid baseline and an unborn or unresolvable explicit candidate.
 - **Lowest allowed mock seam:** None; real Git repository.
 - **Forbidden mocks:** Do not mock revision resolution.
 - **Counter-factual:** A checker that falls back to working-tree state or an arbitrary merge base may approve a stale candidate.
@@ -117,13 +119,13 @@ No scope drift is introduced. These cases elaborate feature acceptance only; imp
 **ISO 25010 Characteristic(s):** Functional Suitability, Reliability
 
 **Caller-Path Contract:**
-- **Entrypoint:** `runner.IngestGateResult` with a real temporary Git worktree, accepted `bug_review_baseline` evidence, and configured pass/fail outcomes.
-- **Lowest allowed mock seam:** Existing injected gate persistence collaborators; invoke the shared trusted Go checker and result admission function directly. Candidate Makefile and checker source are intentionally irrelevant to parent admission.
+- **Entrypoint:** Submit through `runner.IngestGateResult` and `shark run --apply-result` with a real temporary Git worktree, accepted `bug_review_baseline` evidence, and configured pass/fail outcomes.
+- **Lowest allowed mock seam:** Existing injected gate persistence collaborators; exercise the shared trusted Go checker and result admission through the real ingestion boundary. Candidate Makefile and checker source are intentionally irrelevant to parent admission.
 - **Forbidden mocks:** Do not mock the checker, proposed outcome routing, or parent-generated failure result.
 - **Counter-factual:** A check outside the shared ingestion boundary can be bypassed by another caller or can fail without persisting the configured route.
 
 **Input:** Submit a proposed successful bug development-to-code-review result for a changed 501-line Go file and for a passing worktree. Replace the candidate Makefile target with a no-op and assert the trusted parent still fails the oversized candidate. Pass a malformed worker baseline containing Make expansion and assert no command executes. Include non-applicable task routes and bug development results routed to development to establish the narrow edge. Capture persisted transition, outcome, deterministic-check evidence, and blocker fingerprint.
-**Expected Output:** The violating candidate is parent-converted to the configured fail route, persisted as a development rework result with zero code-review transition, and includes `go-file-length-500` evidence bound to run ID, baseline, candidate tree, changed-file count, encoded changed paths (with an explicit truncation marker when needed), outcome, and bounded diagnostic. The passing candidate preserves success and receives pass evidence. Other entity/gate/outcome edges bypass this check. Prompt still places the first check before full-suite execution.
+**Expected Output:** The violating candidate is parent-converted to the configured fail route, persisted as a development rework result with zero code-review transition, and includes `go-file-length-500` evidence bound to run ID, baseline, candidate tree, changed-file count, encoded changed paths (with an explicit truncation marker when needed), outcome, and bounded diagnostic. A fresh CLI process reads the persisted evidence and verifies all fields. The passing candidate preserves success and receives pass evidence. Other entity/gate/outcome edges bypass this check. Prompt still places the first check before full-suite execution.
 **Edge Cases:** Missing/ambiguous baseline and unavailable checker fail closed through configured fail; cancellation propagates without persistence.
 **Negative Cases:** Must not admit review on a failing or unverified candidate; must not rewrite unrelated outcomes.
 
@@ -141,7 +143,7 @@ No scope drift is introduced. These cases elaborate feature acceptance only; imp
 - **Counter-factual:** Applying a success result without a same-worktree precheck can dispatch review for an ineligible candidate.
 
 **Input:** Follow the Rider procedure with a linked worktree that fails the Go file check, then one that passes. Render `internal/sharkdata/default_data/prompts/bug/development.md` through the production renderer and verify the rendered command precedes the full suite instructions.
-**Expected Output:** Rider runs the check in the selected worktree with the accepted baseline before applying the result. On failure it still submits the original envelope through `--apply-result`; native admission creates and persists the configured fail result, with zero reviewer starts. On pass it applies the original result; native admission independently repeats and persists the passing check. Prompt golden is current and distinguishes baseline-relative check from edited-code quality limit.
+**Expected Output:** Rider runs the check in the selected worktree with the accepted baseline before applying the result. On failure, unavailable check, or baseline mismatch, it constructs the configured fail envelope with candidate-bound evidence and submits that result once through `--apply-result`; native admission persists the failure and starts zero reviewers. On pass, Rider applies the original proposed result and native admission independently repeats and persists the check. The production-rendered prompt places the baseline-relative check before the full suite and distinguishes a new file over the Craft Rubric file-length limit, crossing or growth beyond that limit, and an unchanged or shrinking legacy overage; the separate edited-code rule remains explicit.
 **Negative Cases:** Must not apply the success result after a failed/unavailable check; must not treat a pass as full-suite success.
 
 ### TC-008: Provider dispatcher and selector resolve before claim
@@ -152,36 +154,36 @@ No scope drift is introduced. These cases elaborate feature acceptance only; imp
 **ISO 25010 Characteristic(s):** Reliability, Functional Suitability, Security
 
 **Caller-Path Contract:**
-- **Entrypoint:** Non-dry-run `shark run <task-key>` through `acquireRunLeaseForRunnableAction(...)`, then `RunController` using the same dispatcher map.
+- **Entrypoint:** Non-dry-run built `shark run <task-key>` through real workflow action lookup, provider alias resolution, `acquireRunLeaseForRunnableAction(...)`, then `RunController` using the same dispatcher map.
 - **Lowest allowed mock seam:** Dispatcher executable lookup and process observer at actual `RunController.Run` launch, using production controller wiring and the same dispatcher map passed to preflight; action lookup, provider alias resolution, pre-claim ordering, and claim acquisition remain real.
 - **Forbidden mocks:** Do not duplicate provider resolution in tests or mock the dispatcher map used by launch.
 - **Counter-factual:** Checking after `acquireRunLease` leaves a claim for an unsupported or unavailable local CLI route; resolving through a different map can probe one dispatcher and launch another.
 
-**Input:** Exercise default provider, supported aliases (`anthropic`, `openai`, `codex`), unknown provider, missing selected executable, omitted model and explicit model selector. Capture claim attempts and actual controller dispatch. Assert event order `preflight → claim → dispatch` and compare the exact model received by preflight and launch. Include credential-shaped provider/model values, wrapped preflight errors, opaque `Authorization: Bearer` values without vendor prefixes, mixed case/whitespace, Basic authorization values, and a sentinel credential in process environment; verify diagnostics exclude secrets while ordinary route names remain visible. Test model strings containing unsupported command-line bytes through the production selector builder.
-**Expected Output:** Empty provider resolves to the registered default Claude dispatcher; `anthropic` selects that same dispatcher; `openai` and `codex` select the Codex dispatcher. The same selected dispatcher instance performs preflight and handles launch, and the exact configured model reaches its selector and worker. Unknown provider, missing executable, and unconstructible selector return before any claim or worker launch. Diagnostics report requested provider/model and effective dispatcher/model, redact credentials/environment values, and stay within 4096 UTF-8 bytes. Explicitly state that this local check does not verify account credentials or remote model deployment availability.
+**Input:** Exercise the configured default provider, supported aliases (`anthropic`, `openai`, `codex`), unknown provider, missing selected executable, omitted model and explicit model selector through the built CLI with a temporary database and workflow. Capture executable lookup, claim attempts, and actual controller dispatch. Assert event order `preflight → claim → dispatch` and compare the exact model received by preflight and launch. Include credential-shaped provider/model values, wrapped preflight errors, opaque `Authorization: Bearer` values without vendor prefixes, mixed case/whitespace, Basic authorization values, and a sentinel credential in process environment; verify diagnostics exclude secrets while ordinary route names remain visible. Test model strings containing unsupported command-line bytes through the production selector builder.
+**Expected Output:** Empty provider resolves to the registered default Claude dispatcher; `anthropic` selects that same dispatcher; `openai` and `codex` select the Codex dispatcher. The same selected dispatcher instance performs preflight and handles launch, and the exact configured model reaches its selector and worker, which observes the active SQLite claim. Unknown provider, missing executable, and unconstructible selector return before a durable claim or worker launch. Diagnostics report requested provider/model and effective dispatcher/model, redact credentials/environment values, and stay within 4096 UTF-8 bytes. Explicitly state that this local check does not verify account credentials or remote model deployment availability.
 **Edge Cases:** Empty provider and omitted model preserve native defaults. Dry run does not claim but performs the same local route check for dispatchable actions. Non-dispatch checkpoints skip route checks.
 **Negative Cases:** Must not claim for unknown dispatcher, missing executable, or invalid selector. Must not verify one dispatcher/model and launch through another. Must not claim remote availability without a shared provider capability API.
 
 ### TC-009: I-01 deterministic evidence contract
 
 **Feature Requirement:** REQ-F-005
-**Task Acceptance Criterion:** T-E42-F01-002 and E42-F02 I-01 consumer contract.
+**Task Acceptance Criterion:** T-E42-F01-002 producer contract; T-E42-F02-001 owns the consumer extension and I-01 closure.
 **Technique Applied:** Contract surface enumeration
 **ISO 25010 Characteristic(s):** Reliability, Functional Suitability, Compatibility
 **Interaction:** I-01
 
 **Caller-Path Contract:**
-- **Entrypoint:** Run the real native check and apply-result path, reopen persisted evidence through a fresh `shark` CLI invocation, then invoke the production F02 blocker-set reader. The shared test function is `TestE42I01_DeterministicCheckEvidenceContract` in this contract test file.
-- **Lowest allowed mock seam:** Process observer around real CLI invocations; do not substitute a fake persistence adapter. Use actual database persistence and production F02 decision path.
-- **Forbidden mocks:** Do not mock evidence schema, fingerprint derivation, candidate identity, or F02 blocker-set interpretation.
+- **Entrypoint:** F01 runs the real native check and `--apply-result` path, then reopens persisted evidence through a fresh `shark` CLI invocation. F02 task 001 extends the same shared test through the production blocker-set reader before I-01 closes. The shared test function is `TestE42I01_DeterministicCheckEvidenceContract` in `tests/contracts/e42_interactions_test.go`.
+- **Lowest allowed mock seam:** Process observer around real CLI invocations; do not substitute a fake persistence adapter. F01 uses actual database persistence and readback. F02 uses the production blocker-set decision path.
+- **Forbidden mocks:** Do not mock evidence schema, candidate identity, or persistence. F02 must not mock fingerprint derivation or blocker-set interpretation.
 - **Counter-factual:** If F01 omits check identity or candidate binding, F02 cannot safely recognize the blocker clearing on the corrected successor.
 
-**Expected Output:** Fresh CLI readback returns all six §4 fields with exact fixture values. Two failing candidates on the same check produce the same open fingerprint equal to the exact persisted check name read through the fresh CLI; corrected successor clears that same name. A consumer that assigns a constant fingerprint fails. Replay prior success after changing candidate and baseline independently, and mutate source before admission; each stale result leaves candidate unauthorized. Assert bounded output at 4096/4097 bytes with deterministic truncation. Same contract case runs production producer and consumer paths.
+**Expected Output:** F01 proves fresh CLI readback returns all six §4 fields with exact fixture values. It replays prior success after changing candidate and baseline independently and mutates source before admission; each stale result leaves the candidate unauthorized. Assert the production command-output and persisted-summary upper bounds with deterministic truncation markers and complete encoded path records. Direct helper tests exercise the exact 4096/4097-byte command-output and 1000/1001-byte summary boundaries. F02 extends the same test through the production reader: a persisted deterministic-check identity becomes the exact open fingerprint; an ordinary finding keeps its own fingerprint; corrected evidence clears the deterministic-check blocker; and missing check identity does not synthesize one. Keep I-01 open until the F02 extension passes.
 **Negative Cases:** Must not consume evidence bound to a different candidate or accept a missing check identity.
 
 ## Integration and coverage
 
-- I-01's shared shape is defined in [parent architecture §4](../architecture.md#4-integration-approach). TC-009 is the shared contract case; the same test pointer appears in the parent map and both feature specs.
+- I-01's shared shape is defined in [parent architecture §4](../architecture.md#4-integration-approach). TC-009 is staged: F01 proves the producer and readback, and F02 task 001 completes the production consumer case in the same test before closure. The test pointer appears in the parent map and both feature specs.
 - UAT-01–03 in the parent plan exercise live entrypoints; test fixtures alone do not establish golden-path acceptance.
 - F01's Make, native result admission, Rider, and provider preflight paths are distinct boundaries; test each at its actual caller path. Provider preflight verifies local dispatcher/executable/selector readiness only, not remote account or deployment state.
 

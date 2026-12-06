@@ -19,6 +19,7 @@ import (
 
 const MaxFileLines = 500
 const maxChangedPathOutput = 512
+const maxViolationPathHexBytes = 256
 
 var fullObjectID = regexp.MustCompile(`(?i)^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
@@ -26,10 +27,24 @@ type ChangedFile struct {
 	Path, OldOID, NewOID string
 }
 
+// LimitExceededError carries the verified counts and path for a changed Go
+// blob that exceeds the baseline-relative file limit.
+type LimitExceededError struct {
+	Path                          string
+	BaselineLines, CandidateLines int
+	Limit                         int
+	Baseline, CandidateTree       string
+}
+
+func (e *LimitExceededError) Error() string {
+	return fmt.Sprintf("%s: baseline %d lines, candidate %d lines (limit %d; baseline=%s; candidate_tree=%s)", strconv.Quote(e.Path), e.BaselineLines, e.CandidateLines, e.Limit, e.Baseline, e.CandidateTree)
+}
+
 type Result struct {
 	Baseline, CandidateTree string
 	ChangedFiles            int
 	ChangedPaths            []string
+	InventoryComplete       bool
 }
 
 func LogicalLineCount(data []byte) int {
@@ -66,6 +81,9 @@ func Run(ctx context.Context, root, baseline, candidate string) (Result, error) 
 		return result, err
 	}
 	result.Baseline = base
+	if err := validateAncestry(ctx, root, base, candidate); err != nil {
+		return result, err
+	}
 	tree, err := candidateTree(ctx, root, base, candidate)
 	if err != nil {
 		return result, err
@@ -75,12 +93,13 @@ func Run(ctx context.Context, root, baseline, candidate string) (Result, error) 
 	if err != nil {
 		return result, err
 	}
+	result.InventoryComplete = true
+	result.ChangedPaths = changedGoPaths(files)
+	result.ChangedFiles = len(result.ChangedPaths)
 	for _, file := range files {
 		if filepath.Ext(file.Path) != ".go" {
 			continue
 		}
-		result.ChangedFiles++
-		result.ChangedPaths = append(result.ChangedPaths, file.Path)
 		if err := checkFile(ctx, root, file, base, tree); err != nil {
 			return result, err
 		}
@@ -88,9 +107,42 @@ func Run(ctx context.Context, root, baseline, candidate string) (Result, error) 
 	return result, nil
 }
 
+func changedGoPaths(files []ChangedFile) []string {
+	var paths []string
+	for _, file := range files {
+		if filepath.Ext(file.Path) == ".go" {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths
+}
+
 func validateInput(root, baseline string) error {
 	if strings.TrimSpace(root) == "" || !fullObjectID.MatchString(baseline) {
 		return fmt.Errorf("invalid baseline reference: expected a full commit object ID and repository root")
+	}
+	return nil
+}
+
+func validateAncestry(ctx context.Context, root, baseline, candidate string) error {
+	ref := candidate
+	if ref == "WORKTREE" {
+		ref = "HEAD"
+	}
+	resolved, err := resolveCommit(ctx, root, ref, "candidate")
+	if candidate == "WORKTREE" {
+		out, headErr := git(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
+		if headErr != nil {
+			return fmt.Errorf("invalid candidate reference: %w", headErr)
+		}
+		resolved = strings.TrimSpace(string(out))
+		err = nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := git(ctx, root, "merge-base", "--is-ancestor", baseline, resolved); err != nil {
+		return fmt.Errorf("invalid baseline reference: baseline is not an ancestor of candidate: %w", err)
 	}
 	return nil
 }
@@ -264,22 +316,50 @@ func checkFile(ctx context.Context, root string, f ChangedFile, baseline, candid
 		oldCount = LogicalLineCount(baselineBlob)
 	}
 	if ExceedsLimit(oldCount, newCount) {
-		return fmt.Errorf("%s: baseline %d lines, candidate %d lines (limit %d; baseline=%s; candidate_tree=%s)", strconv.Quote(f.Path), oldCount, newCount, MaxFileLines, baseline, candidateTree)
+		return &LimitExceededError{Path: f.Path, BaselineLines: oldCount, CandidateLines: newCount, Limit: MaxFileLines, Baseline: baseline, CandidateTree: candidateTree}
 	}
 	return nil
 }
 
 func WriteChangedPaths(output io.Writer, paths []string) {
+	encoded, truncated := EncodedChangedPaths(paths)
+	for _, path := range encoded {
+		_, _ = fmt.Fprintf(output, "changed_path_hex=%s\n", path)
+	}
+	if truncated {
+		fmt.Fprintln(output, "changed_paths_truncated=true")
+	}
+}
+
+// EncodedChangedPaths returns path records bounded to the same output budget
+// as WriteChangedPaths. Paths remain byte-exact and cannot inject summary text.
+func EncodedChangedPaths(paths []string) ([]string, bool) {
+	capacity := len(paths)
+	if capacity > maxChangedPathOutput/len("changed_path_hex=\n") {
+		capacity = maxChangedPathOutput / len("changed_path_hex=\n")
+	}
+	encoded := make([]string, 0, capacity)
 	used := 0
 	for _, path := range paths {
-		line := "changed_path_hex=" + hex.EncodeToString([]byte(path)) + "\n"
-		if used+len(line) > maxChangedPathOutput {
-			fmt.Fprintln(output, "changed_paths_truncated=true")
-			return
+		record := hex.EncodeToString([]byte(path))
+		lineBytes := len("changed_path_hex=\n") + len(record)
+		if used+lineBytes > maxChangedPathOutput {
+			return encoded, true
 		}
-		_, _ = io.WriteString(output, line)
-		used += len(line)
+		encoded = append(encoded, record)
+		used += lineBytes
 	}
+	return encoded, false
+}
+
+// EncodedViolationPath keeps one path identity within a small fixed budget.
+// The boolean is true when the path was omitted because it exceeded the bound.
+func EncodedViolationPath(path string) (string, bool) {
+	encoded := hex.EncodeToString([]byte(path))
+	if len(encoded) > maxViolationPathHexBytes {
+		return "", true
+	}
+	return encoded, false
 }
 
 func git(ctx context.Context, root string, args ...string) ([]byte, error) {

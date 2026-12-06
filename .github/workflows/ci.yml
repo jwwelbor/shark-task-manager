@@ -78,12 +78,23 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Install make on Windows
+        if: matrix.go-os == 'windows'
+        run: choco install make --no-progress -y
+
+      - name: Test file-length target across line endings and portable filenames
+        run: go test ./scripts -run "^TestTC00(1MakeBoundaryPartitions|3MakeUnusualNames)$" -count=1
+
       - name: Test native file operations
         run: go test ./internal/fileops
 
       - name: Test Windows checkout marker binding
         if: matrix.go-os == 'windows'
         run: go test ./internal/checkout -run '^TestB119WindowsMarkerBindingAndReuse$' -count=1
+
+      - name: Test Windows review artifact reader
+        if: matrix.go-os == 'windows'
+        run: go test ./internal/runner -run '^TestReviewArtifactReadAcceptsBoundedFileAndRejectsReplacement$' -count=1
 
       - name: Test Windows worktree creation and cleanup
         if: matrix.go-os == 'windows'
