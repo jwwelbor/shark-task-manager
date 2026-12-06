@@ -92,6 +92,10 @@ jobs:
         if: matrix.go-os == 'windows'
         run: go test ./internal/checkout -run '^TestB119WindowsMarkerBindingAndReuse$' -count=1
 
+      - name: Test Windows review artifact reader
+        if: matrix.go-os == 'windows'
+        run: go test ./internal/runner -run '^TestReviewArtifactReadAcceptsBoundedFileAndRejectsReplacement$' -count=1
+
       - name: Test Windows worktree creation and cleanup
         if: matrix.go-os == 'windows'
         run: go test ./internal/runner -run '^TestB119(OwnedWorktreeCreationAndCleanup|OwnedWorktreeOrdinaryCleanup|RejectedOwnedCreationClosesReservationBeforeRollback|R10RemovalRetriesAnInterruptedQuarantine)$' -count=1
