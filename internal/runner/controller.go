@@ -116,8 +116,11 @@ type RunProgress struct {
 	// Action is the resolved workflow action for this stage (if available).
 	Action string
 	// AgentType and Provider are action metadata where applicable.
-	AgentType string
-	Provider  string
+	AgentType         string
+	Provider          string
+	Simulated         bool
+	WouldDispatch     bool
+	RouteAvailability string
 }
 
 // RunResult captures the outcome of a run loop execution.
@@ -188,8 +191,14 @@ type StageLog struct {
 	// Duration is the wall-clock time for this stage.
 	Duration time.Duration `json:"duration_ns"`
 
-	// ExitCode is the agent exit code (0 for non-agent actions).
-	ExitCode int `json:"exit_code"`
+	// ExitCode is populated only when a worker process actually ran.
+	ExitCode *int `json:"exit_code"`
+
+	// Simulated marks a stage in a dry-run preview that did not execute.
+	Simulated bool `json:"simulated,omitempty"`
+
+	// WouldDispatch marks a simulated worker stage that would launch if executed.
+	WouldDispatch bool `json:"would_dispatch,omitempty"`
 
 	// OutputSummary is the captured standard output from the agent process for
 	// this stage. It is only populated for successful spawn_agent stages (exit

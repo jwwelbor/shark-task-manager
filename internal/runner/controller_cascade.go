@@ -240,6 +240,7 @@ func (c *RunController) dryRunCascadeParent(ctx context.Context, stage stageRun,
 		EntityKey: stage.key,
 		Status:    stage.status,
 		Action:    config.ActionAdvanceStatus,
+		Simulated: true,
 		Duration:  0,
 	})
 	postInfo, ok := c.dryRunPostActionStatus(ctx, stage.key, stage.status, nextInfo, "cascade", stage.opts, stage.result, stage.startTime)

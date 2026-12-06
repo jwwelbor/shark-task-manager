@@ -71,17 +71,20 @@ const heartbeatInterval = 10 * time.Second
 // every other field is always present, even at its zero value, per D3
 // ("always; \"\" when ...", "always; 0 when ...").
 type ndjsonLine struct {
-	TS             string `json:"ts"`
-	RunID          string `json:"run_id"`
-	Event          string `json:"event"`
-	EntityKey      string `json:"entity_key"`
-	Iteration      int    `json:"iteration"`
-	Status         string `json:"status"`
-	Action         string `json:"action"`
-	AgentType      string `json:"agent_type,omitempty"`
-	Provider       string `json:"provider,omitempty"`
-	StageElapsedMs int64  `json:"stage_elapsed_ms"`
-	TotalElapsedMs int64  `json:"total_elapsed_ms"`
+	TS                string `json:"ts"`
+	RunID             string `json:"run_id"`
+	Event             string `json:"event"`
+	EntityKey         string `json:"entity_key"`
+	Iteration         int    `json:"iteration"`
+	Status            string `json:"status"`
+	Action            string `json:"action"`
+	AgentType         string `json:"agent_type,omitempty"`
+	Provider          string `json:"provider,omitempty"`
+	Simulated         bool   `json:"simulated,omitempty"`
+	WouldDispatch     bool   `json:"would_dispatch,omitempty"`
+	RouteAvailability string `json:"route_availability,omitempty"`
+	StageElapsedMs    int64  `json:"stage_elapsed_ms"`
+	TotalElapsedMs    int64  `json:"total_elapsed_ms"`
 }
 
 // stageSlot is the single open-stage slot D1 describes. LivenessRecorder
@@ -90,14 +93,17 @@ type ndjsonLine struct {
 // fan-out), so a single slot is always sufficient to represent "the entity
 // currently executing."
 type stageSlot struct {
-	entityKey    string
-	iteration    int
-	status       string
-	action       string
-	agentType    string
-	provider     string
-	openedAt     time.Time
-	startEmitted bool
+	entityKey         string
+	iteration         int
+	status            string
+	action            string
+	agentType         string
+	provider          string
+	simulated         bool
+	wouldDispatch     bool
+	routeAvailability string
+	openedAt          time.Time
+	startEmitted      bool
 }
 
 // LivenessRecorder derives shark run's stage-boundary liveness stream
@@ -224,6 +230,9 @@ func (r *LivenessRecorder) Observe(p RunProgress) {
 		r.open.action = p.Action
 		r.open.agentType = p.AgentType
 		r.open.provider = p.Provider
+		r.open.simulated = p.Simulated
+		r.open.wouldDispatch = p.WouldDispatch
+		r.open.routeAvailability = p.RouteAvailability
 		r.emitStageStartLocked(now)
 	default:
 		// All other phases (placeholders, action_lookup, context, ...) are
@@ -337,17 +346,20 @@ func (r *LivenessRecorder) emitLocked(now time.Time, event string) {
 	}
 
 	r.emitLine(ndjsonLine{
-		TS:             now.UTC().Format(time.RFC3339Nano),
-		RunID:          r.runID,
-		Event:          event,
-		EntityKey:      r.open.entityKey,
-		Iteration:      r.open.iteration,
-		Status:         r.open.status,
-		Action:         r.open.action,
-		AgentType:      r.open.agentType,
-		Provider:       r.open.provider,
-		StageElapsedMs: now.Sub(r.open.openedAt).Milliseconds(),
-		TotalElapsedMs: now.Sub(r.start).Milliseconds(),
+		TS:                now.UTC().Format(time.RFC3339Nano),
+		RunID:             r.runID,
+		Event:             event,
+		EntityKey:         r.open.entityKey,
+		Iteration:         r.open.iteration,
+		Status:            r.open.status,
+		Action:            r.open.action,
+		AgentType:         r.open.agentType,
+		Provider:          r.open.provider,
+		Simulated:         r.open.simulated,
+		WouldDispatch:     r.open.wouldDispatch,
+		RouteAvailability: r.open.routeAvailability,
+		StageElapsedMs:    now.Sub(r.open.openedAt).Milliseconds(),
+		TotalElapsedMs:    now.Sub(r.start).Milliseconds(),
 	})
 }
 
@@ -470,6 +482,13 @@ func renderPlainLine(line ndjsonLine) string {
 	tokens = appendPlainToken(tokens, "action", line.Action)
 	tokens = appendPlainToken(tokens, "agent", line.AgentType)
 	tokens = appendPlainToken(tokens, "provider", line.Provider)
+	if line.Simulated {
+		tokens = appendPlainToken(tokens, "simulated", "true")
+	}
+	if line.WouldDispatch {
+		tokens = appendPlainToken(tokens, "would_dispatch", "true")
+	}
+	tokens = appendPlainToken(tokens, "route_availability", line.RouteAvailability)
 	tokens = appendPlainToken(tokens, "stage", formatElapsed(time.Duration(line.StageElapsedMs)*time.Millisecond))
 	tokens = appendPlainToken(tokens, "total", formatElapsed(time.Duration(line.TotalElapsedMs)*time.Millisecond))
 

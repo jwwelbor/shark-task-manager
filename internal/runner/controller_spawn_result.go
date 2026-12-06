@@ -74,6 +74,7 @@ func (c *RunController) recordFailedResult(ctx context.Context, stage spawnStage
 
 // admitDispatchResult logs the stage and gates advancement on exit code 0.
 func (c *RunController) admitDispatchResult(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult) bool {
+	exitCode := dispatchResult.ExitCode
 	entry := StageLog{
 		EntityKey: stage.key,
 		Status:    stage.status,
@@ -81,7 +82,7 @@ func (c *RunController) admitDispatchResult(ctx context.Context, stage spawnStag
 		AgentType: stage.action.AgentType,
 		Provider:  stage.action.Provider,
 		Duration:  dispatchResult.Duration,
-		ExitCode:  dispatchResult.ExitCode,
+		ExitCode:  &exitCode,
 	}
 	if dispatchResult.ExitCode == 0 && stage.opts.EntityType != string(models.EntityTypeQuestion) {
 		entry.OutputSummary = dispatchResult.Stdout

@@ -243,17 +243,26 @@ func (c *RunController) stageAction(ctx context.Context, stage stageRun, vars ma
 	}
 	if stage.opts.Progress != nil {
 		provider := action.Provider
-		if stage.opts.DryRun {
-			provider = dryRunProviderLabel(provider)
+		wouldDispatch := action.Action == config.ActionSpawnAgent || action.Action == config.ActionCheckOrResume
+		if stage.opts.DryRun && wouldDispatch {
+			provider = c.dryRunProviderLabel(provider)
 		}
 		stage.opts.Progress(RunProgress{
-			Iteration: iteration,
-			EntityKey: stage.key,
-			Status:    stage.status,
-			Phase:     "action",
-			Action:    action.Action,
-			AgentType: action.AgentType,
-			Provider:  provider,
+			Iteration:     iteration,
+			EntityKey:     stage.key,
+			Status:        stage.status,
+			Phase:         "action",
+			Action:        action.Action,
+			AgentType:     action.AgentType,
+			Provider:      provider,
+			Simulated:     stage.opts.DryRun,
+			WouldDispatch: stage.opts.DryRun && wouldDispatch,
+			RouteAvailability: func() string {
+				if stage.opts.DryRun && wouldDispatch {
+					return "not_checked"
+				}
+				return ""
+			}(),
 		})
 	}
 	return action, true
@@ -271,6 +280,7 @@ func (c *RunController) handleAction(ctx context.Context, stage stageRun, loop *
 			EntityKey: key,
 			Status:    status,
 			Action:    action.Action,
+			Simulated: true,
 			Duration:  time.Since(stage.stageStart),
 		})
 		result.StagesCompleted++
