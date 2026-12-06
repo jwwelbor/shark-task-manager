@@ -25,7 +25,7 @@ func TestTC008_RunRoutePreflightThroughCLI(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, db := tc008Fixture(t, binary, tc.provider, tc.model)
-			c.recordWorkers(t, "", "", "7")
+			tc008InstallOnly(t, c, tc.executable)
 			out, stderr, err := c.command(t, "run", "T-E01-F01-001")
 			require.NoError(t, err, "%s %s", out, stderr)
 			require.Equal(t, []string{tc.executable}, c.launches(t))
@@ -41,6 +41,45 @@ func TestTC008_RunRoutePreflightThroughCLI(t *testing.T) {
 			c.requireLaunchArguments(t, b119Attempt{executable: tc.executable, model: tc.model})
 		})
 	}
+}
+
+// TC-008 partitions the executable search path for every production alias.
+// A sibling-only PATH exposes a preflight that probes a different dispatcher.
+func TestTC008_SiblingExecutableDoesNotSatisfySelectedRoute(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	for _, tc := range []struct{ name, provider, selected, sibling string }{
+		{"default", "", "claude", "codex"},
+		{"anthropic", "anthropic", "claude", "codex"},
+		{"openai", "openai", "codex", "claude"},
+		{"codex", "codex", "codex", "claude"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, db := tc008Fixture(t, binary, tc.provider, "route-model")
+			tc008InstallOnly(t, c, tc.sibling)
+			out, stderr, err := c.command(t, "run", "T-E01-F01-001")
+			require.Error(t, err, "%s %s", out, stderr)
+			require.Contains(t, strings.ToLower(string(out)+stderr), tc.selected)
+			require.Zero(t, tc008Claims(t, db), "sibling executable cannot authorize a claim")
+			require.Empty(t, c.launches(t))
+		})
+	}
+}
+
+// No host executables are visible: the provider observer uses shell builtins
+// and invokes the built Shark binary by absolute path to inspect the live claim.
+func tc008InstallOnly(t *testing.T, c b119CLI, executable string) {
+	t.Helper()
+	for _, name := range []string{"claude", "codex"} {
+		require.NoError(t, os.Remove(filepath.Join(c.recorder, name)))
+	}
+	script := `#!/bin/sh
+printf '%s\n' "${0##*/}" >> "$B119_LAUNCH_DIR/providers"
+"$B119_SHARK" --db "$B119_DB" --json claims > "$B119_LAUNCH_DIR/claims"
+printf '%s\000' "$@" > "$B119_LAUNCH_DIR/argv"
+exit 7
+`
+	require.NoError(t, os.WriteFile(filepath.Join(c.recorder, executable), []byte(script), 0700))
+	t.Setenv("PATH", c.recorder)
 }
 
 func TestTC008_BlockedRoutesBeforeClaim(t *testing.T) {
