@@ -14,6 +14,28 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
+// parentFileCheckFailure represents the deterministic file-check rejection as
+// the existing structured blocker shape consumed by bug rework decisions.
+func parentFileCheckFailure(entityKey string, check bugFileCheckResult) *gateresult.GateResult {
+	message := "The baseline-relative Go file-length precheck failed; review dispatch is blocked."
+	if check.Output != "" {
+		message += " " + check.Output
+	}
+	return &gateresult.GateResult{
+		SchemaVersion: 1,
+		Summary:       truncateUTF8(message, gateresult.SummaryMaxBytes),
+		Findings: []gateresult.Finding{{
+			Severity:         "blocker",
+			ClassKey:         "deterministic-precheck",
+			ClassStatement:   "Changed Go source exceeds the Craft Rubric file-length limit or the check could not run.",
+			Fingerprint:      bugFileLengthCheckName,
+			AffectedIDs:      []string{entityKey},
+			EvidencePointers: []string{bugFileLengthCheckName},
+			Disposition:      gateresult.DispositionOpen,
+		}},
+	}
+}
+
 // bugRecurrenceRecord is the retained instance evidence a successor review
 // cites when a new fingerprint appears inside a completed sweep's scope.
 type bugRecurrenceRecord struct {
@@ -57,6 +79,10 @@ func verifyBugRecurrence(ctx context.Context, req gatepersist.Request, history g
 	if err != nil {
 		return fmt.Errorf("recurrence history unavailable: %w", err)
 	}
+	return verifyBugOccurrences(req, occurrences, prior, unsupported)
+}
+
+func verifyBugOccurrences(req gatepersist.Request, occurrences []bugOccurrence, prior []bugPriorSweep, unsupported map[string]map[string]bool) error {
 	for _, occurrence := range occurrences {
 		if err := rejectUnsupportedCitation(req, occurrence, unsupported); err != nil {
 			return err
@@ -121,15 +147,10 @@ func acceptedBugSweeps(ctx context.Context, req gatepersist.Request, history gat
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
 	var out []bugPriorSweep
 	for _, entry := range entries {
-		if entry == nil || entry.Notes == nil {
+		if entry == nil || entry.Notes == nil || !isCodeReviewTransitionNote(*entry.Notes) {
 			continue
 		}
-		match := bugGateTransitionNote.FindStringSubmatch(*entry.Notes)
-		if match == nil || match[1] != "code_review" {
-			continue
-		}
-		fields := strings.Fields(*entry.Notes)
-		runID, digest := fields[5], fields[7]
+		runID, digest := bugGateRunAndDigest(*entry.Notes)
 		sweeps, bad, err := appliedRunSweeps(parent, req, runID, digest)
 		if err != nil {
 			return nil, nil, err
@@ -147,29 +168,23 @@ func acceptedBugSweeps(ctx context.Context, req gatepersist.Request, history gat
 	return out, unsupported, nil
 }
 
+func isCodeReviewTransitionNote(note string) bool {
+	match := bugGateTransitionNote.FindStringSubmatch(note)
+	return match != nil && match[1] == "code_review"
+}
+
+func bugGateRunAndDigest(note string) (string, string) {
+	fields := strings.Fields(note)
+	return fields[5], fields[7]
+}
+
 func appliedRunSweeps(parent string, req gatepersist.Request, runID, digest string) ([]gateresult.DefectClassSweep, []string, error) {
-	dir, err := gaterun.RunDir(parent, runID)
+	dir, data, accepted, err := readAcceptedRunReceipt(parent, req, runID, digest)
 	if err != nil {
 		return nil, nil, err
 	}
-	state, exists, err := gaterun.LoadOperationState(dir)
-	if err != nil || !exists {
-		return nil, nil, fmt.Errorf("accepted run %s operation state is unavailable", runID)
-	}
-	if state.PersistenceState != gaterun.PersistenceStateTransitioned || state.OperationDigest != digest || !strings.EqualFold(state.EntityKey, req.EntityKey) {
+	if !accepted {
 		return nil, nil, nil // not an accepted, applied result: it supplies no authority
-	}
-	data, exists, err := gaterun.ReadResult(dir)
-	if err != nil || !exists {
-		return nil, nil, fmt.Errorf("accepted run %s result is unavailable", runID)
-	}
-	identity, exists, err := gaterun.ReadIdentity(dir)
-	if err != nil || !exists {
-		return nil, nil, fmt.Errorf("accepted run %s identity is unavailable", runID)
-	}
-	computed, err := gaterun.ComputeBoundOperationDigest(req.EntityKey, string(req.EntityType), "code_review", "code_review", data, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
-	if err != nil || computed != digest {
-		return nil, nil, fmt.Errorf("accepted run %s result does not match its receipt", runID)
 	}
 	envelope, err := workercontrol.Decode(data)
 	if err != nil {
@@ -196,6 +211,44 @@ func appliedRunSweeps(parent string, req gatepersist.Request, runID, digest stri
 		}
 	}
 	return complete, bad, nil
+}
+
+func readAcceptedRunReceipt(parent string, req gatepersist.Request, runID, digest string) (string, []byte, bool, error) {
+	dir, err := gaterun.RunDir(parent, runID)
+	if err != nil {
+		return "", nil, false, err
+	}
+	state, exists, err := gaterun.LoadOperationState(dir)
+	if err != nil || !exists {
+		return "", nil, false, fmt.Errorf("accepted run %s operation state is unavailable", runID)
+	}
+	if !isAcceptedAppliedRun(state, req.EntityKey, digest) {
+		return dir, nil, false, nil
+	}
+	data, exists, err := gaterun.ReadResult(dir)
+	if err != nil || !exists {
+		return "", nil, false, fmt.Errorf("accepted run %s result is unavailable", runID)
+	}
+	if err := verifyAcceptedRunIdentity(dir, req, runID, digest, data); err != nil {
+		return "", nil, false, err
+	}
+	return dir, data, true, nil
+}
+
+func isAcceptedAppliedRun(state *gaterun.OperationState, entityKey, digest string) bool {
+	return state.PersistenceState == gaterun.PersistenceStateTransitioned && state.OperationDigest == digest && strings.EqualFold(state.EntityKey, entityKey)
+}
+
+func verifyAcceptedRunIdentity(dir string, req gatepersist.Request, runID, digest string, data []byte) error {
+	identity, exists, err := gaterun.ReadIdentity(dir)
+	if err != nil || !exists {
+		return fmt.Errorf("accepted run %s identity is unavailable", runID)
+	}
+	computed, err := gaterun.ComputeBoundOperationDigest(req.EntityKey, string(req.EntityType), "code_review", "code_review", data, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
+	if err != nil || computed != digest {
+		return fmt.Errorf("accepted run %s result does not match its receipt", runID)
+	}
+	return nil
 }
 
 func sitePath(site string) string {

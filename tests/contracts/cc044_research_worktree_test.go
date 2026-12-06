@@ -119,6 +119,7 @@ func TestBugRejectsIncompatibleResearchAndRenamedGateBeforeAdvancement(t *testin
 }
 
 func TestBugResearchRiderAdvanceUsesWorkerWorkdir(t *testing.T) {
+	installResearchPreflightProvider(t)
 	binary := buildB106ContractShark(t)
 	project := t.TempDir()
 	initCC044Baseline(t, project)
@@ -223,6 +224,7 @@ func TestBugSelfReworkAliasStopsAndRetires(t *testing.T) {
 }
 
 func TestNonBugWorktreeAndWorkdirRetainsExistingBehavior(t *testing.T) {
+	installResearchPreflightProvider(t)
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	require.NoError(t, err)
 	binary := filepath.Join(t.TempDir(), "shark")
@@ -239,6 +241,33 @@ func TestNonBugWorktreeAndWorkdirRetainsExistingBehavior(t *testing.T) {
 		out, err = cmd.CombinedOutput()
 		require.NoError(t, err, string(out))
 	}
+}
+
+func installResearchPreflightProvider(t *testing.T) {
+	t.Helper()
+	fakeBin := t.TempDir()
+	require.NoError(t, writeResearchPreflightProviders(fakeBin))
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// writeResearchPreflightProviders installs discovery-only shims. They make
+// route readiness independent of host CLIs and fail if any test unexpectedly
+// executes a provider. Tests that need provider execution install local fakes.
+func writeResearchPreflightProviders(fakeBin string) error {
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{"claude.exe", "codex.exe"} {
+			if err := os.WriteFile(filepath.Join(fakeBin, name), nil, 0o600); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, name := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(fakeBin, name), []byte("#!/bin/sh\nprintf 'unexpected provider execution: %s\\n' \"$0\" >&2\nexit 97\n"), 0o700); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func TestBugResearchCLIRejectsUncommittedProjectReport(t *testing.T) {

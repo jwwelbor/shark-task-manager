@@ -60,7 +60,7 @@ func (s *runInvocation) preflightAndClaim(ctx context.Context) (bool, error) {
 	if block != nil {
 		return true, s.pause(status, block)
 	}
-	lease, qblock, status, err := acquireRunLeaseForRunnableAction(ctx, w.transitioner, w.actionSvc, w.blocker, s.entityType, s.key, runDryRun, s.harness)
+	lease, qblock, status, err := acquireRunLeaseForRunnableAction(ctx, w.transitioner, w.actionSvc, w.blocker, s.entityType, s.key, runDryRun, s.harness, w.dispatchers)
 	if err != nil {
 		return true, fmt.Errorf("claim %s before run: %w", s.key, err)
 	}
@@ -119,7 +119,7 @@ func (s *runInvocation) runChild(ctx context.Context, childType, key string, chi
 	if block != nil {
 		return &runner.RunResult{EntityKey: key, FinalStatus: status, Outcome: "paused", QuestionBlock: block}, nil
 	}
-	lease, qblock, status, err := acquireCascadeChildLease(ctx, t, childActionSvc, w.blocker, childType, key, childOpts)
+	lease, qblock, status, err := acquireCascadeChildLease(ctx, t, childActionSvc, w.blocker, childType, key, childOpts, w.dispatchers)
 	if err != nil {
 		if errors.Is(err, claimrepo.ErrAlreadyClaimed) {
 			return &runner.RunResult{EntityKey: key, Outcome: "paused", Error: fmt.Sprintf("cascade child %s %s is already claimed", childType, key)}, nil

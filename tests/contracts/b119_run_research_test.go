@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,7 @@ func newB119CLIAt(t *testing.T, binary, featureConfig, root, projectPath, status
 	require.NoError(t, err)
 	c.report, err = filepath.Rel(parent, paths.Report)
 	require.NoError(t, err)
+	installPreflightOnlyProviders(t, c.recorder)
 	t.Setenv("PATH", c.recorder+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("B119_LAUNCH_DIR", c.recorder)
 	t.Setenv("B119_WORKER_REPORT", c.report)
@@ -82,6 +84,22 @@ func newB119CLIAt(t *testing.T, binary, featureConfig, root, projectPath, status
 	t.Setenv("B119_PARENT", c.dir)
 	t.Setenv("B119_DB", c.dbPath)
 	return c
+}
+
+// installPreflightOnlyProviders lets fixture runs pass local route readiness
+// without depending on a provider CLI installed on the developer or CI host.
+// Tests that exercise a real fake-worker dispatch replace these shims in
+// recordWorkers; an unexpected dispatch fails instead of reaching the host.
+func installPreflightOnlyProviders(t *testing.T, binDir string) {
+	t.Helper()
+	for _, name := range []string{"claude", "codex"} {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+			require.NoError(t, os.WriteFile(filepath.Join(binDir, name), nil, 0o600))
+			continue
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte("#!/bin/sh\nexit 97\n"), 0o700))
+	}
 }
 
 func b119Write(t *testing.T, root, relativePath, content string) {

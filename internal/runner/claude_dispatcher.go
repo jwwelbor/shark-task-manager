@@ -52,19 +52,29 @@ func (d *ClaudeDispatcher) BuildCommand(input DispatchInput) (string, error) {
 	return joinCommand("claude", buildClaudeArgs(input))
 }
 
+// Preflight checks the same executable and model-selector command shape used
+// by Dispatch, without starting a worker process.
+func (d *ClaudeDispatcher) Preflight(model string) error {
+	lookPath := d.lookPathFunc
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	if _, err := lookPath("claude"); err != nil {
+		return &ToolNotFoundError{Tool: "claude"}
+	}
+	if _, err := d.BuildCommand(DispatchInput{Model: model}); err != nil {
+		return fmt.Errorf("construct claude model selector: %w", err)
+	}
+	return nil
+}
+
 // Dispatch validates the claude binary is on PATH, builds the command with all
 // required flags, executes it, and returns the result.
 //
 // Context cancellation kills the subprocess via exec.CommandContext semantics.
 func (d *ClaudeDispatcher) Dispatch(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-	lookPath := d.lookPathFunc
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-
-	// Validate claude binary availability at dispatch time (REQ-F01-006)
-	if _, err := lookPath("claude"); err != nil {
-		return nil, &ToolNotFoundError{Tool: "claude"}
+	if err := d.Preflight(input.Model); err != nil {
+		return nil, err
 	}
 
 	args := buildClaudeArgs(input)

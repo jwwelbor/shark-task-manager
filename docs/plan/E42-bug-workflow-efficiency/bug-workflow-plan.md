@@ -43,9 +43,9 @@ Build on these; do not reimplement them.
 
 Independent, cheap, and alone would have prevented the B108 R42→R43 loop.
 
-1. **A1.** Add a baseline-relative file-length check using the rubric limit (500 lines, test files included). It fails a changed file the candidate pushes past 500, or one that grows while already over 500. Untouched or shrinking legacy files pass. Expose it as a `make` target that takes the baseline commit. Do not add it to `make lint`, which has no baseline and would fail on the 213 existing files.
-2. **A2.** Call that target before the full suite and before dispatching code review: from the development prompt's pre-handoff checks and from Rider's launch step (`skills/shark-rider/verbs/run.md`). A failure routes through the existing `fail` outcome with the check output as evidence and dispatches no reviewer. Do not add a step-level config field unless the prompt route proves insufficient.
-3. **A3.** Before launch, verify the step's configured `provider` and `model` (workflow YAML) are available, using native Shark's existing fallback configuration. A missing route blocks before claim. Host fallback rules in `.claude/rules/` are Rider's concern, not native Shark's.
+1. **A1.** Add a baseline-relative Go-source file-length check using the rubric limit (500 lines, Go test files included). The candidate includes staged, unstaged, and untracked Go source in the worktree; non-code artifacts are excluded by the Craft Rubric. It fails a changed Go file the candidate pushes past 500, or one that grows while already over 500. Unchanged or shrinking legacy Go files pass. Build the candidate tree with a temporary index that leaves the caller's real index untouched. Expose it as a `make` target that takes the baseline commit. Do not add it to `make lint`, which has no baseline and would fail on the 213 existing files.
+2. **A2.** Call that target in the development prompt before the full suite. Native result admission repeats it for successful bug development-to-review results and parent-routes failures through the existing `fail` outcome with check evidence before any reviewer can be dispatched. Rider independently runs the check before applying a successful development result. Do not add a step-level config field unless the prompt route proves insufficient.
+3. **A3.** Before claim, resolve the workflow provider through native Shark's actual dispatcher mapping, verify the selected CLI executable, and construct the configured model selector with that dispatcher. Fail before claim for an unsupported route, missing executable, or unconstructible selector. Native Shark has no shared account/deployment availability API, so do not claim remote model availability. Host fallback rules in `.claude/rules/` are Rider's concern, not native Shark's.
 
 **Done when:** a candidate that grows a test file from 498 to 508 lines fails the pre-check with zero reviewer dispatches, in native Shark and Rider, and a candidate that edits `internal/db/db.go` without growing it passes.
 
@@ -155,7 +155,7 @@ Story points; nothing above 3.
 | --- | --- | --- | --- | --- |
 | A1 | Baseline-relative file-length check + make target | 2 | — | Feature A task |
 | A2 | Call it from the development prompt and Rider before review | 2 | A1 | Feature A task |
-| A3 | Provider/model availability before launch | 2 | — | Feature A task |
+| A3 | Preflight the selected local provider route before launch | 2 | — | Feature A task |
 | C1 | Progress rule derived from gate results | 3 | — | Feature C task |
 | C2 | Goal-change pause, `rework_limit` ceiling, resume reset | 3 | C1 | Feature C task |
 | C3 | Expose in `shark next` / apply-result; Rider honors it | 2 | C1, C2 | Feature C task |

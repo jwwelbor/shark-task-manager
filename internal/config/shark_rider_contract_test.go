@@ -49,20 +49,16 @@ func TestSharkRiderHostContract(t *testing.T) {
 		"docs/product/progress.md",
 	})
 
+	assertProgressTemplateContract(t, root)
+}
+
+func assertProgressTemplateContract(t *testing.T, root string) {
+	t.Helper()
 	template := readContractFile(t, root, "file_templates", "progress.md")
 	assertContainsAll(t, template, "progress template", []string{
-		"schema_version: 2",
-		"estate:",
-		"initiative_posture:",
-		"product_design_scope:",
-		"brownfield_depth:",
-		"architecture_state:",
-		"stack_summary:",
-		"artifact_paths:",
-		"last_refreshed:",
-		"[~]",
-		"## Cross-Epic Integration Map",
-		"## Decision Log",
+		"schema_version: 2", "estate:", "initiative_posture:", "product_design_scope:",
+		"brownfield_depth:", "architecture_state:", "stack_summary:", "artifact_paths:",
+		"last_refreshed:", "[~]", "## Cross-Epic Integration Map", "## Decision Log",
 	})
 }
 
@@ -95,11 +91,16 @@ func TestSharkRiderConsultModesAreRegistered(t *testing.T) {
 		"`/shark-rider consult <agent> [referent]` → resolve with `shark agent list --json`, "+
 		"load via `shark agent get`, and continue the conversation in the persona's voice; "+
 		"read-only by default → `verbs/consult.md` |")
+	assertDelegatedConsultMode(t, skill)
+	assert.Contains(t, skill, "A failed\npersona lookup must list `shark agent list --all` and stop before persona\nadoption or dispatch.")
+}
+
+func assertDelegatedConsultMode(t *testing.T, skill string) {
+	t.Helper()
 	assert.Contains(t, skill, "| Request delegated agent advice | "+
 		"`/shark-rider consult-agent <agent> [referent]` → resolve the shared request, "+
-		"launch one bounded host subagent only with enforced read-only permissions, then review and synthesize its advice; otherwise direct to inline consult → "+
+		"launch one bounded host subagent, preferably with enforced read-only permissions, then review and synthesize its advice → "+
 		"`verbs/consult-agent.md` |")
-	assert.Contains(t, skill, "A failed\npersona lookup must list `shark agent list --all` and stop before persona\nadoption or dispatch.")
 }
 
 func TestSharkRiderInlineConsultContract(t *testing.T) {
@@ -128,7 +129,7 @@ func TestSharkRiderDelegatedConsultContract(t *testing.T) {
 	assert.Contains(t, delegated, "If there are **no args** or the only arg is `help`")
 	assert.Contains(t, delegated, "skills/shark-rider/context/consult-role-guide.md` verbatim")
 	assert.Contains(t, delegated, "Then **STOP**. Do not treat `help` as an agent name.")
-	assert.Contains(t, delegated, "bounded host subagent when the host can\nenforce read-only permissions")
+	assert.Contains(t, delegated, "launch a\nhost subagent using the strongest suitable model currently available")
 	assert.Contains(t, delegated, "Select and launch a suitable subagent")
 	assert.Contains(t, delegated, "skills/shark-rider/context/consult-request-resolution.md` with the arguments")
 	assert.Contains(t, delegated, "The requested question or decision and the resolved referent.")
@@ -138,11 +139,11 @@ func TestSharkRiderDelegatedConsultContract(t *testing.T) {
 	assert.Contains(t, delegated, "state, launch other agents, or perform implementation.")
 	assert.Contains(t, delegated, "The expected response: a concrete recommendation, its reasoning and evidence,")
 	assert.Contains(t, delegated, "assumptions or uncertainty, and any follow-up needed from the parent.")
-	assert.Contains(t, delegated, "Require a host-provided read-only sandbox or tool profile")
+	assert.Contains(t, delegated, "Prefer a host-provided read-only sandbox or tool profile")
 	assert.Contains(t, delegated, "prevents workspace\nwrites, Shark mutations, and nested dispatch.")
-	assert.Contains(t, delegated, "do not launch the subagent")
-	assert.Contains(t, delegated, "A prompt instruction alone does not count as an enforced")
-	assert.Contains(t, delegated, "If no suitable host subagent, model, or enforced read-only profile is available,")
+	assert.Contains(t, delegated, "If enforcement is unavailable, still launch a suitable\nsubagent with the advisory scope below.")
+	assert.Contains(t, delegated, "a prompt instruction is not an enforced sandbox.")
+	assert.Contains(t, delegated, "If no suitable host subagent or model is available,")
 	assert.Contains(t, delegated, "does **not** mutate Shark state")
 	assertConsultRoleGuide(t, guide)
 	assertConsultRequestResolution(t, resolution)

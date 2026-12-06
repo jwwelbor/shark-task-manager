@@ -4,7 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -92,7 +96,7 @@ func acquireRunLease(ctx context.Context, entityType, entityKey, claimedBy strin
 // top-level and cascade runs. It intentionally reads the unpopulated action:
 // deciding whether a lease is needed must not render Question responder
 // placeholders (or derive a responder) for a non-dispatch checkpoint.
-func acquireRunLeaseForRunnableAction(ctx context.Context, transitioner runner.EntityTransitioner, actionSvc config.ActionService, blocker questionBlockChecker, entityType, entityKey string, dryRun bool, harnessOverride services.HarnessIdentity) (*activeRunLease, *services.QuestionBlock, string, error) {
+func acquireRunLeaseForRunnableAction(ctx context.Context, transitioner runner.EntityTransitioner, actionSvc config.ActionService, blocker questionBlockChecker, entityType, entityKey string, dryRun bool, harnessOverride services.HarnessIdentity, dispatcherMaps ...map[string]runner.AgentDispatcher) (*activeRunLease, *services.QuestionBlock, string, error) {
 	nextInfo, err := transitioner.GetNextStatus(ctx, entityKey)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("get status for %s before run claim: %w", entityKey, err)
@@ -114,8 +118,11 @@ func acquireRunLeaseForRunnableAction(ctx context.Context, transitioner runner.E
 	if err != nil {
 		return nil, nil, nextInfo.CurrentStatus, fmt.Errorf("get action for %s before run claim: %w", entityKey, err)
 	}
-	if workflowAction == nil || runActionDoesNotDispatch(workflowAction.Action) {
+	if !workflowActionDispatches(workflowAction) {
 		return nil, nil, nextInfo.CurrentStatus, nil
+	}
+	if err := preflightActionRouteBeforeClaim(workflowAction, dispatcherMaps, entityType, entityKey); err != nil {
+		return nil, nil, nextInfo.CurrentStatus, err
 	}
 
 	claimedBy, err := runClaimedBy(ctx, entityType, entityKey)
@@ -126,12 +133,78 @@ func acquireRunLeaseForRunnableAction(ctx context.Context, transitioner runner.E
 	return lease, nil, nextInfo.CurrentStatus, err
 }
 
+func workflowActionDispatches(action *config.OrchestratorAction) bool {
+	return action != nil && !runActionDoesNotDispatch(action.Action)
+}
+
+func preflightActionRouteBeforeClaim(action *config.OrchestratorAction, dispatcherMaps []map[string]runner.AgentDispatcher, entityType, entityKey string) error {
+	if len(dispatcherMaps) == 0 {
+		return nil
+	}
+	if err := preflightRunnableActionRoute(action, dispatcherMaps[0]); err != nil {
+		return fmt.Errorf("preflight provider route for %s %s before claim: %w", entityType, entityKey, err)
+	}
+	return nil
+}
+
 // acquireCascadeChildLease forwards the child run options used by the real
 // cascade closure into the shared runnable-action lease preflight. Keeping the
 // forwarding at this boundary makes the child harness identity testable without
 // introducing a duplicate, test-only cascade implementation.
-func acquireCascadeChildLease(ctx context.Context, transitioner runner.EntityTransitioner, actionSvc config.ActionService, blocker questionBlockChecker, entityType, entityKey string, opts runner.RunOptions) (*activeRunLease, *services.QuestionBlock, string, error) {
-	return acquireRunLeaseForRunnableAction(ctx, transitioner, actionSvc, blocker, entityType, entityKey, opts.DryRun, opts.HarnessOverride)
+func acquireCascadeChildLease(ctx context.Context, transitioner runner.EntityTransitioner, actionSvc config.ActionService, blocker questionBlockChecker, entityType, entityKey string, opts runner.RunOptions, dispatcherMaps ...map[string]runner.AgentDispatcher) (*activeRunLease, *services.QuestionBlock, string, error) {
+	return acquireRunLeaseForRunnableAction(ctx, transitioner, actionSvc, blocker, entityType, entityKey, opts.DryRun, opts.HarnessOverride, dispatcherMaps...)
+}
+
+func preflightRunnableActionRoute(action *config.OrchestratorAction, dispatchers map[string]runner.AgentDispatcher) error {
+	dispatcher, ok := dispatchers[action.Provider]
+	if !ok || dispatcher == nil {
+		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=unresolved: no dispatcher configured", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model))
+	}
+	preflighter, ok := dispatcher.(runner.DispatchPreflighter)
+	if !ok {
+		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s: dispatcher does not support local preflight", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()))
+	}
+	if err := preflighter.Preflight(action.Model); err != nil {
+		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s effective_model=%s: %s", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()), routeDiagnosticValue(action.Model), routeDiagnosticText(err.Error()))
+	}
+	return nil
+}
+
+var routeCredentialTextPatterns = []*regexp.Regexp{
+	// Authorization values may span folded or malformed lines; discard the
+	// untrusted error remainder while preserving route fields formatted outside it.
+	regexp.MustCompile(`(?is)\bauthorization\b\s*[:=].*`),
+	regexp.MustCompile(`(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)\b\s*[:=]\s*[^\s,;]+`),
+	regexp.MustCompile(`(?i)\bbearer\s+[^\s,;]+`),
+	regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16})\b`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`),
+}
+
+func routeDiagnosticText(value string) string {
+	for _, pattern := range routeCredentialTextPatterns {
+		value = pattern.ReplaceAllStringFunc(value, func(secret string) string {
+			if keyValue := strings.IndexAny(secret, "=:"); keyValue >= 0 {
+				return strings.TrimSpace(secret[:keyValue]) + "=<redacted>"
+			}
+			if strings.HasPrefix(strings.ToLower(secret), "bearer") {
+				return "Bearer <redacted>"
+			}
+			return "<redacted>"
+		})
+	}
+	return value
+}
+
+func routeDiagnosticValue(value string) string {
+	value = routeDiagnosticText(strings.TrimSpace(value))
+	if len(value) > 128 {
+		value = value[:128]
+		for !utf8.ValidString(value) && len(value) > 0 {
+			value = value[:len(value)-1]
+		}
+		value += "..."
+	}
+	return strconv.Quote(value)
 }
 
 func runActionDoesNotDispatch(action string) bool {

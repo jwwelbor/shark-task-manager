@@ -7,11 +7,13 @@ package runner
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +24,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
@@ -59,6 +62,7 @@ type reworkRig struct {
 	coordinator *gatepersist.Coordinator
 	runs        int
 	planRef     string
+	baseline    string
 	workdir     string
 	// gateMoves counts transitions the gate coordinator applied.
 	gateMoves     int
@@ -119,6 +123,16 @@ func reworkRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	reworkGit(t, dir, "init", "-q")
+	_, sourceFile, _, ok := runtime.Caller(0)
+	require.True(t, ok, "locate rework rig source file")
+	root := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "..", ".."))
+	for _, relative := range []string{"Makefile", "go.mod", filepath.Join("scripts", "check_file_length.go")} {
+		data, readErr := os.ReadFile(filepath.Join(root, relative))
+		require.NoError(t, readErr)
+		target := filepath.Join(dir, relative)
+		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+		require.NoError(t, os.WriteFile(target, data, 0o644))
+	}
 	reworkWrite(t, dir, "source.txt", "one\n")
 	reworkGit(t, dir, "add", "-A")
 	reworkGit(t, dir, "commit", "-qm", "base")
@@ -219,6 +233,11 @@ func (rig *reworkRig) render(status, outcome, summary string) string {
 	if rig.level == workflow.LevelBug && status == "plan_review" && outcome == "pass" {
 		return reworkEnvelope(outcome, summary, rig.planRef)
 	}
+	if rig.level == workflow.LevelBug && status == "development" && outcome == "pass" {
+		baseline, err := json.Marshal(workercontrol.EvidenceRef{Kind: "bug_review_baseline", Pointer: rig.baseline})
+		require.NoError(rig.t, err)
+		return reworkEnvelope(outcome, summary, string(baseline))
+	}
 	return reworkEnvelope(outcome, summary)
 }
 
@@ -232,6 +251,7 @@ func (rig *reworkRig) commitPlan() {
 	plan := []byte("repair plan\n")
 	commitTestBugPlan(rig.t, rig.repo, "docs/plan/bugs/plan.md", plan)
 	rig.planRef = fmt.Sprintf(`{"kind":"bug_repair_plan","pointer":"docs/plan/bugs/plan.md","summary":"sha256:%x"}`, sha256.Sum256(plan))
+	rig.baseline = reworkGit(rig.t, rig.repo, "rev-parse", "HEAD")
 }
 
 // script fails the named step with the named outcome and passes every other.
