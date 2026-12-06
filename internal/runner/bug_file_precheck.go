@@ -82,7 +82,6 @@ func populateBugFileIdentity(result *bugFileCheckResult, checked filelength.Resu
 	if checked.InventoryComplete {
 		result.ChangedFiles = strconv.Itoa(checked.ChangedFiles)
 	}
-	result.Passed = result.CandidateTree != "" && result.CandidateTree != "unavailable" && result.ChangedFiles != "unknown"
 }
 
 func bugFileCheckReason(err error) (string, *filelength.LimitExceededError) {
