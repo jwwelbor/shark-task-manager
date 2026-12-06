@@ -66,6 +66,9 @@ func Run(ctx context.Context, root, baseline, candidate string) (Result, error) 
 		return result, err
 	}
 	result.Baseline = base
+	if err := validateAncestry(ctx, root, base, candidate); err != nil {
+		return result, err
+	}
 	tree, err := candidateTree(ctx, root, base, candidate)
 	if err != nil {
 		return result, err
@@ -91,6 +94,29 @@ func Run(ctx context.Context, root, baseline, candidate string) (Result, error) 
 func validateInput(root, baseline string) error {
 	if strings.TrimSpace(root) == "" || !fullObjectID.MatchString(baseline) {
 		return fmt.Errorf("invalid baseline reference: expected a full commit object ID and repository root")
+	}
+	return nil
+}
+
+func validateAncestry(ctx context.Context, root, baseline, candidate string) error {
+	ref := candidate
+	if ref == "WORKTREE" {
+		ref = "HEAD"
+	}
+	resolved, err := resolveCommit(ctx, root, ref, "candidate")
+	if candidate == "WORKTREE" {
+		out, headErr := git(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
+		if headErr != nil {
+			return fmt.Errorf("invalid candidate reference: %w", headErr)
+		}
+		resolved = strings.TrimSpace(string(out))
+		err = nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := git(ctx, root, "merge-base", "--is-ancestor", baseline, resolved); err != nil {
+		return fmt.Errorf("invalid baseline reference: baseline is not an ancestor of candidate: %w", err)
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/filelength"
 )
@@ -71,10 +72,7 @@ func TestBaselineRelativeLimitPartitions(t *testing.T) {
 }
 
 func TestCheckUsesBaselineAndCandidateBlobs(t *testing.T) {
-	dir := t.TempDir()
-	gitTest(t, dir, "init", "-q")
-	gitTest(t, dir, "config", "user.email", "test@example.com")
-	gitTest(t, dir, "config", "user.name", "Test")
+	dir := initGitRepo(t)
 	base := strings.Repeat("line\n", 501)
 	writeTestFile(t, dir, "legacy file.go", base)
 	gitTest(t, dir, "add", "--", ".")
@@ -91,7 +89,7 @@ func TestCheckUsesBaselineAndCandidateBlobs(t *testing.T) {
 	}
 }
 
-func TestCheckRenameDeleteLegacyNewAndEmptyDiff(t *testing.T) {
+func TestTC002CheckRenameDeleteLegacyNewAndEmptyDiff(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "legacy.go", strings.Repeat("old\n", 501))
 	writeTestFile(t, dir, "delete-me.go", strings.Repeat("old\n", 501))
@@ -132,7 +130,7 @@ func TestCheckRenameDeleteLegacyNewAndEmptyDiff(t *testing.T) {
 	}
 }
 
-func TestCheckSubstantiallyRewrittenShrinkingRename(t *testing.T) {
+func TestTC002CheckSubstantiallyRewrittenShrinkingRename(t *testing.T) {
 	dir := initGitRepo(t)
 	shared := strings.Repeat("shared\n", 500)
 	writeTestFile(t, dir, filepath.Join("old", "legacy.go"), shared+strings.Repeat("old\n", 600))
@@ -152,7 +150,7 @@ func TestCheckSubstantiallyRewrittenShrinkingRename(t *testing.T) {
 	}
 }
 
-func TestCheckAmbiguousResidualGoRenamesFailClosed(t *testing.T) {
+func TestTC002CheckAmbiguousResidualGoRenamesFailClosed(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "old-a.go", strings.Repeat("old-a\n", 501))
 	writeTestFile(t, dir, "old-b.go", strings.Repeat("old-b\n", 501))
@@ -175,7 +173,7 @@ func TestCheckAmbiguousResidualGoRenamesFailClosed(t *testing.T) {
 	}
 }
 
-func TestCheckRejectsInvalidReferencesAndUnsafeDiffRecords(t *testing.T) {
+func TestTC005CheckRejectsInvalidReferencesAndUnsafeDiffRecords(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "small.go", "ok\n")
 	gitTest(t, dir, "add", "--", ".")
@@ -198,7 +196,7 @@ func TestCheckRejectsInvalidReferencesAndUnsafeDiffRecords(t *testing.T) {
 	}
 }
 
-func TestCheckTreatsAdversarialFilenameLiterally(t *testing.T) {
+func TestTC003CheckTreatsAdversarialFilenameLiterally(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "base.go", "ok\n")
 	gitTest(t, dir, "add", "--", ".")
@@ -215,7 +213,7 @@ func TestCheckTreatsAdversarialFilenameLiterally(t *testing.T) {
 	}
 }
 
-func TestWorktreeCandidateIncludesIndexWorkingTreeAndUntrackedChanges(t *testing.T) {
+func TestTC001WorktreeCandidateIncludesIndexWorkingTreeAndUntrackedChanges(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "staged.go", "before\n")
 	writeTestFile(t, dir, "unstaged.go", "before\n")
@@ -253,7 +251,9 @@ func TestWorktreeCandidateIncludesIndexWorkingTreeAndUntrackedChanges(t *testing
 			t.Errorf("worktree candidate omitted %q from %v", path, changed)
 		}
 	}
+	indexBytes := readRealIndex(t, dir)
 	out, err := runChecker(t, dir, baseline, "WORKTREE")
+	assertRealIndexUnchanged(t, dir, indexBefore, indexBytes)
 	if err == nil || !strings.Contains(string(out), "staged.go") || !strings.Contains(string(out), "candidate 501 lines") {
 		t.Fatalf("staged candidate violation was not checked: err=%v output=%s", err, out)
 	}
@@ -266,6 +266,7 @@ func TestCheckIgnoresNonGoArtifacts(t *testing.T) {
 	gitTest(t, dir, "commit", "-qm", "baseline")
 	baseline := gitTest(t, dir, "rev-parse", "HEAD")
 	writeTestFile(t, dir, "review.diff", strings.Repeat("diff line\n", 639))
+	writeTestFile(t, dir, "notes.md", strings.Repeat("documentation\n", 639))
 	if out, err := runChecker(t, dir, baseline, "WORKTREE"); err != nil {
 		t.Fatalf("oversized non-Go artifact must not be checked: %v: %s", err, out)
 	}
@@ -287,7 +288,7 @@ func TestCheckEnumeratesNestedChangedFiles(t *testing.T) {
 	}
 }
 
-func TestCheckCountsUnterminatedFragmentAndFindsLastViolation(t *testing.T) {
+func TestTC004CheckCountsUnterminatedFragmentAndFindsLastViolation(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "baseline.go", "ok\n")
 	gitTest(t, dir, "add", "--", ".")
@@ -304,7 +305,7 @@ func TestCheckCountsUnterminatedFragmentAndFindsLastViolation(t *testing.T) {
 	}
 }
 
-func TestCheckReadsOnlyChangedBlobsInLargeRepository(t *testing.T) {
+func TestTC001CheckReadsOnlyChangedBlobsInLargeRepository(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Git wrapper uses a POSIX shell")
 	}
@@ -312,8 +313,10 @@ func TestCheckReadsOnlyChangedBlobsInLargeRepository(t *testing.T) {
 	baseline := createLargeBaseline(t, dir)
 	candidate, allowedReads := commitTenChangedFiles(t, dir, baseline)
 	shimDir, readLog := installGitReadLogger(t)
+	start := time.Now()
 	out, err := runCheckerWithEnvironment(t, dir, baseline, candidate,
 		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"), "GIT_BLOB_READ_LOG="+readLog)
+	t.Logf("large fixture Make target elapsed: %s", time.Since(start))
 	if err != nil {
 		t.Fatalf("check failed: %v: %s", err, out)
 	}
@@ -395,17 +398,6 @@ func assertReadOnlyChangedBlobs(t *testing.T, readLog string, allowedReads map[s
 	}
 }
 
-func TestCheckSubprocess(t *testing.T) {
-	base := os.Getenv("E42_BASELINE")
-	if base == "" {
-		return
-	}
-	err := check(base, os.Getenv("E42_CANDIDATE"))
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func runChecker(t *testing.T, dir, baseline, candidate string) ([]byte, error) {
 	t.Helper()
 	return runCheckerWithEnvironment(t, dir, baseline, candidate)
@@ -413,9 +405,13 @@ func runChecker(t *testing.T, dir, baseline, candidate string) ([]byte, error) {
 
 func runCheckerWithEnvironment(t *testing.T, dir, baseline, candidate string, env ...string) ([]byte, error) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=TestCheckSubprocess")
+	args := []string{"check-file-length", "BASELINE=" + baseline}
+	if candidate != "WORKTREE" {
+		args = append(args, "CANDIDATE="+candidate)
+	}
+	cmd := exec.Command("make", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "E42_BASELINE="+baseline, "E42_CANDIDATE="+candidate)
+	cmd.Env = os.Environ()
 	cmd.Env = append(cmd.Env, env...)
 	return cmd.CombinedOutput()
 }
@@ -426,6 +422,8 @@ func initGitRepo(t *testing.T) string {
 	gitTest(t, dir, "init", "-q")
 	gitTest(t, dir, "config", "user.email", "test@example.com")
 	gitTest(t, dir, "config", "user.name", "Test")
+	gitTest(t, dir, "config", "core.autocrlf", "false")
+	copyCheckerFixture(t, dir)
 	return dir
 }
 

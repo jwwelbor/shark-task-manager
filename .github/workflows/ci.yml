@@ -78,6 +78,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Install make on Windows
+        if: matrix.go-os == 'windows'
+        run: choco install make --no-progress -y
+
+      - name: Test file-length target across line endings
+        run: go test ./scripts -run "^TestTC001MakeBoundaryPartitions$" -count=1
+
       - name: Test native file operations
         run: go test ./internal/fileops
 

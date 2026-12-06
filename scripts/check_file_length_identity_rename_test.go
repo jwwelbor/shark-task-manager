@@ -1,17 +1,14 @@
 package main
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/jwwelbor/shark-task-manager/internal/filelength"
 )
 
-func TestCheckAcceptsUppercaseFullCommitIDs(t *testing.T) {
+func TestTC005CheckAcceptsUppercaseFullCommitIDs(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "small.go", "package small\n")
 	gitTest(t, dir, "add", "--", ".")
@@ -20,16 +17,20 @@ func TestCheckAcceptsUppercaseFullCommitIDs(t *testing.T) {
 	upper := strings.ToUpper(baseline)
 	mixed := strings.ToUpper(baseline[:len(baseline)/2]) + baseline[len(baseline)/2:]
 
-	result, err := filelength.Run(context.Background(), dir, upper, mixed)
+	out, err := runChecker(t, dir, upper, mixed)
 	if err != nil {
 		t.Fatalf("uppercase/mixed-case full commit IDs should be accepted: %v", err)
 	}
-	if result.Baseline != baseline {
-		t.Fatalf("baseline result=%q, want canonical lowercase %q", result.Baseline, baseline)
+	if !strings.Contains(string(out), "baseline="+baseline) {
+		t.Fatalf("missing canonical baseline: %s", out)
+	}
+	out, err = runChecker(t, dir, mixed, upper)
+	if err != nil || !strings.Contains(string(out), "baseline="+baseline) {
+		t.Fatalf("mixed baseline and uppercase candidate: %v: %s", err, out)
 	}
 }
 
-func TestCheckDissimilarResidualAdditionIsNewFile(t *testing.T) {
+func TestTC002CheckDissimilarResidualAdditionIsNewFile(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "legacy.go", strings.Repeat("package legacy\n", 600))
 	gitTest(t, dir, "add", "--", ".")

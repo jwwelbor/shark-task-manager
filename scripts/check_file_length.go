@@ -10,23 +10,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/filelength"
 )
 
-type checkResult = filelength.Result
 type changedFile = filelength.ChangedFile
-
-// These wrappers keep the script's focused tests exercising the same shared
-// checker implementation used by the trusted parent admission path.
-func runCheck(baseline, candidate string) (checkResult, error) {
-	root, err := repositoryRoot()
-	if err != nil {
-		return checkResult{}, err
-	}
-	return filelength.Run(context.Background(), root, baseline, candidate)
-}
-
-func check(baseline, candidate string) error {
-	_, err := runCheck(baseline, candidate)
-	return err
-}
 
 func logicalLineCount(data []byte) int         { return filelength.LogicalLineCount(data) }
 func exceedsLimit(oldCount, newCount int) bool { return filelength.ExceedsLimit(oldCount, newCount) }
