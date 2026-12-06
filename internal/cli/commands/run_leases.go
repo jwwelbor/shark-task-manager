@@ -171,7 +171,9 @@ func preflightRunnableActionRoute(action *config.OrchestratorAction, dispatchers
 }
 
 var routeCredentialTextPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\bauthorization\b\s*[:=][^\r\n]*`),
+	// Authorization values may span folded or malformed lines; discard the
+	// untrusted error remainder while preserving route fields formatted outside it.
+	regexp.MustCompile(`(?is)\bauthorization\b\s*[:=].*`),
 	regexp.MustCompile(`(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)\b\s*[:=]\s*[^\s,;]+`),
 	regexp.MustCompile(`(?i)\bbearer\s+[^\s,;]+`),
 	regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16})\b`),

@@ -170,6 +170,7 @@ func TestRouteDiagnosticRedactsOpaqueAuthorizationValues(t *testing.T) {
 		{name: "custom scheme with route-like tail", input: "Authorization: Custom.Auth opaque-custom-secret, response=opaque-response, provider=secret-provider", secret: "opaque-custom-secret"},
 		{name: "digest parameters", input: `Authorization: Digest username="alice", realm="example", nonce="opaque-nonce", response="opaque-proof"`, secret: "opaque-proof"},
 		{name: "signature parameter", input: "Authorization: AWS4-HMAC-SHA256 Credential=id, Signature=opaque-signature", secret: "opaque-signature"},
+		{name: "folded continuation", input: "Authorization: Digest username=alice\r\n response=opaque-folded-proof", secret: "opaque-folded-proof"},
 		{name: "single value without scheme", input: "Authorization: opaque-single-secret; provider=codex", secret: "opaque-single-secret"},
 		{name: "scheme without credential", input: "Authorization: unavailable, provider=codex", secret: "unavailable"},
 	} {
@@ -189,8 +190,18 @@ func TestRouteDiagnosticRedactsOpaqueAuthorizationValues(t *testing.T) {
 	if got := routeDiagnosticText("Authorization: Custom.Auth opaque-custom-secret, provider=codex model=claude-sonnet-4"); strings.Contains(got, "provider=codex") || strings.Contains(got, "claude-sonnet-4") {
 		t.Fatalf("untrusted fields after authorization value were retained: %q", got)
 	}
-	if got := routeDiagnosticText("provider=codex model=claude-sonnet-4\nAuthorization: Digest response=opaque-proof"); got != "provider=codex model=claude-sonnet-4\nAuthorization=<redacted>" {
+	if got := routeDiagnosticText("provider=codex model=claude-sonnet-4\nAuthorization: Digest response=opaque-proof\r\n folded=opaque-proof"); got != "provider=codex model=claude-sonnet-4\nAuthorization=<redacted>" {
 		t.Fatalf("authorization line redaction changed safe preceding route details: %q", got)
+	}
+	dispatcher := &routePreflightDispatcher{preflightErr: errors.New("Authorization: Digest response=opaque-proof\r\n requested_provider=attacker model=secret")}
+	err := preflightRunnableActionRoute(&config.OrchestratorAction{Provider: "codex", Model: "claude-sonnet-4"}, map[string]runner.AgentDispatcher{"codex": dispatcher})
+	if err == nil || strings.Contains(err.Error(), "opaque-proof") || strings.Contains(err.Error(), "attacker") || strings.Contains(err.Error(), "model=secret") {
+		t.Fatalf("preflight diagnostic retained untrusted authorization tail: %v", err)
+	}
+	for _, safe := range []string{"requested_provider=\"codex\"", "requested_model=\"claude-sonnet-4\"", "effective_dispatcher=\"fixture-cli\""} {
+		if !strings.Contains(err.Error(), safe) {
+			t.Fatalf("preflight diagnostic lost trusted route detail %q: %v", safe, err)
+		}
 	}
 }
 
