@@ -281,6 +281,26 @@ func TestRunRoutePreflightSkipsProviderInDryRun(t *testing.T) {
 	}
 }
 
+func TestCheckOrResumePreflightsWithoutAcquiringNewLease(t *testing.T) {
+	var events []string
+	claims := &routePreflightClaimService{mockRunClaimService: &mockRunClaimService{}, events: &events}
+	withRunClaimSvcOverride(t, claims)
+	dispatcher := &routePreflightDispatcher{events: &events, preflightErr: errors.New("provider unavailable")}
+	actions := &config.MockActionService{GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
+		return &config.OrchestratorAction{Action: config.ActionCheckOrResume, Provider: "alias", Model: "model-x"}, nil
+	}}
+	lease, block, _, err := acquireRunLeaseForRunnableAction(
+		context.Background(), fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "code_review"}},
+		actions, nil, "task", "T-E01-F01-001", false, services.HarnessIdentity{}, map[string]runner.AgentDispatcher{"alias": dispatcher},
+	)
+	if err == nil || lease != nil || block != nil || len(claims.claims) != 0 {
+		t.Fatalf("check_or_resume must preflight without taking a new lease: lease=%#v block=%#v claims=%d err=%v", lease, block, len(claims.claims), err)
+	}
+	if strings.Join(events, ",") != "preflight" || dispatcher.preflightModel != "model-x" {
+		t.Fatalf("check_or_resume preflight events=%v model=%q", events, dispatcher.preflightModel)
+	}
+}
+
 func TestCascadeChildPreflightsItsActualWorkerRoute(t *testing.T) {
 	var events []string
 	claims := &routePreflightClaimService{mockRunClaimService: &mockRunClaimService{}, events: &events}

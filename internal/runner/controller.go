@@ -181,6 +181,10 @@ type StageLog struct {
 	// Provider is the provider used (e.g., "anthropic").
 	Provider string `json:"provider,omitempty"`
 
+	// RouteAvailability is "not_checked" when a dry run simulates a worker
+	// route without selecting or probing its dispatcher.
+	RouteAvailability string `json:"route_availability,omitempty"`
+
 	// Duration is the wall-clock time for this stage.
 	Duration time.Duration `json:"duration_ns"`
 

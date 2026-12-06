@@ -118,11 +118,11 @@ func acquireRunLeaseForRunnableAction(ctx context.Context, transitioner runner.E
 	if err != nil {
 		return nil, nil, nextInfo.CurrentStatus, fmt.Errorf("get action for %s before run claim: %w", entityKey, err)
 	}
-	if !workflowActionDispatches(workflowAction) {
-		return nil, nil, nextInfo.CurrentStatus, nil
-	}
 	if err := preflightWorkerRouteBeforeClaim(workflowAction, dispatcherMaps, entityType, entityKey, dryRun); err != nil {
 		return nil, nil, nextInfo.CurrentStatus, err
+	}
+	if !workflowActionDispatches(workflowAction) {
+		return nil, nil, nextInfo.CurrentStatus, nil
 	}
 
 	claimedBy, err := runClaimedBy(ctx, entityType, entityKey)

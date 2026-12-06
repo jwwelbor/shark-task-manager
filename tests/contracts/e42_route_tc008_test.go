@@ -119,9 +119,25 @@ func TestTC008_BlockedRoutesBeforeClaim(t *testing.T) {
 func TestTC008_DryRunAndPauseSkipProviderPreflightAndClaim(t *testing.T) {
 	binary := b119RecordingCLI(t)
 	t.Run("dry run skips route and claim", func(t *testing.T) {
-		c, db := tc008Fixture(t, binary, "unknown", "model")
+		const secret = "sk-test-THISISAFIXTURESECRET123"
+		c, db := tc008Fixture(t, binary, "api_key="+secret, "model")
 		out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
 		require.NoError(t, err, "%s %s", out, stderr)
+		var result struct {
+			Outcome string `json:"outcome"`
+			Stages  []struct {
+				Action            string `json:"action"`
+				Provider          string `json:"provider"`
+				RouteAvailability string `json:"route_availability"`
+			} `json:"stages"`
+		}
+		require.NoError(t, json.Unmarshal(out, &result))
+		require.Equal(t, "completed", result.Outcome)
+		require.NotEmpty(t, result.Stages)
+		require.Equal(t, "spawn_agent", result.Stages[0].Action)
+		require.Equal(t, "<redacted>", result.Stages[0].Provider)
+		require.Equal(t, "not_checked", result.Stages[0].RouteAvailability)
+		require.NotContains(t, string(out)+stderr, secret)
 		require.Zero(t, tc008Claims(t, db))
 		require.Empty(t, c.launches(t))
 	})

@@ -242,6 +242,10 @@ func (c *RunController) stageAction(ctx context.Context, stage stageRun, vars ma
 		return nil, false
 	}
 	if stage.opts.Progress != nil {
+		provider := action.Provider
+		if stage.opts.DryRun {
+			provider = dryRunProviderLabel(provider)
+		}
 		stage.opts.Progress(RunProgress{
 			Iteration: iteration,
 			EntityKey: stage.key,
@@ -249,7 +253,7 @@ func (c *RunController) stageAction(ctx context.Context, stage stageRun, vars ma
 			Phase:     "action",
 			Action:    action.Action,
 			AgentType: action.AgentType,
-			Provider:  action.Provider,
+			Provider:  provider,
 		})
 	}
 	return action, true

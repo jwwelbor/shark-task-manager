@@ -5,6 +5,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -67,13 +68,18 @@ func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextIn
 	if c.anyParking(stage.opts.EntityType, stage.status, nextInfo) {
 		return pauseParkingDryRun(stage.result, stage.status, stage.startTime)
 	}
+	routeAvailability := ""
+	if action.Action == config.ActionSpawnAgent || action.Action == config.ActionCheckOrResume {
+		routeAvailability = "not_checked"
+	}
 	stage.result.Stages = append(stage.result.Stages, StageLog{
-		EntityKey: stage.key,
-		Status:    stage.status,
-		Action:    action.Action,
-		AgentType: action.AgentType,
-		Provider:  action.Provider,
-		Duration:  time.Since(stage.stageStart),
+		EntityKey:         stage.key,
+		Status:            stage.status,
+		Action:            action.Action,
+		AgentType:         action.AgentType,
+		Provider:          dryRunProviderLabel(action.Provider),
+		RouteAvailability: routeAvailability,
+		Duration:          time.Since(stage.stageStart),
 	})
 	stage.result.StagesCompleted++
 	postInfo, ok := c.dryRunPostActionStatus(ctx, stage.key, stage.status, nextInfo, phase, stage.opts, stage.result, stage.startTime)
@@ -81,6 +87,19 @@ func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextIn
 		return stageOutcome{done: true}
 	}
 	return c.dryRunNextOutcome(stage.status, postInfo, stage.result, stage.startTime, stage.opts.EntityType)
+}
+
+var dryRunSensitiveProvider = regexp.MustCompile(`(?i)(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|bearer|sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}|xox[baprs]-[a-z0-9-]{8,}|akia[0-9a-z]{16}|eyj[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,})`)
+var dryRunProviderIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// dryRunProviderLabel keeps ordinary provider identifiers useful in previews
+// while suppressing credential-shaped or unbounded configuration values.
+func dryRunProviderLabel(provider string) string {
+	provider = strings.TrimSpace(provider)
+	if !dryRunProviderIdentifier.MatchString(provider) || dryRunSensitiveProvider.MatchString(provider) {
+		return "<redacted>"
+	}
+	return provider
 }
 
 func (c *RunController) dryRunNextOutcome(
