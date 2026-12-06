@@ -710,16 +710,25 @@ already validates and persists for the core runner. Instead:
    If the baseline pointer mismatches, the check fails, or the command cannot
    run, do not submit the original success envelope and do not start the full
    suite or review. Replace its recommendation with the configured `fail`
-   outcome and use the existing structured blocker shape: summary contains
-   the bounded diagnostic, and a blocker finding uses
-   `class_key=deterministic-precheck`, `fingerprint=go-file-length-500`, and
-   `evidence_pointers=[go-file-length-500]`. Add a `deterministic_check`
-   evidence reference with pointer `go-file-length-500` and a bounded summary
-   containing the accepted baseline (or the expected/observed pointers on a
-   mismatch), candidate tree identity when available, `outcome=fail`, and the
-   diagnostic. Submit this fail envelope through `--apply-result`; native
-   ingestion persists the supplied failure and routes it through the
-   configured `fail` transition. Never substitute a different baseline.
+   outcome and set `gate_result` to the existing structured blocker shape
+   with `schema_version=1`; cap its `summary` and the evidence reference's
+   `summary` at 1000 UTF-8 bytes each, truncating on a character boundary.
+   Put baseline and candidate identity first, then the diagnostic; if it must
+   be shortened, retain a clear truncation marker. The `gate_result.summary`
+   contains the diagnostic, and its blocker finding has
+   `severity=blocker`,
+   `class_key=deterministic-precheck`,
+   `class_statement="Changed Go source exceeds the Craft Rubric file-length limit or the check could not run."`,
+   `fingerprint=go-file-length-500`, `affected_ids=[<entity key>]`,
+   `evidence_pointers=[go-file-length-500]`, and `disposition=open`. Add a
+   `deterministic_check` evidence reference with pointer `go-file-length-500`
+   and a summary containing the accepted baseline (or the expected/observed
+   pointers on a mismatch), candidate tree identity when available,
+   `outcome=fail`, and the diagnostic. This matches the blocker
+   shape native ingestion creates for its own file-check failures. Submit this
+   fail envelope through `--apply-result`; native ingestion persists the
+   supplied failure and routes it through the configured `fail` transition.
+   Never substitute a different baseline.
 
    ```bash
    shark run "$ENTITY_KEY" --apply-result "$RESULT_FILE" --run-id "$RUN_ID" \
