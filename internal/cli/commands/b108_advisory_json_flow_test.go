@@ -13,9 +13,26 @@ import (
 func jsonReachableCalls(fn *ast.FuncDecl) map[token.Pos]bool {
 	calls := make(map[token.Pos]bool)
 	if fn != nil && fn.Body != nil {
+		if hasGoto(fn.Body) {
+			markJSONCalls(fn.Body, calls)
+			return calls
+		}
 		jsonBlock(fn.Body.List, calls)
 	}
 	return calls
+}
+
+// Labels make simple lexical fallthrough insufficient. Treat all calls as
+// JSON-reachable if a goto exists rather than guessing at its target.
+func hasGoto(node ast.Node) bool {
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if branch, ok := n.(*ast.BranchStmt); ok && branch.Tok == token.GOTO {
+			found = true
+		}
+		return true
+	})
+	return found
 }
 
 func jsonBlock(stmts []ast.Stmt, calls map[token.Pos]bool) bool {
@@ -100,6 +117,7 @@ func TestB108JSONReachabilityControlFlow(t *testing.T) {
 		{"negated guard", `if !cli.GlobalConfig.JSON { render() }`, false},
 		{"nested loop", `if other { for x := range xs { render(x) } }`, true},
 		{"human nested loop", `if !cli.GlobalConfig.JSON { for x := range xs { render(x) } }`, false},
+		{"goto fails closed", `if cli.GlobalConfig.JSON { goto human; return }; human: render()`, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

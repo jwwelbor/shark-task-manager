@@ -54,6 +54,10 @@ func stmtCall(n ast.Node) (call *ast.CallExpr, discarded bool) {
 	switch st := n.(type) {
 	case *ast.ExprStmt:
 		call, _ = st.X.(*ast.CallExpr)
+	case *ast.DeferStmt:
+		call = st.Call
+	case *ast.GoStmt:
+		call = st.Call
 	case *ast.AssignStmt:
 		if len(st.Rhs) == 1 {
 			call, _ = st.Rhs[0].(*ast.CallExpr)
@@ -157,6 +161,9 @@ func advisoryPolicyProblems(writes []advisoryWrite, site advisorySite) (int, []s
 			continue
 		}
 		if write.humanHelper {
+			if unapprovedHumanHelper(site.fn) {
+				problems = append(problems, "unapproved stdout helper: "+write.text)
+			}
 			continue
 		}
 		matched := strings.Contains(write.text, site.marker)
@@ -173,6 +180,10 @@ func advisoryPolicyProblems(writes []advisoryWrite, site advisorySite) (int, []s
 		}
 	}
 	return count, problems
+}
+
+func unapprovedHumanHelper(fn string) bool {
+	return fn != "runSharkInstallData" && fn != "runSharkUpgrade"
 }
 
 func jsonAdminStdout(write advisoryWrite, fn string) bool {

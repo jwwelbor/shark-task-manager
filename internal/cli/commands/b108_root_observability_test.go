@@ -27,14 +27,9 @@ func TestB108RootExecutionLeavesTheNextLoggerWritable(t *testing.T) {
 	t.Setenv("SHARK_LOG_FILE", filepath.Join(os.DevNull, "unwritable"))
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte("{}"), 0600))
-	var adminInitState b108AdminInitFlagState
-	t.Run("restore admin init flag", func(t *testing.T) {
-		restore, state := preserveB108AdminInitNonInteractive(t)
-		adminInitState = state
-		t.Cleanup(restore)
+	withCleanB108AdminInitFlag(t, func(t *testing.T) {
 		runB036CLI(t, root, filepath.Join(root, "fixture.db"), "admin", "init", "--non-interactive")
 	})
-	assertB108AdminInitNonInteractiveRestored(t, adminInitState)
 
 	slog.Info("next test logger is live")
 	require.Contains(t, nextLogs.String(), "next test logger is live")
@@ -74,6 +69,26 @@ func assertB108AdminInitNonInteractiveRestored(t *testing.T, want b108AdminInitF
 	require.Equal(t, want.changed, flag.Changed)
 }
 
+// Start from a state the CLI must change; verify after the inner cleanup and
+// restore the caller's original state when the outer test finishes.
+func withCleanB108AdminInitFlag(t *testing.T, run func(*testing.T)) {
+	t.Helper()
+	restoreOuter, _ := preserveB108AdminInitNonInteractive(t)
+	t.Cleanup(restoreOuter)
+	admin, _, err := cli.RootCmd.Find([]string{"admin", "init"})
+	require.NoError(t, err)
+	flag := admin.Flags().Lookup("non-interactive")
+	require.NotNil(t, flag)
+	require.NoError(t, flag.Value.Set("false"))
+	flag.Changed = false
+	t.Run("restore admin init flag", func(t *testing.T) {
+		restore, _ := preserveB108AdminInitNonInteractive(t)
+		t.Cleanup(restore)
+		run(t)
+	})
+	assertB108AdminInitNonInteractiveRestored(t, b108AdminInitFlagState{})
+}
+
 // Root initialization installs a logger bound to the current stderr. Restore
 // it and the standard logger before another test can use those globals.
 func isolateRootTestObservability(t *testing.T) func() {
@@ -92,9 +107,7 @@ func isolateRootTestObservability(t *testing.T) func() {
 // of slog. The captured stderr is closed by the time the command returns.
 func TestB108RootFixtureRestoresStandardLoggerAfterCapture(t *testing.T) {
 	restoreLogger := testcapture.SaveLoggerState()
-	restoreAdminInit, _ := preserveB108AdminInitNonInteractive(t)
 	t.Cleanup(func() {
-		restoreAdminInit()
 		restoreLogger()
 		resetB036RootState(t)
 	})
@@ -106,7 +119,9 @@ func TestB108RootFixtureRestoresStandardLoggerAfterCapture(t *testing.T) {
 
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte("{}"), 0600))
-	runB036CLI(t, root, filepath.Join(root, "fixture.db"), "admin", "init", "--non-interactive")
+	withCleanB108AdminInitFlag(t, func(t *testing.T) {
+		runB036CLI(t, root, filepath.Join(root, "fixture.db"), "admin", "init", "--non-interactive")
+	})
 
 	log.Print("ordinary record after the root capture closes")
 	require.Same(t, logger, slog.Default())

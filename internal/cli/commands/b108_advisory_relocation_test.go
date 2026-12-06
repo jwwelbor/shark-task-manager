@@ -54,19 +54,42 @@ func TestB108AdvisoryGuardChecksEveryAdminRender(t *testing.T) {
 }
 
 func TestB108AdvisoryGuardRejectsJSONHelperAndDiscardedStdout(t *testing.T) {
-	const fn = "runSharkInstallData"
+	for _, fn := range []string{"runSharkInstallData", "runSharkUpgrade"} {
+		src := string(findProdDeclaration(t, fn).src)
+		start := strings.Index(src, "func "+fn+"(")
+		open := start + strings.Index(src[start:], "{")
+		for name, statement := range map[string]string{
+			"helper":           "printConfigUpdateMessage(false, \"\", \"\")",
+			"discarded stdout": "// Advisory: deliberately discard the write error.\n_, _ = fmt.Fprintln(os.Stdout, \"safe-looking diagnostic\")",
+			"deferred stdout":  "defer fmt.Println(\"deferred diagnostic\")",
+			"goroutine stdout": "go fmt.Println(\"concurrent diagnostic\")",
+		} {
+			t.Run(fn+"/"+name, func(t *testing.T) {
+				mutant := src[:open+1] + "\n" + statement + "\n" + src[open+1:]
+				assertJSONWriteRejected(t, fn, mutant)
+			})
+		}
+	}
+}
+
+func TestB108AdvisoryGuardRejectsHelperOutsideAdmin(t *testing.T) {
+	const fn = "addSingleSprintEntity"
 	src := string(findProdDeclaration(t, fn).src)
 	start := strings.Index(src, "func "+fn+"(")
 	open := start + strings.Index(src[start:], "{")
-	for name, statement := range map[string]string{
-		"helper":           "printConfigUpdateMessage(false, \"\", \"\")",
-		"discarded stdout": "// Advisory: deliberately discard the write error.\n_, _ = fmt.Fprintln(os.Stdout, \"safe-looking diagnostic\")",
-	} {
-		t.Run(name, func(t *testing.T) {
-			mutant := src[:open+1] + "\n" + statement + "\n" + src[open+1:]
-			assertJSONWriteRejected(t, fn, mutant)
-		})
+	mutant := src[:open+1] + "\nprintConfigUpdateMessage(true, \"\", \"\")\n" + src[open+1:]
+	for _, site := range advisorySites {
+		if site.fn == fn {
+			_, problems := advisoryPolicyProblems(advisoryWrites(t, []byte(mutant), fn), site)
+			for _, problem := range problems {
+				if strings.Contains(problem, "unapproved stdout helper") {
+					return
+				}
+			}
+			t.Fatalf("helper escaped guard: %v", problems)
+		}
 	}
+	t.Fatal("missing sprint advisory site")
 }
 
 func assertJSONWriteRejected(t *testing.T, fn, source string) {
