@@ -29,13 +29,57 @@ var b091Build struct {
 }
 
 func TestMain(m *testing.M) {
+	cleanupProviderPath, err := setupContractProviderPATH()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "set up contract provider PATH: %v\n", err)
+		os.Exit(1)
+	}
+
 	code := m.Run()
+	if err := cleanupProviderPath(); err != nil {
+		fmt.Fprintf(os.Stderr, "clean up contract provider PATH: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
 	if b091Build.dir != "" {
 		if err := os.RemoveAll(b091Build.dir); err != nil {
 			fmt.Fprintf(os.Stderr, "remove B091 build directory: %v\n", err)
+			if code == 0 {
+				code = 1
+			}
 		}
 	}
 	os.Exit(code)
+}
+
+func setupContractProviderPATH() (func() error, error) {
+	originalPath, hadPath := os.LookupEnv("PATH")
+	providerDir, err := os.MkdirTemp("", "contracts-provider-preflight-")
+	if err != nil {
+		return nil, fmt.Errorf("create contract provider shims: %w", err)
+	}
+	if err := writeResearchPreflightProviders(providerDir); err != nil {
+		_ = os.RemoveAll(providerDir)
+		return nil, fmt.Errorf("write contract provider shims: %w", err)
+	}
+	path := providerDir
+	if hadPath && originalPath != "" {
+		path += string(os.PathListSeparator) + originalPath
+	}
+	if err := os.Setenv("PATH", path); err != nil {
+		_ = os.RemoveAll(providerDir)
+		return nil, fmt.Errorf("set contract provider PATH: %w", err)
+	}
+	return func() error {
+		var pathErr error
+		if hadPath {
+			pathErr = os.Setenv("PATH", originalPath)
+		} else {
+			pathErr = os.Unsetenv("PATH")
+		}
+		return errors.Join(pathErr, os.RemoveAll(providerDir))
+	}, nil
 }
 
 // b091Binary returns the shark binary, building it on the first call. The
