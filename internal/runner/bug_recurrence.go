@@ -23,7 +23,7 @@ func parentFileCheckFailure(entityKey string, check bugFileCheckResult) *gateres
 	}
 	return &gateresult.GateResult{
 		SchemaVersion: 1,
-		Summary:       truncateUTF8(message, gateresult.SummaryMaxBytes),
+		Summary:       truncateFileCheckSummary(message, gateresult.SummaryMaxBytes),
 		Findings: []gateresult.Finding{{
 			Severity:         "blocker",
 			ClassKey:         "deterministic-precheck",

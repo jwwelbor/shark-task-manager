@@ -182,7 +182,28 @@ func makeBugFileCheckEvidence(runID string, result bugFileCheckResult) workercon
 		outcome = "pass"
 	}
 	summary := fmt.Sprintf("run_id=%s baseline=%s candidate_tree=%s outcome=%s changed_files=%s output=%s", runID, result.Baseline, result.CandidateTree, outcome, result.ChangedFiles, result.Output)
-	return workercontrol.EvidenceRef{Kind: "deterministic_check", Pointer: bugFileLengthCheckName, Summary: truncateUTF8(summary, workercontrol.SummaryMaxBytes)}
+	return workercontrol.EvidenceRef{Kind: "deterministic_check", Pointer: bugFileLengthCheckName, Summary: truncateFileCheckSummary(summary, workercontrol.SummaryMaxBytes)}
+}
+
+// truncateFileCheckSummary preserves complete encoded paths and makes omitted
+// diagnostics visible to readers of the persisted, bounded evidence.
+func truncateFileCheckSummary(value string, limit int) string {
+	const marker = " [output truncated]"
+	if len(value) <= limit {
+		return value
+	}
+	prefix := truncateUTF8(value, limit-len(marker))
+	lineStart := strings.LastIndex(prefix, "\n") + 1
+	line := prefix[lineStart:]
+	if line != "" && strings.HasPrefix("changed_path_hex=", line) {
+		prefix = prefix[:lineStart]
+	}
+	if start := strings.LastIndex(prefix, "changed_path_hex="); start >= 0 {
+		if !strings.Contains(prefix[start:], "\n") {
+			prefix = prefix[:start]
+		}
+	}
+	return prefix + marker
 }
 
 func retainedFileCheckEvidence(evidence []workercontrol.EvidenceRef, check workercontrol.EvidenceRef) []workercontrol.EvidenceRef {

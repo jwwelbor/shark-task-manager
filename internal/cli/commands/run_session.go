@@ -94,6 +94,9 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 	if runTrackerLedgerEnv {
 		return true, runTrackerLedgerSetup()
 	}
+	if runValidateResultPath != "" {
+		return true, runValidateResult(cmd, entityType, normalizedKey)
+	}
 	if runApplyResultSet() {
 		return true, runApplyResult(cmd, entityType, normalizedKey)
 	}

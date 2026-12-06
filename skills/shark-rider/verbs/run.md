@@ -698,37 +698,30 @@ already validates and persists for the core runner. Instead:
    is resolved in the selected checkout. With the durable run ID already
    assigned and the admitted envelope at its private path, apply the result:
 
-   For a bug result from `development` that recommends `pass`, first verify
-   the envelope's `bug_review_baseline` pointer matches the accepted repair
-   plan. If it does, independently run `make check-file-length
-   BASELINE=<full accepted baseline commit>` in the same `$WORKDIR`. This
-   checks the complete current worktree candidate, including staged,
-   unstaged, and untracked Go source. Keep the bounded command output with the
-   run record. The native ingestion boundary repeats a passing check and
-   records candidate-bound evidence.
+   For a bug result from `development` that recommends `pass` to
+   `code_review`, prepare the result before the single apply call below.
+   Resolve `RIDER_ROOT` as the absolute directory containing the loaded Rider
+   `SKILL.md` for this host. Resolve `BASELINE` from the accepted repair plan,
+   allocate a private `ADMISSION_FILE` distinct from `RESULT_FILE`, and run
+   the shipped helper:
 
-   If the baseline pointer mismatches, the check fails, or the command cannot
-   run, do not submit the original success envelope and do not start the full
-   suite or review. Replace its recommendation with the configured `fail`
-   outcome and set `gate_result` to the existing structured blocker shape
-   with `schema_version=1`; cap its `summary` and the evidence reference's
-   `summary` at 1000 UTF-8 bytes each, truncating on a character boundary.
-   Put baseline and candidate identity first, then the diagnostic; if it must
-   be shortened, retain a clear truncation marker. The `gate_result.summary`
-   contains the diagnostic, and its blocker finding has
-   `severity=blocker`,
-   `class_key=deterministic-precheck`,
-   `class_statement="Changed Go source exceeds the Craft Rubric file-length limit or the check could not run."`,
-   `fingerprint=go-file-length-500`, `affected_ids=[<entity key>]`,
-   `evidence_pointers=[go-file-length-500]`, and `disposition=open`. Add a
-   `deterministic_check` evidence reference with pointer `go-file-length-500`
-   and a summary containing the accepted baseline (or the expected/observed
-   pointers on a mismatch), candidate tree identity when available,
-   `outcome=fail`, and the diagnostic. This matches the blocker
-   shape native ingestion creates for its own file-check failures. Submit this
-   fail envelope through `--apply-result`; native ingestion persists the
-   supplied failure and routes it through the configured `fail` transition.
-   Never substitute a different baseline.
+   ```bash
+   sh "$RIDER_ROOT/scripts/bug-file-preapply.sh" \
+     "$RESULT_FILE" "$ADMISSION_FILE" "$BASELINE" "$WORKDIR" \
+     "$RUN_ID" "$ENTITY_KEY" "$SID" || exit 1
+   RESULT_FILE=$ADMISSION_FILE
+   ```
+
+   The helper first validates the untouched proposal with Shark's read-only
+   `--validate-result` path and binds that validated SHA-256 to the helper’s
+   read. It then verifies the envelope baseline before running the worktree
+   precheck. It forwards the original bytes on pass; on mismatch, failure or
+   unavailability it writes the configured `fail` envelope with bounded
+   candidate-bound evidence. Apply that result once below. The native boundary
+   independently repeats a passing check. Do not start a full suite or reviewer
+   after a failed or unavailable check, and never substitute a baseline. If
+   the helper cannot parse the envelope or write its output, stop before apply
+   or review; report the error and release the matching lease.
 
    ```bash
    shark run "$ENTITY_KEY" --apply-result "$RESULT_FILE" --run-id "$RUN_ID" \
