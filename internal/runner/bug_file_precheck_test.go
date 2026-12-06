@@ -134,28 +134,7 @@ func TestFormatBugFileCheckKeepsUnknownCountWhenInventoryFails(t *testing.T) {
 
 func assertFileCheckPersistence(t *testing.T, formatted bugFileCheckResult, sentinel string) {
 	t.Helper()
-	gate := parentFileCheckFailure("B001", formatted)
-	gateBytes, err := json.Marshal(gate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	decodedGate, err := gateresult.Decode(gateBytes)
-	if err != nil {
-		t.Fatalf("gate summary failed its reader: %v", err)
-	}
-	evidence := makeBugFileCheckEvidence("tc006-safe", formatted)
-	envBytes, err := json.Marshal(&workercontrol.Envelope{
-		Kind: workercontrol.KindFinal, RecommendedOutcome: "fail",
-		GateResult: gateBytes, Evidence: []workercontrol.EvidenceRef{evidence},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	decodedEnvelope, err := workercontrol.Decode(envBytes)
-	if err != nil {
-		t.Fatalf("evidence summary failed its reader: %v", err)
-	}
-	assertNoFileCheckSecrets(t, []string{decodedGate.Summary, decodedEnvelope.Evidence[0].Summary}, sentinel)
+	assertNoFileCheckSecrets(t, persistedFileCheckSummaries(t, formatted, "tc006-safe"), sentinel)
 }
 
 func assertNoFileCheckSecrets(t *testing.T, summaries []string, sentinel string) {
