@@ -54,6 +54,10 @@ func stmtCall(n ast.Node) (call *ast.CallExpr, discarded bool) {
 	switch st := n.(type) {
 	case *ast.ExprStmt:
 		call, _ = st.X.(*ast.CallExpr)
+	case *ast.DeferStmt:
+		call = st.Call
+	case *ast.GoStmt:
+		call = st.Call
 	case *ast.AssignStmt:
 		if len(st.Rhs) == 1 {
 			call, _ = st.Rhs[0].(*ast.CallExpr)
@@ -88,10 +92,29 @@ func findFunc(f *ast.File, name string) *ast.FuncDecl {
 }
 
 type advisoryWrite struct {
-	text      string
-	line      string
-	rationale string
-	discarded bool
+	text          string
+	line          string
+	rationale     string
+	discarded     bool
+	jsonReachable bool
+	humanHelper   bool
+	stderr        bool
+}
+
+func writesStderr(call *ast.CallExpr) bool {
+	if len(call.Args) == 0 {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || !strings.HasPrefix(selector.Sel.Name, "Fprint") {
+		return false
+	}
+	arg, ok := call.Args[0].(*ast.SelectorExpr)
+	if !ok || arg.Sel.Name != "Stderr" {
+		return false
+	}
+	pkg, ok := arg.X.(*ast.Ident)
+	return ok && pkg.Name == "os"
 }
 
 func advisoryWrites(t *testing.T, src []byte, fn string) []advisoryWrite {
@@ -102,9 +125,16 @@ func advisoryWrites(t *testing.T, src []byte, fn string) []advisoryWrite {
 		t.Fatalf("parse %s: %v", fn, err)
 	}
 	var writes []advisoryWrite
-	ast.Inspect(findFunc(f, fn), func(n ast.Node) bool {
+	decl := findFunc(f, fn)
+	reachable := jsonReachableCalls(decl)
+	ast.Inspect(decl, func(n ast.Node) bool {
 		call, discarded := stmtCall(n)
-		if call == nil || !isFmtPrint(call) {
+		if call == nil {
+			return true
+		}
+		helper, isHelper := call.Fun.(*ast.Ident)
+		isHelper = isHelper && helper.Name == "printConfigUpdateMessage"
+		if !isFmtPrint(call) && !isHelper {
 			return true
 		}
 		start := fset.Position(call.Pos())
@@ -112,7 +142,7 @@ func advisoryWrites(t *testing.T, src []byte, fn string) []advisoryWrite {
 		stmt := fset.Position(n.Pos())
 		line := string(src[stmt.Offset:end.Offset])
 		rationale := rationaleFor(f, fset, src, stmt)
-		writes = append(writes, advisoryWrite{string(src[start.Offset:end.Offset]), line, rationale, discarded})
+		writes = append(writes, advisoryWrite{string(src[start.Offset:end.Offset]), line, rationale, discarded, reachable[call.Pos()], isHelper, writesStderr(call)})
 		return true
 	})
 	return writes
@@ -126,6 +156,16 @@ func advisoryPolicyProblems(writes []advisoryWrite, site advisorySite) (int, []s
 		allowedRenders[text] = 1
 	}
 	for _, write := range writes {
+		if jsonAdminStdout(write, site.fn) {
+			problems = append(problems, "stdout write reachable in JSON mode: "+write.text)
+			continue
+		}
+		if write.humanHelper {
+			if unapprovedHumanHelper(site.fn) {
+				problems = append(problems, "unapproved stdout helper: "+write.text)
+			}
+			continue
+		}
 		matched := strings.Contains(write.text, site.marker)
 		if matched {
 			count++
@@ -140,6 +180,15 @@ func advisoryPolicyProblems(writes []advisoryWrite, site advisorySite) (int, []s
 		}
 	}
 	return count, problems
+}
+
+func unapprovedHumanHelper(fn string) bool {
+	return fn != "runSharkInstallData" && fn != "runSharkUpgrade"
+}
+
+func jsonAdminStdout(write advisoryWrite, fn string) bool {
+	return (fn == "runSharkInstallData" || fn == "runSharkUpgrade") &&
+		write.jsonReachable && (write.humanHelper || !write.stderr)
 }
 
 func outsideAdvisoryPolicy(write advisoryWrite, fn string, allowedRenders map[string]int) bool {

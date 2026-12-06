@@ -35,7 +35,7 @@ func TestB108R13_04TopLevelQuestionHandoffRecordsBeforeRelease(t *testing.T) {
 	c.success(t, "question", "configure-workflow", "Q001", "--resolution-owner", "release-owner", "--responder", "alice", "--responder", "bob")
 	conn, err := sql.Open("sqlite", c.dbPath)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	_, err = conn.Exec(b108QuestionAuditSchema)
 	require.NoError(t, err)
 	c.recordWorkers(t, b108QuestionResponse, "", "0")
