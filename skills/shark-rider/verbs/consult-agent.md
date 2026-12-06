@@ -1,9 +1,8 @@
 # /shark-rider consult-agent — Specialist subagent consultation
 
-Consult a Shark agent persona through a bounded host subagent when the host can
-enforce read-only permissions. The parent remains the lead advisor: it provides
-context, reviews the response, and synthesizes advice in this conversation. If
-the host cannot enforce read-only permissions, use inline `consult` instead.
+Consult a Shark agent persona through a bounded host subagent. The parent remains
+the lead advisor: it provides context, reviews the response, and synthesizes
+advice in this conversation. Prefer enforced read-only permissions when available.
 This is a local consultation recipe, not keyed Shark workflow dispatch.
 
 Usage:
@@ -78,12 +77,12 @@ handoff prompt, not in the host subagent type. Use the host's native subagent
 launcher and model selector; do not claim a subagent was launched unless it
 actually started and returned a result.
 
-Require a host-provided read-only sandbox or tool profile that prevents workspace
-writes, Shark mutations, and nested dispatch. If the launcher cannot enforce all
-three parts of that boundary, do not launch the subagent; explain that delegated
-read-only advice is unavailable on this host and direct the user to inline
-`consult` instead. A prompt instruction alone does not count as an enforced
-read-only profile.
+Prefer a host-provided read-only sandbox or tool profile that prevents workspace
+writes, Shark mutations, and nested dispatch. A host plan mode may be useful if
+its actual permissions support the consultation; do not assume it enforces all
+of those restrictions. If enforcement is unavailable, still launch a suitable
+subagent with the advisory scope below. Describe the actual boundary accurately:
+a prompt instruction is not an enforced sandbox.
 
 Give the subagent a self-contained, bounded handoff containing:
 
@@ -91,9 +90,8 @@ Give the subagent a self-contained, bounded handoff containing:
 - The Shark persona definition and relevant retrieved skill/context content.
 - Only the project facts and artifact content needed to advise.
 - A read-only scope: inspect and recommend, but do not edit files, mutate Shark
-  state, launch other agents, or perform implementation. This handoff constraint
-  supplements the required read-only sandbox or tool profile; it does not replace
-  one.
+  state, launch other agents, or perform implementation. This instruction applies
+  whether or not the host enforces a read-only profile.
 - The expected response: a concrete recommendation, its reasoning and evidence,
   assumptions or uncertainty, and any follow-up needed from the parent.
 
@@ -102,7 +100,7 @@ context, resolve unsupported or conflicting advice, and answer in the parent's
 own voice. Do not remain in character across later turns. A follow-up
 consultation is a new bounded handoff using the relevant prior context.
 
-If no suitable host subagent, model, or enforced read-only profile is available,
+If no suitable host subagent or model is available,
 say so and direct the user to `/shark-rider consult <agent> <question or
 artifact>` for an inline consultation.
 

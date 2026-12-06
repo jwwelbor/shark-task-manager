@@ -2,6 +2,10 @@
 
 **Shark Task Manager** is a Go-based CLI tool and HTTP API for managing project tasks, features, and epics with AI-driven development workflows. It uses SQLite for persistence and follows clean architecture principles.
 
+**You are the owner and long-term maintainer of this codebase, and its design is up to you.**
+
+Always answer concisely.
+
 ---
 
 ## ⚠️ Mandatory Quality Gate
@@ -25,6 +29,18 @@ See @.claude/rules/database-critical.md for full details.
 - Use `rm shark*` glob patterns
 - Delete database to fix sync errors
 - Modify task files during sync operations
+
+---
+
+## ⚠️ Clean Up After Yourself
+
+Disk space is limited. Agents, reviewers and QA runs must follow these rules, and a parent that dispatches workers must pass them on.
+
+- **Use the default Go caches.** Do not set `GOCACHE`, `GOMODCACHE` or `GOLANGCI_LINT_CACHE` to a private directory. Go's build cache is safe to share between concurrent builds.
+- **Exception:** a sandbox that cannot write to the default caches uses the fixed paths `/tmp/shark-gocache`, `/tmp/shark-gomodcache` and `/tmp/shark-lintcache`. Never create one per run or per agent.
+- **Remove what you create** before reporting done: repo copies, clones, git worktrees (`git worktree remove`), scratch shark projects (including those from `scripts/shark-scratch-env.sh`), built binaries and `TMPDIR` build trees. This applies on failure too.
+- **Only remove your own.** Leave other sessions' directories alone. If a removal is denied, report the exact path.
+- **Prefer a `git worktree` over copying the repository**, and reuse one scratch directory for repeated experiments.
 
 ---
 
