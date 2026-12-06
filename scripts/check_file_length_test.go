@@ -197,6 +197,9 @@ func TestTC005CheckRejectsInvalidReferencesAndUnsafeDiffRecords(t *testing.T) {
 }
 
 func TestTC003CheckTreatsAdversarialFilenameLiterally(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("filename is not representable on Windows")
+	}
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "base.go", "ok\n")
 	gitTest(t, dir, "add", "--", ".")

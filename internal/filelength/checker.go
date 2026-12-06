@@ -78,17 +78,27 @@ func Run(ctx context.Context, root, baseline, candidate string) (Result, error) 
 	if err != nil {
 		return result, err
 	}
+	result.ChangedPaths = changedGoPaths(files)
+	result.ChangedFiles = len(result.ChangedPaths)
 	for _, file := range files {
 		if filepath.Ext(file.Path) != ".go" {
 			continue
 		}
-		result.ChangedFiles++
-		result.ChangedPaths = append(result.ChangedPaths, file.Path)
 		if err := checkFile(ctx, root, file, base, tree); err != nil {
 			return result, err
 		}
 	}
 	return result, nil
+}
+
+func changedGoPaths(files []ChangedFile) []string {
+	var paths []string
+	for _, file := range files {
+		if filepath.Ext(file.Path) == ".go" {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths
 }
 
 func validateInput(root, baseline string) error {

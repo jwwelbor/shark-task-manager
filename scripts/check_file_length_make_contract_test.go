@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -100,8 +101,16 @@ func TestTC003MakeUnusualNames(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("unchanged"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"space name.go", "tab\tname.go", "café.go", ":(glob)literal.go", "-leading.go", "line\nbreak.go", "semi;colon.go"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		posixOnly bool
+	}{
+		{"space name.go", false}, {"tab\tname.go", true}, {"café.go", false},
+		{":(glob)literal.go", true}, {"-leading.go", false}, {"line\nbreak.go", true}, {"semi;colon.go", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			skipWindowsFilename(t, tc.posixOnly)
+			name := tc.name
 			dir := initGitRepo(t)
 			gitTest(t, dir, "add", "--", ".")
 			gitTest(t, dir, "commit", "-qm", "base")
@@ -191,5 +200,12 @@ func TestTC001MakeWorktreeAllChangeKinds(t *testing.T) {
 	}
 	if !bytes.Equal(before, readRealIndex(t, dir)) {
 		t.Fatal("target changed index")
+	}
+}
+
+func skipWindowsFilename(t *testing.T, posixOnly bool) {
+	t.Helper()
+	if posixOnly && runtime.GOOS == "windows" {
+		t.Skip("filename is not representable on Windows")
 	}
 }
