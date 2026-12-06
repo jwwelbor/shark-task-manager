@@ -43,6 +43,7 @@ type Result struct {
 	Baseline, CandidateTree string
 	ChangedFiles            int
 	ChangedPaths            []string
+	InventoryComplete       bool
 }
 
 func LogicalLineCount(data []byte) int {
@@ -91,6 +92,7 @@ func Run(ctx context.Context, root, baseline, candidate string) (Result, error) 
 	if err != nil {
 		return result, err
 	}
+	result.InventoryComplete = true
 	result.ChangedPaths = changedGoPaths(files)
 	result.ChangedFiles = len(result.ChangedPaths)
 	for _, file := range files {

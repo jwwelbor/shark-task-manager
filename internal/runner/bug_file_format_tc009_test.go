@@ -17,7 +17,7 @@ func TestTC009_ProductionFormatterBoundsStructuredPathRecordsAndDropsErrorText(t
 	for index := range paths {
 		paths[index] = fmt.Sprintf("path-%02d-%s.go", index, strings.Repeat("x", 40))
 	}
-	checked := filelength.Result{Baseline: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", CandidateTree: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ChangedFiles: len(paths), ChangedPaths: paths}
+	checked := filelength.Result{Baseline: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", CandidateTree: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ChangedFiles: len(paths), ChangedPaths: paths, InventoryComplete: true}
 	result, err := formatBugFileCheck(bugFileCheckResult{}, checked, errors.New("password=formatter-secret Authorization: Bearer token-secret unlabeled-secret"))
 	require.Error(t, err)
 	require.False(t, result.Passed)

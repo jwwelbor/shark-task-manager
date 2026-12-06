@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +19,7 @@ type fileLengthCheckResponse struct {
 	Baseline              string                     `json:"baseline"`
 	CandidateTree         string                     `json:"candidate_tree"`
 	ChangedFiles          *int                       `json:"changed_files"`
+	InventoryComplete     bool                       `json:"inventory_complete"`
 	ChangedPathsHex       []string                   `json:"changed_paths_hex"`
 	ChangedPathsTruncated bool                       `json:"changed_paths_truncated"`
 	Passed                bool                       `json:"passed"`
@@ -26,9 +28,10 @@ type fileLengthCheckResponse struct {
 }
 
 type fileLengthViolationFields struct {
-	BaselineLines  int `json:"baseline_lines"`
-	CandidateLines int `json:"candidate_lines"`
-	Limit          int `json:"limit"`
+	BaselineLines  int    `json:"baseline_lines"`
+	CandidateLines int    `json:"candidate_lines"`
+	Limit          int    `json:"limit"`
+	PathHex        string `json:"path_hex"`
 }
 
 func init() {
@@ -63,7 +66,8 @@ func checkFileLengthWorktree(ctx context.Context, root, baseline string) fileLen
 	if result.CandidateTree != "" {
 		response.CandidateTree = result.CandidateTree
 	}
-	if result.CandidateTree != "" && result.CandidateTree != "unavailable" {
+	response.InventoryComplete = result.InventoryComplete
+	if result.InventoryComplete {
 		changed := result.ChangedFiles
 		response.ChangedFiles = &changed
 	}
@@ -78,6 +82,7 @@ func checkFileLengthWorktree(ctx context.Context, root, baseline string) fileLen
 		response.Reason = "file_length_exceeded"
 		response.Violation = &fileLengthViolationFields{
 			BaselineLines: violation.BaselineLines, CandidateLines: violation.CandidateLines, Limit: violation.Limit,
+			PathHex: hex.EncodeToString([]byte(violation.Path)),
 		}
 	}
 	return response

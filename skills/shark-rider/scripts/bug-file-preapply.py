@@ -64,7 +64,7 @@ def _decode_check_response(raw, expected_baseline):
     value = json.loads(raw.decode("utf-8"))
     required = {
         "schema_version", "baseline", "candidate_tree", "changed_files",
-        "changed_paths_hex", "changed_paths_truncated", "passed", "reason",
+        "inventory_complete", "changed_paths_hex", "changed_paths_truncated", "passed", "reason",
     }
     if not isinstance(value, dict) or not required.issubset(value) or set(value).difference(required | {"violation"}):
         raise ValueError("invalid check response shape")
@@ -85,6 +85,9 @@ def _decode_check_response(raw, expected_baseline):
     count = value["changed_files"]
     if count is not None and (not isinstance(count, int) or isinstance(count, bool) or count < 0):
         raise ValueError("invalid changed-file count")
+    inventory_complete = value["inventory_complete"]
+    if not isinstance(inventory_complete, bool) or inventory_complete != (count is not None):
+        raise ValueError("inconsistent changed-file inventory")
     paths = value["changed_paths_hex"]
     if not isinstance(paths, list) or not isinstance(value["changed_paths_truncated"], bool):
         raise ValueError("invalid changed-path records")
@@ -100,18 +103,20 @@ def _decode_check_response(raw, expected_baseline):
         raise ValueError("inconsistent check outcome")
     violation = value.get("violation")
     if value["reason"] == "file_length_exceeded":
-        if not isinstance(violation, dict) or set(violation) != {"baseline_lines", "candidate_lines", "limit"}:
+        if not isinstance(violation, dict) or set(violation) != {"baseline_lines", "candidate_lines", "limit", "path_hex"}:
             raise ValueError("missing line-count evidence")
         counts = [violation[key] for key in ("baseline_lines", "candidate_lines", "limit")]
         if any(not isinstance(number, int) or isinstance(number, bool) or number < 0 for number in counts):
             raise ValueError("invalid line-count evidence")
         if violation["candidate_lines"] <= violation["limit"]:
             raise ValueError("invalid file-length violation")
+        if not isinstance(violation["path_hex"], str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", violation["path_hex"]):
+            raise ValueError("invalid violating-path identity")
     elif violation is not None:
         raise ValueError("unexpected violation details")
-    if passed and (tree == "unavailable" or count is None or baseline == "unavailable"):
+    if passed and (tree == "unavailable" or not inventory_complete or baseline == "unavailable"):
         raise ValueError("passed check lacks verified identity")
-    if baseline == "unavailable" and (passed or tree != "unavailable" or count is not None or paths):
+    if baseline == "unavailable" and (passed or tree != "unavailable" or inventory_complete or paths):
         raise ValueError("unavailable baseline has inconsistent identity")
     return value
 
@@ -150,6 +155,7 @@ def failure(env, args, check):
         diagnostic_lines.append("changed_paths_truncated=true")
     violation = check.get("violation")
     if violation is not None:
+        diagnostic_lines.append("violation_path_hex=" + violation["path_hex"].lower())
         diagnostic_lines.append(
             "line_counts=baseline:{},candidate:{},limit:{}".format(
                 violation["baseline_lines"], violation["candidate_lines"], violation["limit"]

@@ -72,13 +72,14 @@ func formatBugFileCheck(result bugFileCheckResult, checked filelength.Result, er
 
 func populateBugFileIdentity(result *bugFileCheckResult, checked filelength.Result) {
 	result.Baseline = "unavailable"
+	result.ChangedFiles = "unknown"
 	if checked.Baseline != "" {
 		result.Baseline = checked.Baseline
 	}
 	if checked.CandidateTree != "" {
 		result.CandidateTree = checked.CandidateTree
 	}
-	if checked.CandidateTree != "" && checked.CandidateTree != "unavailable" {
+	if checked.InventoryComplete {
 		result.ChangedFiles = strconv.Itoa(checked.ChangedFiles)
 	}
 	result.Passed = result.CandidateTree != "" && result.CandidateTree != "unavailable" && result.ChangedFiles != "unknown"
@@ -105,6 +106,7 @@ func formatBugFileOutput(result bugFileCheckResult, checked filelength.Result, r
 	fmt.Fprintf(output, "reason=%s\n", reason)
 	filelength.WriteChangedPaths(output, checked.ChangedPaths)
 	if violation != nil {
+		fmt.Fprintf(output, "violation_path_hex=%x\n", []byte(violation.Path))
 		fmt.Fprintf(output, "line_counts=baseline:%d,candidate:%d,limit:%d\n", violation.BaselineLines, violation.CandidateLines, violation.Limit)
 	}
 	formatted := strings.TrimSpace(output.data.String())

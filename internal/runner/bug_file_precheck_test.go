@@ -46,7 +46,7 @@ func TestFileCheckPersistenceOmitsUntrustedDiagnosticsAndKeepsStructuredFields(t
 	const sentinel = "tc006-secret-sentinel"
 	checked := filelength.Result{
 		Baseline: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40),
-		ChangedFiles: 1, ChangedPaths: []string{"APİ_KEY.go"},
+		ChangedFiles: 1, ChangedPaths: []string{"APİ_KEY.go"}, InventoryComplete: true,
 	}
 	formatted, err := formatBugFileCheck(bugFileCheckResult{}, checked, errors.New("password="+sentinel+" Authorization: Bearer other-secret unlabeled-secret"))
 	if err == nil {
@@ -61,6 +61,17 @@ func TestFileCheckPersistenceOmitsUntrustedDiagnosticsAndKeepsStructuredFields(t
 		t.Fatalf("fixed reason or encoded path missing: %q", formatted.Output)
 	}
 	assertFileCheckPersistence(t, formatted, sentinel)
+}
+
+func TestFormatBugFileCheckKeepsUnknownCountWhenInventoryFails(t *testing.T) {
+	checked := filelength.Result{Baseline: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40)}
+	formatted, err := formatBugFileCheck(bugFileCheckResult{}, checked, errors.New("enumerate failed"))
+	if err == nil {
+		t.Fatal("inventory failure was not preserved")
+	}
+	if formatted.Passed || formatted.ChangedFiles != "unknown" || !strings.Contains(formatted.Output, "changed_files=unknown") {
+		t.Fatalf("incomplete inventory was represented as a known count: %+v", formatted)
+	}
 }
 
 func assertFileCheckPersistence(t *testing.T, formatted bugFileCheckResult, sentinel string) {

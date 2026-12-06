@@ -71,11 +71,12 @@ class TestReviewRegressions(unittest.TestCase):
             "baseline": baseline,
             "candidate_tree": tree,
             "changed_files": 1,
+            "inventory_complete": True,
             "changed_paths_hex": ["4150c4b05f4b45592e676f"],
             "changed_paths_truncated": False,
             "passed": False,
             "reason": "file_length_exceeded",
-            "violation": {"baseline_lines": 0, "candidate_lines": 501, "limit": 500},
+            "violation": {"baseline_lines": 0, "candidate_lines": 501, "limit": 500, "path_hex": "4150c4b05f4b45592e676f"},
         }
         raw = json.dumps(response).encode()
         check = helper["_decode_check_response"](raw, baseline)
@@ -89,6 +90,7 @@ class TestReviewRegressions(unittest.TestCase):
             self.assertIn("run_id=tc007-development check=go-file-length-500", summary)
             self.assertIn("candidate_tree=" + tree, summary)
             self.assertIn("changed_path_hex=4150c4b05f4b45592e676f", summary)
+            self.assertIn("violation_path_hex=4150c4b05f4b45592e676f", summary)
             self.assertIn("line_counts=baseline:0,candidate:501,limit:500", summary)
             self.assertNotIn("APİ_KEY.go", summary)
         secret_error = subprocess.CalledProcessError(1, ["shark"], stderr=b"password=run-secret unlabeled-secret")
@@ -108,6 +110,7 @@ class TestReviewRegressions(unittest.TestCase):
             "baseline": baseline,
             "candidate_tree": "b" * 40,
             "changed_files": 0,
+            "inventory_complete": True,
             "changed_paths_hex": [],
             "changed_paths_truncated": False,
             "passed": True,
