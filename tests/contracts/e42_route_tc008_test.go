@@ -1,0 +1,143 @@
+package contracts
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TC-008 drives the built CLI, actual workflow resolution and SQLite lease.
+// The only substituted processes are the selected provider executables.
+func TestTC008_RunRoutePreflightThroughCLI(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	for _, tc := range []struct{ name, provider, model, executable string }{
+		{"default", "", "", "claude"},
+		{"anthropic", "anthropic", "claude-model", "claude"},
+		{"openai", "openai", "codex-model", "codex"},
+		{"codex", "codex", "codex-model", "codex"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, db := tc008Fixture(t, binary, tc.provider, tc.model)
+			c.recordWorkers(t, "", "", "7")
+			out, stderr, err := c.command(t, "run", "T-E01-F01-001")
+			require.NoError(t, err, "%s %s", out, stderr)
+			require.Equal(t, []string{tc.executable}, c.launches(t))
+			var claims []struct {
+				EntityKey string `json:"entity_key"`
+			}
+			data, err := os.ReadFile(filepath.Join(c.recorder, "claims"))
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(data, &claims))
+			require.Len(t, claims, 1, string(data))
+			require.Equal(t, "T-E01-F01-001", claims[0].EntityKey)
+			require.Equal(t, 1, tc008Claims(t, db))
+			c.requireLaunchArguments(t, b119Attempt{executable: tc.executable, model: tc.model})
+		})
+	}
+}
+
+func TestTC008_BlockedRoutesBeforeClaim(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	for _, tc := range []struct {
+		name, provider, model, want string
+		missing                     bool
+	}{
+		{"unknown", "bogus", "model", "no dispatcher configured", false},
+		{"missing executable", "codex", "model", "codex", true},
+		{"invalid selector", "codex", "invalid\x00model", "selector", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, db := tc008Fixture(t, binary, tc.provider, tc.model)
+			c.recordWorkers(t, "", "", "7")
+			if tc.missing {
+				t.Setenv("PATH", t.TempDir())
+			}
+			out, stderr, err := c.command(t, "run", "T-E01-F01-001")
+			require.Error(t, err, "%s %s", out, stderr)
+			require.Contains(t, strings.ToLower(string(out)+stderr), tc.want)
+			var diagnostic struct {
+				Message string `json:"message"`
+			}
+			require.NoError(t, json.Unmarshal(out, &diagnostic))
+			for _, field := range []string{"requested_provider", "requested_model", "effective_dispatcher"} {
+				require.Contains(t, diagnostic.Message, field)
+			}
+			require.LessOrEqual(t, len(diagnostic.Message), 4096)
+			require.True(t, utf8.ValidString(diagnostic.Message))
+			require.Empty(t, c.launches(t))
+			require.Zero(t, tc008Claims(t, db), "no transient claim may be acquired")
+		})
+	}
+}
+
+func TestTC008_DryRunAndPauseSkipClaim(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	t.Run("dry run checks route", func(t *testing.T) {
+		c, db := tc008Fixture(t, binary, "unknown", "model")
+		out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
+		require.Error(t, err, "%s %s", out, stderr)
+		require.Contains(t, string(out)+stderr, "no dispatcher configured")
+		require.Zero(t, tc008Claims(t, db))
+		require.Empty(t, c.launches(t))
+	})
+	t.Run("pause skips route", func(t *testing.T) {
+		c, db := tc008Fixture(t, binary, "unknown", "model")
+		c.success(t, "status", "set", "T-E01-F01-001", "blocked")
+		out, stderr, err := c.command(t, "run", "T-E01-F01-001")
+		require.NoError(t, err, "%s %s", out, stderr)
+		require.Zero(t, tc008Claims(t, db))
+		require.Empty(t, c.launches(t))
+	})
+}
+
+func TestTC008_CLIDiagnosticRedactsRouteSecrets(t *testing.T) {
+	const secret = "sk-test-THISISAFIXTURESECRET123"
+	c, db := tc008Fixture(t, b119RecordingCLI(t), "api_key="+secret, "token="+secret)
+	t.Setenv("TC008_CREDENTIAL", secret)
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001")
+	require.Error(t, err)
+	diagnostic := string(out) + stderr
+	require.NotContains(t, diagnostic, secret)
+	require.Contains(t, diagnostic, "redacted")
+	require.Contains(t, diagnostic, "requested_provider")
+	require.LessOrEqual(t, len(string(out)), 4096)
+	require.Zero(t, tc008Claims(t, db))
+	require.Empty(t, c.launches(t))
+}
+
+func tc008Fixture(t *testing.T, binary, provider, model string) (b119CLI, *sql.DB) {
+	t.Helper()
+	c := newB119CLI(t, binary, fmt.Sprintf(b119FeatureWorkflow, ""))
+	c.success(t, "task", "create", "E01", "F01", "route fixture")
+	c.success(t, "status", "set", "T-E01-F01-001", "development")
+	path := filepath.Join(c.dir, "shark-data", "workflow", "task.yaml")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	replacement := fmt.Sprintf("    provider: %q", provider)
+	if model != "" {
+		replacement += fmt.Sprintf("\n    model: %q", model)
+	}
+	old := "    provider: anthropic\n    model: sonnet"
+	require.Contains(t, string(data), old)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0600))
+	db, err := sql.Open("sqlite", c.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err = db.Exec(`CREATE TABLE tc008_claim_audit (entity_key TEXT); CREATE TRIGGER tc008_claim_insert AFTER INSERT ON entity_claims BEGIN INSERT INTO tc008_claim_audit VALUES (NEW.entity_key); END`)
+	require.NoError(t, err)
+	return c, db
+}
+
+func tc008Claims(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM tc008_claim_audit`).Scan(&count))
+	return count
+}
