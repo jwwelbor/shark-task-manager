@@ -1189,6 +1189,7 @@ func TestTC406TC407TC408_PublicQuestionReadsStayCompactAndReadOnly(t *testing.T)
 // advance-to-terminal action, so the normal command remains hermetic while
 // still traversing the actual cascade and lease boundaries.
 func TestTC308_PublicRunCascadeFallsThroughBlockedChildInNormalAndDryRun(t *testing.T) {
+	installResearchPreflightProvider(t)
 	for _, dryRun := range []bool{false, true} {
 		t.Run(map[bool]string{false: "normal", true: "dry_run"}[dryRun], func(t *testing.T) {
 			dbPath, sqlDB, projectRoot := publicRunCascadeFixtureTC308(t)
