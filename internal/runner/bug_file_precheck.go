@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ const bugFileLengthCheckName = "go-file-length-500"
 const maxBugFileCheckOutput = 4096
 
 type bugFileCheckResult struct {
+	RunID         string
 	Baseline      string
 	CandidateTree string
 	ChangedFiles  string
@@ -48,7 +50,7 @@ func (w *boundedCommandOutput) Write(p []byte) (int, error) {
 }
 
 func runBugFileLengthCheck(ctx context.Context, workDir, baseline string) (bugFileCheckResult, error) {
-	result := bugFileCheckResult{Baseline: baseline, CandidateTree: "unavailable", ChangedFiles: "unknown"}
+	result := bugFileCheckResult{Baseline: "unavailable", CandidateTree: "unavailable", ChangedFiles: "unknown"}
 	if strings.TrimSpace(workDir) == "" || strings.TrimSpace(baseline) == "" {
 		return result, fmt.Errorf("bug file-length precheck requires a work directory and accepted baseline")
 	}
@@ -57,28 +59,65 @@ func runBugFileLengthCheck(ctx context.Context, workDir, baseline string) (bugFi
 }
 
 func formatBugFileCheck(result bugFileCheckResult, checked filelength.Result, err error) (bugFileCheckResult, error) {
-	result.Baseline = checked.Baseline
-	result.CandidateTree = checked.CandidateTree
-	result.ChangedFiles = strconv.Itoa(checked.ChangedFiles)
-	output := &boundedCommandOutput{}
+	populateBugFileIdentity(&result, checked)
+	reason, violation := bugFileCheckReason(err)
+	result.Passed = reason == "passed" && result.CandidateTree != "" && result.CandidateTree != "unavailable" && result.ChangedFiles != "unknown"
+	if err == nil && !result.Passed {
+		err = errors.New("trusted file-length checker returned incomplete candidate identity")
+		reason = "local_check_unavailable"
+	}
+	result.Output = formatBugFileOutput(result, checked, reason, violation)
+	return result, err
+}
+
+func populateBugFileIdentity(result *bugFileCheckResult, checked filelength.Result) {
+	result.Baseline = "unavailable"
+	result.ChangedFiles = "unknown"
+	if checked.Baseline != "" {
+		result.Baseline = checked.Baseline
+	}
+	if checked.CandidateTree != "" {
+		result.CandidateTree = checked.CandidateTree
+	}
+	if checked.InventoryComplete {
+		result.ChangedFiles = strconv.Itoa(checked.ChangedFiles)
+	}
+}
+
+func bugFileCheckReason(err error) (string, *filelength.LimitExceededError) {
 	if err == nil {
+		return "passed", nil
+	}
+	var violation *filelength.LimitExceededError
+	if errors.As(err, &violation) {
+		return "file_length_exceeded", violation
+	}
+	return "local_check_unavailable", nil
+}
+
+func formatBugFileOutput(result bugFileCheckResult, checked filelength.Result, reason string, violation *filelength.LimitExceededError) string {
+	output := &boundedCommandOutput{}
+	if result.Passed {
 		fmt.Fprintf(output, "check-file-length passed baseline=%s candidate_tree=%s changed_files=%s\n", result.Baseline, result.CandidateTree, result.ChangedFiles)
 	} else {
 		fmt.Fprintf(output, "check-file-length failed baseline=%s candidate_tree=%s changed_files=%s\n", result.Baseline, result.CandidateTree, result.ChangedFiles)
 	}
+	fmt.Fprintf(output, "reason=%s\n", reason)
+	if violation != nil {
+		pathHex, truncated := filelength.EncodedViolationPath(violation.Path)
+		if truncated {
+			fmt.Fprintln(output, "violation_path_truncated=true")
+		} else {
+			fmt.Fprintf(output, "violation_path_hex=%s\n", pathHex)
+		}
+		fmt.Fprintf(output, "line_counts=baseline:%d,candidate:%d,limit:%d\n", violation.BaselineLines, violation.CandidateLines, violation.Limit)
+	}
 	filelength.WriteChangedPaths(output, checked.ChangedPaths)
-	if err != nil {
-		fmt.Fprintln(output, err)
-	}
-	result.Output = strings.TrimSpace(output.data.String())
+	formatted := strings.TrimSpace(output.data.String())
 	if output.truncated {
-		result.Output = truncateUTF8(result.Output, 3584) + " [output truncated]"
+		formatted = truncateUTF8(formatted, 3584) + " [output truncated]"
 	}
-	result.Passed = err == nil && result.CandidateTree != "" && result.CandidateTree != "unavailable" && result.ChangedFiles != "unknown"
-	if err == nil && !result.Passed {
-		err = fmt.Errorf("trusted file-length checker returned incomplete candidate identity")
-	}
-	return result, err
+	return formatted
 }
 
 func truncateUTF8(value string, maxBytes int) string {
@@ -104,8 +143,8 @@ func enforceBugDevelopmentFileCheck(ctx context.Context, req GateIngestRequest, 
 	check := bugFileCheckResult{CandidateTree: "unavailable", ChangedFiles: "unknown"}
 	var checkErr error
 	if !ok {
-		checkErr = fmt.Errorf("missing or ambiguous bug_review_baseline evidence")
-		check.Output = checkErr.Error()
+		checkErr = errors.New("missing or ambiguous bug_review_baseline evidence")
+		check.Output = "check-file-length failed baseline=unavailable candidate_tree=unavailable changed_files=unknown\nreason=baseline_mismatch"
 	} else {
 		workDir := req.WorkingDir
 		if workDir == "" {
@@ -117,9 +156,12 @@ func enforceBugDevelopmentFileCheck(ctx context.Context, req GateIngestRequest, 
 		return req, env, result, role, target, ctx.Err()
 	}
 	if checkErr != nil && check.Output == "" {
-		check.Output = checkErr.Error()
+		check.Output = "reason=local_check_unavailable"
 	}
-	check.Baseline = baseline
+	if check.Baseline == "" {
+		check.Baseline = "unavailable"
+	}
+	check.RunID = req.RunID
 	if check.Passed {
 		return appendBugFileCheckPass(req, env, result, role, target, check)
 	}
@@ -181,8 +223,29 @@ func makeBugFileCheckEvidence(runID string, result bugFileCheckResult) workercon
 	if result.Passed {
 		outcome = "pass"
 	}
-	summary := fmt.Sprintf("run_id=%s baseline=%s candidate_tree=%s outcome=%s changed_files=%s output=%s", runID, result.Baseline, result.CandidateTree, outcome, result.ChangedFiles, result.Output)
-	return workercontrol.EvidenceRef{Kind: "deterministic_check", Pointer: bugFileLengthCheckName, Summary: truncateUTF8(summary, workercontrol.SummaryMaxBytes)}
+	summary := fmt.Sprintf("run_id=%s check=%s baseline=%s candidate_tree=%s outcome=%s changed_files=%s output=%s", runID, bugFileLengthCheckName, result.Baseline, result.CandidateTree, outcome, result.ChangedFiles, result.Output)
+	return workercontrol.EvidenceRef{Kind: "deterministic_check", Pointer: bugFileLengthCheckName, Summary: truncateFileCheckSummary(summary, workercontrol.SummaryMaxBytes)}
+}
+
+// truncateFileCheckSummary preserves complete encoded paths and makes omitted
+// diagnostics visible to readers of the persisted, bounded evidence.
+func truncateFileCheckSummary(value string, limit int) string {
+	const marker = " [output truncated]"
+	if len(value) <= limit {
+		return value
+	}
+	prefix := truncateUTF8(value, limit-len(marker))
+	lineStart := strings.LastIndex(prefix, "\n") + 1
+	line := prefix[lineStart:]
+	if line != "" && (strings.HasPrefix("changed_path_hex=", line) || strings.HasPrefix("violation_path_hex=", line)) {
+		prefix = prefix[:lineStart]
+	}
+	for _, key := range []string{"changed_path_hex=", "violation_path_hex="} {
+		if start := strings.LastIndex(prefix, key); start >= 0 && !strings.Contains(prefix[start:], "\n") {
+			prefix = prefix[:start]
+		}
+	}
+	return prefix + marker
 }
 
 func retainedFileCheckEvidence(evidence []workercontrol.EvidenceRef, check workercontrol.EvidenceRef) []workercontrol.EvidenceRef {

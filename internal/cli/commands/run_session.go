@@ -78,6 +78,9 @@ func runRun(cmd *cobra.Command, args []string) error {
 // shortCircuit resolves the entity and handles the surfaces that never
 // dispatch: --resume-run, the tracker ledger and --apply-result.
 func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
+	if err := validateRunModes(cmd); err != nil {
+		return true, err
+	}
 	entityType, normalizedKey, err := ParseGetArgs(s.args)
 	if err != nil {
 		return true, fmt.Errorf("invalid entity key %q: %w", s.args[0], err)
@@ -93,6 +96,9 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 	}
 	if runTrackerLedgerEnv {
 		return true, runTrackerLedgerSetup()
+	}
+	if runValidateResultPath != "" {
+		return true, runValidateResult(cmd, entityType, normalizedKey)
 	}
 	if runApplyResultSet() {
 		return true, runApplyResult(cmd, entityType, normalizedKey)

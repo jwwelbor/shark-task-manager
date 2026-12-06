@@ -138,13 +138,9 @@ type bugPlanApprovalFixture struct {
 
 func prepareBugPlanApprovalFixture(t *testing.T) *bugPlanApprovalFixture {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	require.NoError(t, err)
-	binary := filepath.Join(t.TempDir(), "shark")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/shark")
-	build.Dir = root
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, string(out))
+	// Share the immutable package binary; each scenario still gets a fresh
+	// project, database, worktree, and lease below.
+	binary := b091Binary(t)
 	project := t.TempDir()
 	baseline := initCC044Baseline(t, project)
 	dbPath := filepath.Join(project, "fixture.db")

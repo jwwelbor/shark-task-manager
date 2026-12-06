@@ -13,7 +13,7 @@
 - **REQ-F-002 — Safe changed-path handling.** Parse Git paths using NUL-delimited output and literal blob/path access. Spaces, tabs, and other valid path characters must not split or rewrite a path. Do not modify the caller's real Git index while constructing the candidate tree. Invalid baseline or candidate references fail with actionable diagnostics; an empty diff succeeds.
 - **REQ-F-003 — Pre-review ordering.** The bug development prompt runs the baseline check before full quality-suite execution. Native result admission repeats it on a successful development-to-code-review transition; Rider independently runs it before applying that transition. A failing or unavailable check is parent-recorded through the configured `fail` route with bounded command output and baseline/candidate identity, and launches zero reviewers. Do not add this baseline-dependent check to `make lint`.
 - **REQ-F-004 — Provider/model preflight.** Resolve the step’s configured provider through the same provider-to-dispatcher mapping used by worker launch, then before claim verify that the selected CLI executable is available and that the configured model is constructible through that dispatcher’s existing model selector. Reuse the exact selected dispatcher and model for launch. If the route is unsupported, executable missing, or selector cannot be constructed, fail before claim and report requested and effective route details without launching a worker. This local preflight does not claim to verify account credentials or remote model deployment availability; the repo has no shared capability catalog/API for those checks. Do not create a second provider catalog or provider-specific account probes.
-- **REQ-F-005 — F01/F02 evidence contract.** Persist deterministic check identity, baseline, candidate/tree identity, changed paths, outcome, and bounded output. F02 consumes the check identity as an open-blocker fingerprint under I-01.
+- **REQ-F-005 — F01/F02 evidence contract.** Persist deterministic check identity, baseline, candidate/tree identity, changed paths, outcome, and bounded output. F01 verifies persistence and fresh CLI readback. F02 consumes the exact persisted check identity as an open-blocker fingerprint under staged I-01; keep the interaction open until F02's production consumer passes the shared contract test.
 
 ### Non-functional requirements
 
@@ -32,7 +32,7 @@
 6. A failing precheck in native Shark and Rider records failure evidence and launches zero reviewers, before the full-suite command.
 7. A passing precheck permits subsequent suite/review steps; it does not itself claim the full gate passed.
 8. Supported provider aliases resolve to the same dispatcher used for launch; missing executables and unconstructible model selectors stop before claim. Tests prove the exact selected dispatcher and model reach launch. Account credentials and remote deployment availability are outside this local preflight because no shared capability API exists.
-9. Evidence for the check is candidate-bound and F02 can consume its stable check identity as an I-01 blocker fingerprint.
+9. Native admission persists candidate-bound check evidence and a fresh Shark CLI invocation reads back the exact fields. F02 can consume the stable check identity as an I-01 blocker fingerprint; F02 owns that consumer proof and I-01 closure.
 
 ### Out of scope
 
@@ -86,7 +86,7 @@ No database table or migration is required. Extend the existing gate evidence pa
 
 ## Cross-feature interactions
 
-- **Produces**: I-01 — deterministic precheck evidence; consumer E42-F02. **Shape source**: [architecture.md §4 Integration approach](../architecture.md#4-integration-approach). **Contract tests**: `tests/contracts/e42_interactions_test.go#TestE42I01_DeterministicCheckEvidenceContract` (planned shared test; producer and consumer must use this same pointer).
+- **Produces**: staged I-01 — deterministic precheck evidence; consumer E42-F02. **F01 gate:** prove real gate-result persistence and fresh CLI readback. **F02 activation owner and closure key:** E42-F02 and T-E42-F02-001, which must extend the shared contract test through the production blocker-set reader. Keep I-01 open until that consumer proof passes. **Shared test pointer:** `tests/contracts/e42_interactions_test.go#TestE42I01_DeterministicCheckEvidenceContract`. **Shape source:** [architecture.md §4 Integration approach](../architecture.md#4-integration-approach).
 - **Shape source**: [architecture.md §4 Integration approach](../architecture.md#4-integration-approach).
 
 ## Cross-epic integrations
