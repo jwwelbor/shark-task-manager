@@ -11,6 +11,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 type routePreflightDispatcher struct {
@@ -188,33 +189,27 @@ func TestRouteDiagnosticRedactsOpaqueAuthorizationValues(t *testing.T) {
 
 func TestRouteDiagnosticDropsAuthorizationRemainder(t *testing.T) {
 	got := routeDiagnosticText("Authorization: Custom.Auth opaque-custom-secret, provider=codex model=claude-sonnet-4")
-	if strings.Contains(got, "provider=codex") || strings.Contains(got, "claude-sonnet-4") {
-		t.Fatalf("untrusted fields after authorization value were retained: %q", got)
-	}
+	require.NotContains(t, got, "provider=codex", "untrusted provider tail must be removed")
+	require.NotContains(t, got, "claude-sonnet-4", "untrusted model tail must be removed")
 	got = routeDiagnosticText("provider=codex model=claude-sonnet-4\nAuthorization: Digest response=opaque-proof\r\n folded=opaque-proof")
-	if got != "provider=codex model=claude-sonnet-4\nAuthorization=<redacted>" {
-		t.Fatalf("authorization remainder redaction changed safe preceding route details: %q", got)
-	}
+	require.Equal(t, "provider=codex model=claude-sonnet-4\nAuthorization=<redacted>", got)
 }
 
 func TestPreflightDiagnosticPreservesTrustedRouteFields(t *testing.T) {
 	dispatcher := &routePreflightDispatcher{preflightErr: errors.New("Authorization: Digest response=opaque-proof\r\n requested_provider=attacker model=secret")}
 	err := preflightRunnableActionRoute(&config.OrchestratorAction{Provider: "codex", Model: "claude-sonnet-4"}, map[string]runner.AgentDispatcher{"codex": dispatcher})
-	if err == nil || strings.Contains(err.Error(), "opaque-proof") || strings.Contains(err.Error(), "attacker") || strings.Contains(err.Error(), "model=secret") {
-		t.Fatalf("preflight diagnostic retained untrusted authorization tail: %v", err)
-	}
+	require.Error(t, err)
 	for _, safe := range []string{"requested_provider=\"codex\"", "requested_model=\"claude-sonnet-4\"", "effective_dispatcher=\"fixture-cli\""} {
-		if !strings.Contains(err.Error(), safe) {
-			t.Fatalf("preflight diagnostic lost trusted route detail %q: %v", safe, err)
-		}
+		require.Contains(t, err.Error(), safe)
 	}
+	require.NotContains(t, err.Error(), "opaque-proof")
+	require.NotContains(t, err.Error(), "attacker")
+	require.NotContains(t, err.Error(), "model=secret")
 }
 
 func TestRouteDiagnosticKeepsOrdinaryDetails(t *testing.T) {
 	const input = "provider=codex model=claude-sonnet-4 dispatcher=codex-cli"
-	if got := routeDiagnosticText(input); got != input {
-		t.Fatalf("ordinary route details changed: %q", got)
-	}
+	require.Equal(t, input, routeDiagnosticText(input))
 }
 
 func TestDefaultDispatchersUseSharedProviderAliases(t *testing.T) {
