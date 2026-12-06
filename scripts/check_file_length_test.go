@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/filelength"
 )
 
 func TestLogicalLineCount(t *testing.T) {
@@ -129,6 +132,49 @@ func TestCheckRenameDeleteLegacyNewAndEmptyDiff(t *testing.T) {
 	}
 }
 
+func TestCheckSubstantiallyRewrittenShrinkingRename(t *testing.T) {
+	dir := initGitRepo(t)
+	shared := strings.Repeat("shared\n", 500)
+	writeTestFile(t, dir, filepath.Join("old", "legacy.go"), shared+strings.Repeat("old\n", 600))
+	gitTest(t, dir, "add", "--", ".")
+	gitTest(t, dir, "commit", "-qm", "oversized baseline")
+	baseline := gitTest(t, dir, "rev-parse", "HEAD")
+	if err := os.MkdirAll(filepath.Join(dir, "new"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, dir, "mv", "--", filepath.Join("old", "legacy.go"), filepath.Join("new", "refactored.go"))
+	writeTestFile(t, dir, filepath.Join("new", "refactored.go"), shared+strings.Repeat("new\n", 100))
+	gitTest(t, dir, "add", "--", ".")
+	gitTest(t, dir, "commit", "-qm", "substantially rewritten shrinking rename")
+	candidate := gitTest(t, dir, "rev-parse", "HEAD")
+	if out, err := runChecker(t, dir, baseline, candidate); err != nil {
+		t.Fatalf("shrinking oversized rename should compare to its source blob: %v: %s", err, out)
+	}
+}
+
+func TestCheckAmbiguousResidualGoRenamesFailClosed(t *testing.T) {
+	dir := initGitRepo(t)
+	writeTestFile(t, dir, "old-a.go", strings.Repeat("old-a\n", 501))
+	writeTestFile(t, dir, "old-b.go", strings.Repeat("old-b\n", 501))
+	gitTest(t, dir, "add", "--", ".")
+	gitTest(t, dir, "commit", "-qm", "ambiguous rename baseline")
+	baseline := gitTest(t, dir, "rev-parse", "HEAD")
+	if err := os.Remove(filepath.Join(dir, "old-a.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "old-b.go")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, "new-a.go", strings.Repeat("new-a\n", 501))
+	writeTestFile(t, dir, "new-b.go", strings.Repeat("new-b\n", 501))
+	gitTest(t, dir, "add", "--", ".")
+	gitTest(t, dir, "commit", "-qm", "ambiguous rename candidate")
+	candidate := gitTest(t, dir, "rev-parse", "HEAD")
+	if out, err := runChecker(t, dir, baseline, candidate); err == nil || !strings.Contains(string(out), "candidate 501 lines") {
+		t.Fatalf("ambiguous additions must fail closed as new files: %v: %s", err, out)
+	}
+}
+
 func TestCheckRejectsInvalidReferencesAndUnsafeDiffRecords(t *testing.T) {
 	dir := initGitRepo(t)
 	writeTestFile(t, dir, "small.go", "ok\n")
@@ -186,7 +232,7 @@ func TestWorktreeCandidateIncludesIndexWorkingTreeAndUntrackedChanges(t *testing
 		t.Fatal(err)
 	}
 	indexBefore := gitTest(t, dir, "write-tree")
-	tree, err := candidateTreeAt(baseline, dir)
+	tree, err := filelength.CandidateTreeAt(context.Background(), dir, baseline)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +241,9 @@ func TestWorktreeCandidateIncludesIndexWorkingTreeAndUntrackedChanges(t *testing
 		t.Fatalf("temporary candidate generation changed the real index: before=%s after=%s", indexBefore, indexAfter)
 	}
 
-	changedData, err := gitWithEnvironment(dir, nil, "diff", "--name-only", "-z", baseline, tree)
+	cmd := exec.Command("git", "diff", "--name-only", "-z", baseline, tree)
+	cmd.Dir = dir
+	changedData, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
 	}

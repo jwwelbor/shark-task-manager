@@ -7,19 +7,26 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 type routePreflightDispatcher struct {
 	preflightModel string
 	dispatchModel  string
 	preflightErr   error
+	dispatchErr    error
+	events         *[]string
 }
 
 func (d *routePreflightDispatcher) Name() string { return "fixture-cli" }
 
 func (d *routePreflightDispatcher) Preflight(model string) error {
+	if d.events != nil {
+		*d.events = append(*d.events, "preflight")
+	}
 	d.preflightModel = model
 	return d.preflightErr
 }
@@ -29,18 +36,24 @@ func (d *routePreflightDispatcher) BuildCommand(input runner.DispatchInput) (str
 }
 
 func (d *routePreflightDispatcher) Dispatch(_ context.Context, input runner.DispatchInput) (*runner.DispatchResult, error) {
+	if d.events != nil {
+		*d.events = append(*d.events, "dispatch")
+	}
 	d.dispatchModel = input.Model
-	return &runner.DispatchResult{}, nil
+	return &runner.DispatchResult{}, d.dispatchErr
 }
 
 func TestRunRoutePreflightUsesSelectedDispatcherBeforeClaim(t *testing.T) {
-	claims := &mockRunClaimService{}
+	var events []string
+	claims := &routePreflightClaimService{mockRunClaimService: &mockRunClaimService{}, events: &events}
 	withRunClaimSvcOverride(t, claims)
-	dispatcher := &routePreflightDispatcher{}
+	dispatcher := &routePreflightDispatcher{events: &events, dispatchErr: errors.New("stop after observing launch")}
 	dispatchers := map[string]runner.AgentDispatcher{"alias": dispatcher}
 	transitioner := fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "development"}}
 	actions := &config.MockActionService{GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
 		return &config.OrchestratorAction{Action: config.ActionSpawnAgent, Provider: "alias", Model: "model-x"}, nil
+	}, GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
+		return &config.PopulatedAction{Action: config.ActionSpawnAgent, Provider: "alias", Model: "model-x", Instruction: "dispatch"}, nil
 	}}
 
 	lease, block, _, err := acquireRunLeaseForRunnableAction(context.Background(), transitioner, actions, nil, "task", "E01-F01-001", false, services.HarnessIdentity{}, dispatchers)
@@ -54,50 +67,94 @@ func TestRunRoutePreflightUsesSelectedDispatcherBeforeClaim(t *testing.T) {
 	if dispatcher.preflightModel != "model-x" {
 		t.Fatalf("preflight model=%q, want model-x", dispatcher.preflightModel)
 	}
-
-	selected := dispatchers["alias"]
-	if selected != runner.AgentDispatcher(dispatcher) {
-		t.Fatal("run launch selected a different dispatcher from preflight")
+	invocation := &runInvocation{wiring: runWiring{workflowSvc: workflow.NewService(""), dispatchers: dispatchers}}
+	controller, err := runner.NewRunController(invocation.controllerDeps("task", transitioner, nil, actions))
+	if err != nil {
+		t.Fatalf("create controller from production wiring: %v", err)
 	}
-	if _, err := selected.Dispatch(context.Background(), runner.DispatchInput{Model: "model-x"}); err != nil {
-		t.Fatal(err)
+	_, err = controller.Run(context.Background(), "E01-F01-001", runner.RunOptions{EntityType: "task", ProjectRoot: t.TempDir(), RunID: "route-preflight-test", SessionID: lease.sessionID})
+	if err != nil {
+		t.Fatalf("controller run: %v", err)
 	}
 	if dispatcher.dispatchModel != dispatcher.preflightModel {
 		t.Fatalf("preflight model=%q launch model=%q", dispatcher.preflightModel, dispatcher.dispatchModel)
 	}
+	if strings.Join(events, ",") != "preflight,claim,dispatch" {
+		t.Fatalf("event order=%v, want preflight -> claim -> production controller dispatch", events)
+	}
+}
+
+type routePreflightClaimService struct {
+	*mockRunClaimService
+	events *[]string
+}
+
+func (s *routePreflightClaimService) Claim(ctx context.Context, in services.ClaimInput) (*models.EntityClaim, error) {
+	*s.events = append(*s.events, "claim")
+	return s.mockRunClaimService.Claim(ctx, in)
+}
+
+type routePreflightBlockCase struct {
+	name        string
+	provider    string
+	model       string
+	dispatchers map[string]runner.AgentDispatcher
+	want        string
+	secret      string
 }
 
 func TestRunRoutePreflightBlocksUnknownAndUnavailableRoutesBeforeClaim(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		provider    string
-		dispatchers map[string]runner.AgentDispatcher
-		want        string
-	}{
-		{name: "unsupported provider", provider: "secret-provider-value", dispatchers: map[string]runner.AgentDispatcher{}, want: "no dispatcher configured"},
+	const apiKey = "sk-test-SUPERSECRET123456789"
+	for _, tc := range []routePreflightBlockCase{
+		{name: "unsupported provider credential", provider: "api_key=" + apiKey, dispatchers: map[string]runner.AgentDispatcher{}, want: "no dispatcher configured", secret: apiKey},
 		{name: "long provider", provider: strings.Repeat("p", 6000), dispatchers: map[string]runner.AgentDispatcher{}, want: "no dispatcher configured"},
 		{name: "missing executable", provider: "codex", dispatchers: map[string]runner.AgentDispatcher{"codex": &routePreflightDispatcher{preflightErr: errors.New("executable unavailable")}}, want: "executable unavailable"},
+		{name: "preflight token error", provider: "codex", model: "model-y", dispatchers: map[string]runner.AgentDispatcher{"codex": &routePreflightDispatcher{preflightErr: errors.New("authorization: Bearer " + apiKey)}}, secret: apiKey},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			claims := &mockRunClaimService{}
-			withRunClaimSvcOverride(t, claims)
-			actions := &config.MockActionService{GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
-				return &config.OrchestratorAction{Action: config.ActionSpawnAgent, Provider: tc.provider, Model: "model-y"}, nil
-			}}
-			lease, block, _, err := acquireRunLeaseForRunnableAction(context.Background(), fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "development"}}, actions, nil, "task", "E01-F01-001", false, services.HarnessIdentity{}, tc.dispatchers)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("preflight error=%v, want %q", err, tc.want)
-			}
-			if len(err.Error()) > 4096 {
-				t.Fatalf("preflight diagnostic is too large: %d bytes", len(err.Error()))
-			}
-			if lease != nil || block != nil || len(claims.claims) != 0 {
-				t.Fatalf("failed route acquired lease=%#v block=%#v claims=%d", lease, block, len(claims.claims))
-			}
-			if strings.Contains(err.Error(), "secret-provider-value") && tc.name != "unsupported provider" {
-				t.Fatal("unexpected diagnostic content")
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { runPreflightBlockCase(t, tc) })
+	}
+}
+
+func runPreflightBlockCase(t *testing.T, tc routePreflightBlockCase) {
+	t.Helper()
+	claims := &mockRunClaimService{}
+	withRunClaimSvcOverride(t, claims)
+	actions := &config.MockActionService{GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
+		model := tc.model
+		if model == "" {
+			model = "model-y"
+		}
+		return &config.OrchestratorAction{Action: config.ActionSpawnAgent, Provider: tc.provider, Model: model}, nil
+	}}
+	lease, block, _, err := acquireRunLeaseForRunnableAction(context.Background(), fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "development"}}, actions, nil, "task", "E01-F01-001", false, services.HarnessIdentity{}, tc.dispatchers)
+	if err == nil || !strings.Contains(err.Error(), tc.want) {
+		t.Fatalf("preflight error=%v, want %q", err, tc.want)
+	}
+	if len(err.Error()) > 4096 {
+		t.Fatalf("preflight diagnostic is too large: %d bytes", len(err.Error()))
+	}
+	if tc.secret != "" && strings.Contains(err.Error(), tc.secret) {
+		t.Fatalf("preflight diagnostic leaked credential %q: %v", tc.secret, err)
+	}
+	if lease != nil || block != nil || len(claims.claims) != 0 {
+		t.Fatalf("failed route acquired lease=%#v block=%#v claims=%d", lease, block, len(claims.claims))
+	}
+}
+
+func TestRouteDiagnosticKeepsOrdinaryNamesAndRedactsCredentialForms(t *testing.T) {
+	const key = "sk-test-SUPERSECRET123456789"
+	dispatcher := &routePreflightDispatcher{preflightErr: errors.New("selector token=" + key + " rejected")}
+	err := preflightRunnableActionRoute(&config.OrchestratorAction{Provider: "codex", Model: "claude-sonnet-4"}, map[string]runner.AgentDispatcher{"codex": dispatcher})
+	if err == nil {
+		t.Fatal("credential-bearing preflight error unexpectedly passed")
+	}
+	if strings.Contains(err.Error(), key) {
+		t.Fatalf("credential leaked in diagnostic: %v", err)
+	}
+	for _, visible := range []string{"codex", "claude-sonnet-4", "<redacted>"} {
+		if !strings.Contains(err.Error(), visible) {
+			t.Fatalf("diagnostic %q lost expected safe value %q", err, visible)
+		}
 	}
 }
 

@@ -12,7 +12,7 @@ related_work: true
 
 ## Scope
 
-Research the F01 baseline-relative file-length check and native provider/model availability preflight. Clarify existing contracts and integration points for F01 tasks. Parent research is in [E42 research report](../research-report.md); feature requirements and design are in [feature spec](feature.md), [epic plan §A](../bug-workflow-plan.md), and [epic architecture](../architecture.md).
+Research the F01 baseline-relative file-length check and native local provider-route readiness preflight. Clarify existing contracts and integration points for F01 tasks. Parent research is in [E42 research report](../research-report.md); feature requirements and design are in [feature spec](feature.md), [epic plan §A](../bug-workflow-plan.md), and [epic architecture](../architecture.md).
 
 ## Research checklist
 

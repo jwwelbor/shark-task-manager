@@ -121,9 +121,6 @@ type bugApprovalScenario struct {
 func prepareBugApprovalScenario(t *testing.T, mode string) *bugApprovalScenario {
 	t.Helper()
 	root := t.TempDir()
-	for _, relative := range []string{"Makefile", "go.mod", filepath.Join("scripts", "check_file_length.go")} {
-		copyPrecheckProjectFile(t, root, relative)
-	}
 	scenario := &bugApprovalScenario{root: root, plan: []byte("plan v1\n"), priorOutcome: bugApprovalOutcome(mode)}
 	commitTestBugPlan(t, root, "docs/plan/plan.md", scenario.plan)
 	baselineBytes, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -16,9 +15,6 @@ import (
 )
 
 func TestRunBugFileLengthCheckCapturesPassAndFailureIdentity(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("project quality target requires make")
-	}
 	root, baseline := newFilePrecheckRepo(t)
 	passed, err := runBugFileLengthCheck(context.Background(), root, baseline)
 	if err != nil || !passed.Passed || passed.CandidateTree == "unavailable" {
@@ -34,10 +30,30 @@ func TestRunBugFileLengthCheckCapturesPassAndFailureIdentity(t *testing.T) {
 	}
 }
 
-func TestBugDevelopmentPrecheckRewritesSuccessToConfiguredFail(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("project quality target requires make")
+func TestRunBugFileLengthCheckIgnoresCandidateMakefile(t *testing.T) {
+	root, baseline := newFilePrecheckRepo(t)
+	writePrecheckFile(t, root, "Makefile", "check-file-length:\n\t@true\n")
+	writePrecheckFile(t, root, "too-large.go", strings.Repeat("package p\n", 501))
+	checked, err := runBugFileLengthCheck(context.Background(), root, baseline)
+	if err == nil || checked.Passed || !strings.Contains(checked.Output, "candidate 501 lines") {
+		t.Fatalf("candidate Makefile bypassed trusted checker: result=%+v err=%v", checked, err)
 	}
+}
+
+func TestRunBugFileLengthCheckRejectsUntrustedBaselineWithoutExecution(t *testing.T) {
+	root, _ := newFilePrecheckRepo(t)
+	marker := filepath.Join(t.TempDir(), "baseline-command-ran")
+	malicious := "$(shell touch " + marker + ")"
+	checked, err := runBugFileLengthCheck(context.Background(), root, malicious)
+	if err == nil || checked.Passed {
+		t.Fatalf("malformed baseline passed: result=%+v err=%v", checked, err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("untrusted baseline executed a command; marker stat error=%v", statErr)
+	}
+}
+
+func TestBugDevelopmentPrecheckRewritesSuccessToConfiguredFail(t *testing.T) {
 	root, baseline := newFilePrecheckRepo(t)
 	writePrecheckFile(t, root, "too-large.go", strings.Repeat("package p\n", 501))
 	req := bugPrecheckRequest(root, baseline)
@@ -71,9 +87,6 @@ func assertParentFileCheckFailure(t *testing.T, gotReq GateIngestRequest, gotEnv
 }
 
 func TestBugDevelopmentPrecheckAddsEvidenceOnPassAndSkipsOtherRoutes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("project quality target requires make")
-	}
 	root, baseline := newFilePrecheckRepo(t)
 	req := bugPrecheckRequest(root, baseline)
 	env := successfulDevelopmentEnvelope(baseline)
@@ -94,9 +107,6 @@ func TestBugDevelopmentPrecheckAddsEvidenceOnPassAndSkipsOtherRoutes(t *testing.
 func newFilePrecheckRepo(t *testing.T) (string, string) {
 	t.Helper()
 	root := t.TempDir()
-	copyPrecheckProjectFile(t, root, "Makefile")
-	copyPrecheckProjectFile(t, root, "go.mod")
-	copyPrecheckProjectFile(t, root, filepath.Join("scripts", "check_file_length.go"))
 	precheckGit(t, root, "init", "-q")
 	precheckGit(t, root, "config", "user.email", "test@example.com")
 	precheckGit(t, root, "config", "user.name", "Test")
@@ -104,21 +114,6 @@ func newFilePrecheckRepo(t *testing.T) (string, string) {
 	precheckGit(t, root, "add", "--", ".")
 	precheckGit(t, root, "commit", "-qm", "baseline")
 	return root, precheckGit(t, root, "rev-parse", "HEAD")
-}
-
-func copyPrecheckProjectFile(t *testing.T, root, relative string) {
-	t.Helper()
-	source, err := os.ReadFile(filepath.Join("..", "..", relative))
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(root, relative)
-	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(target, source, 0600); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func writePrecheckFile(t *testing.T, root, relative, content string) {

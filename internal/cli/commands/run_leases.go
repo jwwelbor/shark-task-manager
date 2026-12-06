@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -164,13 +165,35 @@ func preflightRunnableActionRoute(action *config.OrchestratorAction, dispatchers
 		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s: dispatcher does not support local preflight", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()))
 	}
 	if err := preflighter.Preflight(action.Model); err != nil {
-		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s effective_model=%s: %w", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()), routeDiagnosticValue(action.Model), err)
+		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s effective_model=%s: %s", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()), routeDiagnosticValue(action.Model), routeDiagnosticText(err.Error()))
 	}
 	return nil
 }
 
+var routeCredentialTextPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)\b\s*[:=]\s*[^\s,;]+`),
+	regexp.MustCompile(`(?i)\bbearer\s+[^\s,;]+`),
+	regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16})\b`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`),
+}
+
+func routeDiagnosticText(value string) string {
+	for _, pattern := range routeCredentialTextPatterns {
+		value = pattern.ReplaceAllStringFunc(value, func(secret string) string {
+			if keyValue := strings.IndexAny(secret, "=:"); keyValue >= 0 {
+				return strings.TrimSpace(secret[:keyValue]) + "=<redacted>"
+			}
+			if strings.HasPrefix(strings.ToLower(secret), "bearer") {
+				return "Bearer <redacted>"
+			}
+			return "<redacted>"
+		})
+	}
+	return value
+}
+
 func routeDiagnosticValue(value string) string {
-	value = strings.TrimSpace(value)
+	value = routeDiagnosticText(strings.TrimSpace(value))
 	if len(value) > 128 {
 		value = value[:128]
 		for !utf8.ValidString(value) && len(value) > 0 {

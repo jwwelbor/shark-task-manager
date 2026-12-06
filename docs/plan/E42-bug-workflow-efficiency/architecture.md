@@ -64,7 +64,7 @@ Schema/version changes must reject malformed or ambiguous values. Unknown future
 
 ## 4. Integration approach
 
-1. F01 adds a baseline-relative checker. The development prompt runs it before the full suite; native result admission repeats it before a successful bug development-to-review transition; Rider independently runs it before applying that result. Native failures become parent-generated configured fail results through the same admission boundary. Provider/model availability remains a separate pre-claim check. The named file-check result enters existing gate evidence.
+1. F01 adds a baseline-relative checker. The development prompt runs it before the full suite; native result admission repeats it before a successful bug development-to-review transition; Rider independently runs it before applying that result. Native failures become parent-generated configured fail results through the same admission boundary. Local provider-route readiness remains a separate pre-claim check. The named file-check result enters existing gate evidence.
 2. F02 consumes persisted results and configured outcome roles. F01 deterministic check names participate as blocker fingerprints, forming I-01 in [interaction map](./E42-interaction-map.md).
 3. B120 recovery uses existing operation digest and gate replay before relaunch. F02's resume boundary bounds derived rework history and is available to F03 admission.
 4. F03 consumes F02's persisted resume/history boundary, frozen candidate identity, and prior validated review packets. It emits complete fresh/carried/reopened accounting before QA admission.

@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
-	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jwwelbor/shark-task-manager/internal/filelength"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
@@ -18,8 +18,6 @@ import (
 const bugFileLengthCheckName = "go-file-length-500"
 
 const maxBugFileCheckOutput = 4096
-
-var checkFieldPattern = regexp.MustCompile(`(?:^|\s)(baseline|candidate_tree|changed_files)=([^\s]+)`)
 
 type bugFileCheckResult struct {
 	Baseline      string
@@ -54,24 +52,32 @@ func runBugFileLengthCheck(ctx context.Context, workDir, baseline string) (bugFi
 	if strings.TrimSpace(workDir) == "" || strings.TrimSpace(baseline) == "" {
 		return result, fmt.Errorf("bug file-length precheck requires a work directory and accepted baseline")
 	}
-	cmd := exec.CommandContext(ctx, "make", "check-file-length", "BASELINE="+baseline)
-	cmd.Dir = workDir
+	checked, err := filelength.CheckWorktree(ctx, workDir, baseline)
+	return formatBugFileCheck(result, checked, err)
+}
+
+func formatBugFileCheck(result bugFileCheckResult, checked filelength.Result, err error) (bugFileCheckResult, error) {
+	result.Baseline = checked.Baseline
+	result.CandidateTree = checked.CandidateTree
+	result.ChangedFiles = strconv.Itoa(checked.ChangedFiles)
 	output := &boundedCommandOutput{}
-	cmd.Stdout, cmd.Stderr = output, output
-	err := cmd.Run()
+	if err == nil {
+		fmt.Fprintf(output, "check-file-length passed baseline=%s candidate_tree=%s changed_files=%s\n", result.Baseline, result.CandidateTree, result.ChangedFiles)
+	} else {
+		fmt.Fprintf(output, "check-file-length failed baseline=%s candidate_tree=%s changed_files=%s\n", result.Baseline, result.CandidateTree, result.ChangedFiles)
+	}
+	filelength.WriteChangedPaths(output, checked.ChangedPaths)
+	if err != nil {
+		fmt.Fprintln(output, err)
+	}
 	result.Output = strings.TrimSpace(output.data.String())
 	if output.truncated {
 		result.Output = truncateUTF8(result.Output, 3584) + " [output truncated]"
 	}
-	for _, match := range checkFieldPattern.FindAllStringSubmatch(result.Output, -1) {
-		switch match[1] {
-		case "candidate_tree":
-			result.CandidateTree = match[2]
-		case "changed_files":
-			result.ChangedFiles = match[2]
-		}
+	result.Passed = err == nil && result.CandidateTree != "" && result.CandidateTree != "unavailable" && result.ChangedFiles != "unknown"
+	if err == nil && !result.Passed {
+		err = fmt.Errorf("trusted file-length checker returned incomplete candidate identity")
 	}
-	result.Passed = err == nil
 	return result, err
 }
 
