@@ -26,7 +26,7 @@
 
 1. A test file growing from 498 to 508 lines fails; output identifies the path and both counts.
 2. A 501-line file that grows to 502 fails; a 501-line file unchanged or shrinking to 500 passes.
-3. A new 501-line file fails; a deleted over-limit file is ignored; rename behavior compares the old and new blobs.
+3. A new 501-line file fails; a deleted over-limit file is ignored; only Git-detected renames meeting the 1% similarity threshold inherit the old blob baseline. Below-threshold additions remain new files and must meet the 500-line limit.
 4. Files without a trailing newline count their final nonempty fragment. Empty files count as zero lines.
 5. Paths with spaces, tabs, and supported non-ASCII names are processed as one path; malformed Git output fails closed.
 6. A failing precheck in native Shark and Rider records failure evidence and launches zero reviewers, before the full-suite command.
@@ -70,7 +70,7 @@ No database table or migration is required. Extend the existing gate evidence pa
 ### Key decisions
 
 1. **Use the project rubric's Go source scope and logical line semantics**: count Go production and test source only, including each newline-terminated line and any nonempty final fragment. Non-code artifacts are out of scope per the Craft Rubric and local coding standards.
-2. **Compare blobs by changed path**: build an isolated candidate tree from the complete worktree using a temporary Git index, use NUL-delimited Git path data, ignore deleted destinations, and pair rename source/destination. This permits legacy debt without permitting growth and leaves the caller's index untouched.
+2. **Compare blobs by changed path**: build an isolated candidate tree from the complete worktree using a temporary Git index, use NUL-delimited Git path data, ignore deleted destinations, and use Git's 1% similarity threshold for rename source/destination pairing. A below-threshold addition stays new and receives no legacy allowance. This permits genuine legacy shrinkage without permitting unrelated growth and leaves the caller's index untouched.
 3. **Place the check at the correct candidate boundaries**: the development prompt checks before the full suite; native admission repeats it before transition to code review; Rider independently checks before applying the development result. Local provider-route readiness is checked before claim because the candidate code does not exist before development runs. Prompt instructions alone are not a control.
 4. **Check local route readiness before claim**: avoids consuming a claim when the provider is unsupported, its executable is missing, or its configured selector cannot be constructed. This does not assert remote account or deployment availability.
 5. **Reuse one route resolver**: the CLI’s provider-to-dispatcher map is the actual native resolution contract. Pass the selected dispatcher and configured model through preflight and use that dispatcher map for controller launch. Do not add a parallel provider catalog. The Tech Director decision records the explicit limit: no remote credential or model deployment check is claimed.

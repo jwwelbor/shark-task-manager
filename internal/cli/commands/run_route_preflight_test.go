@@ -158,6 +158,30 @@ func TestRouteDiagnosticKeepsOrdinaryNamesAndRedactsCredentialForms(t *testing.T
 	}
 }
 
+func TestRouteDiagnosticRedactsOpaqueAuthorizationValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, secret string
+	}{
+		{name: "bearer header", input: "authorization: Bearer opaque-secret-value", secret: "opaque-secret-value"},
+		{name: "mixed case and spaces", input: "Authorization  :   bEaReR opaque-mixed-secret", secret: "opaque-mixed-secret"},
+		{name: "equals and separator", input: "authorization=Bearer opaque-equals-secret, next=value", secret: "opaque-equals-secret"},
+		{name: "basic header", input: "authorization: Basic opaque-basic-secret", secret: "opaque-basic-secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := routeDiagnosticText(tc.input)
+			if strings.Contains(got, tc.secret) {
+				t.Fatalf("diagnostic leaked opaque authorization value: %q", got)
+			}
+			if !strings.Contains(strings.ToLower(got), "authorization=<redacted>") {
+				t.Fatalf("authorization label was not retained as redacted: %q", got)
+			}
+		})
+	}
+	if got := routeDiagnosticText("provider=codex model=claude-sonnet-4 dispatcher=codex-cli"); got != "provider=codex model=claude-sonnet-4 dispatcher=codex-cli" {
+		t.Fatalf("ordinary route details changed: %q", got)
+	}
+}
+
 func TestDefaultDispatchersUseSharedProviderAliases(t *testing.T) {
 	dispatchers := defaultDispatchers()
 	if dispatchers[""] == nil || dispatchers[""] != dispatchers["anthropic"] {

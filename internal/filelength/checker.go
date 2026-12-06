@@ -20,7 +20,7 @@ import (
 const MaxFileLines = 500
 const maxChangedPathOutput = 512
 
-var fullObjectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+var fullObjectID = regexp.MustCompile(`(?i)^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 type ChangedFile struct {
 	Path, OldOID, NewOID string
@@ -104,7 +104,9 @@ func changedFiles(ctx context.Context, root, baseline, tree string) ([]ChangedFi
 	if err != nil {
 		return nil, err
 	}
-	return pairUniqueResidualRenames(files)
+	// Git's -M1% output is the only rename evidence. Residual additions stay new
+	// files so unrelated content cannot inherit a deleted file's legacy limit.
+	return files, nil
 }
 
 func candidateTree(ctx context.Context, root, baseline, candidate string) (string, error) {
@@ -175,7 +177,8 @@ func writeWorktreeTree(ctx context.Context, root, indexPath, baseline string) ([
 }
 
 func resolveCommit(ctx context.Context, root, ref, label string) (string, error) {
-	out, err := git(ctx, root, "rev-parse", "--verify", ref+"^{commit}")
+	normalizedRef := strings.ToLower(ref)
+	out, err := git(ctx, root, "rev-parse", "--verify", normalizedRef+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("invalid %s reference: %w", label, err)
 	}
@@ -236,52 +239,6 @@ func parseRecordPath(parts [][]byte, i int, status byte) (string, int, error) {
 	}
 	path = string(parts[i])
 	return path, i + 1, nil
-}
-
-func pairUniqueResidualRenames(files []ChangedFile) ([]ChangedFile, error) {
-	var deleted, added []int
-	for i, file := range files {
-		if filepath.Ext(file.Path) != ".go" {
-			continue
-		}
-		switch classifyChange(file) {
-		case 'D':
-			deleted = append(deleted, i)
-		case 'A':
-			added = append(added, i)
-		}
-	}
-	if len(deleted) == 0 || len(added) == 0 {
-		return files, nil
-	}
-	if len(deleted) != 1 || len(added) != 1 {
-		return files, nil
-	}
-	oldFile := files[deleted[0]]
-	files[added[0]].OldOID = oldFile.OldOID
-	files[deleted[0]].Path = ""
-	return filterEmptyPaths(files), nil
-}
-
-func classifyChange(file ChangedFile) byte {
-	zero := strings.Repeat("0", len(file.OldOID))
-	if file.OldOID != zero && file.NewOID == zero {
-		return 'D'
-	}
-	if file.OldOID == zero && file.NewOID != zero {
-		return 'A'
-	}
-	return 0
-}
-
-func filterEmptyPaths(files []ChangedFile) []ChangedFile {
-	filtered := files[:0]
-	for _, file := range files {
-		if file.Path != "" {
-			filtered = append(filtered, file)
-		}
-	}
-	return filtered
 }
 
 func safeRepoPath(path string) bool {

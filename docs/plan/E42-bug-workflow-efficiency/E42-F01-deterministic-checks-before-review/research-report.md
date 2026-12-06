@@ -35,9 +35,10 @@ Research the F01 baseline-relative file-length check and native local provider-r
 
 1. The existing quality craft rubric sets a 500-line file limit but does not enforce it with a baseline-aware tool. The epic plan explicitly excludes `make lint`, because many legacy Go files already exceed the limit.
 2. The check must compare baseline and candidate line counts for changed paths, including tests. It must distinguish new over-limit growth from unchanged legacy debt; deleted, renamed, whitespace-containing, and no-final-newline files need defined handling and regression coverage.
-3. Provider/model fields are configured on workflow actions. The native CLI has no shared remote availability API. Preflight must reuse the provider-to-dispatcher map and verify local executable/selector readiness before claim; account or deployment availability remains unverified.
-4. F01 spans a Make target, native Shark dispatch and Rider launch/review behavior. A prompt-only instruction is insufficient because host and native entry paths both need enforcement.
-5. F01 produces I-01 evidence used by F02. Persist check identity, baseline, candidate/tree identity, changed paths, outcome, and bounded output so F02 can derive progress from the same gate evidence.
+3. Only Git-detected renames meeting the explicit 1% similarity threshold inherit an existing over-limit baseline. Below-threshold or ambiguous additions remain new files, so unrelated content cannot inherit a deleted file's legacy allowance.
+4. Provider/model fields are configured on workflow actions. The native CLI has no shared remote availability API. Preflight must reuse the provider-to-dispatcher map and verify local executable/selector readiness before claim; account or deployment availability remains unverified.
+5. F01 spans a Make target, native Shark dispatch and Rider launch/review behavior. A prompt-only instruction is insufficient because host and native entry paths both need enforcement.
+6. F01 produces I-01 evidence used by F02. Persist check identity, baseline, candidate/tree identity, changed paths, outcome, and bounded output so F02 can derive progress from the same gate evidence.
 
 ## Decisions
 
