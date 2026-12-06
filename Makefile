@@ -1,4 +1,4 @@
-.PHONY: help build run test clean install dev lint fmt vet demo test-db test-e2e shark install-shark sync-shark-attack-skill
+.PHONY: help build run test clean install dev lint fmt vet demo test-db test-e2e shark install-shark sync-shark-attack-skill check-file-length
 
 # Default target
 help:
@@ -13,6 +13,7 @@ help:
 	@echo "  make test-db    - Run database integration tests"
 	@echo "  make test       - Run tests"
 	@echo "  make lint       - Run linter"
+	@echo "  make check-file-length BASELINE=<commit> - Check changed files against the 500-line limit"
 	@echo "  make fmt        - Format code"
 	@echo "  make vet        - Run go vet"
 	@echo "  make sync-shark-attack-skill - Sync canonical embedded Shark Attack skill tree to authored mirror"
@@ -114,6 +115,11 @@ lint:
 fmt:
 	@echo "Formatting code..."
 	@export PATH=$$PATH:$$HOME/go/bin && go fmt ./...
+
+# Baseline-relative check stays out of lint because it needs an explicit base.
+check-file-length:
+	@test -n "$(BASELINE)" || (echo "BASELINE is required: make check-file-length BASELINE=<commit>" >&2; exit 2)
+	@BASELINE="$(BASELINE)" CANDIDATE="$(if $(CANDIDATE),$(CANDIDATE),WORKTREE)" go run ./scripts/check_file_length.go
 
 # Run go vet
 vet:

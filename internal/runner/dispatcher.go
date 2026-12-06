@@ -63,6 +63,13 @@ type AgentDispatcher interface {
 	BuildCommand(input DispatchInput) (string, error)
 }
 
+// DispatchPreflighter checks local executable availability and whether the
+// configured model can be represented by the dispatcher's command builder.
+// It does not probe remote credentials or model deployments.
+type DispatchPreflighter interface {
+	Preflight(model string) error
+}
+
 type capturedStream struct {
 	data     []byte
 	exceeded bool

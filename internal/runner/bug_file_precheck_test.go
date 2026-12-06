@@ -1,0 +1,176 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
+)
+
+func TestRunBugFileLengthCheckCapturesPassAndFailureIdentity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("project quality target requires make")
+	}
+	root, baseline := newFilePrecheckRepo(t)
+	passed, err := runBugFileLengthCheck(context.Background(), root, baseline)
+	if err != nil || !passed.Passed || passed.CandidateTree == "unavailable" {
+		t.Fatalf("clean candidate precheck failed: result=%+v err=%v", passed, err)
+	}
+	writePrecheckFile(t, root, "too-large.go", strings.Repeat("package p\n", 501))
+	failed, err := runBugFileLengthCheck(context.Background(), root, baseline)
+	if err == nil || failed.Passed {
+		t.Fatalf("oversized candidate passed: result=%+v", failed)
+	}
+	if failed.CandidateTree == "unavailable" || !strings.Contains(failed.Output, "candidate 501 lines") || !strings.Contains(failed.Output, "changed_path_hex=746f6f2d6c617267652e676f") {
+		t.Fatalf("failure did not retain candidate identity and bounded diagnostic: %+v", failed)
+	}
+}
+
+func TestBugDevelopmentPrecheckRewritesSuccessToConfiguredFail(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("project quality target requires make")
+	}
+	root, baseline := newFilePrecheckRepo(t)
+	writePrecheckFile(t, root, "too-large.go", strings.Repeat("package p\n", 501))
+	req := bugPrecheckRequest(root, baseline)
+	// Candidate differs from the committed baseline but remains under the limit.
+	writePrecheckFile(t, root, "small.go", "package small\n")
+	env := successfulDevelopmentEnvelope(baseline)
+	originalResult, err := gateResultFromEnvelope(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gotReq, gotEnv, gotResult, role, target, err := enforceBugDevelopmentFileCheck(context.Background(), req, env, originalResult, gateresult.RoleSuccess, "code_review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertParentFileCheckFailure(t, gotReq, gotEnv, gotResult, role, target, baseline)
+}
+
+func assertParentFileCheckFailure(t *testing.T, gotReq GateIngestRequest, gotEnv *workercontrol.Envelope, gotResult *gateresult.GateResult, role gateresult.OutcomeRole, target, baseline string) {
+	t.Helper()
+	if role != gateresult.RoleRouteRework || target != "development" || gotEnv.RecommendedOutcome != "fail" {
+		t.Fatalf("failed parent precheck did not take the configured fail route: role=%s target=%s outcome=%s", role, target, gotEnv.RecommendedOutcome)
+	}
+	if string(gotReq.EnvelopeBytes) == "" || len(gotResult.Findings) != 1 || gotResult.Findings[0].Fingerprint != bugFileLengthCheckName {
+		t.Fatalf("parent failure did not persist the stable check blocker: result=%+v", gotResult)
+	}
+	if !strings.Contains(gotEnv.Evidence[len(gotEnv.Evidence)-1].Summary, "changed_path_hex=") {
+		t.Fatalf("parent evidence omitted changed paths: %+v", gotEnv.Evidence)
+	}
+	assertParentCheckEvidence(t, gotEnv.Evidence, baseline)
+}
+
+func TestBugDevelopmentPrecheckAddsEvidenceOnPassAndSkipsOtherRoutes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("project quality target requires make")
+	}
+	root, baseline := newFilePrecheckRepo(t)
+	req := bugPrecheckRequest(root, baseline)
+	env := successfulDevelopmentEnvelope(baseline)
+	result, err := gateResultFromEnvelope(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gotEnv, _, role, target, err := enforceBugDevelopmentFileCheck(context.Background(), req, env, result, gateresult.RoleSuccess, "code_review")
+	if err != nil || role != gateresult.RoleSuccess || target != "code_review" {
+		t.Fatalf("passing candidate was not admitted: role=%s target=%s err=%v", role, target, err)
+	}
+	assertParentCheckEvidence(t, gotEnv.Evidence, baseline)
+	if isBugDevelopmentReviewHandoff(req, role, "development") || isBugDevelopmentReviewHandoff(GateIngestRequest{EntityType: models.EntityTypeTask, Gate: "development"}, role, "code_review") {
+		t.Fatal("file precheck applied outside the bug development-to-review edge")
+	}
+}
+
+func newFilePrecheckRepo(t *testing.T) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	copyPrecheckProjectFile(t, root, "Makefile")
+	copyPrecheckProjectFile(t, root, "go.mod")
+	copyPrecheckProjectFile(t, root, filepath.Join("scripts", "check_file_length.go"))
+	precheckGit(t, root, "init", "-q")
+	precheckGit(t, root, "config", "user.email", "test@example.com")
+	precheckGit(t, root, "config", "user.name", "Test")
+	writePrecheckFile(t, root, "baseline.go", "package p\n")
+	precheckGit(t, root, "add", "--", ".")
+	precheckGit(t, root, "commit", "-qm", "baseline")
+	return root, precheckGit(t, root, "rev-parse", "HEAD")
+}
+
+func copyPrecheckProjectFile(t *testing.T, root, relative string) {
+	t.Helper()
+	source, err := os.ReadFile(filepath.Join("..", "..", relative))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, relative)
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writePrecheckFile(t *testing.T, root, relative, content string) {
+	t.Helper()
+	path := filepath.Join(root, relative)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func precheckGit(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
+	}
+	return strings.TrimSpace(string(output))
+}
+
+func bugPrecheckRequest(root, baseline string) GateIngestRequest {
+	return GateIngestRequest{
+		ProjectRoot: root, WorkingDir: root, RunID: "precheck-run", EntityKey: "B001",
+		EntityType: models.EntityTypeBug, SourceStatus: "development", Gate: "development",
+		OutcomeRoles:  map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess, "fail": gateresult.RoleRouteRework},
+		Outcomes:      map[string]string{"pass": "code_review", "fail": "development"},
+		EnvelopeBytes: []byte(baseline),
+	}
+}
+
+func successfulDevelopmentEnvelope(baseline string) *workercontrol.Envelope {
+	nested, _ := json.Marshal(gateresult.GateResult{SchemaVersion: 1, Summary: "development passed"})
+	return &workercontrol.Envelope{
+		Kind: workercontrol.KindFinal, RecommendedOutcome: "pass", GateResult: nested,
+		Evidence: []workercontrol.EvidenceRef{{Kind: "bug_review_baseline", Pointer: baseline}},
+	}
+}
+
+func gateResultFromEnvelope(env *workercontrol.Envelope) (*gateresult.GateResult, error) {
+	return gateresult.Decode(env.GateResult)
+}
+
+func assertParentCheckEvidence(t *testing.T, evidence []workercontrol.EvidenceRef, baseline string) {
+	t.Helper()
+	for _, ref := range evidence {
+		if ref.Kind == "deterministic_check" && ref.Pointer == bugFileLengthCheckName && strings.Contains(ref.Summary, "baseline="+baseline) && strings.Contains(ref.Summary, "candidate_tree=") {
+			return
+		}
+	}
+	t.Fatalf("missing candidate-bound deterministic check evidence: %+v", evidence)
+}

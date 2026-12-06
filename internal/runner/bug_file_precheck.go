@@ -1,0 +1,190 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
+)
+
+const bugFileLengthCheckName = "go-file-length-500"
+
+const maxBugFileCheckOutput = 4096
+
+var checkFieldPattern = regexp.MustCompile(`(?:^|\s)(baseline|candidate_tree|changed_files)=([^\s]+)`)
+
+type bugFileCheckResult struct {
+	Baseline      string
+	CandidateTree string
+	ChangedFiles  string
+	Output        string
+	Passed        bool
+}
+
+type boundedCommandOutput struct {
+	data      bytes.Buffer
+	truncated bool
+}
+
+func (w *boundedCommandOutput) Write(p []byte) (int, error) {
+	remaining := maxBugFileCheckOutput - w.data.Len()
+	if remaining <= 0 {
+		w.truncated = w.truncated || len(p) > 0
+		return len(p), nil
+	}
+	if len(p) > remaining {
+		_, _ = w.data.Write(p[:remaining])
+		w.truncated = true
+		return len(p), nil
+	}
+	_, _ = w.data.Write(p)
+	return len(p), nil
+}
+
+func runBugFileLengthCheck(ctx context.Context, workDir, baseline string) (bugFileCheckResult, error) {
+	result := bugFileCheckResult{Baseline: baseline, CandidateTree: "unavailable", ChangedFiles: "unknown"}
+	if strings.TrimSpace(workDir) == "" || strings.TrimSpace(baseline) == "" {
+		return result, fmt.Errorf("bug file-length precheck requires a work directory and accepted baseline")
+	}
+	cmd := exec.CommandContext(ctx, "make", "check-file-length", "BASELINE="+baseline)
+	cmd.Dir = workDir
+	output := &boundedCommandOutput{}
+	cmd.Stdout, cmd.Stderr = output, output
+	err := cmd.Run()
+	result.Output = strings.TrimSpace(output.data.String())
+	if output.truncated {
+		result.Output = truncateUTF8(result.Output, 3584) + " [output truncated]"
+	}
+	for _, match := range checkFieldPattern.FindAllStringSubmatch(result.Output, -1) {
+		switch match[1] {
+		case "candidate_tree":
+			result.CandidateTree = match[2]
+		case "changed_files":
+			result.ChangedFiles = match[2]
+		}
+	}
+	result.Passed = err == nil
+	return result, err
+}
+
+func truncateUTF8(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
+	}
+	value = value[:maxBytes]
+	for !utf8.ValidString(value) && len(value) > 0 {
+		value = value[:len(value)-1]
+	}
+	return value
+}
+
+func isBugDevelopmentReviewHandoff(req GateIngestRequest, role gateresult.OutcomeRole, target string) bool {
+	return req.EntityType == models.EntityTypeBug && req.Gate == "development" && role == gateresult.RoleSuccess && target == "code_review"
+}
+
+func enforceBugDevelopmentFileCheck(ctx context.Context, req GateIngestRequest, env *workercontrol.Envelope, result *gateresult.GateResult, role gateresult.OutcomeRole, target string) (GateIngestRequest, *workercontrol.Envelope, *gateresult.GateResult, gateresult.OutcomeRole, string, error) {
+	if !isBugDevelopmentReviewHandoff(req, role, target) {
+		return req, env, result, role, target, nil
+	}
+	baseline, ok := acceptedBugReviewBaseline(env.Evidence)
+	check := bugFileCheckResult{CandidateTree: "unavailable", ChangedFiles: "unknown"}
+	var checkErr error
+	if !ok {
+		checkErr = fmt.Errorf("missing or ambiguous bug_review_baseline evidence")
+		check.Output = checkErr.Error()
+	} else {
+		workDir := req.WorkingDir
+		if workDir == "" {
+			workDir = req.ProjectRoot
+		}
+		check, checkErr = runBugFileLengthCheck(ctx, workDir, baseline)
+	}
+	if ctx.Err() != nil {
+		return req, env, result, role, target, ctx.Err()
+	}
+	if checkErr != nil && check.Output == "" {
+		check.Output = checkErr.Error()
+	}
+	check.Baseline = baseline
+	if check.Passed {
+		return appendBugFileCheckPass(req, env, result, role, target, check)
+	}
+	return routeBugFileCheckFailure(req, env, check)
+}
+
+func appendBugFileCheckPass(req GateIngestRequest, env *workercontrol.Envelope, result *gateresult.GateResult, role gateresult.OutcomeRole, target string, check bugFileCheckResult) (GateIngestRequest, *workercontrol.Envelope, *gateresult.GateResult, gateresult.OutcomeRole, string, error) {
+	env.Evidence = append(env.Evidence, makeBugFileCheckEvidence(req.RunID, check))
+	encoded, err := json.Marshal(env)
+	if err != nil {
+		return req, env, result, role, target, fmt.Errorf("encode parent file-check evidence: %w", err)
+	}
+	req.EnvelopeBytes = encoded
+	return req, env, result, role, target, nil
+}
+
+func routeBugFileCheckFailure(req GateIngestRequest, env *workercontrol.Envelope, check bugFileCheckResult) (GateIngestRequest, *workercontrol.Envelope, *gateresult.GateResult, gateresult.OutcomeRole, string, error) {
+	failRole, configuredFail := req.OutcomeRoles["fail"]
+	_, configuredTarget := req.Outcomes["fail"]
+	if !configuredFail || !configuredTarget || failRole != gateresult.RoleRouteRework {
+		return req, env, nil, "", "", fmt.Errorf("bug development file check failed but the workflow has no configured fail route")
+	}
+	failedResult := parentFileCheckFailure(req.EntityKey, check)
+	failurePayload, err := json.Marshal(failedResult)
+	if err != nil {
+		return req, env, nil, "", "", fmt.Errorf("encode parent file-check gate result: %w", err)
+	}
+	env.RecommendedOutcome = "fail"
+	env.GateResult = failurePayload
+	env.Evidence = retainedFileCheckEvidence(env.Evidence, makeBugFileCheckEvidence(req.RunID, check))
+	encoded, err := json.Marshal(env)
+	if err != nil {
+		return req, env, failedResult, "", "", fmt.Errorf("encode parent file-check failure: %w", err)
+	}
+	req.EnvelopeBytes = encoded
+	role, target, err := resolveGateRoute(req, env, failedResult)
+	if err != nil {
+		return req, env, failedResult, role, target, fmt.Errorf("route parent file-check failure: %w", err)
+	}
+	return req, env, failedResult, role, target, nil
+}
+
+func acceptedBugReviewBaseline(evidence []workercontrol.EvidenceRef) (string, bool) {
+	baseline := ""
+	for _, ref := range evidence {
+		if ref.Kind != "bug_review_baseline" {
+			continue
+		}
+		if baseline != "" || ref.Pointer == "" {
+			return "", false
+		}
+		baseline = ref.Pointer
+	}
+	return baseline, baseline != ""
+}
+
+func makeBugFileCheckEvidence(runID string, result bugFileCheckResult) workercontrol.EvidenceRef {
+	outcome := "fail"
+	if result.Passed {
+		outcome = "pass"
+	}
+	summary := fmt.Sprintf("run_id=%s baseline=%s candidate_tree=%s outcome=%s changed_files=%s output=%s", runID, result.Baseline, result.CandidateTree, outcome, result.ChangedFiles, result.Output)
+	return workercontrol.EvidenceRef{Kind: "deterministic_check", Pointer: bugFileLengthCheckName, Summary: truncateUTF8(summary, workercontrol.SummaryMaxBytes)}
+}
+
+func retainedFileCheckEvidence(evidence []workercontrol.EvidenceRef, check workercontrol.EvidenceRef) []workercontrol.EvidenceRef {
+	retained := make([]workercontrol.EvidenceRef, 0, 2)
+	for _, ref := range evidence {
+		if ref.Kind == "bug_review_baseline" || ref.Kind == "bug_repair_plan" {
+			retained = append(retained, ref)
+		}
+	}
+	return append(retained, check)
+}

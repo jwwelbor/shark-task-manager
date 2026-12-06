@@ -46,6 +46,16 @@ Resolve each limit as the Craft Rubric below directs, and write within the resol
 If you doubt that a refactor this rule requires is safe, consult the architect: do not leave the overage in place, and do not record a limit exception yourself. Recommend `blocked` and name the file, the unit, the limit and its source label, the measured value, the refactor you considered and the safety concern in `gate_result.no_kickback_reason`.
 
 Step 3 — QUALITY GATE (MANDATORY):
+Before any full quality-suite command, read the accepted `bug_review_baseline` evidence from the repair plan and run:
+
+```bash
+make check-file-length BASELINE=<full accepted baseline commit>
+```
+
+Run it in the selected bug worktree. The default candidate is the complete worktree, including staged, unstaged, and untracked Go source files. Preserve its output. If the command fails or cannot run, recommend the configured `fail` outcome with the bounded diagnostic, baseline and candidate tree identity; do not start the full suite or any review dispatch. The native parent repeats the check before admitting a development result to code review and records `deterministic_check` evidence.
+
+This baseline-relative check applies to changed Go production and test source. It fails when a candidate file exceeds the Craft Rubric file-length limit or grows while both baseline and candidate exceed that limit. An unchanged-size legacy overage may pass this precheck; the separate Craft Rubric edited-code rule still requires each edited code file to meet its full file-length limit. Passing this check does not satisfy the full quality gate.
+
 Run the resolved quality gate commands before advancing. Fix ALL failures before advancing. No exceptions.
 A failure that predates your change and sits outside the files you changed: fix it when the fix is straightforward and within scope; otherwise route it as a bug through the triage skill. Either way, while the gate fails it is unmet: recommend `fail`. A limit overage inside a file you edited is not this case: the edited-code rule governs it.
 

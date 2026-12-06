@@ -121,6 +121,10 @@ func IngestGateResult(ctx context.Context, req GateIngestRequest) (*GateIngestRe
 	if err != nil {
 		return nil, err
 	}
+	req, env, result, role, target, err = enforceBugDevelopmentFileCheck(ctx, req, env, result, role, target)
+	if err != nil {
+		return nil, err
+	}
 	roots, err := resolveGateRoots(ctx, req, role)
 	if err != nil {
 		return nil, err

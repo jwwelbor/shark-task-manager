@@ -698,6 +698,19 @@ already validates and persists for the core runner. Instead:
    is resolved in the selected checkout. With the durable run ID already
    assigned and the admitted envelope at its private path, apply the result:
 
+   For a bug result from `development` that recommends `pass`, first verify
+   the envelope's `bug_review_baseline` pointer matches the accepted repair
+   plan, then independently run `make check-file-length
+   BASELINE=<full accepted baseline commit>` in the same `$WORKDIR`. This
+   checks the complete current worktree candidate, including staged,
+   unstaged, and untracked Go source. Keep the bounded command output with the
+   run record. The native ingestion boundary repeats the check and records
+   candidate-bound evidence. If the check fails or cannot run, still submit
+   the original envelope through `--apply-result`: native ingestion replaces
+   its proposed success with the configured `fail` result and retains the
+   check diagnostic. No code-review worker is dispatched from that failed
+   transition.
+
    ```bash
    shark run "$ENTITY_KEY" --apply-result "$RESULT_FILE" --run-id "$RUN_ID" \
      --workdir "$WORKDIR" --session "$SID" || exit 1
