@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import os
+import stat
 import re
 import subprocess
 from pathlib import Path
@@ -24,6 +26,26 @@ def bounded(value, limit):
     if start >= 0 and "\n" not in prefix[start:]:
         prefix = prefix[:start]
     return (prefix + MARKER).strip()
+
+
+def safe_diagnostic(value):
+    pattern = r"(?i)api_key|system prompt|user prompt|assistant:|password\s*=|authorization\s*:|bearer(?:\s|:)"
+    return re.sub(pattern, "[redacted]", value).strip()
+
+
+def read_result(path):
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("result is not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(256 * 1024 + 1)
+        if len(data) > 256 * 1024:
+            raise ValueError("result exceeds envelope limit")
+        return data
+    finally:
+        os.close(fd)
 
 
 def candidate_tree(diagnostic, baseline):
@@ -51,7 +73,7 @@ def reject_non_json_constant(value):
 def run_check(workdir, baseline):
     try:
         with subprocess.Popen(
-            ["make", "check-file-length", "BASELINE=" + baseline],
+            ["make", "check-file-length", "BASELINE=" + baseline, "CANDIDATE=WORKTREE"],
             cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         ) as process:
             collected = bytearray()
@@ -70,9 +92,17 @@ def run_check(workdir, baseline):
 
 
 def failure(env, args, diagnostic, tree="unavailable"):
+    count = "unknown"
+    if tree != "unavailable":
+        pattern = (r"^check-file-length failed baseline=" + re.escape(args.baseline)
+                   + r" candidate_tree=" + re.escape(tree) + r" changed_files=([0-9]+)$")
+        match = re.search(pattern, diagnostic, re.IGNORECASE | re.MULTILINE)
+        if match:
+            count = match.group(1)
+    diagnostic = safe_diagnostic(diagnostic)
     summary = bounded(
         f"run_id={args.run_id} baseline={args.baseline} candidate_tree={tree} "
-        f"outcome=fail output={diagnostic}", 1000,
+        f"outcome=fail changed_files={count} output={diagnostic}", 1000,
     )
     env["recommended_outcome"] = "fail"
     env["gate_result"] = {
@@ -85,7 +115,7 @@ def failure(env, args, diagnostic, tree="unavailable"):
             "evidence_pointers": [CHECK], "disposition": "open",
         }],
     }
-    env["evidence"] = [ref for ref in env.get("evidence", []) if ref.get("kind") == "bug_repair_plan"]
+    env["evidence"] = [ref for ref in env["evidence"] if ref.get("kind") == "bug_repair_plan"]
     env["evidence"].append({"kind": "deterministic_check", "pointer": CHECK, "summary": summary})
     return json.dumps(env, ensure_ascii=False).encode("utf-8")
 
@@ -95,11 +125,12 @@ def main():
     for name in ("result", "output", "baseline", "workdir", "run-id", "entity", "expected-sha256"):
         parser.add_argument("--" + name, required=True)
     args = parser.parse_args()
-    raw = Path(args.result).read_bytes()
+    raw = read_result(args.result)
     if hashlib.sha256(raw).hexdigest() != args.expected_sha256:
         raise ValueError("validated result changed before pre-apply")
     env = json.loads(raw.decode("utf-8"), object_pairs_hook=reject_duplicate_keys, parse_constant=reject_non_json_constant)
-    refs = [ref.get("pointer", "") for ref in env.get("evidence", []) if ref.get("kind") == "bug_review_baseline"]
+    env["evidence"] = env.get("evidence") or []
+    refs = [ref.get("pointer", "") for ref in env["evidence"] if ref.get("kind") == "bug_review_baseline"]
     valid = re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", args.baseline)
     if not valid or len(refs) != 1 or refs[0].lower() != args.baseline.lower():
         diagnostic = f"baseline mismatch expected={args.baseline} observed={refs}"

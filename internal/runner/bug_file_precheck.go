@@ -70,7 +70,7 @@ func formatBugFileCheck(result bugFileCheckResult, checked filelength.Result, er
 	if err != nil {
 		fmt.Fprintln(output, err)
 	}
-	result.Output = strings.TrimSpace(output.data.String())
+	result.Output = gateresult.SafeDiagnostic(output.data.String())
 	if output.truncated {
 		result.Output = truncateUTF8(result.Output, 3584) + " [output truncated]"
 	}

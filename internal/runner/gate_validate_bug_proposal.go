@@ -3,7 +3,6 @@ package runner
 import (
 	"fmt"
 
-	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
@@ -21,8 +20,8 @@ func ValidateBugDevelopmentProposal(req GateIngestRequest) error {
 	if err != nil {
 		return err
 	}
-	if env.RecommendedOutcome != "pass" || role != gateresult.RoleSuccess || target != "code_review" {
-		return fmt.Errorf("proposal validation requires pass to code_review")
+	if !isBugDevelopmentReviewHandoff(req, role, target) {
+		return fmt.Errorf("proposal validation requires a successful route to code_review")
 	}
 	return nil
 }

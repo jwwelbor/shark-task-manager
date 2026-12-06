@@ -60,5 +60,29 @@ class TestBoundedPaths(unittest.TestCase):
         self.assertEqual(parse("check-file-length failed baseline=" + baseline + " candidate_tree=" + tree + " changed_files=1\n", baseline), tree)
         self.assertEqual(parse("check-file-length failed baseline=" + "c" * 40 + " candidate_tree=" + tree + " changed_files=1\n", baseline), "unavailable")
 
+class TestReviewRegressions(unittest.TestCase):
+    def test_bounded_reader_rejects_special_and_large_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root, "result")
+            target.write_bytes(b"x" * (256 * 1024 + 1))
+            with self.assertRaises((ValueError, OSError)):
+                helper["read_result"](target)
+            target.unlink()
+            os.mkfifo(target)
+            with self.assertRaises((ValueError, OSError)):
+                helper["read_result"](target)
+            target.unlink()
+            target.symlink_to(Path(root, "missing"))
+            with self.assertRaises((ValueError, OSError)):
+                helper["read_result"](target)
+
+    def test_diagnostic_is_schema_safe_and_keeps_encoded_path(self):
+        source = 'changed_path_hex=6170695f6b65792e676f\n"api_key.go": 501 lines'
+        result = helper["safe_diagnostic"](source)
+        self.assertIn("changed_path_hex=6170695f6b65792e676f", result)
+        self.assertNotIn("api_key", result.lower())
+        for marker in ("system prompt", "user prompt", "assistant:", "password =", "authorization :", "bearer "):
+            self.assertNotIn(marker, helper["safe_diagnostic"](marker + ".go").lower())
+
 if __name__ == "__main__":
     unittest.main()

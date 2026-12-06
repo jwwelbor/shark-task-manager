@@ -698,8 +698,8 @@ already validates and persists for the core runner. Instead:
    is resolved in the selected checkout. With the durable run ID already
    assigned and the admitted envelope at its private path, apply the result:
 
-   For a bug result from `development` that recommends `pass` to
-   `code_review`, prepare the result before the single apply call below.
+   For a bug result from `development` whose configured outcome role is
+   `success` and target is `code_review`, prepare the result before the single apply call below.
    Resolve `RIDER_ROOT` as the absolute directory containing the loaded Rider
    `SKILL.md` for this host. Resolve `BASELINE` from the accepted repair plan,
    allocate a private `ADMISSION_FILE` distinct from `RESULT_FILE`, and run
