@@ -700,16 +700,26 @@ already validates and persists for the core runner. Instead:
 
    For a bug result from `development` that recommends `pass`, first verify
    the envelope's `bug_review_baseline` pointer matches the accepted repair
-   plan, then independently run `make check-file-length
+   plan. If it does, independently run `make check-file-length
    BASELINE=<full accepted baseline commit>` in the same `$WORKDIR`. This
    checks the complete current worktree candidate, including staged,
    unstaged, and untracked Go source. Keep the bounded command output with the
-   run record. The native ingestion boundary repeats the check and records
-   candidate-bound evidence. If the check fails or cannot run, still submit
-   the original envelope through `--apply-result`: native ingestion replaces
-   its proposed success with the configured `fail` result and retains the
-   check diagnostic. No code-review worker is dispatched from that failed
-   transition.
+   run record. The native ingestion boundary repeats a passing check and
+   records candidate-bound evidence.
+
+   If the baseline pointer mismatches, the check fails, or the command cannot
+   run, do not submit the original success envelope and do not start the full
+   suite or review. Replace its recommendation with the configured `fail`
+   outcome and use the existing structured blocker shape: summary contains
+   the bounded diagnostic, and a blocker finding uses
+   `class_key=deterministic-precheck`, `fingerprint=go-file-length-500`, and
+   `evidence_pointers=[go-file-length-500]`. Add a `deterministic_check`
+   evidence reference with pointer `go-file-length-500` and a bounded summary
+   containing the accepted baseline (or the expected/observed pointers on a
+   mismatch), candidate tree identity when available, `outcome=fail`, and the
+   diagnostic. Submit this fail envelope through `--apply-result`; native
+   ingestion persists the supplied failure and routes it through the
+   configured `fail` transition. Never substitute a different baseline.
 
    ```bash
    shark run "$ENTITY_KEY" --apply-result "$RESULT_FILE" --run-id "$RUN_ID" \
