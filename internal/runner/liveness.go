@@ -47,7 +47,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
@@ -71,17 +70,20 @@ const heartbeatInterval = 10 * time.Second
 // every other field is always present, even at its zero value, per D3
 // ("always; \"\" when ...", "always; 0 when ...").
 type ndjsonLine struct {
-	TS             string `json:"ts"`
-	RunID          string `json:"run_id"`
-	Event          string `json:"event"`
-	EntityKey      string `json:"entity_key"`
-	Iteration      int    `json:"iteration"`
-	Status         string `json:"status"`
-	Action         string `json:"action"`
-	AgentType      string `json:"agent_type,omitempty"`
-	Provider       string `json:"provider,omitempty"`
-	StageElapsedMs int64  `json:"stage_elapsed_ms"`
-	TotalElapsedMs int64  `json:"total_elapsed_ms"`
+	TS                string `json:"ts"`
+	RunID             string `json:"run_id"`
+	Event             string `json:"event"`
+	EntityKey         string `json:"entity_key"`
+	Iteration         int    `json:"iteration"`
+	Status            string `json:"status"`
+	Action            string `json:"action"`
+	AgentType         string `json:"agent_type,omitempty"`
+	Provider          string `json:"provider,omitempty"`
+	Simulated         bool   `json:"simulated,omitempty"`
+	WouldDispatch     bool   `json:"would_dispatch,omitempty"`
+	RouteAvailability string `json:"route_availability,omitempty"`
+	StageElapsedMs    int64  `json:"stage_elapsed_ms"`
+	TotalElapsedMs    int64  `json:"total_elapsed_ms"`
 }
 
 // stageSlot is the single open-stage slot D1 describes. LivenessRecorder
@@ -90,14 +92,17 @@ type ndjsonLine struct {
 // fan-out), so a single slot is always sufficient to represent "the entity
 // currently executing."
 type stageSlot struct {
-	entityKey    string
-	iteration    int
-	status       string
-	action       string
-	agentType    string
-	provider     string
-	openedAt     time.Time
-	startEmitted bool
+	entityKey         string
+	iteration         int
+	status            string
+	action            string
+	agentType         string
+	provider          string
+	simulated         bool
+	wouldDispatch     bool
+	routeAvailability string
+	openedAt          time.Time
+	startEmitted      bool
 }
 
 // LivenessRecorder derives shark run's stage-boundary liveness stream
@@ -224,6 +229,9 @@ func (r *LivenessRecorder) Observe(p RunProgress) {
 		r.open.action = p.Action
 		r.open.agentType = p.AgentType
 		r.open.provider = p.Provider
+		r.open.simulated = p.Simulated
+		r.open.wouldDispatch = p.WouldDispatch
+		r.open.routeAvailability = p.RouteAvailability
 		r.emitStageStartLocked(now)
 	default:
 		// All other phases (placeholders, action_lookup, context, ...) are
@@ -337,17 +345,20 @@ func (r *LivenessRecorder) emitLocked(now time.Time, event string) {
 	}
 
 	r.emitLine(ndjsonLine{
-		TS:             now.UTC().Format(time.RFC3339Nano),
-		RunID:          r.runID,
-		Event:          event,
-		EntityKey:      r.open.entityKey,
-		Iteration:      r.open.iteration,
-		Status:         r.open.status,
-		Action:         r.open.action,
-		AgentType:      r.open.agentType,
-		Provider:       r.open.provider,
-		StageElapsedMs: now.Sub(r.open.openedAt).Milliseconds(),
-		TotalElapsedMs: now.Sub(r.start).Milliseconds(),
+		TS:                now.UTC().Format(time.RFC3339Nano),
+		RunID:             r.runID,
+		Event:             event,
+		EntityKey:         r.open.entityKey,
+		Iteration:         r.open.iteration,
+		Status:            r.open.status,
+		Action:            r.open.action,
+		AgentType:         r.open.agentType,
+		Provider:          r.open.provider,
+		Simulated:         r.open.simulated,
+		WouldDispatch:     r.open.wouldDispatch,
+		RouteAvailability: r.open.routeAvailability,
+		StageElapsedMs:    now.Sub(r.open.openedAt).Milliseconds(),
+		TotalElapsedMs:    now.Sub(r.start).Milliseconds(),
 	})
 }
 
@@ -443,74 +454,6 @@ func (r *LivenessRecorder) tick() {
 		StageElapsedMs: elapsed,
 		TotalElapsedMs: elapsed,
 	})
-}
-
-// renderPlainLine renders one event in D3's plain-text format:
-//
-//	<ts>  <event>  <entity_key>  key=value key=value ...
-//
-// Fixed leading columns (ts, event, entity_key) are each separated by two
-// spaces, INCLUDING between entity_key and the key=value block itself — D3's
-// worked example (`...T-E40-F04-003  status=in_development...`) confirms two
-// spaces there too, not one. key=value pairs are then single-space-separated
-// among themselves, in the order status, action, agent, provider, stage,
-// total. A key whose value is empty is omitted entirely (D3) — this differs
-// from the NDJSON renderer, which always includes status/action even when
-// "".
-func renderPlainLine(line ndjsonLine) string {
-	var sb strings.Builder
-	sb.WriteString(line.TS)
-	sb.WriteString("  ")
-	sb.WriteString(line.Event)
-	sb.WriteString("  ")
-	sb.WriteString(line.EntityKey)
-
-	tokens := make([]string, 0, 6)
-	tokens = appendPlainToken(tokens, "status", line.Status)
-	tokens = appendPlainToken(tokens, "action", line.Action)
-	tokens = appendPlainToken(tokens, "agent", line.AgentType)
-	tokens = appendPlainToken(tokens, "provider", line.Provider)
-	tokens = appendPlainToken(tokens, "stage", formatElapsed(time.Duration(line.StageElapsedMs)*time.Millisecond))
-	tokens = appendPlainToken(tokens, "total", formatElapsed(time.Duration(line.TotalElapsedMs)*time.Millisecond))
-
-	if len(tokens) > 0 {
-		sb.WriteString("  ")
-		sb.WriteString(strings.Join(tokens, " "))
-	}
-
-	return sb.String()
-}
-
-// appendPlainToken appends "key=value" to tokens, unless value is empty, in
-// which case the key is omitted entirely (D3's empty-valued-key rule).
-func appendPlainToken(tokens []string, key, value string) []string {
-	if value == "" {
-		return tokens
-	}
-	return append(tokens, key+"="+value)
-}
-
-// formatElapsed renders a duration truncated to whole seconds as
-// "<h>h<mm>m<ss>s" / "<m>m<ss>s" / "<s>s", zero-padding minutes/seconds to
-// two digits whenever a larger unit is present (matching spec.md D3's
-// worked example: 74213ms -> "1m14s", 181940ms -> "3m01s"). Never empty, so
-// stage=/total= are always present.
-func formatElapsed(d time.Duration) string {
-	total := int64(d / time.Second)
-	if total < 0 {
-		total = 0
-	}
-	h := total / 3600
-	m := (total % 3600) / 60
-	s := total % 60
-	switch {
-	case h > 0:
-		return fmt.Sprintf("%dh%02dm%02ds", h, m, s)
-	case m > 0:
-		return fmt.Sprintf("%dm%02ds", m, s)
-	default:
-		return fmt.Sprintf("%ds", s)
-	}
 }
 
 // writeLogLine appends one already-rendered plain-text line to run.log,

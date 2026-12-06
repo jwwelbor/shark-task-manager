@@ -229,6 +229,7 @@ func (c *RunController) autoAdvanceCascadeParent(
 		EntityKey: key,
 		Status:    currentStatus,
 		Action:    config.ActionAdvanceStatus,
+		ExitCode:  intPointer(0),
 	}, transitionResult.ToStatus)
 	result.FinalStatus = transitionResult.ToStatus
 	return outcome
@@ -240,6 +241,7 @@ func (c *RunController) dryRunCascadeParent(ctx context.Context, stage stageRun,
 		EntityKey: stage.key,
 		Status:    stage.status,
 		Action:    config.ActionAdvanceStatus,
+		Simulated: true,
 		Duration:  0,
 	})
 	postInfo, ok := c.dryRunPostActionStatus(ctx, stage.key, stage.status, nextInfo, "cascade", stage.opts, stage.result, stage.startTime)

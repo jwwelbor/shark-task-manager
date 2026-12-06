@@ -58,6 +58,7 @@ func (c *RunController) handleAdvanceStatus(
 		Action:    action.Action,
 		AgentType: action.AgentType,
 		Provider:  action.Provider,
+		ExitCode:  intPointer(0),
 	}, transResult.ToStatus)
 }
 
@@ -67,13 +68,22 @@ func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextIn
 	if c.anyParking(stage.opts.EntityType, stage.status, nextInfo) {
 		return pauseParkingDryRun(stage.result, stage.status, stage.startTime)
 	}
+	routeAvailability := ""
+	providerLabel := ""
+	if isWorkerLaunchAction(action.Action) {
+		routeAvailability = "not_checked"
+		providerLabel = c.dryRunProviderLabel(action.Provider)
+	}
 	stage.result.Stages = append(stage.result.Stages, StageLog{
-		EntityKey: stage.key,
-		Status:    stage.status,
-		Action:    action.Action,
-		AgentType: action.AgentType,
-		Provider:  action.Provider,
-		Duration:  time.Since(stage.stageStart),
+		EntityKey:         stage.key,
+		Status:            stage.status,
+		Action:            action.Action,
+		AgentType:         action.AgentType,
+		Provider:          providerLabel,
+		RouteAvailability: routeAvailability,
+		Simulated:         true,
+		WouldDispatch:     routeAvailability != "",
+		Duration:          time.Since(stage.stageStart),
 	})
 	stage.result.StagesCompleted++
 	postInfo, ok := c.dryRunPostActionStatus(ctx, stage.key, stage.status, nextInfo, phase, stage.opts, stage.result, stage.startTime)
@@ -81,6 +91,25 @@ func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextIn
 		return stageOutcome{done: true}
 	}
 	return c.dryRunNextOutcome(stage.status, postInfo, stage.result, stage.startTime, stage.opts.EntityType)
+}
+
+// dryRunProviderLabel exposes only built-in route aliases. A provider value is
+// configuration data and can accidentally contain a credential, so arbitrary
+// identifiers are never copied into previews, progress events, or run logs.
+func (c *RunController) dryRunProviderLabel(provider string) string {
+	if provider == "" {
+		if c.dispatchers[""] != nil {
+			return "default"
+		}
+		return "<configured>"
+	}
+	switch provider {
+	case "anthropic", "codex", "openai":
+		if c.dispatchers[provider] != nil {
+			return provider
+		}
+	}
+	return "<configured>"
 }
 
 func (c *RunController) dryRunNextOutcome(

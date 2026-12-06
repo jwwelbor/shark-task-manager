@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -116,24 +117,153 @@ func TestTC008_BlockedRoutesBeforeClaim(t *testing.T) {
 	}
 }
 
-func TestTC008_DryRunAndPauseSkipClaim(t *testing.T) {
+func TestTC008_DryRunCredentialRouteIsSafe(t *testing.T) {
+	const secret = "glpat-AbCdEf0123456789XyZ1"
 	binary := b119RecordingCLI(t)
-	t.Run("dry run checks route", func(t *testing.T) {
-		c, db := tc008Fixture(t, binary, "unknown", "model")
-		out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
-		require.Error(t, err, "%s %s", out, stderr)
-		require.Contains(t, string(out)+stderr, "no dispatcher configured")
-		require.Zero(t, tc008Claims(t, db))
-		require.Empty(t, c.launches(t))
-	})
-	t.Run("pause skips route", func(t *testing.T) {
-		c, db := tc008Fixture(t, binary, "unknown", "model")
-		c.success(t, "status", "set", "T-E01-F01-001", "blocked")
-		out, stderr, err := c.command(t, "run", "T-E01-F01-001")
+	c, db := tc008Fixture(t, binary, secret, "model")
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
+	require.NoError(t, err, "%s %s", out, stderr)
+	var result struct {
+		Outcome string `json:"outcome"`
+		Stages  []struct {
+			Action            string `json:"action"`
+			Provider          string `json:"provider"`
+			RouteAvailability string `json:"route_availability"`
+			Simulated         bool   `json:"simulated"`
+			WouldDispatch     bool   `json:"would_dispatch"`
+			ExitCode          *int   `json:"exit_code"`
+		} `json:"stages"`
+	}
+	require.NoError(t, json.Unmarshal(out, &result))
+	require.Equal(t, "completed", result.Outcome)
+	require.NotEmpty(t, result.Stages)
+	require.Equal(t, "spawn_agent", result.Stages[0].Action)
+	require.Equal(t, "<configured>", result.Stages[0].Provider)
+	require.Equal(t, "not_checked", result.Stages[0].RouteAvailability)
+	require.True(t, result.Stages[0].Simulated)
+	require.True(t, result.Stages[0].WouldDispatch)
+	require.Nil(t, result.Stages[0].ExitCode)
+	require.NotContains(t, string(out)+stderr, secret)
+	require.Zero(t, tc008Claims(t, db))
+	require.Empty(t, c.launches(t))
+	assertTC008DryRunText(t, binary, c, secret)
+}
+
+func assertTC008DryRunText(t *testing.T, binary string, c b119CLI, secret string) {
+	t.Helper()
+	textCmd := exec.Command(binary, "--db", c.dbPath, "run", "T-E01-F01-001", "--dry-run")
+	textCmd.Dir = c.dir
+	textOut, textErr := textCmd.CombinedOutput()
+	require.NoError(t, textErr, string(textOut))
+	require.Contains(t, string(textOut), "would dispatch")
+	require.Contains(t, string(textOut), "availability=not checked")
+	require.Contains(t, string(textOut), "route_availability=not_checked")
+	require.Contains(t, string(textOut), "would_dispatch=true")
+	require.NotContains(t, string(textOut), "exit=0")
+	require.NotContains(t, string(textOut), secret)
+}
+
+func TestTC008_DryRunDefaultProviderLabel(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	c, db := tc008Fixture(t, binary, "", "model")
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
+	require.NoError(t, err, "%s %s", out, stderr)
+	var result struct {
+		Stages []struct {
+			Provider string `json:"provider"`
+		} `json:"stages"`
+	}
+	require.NoError(t, json.Unmarshal(out, &result))
+	require.NotEmpty(t, result.Stages)
+	require.Equal(t, "default", result.Stages[0].Provider)
+	require.Zero(t, tc008Claims(t, db))
+	require.Empty(t, c.launches(t))
+}
+
+func TestTC008_DryRunWhitespaceProviderIsUnknown(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	c, _ := tc008Fixture(t, binary, " ", "model")
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
+	require.NoError(t, err, "%s %s", out, stderr)
+	var result struct {
+		Stages []struct {
+			Provider string `json:"provider"`
+		} `json:"stages"`
+	}
+	require.NoError(t, json.Unmarshal(out, &result))
+	require.NotEmpty(t, result.Stages)
+	require.Equal(t, "<configured>", result.Stages[0].Provider)
+}
+
+func TestTC008_PauseSkipsProviderPreflightAndClaim(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	c, db := tc008Fixture(t, binary, "unknown", "model")
+	c.success(t, "status", "set", "T-E01-F01-001", "blocked")
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001")
+	require.NoError(t, err, "%s %s", out, stderr)
+	require.Zero(t, tc008Claims(t, db))
+	require.Empty(t, c.launches(t))
+}
+
+func TestTC008_ArchiveExitCodeIsZeroLiveAndNullInPreview(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	c, _ := tc008Fixture(t, binary, "", "model")
+	workflowPath := filepath.Join(c.dir, "shark-data", "workflow", "task.yaml")
+	data, err := os.ReadFile(workflowPath)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "    action: spawn_agent\n")
+	require.NoError(t, os.WriteFile(workflowPath, []byte(strings.Replace(string(data), "    action: spawn_agent\n", "    action: archive\n", 1)), 0600))
+	for _, dryRun := range []bool{false, true} {
+		args := []string{"run", "T-E01-F01-001"}
+		if dryRun {
+			args = append(args, "--dry-run")
+		}
+		out, stderr, err := c.command(t, args...)
 		require.NoError(t, err, "%s %s", out, stderr)
-		require.Zero(t, tc008Claims(t, db))
-		require.Empty(t, c.launches(t))
-	})
+		var result struct {
+			Stages []struct {
+				ExitCode  json.RawMessage `json:"exit_code"`
+				Simulated bool            `json:"simulated"`
+			} `json:"stages"`
+		}
+		require.NoError(t, json.Unmarshal(out, &result))
+		require.Len(t, result.Stages, 1)
+		if dryRun {
+			require.Equal(t, "null", string(result.Stages[0].ExitCode))
+			require.True(t, result.Stages[0].Simulated)
+		} else {
+			require.Equal(t, "0", string(result.Stages[0].ExitCode))
+			require.False(t, result.Stages[0].Simulated)
+		}
+	}
+}
+
+func TestTC008_DryRunControlProviderIsOmittedFromProgress(t *testing.T) {
+	const secret = "glpat-ControlSecret0123456789"
+	binary := b119RecordingCLI(t)
+	c, db := tc008Fixture(t, binary, "anthropic", "model")
+	workflowPath := filepath.Join(c.dir, "shark-data", "workflow", "task.yaml")
+	workflowData, err := os.ReadFile(workflowPath)
+	require.NoError(t, err)
+	const workerAction = "    action: spawn_agent\n"
+	require.Contains(t, string(workflowData), workerAction)
+	updatedWorkflow := strings.Replace(string(workflowData), workerAction, "    action: advance_status\n", 1)
+	const providerLine = "    provider: \"anthropic\""
+	require.Contains(t, updatedWorkflow, providerLine)
+	updatedWorkflow = strings.Replace(updatedWorkflow, providerLine, "    provider: \""+secret+"\"", 1)
+	require.NoError(t, os.WriteFile(workflowPath, []byte(updatedWorkflow), 0600))
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
+	require.NoError(t, err, "%s %s", out, stderr)
+	require.NotContains(t, string(out)+stderr, secret)
+	require.Zero(t, tc008Claims(t, db))
+	logs, err := filepath.Glob(filepath.Join(c.dir, ".shark", "runs", "*", "run.log"))
+	require.NoError(t, err)
+	require.NotEmpty(t, logs)
+	for _, logPath := range logs {
+		data, readErr := os.ReadFile(logPath)
+		require.NoError(t, readErr)
+		require.NotContains(t, string(data), secret)
+	}
 }
 
 func TestTC008_CLIDiagnosticRedactsRouteSecrets(t *testing.T) {
