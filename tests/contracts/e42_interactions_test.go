@@ -24,51 +24,39 @@ func TestE42I01_DeterministicCheckEvidenceContract(t *testing.T) {
 			fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-approval", "--session", "fixture-session")
 			fixture.shark("status", "advance", "B001", "--outcome", "pass", "--session", "fixture-session")
 			fixture.write("pass") // Capture worker success before any candidate mutation.
+			worker := filepath.Join(t.TempDir(), "worker")
+			tc009Git(t, fixture.project, nil, "worktree", "add", "--detach", worker, "HEAD")
 			content := "package p\n"
 			if fail {
 				content = strings.Repeat(content, 501)
 			}
-			require.NoError(t, os.WriteFile(filepath.Join(fixture.project, "changed file.go"), []byte(content), 0600))
-			fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-development", "--session", "fixture-session", "--workdir", fixture.project)
-			notes := fixture.shark("bug", "notes", "B001")
-			var parsed []struct {
-				Metadata string `json:"metadata"`
-			}
-			require.NoError(t, json.Unmarshal(notes, &parsed))
-			var evidence string
-			for _, note := range parsed {
-				if strings.Contains(note.Metadata, "deterministic_check") {
-					evidence = note.Metadata
-				}
-			}
-			require.NotEmpty(t, evidence, string(notes))
-			for _, field := range []string{"go-file-length-500", "run_id=tc009-development", "baseline=" + fixture.baseline, "candidate_tree=", "changed_files=1", "changed_path_hex=" + hex.EncodeToString([]byte("changed file.go"))} {
-				require.Contains(t, evidence, field)
-			}
-			outcome := "outcome=pass"
+			require.NoError(t, os.WriteFile(filepath.Join(worker, "changed file.go"), []byte(content), 0600))
+			tree := tc009IndependentTree(t, worker, fixture.baseline)
+			fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-development", "--session", "fixture-session", "--workdir", worker)
+			tc009AssertExactEvidence(t, fixture, tree, fail)
 			status := "code_review"
 			if fail {
-				outcome = "outcome=fail"
 				status = "development"
 			}
-			require.Contains(t, evidence, outcome)
 			var bug struct {
 				Status string `json:"status"`
 			}
 			require.NoError(t, json.Unmarshal(fixture.shark("get", "B001"), &bug))
 			require.Equal(t, status, bug.Status)
 			if !fail {
-				assertTC009StaleCandidateRejected(t, fixture)
+				assertTC009StaleCandidateRejected(t, fixture, worker)
 			}
 		})
 	}
+	t.Run("alternate-baseline", tc009IndependentBaselineChangeRejected)
+	t.Run("persisted-summary-boundary", tc009PersistedSummaryBoundary)
 }
 
-func assertTC009StaleCandidateRejected(t *testing.T, fixture *bugPlanApprovalFixture) {
+func assertTC009StaleCandidateRejected(t *testing.T, fixture *bugPlanApprovalFixture, worker string) {
 	t.Helper()
-	err := os.WriteFile(filepath.Join(fixture.project, "changed file.go"), []byte(strings.Repeat("package p\n", 501)), 0600)
+	err := os.WriteFile(filepath.Join(worker, "changed file.go"), []byte(strings.Repeat("package p\n", 501)), 0600)
 	require.NoError(t, err)
-	cmd := exec.Command(fixture.binary, "run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-development", "--session", "fixture-session", "--workdir", fixture.project, "--db", fixture.dbPath, "--json")
+	cmd := exec.Command(fixture.binary, "run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-development", "--session", "fixture-session", "--workdir", worker, "--db", fixture.dbPath, "--json")
 	cmd.Dir = fixture.project
 	output, err := cmd.CombinedOutput()
 	require.Error(t, err, string(output))
@@ -79,7 +67,7 @@ func assertTC009StaleCandidateRejected(t *testing.T, fixture *bugPlanApprovalFix
 	require.Equal(t, "code_review", bug.Status)
 }
 
-func TestTC009_IndependentBaselineChangeRejected(t *testing.T) {
+func tc009IndependentBaselineChangeRejected(t *testing.T) {
 	f := prepareBugPlanApprovalFixture(t)
 	attachPlanApprovalEvidence(t, f)
 	f.write("approved")
@@ -88,11 +76,19 @@ func TestTC009_IndependentBaselineChangeRejected(t *testing.T) {
 	f.write("pass")
 	data, err := os.ReadFile(f.resultPath)
 	require.NoError(t, err)
-	data = []byte(strings.ReplaceAll(string(data), f.baseline, strings.Repeat("a", 40)))
+	alternate := tc009Git(t, f.project, nil, "rev-parse", "HEAD")
+	require.NotEqual(t, f.baseline, alternate)
+	data = []byte(strings.ReplaceAll(string(data), f.baseline, alternate))
 	require.NoError(t, os.WriteFile(f.resultPath, data, 0600))
 	cmd := exec.Command(f.binary, "run", "B001", "--apply-result", f.resultPath, "--run-id", "stale-baseline", "--session", "fixture-session", "--workdir", f.project, "--db", f.dbPath, "--json")
 	cmd.Dir = f.project
-	_, _ = cmd.CombinedOutput() // A rejection or configured failure both prevent review.
+	beforeNotes := f.shark("bug", "notes", "B001")
+	beforeHistory := f.shark("history", "B001")
+	output, runErr := cmd.CombinedOutput()
+	require.Error(t, runErr, string(output))
+	require.Contains(t, strings.ToLower(string(output)), "baseline")
+	require.Equal(t, beforeNotes, f.shark("bug", "notes", "B001"))
+	require.Equal(t, beforeHistory, f.shark("history", "B001"))
 	var bug struct {
 		Status string `json:"status"`
 	}
@@ -100,7 +96,7 @@ func TestTC009_IndependentBaselineChangeRejected(t *testing.T) {
 	require.Equal(t, "development", bug.Status)
 }
 
-func TestTC009_PersistedSummaryBoundary(t *testing.T) {
+func tc009PersistedSummaryBoundary(t *testing.T) {
 	f := prepareBugPlanApprovalFixture(t)
 	attachPlanApprovalEvidence(t, f)
 	f.write("approved")
@@ -151,4 +147,68 @@ func tc009ReadCheckSummary(t *testing.T, f *bugPlanApprovalFixture) string {
 	}
 	t.Fatal("persisted deterministic check absent")
 	return ""
+}
+
+func tc009Git(t *testing.T, root string, env []string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), env...)
+	data, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(data))
+	return strings.TrimSpace(string(data))
+}
+
+func tc009IndependentTree(t *testing.T, root, baseline string) string {
+	t.Helper()
+	index := filepath.Join(t.TempDir(), "index")
+	env := []string{"GIT_INDEX_FILE=" + index}
+	tc009Git(t, root, env, "read-tree", baseline)
+	tc009Git(t, root, env, "add", "-A", "--", ".")
+	return tc009Git(t, root, env, "write-tree")
+}
+
+func tc009AssertExactEvidence(t *testing.T, f *bugPlanApprovalFixture, tree string, fail bool) {
+	t.Helper()
+	outcome := "pass"
+	if fail {
+		outcome = "fail"
+	}
+	path := "changed_path_hex=" + hex.EncodeToString([]byte("changed file.go"))
+	diagnostic := fmt.Sprintf("check-file-length %sed baseline=%s candidate_tree=%s changed_files=1\n%s", outcome, f.baseline, tree, path)
+	if fail {
+		diagnostic = fmt.Sprintf("check-file-length failed baseline=%s candidate_tree=%s changed_files=1\n%s\n\"changed file.go\": baseline 0 lines, candidate 501 lines (limit 500; baseline=%s; candidate_tree=%s)", f.baseline, tree, path, f.baseline, tree)
+	}
+	expected := fmt.Sprintf("run_id=tc009-development baseline=%s candidate_tree=%s outcome=%s changed_files=1 output=%s", f.baseline, tree, outcome, diagnostic)
+	require.Equal(t, expected, tc009ReadSelectedCheck(t, f, "tc009-development"))
+}
+
+func tc009ReadSelectedCheck(t *testing.T, f *bugPlanApprovalFixture, runID string) string {
+	t.Helper()
+	var notes []struct {
+		Metadata string `json:"metadata"`
+	}
+	require.NoError(t, json.Unmarshal(f.shark("bug", "notes", "B001"), &notes))
+	matches := []string{}
+	for _, note := range notes {
+		var meta struct {
+			RunID    string `json:"run_id"`
+			Evidence []struct {
+				Kind    string `json:"kind"`
+				Pointer string `json:"pointer"`
+				Summary string `json:"summary"`
+			} `json:"evidence"`
+		}
+		if json.Unmarshal([]byte(note.Metadata), &meta) != nil || meta.RunID != runID {
+			continue
+		}
+		for _, ref := range meta.Evidence {
+			if ref.Kind == "deterministic_check" {
+				require.Equal(t, "go-file-length-500", ref.Pointer)
+				matches = append(matches, ref.Summary)
+			}
+		}
+	}
+	require.Len(t, matches, 1)
+	return matches[0]
 }
