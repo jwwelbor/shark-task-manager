@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -254,6 +255,13 @@ func runB108PreparedCommand(t *testing.T, s *runInvocation, ctx context.Context)
 
 func setupB108RunCommandFixture(t *testing.T, sibling bool) string {
 	t.Helper()
+	fakeBin := t.TempDir()
+	if runtime.GOOS == "windows" {
+		require.NoError(t, os.WriteFile(filepath.Join(fakeBin, "claude.exe"), nil, 0o600))
+	} else {
+		require.NoError(t, os.WriteFile(filepath.Join(fakeBin, "claude"), []byte("#!/bin/sh\nexit 97\n"), 0o700))
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	dbPath := filepath.Join(root, "fixture.db")

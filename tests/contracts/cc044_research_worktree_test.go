@@ -119,6 +119,7 @@ func TestBugRejectsIncompatibleResearchAndRenamedGateBeforeAdvancement(t *testin
 }
 
 func TestBugResearchRiderAdvanceUsesWorkerWorkdir(t *testing.T) {
+	installResearchPreflightProvider(t)
 	binary := buildB106ContractShark(t)
 	project := t.TempDir()
 	initCC044Baseline(t, project)
@@ -223,6 +224,7 @@ func TestBugSelfReworkAliasStopsAndRetires(t *testing.T) {
 }
 
 func TestNonBugWorktreeAndWorkdirRetainsExistingBehavior(t *testing.T) {
+	installResearchPreflightProvider(t)
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	require.NoError(t, err)
 	binary := filepath.Join(t.TempDir(), "shark")
@@ -239,6 +241,18 @@ func TestNonBugWorktreeAndWorkdirRetainsExistingBehavior(t *testing.T) {
 		out, err = cmd.CombinedOutput()
 		require.NoError(t, err, string(out))
 	}
+}
+
+func installResearchPreflightProvider(t *testing.T) {
+	t.Helper()
+	fakeBin := t.TempDir()
+	if runtime.GOOS == "windows" {
+		require.NoError(t, os.WriteFile(filepath.Join(fakeBin, "claude.exe"), nil, 0o600))
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		return
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(fakeBin, "claude"), []byte("#!/bin/sh\nexit 97\n"), 0o700))
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func TestBugResearchCLIRejectsUncommittedProjectReport(t *testing.T) {
