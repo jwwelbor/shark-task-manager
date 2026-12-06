@@ -67,7 +67,7 @@ The `ready_for_X` / `in_X` pair collapses: `in_X` becomes the *claim* (§4),
 
 ### Resuming from a parking step
 
-A parking step has no `outcomes:`. The default target of a plain
+Shipped parking steps have no `outcomes:`. The default target of a plain
 `shark status advance <key>` (and of the automatic path of `next-status`) is the
 step the entity was parked from. Shark computes it from status history: the most
 recent previous status that is not a parking step, walking back past chained
@@ -78,11 +78,44 @@ entity. Inspect `shark status history <key>`, then run
 `shark status set <key> <status> --reason "<why>"`, and add `--force` if that
 command is rejected.
 
+### Automatic dispatch at a parking step
+
+A live `shark run` or keyed `shark next <key>` stops if an automatic
+`advance_status`, completed cascade, or legacy no-outcome fallback would leave
+a parking step. It does not choose the first listed exit. Inspect the status
+history and resume explicitly as described above. A `shark run --dry-run`
+stops at the same boundary without simulating the exit.
+
+A keyed `shark plan <key>` can preview an automatic return to the
+history-derived origin without writing a status or history record. For a
+parking step reached within the preview, the origin is the step the preview
+just left. If the virtual route revisits a status, the preview stops and
+reports the repeated state. Other automatic steps in keyed `shark next` may
+write transitions; a terminal feature transition can also record an event in
+an active epic integration run.
+
+### Research targets that need the report
+
+Without `--force`, a transition out of a step whose phase is `research` needs a
+valid research report when its target is:
+
+- the target of the step's `pass` outcome; or
+- the target of any other outcome of the step, unless that target is the `fail`
+  target, a parking step, or a terminal step with `exclude_from_progress: true`.
+
+The rule follows the target, not the outcome name. It applies to `status
+advance` (with or without `--outcome`), `status set`, `next-status`, the runner,
+and the HTTP and viewer transitions. In the shipped feature workflow, `simple`
+(`task_generation`) and `standard` (`specification`) both need the report. The
+`fail` and parking targets need none, and neither do tech debt `wont_fix` and
+`cancelled`. A configured review-rework route needs the report only when it
+reaches the `pass` target.
+
 ### Leaving a parking step
 
-A workflow has an evidence gate when a `research` phase step has a `pass`
-outcome or, for bugs, a `gate_result_v1` step has a `success` outcome. In the
-shipped workflows, bug, change, epic, feature and tech debt are gated. Task and
+A workflow has an evidence gate when a `research` phase step has at least one
+outcome target that needs the report or, for bugs, a `gate_result_v1` step has a
+`success` outcome. In the shipped workflows, bug, change, epic, feature and tech debt are gated. Task and
 sprint are not, and their parking exits are unchanged.
 
 On a gated level, an exit from a parking step without `--force` reaches only
@@ -132,6 +165,41 @@ send the claim session id and expected current status:
 shark status advance E07-F01-001 --outcome fail --session "$SID" --from-status qa
 ```
 
+### Research reports and the selected checkout
+
+For feature, epic, change, tech debt and other non-bug entities, `shark run
+--workdir <dir>` or `--worktree` binds that checkout before a stage that
+can use a research report runs. The gate reads the report from that checkout,
+including uncommitted reports, and takes the catalog from the parent project.
+The binding is stored in the run identity, so a resume reads the same checkout
+and rejects a re-created checkout at the same path.
+On Linux, Shark syncs the registration marker's directory before accepting the
+binding. On Windows, the marker directory is not synced; a sudden power loss
+may leave a pending run unable to verify its original checkout.
+If an entity enters research during a stage whose selected checkout was
+unbound, the transition stops. Run again from the current status so the
+research stage binds its checkout before dispatch.
+
+If an accepted result cannot apply its transition, `shark run` keeps an
+automatically created worktree and prints the entity key, per-stage run ID,
+checkout path and the resume command. A normal failure releases the lease.
+If release also fails, the error accompanies the retained stage handoff.
+Claim the reported entity, which may be a cascade child, and use its new
+active session.
+
+```bash
+shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
+```
+
+`--workdir` is rejected with `--resume-run` for non-bug entities. Shark records
+ownership before dispatch and removes the checkout once its creator exits and
+all accepted results that depend on it have applied. A later resume of an
+applied stage can retry unfinished cleanup. After a process crash, find the
+stage's identity and accepted result in the parent project's `.shark/runs/`.
+Confirm the original process is gone before clearing a stale per-run lock and
+claim, then resume with a new active session. When the result's recovery state
+is uncertain, Shark keeps the checkout for inspection.
+
 ### How `shark run` reads a worker reply
 
 For a worker step with the `legacy` result contract, `shark run` takes the
@@ -143,8 +211,10 @@ outcome from the reply text:
   takes precedence over it.
 - Decorated lines are not parsed. A line in bold or backticks, in a list or
   quote, or inside prose counts as no outcome.
-- All bare lines must agree. Different values fail the stage with an error that
-  names both, and the entity does not move.
+- All bare lines must agree. Different values fail the stage and the entity
+  does not move. The error reports both positions, shows configured outcomes
+  by their canonical keys, and replaces empty or unknown values with
+  `empty outcome` or `unrecognized outcome`.
 - A reply with no outcome on a step that defines `outcomes:` takes the
   dispatched step's `blocked` outcome and logs a warning. If the step has no
   `blocked` outcome, the stage fails and the entity does not move.
@@ -152,10 +222,12 @@ outcome from the reply text:
   first, pass-first transition.
 - An unknown outcome key fails the stage.
 
-Every prompt for such a step must ask the worker for the bare line. The shipped
-prompts do. If you use extracted or overridden prompts, add the same
-instruction (shipped partial: `_outcome_line_directive`), or `shark run` holds
-the work as blocked.
+Every prompt whose reply uses generic legacy outcome routing must ask the
+worker for the bare line. The shipped prompts on that path do. Question
+responder prompts use the separate `QUESTION_RESPONSE_JSON` handoff instead.
+If you use extracted or overridden prompts for generic legacy routing, add the
+same instruction (shipped partial: `_outcome_line_directive`), or `shark run`
+holds the work as blocked.
 
 ---
 

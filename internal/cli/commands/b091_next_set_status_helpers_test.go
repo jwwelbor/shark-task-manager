@@ -37,6 +37,10 @@ func (s *b091Service) GetNextStatus(_ context.Context, key string) (*services.Ne
 	return s.info, s.infoErr
 }
 
+func (s *b091Service) GetNextStatusIgnoringUnmetDependencies(ctx context.Context, key string) (*services.NextStatusInfo, error) {
+	return s.GetNextStatus(ctx, key)
+}
+
 func (s *b091Service) TransitionStatus(_ context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
 	s.calls = append(s.calls, b091Call{Key: key, Target: target, Opts: opts})
 	if s.transErr != nil {

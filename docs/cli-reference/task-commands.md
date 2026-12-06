@@ -58,8 +58,8 @@ shark task next-status <task-key> [flags]
 **Flags:**
 - `--status <string>` - Target status for direct transition (non-interactive)
 - `--preview` - Show available transitions without making changes
-- `--force` - Bypass workflow validation
-- `--reason <string>` - Rejection reason for backward transitions
+- `--force` - Bypass workflow validation and unmet task prerequisites
+- `--reason <string>` - Reason for a backward transition or a forced status change
 - `--reason-doc <string>` - Path to document detailing rejection reason
 - `--json` - Output in JSON format
 
@@ -71,6 +71,12 @@ shark task next-status E07-F01-001
 # Preview available transitions
 shark task next-status E07-F01-001 --preview
 
+# Preview with unmet prerequisites
+shark task next-status E07-F01-001 --preview --force
+
+# Change status with unmet prerequisites
+shark task next-status E07-F01-001 --status=development --force --reason="Administrative override"
+
 # Transition to a specific status
 shark task next-status E07-F01-001 --status=ready_for_code_review
 
@@ -79,6 +85,8 @@ shark task next-status E07-F01-001 --json
 ```
 
 **Behavior:**
+- **Forced preview:** Shows choices even when prerequisites are unmet. Requires no reason.
+- **Forced status change:** Requires a reason. A prerequisite read failure still stops the command.
 - **Non-interactive mode (default):** Auto-selects the first valid transition
 - **Interactive mode (opt-in via config):** Shows numbered prompt for selection
 - **Single transition available:** Auto-selects in both modes

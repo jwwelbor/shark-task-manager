@@ -155,7 +155,9 @@ func runSharkInstallData(cmd *cobra.Command, _ []string) error {
 	workflowConfigDir := workflowConfigDirForDataRoot(root, dataRoot)
 	configUpdated, migratedFrom, err := ensureWorkflowConfigField(root, workflowConfigDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to update .sharkconfig.json: %v\n", err)
+		// Advisory only: extraction has already succeeded, so a failed stderr
+		// write must not change the install result; the write error is discarded.
+		_, _ = fmt.Fprintf(os.Stderr, "warning: failed to update .sharkconfig.json: %v\n", err)
 	}
 
 	if alreadyInitialized {
@@ -292,7 +294,9 @@ func runSharkUpgrade(cmd *cobra.Command, _ []string) error {
 	// back to an all-zero overrides summary and warn on stderr instead.
 	overridesReport, overridesErr := sharkdata.OverrideStatusAt(dataRoot)
 	if overridesErr != nil {
-		fmt.Fprintf(os.Stderr, "warning: shark admin upgrade: failed to compute overrides status: %v\n", overridesErr)
+		// Advisory only: the upgrade already succeeded, so a failed stderr
+		// write must not change its result; the write error is discarded.
+		_, _ = fmt.Fprintf(os.Stderr, "warning: shark admin upgrade: failed to compute overrides status: %v\n", overridesErr)
 		overridesReport = &sharkdata.OverrideStatusReport{Summary: zeroOverridesSummary()}
 	}
 

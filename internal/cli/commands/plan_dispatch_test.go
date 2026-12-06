@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPlanAndNextUnknownStatusSharePauseAndCommandLabeledWarning(t *testing.T) {
+func unknownStatusCache() *nextAdapterCache {
 	actionSvc := &action.MockActionService{
 		GetStatusActionPopulatedFunc: func(
 			context.Context,
@@ -24,21 +24,22 @@ func TestPlanAndNextUnknownStatusSharePauseAndCommandLabeledWarning(t *testing.T
 			return nil, &action.StatusNotFoundError{Status: "legacy_review"}
 		},
 	}
-	newCache := func() *nextAdapterCache {
-		return &nextAdapterCache{
-			entries: map[string]*nextAdapters{
-				"task": {
-					transitioner: keyedByEntityTransitioner{statuses: map[string]string{
-						"T-E01-F01-001": "legacy_review",
-					}},
-					generator: fixedNextPlaceholders{vars: map[string]string{}},
-					actionSvc: actionSvc,
-				},
+	return &nextAdapterCache{
+		entries: map[string]*nextAdapters{
+			"task": {
+				transitioner: keyedByEntityTransitioner{statuses: map[string]string{
+					"T-E01-F01-001": "legacy_review",
+				}},
+				generator: fixedNextPlaceholders{vars: map[string]string{}},
+				actionSvc: actionSvc,
 			},
-			actionSvcRoot: actionSvc,
-		}
+		},
+		actionSvcRoot: actionSvc,
 	}
+}
 
+func TestPlanAndNextUnknownStatusSharePauseAndCommandLabeledWarning(t *testing.T) {
+	newCache := unknownStatusCache
 	var nextResp NextResponse
 	nextStderr := captureStderrOutput(func() {
 		var err error
@@ -108,15 +109,17 @@ func TestPlanAndNextLeafResolutionContractsMatch(t *testing.T) {
 	assert.Equal(t, "high", planResp.Effort)
 }
 
-func TestPlanAndNextShareBasicResolutionOutcomes(t *testing.T) {
-	tests := []struct {
-		name          string
-		info          *services.NextStatusInfo
-		populated     *action.PopulatedAction
-		wantAction    string
-		wantErr       string
-		wantRespError string
-	}{
+type sharedOutcomeCase struct {
+	name          string
+	info          *services.NextStatusInfo
+	populated     *action.PopulatedAction
+	wantAction    string
+	wantErr       string
+	wantRespError string
+}
+
+func sharedOutcomeCases() []sharedOutcomeCase {
+	return []sharedOutcomeCase{
 		{
 			name:       "terminal pauses",
 			info:       &services.NextStatusInfo{CurrentStatus: "done", IsTerminal: true},
@@ -146,56 +149,61 @@ func TestPlanAndNextShareBasicResolutionOutcomes(t *testing.T) {
 			wantErr:   "rendered an empty instruction",
 		},
 	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			actionSvc := &action.MockActionService{
-				GetStatusActionPopulatedFunc: func(
-					context.Context,
-					string,
-					map[string]string,
-				) (*action.PopulatedAction, error) {
-					return tt.populated, nil
+func assertSharedOutcome(t *testing.T, tt sharedOutcomeCase) {
+	t.Helper()
+	actionSvc := &action.MockActionService{
+		GetStatusActionPopulatedFunc: func(
+			context.Context,
+			string,
+			map[string]string,
+		) (*action.PopulatedAction, error) {
+			return tt.populated, nil
+		},
+	}
+	newCache := func() *nextAdapterCache {
+		return &nextAdapterCache{
+			entries: map[string]*nextAdapters{
+				"task": {
+					transitioner: fixedNextTransitioner{info: tt.info},
+					generator:    fixedNextPlaceholders{vars: map[string]string{}},
+					actionSvc:    actionSvc,
 				},
-			}
-			newCache := func() *nextAdapterCache {
-				return &nextAdapterCache{
-					entries: map[string]*nextAdapters{
-						"task": {
-							transitioner: fixedNextTransitioner{info: tt.info},
-							generator:    fixedNextPlaceholders{vars: map[string]string{}},
-							actionSvc:    actionSvc,
-						},
-					},
-					actionSvcRoot: actionSvc,
-				}
-			}
+			},
+			actionSvcRoot: actionSvc,
+		}
+	}
 
-			nextResp, nextErr := resolveNext(
-				context.Background(), newCache(), "task", "T-E01-F01-001", 0,
-			)
-			planResp, planErr := resolvePlanDispatch(
-				context.Background(),
-				&planAdapterCache{nextAdapterCache: newCache()},
-				"task",
-				"T-E01-F01-001",
-				0,
-			)
+	nextResp, nextErr := resolveNext(
+		context.Background(), newCache(), "task", "T-E01-F01-001", 0,
+	)
+	planResp, planErr := resolvePlanDispatch(
+		context.Background(),
+		&planAdapterCache{nextAdapterCache: newCache()},
+		"task",
+		"T-E01-F01-001",
+		0,
+	)
 
-			if tt.wantErr != "" {
-				require.ErrorContains(t, nextErr, tt.wantErr)
-				require.ErrorContains(t, planErr, tt.wantErr)
-				require.Equal(t, nextErr.Error(), planErr.Error())
-				return
-			}
-			require.NoError(t, nextErr)
-			require.NoError(t, planErr)
-			require.Equal(t, nextResp, planResp)
-			require.Equal(t, tt.wantAction, planResp.Action)
-			if tt.wantRespError != "" {
-				require.Contains(t, planResp.Error, tt.wantRespError)
-			}
-		})
+	if tt.wantErr != "" {
+		require.ErrorContains(t, nextErr, tt.wantErr)
+		require.ErrorContains(t, planErr, tt.wantErr)
+		require.Equal(t, nextErr.Error(), planErr.Error())
+		return
+	}
+	require.NoError(t, nextErr)
+	require.NoError(t, planErr)
+	require.Equal(t, nextResp, planResp)
+	require.Equal(t, tt.wantAction, planResp.Action)
+	if tt.wantRespError != "" {
+		require.Contains(t, planResp.Error, tt.wantRespError)
+	}
+}
+
+func TestPlanAndNextShareBasicResolutionOutcomes(t *testing.T) {
+	for _, tt := range sharedOutcomeCases() {
+		t.Run(tt.name, func(t *testing.T) { assertSharedOutcome(t, tt) })
 	}
 }
 
@@ -251,18 +259,17 @@ func TestTryPlanHierarchyAutoAdvancesCascadeCompleteParentWithNoNewSideEffects(t
 
 	resp, err := resolvePlanDispatch(context.Background(), cache, "feature", "E03-F02", 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"code_review"}, transitioner.transitionedTo, "exactly one auto-advance transition, same as next.go's cascade completion")
+	assert.Empty(t, transitioner.transitionedTo, "keyed plan never writes status (B100); the hop is virtual")
+	assert.Equal(t, "code_review", resp.Status, "the preview follows the virtual hop")
 	assert.Equal(t, "E03-F02", resp.EntityKey)
 	assert.Equal(t, "spawn_agent", resp.Action)
 	assert.Nil(t, resp.selection)
 }
 
-func TestResolvePlanDispatchPreservesOneLevelSelectionAfterAgentlessAdvance(t *testing.T) {
-	originalPlanDescribe := planDescribeDispatchableChildren
-	defer func() {
-		planDescribeDispatchableChildren = originalPlanDescribe
-	}()
-
+func stubTwoChildTier(t *testing.T) {
+	t.Helper()
+	original := planDescribeDispatchableChildren
+	t.Cleanup(func() { planDescribeDispatchableChildren = original })
 	order := 1
 	planDescribeDispatchableChildren = func(
 		_ context.Context,
@@ -285,28 +292,20 @@ func TestResolvePlanDispatchPreservesOneLevelSelectionAfterAgentlessAdvance(t *t
 			NonTerminalChildren: 2,
 		}, nil
 	}
-	transitioner := &keyedPlanTransitioner{
-		infos: map[string]*services.NextStatusInfo{
-			"E01-F01": {
-				CurrentStatus: "routing",
-				EntityType:    models.EntityTypeFeature,
-				AvailableTransitions: []services.TransitionInfoWithAction{{
-					TransitionInfo: workflow.TransitionInfo{TargetStatus: "active"},
-				}},
-			},
-			"T-E01-F01-001": {CurrentStatus: "todo", EntityType: models.EntityTypeTask},
-		},
-	}
-	actionSvc := &action.MockActionService{
+}
+
+func agentlessAdvanceActions(t *testing.T) *action.MockActionService {
+	t.Helper()
+	return &action.MockActionService{
 		GetStatusActionPopulatedFunc: func(
 			_ context.Context,
 			status string,
 			_ map[string]string,
 		) (*action.PopulatedAction, error) {
 			switch status {
-			case "routing":
-				return &action.PopulatedAction{Action: "advance_status"}, nil
 			case "active":
+				return &action.PopulatedAction{Action: "advance_status"}, nil
+			case "code_review":
 				return &action.PopulatedAction{Action: "cascade", Instruction: "delegate"}, nil
 			case "todo":
 				return &action.PopulatedAction{
@@ -318,6 +317,23 @@ func TestResolvePlanDispatchPreservesOneLevelSelectionAfterAgentlessAdvance(t *t
 			}
 		},
 	}
+}
+
+func agentlessAdvanceFixture(t *testing.T) (*planAdapterCache, *keyedPlanTransitioner) {
+	t.Helper()
+	transitioner := &keyedPlanTransitioner{
+		infos: map[string]*services.NextStatusInfo{
+			"E01-F01": {
+				CurrentStatus: "active",
+				EntityType:    models.EntityTypeFeature,
+				AvailableTransitions: []services.TransitionInfoWithAction{{
+					TransitionInfo: workflow.TransitionInfo{TargetStatus: "code_review"},
+				}},
+			},
+			"T-E01-F01-001": {CurrentStatus: "todo", EntityType: models.EntityTypeTask},
+		},
+	}
+	actionSvc := agentlessAdvanceActions(t)
 	cache := &planAdapterCache{
 		nextAdapterCache: &nextAdapterCache{
 			entries: map[string]*nextAdapters{
@@ -336,10 +352,16 @@ func TestResolvePlanDispatchPreservesOneLevelSelectionAfterAgentlessAdvance(t *t
 		},
 		maxParallelItems: 5,
 	}
+	return cache, transitioner
+}
+
+func TestResolvePlanDispatchPreservesOneLevelSelectionAfterAgentlessAdvance(t *testing.T) {
+	stubTwoChildTier(t)
+	cache, transitioner := agentlessAdvanceFixture(t)
 
 	resp, err := resolvePlanDispatch(context.Background(), cache, "feature", "E01-F01", 0)
 	require.NoError(t, err)
-	require.Equal(t, "active", transitioner.transitions["E01-F01"])
+	require.Empty(t, transitioner.transitions, "keyed plan never writes status (B100)")
 	require.NotNil(t, resp.selection, "plan recursion must retain one-level selection strategy")
 	require.Equal(t, "parallel_candidates", resp.selection.Action)
 	require.Equal(t, []string{

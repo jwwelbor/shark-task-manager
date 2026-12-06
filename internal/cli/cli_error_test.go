@@ -113,17 +113,18 @@ func TestErrorJSON_InJSONMode(t *testing.T) {
 	GlobalConfig.JSON = true
 
 	// Capture stdout
-	oldStdout := os.Stdout
-	r, w, _ := testcapture.NewDrainingPipe()
-	os.Stdout = w
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
+	if err != nil {
+		t.Fatalf("capture process stream: %v", err)
+	}
+	defer stop()
 
 	ErrorJSON(CLIError{
 		Code:    ErrCodeNotFound,
 		Message: "task not found",
 	})
 
-	w.Close()
-	os.Stdout = oldStdout
+	_ = stop()
 
 	var buf bytes.Buffer
 	if _, err := io.Copy(&buf, r); err != nil {
@@ -153,9 +154,11 @@ func TestErrorJSON_SetsErrorTrue(t *testing.T) {
 
 	GlobalConfig.JSON = true
 
-	oldStdout := os.Stdout
-	r, w, _ := testcapture.NewDrainingPipe()
-	os.Stdout = w
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
+	if err != nil {
+		t.Fatalf("capture process stream: %v", err)
+	}
+	defer stop()
 
 	ErrorJSON(CLIError{
 		Error:   false, // Intentionally false
@@ -163,8 +166,7 @@ func TestErrorJSON_SetsErrorTrue(t *testing.T) {
 		Message: "test",
 	})
 
-	w.Close()
-	os.Stdout = oldStdout
+	_ = stop()
 
 	var buf bytes.Buffer
 	if _, err := io.Copy(&buf, r); err != nil {
@@ -194,17 +196,18 @@ func TestErrorJSON_InHumanMode(t *testing.T) {
 	GlobalConfig.NoColor = true // Use simple format for testing
 
 	// Capture stderr (Error() writes to stderr in human mode)
-	oldStderr := os.Stderr
-	r, w, _ := testcapture.NewDrainingPipe()
-	os.Stderr = w
+	r, stop, err := testcapture.CaptureStream(&os.Stderr, testcapture.NewDrainingPipe)
+	if err != nil {
+		t.Fatalf("capture process stream: %v", err)
+	}
+	defer stop()
 
 	ErrorJSON(CLIError{
 		Code:    ErrCodeNotFound,
 		Message: "task not found",
 	})
 
-	w.Close()
-	os.Stderr = oldStderr
+	_ = stop()
 
 	var buf bytes.Buffer
 	if _, err := io.Copy(&buf, r); err != nil {
@@ -225,14 +228,15 @@ func TestError_InJSONMode(t *testing.T) {
 
 	GlobalConfig.JSON = true
 
-	oldStdout := os.Stdout
-	r, w, _ := testcapture.NewDrainingPipe()
-	os.Stdout = w
+	r, stop, err := testcapture.CaptureStream(&os.Stdout, testcapture.NewDrainingPipe)
+	if err != nil {
+		t.Fatalf("capture process stream: %v", err)
+	}
+	defer stop()
 
 	Error("something failed")
 
-	w.Close()
-	os.Stdout = oldStdout
+	_ = stop()
 
 	var buf bytes.Buffer
 	if _, err := io.Copy(&buf, r); err != nil {

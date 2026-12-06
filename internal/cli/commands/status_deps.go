@@ -22,5 +22,6 @@ var (
 // taskNextStatusService is the task behavior `task next-status` depends on.
 type taskNextStatusService interface {
 	GetNextStatus(ctx context.Context, key string) (*services.NextStatusInfo, error)
+	GetNextStatusIgnoringUnmetDependencies(ctx context.Context, key string) (*services.NextStatusInfo, error)
 	TransitionStatus(ctx context.Context, key string, targetStatus string, opts services.TransitionOptions) (*services.TransitionResult, error)
 }

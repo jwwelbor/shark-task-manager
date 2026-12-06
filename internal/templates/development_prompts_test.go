@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -249,6 +250,62 @@ func TestE31F01_TC008_ReopenLineReadsDecisionNotes(t *testing.T) {
 			assert.Contains(t, line, "and the work item's decision notes")
 		})
 	}
+}
+
+// reworkNotesCommand is the entity-specific notes command each prompt must name
+// (B098). Bare `shark notes` is the search/add group and tech debt's parent
+// command is `td`, so the form cannot be derived from the prompt directory.
+var reworkNotesCommand = map[string]string{
+	"change/development.md":    "shark change notes {{.id}} --json",
+	"bug/development.md":       "shark bug notes {{.id}} --json",
+	"task/development.md":      "shark task notes {{.id}} --json",
+	"tech_debt/triaged.md":     "shark td notes {{.id}} --json",
+	"tech_debt/in_progress.md": "shark td notes {{.id}} --json",
+}
+
+// B098: a failed gate persists findings as review-finding notes (disposition in
+// metadata) and a no_kickback_reason review note; the rework line must send the
+// worker to read them, with the metadata visible.
+func TestB098_ReopenLineReadsPersistedReviewFindings(t *testing.T) {
+	for _, prompt := range developmentPrompts {
+		t.Run(prompt.name, func(t *testing.T) {
+			line := lineStartingWith(t, readEmbeddedPrompt(t, prompt.name), "REOPENED OR REWORK DISPATCH:")
+			command, ok := reworkNotesCommand[prompt.name]
+			require.True(t, ok, "no notes command registered for %s", prompt.name)
+			assertContainsAll(t, line, []string{"review-finding", "disposition", "no_kickback_reason", "--json", command})
+			assert.Contains(t, line, "Treat `open` and `severity_conflict` as unresolved")
+			assert.NotContains(t, line, "is not `open` is already dispositioned")
+			assert.NotContains(t, line, "shark notes ")
+			assert.NotContains(t, line, "shark tech_debt notes")
+		})
+	}
+}
+
+// B098: every embedded prompt carrying the reopen marker is in the tested set.
+func TestB098_AllReopenPromptsAreTested(t *testing.T) {
+	tested := map[string]bool{}
+	for _, prompt := range developmentPrompts {
+		tested[prompt.name] = true
+	}
+	fsys, root := sharkdata.EmbeddedFS()
+	found := 0
+	err := fs.WalkDir(fsys, root+"/prompts", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, readErr := fs.ReadFile(fsys, path)
+		if readErr != nil {
+			return readErr
+		}
+		if strings.Contains(string(body), "REOPENED OR REWORK DISPATCH:") {
+			found++
+			rel := strings.TrimPrefix(path, root+"/prompts/")
+			assert.True(t, tested[rel], "%s has the reopen marker but is not tested", rel)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, len(developmentPrompts), found)
 }
 
 func lineStartingWith(t *testing.T, text, prefix string) string {

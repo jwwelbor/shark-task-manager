@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -149,6 +150,9 @@ func readCatalogFromDisk(ctx context.Context, configPath, projectRoot string) ([
 // ArtifactPaths returns the co-located report path. Epic and feature reports
 // retain their directory-local names; file-backed entities use key sidecars.
 func ArtifactPaths(projectRoot string, entity models.Entity) (Paths, error) {
+	if entity == nil || (reflect.ValueOf(entity).Kind() == reflect.Pointer && reflect.ValueOf(entity).IsNil()) {
+		return Paths{}, fmt.Errorf("research artifact entity is nil")
+	}
 	filePath := strings.TrimSpace(entity.GetFilePath())
 	if filePath == "" {
 		return Paths{}, fmt.Errorf("%s %s has no file path for research artifacts", entity.GetEntityType(), entity.GetKey())
