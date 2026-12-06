@@ -2,7 +2,9 @@ package contracts
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +18,7 @@ import (
 // This executes the documented Rider commands and fail-envelope procedure in
 // a linked checkout; Rider itself is a host-operated Markdown workflow.
 func TestTC007_RiderPreApplyProcedure(t *testing.T) {
-	for _, mode := range []string{"pass", "failed", "unavailable", "mismatch", "malformed", "duplicate", "invalid-constant", "invalid-nested", "changed-result", "oversized-result", "fifo-result", "symlink-result", "unwritable", "null-evidence", "absent-evidence", "empty-evidence", "api-key", "custom", "inherited"} {
+	for _, mode := range []string{"pass", "failed", "unavailable", "mismatch", "malformed", "duplicate", "invalid-constant", "invalid-nested", "changed-result", "oversized-result", "fifo-result", "symlink-result", "unwritable", "null-evidence", "absent-evidence", "empty-evidence", "unicode-key", "custom", "inherited"} {
 		t.Run(mode, func(t *testing.T) { runTC007Helper(t, mode) })
 	}
 }
@@ -49,16 +51,20 @@ func runTC007Helper(t *testing.T, mode string) {
 		return
 	}
 	require.NoError(t, err, string(result))
+	tc007AssertLeaseHeldUntilExplicitRelease(t, trace)
 	tc007AssertEnvelope(t, f.resultPath, output, mode)
 	traceData, readErr := os.ReadFile(trace)
 	require.NoError(t, readErr)
-	expected := "shark:validate\nmake:check-file-length\n"
+	expected := "shark:validate\nshark:read-artifact\nshark:check-file-length\n"
 	if mode == "mismatch" || strings.HasSuffix(mode, "-evidence") {
-		expected = "shark:validate\n"
+		expected = "shark:validate\nshark:read-artifact\n"
 	}
 	require.Equal(t, expected+"shark:run\nshark:release\n", string(traceData))
-	if mode == "failed" || mode == "api-key" {
-		require.Contains(t, tc009ReadCheckSummary(t, f), "candidate_tree="+expectedTree)
+	if mode == "failed" || mode == "unicode-key" {
+		summary := tc009ReadSelectedCheck(t, f, "tc007-development")
+		header, _, ok := strings.Cut(summary, " output=")
+		require.True(t, ok, "selected check summary must contain structured output")
+		require.Equal(t, fmt.Sprintf("run_id=tc007-development check=go-file-length-500 baseline=%s candidate_tree=%s outcome=fail changed_files=1", f.baseline, expectedTree), header)
 	}
 
 	tc007AssertOutcome(t, f, mode, output)
@@ -73,17 +79,14 @@ func tc007PrepareCandidate(t *testing.T, f *bugPlanApprovalFixture, worktree, mo
 	if mode == "custom" {
 		tc007InstallCustomOutcome(t, f)
 	}
-	if tc007Mode(mode, "failed", "invalid-nested", "api-key") {
+	if tc007Mode(mode, "failed", "invalid-nested", "unicode-key") {
 		content = strings.Repeat(content, 501)
 	}
 	name := "candidate.go"
-	if mode == "api-key" {
-		name = "api_key.go"
+	if mode == "unicode-key" {
+		name = "APİ_KEY.go"
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(worktree, name), []byte(content), 0600))
-	if mode == "unavailable" {
-		require.NoError(t, os.Remove(filepath.Join(worktree, "Makefile")))
-	}
 	tc007PrepareEnvelope(t, f, mode)
 }
 
@@ -155,10 +158,14 @@ func tc007AssertOutcome(t *testing.T, f *bugPlanApprovalFixture, mode, output st
 		require.Contains(t, notes, "candidate_tree=unavailable")
 	}
 	if mode == "mismatch" {
-		require.Contains(t, notes, "baseline mismatch")
+		require.Contains(t, notes, "reason=baseline_mismatch")
 	}
-	if mode == "api-key" {
-		require.Contains(t, notes, "changed_path_hex=6170695f6b65792e676f")
+	if mode == "unavailable" {
+		require.Contains(t, notes, "reason=local_check_unavailable")
+		require.NotContains(t, notes, "tc007-secret-sentinel")
+	}
+	if mode == "unicode-key" {
+		require.Contains(t, notes, "changed_path_hex="+hex.EncodeToString([]byte("APİ_KEY.go")))
 		require.NotContains(t, strings.ToLower(notes), "api_key")
 	}
 	if !tc007Mode(mode, "pass", "custom", "inherited") {
@@ -200,7 +207,7 @@ func installTC007Checker(t *testing.T, f *bugPlanApprovalFixture) {
 
 func tc007InstallSharkObserver(t *testing.T, f *bugPlanApprovalFixture, dir string) {
 	t.Helper()
-	script := "#!/bin/sh\ncase \"$*\" in *--validate-result*) label=validate ;; *) label=$1 ;; esac\nprintf 'shark:%s\\n' \"$label\" >> \"$TC007_TRACE\"\nif [ \"$label\" = validate ] && [ -n \"${TC007_MUTATE:-}\" ]; then\n  result=$(\"" + f.binary + "\" \"$@\" --db \"" + f.dbPath + "\" --json) || exit 1\n  case \"${TC007_MUTATE_MODE:-}\" in fifo-result) rm -f \"$TC007_MUTATE\"; mkfifo \"$TC007_MUTATE\" ;; symlink-result) rm -f \"$TC007_MUTATE\"; ln -s /dev/null \"$TC007_MUTATE\" ;; oversized-result) head -c 262145 /dev/zero > \"$TC007_MUTATE\" ;; *) printf '{}' > \"$TC007_MUTATE\" ;; esac\n  printf '%s\\n' \"$result\"\nelse\n  exec \"" + f.binary + "\" \"$@\" --db \"" + f.dbPath + "\" --json\nfi\n"
+	script := "#!/bin/sh\ncase \"$*\" in *--validate-result*) label=validate ;; *review-read-artifact*) label=read-artifact ;; *check-file-length-worktree*) label=check-file-length ;; *) label=$1 ;; esac\nprintf 'shark:%s\\n' \"$label\" >> \"$TC007_TRACE\"\nif [ \"$label\" = check-file-length ] && [ \"${TC007_UNAVAILABLE:-}\" = 1 ]; then\n  echo 'password=tc007-secret-sentinel' >&2\n  exit 97\nfi\nif [ \"$label\" = validate ] && [ -n \"${TC007_MUTATE:-}\" ]; then\n  result=$(\"" + f.binary + "\" \"$@\" --db \"" + f.dbPath + "\" --json) || exit 1\n  case \"${TC007_MUTATE_MODE:-}\" in fifo-result) rm -f \"$TC007_MUTATE\"; mkfifo \"$TC007_MUTATE\" ;; symlink-result) rm -f \"$TC007_MUTATE\"; ln -s /dev/null \"$TC007_MUTATE\" ;; oversized-result) head -c 262145 /dev/zero > \"$TC007_MUTATE\" ;; *) printf '{}' > \"$TC007_MUTATE\" ;; esac\n  printf '%s\\n' \"$result\"\nelse\n  exec \"" + f.binary + "\" \"$@\" --db \"" + f.dbPath + "\" --json\nfi\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "shark"), []byte(script), 0700))
 	for _, provider := range []string{"claude", "codex"} {
 		shim := "#!/bin/sh\nprintf 'reviewer\\n' >> \"$TC007_TRACE\"\nexit 97\n"
@@ -213,8 +220,11 @@ func tc007AssertPreparationError(t *testing.T, f *bugPlanApprovalFixture, trace,
 	data, err := os.ReadFile(trace)
 	require.NoError(t, err)
 	expected := "shark:validate\nshark:release\n"
+	if tc007Mode(mode, "changed-result", "oversized-result", "fifo-result", "symlink-result") {
+		expected = "shark:validate\nshark:read-artifact\nshark:release\n"
+	}
 	if mode == "unwritable" {
-		expected = "shark:validate\nmake:check-file-length\nshark:release\n"
+		expected = "shark:validate\nshark:read-artifact\nshark:check-file-length\nshark:release\n"
 	}
 	require.Equal(t, expected, string(data))
 	require.NotContains(t, string(f.shark("claims")), "fixture-session")
@@ -223,6 +233,40 @@ func tc007AssertPreparationError(t *testing.T, f *bugPlanApprovalFixture, trace,
 	}
 	require.NoError(t, json.Unmarshal(f.shark("get", "B001"), &bug))
 	require.Equal(t, "development", bug.Status)
+}
+
+func tc007AssertLeaseHeldUntilExplicitRelease(t *testing.T, trace string) {
+	t.Helper()
+	readClaims := func(suffix string) []struct {
+		EntityKey string `json:"entity_key"`
+		SessionID string `json:"session_id"`
+	} {
+		data, err := os.ReadFile(trace + suffix)
+		require.NoError(t, err)
+		var claims []struct {
+			EntityKey string `json:"entity_key"`
+			SessionID string `json:"session_id"`
+		}
+		require.NoError(t, json.Unmarshal(data, &claims))
+		return claims
+	}
+	before := readClaims(".claims-before")
+	require.Len(t, before, 1)
+	require.Equal(t, "B001", before[0].EntityKey)
+	require.Equal(t, "fixture-session", before[0].SessionID)
+	var release struct {
+		EntityKey string `json:"entity_key"`
+		Released  bool   `json:"released"`
+	}
+	releaseData, err := os.ReadFile(trace + ".release")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(releaseData, &release))
+	require.Equal(t, "B001", release.EntityKey)
+	require.True(t, release.Released)
+	after := readClaims(".claims-after")
+	for _, claim := range after {
+		require.NotEqual(t, "B001/fixture-session", claim.EntityKey+"/"+claim.SessionID)
+	}
 }
 
 func tc007AssertPersistedIdentity(t *testing.T, f *bugPlanApprovalFixture, output, mode string) {
@@ -240,7 +284,7 @@ func tc007AssertPersistedIdentity(t *testing.T, f *bugPlanApprovalFixture, outpu
 	expected := envelope.Evidence[len(envelope.Evidence)-1].Summary
 	require.Equal(t, expected, tc009ReadCheckSummary(t, f))
 	require.Contains(t, expected, "baseline="+f.baseline)
-	if mode == "failed" || mode == "api-key" {
+	if mode == "failed" || mode == "unicode-key" {
 		require.Regexp(t, `candidate_tree=[0-9a-f]{40}([0-9a-f]{24})?\b`, expected)
 		require.Contains(t, expected, "changed_files=1")
 	} else {
@@ -263,9 +307,14 @@ func tc007RunShippedBlocks(t *testing.T, f *bugPlanApprovalFixture, worker, outp
 	apply := strings.SplitN(chunks[2], "```", 2)[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", pre+"\n"+apply+"\nshark release \"$ENTITY_KEY\" --session \"$SID\"")
+	claimsBefore, releaseResult, claimsAfter := trace+".claims-before", trace+".release", trace+".claims-after"
+	commands := fmt.Sprintf("%q claims --db %q --json > %q\nshark release \"$ENTITY_KEY\" --session \"$SID\" --json > %q\n%q claims --db %q --json > %q", f.binary, f.dbPath, claimsBefore, releaseResult, f.binary, f.dbPath, claimsAfter)
+	cmd := exec.CommandContext(ctx, "bash", "-c", pre+"\n"+apply+"\n"+commands)
 	cmd.Dir = f.project
 	cmd.Env = append(os.Environ(), "PATH="+path+string(os.PathListSeparator)+os.Getenv("PATH"), "TC007_TRACE="+trace, "RIDER_ROOT="+rider, "RESULT_FILE="+f.resultPath, "ADMISSION_FILE="+output, "BASELINE="+f.baseline, "WORKDIR="+worker, "RUN_ID=tc007-development", "ENTITY_KEY=B001", "SID=fixture-session")
+	if mode == "unavailable" {
+		cmd.Env = append(cmd.Env, "TC007_UNAVAILABLE=1")
+	}
 	if mode == "changed-result" || mode == "oversized-result" || mode == "fifo-result" || mode == "symlink-result" {
 		cmd.Env = append(cmd.Env, "TC007_MUTATE="+f.resultPath, "TC007_MUTATE_MODE="+mode)
 	}

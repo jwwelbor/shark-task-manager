@@ -17,7 +17,7 @@ import (
 // parentFileCheckFailure represents the deterministic file-check rejection as
 // the existing structured blocker shape consumed by bug rework decisions.
 func parentFileCheckFailure(entityKey string, check bugFileCheckResult) *gateresult.GateResult {
-	message := "The baseline-relative Go file-length precheck failed; review dispatch is blocked."
+	message := fmt.Sprintf("run_id=%s check=%s baseline-relative Go file-length precheck failed; review dispatch is blocked.", check.RunID, bugFileLengthCheckName)
 	if check.Output != "" {
 		message += " " + check.Output
 	}

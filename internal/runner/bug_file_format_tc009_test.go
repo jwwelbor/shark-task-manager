@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,22 +12,19 @@ import (
 
 // The production formatter receives a real checker Result; the diagnostic is
 // sized at the writer boundary without replacing the checker or its caller.
-func TestTC009_ProductionFormatterOutputBoundary(t *testing.T) {
-	checked := filelength.Result{Baseline: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40), ChangedFiles: 1, ChangedPaths: []string{"path with space.go"}}
-	header := fmt.Sprintf("check-file-length failed baseline=%s candidate_tree=%s changed_files=1\n", checked.Baseline, checked.CandidateTree)
-	path := "changed_path_hex=7061746820776974682073706163652e676f\n"
-	for _, size := range []int{4096, 4097} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			diagnostic := strings.Repeat("x", size-len(header)-len(path)-1)
-			result, err := formatBugFileCheck(bugFileCheckResult{}, checked, fmt.Errorf("%s", diagnostic))
-			require.Error(t, err)
-			require.False(t, result.Passed)
-			require.Contains(t, result.Output, path)
-			require.Equal(t, size == 4097, strings.Contains(result.Output, "[output truncated]"))
-			if size == 4096 {
-				require.True(t, strings.HasSuffix(result.Output, diagnostic))
-			}
-			require.LessOrEqual(t, len(result.Output), 4096)
-		})
+func TestTC009_ProductionFormatterBoundsStructuredPathRecordsAndDropsErrorText(t *testing.T) {
+	paths := make([]string, 20)
+	for index := range paths {
+		paths[index] = fmt.Sprintf("path-%02d-%s.go", index, strings.Repeat("x", 40))
 	}
+	checked := filelength.Result{Baseline: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", CandidateTree: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ChangedFiles: len(paths), ChangedPaths: paths}
+	result, err := formatBugFileCheck(bugFileCheckResult{}, checked, errors.New("password=formatter-secret Authorization: Bearer token-secret unlabeled-secret"))
+	require.Error(t, err)
+	require.False(t, result.Passed)
+	require.Contains(t, result.Output, "reason=local_check_unavailable")
+	require.Contains(t, result.Output, "changed_paths_truncated=true")
+	for _, secret := range []string{"formatter-secret", "token-secret", "unlabeled-secret"} {
+		require.NotContains(t, result.Output, secret)
+	}
+	require.LessOrEqual(t, len(result.Output), maxBugFileCheckOutput)
 }

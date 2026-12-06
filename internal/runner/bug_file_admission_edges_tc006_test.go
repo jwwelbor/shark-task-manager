@@ -96,7 +96,7 @@ func tc006ConfigureEdge(req *GateIngestRequest, mode, root string) {
 
 func TestTC006_ForbiddenMarkerFilenamePersists(t *testing.T) {
 	root, baseline := newFilePrecheckRepo(t)
-	writePrecheckFile(t, root, "api_key.go", strings.Repeat("package p\n", 501))
+	writePrecheckFile(t, root, "APİ_KEY.go", strings.Repeat("package p\n", 501))
 	env := successfulDevelopmentEnvelope(baseline)
 	data, err := json.Marshal(env)
 	require.NoError(t, err)
@@ -111,7 +111,7 @@ func TestTC006_ForbiddenMarkerFilenamePersists(t *testing.T) {
 	for _, note := range notes.notes {
 		combined += note.metadata
 	}
-	require.Contains(t, combined, "changed_path_hex=6170695f6b65792e676f")
+	require.Contains(t, combined, "changed_path_hex=4150c4b05f4b45592e676f")
 	require.NotContains(t, strings.ToLower(combined), "api_key")
 }
 

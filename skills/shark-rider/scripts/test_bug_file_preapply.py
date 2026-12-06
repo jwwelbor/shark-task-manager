@@ -1,9 +1,11 @@
 """Boundary checks for the shipped Rider pre-apply helper."""
+import argparse
+import json
 import runpy
-import os
+import subprocess
 import tempfile
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 import unittest
 
 helper = runpy.run_path(str(Path(__file__).with_name("bug-file-preapply.py")))
@@ -20,7 +22,6 @@ class TestBoundedPaths(unittest.TestCase):
                 self.assertEqual(result.count("changed_path_hex="), 1)
                 self.assertTrue(result.endswith("[output truncated]"))
                 self.assertLessEqual(len(result.encode()), limit)
-
 
     def test_exact_boundary_and_one_byte_over(self):
         for limit in (1000, 4096):
@@ -42,47 +43,84 @@ class TestBoundedPaths(unittest.TestCase):
         result = helper["bounded"]((b"\xff" * 4096).decode("utf-8", "replace"), 4096)
         self.assertLessEqual(len(result.encode("utf-8")), 4096)
 
-    def test_invalid_command_output_is_rebounded(self):
-        with tempfile.TemporaryDirectory() as directory:
-            make = Path(directory, "make")
-            make.write_text("#!/usr/bin/env python3\nimport os\nos.write(1, b'\\xff' * 4096)\nraise SystemExit(1)\n")
-            make.chmod(0o700)
-            with patch.dict(os.environ, {"PATH": directory + os.pathsep + os.environ["PATH"]}):
-                passed, output = helper["run_check"](directory, "a" * 40)
-            self.assertFalse(passed)
-            self.assertLessEqual(len(output.encode("utf-8")), 4096)
-            self.assertTrue(output.endswith("[output truncated]"))
-
-    def test_header_identity_is_strict(self):
-        parse = helper["candidate_tree"]
-        baseline, tree = "a" * 40, "b" * 40
-        self.assertEqual(parse("noise candidate_tree=" + tree, baseline), "unavailable")
-        self.assertEqual(parse("check-file-length failed baseline=" + baseline + " candidate_tree=" + tree + " changed_files=1\n", baseline), tree)
-        self.assertEqual(parse("check-file-length failed baseline=" + "c" * 40 + " candidate_tree=" + tree + " changed_files=1\n", baseline), "unavailable")
 
 class TestReviewRegressions(unittest.TestCase):
-    def test_bounded_reader_rejects_special_and_large_files(self):
+    def test_result_read_uses_native_bounded_reader(self):
         with tempfile.TemporaryDirectory() as root:
-            target = Path(root, "result")
-            target.write_bytes(b"x" * (256 * 1024 + 1))
-            with self.assertRaises((ValueError, OSError)):
-                helper["read_result"](target)
-            target.unlink()
-            os.mkfifo(target)
-            with self.assertRaises((ValueError, OSError)):
-                helper["read_result"](target)
-            target.unlink()
-            target.symlink_to(Path(root, "missing"))
-            with self.assertRaises((ValueError, OSError)):
-                helper["read_result"](target)
+            path = Path(root, "result.json")
+            path.write_bytes(b'{"kind":"final"}')
+            completed = subprocess.CompletedProcess([], 0, stdout=path.read_bytes(), stderr=b"")
+            with patch.object(helper["subprocess"], "run", return_value=completed) as run:
+                self.assertEqual(path.read_bytes(), helper["read_result"](path))
+            command = run.call_args.args[0]
+            self.assertEqual(["shark", "admin", "review-read-artifact"], command[:3])
+            self.assertEqual(str(path.resolve()), command[3])
+            self.assertEqual(str(256 * 1024), command[4])
 
-    def test_diagnostic_is_schema_safe_and_keeps_encoded_path(self):
-        source = 'changed_path_hex=6170695f6b65792e676f\n"api_key.go": 501 lines'
-        result = helper["safe_diagnostic"](source)
-        self.assertIn("changed_path_hex=6170695f6b65792e676f", result)
-        self.assertNotIn("api_key", result.lower())
-        for marker in ("system prompt", "user prompt", "assistant:", "password =", "authorization :", "bearer "):
-            self.assertNotIn(marker, helper["safe_diagnostic"](marker + ".go").lower())
+    def test_native_read_failure_discards_command_output(self):
+        error = subprocess.CalledProcessError(1, ["shark"], stderr=b"password=native-secret")
+        with patch.object(helper["subprocess"], "run", side_effect=error):
+            with self.assertRaisesRegex(ValueError, "could not be safely read") as raised:
+                helper["read_result"]("result.json")
+        self.assertNotIn("native-secret", str(raised.exception))
+
+    def test_structured_failure_summaries_drop_all_untrusted_text(self):
+        baseline, tree = "a" * 40, "b" * 40
+        response = {
+            "schema_version": 1,
+            "baseline": baseline,
+            "candidate_tree": tree,
+            "changed_files": 1,
+            "changed_paths_hex": ["4150c4b05f4b45592e676f"],
+            "changed_paths_truncated": False,
+            "passed": False,
+            "reason": "file_length_exceeded",
+            "violation": {"baseline_lines": 0, "candidate_lines": 501, "limit": 500},
+        }
+        raw = json.dumps(response).encode()
+        check = helper["_decode_check_response"](raw, baseline)
+        self.assertEqual(response, check)
+        env = {"evidence": [{"kind": "bug_repair_plan", "pointer": "plan", "summary": "accepted"}]}
+        args = argparse.Namespace(run_id="tc007-development", baseline=baseline, entity="B001")
+        prepared = helper["failure"](env, args, check)
+        decoded = json.loads(prepared)
+        summaries = [decoded["gate_result"]["summary"], decoded["evidence"][-1]["summary"]]
+        for summary in summaries:
+            self.assertIn("run_id=tc007-development check=go-file-length-500", summary)
+            self.assertIn("candidate_tree=" + tree, summary)
+            self.assertIn("changed_path_hex=4150c4b05f4b45592e676f", summary)
+            self.assertIn("line_counts=baseline:0,candidate:501,limit:500", summary)
+            self.assertNotIn("APİ_KEY.go", summary)
+        secret_error = subprocess.CalledProcessError(1, ["shark"], stderr=b"password=run-secret unlabeled-secret")
+        with patch.object(helper["subprocess"], "run", side_effect=secret_error):
+            passed, unavailable = helper["run_check"]("/tmp/worktree", baseline)
+        self.assertFalse(passed)
+        unavailable_env = {"evidence": []}
+        output = helper["failure"](unavailable_env, args, unavailable).decode()
+        self.assertIn("reason=local_check_unavailable", output)
+        self.assertNotIn("run-secret", output)
+        self.assertNotIn("unlabeled-secret", output)
+
+    def test_unknown_response_fields_and_bad_identity_fail_closed(self):
+        baseline = "a" * 40
+        response = {
+            "schema_version": 1,
+            "baseline": baseline,
+            "candidate_tree": "b" * 40,
+            "changed_files": 0,
+            "changed_paths_hex": [],
+            "changed_paths_truncated": False,
+            "passed": True,
+            "reason": "passed",
+            "stderr": "password=must-not-persist",
+        }
+        with self.assertRaises(ValueError):
+            helper["_decode_check_response"](json.dumps(response).encode(), baseline)
+        response.pop("stderr")
+        response["candidate_tree"] = "unavailable"
+        with self.assertRaises(ValueError):
+            helper["_decode_check_response"](json.dumps(response).encode(), baseline)
+
 
 if __name__ == "__main__":
     unittest.main()

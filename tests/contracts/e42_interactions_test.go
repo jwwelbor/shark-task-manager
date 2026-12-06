@@ -122,8 +122,8 @@ func tc009PersistedSummaryBoundary(t *testing.T) {
 	f.write("pass")
 	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "bounds-development", "--session", "fixture-session", "--workdir", f.project)
 	summary := tc009ReadCheckSummary(t, f)
-	require.Len(t, summary, 1000)
-	require.Contains(t, summary, "[output truncated]")
+	require.LessOrEqual(t, len(summary), 1000)
+	require.Contains(t, summary, "changed_paths_truncated=true")
 	for _, line := range strings.Split(summary, "\n") {
 		if strings.HasPrefix(line, "changed_path_hex=") {
 			_, err := hex.DecodeString(strings.TrimPrefix(line, "changed_path_hex="))
@@ -184,11 +184,12 @@ func tc009AssertExactEvidence(t *testing.T, f *bugPlanApprovalFixture, tree stri
 		outcome = "fail"
 	}
 	path := "changed_path_hex=" + hex.EncodeToString([]byte("changed file.go"))
-	diagnostic := fmt.Sprintf("check-file-length %sed baseline=%s candidate_tree=%s changed_files=1\n%s", outcome, f.baseline, tree, path)
+	reason := "passed"
+	diagnostic := fmt.Sprintf("check-file-length %sed baseline=%s candidate_tree=%s changed_files=1\nreason=%s\n%s", outcome, f.baseline, tree, reason, path)
 	if fail {
-		diagnostic = fmt.Sprintf("check-file-length failed baseline=%s candidate_tree=%s changed_files=1\n%s\n\"changed file.go\": baseline 0 lines, candidate 501 lines (limit 500; baseline=%s; candidate_tree=%s)", f.baseline, tree, path, f.baseline, tree)
+		diagnostic = fmt.Sprintf("check-file-length failed baseline=%s candidate_tree=%s changed_files=1\nreason=file_length_exceeded\n%s\nline_counts=baseline:0,candidate:501,limit:500", f.baseline, tree, path)
 	}
-	expected := fmt.Sprintf("run_id=tc009-development baseline=%s candidate_tree=%s outcome=%s changed_files=1 output=%s", f.baseline, tree, outcome, diagnostic)
+	expected := fmt.Sprintf("run_id=tc009-development check=go-file-length-500 baseline=%s candidate_tree=%s outcome=%s changed_files=1 output=%s", f.baseline, tree, outcome, diagnostic)
 	require.Equal(t, expected, tc009ReadSelectedCheck(t, f, "tc009-development"))
 }
 

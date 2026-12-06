@@ -3,12 +3,14 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/filelength"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
@@ -25,7 +27,7 @@ func TestRunBugFileLengthCheckCapturesPassAndFailureIdentity(t *testing.T) {
 	if err == nil || failed.Passed {
 		t.Fatalf("oversized candidate passed: result=%+v", failed)
 	}
-	if failed.CandidateTree == "unavailable" || !strings.Contains(failed.Output, "candidate 501 lines") || !strings.Contains(failed.Output, "changed_path_hex=746f6f2d6c617267652e676f") {
+	if failed.CandidateTree == "unavailable" || !strings.Contains(failed.Output, "reason=file_length_exceeded") || !strings.Contains(failed.Output, "line_counts=baseline:0,candidate:501,limit:500") || !strings.Contains(failed.Output, "changed_path_hex=746f6f2d6c617267652e676f") {
 		t.Fatalf("failure did not retain candidate identity and bounded diagnostic: %+v", failed)
 	}
 }
@@ -35,8 +37,66 @@ func TestRunBugFileLengthCheckIgnoresCandidateMakefile(t *testing.T) {
 	writePrecheckFile(t, root, "Makefile", "check-file-length:\n\t@true\n")
 	writePrecheckFile(t, root, "too-large.go", strings.Repeat("package p\n", 501))
 	checked, err := runBugFileLengthCheck(context.Background(), root, baseline)
-	if err == nil || checked.Passed || !strings.Contains(checked.Output, "candidate 501 lines") {
+	if err == nil || checked.Passed || !strings.Contains(checked.Output, "reason=file_length_exceeded") {
 		t.Fatalf("candidate Makefile bypassed trusted checker: result=%+v err=%v", checked, err)
+	}
+}
+
+func TestFileCheckPersistenceOmitsUntrustedDiagnosticsAndKeepsStructuredFields(t *testing.T) {
+	const sentinel = "tc006-secret-sentinel"
+	checked := filelength.Result{
+		Baseline: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40),
+		ChangedFiles: 1, ChangedPaths: []string{"APİ_KEY.go"},
+	}
+	formatted, err := formatBugFileCheck(bugFileCheckResult{}, checked, errors.New("password="+sentinel+" Authorization: Bearer other-secret unlabeled-secret"))
+	if err == nil {
+		t.Fatal("synthetic checker failure was not preserved")
+	}
+	for _, value := range []string{sentinel, "other-secret", "unlabeled-secret", "APİ_KEY.go"} {
+		if strings.Contains(formatted.Output, value) {
+			t.Fatalf("untrusted diagnostic value %q was persisted in %q", value, formatted.Output)
+		}
+	}
+	if !strings.Contains(formatted.Output, "reason=local_check_unavailable") || !strings.Contains(formatted.Output, "changed_path_hex=4150c4b05f4b45592e676f") {
+		t.Fatalf("fixed reason or encoded path missing: %q", formatted.Output)
+	}
+	assertFileCheckPersistence(t, formatted, sentinel)
+}
+
+func assertFileCheckPersistence(t *testing.T, formatted bugFileCheckResult, sentinel string) {
+	t.Helper()
+	gate := parentFileCheckFailure("B001", formatted)
+	gateBytes, err := json.Marshal(gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedGate, err := gateresult.Decode(gateBytes)
+	if err != nil {
+		t.Fatalf("gate summary failed its reader: %v", err)
+	}
+	evidence := makeBugFileCheckEvidence("tc006-safe", formatted)
+	envBytes, err := json.Marshal(&workercontrol.Envelope{
+		Kind: workercontrol.KindFinal, RecommendedOutcome: "fail",
+		GateResult: gateBytes, Evidence: []workercontrol.EvidenceRef{evidence},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedEnvelope, err := workercontrol.Decode(envBytes)
+	if err != nil {
+		t.Fatalf("evidence summary failed its reader: %v", err)
+	}
+	assertNoFileCheckSecrets(t, []string{decodedGate.Summary, decodedEnvelope.Evidence[0].Summary}, sentinel)
+}
+
+func assertNoFileCheckSecrets(t *testing.T, summaries []string, sentinel string) {
+	t.Helper()
+	for _, summary := range summaries {
+		for _, value := range []string{sentinel, "other-secret", "unlabeled-secret", "APİ_KEY.go"} {
+			if strings.Contains(summary, value) {
+				t.Fatalf("freshly decoded summary contains %q: %q", value, summary)
+			}
+		}
 	}
 }
 

@@ -26,6 +26,19 @@ type ChangedFile struct {
 	Path, OldOID, NewOID string
 }
 
+// LimitExceededError carries the verified counts and path for a changed Go
+// blob that exceeds the baseline-relative file limit.
+type LimitExceededError struct {
+	Path                          string
+	BaselineLines, CandidateLines int
+	Limit                         int
+	Baseline, CandidateTree       string
+}
+
+func (e *LimitExceededError) Error() string {
+	return fmt.Sprintf("%s: baseline %d lines, candidate %d lines (limit %d; baseline=%s; candidate_tree=%s)", strconv.Quote(e.Path), e.BaselineLines, e.CandidateLines, e.Limit, e.Baseline, e.CandidateTree)
+}
+
 type Result struct {
 	Baseline, CandidateTree string
 	ChangedFiles            int
@@ -300,22 +313,40 @@ func checkFile(ctx context.Context, root string, f ChangedFile, baseline, candid
 		oldCount = LogicalLineCount(baselineBlob)
 	}
 	if ExceedsLimit(oldCount, newCount) {
-		return fmt.Errorf("%s: baseline %d lines, candidate %d lines (limit %d; baseline=%s; candidate_tree=%s)", strconv.Quote(f.Path), oldCount, newCount, MaxFileLines, baseline, candidateTree)
+		return &LimitExceededError{Path: f.Path, BaselineLines: oldCount, CandidateLines: newCount, Limit: MaxFileLines, Baseline: baseline, CandidateTree: candidateTree}
 	}
 	return nil
 }
 
 func WriteChangedPaths(output io.Writer, paths []string) {
+	encoded, truncated := EncodedChangedPaths(paths)
+	for _, path := range encoded {
+		_, _ = fmt.Fprintf(output, "changed_path_hex=%s\n", path)
+	}
+	if truncated {
+		fmt.Fprintln(output, "changed_paths_truncated=true")
+	}
+}
+
+// EncodedChangedPaths returns path records bounded to the same output budget
+// as WriteChangedPaths. Paths remain byte-exact and cannot inject summary text.
+func EncodedChangedPaths(paths []string) ([]string, bool) {
+	capacity := len(paths)
+	if capacity > maxChangedPathOutput/len("changed_path_hex=\n") {
+		capacity = maxChangedPathOutput / len("changed_path_hex=\n")
+	}
+	encoded := make([]string, 0, capacity)
 	used := 0
 	for _, path := range paths {
-		line := "changed_path_hex=" + hex.EncodeToString([]byte(path)) + "\n"
-		if used+len(line) > maxChangedPathOutput {
-			fmt.Fprintln(output, "changed_paths_truncated=true")
-			return
+		record := hex.EncodeToString([]byte(path))
+		lineBytes := len("changed_path_hex=\n") + len(record)
+		if used+lineBytes > maxChangedPathOutput {
+			return encoded, true
 		}
-		_, _ = io.WriteString(output, line)
-		used += len(line)
+		encoded = append(encoded, record)
+		used += lineBytes
 	}
+	return encoded, false
 }
 
 func git(ctx context.Context, root string, args ...string) ([]byte, error) {
