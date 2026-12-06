@@ -116,13 +116,12 @@ func TestTC008_BlockedRoutesBeforeClaim(t *testing.T) {
 	}
 }
 
-func TestTC008_DryRunAndPauseSkipClaim(t *testing.T) {
+func TestTC008_DryRunAndPauseSkipProviderPreflightAndClaim(t *testing.T) {
 	binary := b119RecordingCLI(t)
-	t.Run("dry run checks route", func(t *testing.T) {
+	t.Run("dry run skips route and claim", func(t *testing.T) {
 		c, db := tc008Fixture(t, binary, "unknown", "model")
 		out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
-		require.Error(t, err, "%s %s", out, stderr)
-		require.Contains(t, string(out)+stderr, "no dispatcher configured")
+		require.NoError(t, err, "%s %s", out, stderr)
 		require.Zero(t, tc008Claims(t, db))
 		require.Empty(t, c.launches(t))
 	})
