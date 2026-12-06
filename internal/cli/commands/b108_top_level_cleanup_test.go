@@ -213,8 +213,10 @@ func TestB108CompiledWorktreeCleanupObservesLiveLeaseAndRecorder(t *testing.T) {
 
 func initializeB108GitProject(t *testing.T, root string) {
 	t.Helper()
+	hooks := filepath.Join(t.TempDir(), "hooks")
+	require.NoError(t, os.Mkdir(hooks, 0700))
 	for _, args := range [][]string{{"init", "-b", "main"}, {"config", "user.name", "B108 test"}, {"config", "user.email", "b108@example.invalid"}, {"add", "-f", ".sharkconfig.json"}, {"commit", "-m", "fixture"}} {
-		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + hooks}, args...)...)
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(out))
 	}
