@@ -81,3 +81,4 @@ cache/
 __pycache__/
 *.pyc
 graphify-out/
+.shark/
