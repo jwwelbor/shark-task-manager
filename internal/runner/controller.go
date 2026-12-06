@@ -212,6 +212,19 @@ type StageLog struct {
 	GateStatus *gaterun.StatusProjection `json:"gate_status,omitempty"`
 }
 
+func intPointer(value int) *int { return &value }
+
+func liveControlExitCode(dryRun bool) *int {
+	if dryRun {
+		return nil
+	}
+	return intPointer(0)
+}
+
+func isWorkerLaunchAction(action string) bool {
+	return action == config.ActionSpawnAgent || action == config.ActionCheckOrResume
+}
+
 // EntityTransitioner abstracts per-entity-type status transition dispatch.
 // It is defined at point of use in this package, following the project convention
 // of defining interfaces on the consumer side (.claude/rules/go/patterns.md).

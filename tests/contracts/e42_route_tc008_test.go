@@ -180,6 +180,21 @@ func TestTC008_DryRunDefaultProviderLabel(t *testing.T) {
 	require.Empty(t, c.launches(t))
 }
 
+func TestTC008_DryRunWhitespaceProviderIsUnknown(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	c, _ := tc008Fixture(t, binary, " ", "model")
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
+	require.NoError(t, err, "%s %s", out, stderr)
+	var result struct {
+		Stages []struct {
+			Provider string `json:"provider"`
+		} `json:"stages"`
+	}
+	require.NoError(t, json.Unmarshal(out, &result))
+	require.NotEmpty(t, result.Stages)
+	require.Equal(t, "<configured>", result.Stages[0].Provider)
+}
+
 func TestTC008_PauseSkipsProviderPreflightAndClaim(t *testing.T) {
 	binary := b119RecordingCLI(t)
 	c, db := tc008Fixture(t, binary, "unknown", "model")
@@ -188,6 +203,67 @@ func TestTC008_PauseSkipsProviderPreflightAndClaim(t *testing.T) {
 	require.NoError(t, err, "%s %s", out, stderr)
 	require.Zero(t, tc008Claims(t, db))
 	require.Empty(t, c.launches(t))
+}
+
+func TestTC008_ArchiveExitCodeIsZeroLiveAndNullInPreview(t *testing.T) {
+	binary := b119RecordingCLI(t)
+	c, _ := tc008Fixture(t, binary, "", "model")
+	workflowPath := filepath.Join(c.dir, "shark-data", "workflow", "task.yaml")
+	data, err := os.ReadFile(workflowPath)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "    action: spawn_agent\n")
+	require.NoError(t, os.WriteFile(workflowPath, []byte(strings.Replace(string(data), "    action: spawn_agent\n", "    action: archive\n", 1)), 0600))
+	for _, dryRun := range []bool{false, true} {
+		args := []string{"run", "T-E01-F01-001"}
+		if dryRun {
+			args = append(args, "--dry-run")
+		}
+		out, stderr, err := c.command(t, args...)
+		require.NoError(t, err, "%s %s", out, stderr)
+		var result struct {
+			Stages []struct {
+				ExitCode  json.RawMessage `json:"exit_code"`
+				Simulated bool            `json:"simulated"`
+			} `json:"stages"`
+		}
+		require.NoError(t, json.Unmarshal(out, &result))
+		require.Len(t, result.Stages, 1)
+		if dryRun {
+			require.Equal(t, "null", string(result.Stages[0].ExitCode))
+			require.True(t, result.Stages[0].Simulated)
+		} else {
+			require.Equal(t, "0", string(result.Stages[0].ExitCode))
+			require.False(t, result.Stages[0].Simulated)
+		}
+	}
+}
+
+func TestTC008_DryRunControlProviderIsOmittedFromProgress(t *testing.T) {
+	const secret = "glpat-ControlSecret0123456789"
+	binary := b119RecordingCLI(t)
+	c, db := tc008Fixture(t, binary, "anthropic", "model")
+	workflowPath := filepath.Join(c.dir, "shark-data", "workflow", "task.yaml")
+	workflowData, err := os.ReadFile(workflowPath)
+	require.NoError(t, err)
+	const workerAction = "    action: spawn_agent\n"
+	require.Contains(t, string(workflowData), workerAction)
+	updatedWorkflow := strings.Replace(string(workflowData), workerAction, "    action: advance_status\n", 1)
+	const providerLine = "    provider: \"anthropic\""
+	require.Contains(t, updatedWorkflow, providerLine)
+	updatedWorkflow = strings.Replace(updatedWorkflow, providerLine, "    provider: \""+secret+"\"", 1)
+	require.NoError(t, os.WriteFile(workflowPath, []byte(updatedWorkflow), 0600))
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--dry-run")
+	require.NoError(t, err, "%s %s", out, stderr)
+	require.NotContains(t, string(out)+stderr, secret)
+	require.Zero(t, tc008Claims(t, db))
+	logs, err := filepath.Glob(filepath.Join(c.dir, ".shark", "runs", "*", "run.log"))
+	require.NoError(t, err)
+	require.NotEmpty(t, logs)
+	for _, logPath := range logs {
+		data, readErr := os.ReadFile(logPath)
+		require.NoError(t, readErr)
+		require.NotContains(t, string(data), secret)
+	}
 }
 
 func TestTC008_CLIDiagnosticRedactsRouteSecrets(t *testing.T) {

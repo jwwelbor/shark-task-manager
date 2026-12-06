@@ -58,6 +58,7 @@ func (c *RunController) handleAdvanceStatus(
 		Action:    action.Action,
 		AgentType: action.AgentType,
 		Provider:  action.Provider,
+		ExitCode:  intPointer(0),
 	}, transResult.ToStatus)
 }
 
@@ -69,7 +70,7 @@ func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextIn
 	}
 	routeAvailability := ""
 	providerLabel := ""
-	if action.Action == config.ActionSpawnAgent || action.Action == config.ActionCheckOrResume {
+	if isWorkerLaunchAction(action.Action) {
 		routeAvailability = "not_checked"
 		providerLabel = c.dryRunProviderLabel(action.Provider)
 	}
@@ -96,7 +97,7 @@ func (c *RunController) dryRunAction(ctx context.Context, stage stageRun, nextIn
 // configuration data and can accidentally contain a credential, so arbitrary
 // identifiers are never copied into previews, progress events, or run logs.
 func (c *RunController) dryRunProviderLabel(provider string) string {
-	if strings.TrimSpace(provider) == "" {
+	if provider == "" {
 		if c.dispatchers[""] != nil {
 			return "default"
 		}

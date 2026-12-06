@@ -229,6 +229,7 @@ func (c *RunController) autoAdvanceCascadeParent(
 		EntityKey: key,
 		Status:    currentStatus,
 		Action:    config.ActionAdvanceStatus,
+		ExitCode:  intPointer(0),
 	}, transitionResult.ToStatus)
 	result.FinalStatus = transitionResult.ToStatus
 	return outcome
