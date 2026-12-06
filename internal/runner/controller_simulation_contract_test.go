@@ -8,6 +8,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 func TestArchiveStageSimulationMatchesRunMode(t *testing.T) {
@@ -50,9 +51,7 @@ func TestControlStageExitCodeJSONMatchesRunMode(t *testing.T) {
 				if dryRun {
 					want = "null"
 				}
-				if got != want {
-					t.Fatalf("%s dry_run=%v exit_code JSON=%s, want %s", action, dryRun, got, want)
-				}
+				require.Equal(t, want, got, "%s dry_run=%v exit_code JSON", action, dryRun)
 			})
 		}
 	}
@@ -62,12 +61,8 @@ func controlStageExitCodeJSON(t *testing.T, action string, dryRun bool) string {
 	t.Helper()
 	controller := newControlStageController(t, action)
 	result, err := controller.Run(context.Background(), "E07-F01", RunOptions{EntityType: "feature", DryRun: dryRun})
-	if err != nil {
-		t.Fatalf("Run() error: %v", err)
-	}
-	if len(result.Stages) == 0 {
-		t.Fatal("Run() recorded no control stages")
-	}
+	require.NoError(t, err)
+	require.NotEmpty(t, result.Stages, "Run() should record control stages")
 	return firstStageExitCodeJSON(t, result)
 }
 
@@ -100,28 +95,24 @@ func newControlStageController(t *testing.T, action string) *RunController {
 			return services.CascadeChildrenState{TotalChildren: 1}, nil
 		}}
 		deps.RunChild = func(context.Context, string, string, RunOptions) (*RunResult, error) {
-			t.Fatal("RunChild called without dispatchable children")
+			require.FailNow(t, "RunChild called without dispatchable children")
 			return nil, nil
 		}
 	}
 	controller, err := NewRunController(deps)
-	if err != nil {
-		t.Fatalf("NewRunController() error: %v", err)
-	}
+	require.NoError(t, err)
 	return controller
 }
 
 func firstStageExitCodeJSON(t *testing.T, result *RunResult) string {
 	t.Helper()
 	encoded, err := json.Marshal(result)
-	if err != nil {
-		t.Fatalf("Marshal(RunResult) error: %v", err)
-	}
+	require.NoError(t, err)
 	var wire struct {
 		Stages []map[string]json.RawMessage `json:"stages"`
 	}
-	if err := json.Unmarshal(encoded, &wire); err != nil {
-		t.Fatalf("Unmarshal(RunResult) error: %v", err)
-	}
+	require.NoError(t, json.Unmarshal(encoded, &wire))
+	require.NotEmpty(t, wire.Stages)
+	require.Contains(t, wire.Stages[0], "exit_code")
 	return string(wire.Stages[0]["exit_code"])
 }
