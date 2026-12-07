@@ -197,14 +197,24 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 		if err := pred.matchesDelta(scope, delta); err != nil {
 			return err
 		}
-		if unit.Version == 2 && pred.scope.RepairPlanSHA256 != scope.RepairPlanSHA256 {
-			return fmt.Errorf("predecessor plan differs from the current plan")
+		if err := pred.checkV2FindingImpact(unit, scope); err != nil {
+			return err
 		}
 		if err := pred.inspectedDirectly(angle, unit); err != nil {
 			return err
 		}
 		return sameBugTreeEntries(ctx, req, delta.PredecessorTree, scope.CandidateTree, append([]string{string(unit.Path)}, unit.Inputs...))
 	}
+}
+
+func (p *bugPredecessor) checkV2FindingImpact(unit bugCarriedUnit, scope bugCandidateScope) error {
+	if unit.Version != 2 {
+		return nil
+	}
+	if p.scope.RepairPlanSHA256 != scope.RepairPlanSHA256 {
+		return fmt.Errorf("predecessor plan differs from the current plan")
+	}
+	return p.requireUnaffectedUnit(unit)
 }
 
 func (c *bugCredit) predecessorFor(ctx context.Context, req gatepersist.Request, unit bugCarriedUnit, memo map[string]*bugPredecessor) (*bugPredecessor, error) {
@@ -221,8 +231,9 @@ func (c *bugCredit) predecessorFor(ctx context.Context, req gatepersist.Request,
 }
 
 type bugPredecessor struct {
-	scope  bugCandidateScope
-	angles map[string]bugAngle
+	findingImpacts []reviewGitPaths
+	scope          bugCandidateScope
+	angles         map[string]bugAngle
 }
 
 func (p *bugPredecessor) matchesDelta(scope bugCandidateScope, delta *bugSuccessorDelta) error {

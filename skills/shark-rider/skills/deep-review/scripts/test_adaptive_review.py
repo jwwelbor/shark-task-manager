@@ -2066,3 +2066,77 @@ class ConsolidationDiscoveryWriterTest(unittest.TestCase):
                     metadata = json.loads(result.stdout)
                     self.assertEqual(metadata['verdict'], 'INCOMPLETE')
                     self.assertEqual(metadata['specialists_completed'], 6)
+
+class TC003PacketScopeTest(unittest.TestCase):
+    def test_v3_scope_and_cross_file_equality(self):
+        scope = {'candidate_commit': 'c', 'candidate_tree': 't', 'diff_sha256': 'd', 'changed_files': ['a.go']}
+        identity = {'commit': 'c', 'tree': 't', 'diff_sha256': 'd'}
+        finding = {'file': 'a.go', 'line': 1, 'severity': 'blocker', 'rule': 'BUG', 'summary': 'bad', 'diagnosis': 'wrong', 'impact': 'incorrect', 'evidence': 'observed', 'related_files': ['lib.go']}
+        decision = {**finding, 'origin': 'a', 'finding_id': 'F-1', 'disposition': 'open', 'reason': 'confirmed'}
+        packet = {'review_contract_version': 3, 'candidate_identity': identity, 'findings': [decision]}
+        validate_review_decisions(packet, scope, [{**finding, 'origin': 'a'}], 'FAIL')
+        for invalid in (None, ['../escape'], ['lib.go', 'lib.go']):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate_review_decisions({**packet, 'findings': [{**decision, 'related_files': invalid}]}, scope, [{**finding, 'origin': 'a'}], 'FAIL')
+        with self.assertRaises(ValueError):
+            validate_review_decisions({**packet, 'findings': [{**decision, 'related_files': []}]}, scope, [{**finding, 'origin': 'a'}], 'FAIL')
+
+    def test_v2_credit_unit_shape_is_accepted(self):
+        unit = {'version': 2, 'obligation': 'file_local', 'path': 'a.go', 'inputs': [], 'dynamic_lookup': False,
+                'predecessor_commit': 'c', 'predecessor_run_id': 'r', 'predecessor_operation_digest': 'a' * 64}
+        delta = {'predecessor_commit': 'c', 'changed_files': []}
+        self.assertEqual(adaptive_review._check_carried_unit(unit, delta, {'a.go'}, set()), 'a.go')
+        with self.assertRaises(ValueError):
+            adaptive_review._check_carried_unit({**unit, 'version': True}, delta, {'a.go'}, set())
+
+    def test_writer_rejects_mixed_angle_and_decision_versions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, scope, scope_file = scope_fixture(root)
+            identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
+            angles = {name: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': scope['changed_files'], 'findings': []} for name in 'abcdef'}
+            decisions = {'review_contract_version': 2, 'candidate_identity': identity, 'findings': []}
+            angle_file, decision_file, body = root / 'angles.json', root / 'decisions.json', root / 'body.txt'
+            angle_file.write_text(json.dumps(angles)); decision_file.write_text(json.dumps(decisions))
+            body.write_text('Scope: all changed files and callers were inspected in the candidate. Findings: none were found. VERDICT: PASS')
+            result = subprocess.run([sys.executable, str(HERE / 'adaptive_review.py'), 'write-report', '--body-file', str(body),
+                '--project-root', str(repo), '--source-root', str(repo), '--review-output-path', str(root / 'report.md'),
+                '--runner-mode', 'dispatched-six-angle', '--specialists-completed', '6', '--consolidator-completed', 'true',
+                '--fallback-reason', 'host dispatch', '--base-commit', scope['base_commit'], '--diff-path', scope['diff_path'], '--verdict', 'PASS',
+                '--scope-file', str(scope_file), '--angle-results', str(angle_file), '--review-decisions', str(decision_file)],
+                capture_output=True, text=True)
+            metadata = json.loads(result.stdout)
+            self.assertEqual(metadata['verdict'], 'INCOMPLETE', result.stdout + result.stderr)
+            self.assertIn('versions differ', metadata['fallback_reason'])
+            self.assertEqual(result.returncode, 2)
+
+    def test_public_writer_accepts_v3_finding_scopes_and_rejects_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, scope, scope_file = scope_fixture(root)
+            identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
+            finding = {'file': 'source', 'line': 1, 'severity': 'blocker', 'rule': 'BUG', 'summary': 'bad', 'diagnosis': 'wrong', 'impact': 'bad result', 'evidence': 'observed'}
+            body = root / 'body.txt'
+            body.write_text('Scope: all changed files and callers were inspected in the candidate. Findings: one confirmed blocker. VERDICT: FAIL')
+            for name, raw_paths, decision_paths, expected in [('single', [], [], 'FAIL'), ('cross', ['lib.go'], ['lib.go'], 'FAIL'), ('mismatch', ['lib.go'], [], 'INCOMPLETE')]:
+                with self.subTest(name=name):
+                    raw = {**finding, 'related_files': raw_paths}
+                    angles = {label: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': scope['changed_files'], 'findings': [raw] if label == 'a' else []} for label in 'abcdef'}
+                    decision = {**finding, 'related_files': decision_paths, 'origin': 'a', 'finding_id': 'F-1', 'disposition': 'open', 'reason': 'confirmed'}
+                    decisions = {'review_contract_version': 3, 'candidate_identity': identity, 'findings': [decision]}
+                    angle_file, decision_file = root / 'angles.json', root / 'decisions.json'
+                    angle_file.write_text(json.dumps(angles)); decision_file.write_text(json.dumps(decisions))
+                    result = subprocess.run([sys.executable, str(HERE / 'adaptive_review.py'), 'write-report', '--body-file', str(body),
+                        '--project-root', str(repo), '--source-root', str(repo), '--review-output-path', str(root / (name + '.md')),
+                        '--runner-mode', 'dispatched-six-angle', '--specialists-completed', '6', '--consolidator-completed', 'true', '--fallback-reason', 'host dispatch',
+                        '--base-commit', scope['base_commit'], '--diff-path', scope['diff_path'], '--verdict', 'FAIL',
+                        '--scope-file', str(scope_file), '--angle-results', str(angle_file), '--review-decisions', str(decision_file)],
+                        capture_output=True, text=True)
+                    metadata = json.loads(result.stdout)
+                    self.assertEqual(metadata['verdict'], expected, result.stdout + result.stderr)
+                    self.assertEqual(result.returncode, 0 if expected == 'FAIL' else 2)
+                    if name == 'cross':
+                        retained = json.loads(Path(metadata['retained_decisions']).read_text())
+                        self.assertEqual(retained['findings'][0]['related_files'], ['lib.go'])
+                    if name == 'mismatch':
+                        self.assertIn('scope differ', metadata['fallback_reason'])

@@ -517,7 +517,7 @@ _CREDIT_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def _check_carried_unit(unit, delta, manifest, changed):
-    if not isinstance(unit, dict) or unit.get("version") != 1 or unit.get("obligation") != "file_local":
+    if not isinstance(unit, dict) or type(unit.get("version")) is not int or unit.get("version") not in (1, 2) or unit.get("obligation") != "file_local":
         raise ValueError("unsupported credit version or obligation")
     inputs = unit.get("inputs")
     if unit.get("dynamic_lookup") is not False or not isinstance(inputs, list):
@@ -562,7 +562,7 @@ def _check_angle_coverage(result, scope):
 
 
 def _angle_findings(name, result, scope):
-    if not isinstance(result, dict) or result.get("review_contract_version") != 2:
+    if not isinstance(result, dict) or result.get("review_contract_version") not in (2, 3):
         raise ValueError(f"angle {name} uses an unsupported review contract")
     identity = result.get("candidate_identity") if isinstance(result, dict) else None
     if not _matching_identity(identity, scope):
@@ -577,6 +577,8 @@ def _angle_findings(name, result, scope):
     for finding in findings:
         if not _valid_finding(finding, ("file", "rule", "summary", "diagnosis")):
             raise ValueError(f"angle {name} has malformed finding")
+        if result["review_contract_version"] == 3:
+            _validate_finding_scope(finding)
     return findings
 
 
@@ -595,7 +597,18 @@ def inspect_angle_packets(data, scope):
             errors.append(str(exc))
     if set(packets).difference("abcdef"):
         errors.append("unexpected specialist identity")
+    versions = {packet.get("review_contract_version") for packet in packets.values() if isinstance(packet, dict)}
+    if len(versions) > 1:
+        errors.append("angle review contract versions differ")
     return findings, completed, errors
+
+
+def _validate_finding_scope(finding):
+    if not isinstance(finding, dict) or not isinstance(finding.get("related_files"), list):
+        raise ValueError("related_files must be an explicit array")
+    _check_reviewed_files([finding.get("file"), *finding["related_files"]], [])
+    if len(set(finding["related_files"])) != len(finding["related_files"]):
+        raise ValueError("related_files contains duplicate paths")
 
 
 def _valid_site(item):
@@ -681,7 +694,7 @@ def _index_decisions(findings, verdict, cli):
     return indexed
 
 
-def _check_raw_findings(raw_findings, by_key, verdict):
+def _check_raw_findings(raw_findings, by_key, verdict, version=2):
     counts = Counter(_finding_key(finding) for finding in raw_findings)
     remaining = by_key.copy()
     for finding in raw_findings:
@@ -692,6 +705,8 @@ def _check_raw_findings(raw_findings, by_key, verdict):
             decision = remaining.pop((site, "", ""), None)
         if decision is None or decision["evidence"] != finding["evidence"]:
             raise ValueError(f"angle {origin} raw finding has no explicit disposition matching its observation at {site[0]!r}:{site[1]}")
+        if version == 3 and set(finding["related_files"]) != set(decision["related_files"]):
+            raise ValueError("raw and consolidated finding scope differ")
         if verdict.upper().startswith("PASS") and finding["severity"] == "blocker" and not _resolved_raw_blocker(decision, verdict):
             raise ValueError("raw blocker has no refutation or justified downgrade")
     for (site, origin, _), decision in remaining.items():
@@ -711,8 +726,8 @@ def validate_review_decisions(decisions: object, scope: dict[str, object], raw_f
     """Bind explicit dispositions to the candidate and every reported blocker."""
     if not isinstance(decisions, dict) or not isinstance(decisions.get("candidate_identity"), dict):
         raise ValueError("review decisions require candidate identity")
-    if decisions.get("review_contract_version") != 2:
-        raise ValueError("review decisions require impact-based contract version 2")
+    if decisions.get("review_contract_version") not in (2, 3):
+        raise ValueError("review decisions require impact-based contract version 2 or 3")
     if not _matching_identity(decisions["candidate_identity"], scope):
         raise ValueError("review decisions identify a different candidate or plan")
     if require_reviewed_files or "reviewed_files" in decisions:
@@ -720,8 +735,12 @@ def validate_review_decisions(decisions: object, scope: dict[str, object], raw_f
     findings = decisions.get("findings")
     if not isinstance(findings, list):
         raise ValueError("review decisions require a findings array")
+    version = decisions["review_contract_version"]
+    if version == 3:
+        for finding in [*findings, *raw_findings]:
+            _validate_finding_scope(finding)
     by_key = _index_decisions(findings, verdict, require_reviewed_files)
-    _check_raw_findings(raw_findings, by_key, verdict)
+    _check_raw_findings(raw_findings, by_key, verdict, version)
     if verdict.upper() == "PASS-WITH-TRIAGE" and not any(
         f["disposition"] not in {"excluded", "refuted"} for f in findings
     ):
@@ -1215,6 +1234,10 @@ def _writer_decisions(args, metadata, scope_error, findings, body):
         # the exact declared paths that failed coverage validation.
         metadata["_decisions"] = decisions
         is_six = args.runner_mode in {"canonical-six-angle", "dispatched-six-angle"}
+        if is_six and metadata.get("_angle_bytes"):
+            packets = json.loads(metadata["_angle_bytes"].decode("utf-8"))
+            if any(packet.get("review_contract_version") != decisions.get("review_contract_version") for packet in packets.values() if isinstance(packet, dict)):
+                raise ValueError("angle and decision review contract versions differ")
         validate_review_decisions(
             decisions,
             metadata["_scope"],
@@ -1222,6 +1245,7 @@ def _writer_decisions(args, metadata, scope_error, findings, body):
             args.verdict,
             require_reviewed_files=not is_six,
         )
+        metadata["review_contract_version"] = decisions["review_contract_version"]
         _require_finding_decision(body, decisions)
         if is_six and metadata.get("_angle_bytes"):
             check_discoveries(decisions, json.loads(metadata["_angle_bytes"].decode("utf-8")), metadata["_scope"])

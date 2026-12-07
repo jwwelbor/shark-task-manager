@@ -73,7 +73,7 @@ func setTC001CodeReview(t *testing.T, fixture *bugPlanApprovalFixture) {
 	require.NoError(t, database.Close())
 }
 
-func writeTC001ReviewResult(t *testing.T, f *bugPlanApprovalFixture, outcome string) {
+func writeTC001ReviewResult(t *testing.T, f *bugPlanApprovalFixture, outcome string, v3 ...bool) {
 	t.Helper()
 	commit := tc009Git(t, f.project, nil, "rev-parse", "HEAD")
 	tree := tc009Git(t, f.project, nil, "rev-parse", "HEAD^{tree}")
@@ -89,6 +89,9 @@ func writeTC001ReviewResult(t *testing.T, f *bugPlanApprovalFixture, outcome str
 		angles[angle] = map[string]any{"review_contract_version": 2, "candidate_identity": identity, "reviewed_files": files, "findings": []any{}}
 	}
 	decisions := map[string]any{"review_contract_version": 2, "candidate_identity": identity, "reviewed_files": files, "findings": []any{}}
+	if len(v3) > 0 && v3[0] {
+		tc003PopulatePacket(angles, decisions, len(v3) > 1 && v3[1])
+	}
 	scopeData, _ := json.Marshal(scope)
 	anglesData, _ := json.Marshal(angles)
 	decisionsData, _ := json.Marshal(decisions)
@@ -131,6 +134,60 @@ func TestTC001SparseFailureStillRoutesWithoutCoverage(t *testing.T) {
 	require.NoError(t, json.Unmarshal(result, &applied))
 	require.Equal(t, "development", applied.ToStatus)
 	dir, err := gaterun.RunDir(fixture.project, "tc001-sparse-review")
+	require.NoError(t, err)
+	_, exists, err := gaterun.ReadReviewCoverage(dir)
+	require.NoError(t, err)
+	require.False(t, exists)
+}
+
+func tc003PopulatePacket(angles map[string]any, decisions map[string]any, invalid bool) {
+	finding := map[string]any{"file": "candidate.go", "line": 1, "severity": "blocker", "rule": "BUG", "summary": "incorrect", "diagnosis": "wrong result", "impact": "caller fails", "evidence": "observed", "related_files": []string{}}
+	if invalid {
+		finding["related_files"] = nil
+	}
+	for _, value := range angles {
+		value.(map[string]any)["review_contract_version"] = 3
+	}
+	angles["a"].(map[string]any)["findings"] = []any{finding}
+	decision := map[string]any{}
+	for key, value := range finding {
+		decision[key] = value
+	}
+	decision["origin"], decision["finding_id"], decision["disposition"], decision["reason"] = "a", "F-1", "open", "confirmed"
+	decisions["review_contract_version"], decisions["findings"] = 3, []any{decision}
+}
+
+func TestTC001PacketV3FailureAppliesAndRetainsCoverage(t *testing.T) {
+	fixture := prepareTC001CompleteReview(t)
+	writeTC001ReviewResult(t, fixture, "fail", true)
+	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc003-review", "--session", "fixture-session")
+	dir, err := gaterun.RunDir(fixture.project, "tc003-review")
+	require.NoError(t, err)
+	receipt, exists, err := gaterun.ReadReviewCoverage(dir)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, "fail", receipt.Outcome)
+	state, exists, err := gaterun.LoadOperationState(dir)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, state.OperationDigest, receipt.OperationDigest)
+	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc003-review", "--session", "fixture-session")
+	again, exists, err := gaterun.ReadReviewCoverage(dir)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, receipt, again)
+}
+
+func TestTC001MalformedV3FailureRoutesWithoutReceipt(t *testing.T) {
+	fixture := prepareTC001CompleteReview(t)
+	writeTC001ReviewResult(t, fixture, "fail", true, true)
+	out := fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc003-invalid", "--session", "fixture-session")
+	var applied struct {
+		ToStatus string `json:"to_status"`
+	}
+	require.NoError(t, json.Unmarshal(out, &applied))
+	require.Equal(t, "development", applied.ToStatus)
+	dir, err := gaterun.RunDir(fixture.project, "tc003-invalid")
 	require.NoError(t, err)
 	_, exists, err := gaterun.ReadReviewCoverage(dir)
 	require.NoError(t, err)

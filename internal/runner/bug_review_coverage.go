@@ -105,7 +105,7 @@ func failedCoverageRecord(req gatepersist.Request, scope bugCandidateScope, scop
 		return record, err
 	}
 	var packet bugReviewDecisions
-	if err := json.Unmarshal(decisions, &packet); err != nil || packet.ReviewContractVersion != 2 {
+	if err := json.Unmarshal(decisions, &packet); err != nil || (packet.ReviewContractVersion != 2 && packet.ReviewContractVersion != 3) {
 		return record, fmt.Errorf("failed coverage requires current packet")
 	}
 	identity, err := coverageRunIdentity(req)

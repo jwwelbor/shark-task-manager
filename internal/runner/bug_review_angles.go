@@ -16,7 +16,7 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 		return fmt.Errorf("six angle results are required")
 	}
 	version := angles["a"].ReviewContractVersion
-	if version != 0 && version != 2 {
+	if !supportedBugReviewVersion(version) {
 		return fmt.Errorf("unsupported angle review contract version")
 	}
 	if version != decisions.version {
@@ -76,7 +76,7 @@ func (m *bugAngleMatcher) match(origin string, f bugAngleFinding) (bugReviewDeci
 		key = site
 		decision, ok = m.decisions.byFinding[key]
 	}
-	if !ok || m.matched[key] || decision.Evidence != f.Evidence {
+	if !ok || m.matched[key] || decision.Evidence != f.Evidence || (m.decisions.version == 3 && !equalFindingRelatedPaths(decision.RelatedFiles, f.RelatedFiles)) {
 		return bugReviewDecision{}, false
 	}
 	m.matched[key] = true
@@ -109,6 +109,11 @@ func validateBugReviewAngle(name string, angle bugAngle, scope bugCandidateScope
 		return fmt.Errorf("findings missing")
 	}
 	for _, finding := range angle.Findings {
+		if angle.ReviewContractVersion == 3 {
+			if _, err := findingRelatedPaths(finding.RelatedFiles); err != nil {
+				return err
+			}
+		}
 		if err := validateFindingSupport(angle.ReviewContractVersion, finding.Severity, finding.Impact, finding.Evidence); err != nil {
 			return err
 		}

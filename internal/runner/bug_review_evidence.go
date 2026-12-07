@@ -23,14 +23,15 @@ var bugCLIModel = regexp.MustCompile("\\*\\*Adversarial model:\\*\\*[ \\t]*`([^`
 var bugCLIFallback = regexp.MustCompile(`\*\*Fallback reason:\*\*[ \t]*([^·\r\n]*)`)
 
 type bugAngleFinding struct {
-	Severity  string        `json:"severity"`
-	File      reviewGitPath `json:"file"`
-	Line      int           `json:"line"`
-	Rule      string        `json:"rule"`
-	Summary   string        `json:"summary"`
-	Diagnosis string        `json:"diagnosis"`
-	Impact    string        `json:"impact"`
-	Evidence  string        `json:"evidence"`
+	RelatedFiles json.RawMessage `json:"related_files,omitempty"`
+	Severity     string          `json:"severity"`
+	File         reviewGitPath   `json:"file"`
+	Line         int             `json:"line"`
+	Rule         string          `json:"rule"`
+	Summary      string          `json:"summary"`
+	Diagnosis    string          `json:"diagnosis"`
+	Impact       string          `json:"impact"`
+	Evidence     string          `json:"evidence"`
 }
 type bugReviewIdentity struct {
 	Commit string `json:"commit"`

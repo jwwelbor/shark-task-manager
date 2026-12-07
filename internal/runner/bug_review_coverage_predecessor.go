@@ -29,12 +29,14 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 	if err := verifyFailedPredecessor(ctx, prior, meta, entry, c.normalize); err != nil {
 		return nil, err
 	}
-	if err := requireNoV2FindingScope(prior); err != nil {
+	impacts, err := predecessorFindingImpacts(prior)
+	if err != nil {
 		return nil, err
 	}
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
 	pred, err := readBugPredecessorEvidence(ctx, req, parent, meta.RunID, prior.EvidenceRoot, prior.EnvelopeJSON)
 	if err == nil {
+		pred.findingImpacts = impacts
 		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
 	}
 	if err == nil {
@@ -60,12 +62,14 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 	if err := verifyCoverageReceipt(ctx, prior, true); err != nil {
 		return nil, err
 	}
-	if err := requireNoV2FindingScope(prior); err != nil {
+	impacts, err := predecessorFindingImpacts(prior)
+	if err != nil {
 		return nil, err
 	}
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
 	pred, err := readBugPredecessorEvidence(ctx, req, parent, meta.RunID, root, data)
 	if err == nil {
+		pred.findingImpacts = impacts
 		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
 	}
 	if err == nil {
