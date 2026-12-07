@@ -222,6 +222,25 @@ func BugNeedsApprovedPlan(status string) bool {
 }
 
 type bugSuccessTarget func(gate, outcome string) (string, bool)
+type bugOutcomeTarget func(gate, outcome string) (string, gateresult.OutcomeRole, bool)
+
+func bugOutcomeResolver(wf *workflow.Service) bugOutcomeTarget {
+	return func(gate, outcome string) (string, gateresult.OutcomeRole, bool) {
+		if wf == nil {
+			return "", "", false
+		}
+		target, ok := wf.GetOutcomes(gate)[outcome]
+		role, known := wf.GetOutcomeRoles(gate)[outcome]
+		return target, role, ok && known && target != ""
+	}
+}
+
+func firstBugOutcomeTarget(routes []bugOutcomeTarget) bugOutcomeTarget {
+	if len(routes) == 0 {
+		return nil
+	}
+	return routes[0]
+}
 
 // BugApprovalTargetResolver resolves a success receipt against the live bug
 // workflow, including configured outcome names and intermediate destinations.
@@ -264,10 +283,10 @@ func NewBugGateAdmissionForWorkflow(notes gatepersist.NoteReader, history gatepe
 	if wf == nil {
 		return newBugGateAdmission(notes, history, func(value string) string { return value }, BugApprovalTargetResolver(nil), items)
 	}
-	return newBugGateAdmission(notes, history, wf.NormalizeStatus, BugApprovalTargetResolver(wf), items)
+	return newBugGateAdmission(notes, history, wf.NormalizeStatus, BugApprovalTargetResolver(wf), items, bugOutcomeResolver(wf))
 }
 
-func newBugGateAdmission(notes gatepersist.NoteReader, history gatepersist.HistoryReader, status func(string) string, resolve bugSuccessTarget, items BugWorkItemResolver) func(context.Context, gatepersist.Request) error {
+func newBugGateAdmission(notes gatepersist.NoteReader, history gatepersist.HistoryReader, status func(string) string, resolve bugSuccessTarget, items BugWorkItemResolver, routes ...bugOutcomeTarget) func(context.Context, gatepersist.Request) error {
 	return func(ctx context.Context, req gatepersist.Request) error {
 		if err := BugGateAdmission(ctx, req); err != nil {
 			return err
@@ -283,17 +302,17 @@ func newBugGateAdmission(notes gatepersist.NoteReader, history gatepersist.Histo
 		}
 		if req.Role != gateresult.RoleSuccess {
 			if req.Gate == "qa" {
-				return verifyOptionalQAObservation(ctx, req, notes, history, status, resolve)
+				return verifyOptionalQAObservation(ctx, req, notes, history, status, resolve, routes...)
 			}
 			return nil
 		}
-		return admitBugDownstream(ctx, req, notes, history, status, resolve)
+		return admitBugDownstream(ctx, req, notes, history, status, resolve, routes...)
 	}
 }
 
 // An unsuccessful QA result may still cite the original host observation.
 // Verify that citation without requiring the candidate itself to pass QA.
-func verifyOptionalQAObservation(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, normalize func(string) string, resolve bugSuccessTarget) error {
+func verifyOptionalQAObservation(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, normalize func(string) string, resolve bugSuccessTarget, routes ...bugOutcomeTarget) error {
 	if len(req.EnvelopeJSON) == 0 {
 		return nil
 	}
@@ -304,10 +323,10 @@ func verifyOptionalQAObservation(ctx context.Context, req gatepersist.Request, n
 	if notes == nil || history == nil {
 		return fmt.Errorf("review approval readers are required for bug_parent_triage_observation")
 	}
-	return verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"code_review", "bug_review_scope"}, normalize, resolve)
+	return verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"code_review", "bug_review_scope"}, normalize, resolve, routes...)
 }
 
-func admitBugDownstream(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, normalize func(string) string, resolve bugSuccessTarget) error {
+func admitBugDownstream(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, normalize func(string) string, resolve bugSuccessTarget, routes ...bugOutcomeTarget) error {
 	switch req.Gate {
 	case "development", "code_review", "qa":
 	default:
@@ -316,7 +335,7 @@ func admitBugDownstream(ctx context.Context, req gatepersist.Request, notes gate
 	if notes == nil || history == nil {
 		return fmt.Errorf("plan approval readers are required")
 	}
-	if err := verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"plan_review", "bug_repair_plan"}, normalize, resolve); err != nil {
+	if err := verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"plan_review", "bug_repair_plan"}, normalize, resolve, routes...); err != nil {
 		return err
 	}
 	if req.Gate == "development" {
@@ -326,9 +345,9 @@ func admitBugDownstream(ctx context.Context, req gatepersist.Request, notes gate
 		return err
 	}
 	if req.Gate == "code_review" {
-		return verifyBugReviewEvidence(ctx, req, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve})
+		return verifyBugReviewEvidence(ctx, req, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: firstBugOutcomeTarget(routes)})
 	}
-	return verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"code_review", "bug_review_scope"}, normalize, resolve)
+	return verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"code_review", "bug_review_scope"}, normalize, resolve, routes...)
 }
 
 type bugApprovalNote struct {
@@ -340,7 +359,7 @@ type bugApprovalNote struct {
 }
 type bugPriorSpec struct{ gate, evidenceKind string }
 
-func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, spec bugPriorSpec, normalize func(string) string, resolve bugSuccessTarget) error {
+func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, spec bugPriorSpec, normalize func(string) string, resolve bugSuccessTarget, routes ...bugOutcomeTarget) error {
 	entry, err := latestRelevantBugHistory(ctx, req, history, spec, normalize)
 	if err != nil {
 		return err
@@ -366,7 +385,7 @@ func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gate
 			return err
 		}
 	}
-	return compareBugApprovalEvidence(ctx, req, data, evidenceRoot, dir, spec, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, endID: entry.ID})
+	return compareBugApprovalEvidence(ctx, req, data, evidenceRoot, dir, spec, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: firstBugOutcomeTarget(routes), endID: entry.ID})
 }
 
 func latestBugApproval(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, gate string, entry *models.EntityHistory) (bugApprovalNote, error) {

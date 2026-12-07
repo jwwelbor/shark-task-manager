@@ -33,13 +33,13 @@ func TestTC001FailedReviewTransitionCarriesRunProvenance(t *testing.T) {
 	require.Equal(t, BoundTransitionReason("code_review", "fail", req.RunID, state.OperationDigest), *entries[0].Notes)
 }
 
-func TestTC001OtherFailuresRemainUnbound(t *testing.T) {
+func TestTC002OtherBugFailuresCarryRunProvenance(t *testing.T) {
 	for _, gate := range []string{"qa", "development"} {
 		t.Run(gate, func(t *testing.T) {
 			req := bugAdmissionRequest(t, t.TempDir(), "other-fail", "failure")
 			req.Gate, req.SourceStatus = gate, gate
 			req.Role, req.OutcomeKey = gateresult.RoleRouteRework, "fail"
-			require.False(t, needsBoundAdmission(&Coordinator{Admission: func(context.Context, Request) error { return nil }}, req))
+			require.True(t, needsBoundAdmission(&Coordinator{Admission: func(context.Context, Request) error { return nil }}, req))
 		})
 	}
 }

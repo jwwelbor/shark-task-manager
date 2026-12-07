@@ -22,9 +22,6 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 	if err != nil {
 		return c.successCoveragePredecessor(ctx, req, unit, memo, key)
 	}
-	if err := c.requireUninterrupted(ctx, req, entry); err != nil {
-		return nil, err
-	}
 	prior, err := failedCoverageRequest(ctx, req, meta)
 	if err != nil {
 		return nil, err
@@ -38,6 +35,9 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
 	pred, err := readBugPredecessorEvidence(ctx, req, parent, meta.RunID, prior.EvidenceRoot, prior.EnvelopeJSON)
 	if err == nil {
+		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+	}
+	if err == nil {
 		memo[key] = pred
 	}
 	return pred, err
@@ -47,9 +47,6 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 	meta, entry, err := c.findPredecessorReceipt(ctx, req, unit)
 	if err != nil {
 		return nil, fmt.Errorf("validated coverage receipt is unavailable: %w", err)
-	}
-	if err := c.requireUninterrupted(ctx, req, entry); err != nil {
-		return nil, err
 	}
 	data, root, err := readBugApprovalResult(ctx, req, meta, "code_review")
 	if err != nil {
@@ -68,6 +65,9 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 	}
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
 	pred, err := readBugPredecessorEvidence(ctx, req, parent, meta.RunID, root, data)
+	if err == nil {
+		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+	}
 	if err == nil {
 		memo[key] = pred
 	}

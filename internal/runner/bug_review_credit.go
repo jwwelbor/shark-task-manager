@@ -46,6 +46,7 @@ type bugCredit struct {
 	history   gatepersist.HistoryReader
 	normalize func(string) string
 	resolve   bugSuccessTarget
+	route     bugOutcomeTarget
 	// endID bounds the review interval at historical QA replay: the accepted
 	// successor's own code-review transition. Zero means the interval runs to
 	// the latest history entry.

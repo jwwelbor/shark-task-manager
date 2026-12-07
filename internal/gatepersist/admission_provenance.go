@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
@@ -27,7 +26,7 @@ func needsBoundAdmission(c *Coordinator, req Request) bool {
 	if c.Admission == nil || req.EntityType != models.EntityTypeBug {
 		return false
 	}
-	return req.Role == gateresult.RoleSuccess || (req.Gate == "code_review" && req.SourceStatus == "code_review" && req.Role == gateresult.RoleRouteRework && req.OutcomeKey == "fail")
+	return true
 }
 
 // BoundTransitionReason identifies the result whose guarded transition was

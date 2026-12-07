@@ -243,7 +243,7 @@ func prepareFailedReviewCoverage(ctx context.Context, req gatepersist.Request, n
 	if _, err := readBugReviewScope(ctx, req); err != nil {
 		return empty, err
 	}
-	credit := &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve}
+	credit := &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: bugOutcomeResolver(wf)}
 	if isSuccessfulReview(req) {
 		return buildSuccessfulReviewCoverage(ctx, req, credit)
 	}
