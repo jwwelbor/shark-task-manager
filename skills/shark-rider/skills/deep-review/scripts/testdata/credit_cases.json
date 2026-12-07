@@ -145,7 +145,7 @@
     ],
     "carried_units": [
      {
-      "version": 2,
+      "version": 3,
       "path": "leaf-a.md",
       "obligation": "file_local",
       "inputs": [],

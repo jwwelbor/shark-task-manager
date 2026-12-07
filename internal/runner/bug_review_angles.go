@@ -148,7 +148,7 @@ func validateBugAngleFinding(name string, f bugAngleFinding, matches *bugAngleMa
 		}
 		return fmt.Errorf("finding has no explicit disposition at %s:%d", quoteReviewGitPath(string(f.File)), f.Line)
 	}
-	if f.Severity == "blocker" && !resolvedBugRawBlocker(decision, verdict) {
+	if f.Severity == "blocker" && !strings.EqualFold(verdict, "FAIL") && !resolvedBugRawBlocker(decision, verdict) {
 		return fmt.Errorf("unresolved blocker")
 	}
 	return nil

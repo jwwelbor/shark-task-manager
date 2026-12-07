@@ -24,7 +24,10 @@ func IsBoundAdmission(version int) bool {
 }
 
 func needsBoundAdmission(c *Coordinator, req Request) bool {
-	return c.Admission != nil && req.EntityType == models.EntityTypeBug && req.Role == gateresult.RoleSuccess
+	if c.Admission == nil || req.EntityType != models.EntityTypeBug {
+		return false
+	}
+	return req.Role == gateresult.RoleSuccess || (req.Gate == "code_review" && req.SourceStatus == "code_review" && req.Role == gateresult.RoleRouteRework && req.OutcomeKey == "fail")
 }
 
 // BoundTransitionReason identifies the result whose guarded transition was

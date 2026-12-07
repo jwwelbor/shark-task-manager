@@ -139,7 +139,7 @@ func checkCarriedShapes(angle bugAngle, scope bugCandidateScope, delta *bugSucce
 }
 
 func checkCarriedShape(unit bugCarriedUnit, delta *bugSuccessorDelta, manifest, changed map[string]bool) error {
-	if unit.Version != bugCreditVersion || unit.Obligation != "file_local" {
+	if (unit.Version != bugCreditVersion && unit.Version != 2) || unit.Obligation != "file_local" {
 		return fmt.Errorf("unsupported credit version or obligation")
 	}
 	if unit.DynamicLookup == nil || *unit.DynamicLookup || unit.Inputs == nil {
@@ -183,12 +183,21 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 	}
 	memo := make(map[string]*bugPredecessor)
 	return func(angle string, unit bugCarriedUnit) error {
-		pred, err := c.predecessorFor(ctx, req, unit, memo)
+		var pred *bugPredecessor
+		var err error
+		if unit.Version == 2 {
+			pred, err = c.failedCoveragePredecessor(ctx, req, unit, memo)
+		} else {
+			pred, err = c.predecessorFor(ctx, req, unit, memo)
+		}
 		if err != nil {
 			return err
 		}
 		if err := pred.matchesDelta(scope, delta); err != nil {
 			return err
+		}
+		if unit.Version == 2 && pred.scope.RepairPlanSHA256 != scope.RepairPlanSHA256 {
+			return fmt.Errorf("predecessor plan differs from the current plan")
 		}
 		if err := pred.inspectedDirectly(angle, unit); err != nil {
 			return err

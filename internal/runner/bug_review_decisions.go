@@ -170,10 +170,10 @@ func validateBugReviewDecision(f bugReviewDecision, verdict string) error {
 	}
 	switch f.Severity {
 	case "blocker":
-		if f.Disposition != "refuted" {
+		if f.Disposition != "refuted" && !strings.EqualFold(verdict, "FAIL") {
 			return fmt.Errorf("review contains unresolved blocker")
 		}
-		if bugNegatedRefutation.MatchString(f.Reason) {
+		if f.Disposition == "refuted" && bugNegatedRefutation.MatchString(f.Reason) {
 			return fmt.Errorf("refutation reason contradicts its disposition")
 		}
 	case "non-blocker", "nit":
