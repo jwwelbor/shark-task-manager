@@ -60,6 +60,9 @@ func (s *runInvocation) preflightAndClaim(ctx context.Context) (bool, error) {
 	if block != nil {
 		return true, s.pause(status, block)
 	}
+	if paused, err := s.preflightReworkStop(ctx); paused || err != nil {
+		return true, err
+	}
 	lease, qblock, status, err := acquireRunLeaseForRunnableAction(ctx, w.transitioner, w.actionSvc, w.blocker, s.entityType, s.key, runDryRun, s.harness, w.dispatchers)
 	if err != nil {
 		return true, fmt.Errorf("claim %s before run: %w", s.key, err)
@@ -118,6 +121,9 @@ func (s *runInvocation) runChild(ctx context.Context, childType, key string, chi
 	}
 	if block != nil {
 		return &runner.RunResult{EntityKey: key, FinalStatus: status, Outcome: "paused", QuestionBlock: block}, nil
+	}
+	if paused, err := reworkPause(ctx, t, childType, key); paused != nil || err != nil {
+		return paused, err
 	}
 	lease, qblock, status, err := acquireCascadeChildLease(ctx, t, childActionSvc, w.blocker, childType, key, childOpts, w.dispatchers)
 	if err != nil {

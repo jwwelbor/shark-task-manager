@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,10 +37,10 @@ func TestE42I01_DeterministicCheckEvidenceContract(t *testing.T) {
 			tree := tc009IndependentTree(t, worker, fixture.baseline)
 			fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-development", "--session", "fixture-session", "--workdir", worker)
 			tc009AssertExactEvidence(t, fixture, tree, fail)
-			status := "code_review"
 			if fail {
-				status = "development"
+				assertE42I01ConsumerHistory(t, fixture, worker)
 			}
+			status := "code_review"
 			var bug struct {
 				Status string `json:"status"`
 			}
@@ -51,6 +54,109 @@ func TestE42I01_DeterministicCheckEvidenceContract(t *testing.T) {
 	t.Run("marker-filename", tc009MarkerFilename)
 	t.Run("alternate-baseline", tc009IndependentBaselineChangeRejected)
 	t.Run("persisted-summary-boundary", tc009PersistedSummaryBoundary)
+	t.Run("ordinary-without-check-identity", testE42I01MissingCheckIdentityDoesNotSynthesizeBlocker)
+}
+
+func assertE42I01ConsumerHistory(t *testing.T, fixture *bugPlanApprovalFixture, worker string) {
+	t.Helper()
+	reader := runner.GateResultHistoryReader{Notes: contractGateNotes{fixture: fixture}}
+	failRun := func(runID string) {
+		fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", runID, "--session", "fixture-session", "--workdir", worker)
+	}
+	window, err := reader.ReadGateReworkWindow(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	require.NoError(t, err)
+	require.Len(t, window, 1)
+	require.Equal(t, map[string]struct{}{"go-file-length-500": {}}, window[0].Blockers)
+	fixture.write("pass")
+	failRun("tc009-development-repeat")
+	repeated, err := reader.ReadGateReworkWindow(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	require.NoError(t, err)
+	require.Len(t, repeated, 2)
+	expectedCheckIdentity := map[string]struct{}{"go-file-length-500": {}}
+	require.Equal(t, expectedCheckIdentity, repeated[0].Blockers)
+	require.Equal(t, expectedCheckIdentity, repeated[1].Blockers)
+	require.False(t, runner.ReworkHistoryMadeProgress(tc009BlockerSets(repeated)))
+	require.NoError(t, os.WriteFile(filepath.Join(worker, "changed file.go"), []byte("package p\n"), 0600))
+	fixture.write("pass")
+	failRun("tc009-development-corrected")
+	corrected, err := reader.ReadGateReworkWindow(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	require.NoError(t, err)
+	require.Len(t, corrected, 3)
+	require.Empty(t, corrected[2].Blockers)
+	require.True(t, runner.ReworkHistoryMadeProgress(tc009BlockerSets(corrected)))
+}
+
+func tc009BlockerSets(window []runner.GateReworkEntry) []map[string]struct{} {
+	sets := make([]map[string]struct{}, 0, len(window))
+	for _, entry := range window {
+		sets = append(sets, entry.Blockers)
+	}
+	return sets
+}
+
+func setE42I01OrdinaryFinding(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var envelope map[string]any
+	require.NoError(t, json.Unmarshal(data, &envelope))
+	gateResult, ok := envelope["gate_result"].(map[string]any)
+	require.True(t, ok)
+	gateResult["findings"] = []any{map[string]any{
+		"severity": "blocker", "class_key": "ordinary", "class_statement": "ordinary issue remains open",
+		"fingerprint": "ordinary-finding-42", "disposition": "open",
+	}}
+	data, err = json.Marshal(envelope)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0600))
+}
+
+func testE42I01MissingCheckIdentityDoesNotSynthesizeBlocker(t *testing.T) {
+	fixture := prepareBugPlanApprovalFixture(t)
+	attachPlanApprovalEvidence(t, fixture)
+	fixture.write("approved")
+	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-missing-approval", "--session", "fixture-session")
+	fixture.shark("status", "advance", "B001", "--outcome", "pass", "--session", "fixture-session")
+	fixture.write("fail")
+	setE42I01OrdinaryFinding(t, fixture.resultPath)
+	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-missing-check-identity", "--session", "fixture-session")
+	reader := runner.GateResultHistoryReader{Notes: contractGateNotes{fixture: fixture}}
+	window, err := reader.ReadGateReworkWindow(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	require.NoError(t, err)
+	require.Len(t, window, 1)
+	require.Equal(t, map[string]struct{}{"ordinary-finding-42": {}}, window[0].Blockers)
+	var notes []struct {
+		Metadata string `json:"metadata"`
+	}
+	require.NoError(t, json.Unmarshal(fixture.shark("bug", "notes", "B001"), &notes))
+	foundRun, foundCheck := false, false
+	for _, note := range notes {
+		var metadata struct {
+			RunID    string `json:"run_id"`
+			Evidence []struct {
+				Kind string `json:"kind"`
+			} `json:"evidence"`
+		}
+		if json.Unmarshal([]byte(note.Metadata), &metadata) != nil || metadata.RunID != "tc009-missing-check-identity" {
+			continue
+		}
+		foundRun = true
+		for _, evidence := range metadata.Evidence {
+			foundCheck = foundCheck || evidence.Kind == "deterministic_check"
+		}
+	}
+	require.True(t, foundRun)
+	require.False(t, foundCheck)
+}
+
+type contractGateNotes struct{ fixture *bugPlanApprovalFixture }
+
+func (r contractGateNotes) ListNotes(_ context.Context, entityType models.EntityType, entityKey string, _ []string) ([]*models.EntityNote, error) {
+	var notes []*models.EntityNote
+	if err := json.Unmarshal(r.fixture.shark(string(entityType), "notes", entityKey), &notes); err != nil {
+		return nil, err
+	}
+	return notes, nil
 }
 
 func assertTC009StaleCandidateRejected(t *testing.T, fixture *bugPlanApprovalFixture, worker string) {

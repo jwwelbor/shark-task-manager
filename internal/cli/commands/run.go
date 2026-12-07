@@ -191,6 +191,7 @@ func outputRunResult(result *runner.RunResult) error {
 	fmt.Printf("  Status:     %s\n", result.FinalStatus)
 	fmt.Printf("  Stages:     %d completed\n", result.StagesCompleted)
 	fmt.Printf("  Duration:   %s\n", result.TotalDuration)
+	fmt.Print(renderReworkStop(result.ReworkStop))
 	if result.Error != "" {
 		fmt.Printf("  Error:      %s\n", result.Error)
 	}

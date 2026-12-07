@@ -16,11 +16,14 @@ func TestB092_C02_C03_UnchangedRepeatPauses(t *testing.T) {
 	for _, tc := range []struct {
 		name, level, start, source, outcome, final string
 		want                                       []string
+		reason                                     string
 	}{
-		{"tech debt gate", "tech_debt", "triaged", "triaged", "fail", "identified", []string{"triaged", "research", "triaged"}},
-		{"task legacy", "task", "development", "development", "fail", "draft", []string{"development", "development"}},
-		{"change gate", "change", "development", "development", "fail", "draft", []string{"development", "research", "development"}},
-		{"epic needs refinement", "epic", "design", "design", "needs_refinement", "refinement", []string{"design", "refinement", "research", "design"}},
+		// E42-F02 TC-003: a gate rework from development into a planning
+		// step pauses at once as a goal change instead of looping back.
+		{"tech debt gate", "tech_debt", "triaged", "triaged", "fail", "identified", []string{"triaged"}, PauseReasonGoalPhaseChange},
+		{"task legacy", "task", "development", "development", "fail", "draft", []string{"development", "development"}, PauseReasonNoProgress},
+		{"change gate", "change", "development", "development", "fail", "draft", []string{"development"}, PauseReasonGoalPhaseChange},
+		{"epic needs refinement", "epic", "design", "design", "needs_refinement", "refinement", []string{"design", "refinement", "research", "design"}, PauseReasonNoProgress},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newReworkRig(t, tc.level, tc.start)
@@ -32,6 +35,7 @@ func TestB092_C02_C03_UnchangedRepeatPauses(t *testing.T) {
 			assert.Equal(t, tc.final, result.FinalStatus)
 			assert.Equal(t, tc.final, rig.items.status[rig.key])
 			assert.Equal(t, tc.want, rig.statuses())
+			assert.Equal(t, tc.reason, result.PauseReason)
 		})
 	}
 }

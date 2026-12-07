@@ -28,6 +28,8 @@ type GateIngestDeps struct {
 	// Coordinator persists a validated GateResult and applies the guarded
 	// main-entity transition (T-E34-F05-003).
 	Coordinator *gatepersist.Coordinator
+	// ReworkHistory reads persisted GateResult sidecars for cross-run progress.
+	ReworkHistory GateReworkWindowReader
 	// OutcomeRoles is a fallback flat, run-wide outcome-role map used only
 	// when a dispatched step's own resolved NextStatusInfo.OutcomeRoles is
 	// empty (e.g. tests wiring a coordinator without a real workflow config
@@ -136,6 +138,12 @@ type RunResult struct {
 
 	// Outcome is one of: "completed", "paused", "failed", "already_terminal", "no_action".
 	Outcome string `json:"outcome"`
+
+	// PauseReason names why automatic rework paused (see PauseReason* consts).
+	PauseReason string `json:"pause_reason,omitempty"`
+
+	// ReworkStop is the structured decision behind a rework pause.
+	ReworkStop *ReworkStop `json:"rework_stop,omitempty"`
 
 	// TotalDuration is the wall-clock time for the entire run.
 	TotalDuration time.Duration `json:"total_duration_ns"`

@@ -14,6 +14,13 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
+func gateFindingBlockerIdentity(finding gateresult.Finding) string {
+	if finding.Fingerprint != "" {
+		return finding.Fingerprint
+	}
+	return finding.ClassKey
+}
+
 // parentFileCheckFailure represents the deterministic file-check rejection as
 // the existing structured blocker shape consumed by bug rework decisions.
 func parentFileCheckFailure(entityKey string, check bugFileCheckResult) *gateresult.GateResult {

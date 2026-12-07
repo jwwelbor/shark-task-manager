@@ -60,6 +60,18 @@ var reworkMatrix = []reworkCase{
 	{"tech_debt", "in_progress", "fail", "identified", gateRole, "in_progress research triaged"},
 }
 
+// goalPhaseReworks are the shipped GateResult rework routes that leave a phase
+// other than planning or research for a planning or research step (E42-F02
+// AC-003). They pause before the next launch instead of running the cycle
+// again. Legacy routes keep their behavior (REQ-NF-002).
+var goalPhaseReworks = map[string]bool{
+	"bug development replan": true, "bug development review_plan": true, "bug development needs_research": true,
+	"bug code_review replan": true, "bug code_review review_plan": true, "bug code_review needs_research": true,
+	"bug qa replan": true, "bug qa review_plan": true, "bug qa needs_research": true,
+	"change development fail": true, "feature specification fail": true,
+	"tech_debt triaged fail": true, "tech_debt in_progress fail": true,
+}
+
 // reworkBaselineTuples are the shipped dispatch settings at the baseline, as
 // agent|provider|model|effort|skills with empty fields for absent settings.
 var reworkBaselineTuples = map[string]string{
@@ -114,8 +126,13 @@ func TestB092_C09_C10_C11_C13_ShippedReworkRoutes(t *testing.T) {
 
 			cycle := strings.Fields(tc.cycle)
 			want := append(append([]string{}, cycle...), cycle...)[:len(cycle)+1]
+			reason := PauseReasonNoProgress
+			if goalPhaseReworks[tc.name()] {
+				want, reason = cycle[:1], PauseReasonGoalPhaseChange
+			}
 			assert.Equal(t, want, rig.statuses())
 			assert.Equal(t, "paused", result.Outcome, "run error: %s", result.Error)
+			assert.Equal(t, reason, result.PauseReason)
 			assert.Equal(t, tc.target, result.FinalStatus)
 			assert.Equal(t, tc.target, rig.items.status[rig.key])
 			failure := reworkKey{tc.level, rig.key, tc.source, rig.action(tc.source), tc.outcome, tc.role, tc.target}
