@@ -71,6 +71,9 @@ func assertE42I01ConsumerHistory(t *testing.T, fixture *bugPlanApprovalFixture, 
 	repeated, err := reader.ReadGateBlockerHistory(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
 	require.NoError(t, err)
 	require.Len(t, repeated, 2)
+	expectedCheckIdentity := map[string]struct{}{"go-file-length-500": {}}
+	require.Equal(t, expectedCheckIdentity, repeated[0])
+	require.Equal(t, expectedCheckIdentity, repeated[1])
 	require.False(t, runner.ReworkHistoryMadeProgress(repeated))
 	require.NoError(t, os.WriteFile(filepath.Join(worker, "changed file.go"), []byte("package p\n"), 0600))
 	fixture.write("pass")
@@ -121,7 +124,7 @@ func testE42I01MissingCheckIdentityDoesNotSynthesizeBlocker(t *testing.T) {
 	foundRun, foundCheck := false, false
 	for _, note := range notes {
 		var metadata struct {
-			RunID   string `json:"run_id"`
+			RunID    string `json:"run_id"`
 			Evidence []struct {
 				Kind string `json:"kind"`
 			} `json:"evidence"`
