@@ -468,5 +468,6 @@ func buildGateCoordinator(ctx context.Context) (*gatepersist.Coordinator, error)
 		}
 		return runner.PrepareBugPlanApproval(ctx, req, cli.GetBugService())
 	}
+	coordinator.BeforeTransition = withBugReviewCoverage(coordinator.BeforeTransition, noteSvc, history, workflowSvc.ForLevel("bug"))
 	return coordinator, nil
 }

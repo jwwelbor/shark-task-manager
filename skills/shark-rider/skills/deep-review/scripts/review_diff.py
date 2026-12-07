@@ -17,7 +17,7 @@ def changed_paths(root, start, end):
     return [git_path_text(raw) for raw in names.split(b'\0') if raw]
 
 
-def successor_delta(root, base, predecessor, candidate):
+def successor_delta(root, base, predecessor, candidate, allow_siblings=False):
     """A comparison supplies inputs to review. It cannot authenticate an inspection."""
     if not isinstance(predecessor, str) or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', predecessor):
         return None
@@ -25,7 +25,8 @@ def successor_delta(root, base, predecessor, candidate):
         if _git(root, 'cat-file', '-t', predecessor).strip() != b'commit':
             return None
         _git(root, 'merge-base', '--is-ancestor', base, predecessor)
-        _git(root, 'merge-base', '--is-ancestor', predecessor, candidate)
+        if not allow_siblings:
+            _git(root, 'merge-base', '--is-ancestor', predecessor, candidate)
         tree = _git(root, 'rev-parse', predecessor + '^{tree}').decode('ascii').strip()
         patch = _git(root, 'diff', '--no-ext-diff', '--binary', predecessor, candidate)
         return {

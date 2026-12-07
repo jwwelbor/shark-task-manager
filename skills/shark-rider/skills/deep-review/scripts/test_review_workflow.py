@@ -287,6 +287,17 @@ run(args, () => {}, parallel, agent, () => {}).then(report => process.stdout.wri
                     self.assertEqual(report['runner_mode'], 'incomplete')
                     self.assertRegex(report['report'], self.MESSAGES[case['error_key']])
 
+    def test_parent_preview_attaches_only_each_angles_units(self):
+        doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
+        unit = doc['cases'][0]['angle']['carried_units'][0]
+        preview = {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [unit]}}
+        spec = {'angle': {'reviewed_files': doc['changed_files']}, 'changed_files': doc['changed_files'],
+                'extra': {'successor_delta': doc['successor_delta'], 'review_preview': preview}}
+        result = self.run_workflow(spec)
+        self.assertEqual(result['runner_mode'], 'canonical-six-angle')
+        self.assertEqual(result['angle_results']['a']['carried_units'], [unit])
+        self.assertNotIn('carried_units', result['angle_results']['b'])
+
     def test_dispatcher_attaches_parent_carry_plan(self):
         doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
         unit = doc['cases'][0]['angle']['carried_units'][0]
@@ -297,6 +308,22 @@ run(args, () => {}, parallel, agent, () => {}).then(report => process.stdout.wri
         report = self.run_workflow(spec)
         self.assertEqual(report['runner_mode'], 'incomplete')
         self.assertIn('captured successor delta', report['report'])
+
+    def test_invalid_parent_preview_falls_back_to_fresh(self):
+        doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
+        unit = doc['cases'][0]['angle']['carried_units'][0]
+        for preview in (None, {'candidate_commit': 'other', 'candidate_tree': 'tree', 'carry_units': {'a': [unit]}},
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': 'invalid'}},
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [None]}},
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [{}]}},
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [{'path': '../escape'}]}}):
+            spec = {'angle': {'reviewed_files': doc['changed_files']}, 'changed_files': doc['changed_files'],
+                    'extra': {'successor_delta': doc['successor_delta'], 'review_preview': preview,
+                              'review_preview_required': True, 'carry_units': [unit]}}
+            result = self.run_workflow(spec)
+            self.assertEqual(result['runner_mode'], 'canonical-six-angle')
+            for angle in 'abcdef':
+                self.assertNotIn('carried_units', result['angle_results'][angle])
 
 
 class NativeConsolidationDiscoveryTest(unittest.TestCase):
@@ -364,3 +391,40 @@ run({diff_path:'/tmp/diff', skill_dir:'/tmp/skill', candidate_commit:'abc', cand
                 self.assertEqual(result['specialists_completed'], 6)
                 self.assertEqual(result['discoveries'][0]['file'], 'internal/foo.go')
                 self.assertEqual(len(result['angle_results']), 6)
+
+class TC003NativeScopeTest(unittest.TestCase):
+    def test_v3_packets_and_v2_carry_reach_consolidation(self):
+        harness = r'''
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
+const plan = 'a'.repeat(64), identity = {commit:'c',tree:'t',diff_sha256:'d',repair_plan_sha256:plan};
+const unit = {version:2,path:'a.go',obligation:'file_local',inputs:[],dynamic_lookup:false,predecessor_commit:'p',predecessor_run_id:'r',predecessor_operation_digest:'b'.repeat(64)};
+const args = {diff_path:'d',skill_dir:'s',candidate_commit:'c',candidate_tree:'t',diff_sha256:'d',repair_plan_sha256:plan,changed_files:['a.go','b.go'],entity_type:'bug',repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]},carry_units:[unit],successor_delta:{predecessor_commit:'p',changed_files:['b.go']}};
+const agent = async (_,opt) => opt.label === 'consolidator' ? {report:'Scope: all changed files and callers inspected. Findings: none after careful review. VERDICT: PASS',decisions:{review_contract_version:3,candidate_identity:identity,findings:[]}} : {review_contract_version:3,candidate_identity:identity,reviewed_files:['b.go'],findings:[]};
+run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>process.stdout.write(JSON.stringify(x)));
+'''
+        result = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT)], text=True))
+        self.assertEqual(result['runner_mode'], 'canonical-six-angle')
+        self.assertTrue(result['consolidator_completed'])
+
+    def test_v3_finding_scope_and_mixed_versions_fail_closed(self):
+        harness = r'''
+const fs = require('fs'), src = fs.readFileSync(process.argv[1], 'utf8');
+const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
+const mode=process.argv[2], plan='a'.repeat(64), identity={commit:'c',tree:'t',diff_sha256:'d',repair_plan_sha256:plan};
+const args={diff_path:'d',skill_dir:'s',candidate_commit:'c',candidate_tree:'t',diff_sha256:'d',repair_plan_sha256:plan,changed_files:['a.go'],entity_type:'bug',repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]}};
+const finding={file:'a.go',line:1,severity:'blocker',rule:'BUG',summary:'bad',diagnosis:'wrong',impact:'bad',evidence:'observed',related_files:['lib.go']};
+const agent=async (_,opt)=>{
+ if(opt.label==='consolidator') return {report:'Scope: all changed files and their callers inspected. Findings: a confirmed defect remains. VERDICT: FAIL',decisions:{review_contract_version:mode==='mixed-decision'?2:3,candidate_identity:identity,findings:[{...finding,related_files:mode==='mismatch'?[]:['lib.go'],origin:'a',finding_id:'F-1',disposition:'open',reason:'confirmed'}]}};
+ const label=opt.label[0].toLowerCase(), item={...finding}; if(mode==='missing') delete item.related_files;
+ return {review_contract_version:mode==='mixed-angle' && label==='b'?2:3,candidate_identity:identity,reviewed_files:['a.go'],findings:label==='a'?[item]:[]};
+};
+run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>process.stdout.write(JSON.stringify(x)));
+'''
+        def run(mode):
+            return json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), mode], text=True))
+        self.assertEqual(run('valid')['runner_mode'], 'canonical-six-angle')
+        for mode in ('mismatch', 'missing', 'mixed-angle', 'mixed-decision'):
+            with self.subTest(mode=mode):
+                self.assertEqual(run(mode)['runner_mode'], 'incomplete')

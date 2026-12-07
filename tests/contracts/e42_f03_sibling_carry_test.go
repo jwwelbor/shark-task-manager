@@ -1,0 +1,177 @@
+package contracts
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTC004SiblingSnapshotsCarryOnlyExplicitUnchangedUnit(t *testing.T) {
+	f := prepareTC001CompleteReview(t)
+	require.NoError(t, os.WriteFile(filepath.Join(f.project, "other.go"), []byte("package p\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.project, "impact.go"), []byte("package p\n"), 0600))
+	commitCC044Files(t, f.project, "other.go", "impact.go")
+	tc004PauseWorkflow(t, f)
+	f.shark("release", "B001", "--session", "fixture-session")
+	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// round 42\n"), 0600))
+	tools := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "codex"), []byte(tc004Provider), 0700))
+	paths := filepath.Join(t.TempDir(), "paths.json")
+	require.NoError(t, os.WriteFile(paths, []byte(`["candidate.go","other.go","impact.go"]`), 0600))
+	skill, err := filepath.Abs("../../skills/shark-rider/skills/deep-review")
+	require.NoError(t, err)
+	firstResult := filepath.Join(t.TempDir(), "first.json")
+	tc004RunProvider(t, f, tools, skill, paths, "", firstResult, "fail", "")
+	firstDir, first := tc004FindCapture(t, f.project, "")
+	firstCoverage, exists, err := gaterun.ReadReviewCoverage(firstDir)
+	require.NoError(t, err)
+	require.True(t, exists)
+	t.Cleanup(func() { tc004RemoveSnapshot(f.project, first.CandidateRoot) })
+	f.shark("claim", "B001", "--session", "dev-session", "--by", "test")
+	f.write("pass")
+	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "tc004-dev", "--session", "dev-session")
+	f.shark("release", "B001", "--session", "dev-session")
+	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// round 43\n"), 0600))
+	unitFile := tc004SiblingManifest(t, first, firstCoverage)
+	result := filepath.Join(t.TempDir(), "second.json")
+	previewPath := filepath.Join(t.TempDir(), "preview.json")
+	tc004RunProvider(t, f, tools, skill, paths, unitFile, result, "pass", previewPath)
+	secondDir, second := tc004FindCapture(t, f.project, first.RunID)
+	t.Cleanup(func() { tc004RemoveSnapshot(f.project, second.CandidateRoot) })
+	tc004AssertSiblingPreview(t, previewPath)
+	f.shark("claim", "B001", "--session", "qa-sibling", "--by", "test")
+	tc004CheckCapturedReceiptIntegrity(t, f, firstDir, secondDir, result, second.CandidateRoot, "qa-sibling")
+	qa := exec.Command(f.binary, "run", "B001", "--apply-result", result, "--run-id", "tc004-qa", "--session", "qa-sibling", "--workdir", second.CandidateRoot, "--db", f.dbPath, "--json")
+	qa.Dir = f.project
+	qaOut, err := qa.CombinedOutput()
+	require.NoError(t, err, string(qaOut))
+}
+
+func tc004PauseWorkflow(t *testing.T, f *bugPlanApprovalFixture) {
+	t.Helper()
+	path := filepath.Join(f.project, "shark-data", "workflow", "bug.yaml")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	text := string(raw)
+	for _, name := range []string{"code_review", "development", "qa"} {
+		before, tail, ok := strings.Cut(text, "  "+name+":\n")
+		require.True(t, ok)
+		if name == "code_review" {
+			tail = strings.Replace(tail, "    provider: anthropic", "    provider: codex", 1)
+		} else {
+			tail = strings.Replace(tail, "    action: spawn_agent", "    action: pause", 1)
+		}
+		text = before + "  " + name + ":\n" + tail
+	}
+	require.NoError(t, os.WriteFile(path, []byte(text), 0600))
+}
+
+func tc004RunProvider(t *testing.T, f *bugPlanApprovalFixture, tools, skill, paths, units, result, outcome, preview string) {
+	t.Helper()
+	args := []string{"run", "B001", "--harness", "codex", "--candidate-paths-file", paths, "--db", f.dbPath, "--json"}
+	if units != "" {
+		args = append(args, "--review-units-file", units)
+	}
+	cmd := exec.Command(f.binary, args...)
+	cmd.Dir = f.project
+	cmd.Env = append(os.Environ(), "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"), "DEEP_REVIEW_SKILL_DIR="+skill, "TC004_SOURCE="+f.project, "TC004_RESULT="+result, "TC004_OUTCOME="+outcome, "TC004_DRIFT=no", "TC004_PREVIEW="+preview, "TC004_FINDING="+map[bool]string{true: "yes", false: "no"}[outcome == "fail" && preview == ""])
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	if strings.Contains(string(out), `"outcome": "failed"`) {
+		entries, _ := os.ReadDir(filepath.Join(f.project, ".shark", "runs"))
+		for _, entry := range entries {
+			dir := filepath.Join(f.project, ".shark", "runs", entry.Name())
+			receipt, ok, _ := gaterun.ReadCaptureReceipt(dir)
+			if !ok {
+				continue
+			}
+			state, hasState, _ := gaterun.LoadOperationState(dir)
+			if hasState && state.PersistenceState == gaterun.PersistenceStateTransitioned {
+				continue
+			}
+			f.shark("claim", "B001", "--session", receipt.SessionID, "--by", "test")
+			retry := exec.Command(f.binary, "run", "B001", "--apply-result", result, "--run-id", receipt.RunID, "--session", receipt.SessionID, "--workdir", receipt.CandidateRoot, "--db", f.dbPath, "--json")
+			retry.Dir = f.project
+			detail, _ := retry.CombinedOutput()
+			t.Fatalf("run failed: %s\nretry: %s", out, detail)
+		}
+		t.Fatalf("run failed: %s", out)
+	}
+}
+
+func tc004FindCapture(t *testing.T, root string, exclude ...string) (string, *gaterun.CaptureReceipt) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, ".shark", "runs"))
+	require.NoError(t, err)
+	for _, entry := range entries {
+		dir := filepath.Join(root, ".shark", "runs", entry.Name())
+		receipt, ok, err := gaterun.ReadCaptureReceipt(dir)
+		if err == nil && ok && !tc004ContainsString(exclude, receipt.RunID) {
+			return dir, receipt
+		}
+	}
+	t.Fatal("capture not found")
+	return "", nil
+}
+func tc004RemoveSnapshot(root, snapshot string) {
+	_ = exec.Command("git", "-C", root, "worktree", "remove", "--force", snapshot).Run()
+	_ = os.RemoveAll(filepath.Dir(snapshot))
+}
+
+func tc004ContainsString(items []string, value string) bool {
+	for _, item := range items {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+func tc004SiblingManifest(t *testing.T, first *gaterun.CaptureReceipt, firstCoverage *gaterun.ReviewCoverage) string {
+	t.Helper()
+	unit := map[string]any{"version": 2, "path": "other.go", "obligation": "file_local", "inputs": []string{}, "dynamic_lookup": false, "predecessor_commit": first.CandidateCommit, "predecessor_run_id": first.RunID, "predecessor_operation_digest": firstCoverage.OperationDigest}
+	declarations := map[string]any{}
+	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+		affected := map[string]any{}
+		for key, value := range unit {
+			affected[key] = value
+		}
+		affected["path"], affected["inputs"] = "impact.go", []string{"candidate.go"}
+		declarations[angle] = []any{unit, affected}
+	}
+	manifest, err := json.Marshal(declarations)
+	require.NoError(t, err)
+	unitFile := filepath.Join(t.TempDir(), "units.json")
+	require.NoError(t, os.WriteFile(unitFile, manifest, 0600))
+	return unitFile
+}
+
+func tc004AssertSiblingPreview(t *testing.T, previewPath string) {
+	t.Helper()
+	data, err := os.ReadFile(previewPath)
+	require.NoError(t, err)
+	var preview struct {
+		CarriedCount int                         `json:"carried_count"`
+		CarryUnits   map[string][]map[string]any `json:"carry_units"`
+		Units        []struct {
+			Path        string `json:"path"`
+			Disposition string `json:"disposition"`
+		} `json:"units"`
+	}
+	require.NoError(t, json.Unmarshal(data, &preview))
+	require.Equal(t, 6, preview.CarriedCount)
+	for _, item := range preview.Units {
+		if item.Path == "impact.go" || item.Path == "candidate.go" {
+			require.Equal(t, "fresh", item.Disposition)
+		}
+	}
+	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+		require.Equal(t, "other.go", preview.CarryUnits[angle][0]["path"])
+	}
+}

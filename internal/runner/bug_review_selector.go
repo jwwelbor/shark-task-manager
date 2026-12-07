@@ -1,0 +1,104 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+)
+
+type reviewPredecessorSeed struct {
+	RunID           string `json:"run_id"`
+	OperationDigest string `json:"operation_digest"`
+	Commit          string `json:"commit"`
+	Tree            string `json:"tree"`
+	SourceCommit    string `json:"source_commit"`
+	PlanDigest      string `json:"plan_digest"`
+	Baseline        string `json:"baseline"`
+	Snapshot        bool   `json:"snapshot"`
+}
+
+func capturePredecessorSeed(prior gatepersist.Request, summary bugIntervalSummary) *reviewPredecessorSeed {
+	record, exists, err := gaterun.ReadReviewCoverage(prior.RunDir)
+	if err != nil || !exists {
+		return nil
+	}
+	_, data, err := readBugEvidence(prior, "bug_review_scope")
+	if err != nil {
+		return nil
+	}
+	var scope bugCandidateScope
+	if json.Unmarshal(data, &scope) != nil {
+		return nil
+	}
+	source := scope.CandidateCommit
+	if scope.Source != nil {
+		if record.CaptureDigest == "" {
+			return nil
+		}
+		source = scope.Source.SourceCommit
+	}
+	return &reviewPredecessorSeed{RunID: summary.RunID, OperationDigest: summary.Digest, Commit: record.CandidateCommit, Tree: record.CandidateTree, SourceCommit: source, PlanDigest: record.PlanDigest, Baseline: record.Baseline, Snapshot: scope.Source != nil}
+}
+
+// latestReviewSeed shares the same applied-event and receipt fold as admission.
+// Any uncertainty returns no seed, leaving the caller to perform a full review.
+func (c *bugCredit) latestReviewSeed(ctx context.Context, req gatepersist.Request, baseline, plan string) (*reviewPredecessorSeed, error) {
+	state, err := c.activeFindingHistory(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if state.unknown || state.latest == nil {
+		return nil, fmt.Errorf("no uniquely validated predecessor")
+	}
+	if state.latest.Baseline != baseline || state.latest.PlanDigest != plan {
+		return nil, fmt.Errorf("predecessor scope differs")
+	}
+	return state.latest, nil
+}
+
+func (c *RunController) dispatchPredecessorSeed(ctx context.Context, stage spawnStage, baseline, plan, source string) *reviewPredecessorSeed {
+	if c.gateIngest == nil || c.gateIngest.Coordinator == nil {
+		return nil
+	}
+	coordinator := c.gateIngest.Coordinator
+	if coordinator.NoteReader == nil || coordinator.History == nil {
+		return nil
+	}
+	wf := c.workflowSvc.ForLevel("bug")
+	credit := &bugCredit{notes: coordinator.NoteReader, history: coordinator.History, normalize: wf.NormalizeStatus, resolve: BugApprovalTargetResolver(wf), route: bugOutcomeResolver(wf)}
+	dir, err := gaterun.RunDir(stage.opts.ProjectRoot, gateStageRunID(stage.opts.RunID, stage.key, stage.stageN))
+	if err != nil {
+		return nil
+	}
+	req := gatepersist.Request{RunDir: dir, EntityKey: stage.key, EntityType: models.EntityTypeBug}
+	seed, err := credit.latestReviewSeed(ctx, req, baseline, plan)
+	if err != nil || seed == nil || !seed.Snapshot {
+		return nil
+	}
+	if err := verifySeedSource(ctx, source, seed); err != nil {
+		return nil
+	}
+	return seed
+}
+
+func verifySeedSource(ctx context.Context, source string, seed *reviewPredecessorSeed) error {
+	run := func(args ...string) ([]byte, error) {
+		return gitutil.Command(ctx, append([]string{"-c", "core.fsmonitor=false", "-C", source}, args...)...).Output()
+	}
+	prev := bugCandidateScope{CandidateCommit: seed.Commit, Source: &bugSourceSnapshot{SourceCommit: seed.SourceCommit}}
+	if err := verifyCaptureParent(prev, run); err != nil {
+		return err
+	}
+	head, err := run("rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	_, err = run("merge-base", "--is-ancestor", seed.SourceCommit, strings.TrimSpace(string(head)))
+	return err
+}

@@ -71,18 +71,27 @@ if (input.successor_delta) {
   comparisonContext += `\n- SUCCESSOR_DELTA: ${JSON.stringify(input.successor_delta)}
 Inspect changes from predecessor_commit to CANDIDATE_COMMIT and trace their effects, including inputs restored to baseline. CHANGED_FILES is the full review manifest. Credit for prior work requires independent verification.`
 }
-// Parent-verified carry plan: file-local units credited from a prior receipt.
-// The dispatcher, not the model, attaches them; admission re-verifies each one.
-const carryUnits = Array.isArray(input.carry_units) ? input.carry_units : []
-if (carryUnits.length > 0) {
-  comparisonContext += `\n- CARRIED_PATHS: ${JSON.stringify(carryUnits.map(unit => unit.path))}
-These paths are credited from an earlier verified review. List only paths you freshly inspected in reviewed_files, but still trace every cross-file effect of the edited paths into them.`
+// The parent preview is advisory. Admission independently checks every unit.
+let preview = input.review_preview
+const invalidPreview = (input.review_preview_required === true && !preview) || (preview && (preview.candidate_commit !== candidate_commit || preview.candidate_tree !== candidate_tree ||
+    !preview.carry_units || typeof preview.carry_units !== 'object' || Array.isArray(preview.carry_units) ||
+    Object.values(preview.carry_units).some(units => !Array.isArray(units) ||
+      units.some(unit => !unit || typeof unit !== 'object' || Array.isArray(unit) || !validGitPath(unit.path)))))
+if (invalidPreview) preview = null
+const legacyCarryUnits = !invalidPreview && Array.isArray(input.carry_units) ? input.carry_units : []
+function angleCarryUnits(label) {
+  if (!preview) return legacyCarryUnits
+  const units = preview.carry_units[label]
+  if (units == null) return []
+  if (!Array.isArray(units)) throw new Error('invalid parent preview angle units')
+  return units
 }
-function withCarriedUnits(result) {
-  if (carryUnits.length === 0 || !result || typeof result !== 'object') return result
-  const carried = new Set(carryUnits.map(unit => unit.path))
+function withCarriedUnits(result, index) {
+  const units = angleCarryUnits('abcdef'[index])
+  if (units.length === 0 || !result || typeof result !== 'object') return result
+  const carried = new Set(units.map(unit => unit.path))
   const fresh = Array.isArray(result.reviewed_files) ? result.reviewed_files.filter(file => !carried.has(file)) : result.reviewed_files
-  return {...result, reviewed_files: fresh, carried_units: carryUnits, cross_file_fresh: true}
+  return {...result, reviewed_files: fresh, carried_units: units, cross_file_fresh: true}
 }
 function scopeDescription() {
   return {count: changed_file_count || changedFiles.length, line: `- DIFF_SHORTSTAT: ${diff_shortstat || '(not provided)'}`}
@@ -90,10 +99,11 @@ function scopeDescription() {
 const {count: changedFileCount, line: diffScopeLine} = scopeDescription()
 const refsDir = `${skill_dir}/references`
 
+const packetVersion = entity_type === 'bug' ? 3 : 2
 const FINDING_SCHEMA = {
   type: 'object',
   properties: {
-    review_contract_version: {type: 'integer', enum: [2]},
+    review_contract_version: {type: 'integer', enum: [packetVersion]},
     candidate_identity: {
       type: 'object',
       properties: {commit: {type: 'string'}, tree: {type: 'string'}, diff_sha256: {type: 'string'}, repair_plan_sha256: {type: 'string'}},
@@ -105,6 +115,7 @@ const FINDING_SCHEMA = {
         type: 'object',
         properties: {
           file:      { type: 'string' },
+          related_files: {type: 'array', items: {type: 'string'}},
           line:      { type: 'integer' },
           severity:  { type: 'string', enum: ['blocker', 'non-blocker'] },
           rule:      { type: 'string' },
@@ -114,7 +125,7 @@ const FINDING_SCHEMA = {
           evidence:  { type: 'string' },
           correction:{ type: 'string' },
         },
-        required: ['file', 'line', 'severity', 'rule', 'summary', 'diagnosis', 'impact', 'evidence'],
+        required: ['file', 'line', 'severity', 'rule', 'summary', 'diagnosis', 'impact', 'evidence', ...(packetVersion === 3 ? ['related_files'] : [])],
       },
     },
     reviewed_files: {
@@ -132,7 +143,7 @@ const CONSOLIDATION_SCHEMA = {
     decisions: {
       type: 'object',
       properties: {
-        review_contract_version: {type: 'integer', enum: [2]},
+        review_contract_version: {type: 'integer', enum: [packetVersion]},
         candidate_identity: FINDING_SCHEMA.properties.candidate_identity,
         reviewed_files: FINDING_SCHEMA.properties.reviewed_files,
         discoveries: {type: 'array', items: {
@@ -143,10 +154,10 @@ const CONSOLIDATION_SCHEMA = {
         findings: {type: 'array', items: {
           type: 'object',
           properties: {
-            file: {type: 'string'}, line: {type: 'integer'}, severity: {type: 'string'},
+            file: {type: 'string'}, related_files: {type: 'array', items: {type: 'string'}}, line: {type: 'integer'}, severity: {type: 'string'},
             rule: {type: 'string'}, summary: {type: 'string'}, diagnosis: {type: 'string'}, impact: {type: 'string', minLength: 1}, evidence: {type: 'string', minLength: 1}, disposition: {type: 'string'}, reason: {type: 'string'}, finding_id: {type: 'string'}, origin: {type: 'string', enum: [...'abcdef', 'consolidator']},
           },
-          required: ['file', 'line', 'severity', 'rule', 'summary', 'diagnosis', 'impact', 'evidence', 'disposition', 'reason'],
+          required: ['file', 'line', 'severity', 'rule', 'summary', 'diagnosis', 'impact', 'evidence', 'disposition', 'reason', ...(packetVersion === 3 ? ['related_files'] : [])],
         }},
       },
       required: ['review_contract_version', 'candidate_identity', 'findings'],
@@ -174,13 +185,16 @@ const ANGLE_FILES = {a: 'angle-a-bugs.md', b: 'angle-b-behavior.md', c: 'angle-c
 // using the values provided here. The .md files use DIFF_PATH / CHANGED_FILES /
 // PROJECT_ROOT as descriptive placeholders; agents substitute from this context.
 
-function preamble(angleFile, extraContext) {
+function preamble(angleFile, extraContext, label) {
+  const units = angleCarryUnits(label)
+  const carryContext = units.length ? `- CARRIED_PATHS: ${JSON.stringify(units.map(unit => unit.path))}\nTrace fresh cross-file effects into these paths.` : ""
   const standardsLine = coding_standards_path
     ? `- CODING_STANDARDS_PATH: ${coding_standards_path}  ← read this for any standards citation`
     : `- CODING_STANDARDS_PATH: (not found — do not claim standards violations; retain only independently evidenced impact)`
   return `CONTEXT (substitute these wherever the instructions say the placeholder name):
 - DIFF_PATH:      ${diff_path}
 ${comparisonContext}
+${carryContext}
 - CANDIDATE_COMMIT: ${candidate_commit}
 - CANDIDATE_TREE: ${candidate_tree}
 - DIFF_SHA256: ${diff_sha256}
@@ -190,13 +204,13 @@ ${fileList}
 - PROJECT_ROOT:   ${project_root || '.'}
 ${diffScopeLine}
 ${standardsLine}
-REVIEW_CONTRACT_VERSION: 2. Each finding must include impact: an affected user/caller, behavior, invariant, documented standard or maintenance operation, plus its concrete consequence and evidence. Omit preference-only comments. Preserve original blocker and refuting evidence when withdrawn; an authorized stylistic downgrade is report-only with zero edits and zero tracker writes.
+REVIEW_CONTRACT_VERSION: ${packetVersion}. Each finding must include impact: an affected user/caller, behavior, invariant, documented standard or maintenance operation, plus its concrete consequence and evidence. Omit preference-only comments. Preserve original blocker and refuting evidence when withdrawn; an authorized stylistic downgrade is report-only with zero edits and zero tracker writes.
 ${extraContext || ''}
 
 Your detailed review instructions are in: ${refsDir}/${angleFile}
 
 Read that file completely. Also read the canonical portable craft criteria via shark skill get quality workflows/review-code.md and shark skill get quality context/craft-rubric.md (or the corresponding extracted bundle files), and apply them within your angle. Then execute the review substituting the CONTEXT values above.
-Return ONLY a JSON object with candidate_identity {commit, tree, diff_sha256${entity_type === 'bug' ? ', repair_plan_sha256 (the 64 hex characters in the accepted plan revision)' : ''}}, a findings array and a reviewed_files array of every changed file you actually opened or inspected. No other text.`
+Set review_contract_version to ${packetVersion}. ${packetVersion === 3 ? 'For each finding include related_files: [] for a known single-file impact or every additional repository-relative impacted path.' : ''} Return ONLY a JSON object with candidate_identity {commit, tree, diff_sha256${entity_type === 'bug' ? ', repair_plan_sha256 (the 64 hex characters in the accepted plan revision)' : ''}}, a findings array and a reviewed_files array of every changed file you actually opened or inspected. No other text.`
 }
 
 // ─── Phase 1: Parallel review angles ────────────────────────────────────────
@@ -219,12 +233,12 @@ const specContext = buildSpecContext()
 let angleResults
 try {
   angleResults = await parallel([
-  () => agent(preamble('angle-a-bugs.md', specContext),                          { label: 'A: bugs + caller chains',  phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-b-behavior.md', specContext),                      { label: 'B: removed behavior + SOLID', phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-c-sibling.md', specContext),                       { label: 'C: cross-file + sibling',  phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-d-cleanup.md', specContext),                       { label: 'D: reuse + complexity',    phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-e-tests.md', specContext),            { label: 'E: tests + counter-factual', phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-f-standards.md', specContext),                     { label: 'F: standards crosswalk',   phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-a-bugs.md', specContext, 'a'),                          { label: 'A: bugs + caller chains',  phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-b-behavior.md', specContext, 'b'),                      { label: 'B: removed behavior + SOLID', phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-c-sibling.md', specContext, 'c'),                       { label: 'C: cross-file + sibling',  phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-d-cleanup.md', specContext, 'd'),                       { label: 'D: reuse + complexity',    phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-e-tests.md', specContext, 'e'),            { label: 'E: tests + counter-factual', phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-f-standards.md', specContext, 'f'),                     { label: 'F: standards crosswalk',   phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
   ])
 } catch (error) {
   return {report: `INCOMPLETE: specialist dispatch failed: ${String(error)}`, runner_mode: "incomplete", specialists_completed: "unknown", consolidator_completed: false, angle_results: null}
@@ -235,7 +249,9 @@ function validIdentity(identity) {
     identity.diff_sha256 === diff_sha256 && (entity_type !== 'bug' || identity.repair_plan_sha256 === repair_plan_sha256)
 }
 
-function validFinding(f) {
+function validFinding(f, version) {
+  if (version === 3 && (!validGitPath(f?.file) || !Array.isArray(f?.related_files) ||
+      !f.related_files.every(validGitPath) || new Set(f.related_files).size !== f.related_files.length)) return false
   return f && typeof f.file === 'string' && f.file.length > 0 && Number.isInteger(f.line) && f.line > 0 &&
     ['blocker', 'non-blocker'].includes(f.severity) &&
     ['rule', 'summary', 'diagnosis', 'impact', 'evidence'].every(k => typeof f[k] === 'string' && f[k].trim().length > 0)
@@ -254,7 +270,7 @@ function fileCoverageError(files) {
 const CREDIT_DIGEST = /^[0-9a-f]{64}$/
 
 function carriedUnitError(unit, delta, manifest, changed) {
-  if (!unit || unit.version !== 1 || unit.obligation !== 'file_local') return 'unsupported credit version or obligation'
+  if (!unit || ![1, 2].includes(unit.version) || unit.obligation !== 'file_local') return 'unsupported credit version or obligation'
   if (unit.dynamic_lookup !== false || !Array.isArray(unit.inputs)) return 'a closed input list without dynamic lookup is required'
   if (unit.predecessor_commit !== delta.predecessor_commit || !unit.predecessor_run_id || !CREDIT_DIGEST.test(String(unit.predecessor_operation_digest))) {
     return 'predecessor identity does not match the captured successor delta'
@@ -288,9 +304,9 @@ function angleCoverageError(result) {
 }
 
 function angleError(result) {
-  if (!result || result.review_contract_version !== 2) return 'missing or unsupported review contract version'
+  if (!result || ![2, 3].includes(result.review_contract_version)) return 'missing or unsupported review contract version'
   if (!validIdentity(result.candidate_identity)) return 'missing or incorrect candidate identity'
-  if (!Array.isArray(result.findings) || !result.findings.every(validFinding)) return 'malformed findings'
+  if (!Array.isArray(result.findings) || !result.findings.every(f => validFinding(f, result.review_contract_version))) return 'malformed findings'
   return angleCoverageError(result)
 }
 
@@ -309,7 +325,8 @@ for (const [index, label] of Array.from('abcdef').entries()) {
   if (error) errors.push(`angle ${label}: ${error}`)
   else completed++
 }
-if (completed !== 6 || angleResults.length !== 6) {
+if (new Set(angleResults.filter(Boolean).map(x => x.review_contract_version)).size > 1) errors.push('angle review contract versions differ')
+if (completed !== 6 || angleResults.length !== 6 || errors.length) {
   return {report: `INCOMPLETE: ${completed} of 6 specialist results were valid; consolidation was not run. ${errors.join(' ')}`,
     runner_mode: 'incomplete', specialists_completed: completed, consolidator_completed: false, angle_results: retainedAngles}
 }
@@ -345,7 +362,7 @@ ${specContext}
 Your detailed consolidation instructions are in: ${refsDir}/consolidator.md
 
 Read that file completely, then execute the consolidation and produce the compact-or-detailed markdown report it specifies.
-Return one JSON object with "report" (the Markdown report) and "decisions" (an object containing candidate_identity and findings). Each decision must include file, positive integer line, severity, rule, summary, diagnosis, impact, supporting evidence, disposition, and a nonempty reason. Give each specialist decision a unique finding_id, its lowercase originating angle in origin, and the original evidence. Mark new consolidator findings with origin "consolidator". Every raw finding must have its own matching decision; use disposition "refuted" only when evidence disproves it. If the report uses a FINDING_DETAIL footer, its F-number must match the retained decision's finding_id and its severity and disposition must match. A clean PASS cannot retain an unrefuted finding. Use an empty findings array only when no findings exist. The candidate_identity must include commit, tree, diff_sha256${entity_type === 'bug' ? ', and repair_plan_sha256' : ''}.`
+Set review_contract_version to ${packetVersion}. ${packetVersion === 3 ? 'Copy each finding\'s exact related_files array; use [] only for known single-file impact.' : ''} Return one JSON object with "report" (the Markdown report) and "decisions" (an object containing candidate_identity and findings). Each decision must include file, positive integer line, severity, rule, summary, diagnosis, impact, supporting evidence, disposition, and a nonempty reason. Give each specialist decision a unique finding_id, its lowercase originating angle in origin, and the original evidence. Mark new consolidator findings with origin "consolidator". Every raw finding must have its own matching decision; use disposition "refuted" only when evidence disproves it. If the report uses a FINDING_DETAIL footer, its F-number must match the retained decision's finding_id and its severity and disposition must match. A clean PASS cannot retain an unrefuted finding. Use an empty findings array only when no findings exist. The candidate_identity must include commit, tree, diff_sha256${entity_type === 'bug' ? ', and repair_plan_sha256' : ''}.`
 }
 const consolidatorPreamble = makeConsolidatorPreamble()
 
@@ -360,8 +377,8 @@ function consolidationFields(value) {
 }
 const {report, decisions} = consolidationFields(consolidation)
 
-function validDecision(f) {
-  return validFinding(f) && ['disposition', 'reason'].every(k => typeof f[k] === 'string' && f[k].trim().length > 0) &&
+function validDecision(f, version) {
+  return validFinding(f, version) && ['disposition', 'reason'].every(k => typeof f[k] === 'string' && f[k].trim().length > 0) &&
     (f.severity !== 'nit' || f.disposition === 'report-only') &&
     !(f.severity === 'blocker' && f.disposition === 'refuted' && /\bnot\s+refuted\b/i.test(f.reason))
 }
@@ -371,9 +388,9 @@ function findingKey(f) {
 }
 
 function validDecisionSet(value) {
-  if (!value || value.review_contract_version !== 2 || !validIdentity(value.candidate_identity) || !Array.isArray(value.findings)) return false
+  if (!value || ![2, 3].includes(value.review_contract_version) || !validIdentity(value.candidate_identity) || !Array.isArray(value.findings)) return false
   if (value.reviewed_files !== undefined && fileCoverageError(value.reviewed_files)) return false
-  return value.findings.every(validDecision)
+  return value.findings.every(f => validDecision(f, value.review_contract_version))
 }
 
 function validReport(body) {
@@ -418,7 +435,7 @@ function indexDecision(decision, remaining, ids) {
   return ''
 }
 
-function matchObservation(finding, remaining, uniqueSite, verdict) {
+function matchObservation(finding, remaining, uniqueSite, verdict, version) {
   const site = findingKey(finding)
   let key = decisionKey(site, finding.origin, finding.evidence)
   if (!remaining.has(key) && uniqueSite) key = decisionKey(site, '', '')
@@ -426,6 +443,7 @@ function matchObservation(finding, remaining, uniqueSite, verdict) {
   if (!decision || decision.evidence !== finding.evidence) {
     return 'angle ' + finding.origin + ' has no matching decision for its observation at ' + JSON.stringify(finding.file) + ':' + finding.line
   }
+  if (version === 3 && (finding.related_files.length !== decision.related_files.length || finding.related_files.some(p => !decision.related_files.includes(p)))) return 'raw and consolidated finding scope differ'
   remaining.delete(key)
   if (verdict.startsWith('PASS') && finding.severity === 'blocker') {
     const resolved = decision.severity === 'blocker' ? decision.disposition === 'refuted' :
@@ -435,7 +453,7 @@ function matchObservation(finding, remaining, uniqueSite, verdict) {
   return ''
 }
 
-function sourceDecisionError(values, raw, verdict) {
+function sourceDecisionError(values, raw, verdict, version) {
   const counts = new Map()
   for (const finding of raw) {
     const site = findingKey(finding)
@@ -448,7 +466,7 @@ function sourceDecisionError(values, raw, verdict) {
     if (error) return error
   }
   for (const finding of raw) {
-    const error = matchObservation(finding, remaining, counts.get(findingKey(finding)) === 1, verdict)
+    const error = matchObservation(finding, remaining, counts.get(findingKey(finding)) === 1, verdict, version)
     if (error) return error
   }
   for (const decision of remaining.values()) {
@@ -485,11 +503,12 @@ function validConsolidation(body, value) {
 
 // Returns why a consolidation cannot be accepted, or an empty string.
 function consolidationProblem(body, value, raw) {
+  if (value && value.review_contract_version !== angleResults[0].review_contract_version) return 'angle and decision review contract versions differ'
   if (!validConsolidation(body, value)) {
     const coverage = value && Object.hasOwn(value, 'reviewed_files') && fileCoverageError(value.reviewed_files)
     return coverage || 'missing or malformed report.'
   }
-  return sourceDecisionError(value.findings, raw, reportVerdict(body))
+  return sourceDecisionError(value.findings, raw, reportVerdict(body), value.review_contract_version)
 }
 
 function incomplete(reason, extra) {

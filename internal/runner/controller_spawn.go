@@ -4,6 +4,9 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"os"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -56,8 +59,16 @@ func (c *RunController) handleSpawnAgent(
 	if opts.DryRun {
 		return c.dryRunAction(ctx, stage.stageRun, nextInfo, action, "post_dispatch")
 	}
+	var captureErr error
+	stage, input, captureErr = c.prepareCaptureDispatch(ctx, stage, input)
+	if captureErr != nil {
+		return stage.fail(ctx, "review_capture", captureErr.Error())
+	}
+	previewCleanupAttempted := false
+	defer cleanupDispatchPreview(input.ReviewPreviewPath, &previewCleanupAttempted)
 
 	run, ok := c.dispatchAgent(ctx, stage, dispatcher, input)
+	cleanupDispatchPreview(input.ReviewPreviewPath, &previewCleanupAttempted)
 	if !ok {
 		return stageOutcome{done: true}
 	}
@@ -81,6 +92,23 @@ func (c *RunController) handleSpawnAgent(
 		return c.handleTransitionlessDispatch(ctx, stage, stepInfo, run.result, postInfo)
 	}
 	return c.applyDispatchResult(ctx, stage, stepInfo, postInfo, run)
+}
+
+func cleanupDispatchPreview(path string, attempted *bool) {
+	if *attempted {
+		return
+	}
+	*attempted = true
+	removeDispatchPreview(path)
+}
+
+func removeDispatchPreview(path string) {
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("run.review_preview.cleanup_failed", "path", path, "error", err)
+	}
 }
 
 func (c *RunController) handleTransitionlessDispatch(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, dispatchResult *DispatchResult, postInfo *services.NextStatusInfo) stageOutcome {
@@ -121,14 +149,16 @@ func (c *RunController) prepareDispatch(ctx context.Context, stage spawnStage, s
 		return nil, DispatchInput{}, false
 	}
 	return dispatcher, DispatchInput{
-		Instruction:    prompt,
-		ResultContract: dispatchResultContract(stepInfo),
-		WorkingDir:     stage.opts.WorkingDir,
-		EntityKey:      stage.key,
-		EntityType:     stage.opts.EntityType,
-		Status:         stage.status,
-		AgentType:      stage.action.AgentType,
-		Model:          stage.action.Model,
+		Instruction:        prompt,
+		ResultContract:     dispatchResultContract(stepInfo),
+		WorkingDir:         stage.opts.WorkingDir,
+		CandidatePathsFile: stage.opts.CandidatePathsFile,
+		ReviewUnitsFile:    stage.opts.ReviewUnitsFile,
+		EntityKey:          stage.key,
+		EntityType:         stage.opts.EntityType,
+		Status:             stage.status,
+		AgentType:          stage.action.AgentType,
+		Model:              stage.action.Model,
 	}, true
 }
 

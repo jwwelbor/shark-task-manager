@@ -352,7 +352,7 @@ def _validate_scope_diff(scope, base_commit, diff_path, root, candidate):
         raise ValueError("scope manifest does not match candidate")
     if "successor_delta" in scope:
         claimed = scope["successor_delta"]
-        if not isinstance(claimed, dict) or successor_delta(root, base_commit, claimed.get("predecessor_commit"), candidate) != claimed:
+        if not isinstance(claimed, dict) or successor_delta(root, base_commit, claimed.get("predecessor_commit"), candidate, allow_siblings=bool(scope.get("source_snapshot"))) != claimed:
             raise ValueError("successor delta does not match the frozen Git comparison")
     return diff
 
@@ -428,7 +428,7 @@ def _validate_source_root(scope, reviewed_root, expected_source_root):
         raise ValueError("review source root does not match trusted source")
 
 
-def validate_scope(scope: dict[str, object], base_commit: str, diff_path: str, expected_root: str, expected_source_root: str, expected_shark_root: str | None = None, captured: dict | None = None) -> dict[str, object]:
+def validate_scope(scope: dict[str, object], base_commit: str, diff_path: str, expected_root: str, expected_source_root: str, expected_shark_root: str | None = None, captured: dict | None = None, parent_capture: bool = False) -> dict[str, object]:
     """Validate the frozen manifest and candidate before accepting a review."""
     root = scope["project_root"]
     if Path(root).resolve(strict=True) != Path(expected_root).resolve(strict=True):
@@ -445,10 +445,43 @@ def validate_scope(scope: dict[str, object], base_commit: str, diff_path: str, e
         raise ValueError("isolated snapshot lacks source metadata")
     if source:
         _validate_snapshot_metadata(source, marker, root, candidate, tree, expected_runtime)
-        _validate_snapshot_content(source, tree)
+        if parent_capture:
+            parents = _scope_git(root, "rev-list", "--parents", "-n", "1", candidate).decode().split()
+            if parents != [candidate, source["source_commit"]]:
+                raise ValueError("snapshot parent differs from captured source")
+            try:
+                _validate_snapshot_content(source, tree)
+                drift = False
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                drift = True
+            if captured is not None:
+                captured["source_drift"] = drift
+        else:
+            _validate_snapshot_content(source, tree)
     if captured is not None:
         captured["diff"] = diff
     return scope
+
+
+def _parent_capture_matches(scope_bytes, scope):
+    scope_path = os.environ.get("REVIEW_PARENT_CAPTURE_SCOPE")
+    receipt_path = os.environ.get("REVIEW_PARENT_CAPTURE_RECEIPT")
+    if not scope_path and not receipt_path:
+        return False
+    if not scope_path or not receipt_path:
+        raise ValueError("parent capture binding is incomplete")
+    if read_review_file(scope_path, 32 * 1024 * 1024) != scope_bytes:
+        raise ValueError("parent capture scope differs")
+    receipt = json.loads(read_review_file(receipt_path, 2 * 1024 * 1024))
+    source = scope.get("source_snapshot") or {}
+    expected = {"scope_digest": hashlib.sha256(scope_bytes).hexdigest(),
+                "candidate_commit": scope.get("candidate_commit"), "candidate_tree": scope.get("candidate_tree"),
+                "baseline": scope.get("base_commit"), "plan_digest": scope.get("repair_plan_sha256"),
+                "candidate_root": scope.get("project_root"), "source_root": source.get("source_root"),
+                "source_commit": source.get("source_commit")}
+    if receipt.get("version") != 1 or any(receipt.get(key) != value for key, value in expected.items()):
+        raise ValueError("parent capture receipt differs")
+    return True
 
 
 def bind_scope(metadata: dict[str, object], args: argparse.Namespace) -> str | None:
@@ -460,7 +493,11 @@ def bind_scope(metadata: dict[str, object], args: argparse.Namespace) -> str | N
         scope_bytes = read_review_file(args.scope_file, 32 * 1024 * 1024)
         scope = json.loads(scope_bytes.decode("utf-8"))
         captured = {}
-        validate_scope(scope, args.base_commit, args.diff_path, args.project_root, args.source_root, args.shark_project_root, captured)
+        parent_capture = _parent_capture_matches(scope_bytes, scope)
+        validate_scope(scope, args.base_commit, args.diff_path, args.project_root, args.source_root, args.shark_project_root, captured, parent_capture)
+        if parent_capture:
+            metadata["_parent_scope_bytes"] = scope_bytes
+            metadata["source_drift"] = captured.get("source_drift", False)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         metadata["runner_mode"] = "incomplete"
         metadata["verdict"] = "INCOMPLETE"
@@ -517,7 +554,7 @@ _CREDIT_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def _check_carried_unit(unit, delta, manifest, changed):
-    if not isinstance(unit, dict) or unit.get("version") != 1 or unit.get("obligation") != "file_local":
+    if not isinstance(unit, dict) or type(unit.get("version")) is not int or unit.get("version") not in (1, 2) or unit.get("obligation") != "file_local":
         raise ValueError("unsupported credit version or obligation")
     inputs = unit.get("inputs")
     if unit.get("dynamic_lookup") is not False or not isinstance(inputs, list):
@@ -562,7 +599,7 @@ def _check_angle_coverage(result, scope):
 
 
 def _angle_findings(name, result, scope):
-    if not isinstance(result, dict) or result.get("review_contract_version") != 2:
+    if not isinstance(result, dict) or result.get("review_contract_version") not in (2, 3):
         raise ValueError(f"angle {name} uses an unsupported review contract")
     identity = result.get("candidate_identity") if isinstance(result, dict) else None
     if not _matching_identity(identity, scope):
@@ -577,6 +614,8 @@ def _angle_findings(name, result, scope):
     for finding in findings:
         if not _valid_finding(finding, ("file", "rule", "summary", "diagnosis")):
             raise ValueError(f"angle {name} has malformed finding")
+        if result["review_contract_version"] == 3:
+            _validate_finding_scope(finding)
     return findings
 
 
@@ -595,7 +634,18 @@ def inspect_angle_packets(data, scope):
             errors.append(str(exc))
     if set(packets).difference("abcdef"):
         errors.append("unexpected specialist identity")
+    versions = {packet.get("review_contract_version") for packet in packets.values() if isinstance(packet, dict)}
+    if len(versions) > 1:
+        errors.append("angle review contract versions differ")
     return findings, completed, errors
+
+
+def _validate_finding_scope(finding):
+    if not isinstance(finding, dict) or not isinstance(finding.get("related_files"), list):
+        raise ValueError("related_files must be an explicit array")
+    _check_reviewed_files([finding.get("file"), *finding["related_files"]], [])
+    if len(set(finding["related_files"])) != len(finding["related_files"]):
+        raise ValueError("related_files contains duplicate paths")
 
 
 def _valid_site(item):
@@ -681,7 +731,7 @@ def _index_decisions(findings, verdict, cli):
     return indexed
 
 
-def _check_raw_findings(raw_findings, by_key, verdict):
+def _check_raw_findings(raw_findings, by_key, verdict, version=2):
     counts = Counter(_finding_key(finding) for finding in raw_findings)
     remaining = by_key.copy()
     for finding in raw_findings:
@@ -692,6 +742,8 @@ def _check_raw_findings(raw_findings, by_key, verdict):
             decision = remaining.pop((site, "", ""), None)
         if decision is None or decision["evidence"] != finding["evidence"]:
             raise ValueError(f"angle {origin} raw finding has no explicit disposition matching its observation at {site[0]!r}:{site[1]}")
+        if version == 3 and set(finding["related_files"]) != set(decision["related_files"]):
+            raise ValueError("raw and consolidated finding scope differ")
         if verdict.upper().startswith("PASS") and finding["severity"] == "blocker" and not _resolved_raw_blocker(decision, verdict):
             raise ValueError("raw blocker has no refutation or justified downgrade")
     for (site, origin, _), decision in remaining.items():
@@ -711,8 +763,8 @@ def validate_review_decisions(decisions: object, scope: dict[str, object], raw_f
     """Bind explicit dispositions to the candidate and every reported blocker."""
     if not isinstance(decisions, dict) or not isinstance(decisions.get("candidate_identity"), dict):
         raise ValueError("review decisions require candidate identity")
-    if decisions.get("review_contract_version") != 2:
-        raise ValueError("review decisions require impact-based contract version 2")
+    if decisions.get("review_contract_version") not in (2, 3):
+        raise ValueError("review decisions require impact-based contract version 2 or 3")
     if not _matching_identity(decisions["candidate_identity"], scope):
         raise ValueError("review decisions identify a different candidate or plan")
     if require_reviewed_files or "reviewed_files" in decisions:
@@ -720,8 +772,12 @@ def validate_review_decisions(decisions: object, scope: dict[str, object], raw_f
     findings = decisions.get("findings")
     if not isinstance(findings, list):
         raise ValueError("review decisions require a findings array")
+    version = decisions["review_contract_version"]
+    if version == 3:
+        for finding in [*findings, *raw_findings]:
+            _validate_finding_scope(finding)
     by_key = _index_decisions(findings, verdict, require_reviewed_files)
-    _check_raw_findings(raw_findings, by_key, verdict)
+    _check_raw_findings(raw_findings, by_key, verdict, version)
     if verdict.upper() == "PASS-WITH-TRIAGE" and not any(
         f["disposition"] not in {"excluded", "refuted"} for f in findings
     ):
@@ -797,6 +853,8 @@ def _report_header(metadata: dict[str, object], branch: str = "unknown") -> str:
         f"**Requested model:** `{requested if requested is not None else 'unknown'}` · **Verified effective model:** `{_display(metadata, 'effective_model', 'unknown')}` · **Verified effective route:** `{_display(metadata, 'effective_provider', 'unknown')}/{_display(metadata, 'effective_model', 'unknown')}`",
         f"**Verdict:** {metadata['verdict']}",
     ]
+    if "source_drift" in metadata:
+        fields.insert(-1, f"**Source drift since frozen capture:** {'yes' if metadata['source_drift'] else 'no'}")
     if metadata.get("material_impacts_sha256") and metadata.get("material_dispositions_sha256"):
         fields.insert(-1, f"**Expected material impacts SHA-256:** `{metadata['material_impacts_sha256']}` · **Material dispositions SHA-256:** `{metadata['material_dispositions_sha256']}`")
     return "# Overall Code Review\n\n" + "\n".join(fields) + "\n\n---\n\n"
@@ -880,7 +938,9 @@ def persist_report(path: Path, body: str, metadata: dict[str, object], branch: s
             _write_new_bytes(retained_diff, metadata.pop("_diff_bytes"))
             retained["diff_path"] = str(retained_diff.resolve())
             retained_scope = Path(str(path) + ".scope.json")
-            data = (json.dumps(retained, indent=2) + "\n").encode("utf-8")
+            data = metadata.pop("_parent_scope_bytes", None)
+            if data is None:
+                data = (json.dumps(retained, indent=2) + "\n").encode("utf-8")
             _write_new_bytes(retained_scope, data)
             metadata["retained_scope"] = str(retained_scope.resolve())
             metadata["scope_sha256"] = hashlib.sha256(data).hexdigest()
@@ -1160,16 +1220,23 @@ def _record_angle_count(args, metadata, completed, errors):
 
 def _attach_carry_plan(data, plan_bytes):
     """Parent-supplied file-local credit: the host, not the reviewer, attaches it."""
-    units = json.loads(plan_bytes.decode("utf-8"))
-    if not isinstance(units, list) or not units or not all(isinstance(u, dict) for u in units):
-        raise ValueError("carry plan must be a nonempty list of units")
-    carried = {u.get("path") for u in units}
+    plan = json.loads(plan_bytes.decode("utf-8"))
+    if isinstance(plan, dict) and "carry_units" in plan:
+        plan = plan["carry_units"]
+    if isinstance(plan, list):
+        plan = {name: plan for name in "abcdef"}
+    if not isinstance(plan, dict) or any(name not in "abcdef" or not isinstance(units, list) or not all(isinstance(u, dict) for u in units) for name, units in plan.items()):
+        raise ValueError("carry plan must contain per-angle unit lists")
     packets = json.loads(data.decode("utf-8"))
     if not isinstance(packets, dict):
         raise ValueError("expected an object keyed by specialist a through f")
     for name, packet in packets.items():
         if not isinstance(packet, dict) or not packet:
             continue
+        units = plan.get(name, [])
+        if not units:
+            continue
+        carried = {u.get("path") for u in units}
         files = packet.get("reviewed_files")
         fresh = [f for f in files if f not in carried] if isinstance(files, list) else files
         packets[name] = {**packet, "reviewed_files": fresh, "carried_units": units, "cross_file_fresh": True}
@@ -1215,6 +1282,10 @@ def _writer_decisions(args, metadata, scope_error, findings, body):
         # the exact declared paths that failed coverage validation.
         metadata["_decisions"] = decisions
         is_six = args.runner_mode in {"canonical-six-angle", "dispatched-six-angle"}
+        if is_six and metadata.get("_angle_bytes"):
+            packets = json.loads(metadata["_angle_bytes"].decode("utf-8"))
+            if any(packet.get("review_contract_version") != decisions.get("review_contract_version") for packet in packets.values() if isinstance(packet, dict)):
+                raise ValueError("angle and decision review contract versions differ")
         validate_review_decisions(
             decisions,
             metadata["_scope"],
@@ -1222,6 +1293,7 @@ def _writer_decisions(args, metadata, scope_error, findings, body):
             args.verdict,
             require_reviewed_files=not is_six,
         )
+        metadata["review_contract_version"] = decisions["review_contract_version"]
         _require_finding_decision(body, decisions)
         if is_six and metadata.get("_angle_bytes"):
             check_discoveries(decisions, json.loads(metadata["_angle_bytes"].decode("utf-8")), metadata["_scope"])
@@ -1448,7 +1520,8 @@ def main() -> int:
     if args.command == "validate-scope":
         try:
             scope = json.loads(read_review_file(args.scope_file, 32 * 1024 * 1024).decode("utf-8"))
-            validate_scope(scope, scope["base_commit"], scope["diff_path"], args.project_root, args.source_root, args.shark_project_root)
+            parent_capture = _parent_capture_matches(read_review_file(args.scope_file, 32 * 1024 * 1024), scope)
+            validate_scope(scope, scope["base_commit"], scope["diff_path"], args.project_root, args.source_root, args.shark_project_root, parent_capture=parent_capture)
         except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             print(json.dumps({"valid": False, "error": str(exc)}))
             return 2

@@ -121,8 +121,14 @@ func (f *creditFixture) packet(edit func(*bugAngle)) []byte {
 }
 
 func (f *creditFixture) check(packet []byte, credit *bugCredit) error {
-	req := gatepersist.Request{EntityKey: "B001", EntityType: models.EntityTypeBug, RunDir: filepath.Join(f.root, ".shark", "runs", "current")}
-	return validateBugReviewAnglesWith(packet, f.scope, &bugReviewDecisionIndex{byFinding: map[bugFindingKey]bugReviewDecision{}}, "PASS", credit.verifier(context.Background(), req, f.scope))
+	req := f.fixtureCurrentCapture(packet)
+	var angles map[string]bugAngle
+	require.NoError(f.t, json.Unmarshal(packet, &angles))
+	var units []bugCarriedUnit
+	for _, angle := range angles {
+		units = append(units, angle.CarriedUnits...)
+	}
+	return validateBugReviewAnglesWith(packet, f.scope, &bugReviewDecisionIndex{byFinding: map[bugFindingKey]bugReviewDecision{}}, "PASS", credit.verifier(context.Background(), req, f.scope, units))
 }
 
 func (f *creditFixture) credit(endID int64) *bugCredit {
@@ -144,6 +150,29 @@ func TestBugCarriedCreditRequiresVerifiedPredecessorAndUnchangedLeaf(t *testing.
 	require.ErrorContains(t, f.check(f.packet(func(a *bugAngle) { a.CarriedUnits[0].Path = "leaf-b.md"; a.ReviewedFiles = reviewGitPaths{"leaf-a.md"} }), f.credit(0)), "changed since the predecessor")
 	require.ErrorContains(t, f.check(f.packet(func(a *bugAngle) { a.CarriedUnits[0].Inputs = reviewGitPaths{"leaf-b.md"} }), f.credit(0)), "declared input")
 	require.ErrorContains(t, f.check(f.packet(func(a *bugAngle) { *a.CarriedUnits[0].DynamicLookup = true }), f.credit(0)), "closed input list")
+}
+
+func TestReviewReportsAllFreshAndCarriedCoverageGaps(t *testing.T) {
+	f := newCreditFixture(t, nil)
+	var angles map[string]bugAngle
+	require.NoError(t, json.Unmarshal(f.packet(nil), &angles))
+	a := angles["a"]
+	a.ReviewedFiles = reviewGitPaths{}
+	angles["a"] = a
+	packet, err := json.Marshal(angles)
+	require.NoError(t, err)
+	verify := func(angle string, _ bugCarriedUnit) error {
+		if angle == "b" {
+			return fmt.Errorf("predecessor unavailable")
+		}
+		return nil
+	}
+	err = validateBugReviewAnglesWith(packet, f.scope, &bugReviewDecisionIndex{byFinding: map[bugFindingKey]bugReviewDecision{}}, "PASS", verify)
+	require.ErrorContains(t, err, "angle a: coverage incomplete: missing")
+	require.ErrorContains(t, err, "leaf-b.md")
+	require.ErrorContains(t, err, "angle b: carried unit")
+	require.ErrorContains(t, err, "leaf-a.md")
+	require.ErrorContains(t, err, "predecessor unavailable")
 }
 
 func TestBugCarriedCreditRejectsInterruptedHistoryAndUndeclaredTreeChange(t *testing.T) {
