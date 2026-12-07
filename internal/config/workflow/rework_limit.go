@@ -53,10 +53,16 @@ func (w *WorkflowConfig) ResolveReworkLimit(status string) (int, error) {
 	if w == nil {
 		return DefaultReworkLimit, nil
 	}
-	if st := w.stepFor(status); st != nil && st.ReworkLimit != nil {
+	if st := w.stepFor(status); st != nil && (st.reworkLimitPresent || st.ReworkLimit != nil) {
+		if st.ReworkLimit == nil {
+			return 0, fmt.Errorf("step %q rework_limit must be a positive integer, got null", status)
+		}
 		return st.ReworkLimit.resolve(fmt.Sprintf("step %q", status))
 	}
-	if w.ReworkLimit != nil {
+	if w.reworkLimitPresent || w.ReworkLimit != nil {
+		if w.ReworkLimit == nil {
+			return 0, fmt.Errorf("workflow rework_limit must be a positive integer, got null")
+		}
 		return w.ReworkLimit.resolve("workflow")
 	}
 	return DefaultReworkLimit, nil
@@ -71,7 +77,10 @@ func (w *WorkflowConfig) stepFor(status string) *Step {
 
 // validateReworkLimits reports the first invalid workflow or step rework_limit.
 func validateReworkLimits(w *WorkflowConfig) error {
-	if w.ReworkLimit != nil {
+	if w.reworkLimitPresent || w.ReworkLimit != nil {
+		if w.ReworkLimit == nil {
+			return &WorkflowValidationError{Message: "workflow rework_limit must be a positive integer, got null", Fix: "set rework_limit to a positive integer or remove it to use the default of 3"}
+		}
 		if _, err := w.ReworkLimit.resolve("workflow"); err != nil {
 			return &WorkflowValidationError{Message: err.Error(), Fix: "set rework_limit to a positive integer or remove it to use the default of 3"}
 		}

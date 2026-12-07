@@ -222,122 +222,13 @@ func TestDefaultDispatchersUseSharedProviderAliases(t *testing.T) {
 	}
 }
 
-func TestRunRoutePreflightSkipsNonWorkerControlActions(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		action    string
-		wantClaim bool
-	}{
-		{name: "pause", action: config.ActionPause},
-		{name: "wait_for_triage", action: config.ActionWaitForTriage},
-		{name: "archive", action: config.ActionArchive},
-		{name: "advance_status", action: config.ActionAdvanceStatus, wantClaim: true},
-		{name: "cascade", action: config.ActionCascade, wantClaim: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			claims := &mockRunClaimService{}
-			withRunClaimSvcOverride(t, claims)
-			actions := &config.MockActionService{GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
-				return &config.OrchestratorAction{Action: tc.action}, nil
-			}}
-			lease, block, _, err := acquireRunLeaseForRunnableAction(
-				context.Background(), fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "waiting"}},
-				actions, nil, "task", "E01-F01-001", false, services.HarnessIdentity{}, map[string]runner.AgentDispatcher{},
-			)
-			if err != nil {
-				t.Fatalf("control-flow action unexpectedly required provider preflight: %v", err)
-			}
-			if block != nil || (lease != nil) != tc.wantClaim || len(claims.claims) != boolInt(tc.wantClaim) {
-				t.Fatalf("lease=%#v block=%#v claims=%d, want claim=%v", lease, block, len(claims.claims), tc.wantClaim)
-			}
-			if lease != nil {
-				defer func() { _ = lease.Release("test") }()
-			}
-		})
-	}
-}
-
-func boolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
-}
-
-func TestRunRoutePreflightSkipsProviderInDryRun(t *testing.T) {
-	var events []string
-	claims := &routePreflightClaimService{mockRunClaimService: &mockRunClaimService{}, events: &events}
-	withRunClaimSvcOverride(t, claims)
-	dispatcher := &routePreflightDispatcher{events: &events, preflightErr: errors.New("provider unavailable")}
+func TestRunRoutePreflightSkipsNonDispatchActions(t *testing.T) {
+	claims := &mockRunClaimService{}
 	actions := &config.MockActionService{GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
-		return &config.OrchestratorAction{Action: config.ActionSpawnAgent, Provider: "alias", Model: "model-x"}, nil
+		return &config.OrchestratorAction{Action: config.ActionPause}, nil
 	}}
-	lease, block, _, err := acquireRunLeaseForRunnableAction(
-		context.Background(), fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "development"}},
-		actions, nil, "task", "E01-F01-001", true, services.HarnessIdentity{}, map[string]runner.AgentDispatcher{"alias": dispatcher},
-	)
-	if err != nil || lease != nil || block != nil || len(claims.claims) != 0 || len(events) != 0 {
-		t.Fatalf("dry-run performed route preflight or claim: lease=%#v block=%#v claims=%d events=%v err=%v", lease, block, len(claims.claims), events, err)
-	}
-}
-
-func TestCheckOrResumePreflightsWithoutAcquiringNewLease(t *testing.T) {
-	var events []string
-	claims := &routePreflightClaimService{mockRunClaimService: &mockRunClaimService{}, events: &events}
-	withRunClaimSvcOverride(t, claims)
-	dispatcher := &routePreflightDispatcher{events: &events, preflightErr: errors.New("provider unavailable")}
-	actions := &config.MockActionService{GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
-		return &config.OrchestratorAction{Action: config.ActionCheckOrResume, Provider: "alias", Model: "model-x"}, nil
-	}}
-	lease, block, _, err := acquireRunLeaseForRunnableAction(
-		context.Background(), fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "code_review"}},
-		actions, nil, "task", "T-E01-F01-001", false, services.HarnessIdentity{}, map[string]runner.AgentDispatcher{"alias": dispatcher},
-	)
-	if err == nil || lease != nil || block != nil || len(claims.claims) != 0 {
-		t.Fatalf("check_or_resume must preflight without taking a new lease: lease=%#v block=%#v claims=%d err=%v", lease, block, len(claims.claims), err)
-	}
-	if strings.Join(events, ",") != "preflight" || dispatcher.preflightModel != "model-x" {
-		t.Fatalf("check_or_resume preflight events=%v model=%q", events, dispatcher.preflightModel)
-	}
-}
-
-func TestCascadeChildPreflightsItsActualWorkerRoute(t *testing.T) {
-	var events []string
-	claims := &routePreflightClaimService{mockRunClaimService: &mockRunClaimService{}, events: &events}
-	withRunClaimSvcOverride(t, claims)
-	dispatcher := &routePreflightDispatcher{events: &events}
-	actions := &config.MockActionService{GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
-		return &config.OrchestratorAction{Action: config.ActionSpawnAgent, Provider: "alias", Model: "model-x"}, nil
-	}}
-	lease, block, _, err := acquireCascadeChildLease(
-		context.Background(), fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "development"}},
-		actions, nil, "task", "E01-F01-001", runner.RunOptions{}, map[string]runner.AgentDispatcher{"alias": dispatcher},
-	)
-	if err != nil || lease == nil || block != nil || len(claims.claims) != 1 {
-		t.Fatalf("cascade child worker route was not leased: lease=%#v block=%#v claims=%d err=%v", lease, block, len(claims.claims), err)
-	}
-	defer func() { _ = lease.Release("test") }()
-	if dispatcher.preflightModel != "model-x" || strings.Join(events, ",") != "preflight,claim" {
-		t.Fatalf("cascade child events=%v preflight model=%q", events, dispatcher.preflightModel)
-	}
-}
-
-func TestWorkflowActionLaunchesWorkerMatchesController(t *testing.T) {
-	for _, tc := range []struct {
-		action string
-		want   bool
-	}{
-		{action: config.ActionSpawnAgent, want: true},
-		{action: config.ActionCheckOrResume, want: true},
-		{action: config.ActionCascade},
-		{action: config.ActionAdvanceStatus},
-		{action: config.ActionPause},
-		{action: config.ActionArchive},
-	} {
-		t.Run(tc.action, func(t *testing.T) {
-			if got := workflowActionLaunchesWorker(&config.OrchestratorAction{Action: tc.action}); got != tc.want {
-				t.Fatalf("workflowActionLaunchesWorker(%q)=%v, want %v", tc.action, got, tc.want)
-			}
-		})
+	lease, block, _, err := acquireRunLeaseForRunnableAction(context.Background(), fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "waiting"}}, actions, nil, "task", "E01-F01-001", false, services.HarnessIdentity{}, map[string]runner.AgentDispatcher{})
+	if err != nil || lease != nil || block != nil || len(claims.claims) != 0 {
+		t.Fatalf("pause preflight lease=%#v block=%#v claims=%d err=%v", lease, block, len(claims.claims), err)
 	}
 }

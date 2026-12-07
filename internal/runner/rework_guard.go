@@ -65,11 +65,21 @@ func (c *RunController) observeRework(ctx context.Context, route reworkRoute) bo
 	if c.reworkRecorder != nil {
 		c.reworkRecorder(observation.key)
 	}
-	if route.gate && c.goalPhaseChange(opts.EntityType, route.stage.status, route.applied) {
-		guard.pause = PauseReasonGoalPhaseChange
-		stop := ReworkStop{Gate: route.stage.status, Status: route.applied}.paused(PauseReasonGoalPhaseChange)
-		guard.stop = &stop
-		return true
+	if route.gate {
+		goalChange, phaseErr := c.goalPhaseChange(opts.EntityType, route.stage.status, route.applied)
+		if phaseErr != nil {
+			evidence := &evidenceError{"goal phase metadata is missing or indeterminate", phaseErr}
+			guard.pause = PauseReasonUnknownEvidence
+			stop := unknownEvidenceStop(ReworkStop{Gate: route.stage.status, Status: route.applied}, evidence, string(opts.EntityType), route.stage.key)
+			guard.stop = &stop
+			return true
+		}
+		if goalChange {
+			guard.pause = PauseReasonGoalPhaseChange
+			stop := ReworkStop{Gate: route.stage.status, Status: route.applied}.paused(PauseReasonGoalPhaseChange)
+			guard.stop = &stop
+			return true
+		}
 	}
 	observation.candidate, guard.failure = c.candidateIdentity(ctx, opts, guard.pin)
 	if guard.failure != nil {

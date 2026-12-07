@@ -49,15 +49,12 @@ func (c *RunController) handleSpawnAgent(
 		action:   action, stageN: stageN, transcriptDisabled: transcriptDisabled,
 	}
 
-	if opts.DryRun {
-		if _, ok := c.dispatchPrompt(ctx, stage, vars); !ok {
-			return stageOutcome{done: true}
-		}
-		return c.dryRunAction(ctx, stage.stageRun, nextInfo, action, "post_dispatch")
-	}
 	dispatcher, input, ok := c.prepareDispatch(ctx, stage, stepInfo, vars)
 	if !ok {
 		return stageOutcome{done: true}
+	}
+	if opts.DryRun {
+		return c.dryRunAction(ctx, stage.stageRun, nextInfo, action, "post_dispatch")
 	}
 
 	run, ok := c.dispatchAgent(ctx, stage, dispatcher, input)

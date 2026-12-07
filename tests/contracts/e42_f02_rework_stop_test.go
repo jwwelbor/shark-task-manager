@@ -209,6 +209,25 @@ func TestTC003GoalPhaseChangePausesRework(t *testing.T) {
 	})
 }
 
+func TestTC003MissingGoalPhaseMetadataPausesAsUnknownEvidence(t *testing.T) {
+	binary := buildReworkStopBinary(t)
+	for _, tc := range []struct{ name, step string }{
+		{name: "missing source phase", step: "  development:\n    phase: development\n"},
+		{name: "missing target phase", step: "  draft:\n    phase: planning\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReworkStopFixture(t, binary, "development", "", "")
+			path := filepath.Join(f.project, "shark-data", "workflow", "task.yaml")
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Contains(t, string(content), tc.step)
+			require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(content), tc.step, strings.Split(tc.step, "\n")[0]+"\n", 1)), 0o600))
+			got := f.run(t, gateReply("replan", "goal-a"), gateReply("pass"))
+			require.Equal(t, reworkStopRun{Outcome: "paused", FinalStatus: "draft", PauseReason: "unknown_evidence", Calls: 1}, got)
+		})
+	}
+}
+
 // shrinkingReviewLoop scripts fails review failures whose open blocker sets are
 // nested, nonempty and strictly shrinking, each followed by a development pass,
 // so only the ceiling (never no-progress) can stop the loop.

@@ -195,42 +195,29 @@ func outputRunResult(result *runner.RunResult) error {
 	if result.Error != "" {
 		fmt.Printf("  Error:      %s\n", result.Error)
 	}
+
 	if len(result.Stages) > 0 {
 		fmt.Println("\nStage details:")
 		for i, stage := range result.Stages {
-			fmt.Print(renderRunStage(i, stage))
+			fmt.Printf("  [%d] %s (%s", i+1, stage.Status, stage.Action)
+			if stage.AgentType != "" {
+				fmt.Printf(", agent=%s", stage.AgentType)
+			}
+			if stage.Provider != "" {
+				fmt.Printf(", provider=%s", stage.Provider)
+			}
+			fmt.Printf(", exit=%d, duration=%s)\n", stage.ExitCode, stage.Duration)
+			if stage.OutputSummary != "" {
+				fmt.Printf("      output: %s\n", runner.TruncateOutput(stage.OutputSummary, 120))
+			}
+			if stage.GateStatus != nil {
+				fmt.Printf("      gate:   phase=%s op=%s retirement=%s elapsed=%.1fs result=%s\n",
+					stage.GateStatus.WorkerPhase, stage.GateStatus.NestedOperation,
+					stage.GateStatus.RetirementState, stage.GateStatus.ElapsedSeconds,
+					stage.GateStatus.ResultLocation)
+			}
 		}
 	}
 
 	return nil
-}
-
-func renderRunStage(index int, stage runner.StageLog) string {
-	var rendered strings.Builder
-	rendered.WriteString(fmt.Sprintf("  [%d] %s (%s", index+1, stage.Status, stage.Action))
-	if stage.AgentType != "" {
-		rendered.WriteString(fmt.Sprintf(", agent=%s", stage.AgentType))
-	}
-	if stage.Provider != "" {
-		rendered.WriteString(fmt.Sprintf(", provider=%s", stage.Provider))
-	}
-	if stage.WouldDispatch {
-		rendered.WriteString(fmt.Sprintf(", would dispatch, availability=not checked, no worker launched, duration=%s)\n", stage.Duration))
-	} else if stage.Simulated {
-		rendered.WriteString(fmt.Sprintf(", simulated, no action executed, duration=%s)\n", stage.Duration))
-	} else if stage.ExitCode != nil {
-		rendered.WriteString(fmt.Sprintf(", exit=%d, duration=%s)\n", *stage.ExitCode, stage.Duration))
-	} else {
-		rendered.WriteString(fmt.Sprintf(", duration=%s)\n", stage.Duration))
-	}
-	if stage.OutputSummary != "" {
-		rendered.WriteString(fmt.Sprintf("      output: %s\n", runner.TruncateOutput(stage.OutputSummary, 120)))
-	}
-	if stage.GateStatus != nil {
-		rendered.WriteString(fmt.Sprintf("      gate:   phase=%s op=%s retirement=%s elapsed=%.1fs result=%s\n",
-			stage.GateStatus.WorkerPhase, stage.GateStatus.NestedOperation,
-			stage.GateStatus.RetirementState, stage.GateStatus.ElapsedSeconds,
-			stage.GateStatus.ResultLocation))
-	}
-	return rendered.String()
 }

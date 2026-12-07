@@ -30,19 +30,23 @@ func isReworkRole(role string) bool {
 
 // goalPhaseChange reports whether a rework route leaves a non-goal phase for a
 // planning or research phase. The decision uses phases, never outcome names.
-func (c *RunController) goalPhaseChange(entityType, from, to string) bool {
+func (c *RunController) goalPhaseChange(entityType, from, to string) (bool, error) {
 	return goalPhaseChange(c.workflowSvc, entityType, from, to)
 }
 
-func goalPhaseChange(svc *workflow.Service, entityType, from, to string) bool {
+func goalPhaseChange(svc *workflow.Service, entityType, from, to string) (bool, error) {
 	if svc == nil {
-		return false
+		return false, fmt.Errorf("workflow service is unavailable")
 	}
 	level := svc.ForLevel(entityType)
 	phase := func(status string) string {
 		return strings.ToLower(strings.TrimSpace(level.GetStatusMetadata(level.NormalizeStatus(status)).Phase))
 	}
-	return !goalPhases[phase(from)] && goalPhases[phase(to)]
+	fromPhase, toPhase := phase(from), phase(to)
+	if fromPhase == "" || toPhase == "" {
+		return false, fmt.Errorf("phase metadata is missing for rework transition")
+	}
+	return !goalPhases[fromPhase] && goalPhases[toPhase], nil
 }
 
 // gateWindowDecision applies the persisted-history stops to an applied gate

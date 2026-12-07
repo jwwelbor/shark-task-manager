@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
-	"github.com/jwwelbor/shark-task-manager/internal/repository/note"
+	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	"github.com/jwwelbor/shark-task-manager/internal/test"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,26 +31,46 @@ type reworkResumeStore struct {
 	history *models.EntityHistory
 }
 
-func (s *reworkResumeStore) CreateNoteWithHistory(_ context.Context, _ models.EntityType, _ int64, _ note.HistoryTxWriter, build note.ResumeRecordBuilder) error {
-	n, h, err := build(s.latest)
-	if err != nil {
-		return err
-	}
-	n.ID, h.ID = s.latest+1, 99
-	s.note, s.history = n, h
+func (s *reworkResumeStore) LatestNoteIDTx(context.Context, *sql.Tx, models.EntityType, int64) (int64, error) {
+	return s.latest, nil
+}
+func (s *reworkResumeStore) CreateTx(_ context.Context, _ *sql.Tx, n *models.EntityNote) error {
+	n.ID = s.latest + 1
+	s.note = n
 	return nil
+}
+
+type fixedPauseVerifier struct {
+	through int64
+	err     error
+}
+
+func (v fixedPauseVerifier) VerifyPaused(context.Context, models.EntityType, string) (int64, error) {
+	return v.through, v.err
 }
 
 type noHistoryWriter struct{}
 
-func (noHistoryWriter) CreateTx(context.Context, *sql.Tx, *models.EntityHistory) error { return nil }
+func (noHistoryWriter) CreateTx(_ context.Context, _ *sql.Tx, row *models.EntityHistory) error {
+	row.ID = 99
+	return nil
+}
+
+type recordingResumeHistoryWriter struct{ store *reworkResumeStore }
+
+func (w recordingResumeHistoryWriter) CreateTx(_ context.Context, _ *sql.Tx, row *models.EntityHistory) error {
+	row.ID = 99
+	w.store.history = row
+	return nil
+}
 
 func newResumeTestService(t *testing.T, store *reworkResumeStore) *ReworkResumeService {
 	t.Helper()
 	registry := NewEntityRegistry()
 	bug := &models.Bug{BaseEntity: models.BaseEntity{ID: 11, Key: "B001"}, Status: "code_review"}
 	registry.Register(models.EntityTypeBug, &reworkResumeEntityRepo{entity: bug})
-	svc, err := NewReworkResumeService(registry, store, noHistoryWriter{})
+	db := repository.NewDB(test.GetTestDB())
+	svc, err := NewReworkResumeService(registry, store, db, recordingResumeHistoryWriter{store}, fixedPauseVerifier{through: store.latest})
 	require.NoError(t, err)
 	svc.now = func() time.Time { return time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC) }
 	return svc
@@ -82,6 +103,31 @@ func TestTC005ResumeRejectsBlankReasonWithoutWriting(t *testing.T) {
 		require.ErrorIs(t, err, ErrResumeReasonRequired)
 		require.Nil(t, store.note, "a blank reason must not write a marker")
 	}
+}
+
+func TestTC005ResumeRejectsMissingPauseEvidenceWithoutWriting(t *testing.T) {
+	store := &reworkResumeStore{latest: 41}
+	registry := NewEntityRegistry()
+	registry.Register(models.EntityTypeBug, &reworkResumeEntityRepo{entity: &models.Bug{BaseEntity: models.BaseEntity{ID: 11, Key: "B001"}, Status: "code_review"}})
+	db := repository.NewDB(test.GetTestDB())
+	svc, err := NewReworkResumeService(registry, store, db, noHistoryWriter{}, fixedPauseVerifier{err: errors.New("entity has no current pause")})
+	require.NoError(t, err)
+	_, err = svc.Resume(context.Background(), models.EntityTypeBug, "B001", "retry", "owner")
+	require.ErrorContains(t, err, "current derived pause")
+	require.Nil(t, store.note)
+	require.Nil(t, store.history)
+}
+
+func TestTC005ResumeRejectsStalePauseEvidence(t *testing.T) {
+	store := &reworkResumeStore{latest: 42}
+	registry := NewEntityRegistry()
+	registry.Register(models.EntityTypeBug, &reworkResumeEntityRepo{entity: &models.Bug{BaseEntity: models.BaseEntity{ID: 11, Key: "B001"}, Status: "code_review"}})
+	db := repository.NewDB(test.GetTestDB())
+	svc, err := NewReworkResumeService(registry, store, db, noHistoryWriter{}, fixedPauseVerifier{through: 41})
+	require.NoError(t, err)
+	_, err = svc.Resume(context.Background(), models.EntityTypeBug, "B001", "retry", "owner")
+	require.ErrorContains(t, err, "evidence changed")
+	require.Nil(t, store.note)
 }
 
 // TestTC005GenericNoteWriteCannotForgeResumeMarker pins the reservation at the

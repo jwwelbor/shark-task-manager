@@ -118,11 +118,8 @@ type RunProgress struct {
 	// Action is the resolved workflow action for this stage (if available).
 	Action string
 	// AgentType and Provider are action metadata where applicable.
-	AgentType         string
-	Provider          string
-	Simulated         bool
-	WouldDispatch     bool
-	RouteAvailability string
+	AgentType string
+	Provider  string
 }
 
 // RunResult captures the outcome of a run loop execution.
@@ -192,22 +189,11 @@ type StageLog struct {
 	// Provider is the provider used (e.g., "anthropic").
 	Provider string `json:"provider,omitempty"`
 
-	// RouteAvailability is "not_checked" when a dry run simulates a worker
-	// route without selecting or probing its dispatcher.
-	RouteAvailability string `json:"route_availability,omitempty"`
-
 	// Duration is the wall-clock time for this stage.
 	Duration time.Duration `json:"duration_ns"`
 
-	// ExitCode is a worker process exit code, zero for live control stages for
-	// compatibility, and null for simulated dry-run stages.
-	ExitCode *int `json:"exit_code"`
-
-	// Simulated marks a stage in a dry-run preview that did not execute.
-	Simulated bool `json:"simulated,omitempty"`
-
-	// WouldDispatch marks a simulated worker stage that would launch if executed.
-	WouldDispatch bool `json:"would_dispatch,omitempty"`
+	// ExitCode is the agent exit code (0 for non-agent actions).
+	ExitCode int `json:"exit_code"`
 
 	// OutputSummary is the captured standard output from the agent process for
 	// this stage. It is only populated for successful spawn_agent stages (exit
@@ -219,19 +205,6 @@ type StageLog struct {
 	// location) for a gate_result_v1 stage, populated from the same
 	// gaterun.StatusProjection --resume-run reports. Nil for a legacy stage.
 	GateStatus *gaterun.StatusProjection `json:"gate_status,omitempty"`
-}
-
-func intPointer(value int) *int { return &value }
-
-func liveControlExitCode(dryRun bool) *int {
-	if dryRun {
-		return nil
-	}
-	return intPointer(0)
-}
-
-func isWorkerLaunchAction(action string) bool {
-	return action == config.ActionSpawnAgent || action == config.ActionCheckOrResume
 }
 
 // EntityTransitioner abstracts per-entity-type status transition dispatch.

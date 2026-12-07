@@ -118,11 +118,11 @@ func acquireRunLeaseForRunnableAction(ctx context.Context, transitioner runner.E
 	if err != nil {
 		return nil, nil, nextInfo.CurrentStatus, fmt.Errorf("get action for %s before run claim: %w", entityKey, err)
 	}
-	if err := preflightWorkerRouteBeforeClaim(workflowAction, dispatcherMaps, entityType, entityKey, dryRun); err != nil {
-		return nil, nil, nextInfo.CurrentStatus, err
-	}
 	if !workflowActionDispatches(workflowAction) {
 		return nil, nil, nextInfo.CurrentStatus, nil
+	}
+	if err := preflightActionRouteBeforeClaim(workflowAction, dispatcherMaps, entityType, entityKey); err != nil {
+		return nil, nil, nextInfo.CurrentStatus, err
 	}
 
 	claimedBy, err := runClaimedBy(ctx, entityType, entityKey)
@@ -135,28 +135,6 @@ func acquireRunLeaseForRunnableAction(ctx context.Context, transitioner runner.E
 
 func workflowActionDispatches(action *config.OrchestratorAction) bool {
 	return action != nil && !runActionDoesNotDispatch(action.Action)
-}
-
-// workflowActionLaunchesWorker mirrors the action cases that reach
-// handleSpawnAgent. Provider readiness is needed only for those worker
-// launches, not for parent control flow such as cascade or advance_status.
-func workflowActionLaunchesWorker(action *config.OrchestratorAction) bool {
-	if action == nil {
-		return false
-	}
-	switch action.Action {
-	case config.ActionSpawnAgent, config.ActionCheckOrResume:
-		return true
-	default:
-		return false
-	}
-}
-
-func preflightWorkerRouteBeforeClaim(action *config.OrchestratorAction, dispatcherMaps []map[string]runner.AgentDispatcher, entityType, entityKey string, dryRun bool) error {
-	if dryRun || !workflowActionLaunchesWorker(action) {
-		return nil
-	}
-	return preflightActionRouteBeforeClaim(action, dispatcherMaps, entityType, entityKey)
 }
 
 func preflightActionRouteBeforeClaim(action *config.OrchestratorAction, dispatcherMaps []map[string]runner.AgentDispatcher, entityType, entityKey string) error {

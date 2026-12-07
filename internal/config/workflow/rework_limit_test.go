@@ -74,7 +74,7 @@ func TestTC004ReworkLimitResolution(t *testing.T) {
 // number: resolution fails closed and workflow validation reports it, so an
 // invalid value can never authorize a rework nobody configured.
 func TestTC004ReworkLimitRejectsInvalidValues(t *testing.T) {
-	for _, value := range []string{"0", "-1", "three", "2.5", "99999999999999999999"} {
+	for _, value := range []string{"0", "-1", "three", "2.5", "99999999999999999999", "null", "~"} {
 		for _, scope := range []string{"workflow", "step"} {
 			t.Run(scope+"="+value, func(t *testing.T) {
 				workflowLimit, stepLimit := value, ""

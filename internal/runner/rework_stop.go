@@ -186,7 +186,11 @@ func (e ReworkStopEvaluator) evaluate(ctx context.Context, entityType models.Ent
 		return ReworkStop{Gate: latest.Gate}, &evidenceError{"the latest rework outcome is not configured at its gate",
 			fmt.Errorf("outcome %q of gate %s is not configured", latest.OutcomeKey, latest.Gate)}
 	}
-	if goalPhaseChange(e.Workflow, string(entityType), latest.Gate, target) {
+	phaseChanged, err := goalPhaseChange(e.Workflow, string(entityType), latest.Gate, target)
+	if err != nil {
+		return ReworkStop{Gate: latest.Gate, Status: target}, &evidenceError{"goal phase metadata is missing or indeterminate", err}
+	}
+	if phaseChanged {
 		return ReworkStop{Gate: latest.Gate, Status: target}.paused(PauseReasonGoalPhaseChange), nil
 	}
 	window, err := e.History.ReadGateReworkWindow(ctx, e.ProjectRoot, entityType, key, latest.Gate)

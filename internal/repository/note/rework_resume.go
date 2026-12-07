@@ -13,42 +13,20 @@ type HistoryTxWriter interface {
 	CreateTx(ctx context.Context, tx *sql.Tx, history *models.EntityHistory) error
 }
 
-// ResumeRecordBuilder builds the note and history row of one resume record
-// from the entity's latest note ID, read inside the writing transaction.
-type ResumeRecordBuilder func(latestNoteID int64) (*models.EntityNote, *models.EntityHistory, error)
-
-// CreateNoteWithHistory reads the entity's latest note ID, then inserts the
-// built note and history row in one transaction, so the recorded evidence
-// bound and both rows commit together or not at all.
-func (r *EntityNoteRepository) CreateNoteWithHistory(ctx context.Context, entityType models.EntityType, entityID int64, history HistoryTxWriter, build ResumeRecordBuilder) (err error) {
-	tx, err := r.db.BeginTxContext(ctx)
-	if err != nil {
-		return fmt.Errorf("begin note and history transaction: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback() // The returned error already reports the failed write.
-		}
-	}()
+// LatestNoteIDTx reads the transaction snapshot used to bind a resume marker
+// to the exact history whose pause was evaluated.
+func (r *EntityNoteRepository) LatestNoteIDTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityID int64) (int64, error) {
 	var latest int64
 	query := `SELECT COALESCE(MAX(id), 0) FROM entity_notes WHERE entity_type = ? AND entity_id = ?`
-	if err = tx.QueryRowContext(ctx, query, entityType, entityID).Scan(&latest); err != nil {
-		return fmt.Errorf("read latest note id: %w", err)
+	if err := tx.QueryRowContext(ctx, query, entityType, entityID).Scan(&latest); err != nil {
+		return 0, fmt.Errorf("read latest note id: %w", err)
 	}
-	note, row, err := build(latest)
-	if err != nil {
-		return err
-	}
-	if err = insertNoteTx(ctx, tx, note); err != nil {
-		return err
-	}
-	if err = history.CreateTx(ctx, tx, row); err != nil {
-		return fmt.Errorf("write status history: %w", err)
-	}
-	if err = tx.Commit(); err != nil {
-		return fmt.Errorf("commit note and history: %w", err)
-	}
-	return nil
+	return latest, nil
+}
+
+// CreateTx inserts one validated note using the caller's transaction.
+func (r *EntityNoteRepository) CreateTx(ctx context.Context, tx *sql.Tx, row *models.EntityNote) error {
+	return insertNoteTx(ctx, tx, row)
 }
 
 func insertNoteTx(ctx context.Context, tx *sql.Tx, note *models.EntityNote) error {

@@ -105,6 +105,9 @@ type WorkflowConfig struct {
 	// reworks (E42-F02). A step's own rework_limit overrides it; when both are
 	// absent the ceiling is DefaultReworkLimit. See ResolveReworkLimit.
 	ReworkLimit *ReworkLimit `json:"rework_limit,omitempty"`
+	// reworkLimitPresent distinguishes an omitted limit (defaultable) from an
+	// explicitly supplied null (invalid).
+	reworkLimitPresent bool `json:"-"`
 }
 
 // Step is one node in the consolidated route-based workflow schema (E35-F01,
@@ -240,7 +243,23 @@ type Step struct {
 
 	// ReworkLimit overrides the workflow-wide rework_limit for results
 	// produced at this step (E42-F02). Must be a positive integer.
-	ReworkLimit *ReworkLimit `json:"rework_limit,omitempty"`
+	ReworkLimit        *ReworkLimit `json:"rework_limit,omitempty"`
+	reworkLimitPresent bool         `json:"-"`
+}
+
+func (s *Step) UnmarshalJSON(data []byte) error {
+	type plain Step
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*s = Step(decoded)
+	_, s.reworkLimitPresent = fields["rework_limit"]
+	return nil
 }
 
 // StatusMetadata provides UI and agent-targeting metadata for a status
@@ -355,6 +374,11 @@ func (w *WorkflowConfig) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, w.reworkLimitPresent = fields["rework_limit"]
 
 	// Set default value if not specified in JSON
 	if aux.RequireRejectionReason == nil {

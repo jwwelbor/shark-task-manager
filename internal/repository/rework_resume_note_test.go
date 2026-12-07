@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/note"
 	"github.com/jwwelbor/shark-task-manager/internal/test"
 )
 
@@ -40,25 +41,46 @@ func TestTC005ResumeNoteAndHistoryCommitTogether(t *testing.T) {
 	if err := notes.Create(ctx, prior); err != nil {
 		t.Fatalf("create prior note: %v", err)
 	}
-	var bound int64
-	build := func(latest int64) (*models.EntityNote, *models.EntityHistory, error) {
-		bound = latest
-		reason, status := "tc005 resume", "todo"
-		n := &models.EntityNote{EntityType: models.EntityTypeTask, EntityID: task.ID, NoteType: models.NoteTypeDecision, Content: reason}
-		h := &models.EntityHistory{EntityType: models.EntityTypeTask, EntityID: task.ID, FromStatus: &status, ToStatus: status, Notes: &reason, ChangedAt: time.Now().UTC()}
-		return n, h, nil
-	}
-	if err := notes.CreateNoteWithHistory(ctx, models.EntityTypeTask, task.ID, failingHistoryWriter{}, build); err == nil {
+	bound, err := executeResumeNoteHistory(ctx, db, notes, task.ID, (failingHistoryWriter{}))
+	if err == nil {
 		t.Fatal("a failed history write must fail the resume")
-	}
-	assertTC005Rows(t, database, task.ID, 1, 0)
-	if err := notes.CreateNoteWithHistory(ctx, models.EntityTypeTask, task.ID, NewEntityHistoryRepository(db), build); err != nil {
-		t.Fatalf("resume write: %v", err)
 	}
 	if bound != prior.ID {
 		t.Fatalf("evidence bound = %d, want latest note %d", bound, prior.ID)
 	}
+	assertTC005Rows(t, database, task.ID, 1, 0)
+	committedBound, err := executeResumeNoteHistory(ctx, db, notes, task.ID, NewEntityHistoryRepository(db))
+	if err != nil {
+		t.Fatalf("commit resume write: %v", err)
+	}
+	if committedBound != prior.ID {
+		t.Fatalf("evidence bound = %d, want latest note %d", committedBound, prior.ID)
+	}
 	assertTC005Rows(t, database, task.ID, 2, 1)
+}
+
+func executeResumeNoteHistory(ctx context.Context, db *DB, notes *EntityNoteRepository, taskID int64, writer note.HistoryTxWriter) (int64, error) {
+	tx, err := db.BeginTxContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+	bound, err := notes.LatestNoteIDTx(ctx, tx, models.EntityTypeTask, taskID)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, err
+	}
+	reason, status := "tc005 resume", "todo"
+	n := &models.EntityNote{EntityType: models.EntityTypeTask, EntityID: taskID, NoteType: models.NoteTypeDecision, Content: reason}
+	h := &models.EntityHistory{EntityType: models.EntityTypeTask, EntityID: taskID, FromStatus: &status, ToStatus: status, Notes: &reason, ChangedAt: time.Now().UTC()}
+	if err = notes.CreateTx(ctx, tx, n); err != nil {
+		_ = tx.Rollback()
+		return bound, err
+	}
+	if err = writer.CreateTx(ctx, tx, h); err != nil {
+		_ = tx.Rollback()
+		return bound, err
+	}
+	return bound, tx.Commit()
 }
 
 func assertTC005Rows(t *testing.T, database *sql.DB, taskID int64, wantNotes, wantHistory int) {

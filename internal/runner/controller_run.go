@@ -242,27 +242,17 @@ func (c *RunController) stageAction(ctx context.Context, stage stageRun, vars ma
 		return nil, false
 	}
 	if stage.opts.Progress != nil {
-		stage.opts.Progress(c.actionProgress(stage, action, iteration))
+		stage.opts.Progress(RunProgress{
+			Iteration: iteration,
+			EntityKey: stage.key,
+			Status:    stage.status,
+			Phase:     "action",
+			Action:    action.Action,
+			AgentType: action.AgentType,
+			Provider:  action.Provider,
+		})
 	}
 	return action, true
-}
-
-func (c *RunController) actionProgress(stage stageRun, action *config.PopulatedAction, iteration int) RunProgress {
-	progress := RunProgress{
-		Iteration: iteration, EntityKey: stage.key, Status: stage.status, Phase: "action",
-		Action: action.Action, AgentType: action.AgentType, Provider: action.Provider,
-	}
-	if !stage.opts.DryRun {
-		return progress
-	}
-	progress.Simulated = true
-	progress.Provider = ""
-	if isWorkerLaunchAction(action.Action) {
-		progress.Provider = c.dryRunProviderLabel(action.Provider)
-		progress.WouldDispatch = true
-		progress.RouteAvailability = "not_checked"
-	}
-	return progress
 }
 
 // handleAction is step 6: it routes by action type.
@@ -277,8 +267,6 @@ func (c *RunController) handleAction(ctx context.Context, stage stageRun, loop *
 			EntityKey: key,
 			Status:    status,
 			Action:    action.Action,
-			ExitCode:  liveControlExitCode(opts.DryRun),
-			Simulated: opts.DryRun,
 			Duration:  time.Since(stage.stageStart),
 		})
 		result.StagesCompleted++

@@ -84,8 +84,7 @@ func b111AssertFailure(t *testing.T, result *RunResult, failure map[string]any, 
 	assert.Equal(t, "developer", stage.AgentType)
 	assert.Equal(t, "anthropic", stage.Provider)
 	assert.Equal(t, 42*time.Millisecond, stage.Duration)
-	require.NotNil(t, stage.ExitCode)
-	assert.Equal(t, 0, *stage.ExitCode)
+	assert.Equal(t, 0, stage.ExitCode)
 	assert.Equal(t, stdout, stage.OutputSummary)
 }
 
