@@ -26,13 +26,7 @@ func TestTC007InfrastructureRetryDoesNotAdvanceReworkWindow(t *testing.T) {
 	before := f.readReworkWindow(t)
 	require.Len(t, before, 1)
 	require.Equal(t, map[string]struct{}{"blocker-a": {}, "blocker-b": {}, "blocker-c": {}}, before[0].Blockers)
-	db, err := sql.Open("sqlite", f.db)
-	require.NoError(t, err)
-	_, err = db.Exec(`CREATE TRIGGER fail_e42_gate_summary BEFORE INSERT ON entity_notes
-		WHEN NEW.metadata LIKE '%"record_kind":"gate_summary"%'
-		BEGIN SELECT RAISE(ABORT, 'injected infrastructure failure'); END;`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
+	createGateSummaryFailureTrigger(t, f.db)
 	path := filepath.Join(t.TempDir(), runID+".json")
 	require.NoError(t, os.WriteFile(path, []byte(reply), 0o600))
 	failed := f.sharkFails(t, "run", f.key, "--apply-result", path, "--run-id", runID, "--session", session)
@@ -44,11 +38,7 @@ func TestTC007InfrastructureRetryDoesNotAdvanceReworkWindow(t *testing.T) {
 	persisted, err := os.ReadFile(filepath.Join(dirs[0], "result.json"))
 	require.NoError(t, err)
 	require.Equal(t, []byte(reply), persisted, "the retry must use the immutable accepted result bytes")
-	db, err = sql.Open("sqlite", f.db)
-	require.NoError(t, err)
-	_, err = db.Exec(`DROP TRIGGER fail_e42_gate_summary`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
+	dropGateSummaryFailureTrigger(t, f.db)
 
 	// Apply the same immutable result and operation identity after the transient
 	// store failure. The result file must be byte-identical to the sidecar.
@@ -63,4 +53,24 @@ func TestTC007InfrastructureRetryDoesNotAdvanceReworkWindow(t *testing.T) {
 	require.Equal(t, map[string]struct{}{"blocker-a": {}, "blocker-b": {}}, window[1].Blockers)
 	require.True(t, runner.ReworkHistoryMadeProgress(tc009BlockerSets(window)))
 	f.shark(t, "release", f.key, "--session", session)
+}
+
+func createGateSummaryFailureTrigger(t *testing.T, databasePath string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", databasePath)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	_, err = db.Exec(`CREATE TRIGGER fail_e42_gate_summary BEFORE INSERT ON entity_notes
+		WHEN NEW.metadata LIKE '%"record_kind":"gate_summary"%'
+		BEGIN SELECT RAISE(ABORT, 'injected infrastructure failure'); END;`)
+	require.NoError(t, err)
+}
+
+func dropGateSummaryFailureTrigger(t *testing.T, databasePath string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", databasePath)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	_, err = db.Exec(`DROP TRIGGER fail_e42_gate_summary`)
+	require.NoError(t, err)
 }
