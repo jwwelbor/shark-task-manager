@@ -255,19 +255,23 @@ func (r *EntityHistoryRepository) CreateTx(
 // Results are ordered DESC by changed_at (most recent first) and capped by
 // opts.Limit. When opts.Limit is 0 or negative, an empty slice is returned
 // immediately without hitting the database.
-//
-//nolint:funlen // Existing query builder is measured because this file now contains a changed status query.
 func (r *EntityHistoryRepository) ListRecentAcrossEntities(ctx context.Context, opts ListRecentAcrossEntitiesOptions) ([]*RecentActivityRow, error) {
 	if opts.Limit <= 0 {
 		return []*RecentActivityRow{}, nil
 	}
+	query, args := recentAcrossEntitiesQuery(opts)
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list recent activity across entities: %w", err)
+	}
+	defer rows.Close()
+	return scanRecentActivityRows(rows)
+}
 
-	// Build the UNION ALL query. Each arm joins entity_history to its parent
-	// entity table using INNER JOIN so orphaned rows are excluded.
-	//
-	// Columns in each SELECT arm (must match scan order below):
-	//   entity_type, key, title, from_status, to_status, changed_at
-	const unionQuery = `
+// recentAcrossEntitiesUnionQuery joins each history row to its parent entity,
+// excluding orphaned rows. Each arm returns entity_type, key, title,
+// from_status, to_status and changed_at in that order.
+const recentAcrossEntitiesUnionQuery = `
 		SELECT 'epic'    AS entity_type, e.key, e.title, eh.from_status, eh.to_status, eh.changed_at
 		FROM entity_history eh
 		INNER JOIN epics e ON e.id = eh.entity_id AND eh.entity_type = 'epic'
@@ -293,11 +297,12 @@ func (r *EntityHistoryRepository) ListRecentAcrossEntities(ctx context.Context, 
 		INNER JOIN questions q ON q.id = eh.entity_id AND eh.entity_type = 'question'
 	`
 
+func recentAcrossEntitiesQuery(opts ListRecentAcrossEntitiesOptions) (string, []interface{}) {
 	// Wrap in an outer SELECT so we can apply WHERE filters and ORDER BY / LIMIT
 	// after the UNION ALL is evaluated.
 	var sb strings.Builder
 	sb.WriteString("SELECT entity_type, key, title, from_status, to_status, changed_at FROM (")
-	sb.WriteString(unionQuery)
+	sb.WriteString(recentAcrossEntitiesUnionQuery)
 	sb.WriteString(") AS combined WHERE 1=1")
 
 	args := make([]interface{}, 0, 3)
@@ -316,13 +321,10 @@ func (r *EntityHistoryRepository) ListRecentAcrossEntities(ctx context.Context, 
 
 	sb.WriteString(" ORDER BY changed_at DESC LIMIT ?")
 	args = append(args, opts.Limit)
+	return sb.String(), args
+}
 
-	rows, err := r.db.QueryContext(ctx, sb.String(), args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list recent activity across entities: %w", err)
-	}
-	defer rows.Close()
-
+func scanRecentActivityRows(rows *sql.Rows) ([]*RecentActivityRow, error) {
 	var results []*RecentActivityRow
 	for rows.Next() {
 		row := &RecentActivityRow{}

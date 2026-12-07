@@ -169,6 +169,7 @@ func TestTC005ResumeServiceRollsBackMarkerWhenHistoryWriteFails(t *testing.T) {
 	require.NoError(t, err)
 	cleanup := func() {
 		_, _ = database.ExecContext(ctx, "DELETE FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND content = ?", task.ID, "Human resumed automatic rework: rollback proof")
+		_, _ = database.ExecContext(ctx, "DELETE FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND content = ?", task.ID, "rollback proof prior evidence")
 		_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "Human resumed automatic rework: rollback proof")
 		_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "rollback proof status")
 	}
