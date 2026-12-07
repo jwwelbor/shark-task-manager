@@ -313,7 +313,10 @@ run(args, () => {}, parallel, agent, () => {}).then(report => process.stdout.wri
         doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
         unit = doc['cases'][0]['angle']['carried_units'][0]
         for preview in (None, {'candidate_commit': 'other', 'candidate_tree': 'tree', 'carry_units': {'a': [unit]}},
-                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': 'invalid'}}):
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': 'invalid'}},
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [None]}},
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [{}]}},
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [{'path': '../escape'}]}}):
             spec = {'angle': {'reviewed_files': doc['changed_files']}, 'changed_files': doc['changed_files'],
                     'extra': {'successor_delta': doc['successor_delta'], 'review_preview': preview,
                               'review_preview_required': True, 'carry_units': [unit]}}

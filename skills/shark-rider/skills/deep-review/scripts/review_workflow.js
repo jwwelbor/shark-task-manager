@@ -75,7 +75,8 @@ Inspect changes from predecessor_commit to CANDIDATE_COMMIT and trace their effe
 let preview = input.review_preview
 const invalidPreview = (input.review_preview_required === true && !preview) || (preview && (preview.candidate_commit !== candidate_commit || preview.candidate_tree !== candidate_tree ||
     !preview.carry_units || typeof preview.carry_units !== 'object' || Array.isArray(preview.carry_units) ||
-    Object.values(preview.carry_units).some(units => !Array.isArray(units))))
+    Object.values(preview.carry_units).some(units => !Array.isArray(units) ||
+      units.some(unit => !unit || typeof unit !== 'object' || Array.isArray(unit) || !validGitPath(unit.path)))))
 if (invalidPreview) preview = null
 const legacyCarryUnits = !invalidPreview && Array.isArray(input.carry_units) ? input.carry_units : []
 function angleCarryUnits(label) {

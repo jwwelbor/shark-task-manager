@@ -4,6 +4,8 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"time"
 
@@ -62,10 +64,11 @@ func (c *RunController) handleSpawnAgent(
 	if captureErr != nil {
 		return stage.fail(ctx, "review_capture", captureErr.Error())
 	}
-	defer removeDispatchPreview(input.ReviewPreviewPath)
+	previewCleanupAttempted := false
+	defer cleanupDispatchPreview(input.ReviewPreviewPath, &previewCleanupAttempted)
 
 	run, ok := c.dispatchAgent(ctx, stage, dispatcher, input)
-	removeDispatchPreview(input.ReviewPreviewPath)
+	cleanupDispatchPreview(input.ReviewPreviewPath, &previewCleanupAttempted)
 	if !ok {
 		return stageOutcome{done: true}
 	}
@@ -91,9 +94,20 @@ func (c *RunController) handleSpawnAgent(
 	return c.applyDispatchResult(ctx, stage, stepInfo, postInfo, run)
 }
 
+func cleanupDispatchPreview(path string, attempted *bool) {
+	if *attempted {
+		return
+	}
+	*attempted = true
+	removeDispatchPreview(path)
+}
+
 func removeDispatchPreview(path string) {
-	if path != "" {
-		_ = os.Remove(path)
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("run.review_preview.cleanup_failed", "path", path, "error", err)
 	}
 }
 
