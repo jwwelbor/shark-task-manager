@@ -224,18 +224,45 @@ func resolveNextStatus(ctx context.Context, cache *nextAdapterCache, strategy en
 	// it deliberately reuses this resolver without turning ordinary planning
 	// reads into a blocking surface. The check occurs after identity/status are
 	// known and before placeholders, action/prompt work, or cascade traversal.
-	if strategy.mode == nextResolutionMode && cache.questionBlocker != nil {
-		block, err := cache.questionBlocker.Check(ctx, models.EntityType(entityType), normalizedKey)
-		if err != nil {
-			return NextResponse{}, nil, true, fmt.Errorf("check Question block for %s: %w", normalizedKey, err)
-		}
-		if block != nil {
-			resp.Action = action.ActionPause
-			resp.QuestionBlock = block
-			return resp, nil, true, nil
-		}
+	if strategy.mode != nextResolutionMode {
+		return resp, nextInfo, false, nil
+	}
+	if paused, err := nextDispatchPause(ctx, cache, models.EntityType(entityType), normalizedKey, &resp); paused || err != nil {
+		return resp, nil, true, err
 	}
 	return resp, nextInfo, false, nil
+}
+
+// nextDispatchPause applies keyed next's pre-dispatch pauses: a blocking
+// Question, then the native rework stop. Both run before any auto-advance,
+// claim or prompt work.
+func nextDispatchPause(ctx context.Context, cache *nextAdapterCache, entityType models.EntityType, key string, resp *NextResponse) (bool, error) {
+	if cache.questionBlocker != nil {
+		block, err := cache.questionBlocker.Check(ctx, entityType, key)
+		if err != nil {
+			return true, fmt.Errorf("check Question block for %s: %w", key, err)
+		}
+		if block != nil {
+			resp.Action, resp.QuestionBlock = action.ActionPause, block
+			return true, nil
+		}
+	}
+	if cache.reworkStop == nil {
+		return false, nil
+	}
+	stop, err := cache.reworkStop.Evaluate(ctx, entityType, key)
+	if err != nil || !stop.ShouldPause {
+		return err != nil, wrapReworkStopErr(key, err)
+	}
+	resp.Action, resp.ReworkStop = action.ActionPause, &stop
+	return true, nil
+}
+
+func wrapReworkStopErr(key string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("check rework stop for %s: %w", key, err)
 }
 
 func terminalNextResponse(entityType, currentStatus string, nextInfo *services.NextStatusInfo, resp NextResponse) (NextResponse, bool) {

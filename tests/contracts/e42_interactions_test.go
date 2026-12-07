@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,10 +37,10 @@ func TestE42I01_DeterministicCheckEvidenceContract(t *testing.T) {
 			tree := tc009IndependentTree(t, worker, fixture.baseline)
 			fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-development", "--session", "fixture-session", "--workdir", worker)
 			tc009AssertExactEvidence(t, fixture, tree, fail)
-			status := "code_review"
 			if fail {
-				status = "development"
+				assertE42I01ConsumerHistory(t, fixture, worker)
 			}
+			status := "code_review"
 			var bug struct {
 				Status string `json:"status"`
 			}
@@ -51,6 +54,43 @@ func TestE42I01_DeterministicCheckEvidenceContract(t *testing.T) {
 	t.Run("marker-filename", tc009MarkerFilename)
 	t.Run("alternate-baseline", tc009IndependentBaselineChangeRejected)
 	t.Run("persisted-summary-boundary", tc009PersistedSummaryBoundary)
+}
+
+func assertE42I01ConsumerHistory(t *testing.T, fixture *bugPlanApprovalFixture, worker string) {
+	t.Helper()
+	reader := runner.GateResultHistoryReader{Notes: contractGateNotes{fixture: fixture}}
+	failRun := func(runID string) {
+		fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", runID, "--session", "fixture-session", "--workdir", worker)
+	}
+	blockers, err := reader.ReadOpenGateBlockerSet(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	require.NoError(t, err)
+	require.Equal(t, map[string]struct{}{"go-file-length-500": {}}, blockers)
+	fixture.write("pass")
+	failRun("tc009-development-repeat")
+	repeated, err := reader.ReadGateBlockerHistory(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	require.NoError(t, err)
+	require.Len(t, repeated, 2)
+	require.False(t, runner.ReworkHistoryMadeProgress(repeated))
+	require.NoError(t, os.WriteFile(filepath.Join(worker, "changed file.go"), []byte("package p\n"), 0600))
+	fixture.write("pass")
+	failRun("tc009-development-corrected")
+	corrected, err := reader.ReadOpenGateBlockerSet(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	require.NoError(t, err)
+	require.Empty(t, corrected)
+	correctedHistory, err := reader.ReadGateBlockerHistory(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	require.NoError(t, err)
+	require.Len(t, correctedHistory, 3)
+	require.True(t, runner.ReworkHistoryMadeProgress(correctedHistory))
+}
+
+type contractGateNotes struct{ fixture *bugPlanApprovalFixture }
+
+func (r contractGateNotes) ListNotes(_ context.Context, entityType models.EntityType, entityKey string, _ []string) ([]*models.EntityNote, error) {
+	var notes []*models.EntityNote
+	if err := json.Unmarshal(r.fixture.shark(string(entityType), "notes", entityKey), &notes); err != nil {
+		return nil, err
+	}
+	return notes, nil
 }
 
 func assertTC009StaleCandidateRejected(t *testing.T, fixture *bugPlanApprovalFixture, worker string) {

@@ -81,7 +81,7 @@ func (c *RunController) admitDispatchResult(ctx context.Context, stage spawnStag
 		AgentType: stage.action.AgentType,
 		Provider:  stage.action.Provider,
 		Duration:  dispatchResult.Duration,
-		ExitCode:  dispatchResult.ExitCode,
+		ExitCode:  intPointer(dispatchResult.ExitCode),
 	}
 	if dispatchResult.ExitCode == 0 && stage.opts.EntityType != string(models.EntityTypeQuestion) {
 		entry.OutputSummary = dispatchResult.Stdout

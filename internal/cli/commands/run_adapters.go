@@ -44,7 +44,11 @@ func buildRunControllerGateIngestDeps(ctx context.Context) (*runner.GateIngestDe
 	if err != nil {
 		return nil, fmt.Errorf("build GateResult persistence coordinator: %w", err)
 	}
-	return &runner.GateIngestDeps{Coordinator: coordinator}, nil
+	notes, err := cli.GetNoteService(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("build GateResult history reader: %w", err)
+	}
+	return &runner.GateIngestDeps{Coordinator: coordinator, ReworkHistory: runner.GateResultHistoryReader{Notes: notes}}, nil
 }
 
 // buildTransitioner returns an EntityTransitioner for the given entity type.

@@ -43,6 +43,7 @@ type nextAdapterCache struct {
 	actionSvcRoot    action.ActionService
 	surfaceForks     bool
 	questionBlocker  questionBlockChecker
+	reworkStop       reworkStopChecker
 	bugWorkflow      *configworkflow.WorkflowConfig
 	approvedBugPlan  func(context.Context, string, string) (runner.ApprovedPlan, error)
 	bugWorkingDir    string
@@ -79,6 +80,7 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 		previewValidator: validatePlanTransition,
 		actionSvcRoot:    root,
 		questionBlocker:  cli.GetQuestionBlocker(),
+		reworkStop:       reworkStops,
 		bugWorkflow:      cli.GetWorkflowService().ForLevel("bug").GetWorkflow(),
 		approvedBugPlan:  approvedPlanForBug,
 		harnessResolver:  cli.GetHarnessResolver(),

@@ -121,6 +121,10 @@ type NextResponse struct {
 	// linked open blocking Question. It is omitted from ordinary next output.
 	QuestionBlock *services.QuestionBlock `json:"question_block,omitempty"`
 
+	// ReworkStop is the native rework stop decision; present only when it
+	// pauses dispatch (E42-F02 REQ-F-005).
+	ReworkStop *runner.ReworkStop `json:"rework_stop,omitempty"`
+
 	// CurrentResponder is the derived Question responder identity needed by a
 	// host to claim and record a routed Question response. It is omitted for
 	// other entity types and Questions without a pending responder.

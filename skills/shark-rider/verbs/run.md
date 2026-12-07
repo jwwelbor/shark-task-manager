@@ -107,9 +107,25 @@ Branch patterns: `E##-F##`, `E##-F##-description`, `feature/E##-F##`,
 
 ## Step 1 — Read next dispatch response
 
+### Rework stop before claim
+
+Substitute the entity key for `{KEY}`. This single `shark next` call supplies
+the dispatch response, and the check honors Shark's rework stop before any
+claim or worker launch:
+
 ```bash
-shark next {KEY} --json
+KEY={KEY}
+response=$(shark next "$KEY" --json) || exit 1
+if jq -e '.rework_stop.should_pause == true' >/dev/null <<<"$response"; then
+  jq -c '.rework_stop' <<<"$response"
+  exit 0
+fi
 ```
+
+When it pauses, report `rework_stop` verbatim and stop this invocation without
+claiming. Shark derives the decision from persisted gate results; Rider never
+recomputes it. The pause holds across release and re-claim. Only an operator's
+`shark status resume <key> --reason "<why>"` starts a new rework window.
 
 Only `shark next {KEY} --json` supplies a claimable dispatch response. Do not
 claim a selected `BacklogItemView` directly. A selector (including a role-aware
@@ -134,6 +150,7 @@ Parse the JSON response:
 | `response.effort` | Optional reasoning-effort override for the worker (`low`, `medium`, `high`, `xhigh`) |
 | `response.resolved_via` | Optional parent keys traversed by cascade resolution |
 | `response.error` | Error detail when action is `error` or pause carries a warning |
+| `response.rework_stop` | Present only when Shark paused automatic rework: `should_pause`, `reason` (`no_progress`, `recurring_blocker`, `unknown_evidence`, `goal_phase_change` or `rework_limit`), `gate`, bounded blocker identities, limit and, for `unknown_evidence`, a bounded `diagnostic` |
 
 Report: `Entity {response.entity_key} is at status: {response.status}`.
 
@@ -727,7 +744,9 @@ already validates and persists for the core runner. Instead:
    shark run "$ENTITY_KEY" --apply-result "$RESULT_FILE" --run-id "$RUN_ID" \
      --workdir "$WORKDIR" --session "$SID" || exit 1
    ```
-4. Release the lease with the ingested outcome. For a bug, if the resulting
+4. Release the lease with the ingested outcome. If the apply output's
+   `rework_stop.should_pause` is true, stop this invocation and report
+   `rework_stop` verbatim. For a bug, if the resulting
    status equals the dispatched status, stop this invocation and report the
    unresolved stage. Otherwise return to Step 1 with the original `{KEY}`.
 
@@ -866,7 +885,7 @@ before Step 1 runs; this loop does not implement it.
 
 ### `pause`
 
-Report `response.prompt` and any `response.error`. Stop.
+Report `response.prompt`, any `response.error` and any `response.rework_stop`. Stop.
 
 ### `archive`
 

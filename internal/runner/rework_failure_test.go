@@ -15,7 +15,8 @@ import (
 )
 
 // Only the role check separates these results: everything else about the stage
-// is observable, as the route_rework control shows.
+// is observable, as the route_rework control shows. The route is a development
+// self-route so a goal-phase pause (E42-F02) cannot decide the result.
 func TestB092_C08_C22_OnlyRouteReworkResultsAreObserved(t *testing.T) {
 	rig := newReworkRig(t, "task", "development")
 	rig.sameCandidate()
@@ -23,23 +24,24 @@ func TestB092_C08_C22_OnlyRouteReworkResultsAreObserved(t *testing.T) {
 	opts := RunOptions{EntityType: "task", ProjectRoot: rig.repo}
 	opts.rework = newReworkGuard(opts)
 	observe := rig.ctrl.gateReworkObserver(t.Context(), stageRun{key: rig.key, status: "development", opts: opts},
-		&config.PopulatedAction{}, GateIngestRequest{EnvelopeBytes: []byte(reworkEnvelope("fail", "finding")), Outcomes: map[string]string{"fail": "draft"}})
+		&config.PopulatedAction{}, GateIngestRequest{EnvelopeBytes: []byte(reworkEnvelope("fail", "finding")), Outcomes: map[string]string{"fail": "development"}})
 	result := func(role gateresult.OutcomeRole) *GateIngestResult {
-		return &GateIngestResult{Result: &gatepersist.Result{ToStatus: "draft"}, Role: role, OutcomeKey: "fail"}
+		return &GateIngestResult{Result: &gatepersist.Result{ToStatus: "development"}, Role: role, OutcomeKey: "fail"}
 	}
 
 	for _, role := range []gateresult.OutcomeRole{
-		gateresult.RoleKickbackRework, gateresult.RoleSuccess, gateresult.RoleHold,
-		gateresult.RoleBlocked, gateresult.RoleCancelled,
+		gateresult.RoleSuccess, gateresult.RoleHold, gateresult.RoleBlocked, gateresult.RoleCancelled,
 	} {
 		assert.False(t, observe(result(role)), string(role))
 		assert.False(t, observe(result(role)), "repeated "+string(role))
 	}
 	assert.Empty(t, *keys)
 
+	assert.False(t, observe(result(gateresult.RoleKickbackRework)))
+	assert.True(t, observe(result(gateresult.RoleKickbackRework)))
 	assert.False(t, observe(result(gateresult.RoleRouteRework)))
 	assert.True(t, observe(result(gateresult.RoleRouteRework)))
-	assert.Len(t, *keys, 2)
+	assert.Len(t, *keys, 4)
 }
 
 type countingLease struct {

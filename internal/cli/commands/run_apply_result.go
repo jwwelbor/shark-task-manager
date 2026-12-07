@@ -160,6 +160,10 @@ func runApplyResult(cmd *cobra.Command, entityType, entityKey string) error {
 	if err != nil {
 		return err
 	}
+	stop, err := reworkStops.Evaluate(cmd.Context(), models.EntityType(entityType), entityKey)
+	if err != nil {
+		return fmt.Errorf("result applied, but the rework stop decision is unavailable: %w", err)
+	}
 	if err := reapCreatedCheckout(cmd.Context(), runner.NewGitWorktreeCreator(), projectRoot, runApplyRunID); err != nil {
 		// Discard the write error because the applied result already took effect.
 		_, _ = fmt.Fprintf(os.Stderr, "warning: %v\n", err)
@@ -174,6 +178,7 @@ func runApplyResult(cmd *cobra.Command, entityType, entityKey string) error {
 		ToStatus:     result.ToStatus,
 		Transitioned: result.Transitioned,
 		Status:       result.Status,
+		ReworkStop:   &stop,
 	})
 }
 
@@ -399,6 +404,10 @@ type applyResultOutput struct {
 	// (worker phase, nested operation, elapsed time, retirement state,
 	// result location), the same shape --resume-run reports.
 	Status *gaterun.StatusProjection `json:"status,omitempty"`
+
+	// ReworkStop is the native decision for this entity after the result
+	// applied; Rider stops before its next claim when it pauses.
+	ReworkStop *runner.ReworkStop `json:"rework_stop"`
 }
 
 // buildGateCoordinator wires a real gatepersist.Coordinator from the CLI's

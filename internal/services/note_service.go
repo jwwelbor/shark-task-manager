@@ -103,6 +103,9 @@ func (s *NoteService) addNote(ctx context.Context, entityType models.EntityType,
 		if err := json.Unmarshal([]byte(metadata), &obj); err != nil {
 			return nil, fmt.Errorf("invalid note metadata: must be a JSON object: %w", err)
 		}
+		if claimsReworkResume(metadata) {
+			return nil, fmt.Errorf("invalid note metadata: %w: %q is written only by the rework resume command", ErrReservedNoteMetadata, ReworkResumeRecordKind)
+		}
 		metadataPtr = &metadata
 	}
 
