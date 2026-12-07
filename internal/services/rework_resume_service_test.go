@@ -168,10 +168,18 @@ func TestTC005ResumeServiceRollsBackMarkerWhenHistoryWriteFails(t *testing.T) {
 	task, err := repository.NewTaskRepository(db).GetByKey(ctx, "T-E99-F99-001")
 	require.NoError(t, err)
 	cleanup := func() {
-		_, _ = database.ExecContext(ctx, "DELETE FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND content = ?", task.ID, "Human resumed automatic rework: rollback proof")
-		_, _ = database.ExecContext(ctx, "DELETE FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND content = ?", task.ID, "rollback proof prior evidence")
-		_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "Human resumed automatic rework: rollback proof")
-		_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "rollback proof status")
+		if _, err := database.ExecContext(ctx, "DELETE FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND content = ?", task.ID, "Human resumed automatic rework: rollback proof"); err != nil {
+			t.Errorf("delete resume marker fixture: %v", err)
+		}
+		if _, err := database.ExecContext(ctx, "DELETE FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND content = ?", task.ID, "rollback proof prior evidence"); err != nil {
+			t.Errorf("delete prior evidence fixture: %v", err)
+		}
+		if _, err := database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "Human resumed automatic rework: rollback proof"); err != nil {
+			t.Errorf("delete resume history fixture: %v", err)
+		}
+		if _, err := database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "rollback proof status"); err != nil {
+			t.Errorf("delete status history fixture: %v", err)
+		}
 	}
 	cleanup()
 	defer cleanup()
