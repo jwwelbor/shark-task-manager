@@ -167,7 +167,7 @@ func resolveApprovedPlanSnapshot(ctx context.Context, projectRoot, workingDir st
 	if err != nil {
 		return ApprovedPlan{}, err
 	}
-	dir, err := gaterun.RunDir(projectRoot, runID)
+	dir, err := gaterun.ExistingRunDir(projectRoot, runID)
 	if err != nil {
 		return ApprovedPlan{}, err
 	}
@@ -341,13 +341,13 @@ func admitBugDownstream(ctx context.Context, req gatepersist.Request, notes gate
 	if req.Gate == "development" {
 		return nil
 	}
-	if _, err := readBugReviewScope(ctx, req); err != nil {
-		return err
-	}
 	if req.Gate == "code_review" {
+		if _, err := readBugReviewScope(ctx, req); err != nil {
+			return err
+		}
 		return verifyBugReviewEvidence(ctx, req, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: firstBugOutcomeTarget(routes)})
 	}
-	return verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"code_review", "bug_review_scope"}, normalize, resolve, routes...)
+	return admitCapturedQA(ctx, req, notes, history, normalize, resolve, routes...)
 }
 
 type bugApprovalNote struct {
@@ -376,7 +376,7 @@ func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gate
 		return err
 	}
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
-	dir, err := gaterun.RunDir(parent, meta.RunID)
+	dir, err := gaterun.ExistingRunDir(parent, meta.RunID)
 	if err != nil {
 		return err
 	}

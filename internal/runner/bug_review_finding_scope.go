@@ -89,6 +89,9 @@ func collectV3FindingImpacts(findings []bugReviewDecision) ([]reviewGitPaths, er
 }
 
 func (p *bugPredecessor) requireUnaffectedUnit(unit bugCarriedUnit) error {
+	if p.activeFindings != nil {
+		return p.activeFindings.requireUnaffected(unit)
+	}
 	targets := pathSet(append([]string{string(unit.Path)}, unit.Inputs...))
 	for _, impact := range p.findingImpacts {
 		for _, path := range impact {

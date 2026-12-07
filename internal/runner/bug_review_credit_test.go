@@ -121,7 +121,7 @@ func (f *creditFixture) packet(edit func(*bugAngle)) []byte {
 }
 
 func (f *creditFixture) check(packet []byte, credit *bugCredit) error {
-	req := gatepersist.Request{EntityKey: "B001", EntityType: models.EntityTypeBug, RunDir: filepath.Join(f.root, ".shark", "runs", "current")}
+	req := f.fixtureCurrentCapture(packet)
 	return validateBugReviewAnglesWith(packet, f.scope, &bugReviewDecisionIndex{byFinding: map[bugFindingKey]bugReviewDecision{}}, "PASS", credit.verifier(context.Background(), req, f.scope))
 }
 

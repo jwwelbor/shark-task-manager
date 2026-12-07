@@ -15,7 +15,7 @@ import (
 
 func readBugApprovalResult(ctx context.Context, req gatepersist.Request, meta bugApprovalNote, gate string) ([]byte, string, error) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
-	dir, err := gaterun.RunDir(root, meta.RunID)
+	dir, err := gaterun.ExistingRunDir(root, meta.RunID)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve approval run: %w", err)
 	}

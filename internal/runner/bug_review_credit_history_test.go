@@ -41,6 +41,7 @@ func tc002Fixture(t *testing.T) *creditFixture {
 	f.run, f.digest = req.RunID, digest
 	f.notes = bugApprovalNotes{items: []*models.EntityNote{{ID: 1, Metadata: &metadata}}}
 	f.history = bugApprovalHistory{items: []*models.EntityHistory{{ID: 2, FromStatus: &from, ToStatus: "development", Notes: &reason}}}
+	tc004BindSummary(t, f)
 	return f
 }
 

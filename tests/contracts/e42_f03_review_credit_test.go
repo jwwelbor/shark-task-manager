@@ -35,33 +35,30 @@ func prepareTC001CompleteReview(t *testing.T) *bugPlanApprovalFixture {
 	return fixture
 }
 
-func TestTC001CompleteFailedReviewIsRetainedByApplyResult(t *testing.T) {
+func TestTC001UncapturedFailedReviewAppliesWithoutNewCoverage(t *testing.T) {
 	fixture := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, fixture, "fail")
 	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc001-review", "--session", "fixture-session")
 	dir, err := gaterun.RunDir(fixture.project, "tc001-review")
 	require.NoError(t, err)
-	receipt, exists, err := gaterun.ReadReviewCoverage(dir)
+	_, exists, err := gaterun.ReadReviewCoverage(dir)
 	require.NoError(t, err)
-	require.True(t, exists, "complete failure must retain parent-validated coverage")
-	require.Equal(t, "fail", receipt.Outcome)
+	require.False(t, exists, "new uncaptured failure must not mint coverage")
 	state, exists, err := gaterun.LoadOperationState(dir)
 	require.NoError(t, err)
 	require.True(t, exists)
 	require.Equal(t, gaterun.PersistenceStateTransitioned, state.PersistenceState)
-	require.Equal(t, state.OperationDigest, receipt.OperationDigest)
 }
 
-func TestTC001CompleteSuccessfulReviewIsRetainedByApplyResult(t *testing.T) {
+func TestTC001UncapturedSuccessfulReviewAppliesWithoutNewCoverage(t *testing.T) {
 	fixture := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, fixture, "pass")
 	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc001-pass-review", "--session", "fixture-session")
 	dir, err := gaterun.RunDir(fixture.project, "tc001-pass-review")
 	require.NoError(t, err)
-	receipt, exists, err := gaterun.ReadReviewCoverage(dir)
+	_, exists, err := gaterun.ReadReviewCoverage(dir)
 	require.NoError(t, err)
-	require.True(t, exists)
-	require.Equal(t, "pass", receipt.Outcome)
+	require.False(t, exists)
 }
 
 func setTC001CodeReview(t *testing.T, fixture *bugPlanApprovalFixture) {
@@ -157,25 +154,19 @@ func tc003PopulatePacket(angles map[string]any, decisions map[string]any, invali
 	decisions["review_contract_version"], decisions["findings"] = 3, []any{decision}
 }
 
-func TestTC001PacketV3FailureAppliesAndRetainsCoverage(t *testing.T) {
+func TestTC001UncapturedV3FailureReplayHasNoCoverage(t *testing.T) {
 	fixture := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, fixture, "fail", true)
 	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc003-review", "--session", "fixture-session")
 	dir, err := gaterun.RunDir(fixture.project, "tc003-review")
 	require.NoError(t, err)
-	receipt, exists, err := gaterun.ReadReviewCoverage(dir)
+	_, exists, err := gaterun.ReadReviewCoverage(dir)
 	require.NoError(t, err)
-	require.True(t, exists)
-	require.Equal(t, "fail", receipt.Outcome)
-	state, exists, err := gaterun.LoadOperationState(dir)
-	require.NoError(t, err)
-	require.True(t, exists)
-	require.Equal(t, state.OperationDigest, receipt.OperationDigest)
+	require.False(t, exists)
 	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc003-review", "--session", "fixture-session")
-	again, exists, err := gaterun.ReadReviewCoverage(dir)
+	_, exists, err = gaterun.ReadReviewCoverage(dir)
 	require.NoError(t, err)
-	require.True(t, exists)
-	require.Equal(t, receipt, again)
+	require.False(t, exists)
 }
 
 func TestTC001MalformedV3FailureRoutesWithoutReceipt(t *testing.T) {

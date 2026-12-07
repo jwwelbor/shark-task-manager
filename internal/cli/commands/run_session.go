@@ -86,6 +86,9 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 		return true, fmt.Errorf("invalid entity key %q: %w", s.args[0], err)
 	}
 	s.entityType, s.key = entityType, normalizedKey
+	if runReviewPreviewID != "" {
+		return true, runReviewPreview(cmd, entityType, normalizedKey)
+	}
 	if runResumeID != "" {
 		return true, runResumeRun(cmd.Context(), entityType, normalizedKey)
 	}

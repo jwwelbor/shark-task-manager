@@ -160,7 +160,7 @@ scope = {
   "review_output_path": os.environ.get("REVIEW_OUTPUT_PATH") or None,
 }
 delta = successor_delta(project_root, scope["base_commit"], os.environ.get("REVIEW_PREDECESSOR_COMMIT"),
-                        scope["candidate_commit"])
+                        scope["candidate_commit"], allow_siblings=bool(os.environ.get("REVIEW_SOURCE_METADATA")))
 if delta is not None:
   scope["successor_delta"] = delta
 source_path = os.environ.get("REVIEW_SOURCE_METADATA")

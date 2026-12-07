@@ -171,6 +171,7 @@ func TestTC003V3FindingReopensOnlyAffectedUnits(t *testing.T) {
 	f.run, f.digest = req.RunID, digest
 	f.notes = bugApprovalNotes{items: []*models.EntityNote{{ID: 1, Metadata: &metadata}}}
 	f.history = bugApprovalHistory{items: []*models.EntityHistory{{ID: 2, FromStatus: &from, ToStatus: "development", Notes: &reason}}}
+	tc004BindSummary(t, f)
 	unit := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
 	require.NoError(t, f.check(unit, f.credit(0)), "unrelated finding leaves a.go eligible")
 	input := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2; a.CarriedUnits[0].Inputs = reviewGitPaths{"lib.go"} })

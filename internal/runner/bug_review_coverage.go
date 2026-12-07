@@ -112,10 +112,14 @@ func failedCoverageRecord(req gatepersist.Request, scope bugCandidateScope, scop
 	if err != nil {
 		return record, err
 	}
+	captureDigest, err := boundCaptureDigest(req, scope, scopeData)
+	if err != nil {
+		return record, err
+	}
 	return gaterun.ReviewCoverage{Version: 1, EntityKey: req.EntityKey, EntityType: string(req.EntityType), Gate: req.Gate, Outcome: req.OutcomeKey,
 		SourceStatus: req.SourceStatus, RunID: req.RunID, OperationDigest: identity.OperationDigest, Baseline: scope.BaseCommit, PlanDigest: scope.RepairPlanSHA256,
 		CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, DiffDigest: scope.DiffSHA256,
-		ScopeDigest: coverageDigest(scopeData), AnglesDigest: coverageDigest(angles), DecisionsDigest: coverageDigest(decisions)}, nil
+		ScopeDigest: coverageDigest(scopeData), CaptureDigest: captureDigest, AnglesDigest: coverageDigest(angles), DecisionsDigest: coverageDigest(decisions)}, nil
 }
 
 func coverageRunIdentity(req gatepersist.Request) (*gaterun.RunIdentity, error) {
@@ -210,6 +214,19 @@ func matchesFailedCoverageTransition(entry *models.EntityHistory, meta bugApprov
 func PrepareBugReviewCoverage(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, wf *workflow.Service) error {
 	if !isFailedReview(req) && !isSuccessfulReview(req) {
 		return nil
+	}
+	_, retained, err := gaterun.ReadReviewCoverage(req.RunDir)
+	if err != nil {
+		return err
+	}
+	if !retained {
+		_, captured, err := gaterun.ReadCaptureReceipt(req.RunDir)
+		if err != nil {
+			return err
+		}
+		if !captured {
+			return nil
+		}
 	}
 	record, err := prepareFailedReviewCoverage(ctx, req, notes, history, wf)
 	if err != nil {

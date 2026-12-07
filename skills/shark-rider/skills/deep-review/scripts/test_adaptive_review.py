@@ -412,6 +412,19 @@ class AdaptiveReviewTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, 'malformed'):
                             validate()
 
+    def test_parent_capture_retains_exact_scope_and_reports_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "review.md"
+            exact = b'{"diff_path":"original","candidate_commit":"abc"}\n'
+            metadata = {"generated": "now", "runner_mode": "dispatched-six-angle",
+                        "specialists_completed": 6, "consolidator_completed": True,
+                        "base_commit": "base", "diff_path": "original", "verdict": "PASS",
+                        "_scope": json.loads(exact), "_diff_bytes": b"diff",
+                        "_parent_scope_bytes": exact, "source_drift": True}
+            adaptive_review.persist_report(path, "VERDICT: PASS", metadata)
+            self.assertEqual(Path(str(path) + ".scope.json").read_bytes(), exact)
+            self.assertIn("**Source drift since frozen capture:** yes", path.read_text())
+
     def test_persisted_report_keeps_requested_and_effective_model_distinct(self):
         metadata = {
             'generated': 'timestamp', 'runner_mode': 'dispatched-six-angle',

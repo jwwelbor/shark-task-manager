@@ -1,7 +1,6 @@
 package contracts
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,13 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/db"
-	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/stretchr/testify/require"
 )
 
-func TestTC001V3FailedReceiptRejectsV1AndMissingReceiptAtRealAdmission(t *testing.T) {
+func TestTC001UncapturedV3FailureCannotFundNewCredit(t *testing.T) {
 	f := prepareTC001CompleteReview(t)
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "other.go"), []byte("package p\n"), 0600))
 	commitCC044Files(t, f.project, "other.go")
@@ -29,119 +26,18 @@ func TestTC001V3FailedReceiptRejectsV1AndMissingReceiptAtRealAdmission(t *testin
 	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "v3-predecessor", "--session", "fixture-session")
 	dir, err := gaterun.RunDir(f.project, "v3-predecessor")
 	require.NoError(t, err)
-	receipt, exists, err := gaterun.ReadReviewCoverage(dir)
+	_, exists, err := gaterun.ReadReviewCoverage(dir)
+	require.NoError(t, err)
+	require.False(t, exists)
+	state, exists, err := gaterun.LoadOperationState(dir)
 	require.NoError(t, err)
 	require.True(t, exists)
-	receiptPath := filepath.Join(dir, "review-coverage.json")
-	receiptBytes, err := os.ReadFile(receiptPath)
-	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// successor\n"), 0600))
 	commitCC044Files(t, f.project, "candidate.go")
 	f.write("pass")
 	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "v3-development", "--session", "fixture-session")
-	tc003WriteSuccessor(t, f, priorCommit, priorTree, "v3-predecessor", receipt.OperationDigest, 1)
-	tc003RejectSuccessor(t, f, "v1-failure", "predecessor")
-	require.NoError(t, os.Remove(receiptPath))
-	tc003WriteSuccessor(t, f, priorCommit, priorTree, "v3-predecessor", receipt.OperationDigest, 2)
-	tc003RejectSuccessor(t, f, "missing-receipt", "receipt")
-	require.NoError(t, os.WriteFile(receiptPath, receiptBytes, 0600))
-	tc003CheckHistoricalFailure(t, f, receipt.OperationDigest)
-	tc003CheckInvalidReceiptStates(t, f, dir, receiptPath, receiptBytes)
-	tc003CheckStoredResultStates(t, f, dir)
-	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "v3-valid-successor", "--session", "fixture-session")
-}
-
-func tc003CheckStoredResultStates(t *testing.T, f *bugPlanApprovalFixture, dir string) {
-	t.Helper()
-	path := filepath.Join(dir, "result.json")
-	original, err := os.ReadFile(path)
-	require.NoError(t, err)
-	otherDir, err := gaterun.RunDir(f.project, "v3-development")
-	require.NoError(t, err)
-	successor, exists, err := gaterun.ReadResult(otherDir)
-	require.NoError(t, err)
-	require.True(t, exists)
-	var changed map[string]any
-	require.NoError(t, json.Unmarshal(original, &changed))
-	changed["recommended_outcome"] = "pass"
-	mismatch, err := json.Marshal(changed)
-	require.NoError(t, err)
-	for _, item := range []struct {
-		name string
-		data []byte
-	}{{"missing", nil}, {"invalid", []byte("{")}, {"digest", mismatch}, {"other-run", successor}} {
-		if item.data == nil {
-			require.NoError(t, os.Remove(path))
-		} else {
-			require.NoError(t, os.WriteFile(path, item.data, 0600))
-		}
-		tc003RejectSuccessor(t, f, "stored-"+item.name, "carried unit")
-		require.NoError(t, os.WriteFile(path, original, 0600))
-	}
-}
-
-func tc003CheckHistoricalFailure(t *testing.T, f *bugPlanApprovalFixture, digest string) {
-	t.Helper()
-	database, err := db.InitDB(f.dbPath)
-	require.NoError(t, err)
-	defer database.Close()
-	bound := gatepersist.BoundTransitionReason("code_review", "fail", "v3-predecessor", digest)
-	plain := "gate code_review outcome fail"
-	result, err := database.ExecContext(context.Background(), "UPDATE entity_history SET notes=? WHERE notes=?", plain, bound)
-	require.NoError(t, err)
-	changed, err := result.RowsAffected()
-	require.NoError(t, err)
-	require.EqualValues(t, 1, changed)
-	tc003RejectSuccessor(t, f, "historical-failure", "receipt")
-	foreign := gatepersist.BoundTransitionReason("code_review", "fail", "foreign-review", digest)
-	result, err = database.ExecContext(context.Background(), "UPDATE entity_history SET notes=? WHERE notes=?", foreign, plain)
-	require.NoError(t, err)
-	changed, err = result.RowsAffected()
-	require.NoError(t, err)
-	require.EqualValues(t, 1, changed)
-	tc003RejectSuccessor(t, f, "foreign-transition", "receipt")
-	result, err = database.ExecContext(context.Background(), "UPDATE entity_history SET notes=? WHERE notes=?", bound, foreign)
-	require.NoError(t, err)
-	changed, err = result.RowsAffected()
-	require.NoError(t, err)
-	require.EqualValues(t, 1, changed)
-}
-
-func tc003CheckInvalidReceiptStates(t *testing.T, f *bugPlanApprovalFixture, dir, path string, original []byte) {
-	t.Helper()
-	require.NoError(t, os.WriteFile(path, []byte("{"), 0600))
-	tc003RejectSuccessor(t, f, "corrupt-receipt", "receipt")
-	var record map[string]any
-	require.NoError(t, json.Unmarshal(original, &record))
-	record["operation_digest"] = strings.Repeat("0", 64)
-	mismatch, err := json.Marshal(record)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, mismatch, 0600))
-	tc003RejectSuccessor(t, f, "mismatched-receipt", "receipt")
-	foreign := tc003OtherRunReceipt(t)
-	require.NoError(t, os.WriteFile(path, foreign, 0600))
-	tc003RejectSuccessor(t, f, "other-run-receipt", "receipt")
-	require.NoError(t, os.WriteFile(path, original, 0600))
-	state, exists, err := gaterun.LoadOperationState(dir)
-	require.NoError(t, err)
-	require.True(t, exists)
-	state.PersistenceState = gaterun.PersistenceStateComplete
-	require.NoError(t, state.Save(dir))
-	tc003RejectSuccessor(t, f, "uncommitted-receipt", "not committed")
-	state.PersistenceState = gaterun.PersistenceStateTransitioned
-	require.NoError(t, state.Save(dir))
-}
-
-func tc003OtherRunReceipt(t *testing.T) []byte {
-	t.Helper()
-	other := prepareTC001CompleteReview(t)
-	writeTC001ReviewResult(t, other, "fail", true)
-	other.shark("run", "B001", "--apply-result", other.resultPath, "--run-id", "foreign-review", "--session", "fixture-session")
-	dir, err := gaterun.RunDir(other.project, "foreign-review")
-	require.NoError(t, err)
-	data, err := os.ReadFile(filepath.Join(dir, "review-coverage.json"))
-	require.NoError(t, err)
-	return data
+	tc003WriteSuccessor(t, f, priorCommit, priorTree, "v3-predecessor", state.OperationDigest, 2)
+	tc003RejectSuccessor(t, f, "uncaptured-successor", "capture")
 }
 
 func tc003RejectSuccessor(t *testing.T, f *bugPlanApprovalFixture, run, want string) {

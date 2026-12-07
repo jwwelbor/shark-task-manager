@@ -37,7 +37,11 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 	pred, err := readBugPredecessorEvidence(ctx, req, parent, meta.RunID, prior.EvidenceRoot, prior.EnvelopeJSON)
 	if err == nil {
 		pred.findingImpacts = impacts
+		pred.captureBound = predecessorHasCapture(prior.RunDir)
 		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+		if err == nil {
+			pred.activeFindings, err = c.activeFindingHistory(ctx, req)
+		}
 	}
 	if err == nil {
 		memo[key] = pred
@@ -70,7 +74,11 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 	pred, err := readBugPredecessorEvidence(ctx, req, parent, meta.RunID, root, data)
 	if err == nil {
 		pred.findingImpacts = impacts
+		pred.captureBound = predecessorHasCapture(prior.RunDir)
 		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+		if err == nil {
+			pred.activeFindings, err = c.activeFindingHistory(ctx, req)
+		}
 	}
 	if err == nil {
 		memo[key] = pred
@@ -112,7 +120,7 @@ func failedCoverageNote(note *models.EntityNote, unit bugCarriedUnit) (bugApprov
 
 func failedCoverageRequest(ctx context.Context, current gatepersist.Request, meta bugApprovalNote) (gatepersist.Request, error) {
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(current.RunDir)))
-	dir, err := gaterun.RunDir(parent, meta.RunID)
+	dir, err := gaterun.ExistingRunDir(parent, meta.RunID)
 	if err != nil {
 		return gatepersist.Request{}, err
 	}
@@ -174,4 +182,9 @@ func requireNoGateFindings(req gatepersist.Request) error {
 		return fmt.Errorf("failed review finding scope is unknown")
 	}
 	return nil
+}
+
+func predecessorHasCapture(dir string) bool {
+	record, exists, err := gaterun.ReadReviewCoverage(dir)
+	return err == nil && exists && record.CaptureDigest != ""
 }

@@ -56,6 +56,11 @@ func (c *RunController) handleSpawnAgent(
 	if opts.DryRun {
 		return c.dryRunAction(ctx, stage.stageRun, nextInfo, action, "post_dispatch")
 	}
+	var captureErr error
+	stage, input, captureErr = c.prepareCaptureDispatch(ctx, stage, input)
+	if captureErr != nil {
+		return stage.fail(ctx, "review_capture", captureErr.Error())
+	}
 
 	run, ok := c.dispatchAgent(ctx, stage, dispatcher, input)
 	if !ok {
@@ -121,14 +126,16 @@ func (c *RunController) prepareDispatch(ctx context.Context, stage spawnStage, s
 		return nil, DispatchInput{}, false
 	}
 	return dispatcher, DispatchInput{
-		Instruction:    prompt,
-		ResultContract: dispatchResultContract(stepInfo),
-		WorkingDir:     stage.opts.WorkingDir,
-		EntityKey:      stage.key,
-		EntityType:     stage.opts.EntityType,
-		Status:         stage.status,
-		AgentType:      stage.action.AgentType,
-		Model:          stage.action.Model,
+		Instruction:        prompt,
+		ResultContract:     dispatchResultContract(stepInfo),
+		WorkingDir:         stage.opts.WorkingDir,
+		CandidatePathsFile: stage.opts.CandidatePathsFile,
+		ReviewUnitsFile:    stage.opts.ReviewUnitsFile,
+		EntityKey:          stage.key,
+		EntityType:         stage.opts.EntityType,
+		Status:             stage.status,
+		AgentType:          stage.action.AgentType,
+		Model:              stage.action.Model,
 	}, true
 }
 

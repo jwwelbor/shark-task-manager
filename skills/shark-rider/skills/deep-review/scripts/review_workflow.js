@@ -71,18 +71,26 @@ if (input.successor_delta) {
   comparisonContext += `\n- SUCCESSOR_DELTA: ${JSON.stringify(input.successor_delta)}
 Inspect changes from predecessor_commit to CANDIDATE_COMMIT and trace their effects, including inputs restored to baseline. CHANGED_FILES is the full review manifest. Credit for prior work requires independent verification.`
 }
-// Parent-verified carry plan: file-local units credited from a prior receipt.
-// The dispatcher, not the model, attaches them; admission re-verifies each one.
-const carryUnits = Array.isArray(input.carry_units) ? input.carry_units : []
-if (carryUnits.length > 0) {
-  comparisonContext += `\n- CARRIED_PATHS: ${JSON.stringify(carryUnits.map(unit => unit.path))}
-These paths are credited from an earlier verified review. List only paths you freshly inspected in reviewed_files, but still trace every cross-file effect of the edited paths into them.`
+// The parent preview is advisory. Admission independently checks every unit.
+const preview = input.review_preview
+if (preview && (preview.candidate_commit !== candidate_commit || preview.candidate_tree !== candidate_tree ||
+    !preview.carry_units || typeof preview.carry_units !== 'object' || Array.isArray(preview.carry_units))) {
+  return {report: 'INCOMPLETE: parent review preview does not match candidate.', runner_mode: 'incomplete', specialists_completed: 0, consolidator_completed: false, angle_results: null}
 }
-function withCarriedUnits(result) {
-  if (carryUnits.length === 0 || !result || typeof result !== 'object') return result
-  const carried = new Set(carryUnits.map(unit => unit.path))
+const legacyCarryUnits = Array.isArray(input.carry_units) ? input.carry_units : []
+function angleCarryUnits(label) {
+  if (!preview) return legacyCarryUnits
+  const units = preview.carry_units[label]
+  if (units == null) return []
+  if (!Array.isArray(units)) throw new Error('invalid parent preview angle units')
+  return units
+}
+function withCarriedUnits(result, index) {
+  const units = angleCarryUnits('abcdef'[index])
+  if (units.length === 0 || !result || typeof result !== 'object') return result
+  const carried = new Set(units.map(unit => unit.path))
   const fresh = Array.isArray(result.reviewed_files) ? result.reviewed_files.filter(file => !carried.has(file)) : result.reviewed_files
-  return {...result, reviewed_files: fresh, carried_units: carryUnits, cross_file_fresh: true}
+  return {...result, reviewed_files: fresh, carried_units: units, cross_file_fresh: true}
 }
 function scopeDescription() {
   return {count: changed_file_count || changedFiles.length, line: `- DIFF_SHORTSTAT: ${diff_shortstat || '(not provided)'}`}
@@ -176,13 +184,16 @@ const ANGLE_FILES = {a: 'angle-a-bugs.md', b: 'angle-b-behavior.md', c: 'angle-c
 // using the values provided here. The .md files use DIFF_PATH / CHANGED_FILES /
 // PROJECT_ROOT as descriptive placeholders; agents substitute from this context.
 
-function preamble(angleFile, extraContext) {
+function preamble(angleFile, extraContext, label) {
+  const units = angleCarryUnits(label)
+  const carryContext = units.length ? `- CARRIED_PATHS: ${JSON.stringify(units.map(unit => unit.path))}\nTrace fresh cross-file effects into these paths.` : ""
   const standardsLine = coding_standards_path
     ? `- CODING_STANDARDS_PATH: ${coding_standards_path}  ← read this for any standards citation`
     : `- CODING_STANDARDS_PATH: (not found — do not claim standards violations; retain only independently evidenced impact)`
   return `CONTEXT (substitute these wherever the instructions say the placeholder name):
 - DIFF_PATH:      ${diff_path}
 ${comparisonContext}
+${carryContext}
 - CANDIDATE_COMMIT: ${candidate_commit}
 - CANDIDATE_TREE: ${candidate_tree}
 - DIFF_SHA256: ${diff_sha256}
@@ -221,12 +232,12 @@ const specContext = buildSpecContext()
 let angleResults
 try {
   angleResults = await parallel([
-  () => agent(preamble('angle-a-bugs.md', specContext),                          { label: 'A: bugs + caller chains',  phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-b-behavior.md', specContext),                      { label: 'B: removed behavior + SOLID', phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-c-sibling.md', specContext),                       { label: 'C: cross-file + sibling',  phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-d-cleanup.md', specContext),                       { label: 'D: reuse + complexity',    phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-e-tests.md', specContext),            { label: 'E: tests + counter-factual', phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
-  () => agent(preamble('angle-f-standards.md', specContext),                     { label: 'F: standards crosswalk',   phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-a-bugs.md', specContext, 'a'),                          { label: 'A: bugs + caller chains',  phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-b-behavior.md', specContext, 'b'),                      { label: 'B: removed behavior + SOLID', phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-c-sibling.md', specContext, 'c'),                       { label: 'C: cross-file + sibling',  phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-d-cleanup.md', specContext, 'd'),                       { label: 'D: reuse + complexity',    phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-e-tests.md', specContext, 'e'),            { label: 'E: tests + counter-factual', phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
+  () => agent(preamble('angle-f-standards.md', specContext, 'f'),                     { label: 'F: standards crosswalk',   phase: 'Review', schema: FINDING_SCHEMA, effort: reviewEffort }),
   ])
 } catch (error) {
   return {report: `INCOMPLETE: specialist dispatch failed: ${String(error)}`, runner_mode: "incomplete", specialists_completed: "unknown", consolidator_completed: false, angle_results: null}

@@ -184,17 +184,17 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 	}
 	memo := make(map[string]*bugPredecessor)
 	return func(angle string, unit bugCarriedUnit) error {
-		var pred *bugPredecessor
-		var err error
-		if unit.Version == 2 {
-			pred, err = c.failedCoveragePredecessor(ctx, req, unit, memo)
-		} else {
-			pred, err = c.predecessorFor(ctx, req, unit, memo)
+		if err := requireParentDeclaredUnit(req, angle, unit); err != nil {
+			return err
 		}
+		pred, err := c.predecessorForVersion(ctx, req, unit, memo)
 		if err != nil {
 			return err
 		}
 		if err := pred.matchesDelta(scope, delta); err != nil {
+			return err
+		}
+		if err := verifyCarryAncestry(ctx, req, pred, scope, unit.Version); err != nil {
 			return err
 		}
 		if err := pred.checkV2FindingImpact(unit, scope); err != nil {
@@ -232,6 +232,8 @@ func (c *bugCredit) predecessorFor(ctx context.Context, req gatepersist.Request,
 
 type bugPredecessor struct {
 	findingImpacts []reviewGitPaths
+	activeFindings *activeReviewFindings
+	captureBound   bool
 	scope          bugCandidateScope
 	angles         map[string]bugAngle
 }
@@ -401,4 +403,21 @@ func bugTreeEntry(ctx context.Context, repo, tree, path string) (string, error) 
 		return "", fmt.Errorf("read tree entry: %w", err)
 	}
 	return string(out), nil
+}
+
+func (c *bugCredit) predecessorForVersion(ctx context.Context, req gatepersist.Request, unit bugCarriedUnit, memo map[string]*bugPredecessor) (*bugPredecessor, error) {
+	if unit.Version == 2 {
+		return c.failedCoveragePredecessor(ctx, req, unit, memo)
+	}
+	return c.predecessorFor(ctx, req, unit, memo)
+}
+
+func verifyCarryAncestry(ctx context.Context, req gatepersist.Request, pred *bugPredecessor, scope bugCandidateScope, version int) error {
+	if pred.scope.Source == nil && scope.Source == nil {
+		return nil
+	}
+	if version != 2 {
+		return requireLegacyCandidateAncestry(ctx, scope.ProjectRoot, pred.scope.CandidateCommit, scope.CandidateCommit)
+	}
+	return requireSnapshotCarryAncestry(ctx, req, pred, scope)
 }

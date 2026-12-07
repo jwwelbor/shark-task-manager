@@ -352,7 +352,7 @@ def _validate_scope_diff(scope, base_commit, diff_path, root, candidate):
         raise ValueError("scope manifest does not match candidate")
     if "successor_delta" in scope:
         claimed = scope["successor_delta"]
-        if not isinstance(claimed, dict) or successor_delta(root, base_commit, claimed.get("predecessor_commit"), candidate) != claimed:
+        if not isinstance(claimed, dict) or successor_delta(root, base_commit, claimed.get("predecessor_commit"), candidate, allow_siblings=bool(scope.get("source_snapshot"))) != claimed:
             raise ValueError("successor delta does not match the frozen Git comparison")
     return diff
 
@@ -428,7 +428,7 @@ def _validate_source_root(scope, reviewed_root, expected_source_root):
         raise ValueError("review source root does not match trusted source")
 
 
-def validate_scope(scope: dict[str, object], base_commit: str, diff_path: str, expected_root: str, expected_source_root: str, expected_shark_root: str | None = None, captured: dict | None = None) -> dict[str, object]:
+def validate_scope(scope: dict[str, object], base_commit: str, diff_path: str, expected_root: str, expected_source_root: str, expected_shark_root: str | None = None, captured: dict | None = None, parent_capture: bool = False) -> dict[str, object]:
     """Validate the frozen manifest and candidate before accepting a review."""
     root = scope["project_root"]
     if Path(root).resolve(strict=True) != Path(expected_root).resolve(strict=True):
@@ -445,10 +445,43 @@ def validate_scope(scope: dict[str, object], base_commit: str, diff_path: str, e
         raise ValueError("isolated snapshot lacks source metadata")
     if source:
         _validate_snapshot_metadata(source, marker, root, candidate, tree, expected_runtime)
-        _validate_snapshot_content(source, tree)
+        if parent_capture:
+            parents = _scope_git(root, "rev-list", "--parents", "-n", "1", candidate).decode().split()
+            if parents != [candidate, source["source_commit"]]:
+                raise ValueError("snapshot parent differs from captured source")
+            try:
+                _validate_snapshot_content(source, tree)
+                drift = False
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                drift = True
+            if captured is not None:
+                captured["source_drift"] = drift
+        else:
+            _validate_snapshot_content(source, tree)
     if captured is not None:
         captured["diff"] = diff
     return scope
+
+
+def _parent_capture_matches(scope_bytes, scope):
+    scope_path = os.environ.get("REVIEW_PARENT_CAPTURE_SCOPE")
+    receipt_path = os.environ.get("REVIEW_PARENT_CAPTURE_RECEIPT")
+    if not scope_path and not receipt_path:
+        return False
+    if not scope_path or not receipt_path:
+        raise ValueError("parent capture binding is incomplete")
+    if read_review_file(scope_path, 32 * 1024 * 1024) != scope_bytes:
+        raise ValueError("parent capture scope differs")
+    receipt = json.loads(read_review_file(receipt_path, 2 * 1024 * 1024))
+    source = scope.get("source_snapshot") or {}
+    expected = {"scope_digest": hashlib.sha256(scope_bytes).hexdigest(),
+                "candidate_commit": scope.get("candidate_commit"), "candidate_tree": scope.get("candidate_tree"),
+                "baseline": scope.get("base_commit"), "plan_digest": scope.get("repair_plan_sha256"),
+                "candidate_root": scope.get("project_root"), "source_root": source.get("source_root"),
+                "source_commit": source.get("source_commit")}
+    if receipt.get("version") != 1 or any(receipt.get(key) != value for key, value in expected.items()):
+        raise ValueError("parent capture receipt differs")
+    return True
 
 
 def bind_scope(metadata: dict[str, object], args: argparse.Namespace) -> str | None:
@@ -460,7 +493,11 @@ def bind_scope(metadata: dict[str, object], args: argparse.Namespace) -> str | N
         scope_bytes = read_review_file(args.scope_file, 32 * 1024 * 1024)
         scope = json.loads(scope_bytes.decode("utf-8"))
         captured = {}
-        validate_scope(scope, args.base_commit, args.diff_path, args.project_root, args.source_root, args.shark_project_root, captured)
+        parent_capture = _parent_capture_matches(scope_bytes, scope)
+        validate_scope(scope, args.base_commit, args.diff_path, args.project_root, args.source_root, args.shark_project_root, captured, parent_capture)
+        if parent_capture:
+            metadata["_parent_scope_bytes"] = scope_bytes
+            metadata["source_drift"] = captured.get("source_drift", False)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         metadata["runner_mode"] = "incomplete"
         metadata["verdict"] = "INCOMPLETE"
@@ -816,6 +853,8 @@ def _report_header(metadata: dict[str, object], branch: str = "unknown") -> str:
         f"**Requested model:** `{requested if requested is not None else 'unknown'}` · **Verified effective model:** `{_display(metadata, 'effective_model', 'unknown')}` · **Verified effective route:** `{_display(metadata, 'effective_provider', 'unknown')}/{_display(metadata, 'effective_model', 'unknown')}`",
         f"**Verdict:** {metadata['verdict']}",
     ]
+    if "source_drift" in metadata:
+        fields.insert(-1, f"**Source drift since frozen capture:** {'yes' if metadata['source_drift'] else 'no'}")
     if metadata.get("material_impacts_sha256") and metadata.get("material_dispositions_sha256"):
         fields.insert(-1, f"**Expected material impacts SHA-256:** `{metadata['material_impacts_sha256']}` · **Material dispositions SHA-256:** `{metadata['material_dispositions_sha256']}`")
     return "# Overall Code Review\n\n" + "\n".join(fields) + "\n\n---\n\n"
@@ -899,7 +938,9 @@ def persist_report(path: Path, body: str, metadata: dict[str, object], branch: s
             _write_new_bytes(retained_diff, metadata.pop("_diff_bytes"))
             retained["diff_path"] = str(retained_diff.resolve())
             retained_scope = Path(str(path) + ".scope.json")
-            data = (json.dumps(retained, indent=2) + "\n").encode("utf-8")
+            data = metadata.pop("_parent_scope_bytes", None)
+            if data is None:
+                data = (json.dumps(retained, indent=2) + "\n").encode("utf-8")
             _write_new_bytes(retained_scope, data)
             metadata["retained_scope"] = str(retained_scope.resolve())
             metadata["scope_sha256"] = hashlib.sha256(data).hexdigest()
@@ -1179,16 +1220,23 @@ def _record_angle_count(args, metadata, completed, errors):
 
 def _attach_carry_plan(data, plan_bytes):
     """Parent-supplied file-local credit: the host, not the reviewer, attaches it."""
-    units = json.loads(plan_bytes.decode("utf-8"))
-    if not isinstance(units, list) or not units or not all(isinstance(u, dict) for u in units):
-        raise ValueError("carry plan must be a nonempty list of units")
-    carried = {u.get("path") for u in units}
+    plan = json.loads(plan_bytes.decode("utf-8"))
+    if isinstance(plan, dict) and "carry_units" in plan:
+        plan = plan["carry_units"]
+    if isinstance(plan, list):
+        plan = {name: plan for name in "abcdef"}
+    if not isinstance(plan, dict) or any(name not in "abcdef" or not isinstance(units, list) or not all(isinstance(u, dict) for u in units) for name, units in plan.items()):
+        raise ValueError("carry plan must contain per-angle unit lists")
     packets = json.loads(data.decode("utf-8"))
     if not isinstance(packets, dict):
         raise ValueError("expected an object keyed by specialist a through f")
     for name, packet in packets.items():
         if not isinstance(packet, dict) or not packet:
             continue
+        units = plan.get(name, [])
+        if not units:
+            continue
+        carried = {u.get("path") for u in units}
         files = packet.get("reviewed_files")
         fresh = [f for f in files if f not in carried] if isinstance(files, list) else files
         packets[name] = {**packet, "reviewed_files": fresh, "carried_units": units, "cross_file_fresh": True}
@@ -1472,7 +1520,8 @@ def main() -> int:
     if args.command == "validate-scope":
         try:
             scope = json.loads(read_review_file(args.scope_file, 32 * 1024 * 1024).decode("utf-8"))
-            validate_scope(scope, scope["base_commit"], scope["diff_path"], args.project_root, args.source_root, args.shark_project_root)
+            parent_capture = _parent_capture_matches(read_review_file(args.scope_file, 32 * 1024 * 1024), scope)
+            validate_scope(scope, scope["base_commit"], scope["diff_path"], args.project_root, args.source_root, args.shark_project_root, parent_capture=parent_capture)
         except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             print(json.dumps({"valid": False, "error": str(exc)}))
             return 2

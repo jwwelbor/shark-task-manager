@@ -14,6 +14,7 @@ func validateRunModes(cmd *cobra.Command) error {
 		name, value string
 		active      bool
 	}{
+		{"review-preview", runReviewPreviewID, runModeActive(cmd, "review-preview", runReviewPreviewID)},
 		{"resume-run", runResumeID, cmd.Flags().Changed("resume-run") || runResumeID != ""},
 		{"validate-result", runValidateResultPath, cmd.Flags().Changed("validate-result") || runValidateResultPath != ""},
 		{"apply-result", runApplyResultPath, cmd.Flags().Changed("apply-result") || runApplyResultPath != ""},
@@ -34,4 +35,8 @@ func validateRunModes(cmd *cobra.Command) error {
 		}
 	}
 	return nil
+}
+
+func runModeActive(cmd *cobra.Command, name, value string) bool {
+	return cmd.Flags().Changed(name) || value != ""
 }

@@ -287,6 +287,17 @@ run(args, () => {}, parallel, agent, () => {}).then(report => process.stdout.wri
                     self.assertEqual(report['runner_mode'], 'incomplete')
                     self.assertRegex(report['report'], self.MESSAGES[case['error_key']])
 
+    def test_parent_preview_attaches_only_each_angles_units(self):
+        doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
+        unit = doc['cases'][0]['angle']['carried_units'][0]
+        preview = {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [unit]}}
+        spec = {'angle': {'reviewed_files': doc['changed_files']}, 'changed_files': doc['changed_files'],
+                'extra': {'successor_delta': doc['successor_delta'], 'review_preview': preview}}
+        result = self.run_workflow(spec)
+        self.assertEqual(result['runner_mode'], 'canonical-six-angle')
+        self.assertEqual(result['angle_results']['a']['carried_units'], [unit])
+        self.assertNotIn('carried_units', result['angle_results']['b'])
+
     def test_dispatcher_attaches_parent_carry_plan(self):
         doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
         unit = doc['cases'][0]['angle']['carried_units'][0]

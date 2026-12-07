@@ -56,3 +56,25 @@ func RunDir(projectRoot, runID string) (string, error) {
 	}
 	return abs, nil
 }
+
+// ExistingRunDir resolves a previously created run without creating files or directories.
+func ExistingRunDir(projectRoot, runID string) (string, error) {
+	if projectRoot == "" {
+		return "", fmt.Errorf("gaterun: project root must not be empty")
+	}
+	if err := ValidateRunID(runID); err != nil {
+		return "", err
+	}
+	leaf, err := filepath.Abs(filepath.Join(projectRoot, ".shark", "runs", runID))
+	if err != nil {
+		return "", err
+	}
+	dir, err := openRunDirNoFollow(leaf)
+	if err != nil {
+		return "", err
+	}
+	if err := dir.Close(); err != nil {
+		return "", err
+	}
+	return leaf, nil
+}

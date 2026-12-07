@@ -186,6 +186,7 @@ func TestTC001V2CarriesOnlyAfterParentAppliedFailedReview(t *testing.T) {
 	f.run, f.digest = req.RunID, digest
 	f.notes = bugApprovalNotes{items: []*models.EntityNote{{ID: 1, Metadata: &metadata}}}
 	f.history = bugApprovalHistory{items: []*models.EntityHistory{{ID: 2, FromStatus: &from, ToStatus: "development", Notes: &reason}}}
+	tc004BindSummary(t, f)
 	packet := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
 	require.NoError(t, f.check(packet, f.credit(0)))
 	f.scope.RepairPlanSHA256 = strings.Repeat("9", 64)
@@ -249,6 +250,7 @@ func TestTC001V2CarriesAfterCompleteSuccessfulReview(t *testing.T) {
 	f.run, f.digest = req.RunID, digest
 	f.notes = bugApprovalNotes{items: []*models.EntityNote{{ID: 1, Metadata: &metadata}}}
 	f.history = bugApprovalHistory{items: []*models.EntityHistory{{ID: 2, FromStatus: &from, ToStatus: "qa", Notes: &reason}}}
+	tc004BindSummary(t, f)
 	packet := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
 	require.NoError(t, f.check(packet, f.credit(0)))
 }
@@ -274,8 +276,11 @@ func TestTC001DirectUnitCanCarryWhenPredecessorCarriedAnotherUnit(t *testing.T) 
 	metadata, from := string(meta), "code_review"
 	reason := gatepersist.BoundTransitionReason("code_review", "fail", req.RunID, digest)
 	f.run, f.digest = req.RunID, digest
-	f.notes.items = append(f.notes.items, &models.EntityNote{ID: 3, Metadata: &metadata})
-	f.history.items = append(f.history.items, &models.EntityHistory{ID: 3, FromStatus: &from, ToStatus: "development", Notes: &reason})
+	// This unit isolates the parent receipt's directly reviewed target; the
+	// older synthetic v1 fixture does not contain complete historical evidence.
+	f.notes = bugApprovalNotes{items: []*models.EntityNote{{ID: 3, Metadata: &metadata}}}
+	f.history = bugApprovalHistory{items: []*models.EntityHistory{{ID: 3, FromStatus: &from, ToStatus: "development", Notes: &reason}}}
+	tc004BindSummary(t, f)
 	advanceTC001Successor(t, f)
 	packet := f.packet(func(a *bugAngle) {
 		a.CarriedUnits[0].Version = 2

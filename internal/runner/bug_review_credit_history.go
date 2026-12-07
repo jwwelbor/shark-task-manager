@@ -201,7 +201,7 @@ func (c *bugCredit) verifyIntervalEvent(ctx context.Context, req gatepersist.Req
 
 func intervalEventArtifacts(req gatepersist.Request, summary bugIntervalSummary, source string) (string, []byte, error) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
-	dir, err := gaterun.RunDir(root, summary.RunID)
+	dir, err := gaterun.ExistingRunDir(root, summary.RunID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -274,9 +274,11 @@ func checkIntervalReviewFindingScope(ctx context.Context, current gatepersist.Re
 		return fmt.Errorf("review finding scope identity unavailable")
 	}
 	prior := current
+	prior.Session = gatepersist.Session{}
 	prior.RunDir, prior.EnvelopeJSON, prior.EvidenceRoot = dir, data, identity.EvidenceRoot
 	prior.RunID, prior.Gate, prior.SourceStatus = summary.RunID, summary.Gate, identity.SourceStatus
 	prior.OutcomeKey, prior.Role = summary.Outcome, gateresult.OutcomeRole(summary.Role)
+	prior.PlanRoot, prior.PlanCommit, prior.PlanBlob = identity.PlanRoot, identity.PlanCommit, identity.PlanBlob
 	if identity.EvidenceRoot != "" {
 		parent := filepath.Dir(filepath.Dir(filepath.Dir(dir)))
 		root, err := resolveBugEvidenceRoot(ctx, parent, identity.EvidenceRoot)
@@ -287,7 +289,7 @@ func checkIntervalReviewFindingScope(ctx context.Context, current gatepersist.Re
 	if err := verifyFailedCoverageReceipt(ctx, prior); err != nil {
 		return fmt.Errorf("review finding scope unverified: %w", err)
 	}
-	if err := requireNoV2FindingScope(prior); err != nil {
+	if _, err := activeReviewEventFromReceipt(ctx, prior); err != nil {
 		return fmt.Errorf("review finding scope unknown: %w", err)
 	}
 	return nil
@@ -415,7 +417,7 @@ func (c *bugCredit) requireSummaryTransition(ctx context.Context, req gatepersis
 		return fmt.Errorf("invalid interval summary")
 	}
 	root := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
-	dir, err := gaterun.RunDir(root, summary.RunID)
+	dir, err := gaterun.ExistingRunDir(root, summary.RunID)
 	if err != nil {
 		return err
 	}

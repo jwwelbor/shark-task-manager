@@ -23,11 +23,15 @@ type ReviewCoverage struct {
 	CandidateTree   string `json:"candidate_tree"`
 	DiffDigest      string `json:"diff_digest"`
 	ScopeDigest     string `json:"scope_digest"`
+	CaptureDigest   string `json:"capture_digest,omitempty"`
 	AnglesDigest    string `json:"angles_digest"`
 	DecisionsDigest string `json:"decisions_digest"`
 }
 
 func (c ReviewCoverage) validate() error {
+	if c.CaptureDigest != "" && !coverageHash(c.CaptureDigest, 64) {
+		return fmt.Errorf("gaterun: invalid capture receipt digest")
+	}
 	if !c.validIdentity() {
 		return fmt.Errorf("gaterun: invalid review coverage identity")
 	}

@@ -55,6 +55,10 @@ type RunOptions struct {
 	// WorkingDir is an optional working directory override for agent processes.
 	WorkingDir string
 
+	// CandidatePathsFile is the parent-selected source path list for review capture.
+	CandidatePathsFile string
+	ReviewUnitsFile    string
+
 	// CreatedWorktree is the verified Git registration Shark created for
 	// this invocation. The controller maps it to the worker project root.
 	CreatedWorktree *checkout.Binding
