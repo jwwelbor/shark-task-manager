@@ -41,7 +41,7 @@ func TestTC005ResumeNoteAndHistoryCommitTogether(t *testing.T) {
 	if err := notes.Create(ctx, prior); err != nil {
 		t.Fatalf("create prior note: %v", err)
 	}
-	bound, err := executeResumeNoteHistory(ctx, db, notes, task.ID, (failingHistoryWriter{}))
+	bound, err := executeResumeNoteHistory(t, ctx, db, notes, task.ID, failingHistoryWriter{})
 	if err == nil {
 		t.Fatal("a failed history write must fail the resume")
 	}
@@ -49,7 +49,7 @@ func TestTC005ResumeNoteAndHistoryCommitTogether(t *testing.T) {
 		t.Fatalf("evidence bound = %d, want latest note %d", bound, prior.ID)
 	}
 	assertTC005Rows(t, database, task.ID, 1, 0)
-	committedBound, err := executeResumeNoteHistory(ctx, db, notes, task.ID, NewEntityHistoryRepository(db))
+	committedBound, err := executeResumeNoteHistory(t, ctx, db, notes, task.ID, NewEntityHistoryRepository(db))
 	if err != nil {
 		t.Fatalf("commit resume write: %v", err)
 	}
@@ -59,25 +59,31 @@ func TestTC005ResumeNoteAndHistoryCommitTogether(t *testing.T) {
 	assertTC005Rows(t, database, task.ID, 2, 1)
 }
 
-func executeResumeNoteHistory(ctx context.Context, db *DB, notes *EntityNoteRepository, taskID int64, writer note.HistoryTxWriter) (int64, error) {
+func executeResumeNoteHistory(t *testing.T, ctx context.Context, db *DB, notes *EntityNoteRepository, taskID int64, writer note.HistoryTxWriter) (int64, error) {
+	t.Helper()
 	tx, err := db.BeginTxContext(ctx)
 	if err != nil {
 		return 0, err
 	}
+	rollback := func(operationErr error) {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			t.Fatalf("rollback after %v: %v", operationErr, rollbackErr)
+		}
+	}
 	bound, err := notes.LatestNoteIDTx(ctx, tx, models.EntityTypeTask, taskID)
 	if err != nil {
-		_ = tx.Rollback()
+		rollback(err)
 		return 0, err
 	}
 	reason, status := "tc005 resume", "todo"
 	n := &models.EntityNote{EntityType: models.EntityTypeTask, EntityID: taskID, NoteType: models.NoteTypeDecision, Content: reason}
 	h := &models.EntityHistory{EntityType: models.EntityTypeTask, EntityID: taskID, FromStatus: &status, ToStatus: status, Notes: &reason, ChangedAt: time.Now().UTC()}
 	if err = notes.CreateTx(ctx, tx, n); err != nil {
-		_ = tx.Rollback()
+		rollback(err)
 		return bound, err
 	}
 	if err = writer.CreateTx(ctx, tx, h); err != nil {
-		_ = tx.Rollback()
+		rollback(err)
 		return bound, err
 	}
 	return bound, tx.Commit()
