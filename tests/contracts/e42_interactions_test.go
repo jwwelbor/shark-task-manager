@@ -63,28 +63,35 @@ func assertE42I01ConsumerHistory(t *testing.T, fixture *bugPlanApprovalFixture, 
 	failRun := func(runID string) {
 		fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", runID, "--session", "fixture-session", "--workdir", worker)
 	}
-	blockers, err := reader.ReadOpenGateBlockerSet(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	window, err := reader.ReadGateReworkWindow(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
 	require.NoError(t, err)
-	require.Equal(t, map[string]struct{}{"go-file-length-500": {}}, blockers)
+	require.Len(t, window, 1)
+	require.Equal(t, map[string]struct{}{"go-file-length-500": {}}, window[0].Blockers)
 	fixture.write("pass")
 	failRun("tc009-development-repeat")
-	repeated, err := reader.ReadGateBlockerHistory(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	repeated, err := reader.ReadGateReworkWindow(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
 	require.NoError(t, err)
 	require.Len(t, repeated, 2)
 	expectedCheckIdentity := map[string]struct{}{"go-file-length-500": {}}
-	require.Equal(t, expectedCheckIdentity, repeated[0])
-	require.Equal(t, expectedCheckIdentity, repeated[1])
-	require.False(t, runner.ReworkHistoryMadeProgress(repeated))
+	require.Equal(t, expectedCheckIdentity, repeated[0].Blockers)
+	require.Equal(t, expectedCheckIdentity, repeated[1].Blockers)
+	require.False(t, runner.ReworkHistoryMadeProgress(tc009BlockerSets(repeated)))
 	require.NoError(t, os.WriteFile(filepath.Join(worker, "changed file.go"), []byte("package p\n"), 0600))
 	fixture.write("pass")
 	failRun("tc009-development-corrected")
-	corrected, err := reader.ReadOpenGateBlockerSet(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	corrected, err := reader.ReadGateReworkWindow(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
 	require.NoError(t, err)
-	require.Empty(t, corrected)
-	correctedHistory, err := reader.ReadGateBlockerHistory(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
-	require.NoError(t, err)
-	require.Len(t, correctedHistory, 3)
-	require.True(t, runner.ReworkHistoryMadeProgress(correctedHistory))
+	require.Len(t, corrected, 3)
+	require.Empty(t, corrected[2].Blockers)
+	require.True(t, runner.ReworkHistoryMadeProgress(tc009BlockerSets(corrected)))
+}
+
+func tc009BlockerSets(window []runner.GateReworkEntry) []map[string]struct{} {
+	sets := make([]map[string]struct{}, 0, len(window))
+	for _, entry := range window {
+		sets = append(sets, entry.Blockers)
+	}
+	return sets
 }
 
 func setE42I01OrdinaryFinding(t *testing.T, path string) {
@@ -114,9 +121,10 @@ func testE42I01MissingCheckIdentityDoesNotSynthesizeBlocker(t *testing.T) {
 	setE42I01OrdinaryFinding(t, fixture.resultPath)
 	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc009-missing-check-identity", "--session", "fixture-session")
 	reader := runner.GateResultHistoryReader{Notes: contractGateNotes{fixture: fixture}}
-	blockers, err := reader.ReadOpenGateBlockerSet(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
+	window, err := reader.ReadGateReworkWindow(context.Background(), fixture.project, models.EntityTypeBug, "B001", "development")
 	require.NoError(t, err)
-	require.Equal(t, map[string]struct{}{"ordinary-finding-42": {}}, blockers)
+	require.Len(t, window, 1)
+	require.Equal(t, map[string]struct{}{"ordinary-finding-42": {}}, window[0].Blockers)
 	var notes []struct {
 		Metadata string `json:"metadata"`
 	}

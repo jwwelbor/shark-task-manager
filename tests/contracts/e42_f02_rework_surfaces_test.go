@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 )
@@ -338,6 +340,149 @@ func TestTC006RecurringAndUnknownEvidenceReachEveryCaller(t *testing.T) {
 			assertTC006UnknownEvidence(t, f, entity.work)
 		})
 	}
+}
+
+// These corruption cases enter through persisted notes and sidecars, then use
+// the same CLI preflight that runs before a worker claim or launch.
+func TestTC006MalformedPersistedBlockerEvidencePausesBeforeClaim(t *testing.T) {
+	binary := buildReworkStopBinary(t)
+	for _, tc := range []struct {
+		name string
+		edit func(*testing.T, reworkStopFixture, string)
+	}{
+		{"malformed summary metadata", func(t *testing.T, f reworkStopFixture, runID string) {
+			db, err := sql.Open("sqlite", f.db)
+			require.NoError(t, err)
+			defer db.Close()
+			result, err := db.Exec(`UPDATE entity_notes SET metadata = '{"record_kind":"gate_summary"' WHERE metadata LIKE ? AND metadata LIKE ?`, "%"+runID+"%", "%\"record_kind\":\"gate_summary\"%")
+			require.NoError(t, err)
+			n, err := result.RowsAffected()
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
+		}},
+		{"missing blocker identity in sidecar", func(t *testing.T, f reworkStopFixture, runID string) {
+			dirs, err := filepath.Glob(filepath.Join(f.project, ".shark", "runs", "*"+runID+"*"))
+			require.NoError(t, err)
+			require.Len(t, dirs, 1)
+			path := filepath.Join(dirs[0], "result.json")
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var envelope map[string]any
+			require.NoError(t, json.Unmarshal(data, &envelope))
+			gate := envelope["gate_result"].(map[string]any)
+			findings := gate["findings"].([]any)
+			delete(findings[0].(map[string]any), "fingerprint")
+			data, err = json.Marshal(envelope)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, data, 0o600))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReworkStopEntityFixture(t, binary, reworkStopBug, "review", "", "")
+			const runID = "tc006-corr"
+			session := f.claim(t)
+			out := f.applyResult(t, session, runID, gateReply("fail", "blocker-a"))
+			require.False(t, out.ReworkStop.ShouldPause)
+			f.shark(t, "release", f.key, "--session", session)
+			tc.edit(t, f, runID)
+			beforeClaims, beforeStatus := f.claimSequence(t), f.currentStatus(t)
+			resp := f.next(t)
+			require.Equal(t, "pause", resp.Action)
+			require.NotNil(t, resp.ReworkStop)
+			require.Equal(t, "unknown_evidence", resp.ReworkStop.Reason)
+			require.Equal(t, beforeClaims, f.claimSequence(t), "preflight must not claim")
+			require.Equal(t, beforeStatus, f.currentStatus(t), "preflight must not advance status")
+		})
+	}
+}
+
+// A persisted semantic result may be replayed after an interrupted caller.
+// It must remain one entry in the production rework window, so replay cannot
+// change the blocker set or turn a progressing history into a stall.
+func TestTC007ReplayingPersistedResultDoesNotChangeReworkWindow(t *testing.T) {
+	binary := buildReworkStopBinary(t)
+	f := newReworkStopEntityFixture(t, binary, reworkStopBug, "review", "", "")
+	session := f.claim(t)
+	const runID = "tc007-repl"
+	reply := gateReply("fail", "blocker-a", "blocker-b")
+	first := f.applyResult(t, session, runID, reply)
+	require.False(t, first.ReworkStop.ShouldPause)
+	before := f.readReworkWindow(t)
+	require.Len(t, before, 1)
+	require.Equal(t, map[string]struct{}{"blocker-a": {}, "blocker-b": {}}, before[0].Blockers)
+	replayed := f.applyResult(t, session, runID, reply)
+	require.False(t, replayed.ReworkStop.ShouldPause)
+	after := f.readReworkWindow(t)
+	require.Equal(t, before, after, "replay must neither add nor erase semantic history")
+	f.shark(t, "release", f.key, "--session", session)
+}
+
+// A transient persistence failure after the immutable result sidecar is
+// written is retried with the same operation identity. Only the successful
+// semantic application enters the production blocker window.
+func TestTC007InfrastructureRetryDoesNotAdvanceReworkWindow(t *testing.T) {
+	binary := buildReworkStopBinary(t)
+	f := newReworkStopEntityFixture(t, binary, reworkStopBug, "review", "", "")
+	session := f.claim(t)
+	const runID = "tc007-retry"
+	reply := gateReply("fail", "blocker-a", "blocker-b")
+	db, err := sql.Open("sqlite", f.db)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TRIGGER fail_e42_gate_summary BEFORE INSERT ON entity_notes
+		WHEN NEW.metadata LIKE '%"record_kind":"gate_summary"%'
+		BEGIN SELECT RAISE(ABORT, 'injected infrastructure failure'); END;`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	path := filepath.Join(t.TempDir(), runID+".json")
+	require.NoError(t, os.WriteFile(path, []byte(reply), 0o600))
+	failed := f.sharkFails(t, "run", f.key, "--apply-result", path, "--run-id", runID, "--session", session)
+	require.Contains(t, failed, "injected infrastructure failure")
+	dirs, err := filepath.Glob(filepath.Join(f.project, ".shark", "runs", "*"+runID+"*"))
+	require.NoError(t, err)
+	require.Len(t, dirs, 1, "the failed persistence attempt retains its bound result")
+	persisted, err := os.ReadFile(filepath.Join(dirs[0], "result.json"))
+	require.NoError(t, err)
+	require.Equal(t, []byte(reply), persisted, "the retry must use the immutable accepted result bytes")
+	db, err = sql.Open("sqlite", f.db)
+	require.NoError(t, err)
+	_, err = db.Exec(`DROP TRIGGER fail_e42_gate_summary`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	// Apply the same immutable result and operation identity after the transient
+	// store failure. The result file must be byte-identical to the sidecar.
+	applied := f.applyResult(t, session, runID, reply)
+	require.NotNil(t, applied.ReworkStop)
+	require.False(t, applied.ReworkStop.ShouldPause, "the first semantic result becomes eligible after its transient storage failure")
+	window := f.readReworkWindow(t)
+	require.Len(t, window, 1, "infrastructure retry creates one semantic window entry")
+	require.Equal(t, map[string]struct{}{"blocker-a": {}, "blocker-b": {}}, window[0].Blockers)
+	f.shark(t, "release", f.key, "--session", session)
+}
+
+func (f reworkStopFixture) readReworkWindow(t *testing.T) []runner.GateReworkEntry {
+	t.Helper()
+	notes := reworkStopCLINotes{fixture: f}
+	reader := runner.GateResultHistoryReader{Notes: notes}
+	window, err := reader.ReadGateReworkWindow(context.Background(), f.project, models.EntityTypeBug, f.key, "review")
+	require.NoError(t, err)
+	return window
+}
+
+type reworkStopCLINotes struct{ fixture reworkStopFixture }
+
+func (r reworkStopCLINotes) ListNotes(_ context.Context, entityType models.EntityType, entityKey string, _ []string) ([]*models.EntityNote, error) {
+	cmd := exec.Command(r.fixture.binary, string(entityType), "notes", entityKey, "--db", r.fixture.db, "--json")
+	cmd.Dir = r.fixture.project
+	data, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("read fixture notes: %w", err)
+	}
+	var notes []*models.EntityNote
+	if err := json.Unmarshal(data, &notes); err != nil {
+		return nil, err
+	}
+	return notes, nil
 }
 
 // assertTC006UnknownEvidence checks that every caller pauses on unknown

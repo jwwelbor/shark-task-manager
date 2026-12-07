@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 
@@ -18,23 +17,6 @@ import (
 type GateResultHistoryReader struct {
 	Notes       gatepersist.NoteReader
 	ProjectRoot string
-}
-
-// ReadGateBlockerHistory returns the persisted open-blocker sets for one gate
-// in note order, limited to the window after the latest human resume marker.
-func (r GateResultHistoryReader) ReadGateBlockerHistory(ctx context.Context, projectRoot string, entityType models.EntityType, entityKey, gate string) ([]map[string]struct{}, error) {
-	window, err := r.ReadGateReworkWindow(ctx, projectRoot, entityType, entityKey, gate)
-	if err != nil {
-		return nil, err
-	}
-	sets := make([]map[string]struct{}, 0, len(window))
-	for _, entry := range window {
-		sets = append(sets, entry.Blockers)
-	}
-	if len(sets) == 0 {
-		return nil, fmt.Errorf("no persisted GateResult blocker history for %s gate %s", entityKey, gate)
-	}
-	return sets, nil
 }
 
 type gateSummaryNote struct {
@@ -97,15 +79,6 @@ func readGateBlockerSet(projectRoot, runID string) (map[string]struct{}, error) 
 		return nil, fmt.Errorf("persisted GateResult %s has unknown blocker identity: %w", runID, err)
 	}
 	return set, nil
-}
-
-// ReadOpenGateBlockerSet reads the most recent persisted GateResult set.
-func (r GateResultHistoryReader) ReadOpenGateBlockerSet(ctx context.Context, projectRoot string, entityType models.EntityType, entityKey, gate string) (map[string]struct{}, error) {
-	history, err := r.ReadGateBlockerHistory(ctx, projectRoot, entityType, entityKey, gate)
-	if err != nil {
-		return nil, err
-	}
-	return history[len(history)-1], nil
 }
 
 func openGateBlockerSet(result *gateresult.GateResult) (map[string]struct{}, error) {
