@@ -19,7 +19,7 @@ Sources: feature PRD, spec REQ-F-001..006 and REQ-NF-001..004, epic UAT plan UAT
 
 ## Integration scenarios
 
-I-01 is one shared TC-002, not twin producer/consumer tests. F01 producer → persisted result/readback → F02 production blocker reader. Activation/closure owner F02; closure key T-E42-F02-001. Current status staged/open. Shape source: architecture.md §4 and spec REQ-F-006. Review basis: F01 conditional UAT report and Architect-approved F02 spec/interaction map. No X-## integration is declared. Epic scenarios UAT-01..03 cover deterministic failure/correction, unproductive rework, and replay without duplicate launch. Native path is persisted result → blocker decision → next/apply-result → controller; Rider consumes that decision before claim/launch.
+I-01 is one shared TC-002, not twin producer/consumer tests. F01 producer → persisted result/readback → F02 production blocker reader. Activation/closure owner F02; closure key T-E42-F02-001. Status closed after producer and consumer proofs passed. Shape source: architecture.md §4 and spec REQ-F-006. Review basis: F01 conditional UAT report and Architect-approved F02 spec/interaction map. No X-## integration is declared. Epic scenarios UAT-01..03 cover deterministic failure/correction, unproductive rework, and replay without duplicate launch. Native path is persisted result → blocker decision → next/apply-result → controller; Rider consumes that decision before claim/launch.
 
 ## Test infrastructure
 
@@ -40,4 +40,4 @@ QA self-audit: all ACs map to concrete production-path cases; caller contracts a
 
 ## Verdict
 
-**APPROVED** — every AC has planned coverage and caller-path contracts; I-01 remains staged/open until TC-002 passes against production persistence and blocker interpretation.
+**APPROVED** — every AC has planned coverage and caller-path contracts; I-01 is closed after TC-002 passed against production persistence and blocker interpretation.
