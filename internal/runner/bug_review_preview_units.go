@@ -35,9 +35,15 @@ func parsePreviewProposals(data []byte) (previewProposals, error) {
 	return out, nil
 }
 
-func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, credit *bugCredit, seed *reviewPredecessorSeed, units previewProposals, result *ReviewPreview) {
+func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, credit *bugCredit, seed *reviewPredecessorSeed, units previewProposals, result *ReviewPreview, capture previewCapture) {
 	delta, _ := decodeBugSuccessorDelta(scope)
-	verify := credit.verifier(ctx, req, scope)
+	var proposed []bugCarriedUnit
+	for _, angle := range units {
+		for _, unit := range angle {
+			proposed = append(proposed, unit)
+		}
+	}
+	verify := credit.verifier(ctx, req, scope, proposed, capture)
 	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
 		for _, path := range scope.ChangedFiles {
 			unit, proposed := units[angle][path]

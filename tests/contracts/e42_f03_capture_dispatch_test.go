@@ -16,7 +16,8 @@ const tc004Provider = `#!/usr/bin/env python3
 import hashlib,json,os,pathlib
 scope_bytes=pathlib.Path(os.environ['REVIEW_PARENT_CAPTURE_SCOPE']).read_bytes()
 scope=json.loads(scope_bytes)
-preview=json.loads(os.environ['REVIEW_PARENT_PREVIEW'])
+preview=json.loads(pathlib.Path(os.environ['REVIEW_PARENT_PREVIEW_PATH']).read_bytes())
+assert os.environ['REVIEW_PARENT_PREVIEW_REQUIRED']=='1'
 if os.environ.get('TC004_PREVIEW'): pathlib.Path(os.environ['TC004_PREVIEW']).write_text(json.dumps(preview))
 assert preview['candidate_commit']==scope['candidate_commit'] and preview['reviewers']==list('abcdef')
 root=pathlib.Path.cwd(); (root/'.shark').mkdir(exist_ok=True)

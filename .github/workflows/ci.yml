@@ -88,6 +88,9 @@ jobs:
       - name: Test native file operations
         run: go test ./internal/fileops
 
+      - name: Test review path identity
+        run: go test ./internal/runner -run '^TestReviewComparisonPortableGitPaths$' -count=1
+
       - name: Test Windows checkout marker binding
         if: matrix.go-os == 'windows'
         run: go test ./internal/checkout -run '^TestB119WindowsMarkerBindingAndReuse$' -count=1

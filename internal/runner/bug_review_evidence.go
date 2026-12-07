@@ -137,11 +137,15 @@ func verifyBugAngleArtifact(ctx context.Context, req gatepersist.Request, scope 
 	if err := verifyReviewArtifactHash(header, "Angle results", data); err != nil {
 		return err
 	}
-	if err := validateBugReviewAnglesWith(data, scope, decisions, verdict, credit.verifier(ctx, req, scope)); err != nil {
-		return err
-	}
 	var angles map[string]bugAngle
 	if err := json.Unmarshal(data, &angles); err != nil {
+		return err
+	}
+	var units []bugCarriedUnit
+	for _, angle := range angles {
+		units = append(units, angle.CarriedUnits...)
+	}
+	if err := validateBugReviewAnglesWith(data, scope, decisions, verdict, credit.verifier(ctx, req, scope, units)); err != nil {
 		return err
 	}
 	return verifyBugDiscoveries(decisionData, angles, scope)

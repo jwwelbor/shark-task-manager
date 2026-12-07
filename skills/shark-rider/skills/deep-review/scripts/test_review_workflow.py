@@ -309,6 +309,19 @@ run(args, () => {}, parallel, agent, () => {}).then(report => process.stdout.wri
         self.assertEqual(report['runner_mode'], 'incomplete')
         self.assertIn('captured successor delta', report['report'])
 
+    def test_invalid_parent_preview_falls_back_to_fresh(self):
+        doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
+        unit = doc['cases'][0]['angle']['carried_units'][0]
+        for preview in (None, {'candidate_commit': 'other', 'candidate_tree': 'tree', 'carry_units': {'a': [unit]}},
+                        {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': 'invalid'}}):
+            spec = {'angle': {'reviewed_files': doc['changed_files']}, 'changed_files': doc['changed_files'],
+                    'extra': {'successor_delta': doc['successor_delta'], 'review_preview': preview,
+                              'review_preview_required': True, 'carry_units': [unit]}}
+            result = self.run_workflow(spec)
+            self.assertEqual(result['runner_mode'], 'canonical-six-angle')
+            for angle in 'abcdef':
+                self.assertNotIn('carried_units', result['angle_results'][angle])
+
 
 class NativeConsolidationDiscoveryTest(unittest.TestCase):
     """B02: a site first found by the consolidator is inspected by its responsible angle."""

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -23,6 +24,7 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 		return fmt.Errorf("angle and decision review contract versions differ")
 	}
 	matches := newBugAngleMatcher(angles, decisions)
+	var issues []error
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		angle, found := angles[name]
 		if !found {
@@ -32,8 +34,11 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 			return fmt.Errorf("angle review contract versions differ")
 		}
 		if err := validateBugReviewAngle(name, angle, scope, matches, verdict, verify); err != nil {
-			return fmt.Errorf("angle %s: %w", name, err)
+			issues = append(issues, fmt.Errorf("angle %s: %w", name, err))
 		}
+	}
+	if len(issues) != 0 {
+		return errors.Join(issues...)
 	}
 	return matches.checkRemaining()
 }
@@ -134,12 +139,13 @@ func verifyDeclaredReviewPaths(inspected, required []string) error {
 		}
 		seen[path] = true
 	}
+	var gaps []error
 	for _, path := range required {
 		if !seen[path] {
-			return fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))
+			gaps = append(gaps, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path)))
 		}
 	}
-	return nil
+	return errors.Join(gaps...)
 }
 
 func validateBugAngleFinding(name string, f bugAngleFinding, matches *bugAngleMatcher, verdict string) error {

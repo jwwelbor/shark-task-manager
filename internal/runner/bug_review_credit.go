@@ -3,13 +3,13 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
-	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
@@ -83,60 +83,55 @@ func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope,
 		return err
 	}
 	if delta == nil {
-		return fmt.Errorf("carried units require a captured successor delta")
+		return missingCoverageDelta(angle, scope)
 	}
-	carried, err := checkCarriedShapes(angle, scope, delta)
-	if err != nil {
-		return err
+	var issues []error
+	if !angle.CrossFileFresh {
+		issues = append(issues, fmt.Errorf("carried units require a fresh cross-file inspection declaration"))
 	}
-	if err := requireFreshOrCarried(angle, scope, carried); err != nil {
-		return err
-	}
-	if verify == nil {
-		return fmt.Errorf("carried credit is unavailable without parent review history")
-	}
-	for _, unit := range angle.CarriedUnits {
-		if err := verify(name, unit); err != nil {
-			return fmt.Errorf("carried unit %q: %w", string(unit.Path), err)
-		}
-	}
-	return nil
-}
-
-func requireFreshOrCarried(angle bugAngle, scope bugCandidateScope, carried map[string]bool) error {
 	if err := verifyDeclaredReviewPaths(angle.ReviewedFiles, nil); err != nil {
-		return err
+		issues = append(issues, err)
 	}
-	fresh := pathSet(angle.ReviewedFiles)
-	for path := range carried {
-		if fresh[path] {
-			return fmt.Errorf("path %q is both fresh and carried", path)
-		}
+	manifest, changed := pathSet(scope.ChangedFiles), pathSet(delta.ChangedFiles)
+	fresh, carried := pathSet(angle.ReviewedFiles), make(map[string]bool, len(angle.CarriedUnits))
+	for _, unit := range angle.CarriedUnits {
+		path := string(unit.Path)
+		issues = append(issues, checkCoverageUnit(name, unit, delta, manifest, changed, fresh, carried, verify)...)
+		carried[path] = true
 	}
 	for _, path := range scope.ChangedFiles {
 		if !fresh[path] && !carried[path] {
-			return fmt.Errorf("coverage incomplete: missing %q", path)
+			issues = append(issues, fmt.Errorf("coverage incomplete: missing %q", path))
 		}
 	}
-	return nil
+	return errors.Join(issues...)
 }
 
-func checkCarriedShapes(angle bugAngle, scope bugCandidateScope, delta *bugSuccessorDelta) (map[string]bool, error) {
-	if !angle.CrossFileFresh {
-		return nil, fmt.Errorf("carried units require a fresh cross-file inspection declaration")
-	}
-	manifest, changed := pathSet(scope.ChangedFiles), pathSet(delta.ChangedFiles)
-	carried := make(map[string]bool, len(angle.CarriedUnits))
+func missingCoverageDelta(angle bugAngle, scope bugCandidateScope) error {
+	issues := []error{verifyDeclaredReviewPaths(angle.ReviewedFiles, scope.ChangedFiles)}
 	for _, unit := range angle.CarriedUnits {
-		if err := checkCarriedShape(unit, delta, manifest, changed); err != nil {
-			return nil, fmt.Errorf("carried unit %q: %w", string(unit.Path), err)
-		}
-		if carried[string(unit.Path)] {
-			return nil, fmt.Errorf("carried unit %q is duplicated", string(unit.Path))
-		}
-		carried[string(unit.Path)] = true
+		issues = append(issues, fmt.Errorf("carried unit %q: carried units require a captured successor delta", string(unit.Path)))
 	}
-	return carried, nil
+	return errors.Join(issues...)
+}
+
+func checkCoverageUnit(name string, unit bugCarriedUnit, delta *bugSuccessorDelta, manifest, changed, fresh, carried map[string]bool, verify bugUnitVerifier) []error {
+	path := string(unit.Path)
+	if carried[path] {
+		return []error{fmt.Errorf("carried unit %q is duplicated", path)}
+	}
+	var issues []error
+	if fresh[path] {
+		issues = append(issues, fmt.Errorf("path %q is both fresh and carried", path))
+	}
+	if err := checkCarriedShape(unit, delta, manifest, changed); err != nil {
+		issues = append(issues, fmt.Errorf("carried unit %q: %w", path, err))
+	} else if verify == nil {
+		issues = append(issues, fmt.Errorf("carried unit %q: carried credit is unavailable without parent review history", path))
+	} else if err := verify(name, unit); err != nil {
+		issues = append(issues, fmt.Errorf("carried unit %q: %w", path, err))
+	}
+	return issues
 }
 
 func checkCarriedShape(unit bugCarriedUnit, delta *bugSuccessorDelta, manifest, changed map[string]bool) error {
@@ -174,7 +169,7 @@ func (c *bugCredit) hasParentReaders() bool {
 
 // verifier returns the parent-side unit verifier for one scope, or nil when no
 // parent readers are available.
-func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope bugCandidateScope) bugUnitVerifier {
+func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, units []bugCarriedUnit, preloaded ...previewCapture) bugUnitVerifier {
 	if !c.hasParentReaders() {
 		return nil
 	}
@@ -183,18 +178,21 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 		return nil
 	}
 	memo := make(map[string]*bugPredecessor)
+	failed := make(map[string]error)
+	comparison := newReviewComparison(ctx, req, scope, units)
+	comparison.usePreview(preloaded)
 	return func(angle string, unit bugCarriedUnit) error {
-		if err := requireParentDeclaredUnit(req, angle, unit); err != nil {
+		if err := comparison.declared(angle, unit); err != nil {
 			return err
 		}
-		pred, err := c.predecessorForVersion(ctx, req, unit, memo)
+		pred, err := c.memoizedPredecessor(ctx, req, unit, memo, failed)
 		if err != nil {
 			return err
 		}
 		if err := pred.matchesDelta(scope, delta); err != nil {
 			return err
 		}
-		if err := verifyCarryAncestry(ctx, req, pred, scope, unit.Version); err != nil {
+		if err := comparison.verifyAncestry(pred, unit.Version); err != nil {
 			return err
 		}
 		if err := pred.checkV2FindingImpact(unit, scope); err != nil {
@@ -203,8 +201,20 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 		if err := pred.inspectedDirectly(angle, unit); err != nil {
 			return err
 		}
-		return sameBugTreeEntries(ctx, req, delta.PredecessorTree, scope.CandidateTree, append([]string{string(unit.Path)}, unit.Inputs...))
+		return comparison.sameEntries(delta.PredecessorTree, scope.CandidateTree, append([]string{string(unit.Path)}, unit.Inputs...))
 	}
+}
+
+func (c *bugCredit) memoizedPredecessor(ctx context.Context, req gatepersist.Request, unit bugCarriedUnit, memo map[string]*bugPredecessor, failed map[string]error) (*bugPredecessor, error) {
+	key := fmt.Sprintf("%d/%s/%s", unit.Version, unit.PredecessorRun, unit.PredecessorOperation)
+	if err, found := failed[key]; found {
+		return nil, err
+	}
+	pred, err := c.predecessorForVersion(ctx, req, unit, memo)
+	if err != nil {
+		failed[key] = err
+	}
+	return pred, err
 }
 
 func (p *bugPredecessor) checkV2FindingImpact(unit bugCarriedUnit, scope bugCandidateScope) error {
@@ -369,40 +379,6 @@ func (c *bugCredit) interrupts(entry *models.EntityHistory) bool {
 	}
 	_, success := c.resolve(strings.ToLower(match[1]), match[2])
 	return !success
-}
-
-// sameBugTreeEntries compares mode, type and object of each path between two
-// trees using literal pathspecs.
-func sameBugTreeEntries(ctx context.Context, req gatepersist.Request, treeA, treeB string, paths []string) error {
-	repo, _, err := candidateRepository(ctx, bugEvidenceProject(req))
-	if err != nil {
-		return err
-	}
-	for _, path := range paths {
-		a, err := bugTreeEntry(ctx, repo, treeA, path)
-		if err != nil {
-			return err
-		}
-		b, err := bugTreeEntry(ctx, repo, treeB, path)
-		if err != nil {
-			return err
-		}
-		if a != b {
-			return fmt.Errorf("%q differs between the predecessor and candidate trees", path)
-		}
-	}
-	return nil
-}
-
-func bugTreeEntry(ctx context.Context, repo, tree, path string) (string, error) {
-	if !validGitHash(tree) {
-		return "", fmt.Errorf("invalid tree identity")
-	}
-	out, err := gitutil.Command(ctx, "-c", "core.fsmonitor=false", "--literal-pathspecs", "-C", repo, "ls-tree", "-z", tree, "--", path).Output()
-	if err != nil {
-		return "", fmt.Errorf("read tree entry: %w", err)
-	}
-	return string(out), nil
 }
 
 func (c *bugCredit) predecessorForVersion(ctx context.Context, req gatepersist.Request, unit bugCarriedUnit, memo map[string]*bugPredecessor) (*bugPredecessor, error) {

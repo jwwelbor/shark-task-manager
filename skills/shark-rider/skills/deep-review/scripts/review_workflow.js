@@ -72,12 +72,12 @@ if (input.successor_delta) {
 Inspect changes from predecessor_commit to CANDIDATE_COMMIT and trace their effects, including inputs restored to baseline. CHANGED_FILES is the full review manifest. Credit for prior work requires independent verification.`
 }
 // The parent preview is advisory. Admission independently checks every unit.
-const preview = input.review_preview
-if (preview && (preview.candidate_commit !== candidate_commit || preview.candidate_tree !== candidate_tree ||
-    !preview.carry_units || typeof preview.carry_units !== 'object' || Array.isArray(preview.carry_units))) {
-  return {report: 'INCOMPLETE: parent review preview does not match candidate.', runner_mode: 'incomplete', specialists_completed: 0, consolidator_completed: false, angle_results: null}
-}
-const legacyCarryUnits = Array.isArray(input.carry_units) ? input.carry_units : []
+let preview = input.review_preview
+const invalidPreview = (input.review_preview_required === true && !preview) || (preview && (preview.candidate_commit !== candidate_commit || preview.candidate_tree !== candidate_tree ||
+    !preview.carry_units || typeof preview.carry_units !== 'object' || Array.isArray(preview.carry_units) ||
+    Object.values(preview.carry_units).some(units => !Array.isArray(units))))
+if (invalidPreview) preview = null
+const legacyCarryUnits = !invalidPreview && Array.isArray(input.carry_units) ? input.carry_units : []
 function angleCarryUnits(label) {
   if (!preview) return legacyCarryUnits
   const units = preview.carry_units[label]

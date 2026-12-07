@@ -1,0 +1,142 @@
+package contracts
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
+	f := prepareTC001CompleteReview(t)
+	paths := []string{"candidate.go", "impact.go", "companion.go"}
+	for i := 0; i < 408; i++ {
+		paths = append(paths, fmt.Sprintf("unaffected-%03d.go", i))
+	}
+	for _, path := range paths[1:] {
+		require.NoError(t, os.WriteFile(filepath.Join(f.project, path), []byte("package p\n"), 0600))
+	}
+	commitCC044Files(t, f.project, paths[1:]...)
+	tc004PauseWorkflow(t, f)
+	f.shark("release", "B001", "--session", "fixture-session")
+	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// round 42\n"), 0600))
+	tools := tc006ReviewerTools(t)
+	selection := filepath.Join(t.TempDir(), "paths.json")
+	data, err := json.Marshal(paths)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(selection, data, 0600))
+	skill, err := filepath.Abs("../../skills/shark-rider/skills/deep-review")
+	require.NoError(t, err)
+	firstResult := filepath.Join(t.TempDir(), "first.json")
+	tc004RunProvider(t, f, tools, skill, selection, "", firstResult, "fail", "")
+	firstDir, first := tc004FindCapture(t, f.project)
+	tc006AssertPreviewCleaned(t, firstDir)
+	t.Cleanup(func() { tc004RemoveSnapshot(f.project, first.CandidateRoot) })
+	coverage, exists, err := gaterun.ReadReviewCoverage(firstDir)
+	require.NoError(t, err)
+	require.True(t, exists)
+	f.shark("claim", "B001", "--session", "scale-dev", "--by", "test")
+	f.write("pass")
+	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "scale-dev", "--session", "scale-dev")
+	f.shark("release", "B001", "--session", "scale-dev")
+	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// round 43 split\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.project, "companion.go"), []byte("package p\n// new split\n"), 0600))
+	units := tc006UnitManifest(t, paths[3:], first, coverage)
+	preview := filepath.Join(t.TempDir(), "preview.json")
+	result := filepath.Join(t.TempDir(), "result.json")
+	tc004RunProvider(t, f, tools, skill, selection, units, result, "pass", preview)
+	secondDir, second := tc004FindCapture(t, f.project, first.RunID)
+	tc006AssertPreviewCleaned(t, secondDir)
+	tc006AssertReviewerProcesses(t, f.project, firstDir, secondDir, first, second)
+	t.Cleanup(func() { tc004RemoveSnapshot(f.project, second.CandidateRoot) })
+	tc006AssertPreview(t, preview, paths)
+	f.shark("claim", "B001", "--session", "scale-qa", "--by", "test")
+	qa := exec.Command(f.binary, "run", "B001", "--apply-result", result, "--run-id", "scale-qa", "--session", "scale-qa", "--workdir", second.CandidateRoot, "--db", f.dbPath, "--json")
+	qa.Dir = f.project
+	output, err := qa.CombinedOutput()
+	require.NoError(t, err, string(output))
+}
+
+func tc006ReviewerTools(t *testing.T) string {
+	t.Helper()
+	tools := t.TempDir()
+	provider := strings.Replace(tc004Provider, "encode=lambda value", tc006InvokeNativeWorkflow+"\nencode=lambda value", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "codex"), []byte(provider), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "native-review.js"), []byte(tc006NativeWorkflow), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "angle-reviewer.js"), []byte(tc006AngleReviewer), 0600))
+	return tools
+}
+
+func tc006UnitManifest(t *testing.T, paths []string, first *gaterun.CaptureReceipt, coverage *gaterun.ReviewCoverage) string {
+	t.Helper()
+	declarations := map[string][]map[string]any{}
+	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+		for _, path := range paths {
+			declarations[angle] = append(declarations[angle], map[string]any{"version": 2, "path": path, "obligation": "file_local", "inputs": []string{}, "dynamic_lookup": false, "predecessor_commit": first.CandidateCommit, "predecessor_run_id": first.RunID, "predecessor_operation_digest": coverage.OperationDigest})
+		}
+	}
+	data, err := json.Marshal(declarations)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "units.json")
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	return path
+}
+
+func tc006AssertPreview(t *testing.T, path string, paths []string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var preview struct {
+		CarriedCount int `json:"carried_count"`
+		FreshCount   int `json:"fresh_count"`
+		Units        []struct {
+			Path        string `json:"path"`
+			Disposition string `json:"disposition"`
+		} `json:"units"`
+	}
+	require.NoError(t, json.Unmarshal(data, &preview))
+	require.Equal(t, 408*6, preview.CarriedCount)
+	require.Equal(t, 4*6, preview.FreshCount)
+	require.Len(t, preview.Units, (len(paths)+1)*6)
+	for _, unit := range preview.Units {
+		if unit.Path == "candidate.go" || unit.Path == "impact.go" || unit.Path == "companion.go" || unit.Path == "docs/plan/bugs/B001.repair-plan.md" {
+			require.Equal(t, "fresh", unit.Disposition)
+		} else {
+			require.Equal(t, "carried", unit.Disposition)
+		}
+	}
+}
+
+func tc006AssertPreviewCleaned(t *testing.T, dir string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "review-preview-*.json"))
+	require.NoError(t, err)
+	require.Empty(t, files)
+}
+
+func TestCapturedPreviewRemovedAfterProviderFailure(t *testing.T) {
+	f := prepareTC001CompleteReview(t)
+	tc004PauseWorkflow(t, f)
+	f.shark("release", "B001", "--session", "fixture-session")
+	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// frozen\n"), 0600))
+	tools := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "codex"), []byte("#!/bin/sh\nexit 2\n"), 0700))
+	selection := filepath.Join(t.TempDir(), "paths.json")
+	require.NoError(t, os.WriteFile(selection, []byte(`["candidate.go"]`), 0600))
+	skill, err := filepath.Abs("../../skills/shark-rider/skills/deep-review")
+	require.NoError(t, err)
+	cmd := exec.Command(f.binary, "run", "B001", "--harness", "codex", "--candidate-paths-file", selection, "--db", f.dbPath, "--json")
+	cmd.Dir = f.project
+	cmd.Env = append(os.Environ(), "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"), "DEEP_REVIEW_SKILL_DIR="+skill)
+	output, _ := cmd.CombinedOutput()
+	require.Contains(t, string(output), `"outcome": "failed"`)
+	dir, receipt := tc004FindCapture(t, f.project)
+	t.Cleanup(func() { tc004RemoveSnapshot(f.project, receipt.CandidateRoot) })
+	tc006AssertPreviewCleaned(t, dir)
+}

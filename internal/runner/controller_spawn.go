@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -61,8 +62,10 @@ func (c *RunController) handleSpawnAgent(
 	if captureErr != nil {
 		return stage.fail(ctx, "review_capture", captureErr.Error())
 	}
+	defer removeDispatchPreview(input.ReviewPreviewPath)
 
 	run, ok := c.dispatchAgent(ctx, stage, dispatcher, input)
+	removeDispatchPreview(input.ReviewPreviewPath)
 	if !ok {
 		return stageOutcome{done: true}
 	}
@@ -86,6 +89,12 @@ func (c *RunController) handleSpawnAgent(
 		return c.handleTransitionlessDispatch(ctx, stage, stepInfo, run.result, postInfo)
 	}
 	return c.applyDispatchResult(ctx, stage, stepInfo, postInfo, run)
+}
+
+func removeDispatchPreview(path string) {
+	if path != "" {
+		_ = os.Remove(path)
+	}
 }
 
 func (c *RunController) handleTransitionlessDispatch(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, dispatchResult *DispatchResult, postInfo *services.NextStatusInfo) stageOutcome {

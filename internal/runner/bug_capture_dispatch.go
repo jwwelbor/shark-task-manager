@@ -44,16 +44,39 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	if err != nil {
 		return stage, input, err
 	}
-	previewJSON, err := json.Marshal(preview)
+	previewPath, err := writeDispatchPreview(capture.RunDir, preview)
 	if err != nil {
 		return stage, input, err
 	}
-	input.ReviewPreview = previewJSON
+	input.ReviewPreviewPath = previewPath
+	input.ReviewPreviewRequired = true
 	stage.opts.WorkingDir, input.WorkingDir = capture.WorkingDir, capture.WorkingDir
 	scopePath := filepath.Join(capture.RunDir, "capture-scope.json")
-	input.Env = append(input.Env, "REVIEW_SOURCE_METADATA="+capture.MetadataPath, "REVIEW_PARENT_CAPTURE_SCOPE="+scopePath, "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(capture.RunDir, "capture-receipt.json"), "REVIEW_PARENT_PREVIEW="+string(previewJSON))
-	input.Instruction += "\n\nThe parent prepared the frozen review candidate. Use the exact scope JSON at " + scopePath + " and the current snapshot worktree for this review; preserve its bytes when retaining the scope. Pass the parent preview from REVIEW_PARENT_PREVIEW to the native workflow as review_preview. The parent source project is " + sourceRepo + "; pass this trusted source to report validation. Source may change independently during review.\n"
+	input.Env = append(input.Env, "REVIEW_SOURCE_METADATA="+capture.MetadataPath, "REVIEW_PARENT_CAPTURE_SCOPE="+scopePath, "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(capture.RunDir, "capture-receipt.json"), "REVIEW_PARENT_PREVIEW_PATH="+previewPath, "REVIEW_PARENT_PREVIEW_REQUIRED=1")
+	input.Instruction += "\n\nThe parent prepared the frozen review candidate. Use the exact scope JSON at " + scopePath + " and the current snapshot worktree for this review; preserve its bytes when retaining the scope. Set review_preview_required: true in native workflow args. Read the parent preview JSON at REVIEW_PARENT_PREVIEW_PATH and pass it as review_preview. If it is unavailable or invalid, omit review_preview and carry_units and review all files fresh. The parent source project is " + sourceRepo + "; pass this trusted source to report validation. Source may change independently during review.\n"
 	return stage, input, nil
+}
+
+func writeDispatchPreview(dir string, preview *ReviewPreview) (string, error) {
+	previewJSON, err := json.Marshal(preview)
+	if err != nil {
+		return "", err
+	}
+	previewFile, err := os.CreateTemp(dir, "review-preview-*.json")
+	if err != nil {
+		return "", fmt.Errorf("write advisory review preview: %w", err)
+	}
+	previewPath := previewFile.Name()
+	if _, err := previewFile.Write(previewJSON); err != nil {
+		_ = previewFile.Close()
+		_ = os.Remove(previewPath)
+		return "", fmt.Errorf("write advisory review preview: %w", err)
+	}
+	if err := previewFile.Close(); err != nil {
+		_ = os.Remove(previewPath)
+		return "", fmt.Errorf("close advisory review preview: %w", err)
+	}
+	return previewPath, nil
 }
 
 func (c *RunController) captureDispatchEnabled(stage spawnStage) bool {
