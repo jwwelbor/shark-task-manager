@@ -92,6 +92,22 @@ func TestTC004ReworkLimitRejectsInvalidValues(t *testing.T) {
 	}
 }
 
+func TestTC004ReworkLimitRejectsCaseVariantNullAndAmbiguousAliases(t *testing.T) {
+	for _, tc := range []struct{ name, yaml string }{
+		{"workflow case variant null", strings.Replace(reworkLimitYAML("null", ""), "rework_limit:", "Rework_Limit:", 1)},
+		{"step case variant null", strings.Replace(reworkLimitYAML("", "null"), "rework_limit:", "Rework_Limit:", 1)},
+		{"workflow ambiguous aliases", "start: development\nrework_limit: 2\nRework_Limit: 3\n" + strings.TrimPrefix(reworkLimitYAML("", ""), "start: development\n")},
+		{"step ambiguous aliases", strings.Replace(reworkLimitYAML("", "2"), "    rework_limit:", "    rework_limit: 2\n    Rework_Limit:", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadReworkLimitWorkflow(t, tc.yaml)
+			require.NoError(t, err)
+			_, err = cfg.ResolveReworkLimit("code_review")
+			require.ErrorContains(t, err, "rework_limit")
+		})
+	}
+}
+
 // TC-004: a nil workflow (no configured level) still resolves the default.
 func TestTC004ReworkLimitNilWorkflowUsesDefault(t *testing.T) {
 	var cfg *WorkflowConfig

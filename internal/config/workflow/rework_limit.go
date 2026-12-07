@@ -4,8 +4,58 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 )
+
+// reworkLimitKeyPresence mirrors encoding/json's case-insensitive struct field
+// matching while retaining duplicate-key information that map decoding loses.
+func reworkLimitKeyPresence(data []byte) (present, ambiguous bool, err error) {
+	d := json.NewDecoder(bytes.NewReader(data))
+	tok, err := d.Token()
+	if err != nil {
+		return false, false, err
+	}
+	if tok != json.Delim('{') {
+		return false, false, fmt.Errorf("expected JSON object")
+	}
+	count, err := countReworkLimitKeys(d)
+	if err != nil {
+		return false, false, err
+	}
+	if _, err = d.Token(); err != nil {
+		return false, false, err
+	}
+	if _, err = d.Token(); err != io.EOF {
+		if err == nil {
+			return false, false, fmt.Errorf("unexpected trailing JSON")
+		}
+		return false, false, err
+	}
+	return count > 0, count > 1, nil
+}
+
+func countReworkLimitKeys(d *json.Decoder) (int, error) {
+	count := 0
+	for d.More() {
+		keyToken, tokenErr := d.Token()
+		if tokenErr != nil {
+			return 0, tokenErr
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return 0, fmt.Errorf("expected JSON object key")
+		}
+		var value json.RawMessage
+		if decodeErr := d.Decode(&value); decodeErr != nil {
+			return 0, decodeErr
+		}
+		if strings.EqualFold(key, "rework_limit") {
+			count++
+		}
+	}
+	return count, nil
+}
 
 // DefaultReworkLimit is the consecutive automatic rework ceiling used when
 // neither the workflow nor the step declares rework_limit (E42-F02).

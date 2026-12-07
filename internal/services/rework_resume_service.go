@@ -26,11 +26,20 @@ type ReworkResumeTxStarter interface {
 	BeginTxContext(context.Context) (*sql.Tx, error)
 }
 
-// ReworkPauseVerifier derives a current durable stop and returns the latest
-// note ID observed while proving it. The service compares that ID inside its
-// write transaction to reject a stale proof.
+type ReworkResumeStatusReader interface {
+	LatestStatusTx(context.Context, *sql.Tx, models.EntityType, int64) (string, error)
+}
+
+type ReworkPauseProof struct {
+	ThroughNoteID int64
+	Status        string
+}
+
+// ReworkPauseVerifier derives a current durable stop and returns the entity
+// status and latest note ID observed while proving it. The service compares
+// both inside its write transaction to reject a stale proof.
 type ReworkPauseVerifier interface {
-	VerifyPaused(context.Context, models.EntityType, string) (int64, error)
+	VerifyPaused(context.Context, models.EntityType, string) (ReworkPauseProof, error)
 }
 
 // ReworkResumeService records a human decision to reset an entity's automatic
@@ -41,16 +50,17 @@ type ReworkResumeService struct {
 	store    ReworkResumeStore
 	tx       ReworkResumeTxStarter
 	history  note.HistoryTxWriter
+	status   ReworkResumeStatusReader
 	pause    ReworkPauseVerifier
 	now      func() time.Time
 }
 
 // NewReworkResumeService wires the resume service. All dependencies are required.
-func NewReworkResumeService(registry *EntityRegistry, store ReworkResumeStore, tx ReworkResumeTxStarter, history note.HistoryTxWriter, pause ReworkPauseVerifier) (*ReworkResumeService, error) {
-	if registry == nil || store == nil || tx == nil || history == nil || pause == nil {
-		return nil, fmt.Errorf("ReworkResumeService: registry, store, transaction starter, history writer and pause verifier are required")
+func NewReworkResumeService(registry *EntityRegistry, store ReworkResumeStore, tx ReworkResumeTxStarter, history note.HistoryTxWriter, status ReworkResumeStatusReader, pause ReworkPauseVerifier) (*ReworkResumeService, error) {
+	if registry == nil || store == nil || tx == nil || history == nil || status == nil || pause == nil {
+		return nil, fmt.Errorf("ReworkResumeService: registry, store, transaction starter, history writer, status reader and pause verifier are required")
 	}
-	return &ReworkResumeService{registry: registry, store: store, tx: tx, history: history, pause: pause, now: time.Now}, nil
+	return &ReworkResumeService{registry: registry, store: store, tx: tx, history: history, status: status, pause: pause, now: time.Now}, nil
 }
 
 // ReworkResumeResult is the recorded resume decision.
@@ -69,7 +79,7 @@ func (s *ReworkResumeService) Resume(ctx context.Context, entityType models.Enti
 	if reason == "" {
 		return nil, ErrResumeReasonRequired
 	}
-	verifiedThrough, err := s.pause.VerifyPaused(ctx, entityType, entityKey)
+	proof, err := s.pause.VerifyPaused(ctx, entityType, entityKey)
 	if err != nil {
 		return nil, fmt.Errorf("resume rework requires a current derived pause: %w", err)
 	}
@@ -81,10 +91,13 @@ func (s *ReworkResumeService) Resume(ctx context.Context, entityType models.Enti
 	if err != nil {
 		return nil, fmt.Errorf("%s not found: %s: %w", entityType, entityKey, err)
 	}
-	return s.writeResume(ctx, entityType, entity, reason, actor, verifiedThrough)
+	if !strings.EqualFold(strings.TrimSpace(entity.GetStatus()), strings.TrimSpace(proof.Status)) {
+		return nil, fmt.Errorf("rework pause status changed; reevaluate before resuming")
+	}
+	return s.writeResume(ctx, entityType, entity, reason, actor, proof)
 }
 
-func (s *ReworkResumeService) writeResume(ctx context.Context, entityType models.EntityType, entity models.Entity, reason, actor string, verifiedThrough int64) (*ReworkResumeResult, error) {
+func (s *ReworkResumeService) writeResume(ctx context.Context, entityType models.EntityType, entity models.Entity, reason, actor string, proof ReworkPauseProof) (*ReworkResumeResult, error) {
 	tx, err := s.tx.BeginTxContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin rework resume transaction: %w", err)
@@ -95,33 +108,56 @@ func (s *ReworkResumeService) writeResume(ctx context.Context, entityType models
 			_ = tx.Rollback()
 		}
 	}()
-	latest, err := s.store.LatestNoteIDTx(ctx, tx, entityType, entity.GetID())
+	latest, err := s.validateResumeProofTx(ctx, tx, entityType, entity, proof)
 	if err != nil {
-		return nil, fmt.Errorf("read latest resume evidence: %w", err)
-	}
-	if latest != verifiedThrough {
-		return nil, fmt.Errorf("rework pause evidence changed; reevaluate before resuming")
+		return nil, err
 	}
 	marker := ReworkResumeMarker{
 		RecordKind: ReworkResumeRecordKind, MarkerVersion: ReworkResumeMarkerVersion,
 		EntityType: string(entityType), EntityKey: entity.GetKey(), Status: entity.GetStatus(), Reason: reason,
 	}
 	marker.AuthorizesThroughNoteID = latest
-	written, audit, err := s.resumeRecord(entityType, entity.GetID(), marker, actor)
+	written, audit, err := s.writeResumeRecords(ctx, tx, entityType, entity, marker, actor)
 	if err != nil {
 		return nil, err
-	}
-	if err = s.store.CreateTx(ctx, tx, written); err != nil {
-		return nil, fmt.Errorf("write resume note: %w", err)
-	}
-	if err = s.history.CreateTx(ctx, tx, audit); err != nil {
-		return nil, fmt.Errorf("write resume history: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit rework resume: %w", err)
 	}
 	committed = true
 	return &ReworkResumeResult{EntityType: entityType, EntityKey: entity.GetKey(), NoteID: written.ID, HistoryID: audit.ID, Marker: marker}, nil
+}
+
+func (s *ReworkResumeService) validateResumeProofTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entity models.Entity, proof ReworkPauseProof) (int64, error) {
+	latest, err := s.store.LatestNoteIDTx(ctx, tx, entityType, entity.GetID())
+	if err != nil {
+		return 0, fmt.Errorf("read latest resume evidence: %w", err)
+	}
+	if latest != proof.ThroughNoteID {
+		return 0, fmt.Errorf("rework pause evidence changed; reevaluate before resuming")
+	}
+	latestStatus, err := s.status.LatestStatusTx(ctx, tx, entityType, entity.GetID())
+	if err != nil {
+		return 0, fmt.Errorf("read latest entity status: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(latestStatus), strings.TrimSpace(proof.Status)) || !strings.EqualFold(strings.TrimSpace(latestStatus), strings.TrimSpace(entity.GetStatus())) {
+		return 0, fmt.Errorf("rework pause status changed; reevaluate before resuming")
+	}
+	return latest, nil
+}
+
+func (s *ReworkResumeService) writeResumeRecords(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entity models.Entity, marker ReworkResumeMarker, actor string) (*models.EntityNote, *models.EntityHistory, error) {
+	written, audit, err := s.resumeRecord(entityType, entity.GetID(), marker, actor)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = s.store.CreateTx(ctx, tx, written); err != nil {
+		return nil, nil, fmt.Errorf("write resume note: %w", err)
+	}
+	if err = s.history.CreateTx(ctx, tx, audit); err != nil {
+		return nil, nil, fmt.Errorf("write resume history: %w", err)
+	}
+	return written, audit, nil
 }
 
 func (s *ReworkResumeService) resumeRecord(entityType models.EntityType, entityID int64, marker ReworkResumeMarker, actor string) (*models.EntityNote, *models.EntityHistory, error) {

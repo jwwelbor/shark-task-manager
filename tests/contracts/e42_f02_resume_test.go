@@ -45,6 +45,26 @@ func TestTC005HumanResumeResetsOnlyWithReason(t *testing.T) {
 	}
 }
 
+func TestTC005ResumeRejectsWhenLiveStatusNoLongerMatchesPause(t *testing.T) {
+	binary := buildReworkStopBinary(t)
+	f := newReworkStopEntityFixture(t, binary, reworkStopBug, "review", "rework_limit: 1\n", "")
+	paused := f.run(t, append(shrinkingFrom(6), shrinkingFrom(5)...)...)
+	require.Equal(t, "paused", paused.Outcome)
+	db, err := sql.Open("sqlite", f.db)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE bugs SET status = 'completed' WHERE key = ?`, f.key)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	out := f.sharkFails(t, "status", "resume", f.key, "--reason", "stale pause")
+	require.Contains(t, out, "status no longer matches the derived rework pause")
+	var markers int
+	db, err = sql.Open("sqlite", f.db)
+	require.NoError(t, err)
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM entity_notes WHERE entity_type = 'bug' AND content LIKE 'Human resumed automatic rework:%'`).Scan(&markers))
+	require.NoError(t, db.Close())
+	require.Zero(t, markers, "a stale pause must not write a resume marker")
+}
+
 func runTC005(t *testing.T, binary string, entity reworkStopEntity) {
 	f := newReworkStopEntityFixture(t, binary, entity, "review", "rework_limit: 1\n", "")
 	first := f.run(t, append(shrinkingFrom(6), shrinkingFrom(5)...)...)

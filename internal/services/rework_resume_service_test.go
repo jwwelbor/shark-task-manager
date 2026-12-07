@@ -31,6 +31,23 @@ type reworkResumeStore struct {
 	history *models.EntityHistory
 }
 
+type fixedResumeStatus string
+
+func (s fixedResumeStatus) LatestStatusTx(context.Context, *sql.Tx, models.EntityType, int64) (string, error) {
+	return string(s), nil
+}
+
+type dbFailingResumeHistoryWriter struct{ observed bool }
+
+func (w *dbFailingResumeHistoryWriter) CreateTx(ctx context.Context, tx *sql.Tx, row *models.EntityHistory) error {
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM entity_notes WHERE entity_type = ? AND entity_id = ? AND content = ?`, row.EntityType, row.EntityID, "Human resumed automatic rework: rollback proof").Scan(&count); err != nil {
+		return err
+	}
+	w.observed = count == 1
+	return errors.New("injected history failure")
+}
+
 func (s *reworkResumeStore) LatestNoteIDTx(context.Context, *sql.Tx, models.EntityType, int64) (int64, error) {
 	return s.latest, nil
 }
@@ -41,12 +58,12 @@ func (s *reworkResumeStore) CreateTx(_ context.Context, _ *sql.Tx, n *models.Ent
 }
 
 type fixedPauseVerifier struct {
-	through int64
-	err     error
+	proof ReworkPauseProof
+	err   error
 }
 
-func (v fixedPauseVerifier) VerifyPaused(context.Context, models.EntityType, string) (int64, error) {
-	return v.through, v.err
+func (v fixedPauseVerifier) VerifyPaused(context.Context, models.EntityType, string) (ReworkPauseProof, error) {
+	return v.proof, v.err
 }
 
 type noHistoryWriter struct{}
@@ -70,7 +87,7 @@ func newResumeTestService(t *testing.T, store *reworkResumeStore) *ReworkResumeS
 	bug := &models.Bug{BaseEntity: models.BaseEntity{ID: 11, Key: "B001"}, Status: "code_review"}
 	registry.Register(models.EntityTypeBug, &reworkResumeEntityRepo{entity: bug})
 	db := repository.NewDB(test.GetTestDB())
-	svc, err := NewReworkResumeService(registry, store, db, recordingResumeHistoryWriter{store}, fixedPauseVerifier{through: store.latest})
+	svc, err := NewReworkResumeService(registry, store, db, recordingResumeHistoryWriter{store}, fixedResumeStatus("code_review"), fixedPauseVerifier{proof: ReworkPauseProof{ThroughNoteID: store.latest, Status: "code_review"}})
 	require.NoError(t, err)
 	svc.now = func() time.Time { return time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC) }
 	return svc
@@ -110,7 +127,7 @@ func TestTC005ResumeRejectsMissingPauseEvidenceWithoutWriting(t *testing.T) {
 	registry := NewEntityRegistry()
 	registry.Register(models.EntityTypeBug, &reworkResumeEntityRepo{entity: &models.Bug{BaseEntity: models.BaseEntity{ID: 11, Key: "B001"}, Status: "code_review"}})
 	db := repository.NewDB(test.GetTestDB())
-	svc, err := NewReworkResumeService(registry, store, db, noHistoryWriter{}, fixedPauseVerifier{err: errors.New("entity has no current pause")})
+	svc, err := NewReworkResumeService(registry, store, db, noHistoryWriter{}, fixedResumeStatus("code_review"), fixedPauseVerifier{err: errors.New("entity has no current pause")})
 	require.NoError(t, err)
 	_, err = svc.Resume(context.Background(), models.EntityTypeBug, "B001", "retry", "owner")
 	require.ErrorContains(t, err, "current derived pause")
@@ -123,11 +140,59 @@ func TestTC005ResumeRejectsStalePauseEvidence(t *testing.T) {
 	registry := NewEntityRegistry()
 	registry.Register(models.EntityTypeBug, &reworkResumeEntityRepo{entity: &models.Bug{BaseEntity: models.BaseEntity{ID: 11, Key: "B001"}, Status: "code_review"}})
 	db := repository.NewDB(test.GetTestDB())
-	svc, err := NewReworkResumeService(registry, store, db, noHistoryWriter{}, fixedPauseVerifier{through: 41})
+	svc, err := NewReworkResumeService(registry, store, db, noHistoryWriter{}, fixedResumeStatus("code_review"), fixedPauseVerifier{proof: ReworkPauseProof{ThroughNoteID: 41, Status: "code_review"}})
 	require.NoError(t, err)
 	_, err = svc.Resume(context.Background(), models.EntityTypeBug, "B001", "retry", "owner")
 	require.ErrorContains(t, err, "evidence changed")
 	require.Nil(t, store.note)
+}
+
+func TestTC005ResumeRejectsStatusChangedSincePauseProof(t *testing.T) {
+	store := &reworkResumeStore{latest: 41}
+	registry := NewEntityRegistry()
+	registry.Register(models.EntityTypeBug, &reworkResumeEntityRepo{entity: &models.Bug{BaseEntity: models.BaseEntity{ID: 11, Key: "B001"}, Status: "code_review"}})
+	db := repository.NewDB(test.GetTestDB())
+	svc, err := NewReworkResumeService(registry, store, db, noHistoryWriter{}, fixedResumeStatus("development"), fixedPauseVerifier{proof: ReworkPauseProof{ThroughNoteID: 41, Status: "code_review"}})
+	require.NoError(t, err)
+	_, err = svc.Resume(context.Background(), models.EntityTypeBug, "B001", "retry", "owner")
+	require.ErrorContains(t, err, "status changed")
+	require.Nil(t, store.note)
+	require.Nil(t, store.history)
+}
+
+func TestTC005ResumeServiceRollsBackMarkerWhenHistoryWriteFails(t *testing.T) {
+	ctx := context.Background()
+	database := test.GetTestDB()
+	db := repository.NewDB(database)
+	test.SeedTestData()
+	task, err := repository.NewTaskRepository(db).GetByKey(ctx, "T-E99-F99-001")
+	require.NoError(t, err)
+	cleanup := func() {
+		_, _ = database.ExecContext(ctx, "DELETE FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND content = ?", task.ID, "Human resumed automatic rework: rollback proof")
+		_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "Human resumed automatic rework: rollback proof")
+		_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "rollback proof status")
+	}
+	cleanup()
+	defer cleanup()
+	status := task.GetStatus()
+	noteText := "rollback proof status"
+	require.NoError(t, repository.NewEntityHistoryRepository(db).Create(ctx, &models.EntityHistory{EntityType: models.EntityTypeTask, EntityID: task.ID, FromStatus: &status, ToStatus: status, Notes: &noteText, ChangedAt: time.Now().UTC()}))
+	notes := repository.NewEntityNoteRepository(db)
+	prior := &models.EntityNote{EntityType: models.EntityTypeTask, EntityID: task.ID, NoteType: models.NoteTypeComment, Content: "rollback proof prior evidence"}
+	require.NoError(t, notes.Create(ctx, prior))
+	registry := NewEntityRegistry()
+	registry.Register(models.EntityTypeTask, NewTaskRepositoryAdapter(repository.NewTaskRepository(db)))
+	failing := &dbFailingResumeHistoryWriter{}
+	service, err := NewReworkResumeService(registry, notes, db, failing, repository.NewEntityHistoryRepository(db), fixedPauseVerifier{proof: ReworkPauseProof{ThroughNoteID: prior.ID, Status: task.GetStatus()}})
+	require.NoError(t, err)
+	_, err = service.Resume(ctx, models.EntityTypeTask, task.GetKey(), "rollback proof", "owner")
+	require.ErrorContains(t, err, "injected history failure")
+	require.True(t, failing.observed, "history writer must observe the marker inside the service transaction")
+	var markers, audits int
+	require.NoError(t, database.QueryRowContext(ctx, "SELECT count(*) FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND content = ?", task.ID, "Human resumed automatic rework: rollback proof").Scan(&markers))
+	require.NoError(t, database.QueryRowContext(ctx, "SELECT count(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = ?", task.ID, "Human resumed automatic rework: rollback proof").Scan(&audits))
+	require.Zero(t, markers)
+	require.Zero(t, audits)
 }
 
 // TestTC005GenericNoteWriteCannotForgeResumeMarker pins the reservation at the

@@ -191,6 +191,16 @@ func (r *EntityHistoryRepository) GetLastNonTerminalStatus(
 	return status, true, nil
 }
 
+// LatestStatusTx reads the latest recorded status in the caller's transaction.
+func (r *EntityHistoryRepository) LatestStatusTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityID int64) (string, error) {
+	var status string
+	err := tx.QueryRowContext(ctx, `SELECT to_status FROM entity_history WHERE entity_type = ? AND entity_id = ? ORDER BY id DESC LIMIT 1`, entityType, entityID).Scan(&status)
+	if err != nil {
+		return "", fmt.Errorf("read latest entity status: %w", err)
+	}
+	return status, nil
+}
+
 // CreateTx writes a new entity_history row inside an existing transaction.
 // Mirrors Create() but accepts *sql.Tx for cascade-owned transaction use.
 // Calls history.Validate() before the INSERT. On success, history.ID is set.
@@ -245,6 +255,8 @@ func (r *EntityHistoryRepository) CreateTx(
 // Results are ordered DESC by changed_at (most recent first) and capped by
 // opts.Limit. When opts.Limit is 0 or negative, an empty slice is returned
 // immediately without hitting the database.
+//
+//nolint:funlen // Existing query builder is measured because this file now contains a changed status query.
 func (r *EntityHistoryRepository) ListRecentAcrossEntities(ctx context.Context, opts ListRecentAcrossEntitiesOptions) ([]*RecentActivityRow, error) {
 	if opts.Limit <= 0 {
 		return []*RecentActivityRow{}, nil

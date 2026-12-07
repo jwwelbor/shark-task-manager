@@ -253,12 +253,15 @@ func (s *Step) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	present, ambiguous, err := reworkLimitKeyPresence(data)
+	if err != nil {
 		return err
 	}
 	*s = Step(decoded)
-	_, s.reworkLimitPresent = fields["rework_limit"]
+	s.reworkLimitPresent = present
+	if ambiguous {
+		s.ReworkLimit = &ReworkLimit{invalid: `"ambiguous duplicate rework_limit keys"`}
+	}
 	return nil
 }
 
@@ -374,11 +377,14 @@ func (w *WorkflowConfig) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	present, ambiguous, err := reworkLimitKeyPresence(data)
+	if err != nil {
 		return err
 	}
-	_, w.reworkLimitPresent = fields["rework_limit"]
+	w.reworkLimitPresent = present
+	if ambiguous {
+		w.ReworkLimit = &ReworkLimit{invalid: `"ambiguous duplicate rework_limit keys"`}
+	}
 
 	// Set default value if not specified in JSON
 	if aux.RequireRejectionReason == nil {
