@@ -222,15 +222,21 @@ func (c *RunController) gateRequest(key, currentStatus string, nextInfo *service
 // whether the run has to stop on it.
 func (c *RunController) gateReworkObserver(ctx context.Context, stage stageRun, action *config.PopulatedAction, req GateIngestRequest) func(*GateIngestResult) bool {
 	return func(result *GateIngestResult) bool {
-		if result.Role != gateresult.RoleRouteRework {
+		if result.Role != gateresult.RoleRouteRework && result.Role != gateresult.RoleKickbackRework {
 			return false
 		}
 		route := reworkRoute{
 			stage: stage, action: action.Action, outcome: result.OutcomeKey, role: string(result.Role),
-			configured: req.Outcomes[result.OutcomeKey], applied: result.ToStatus,
+			configured: req.Outcomes[result.OutcomeKey], applied: result.ToStatus, gate: true,
 		}
 		route.evidence = func() (string, error) { return gateEvidenceDigest(req.EnvelopeBytes, route) }
-		return c.observeRework(ctx, route)
+		halted := c.observeRework(ctx, route)
+		guard := stage.opts.rework
+		if c.gateIngest.ReworkHistory == nil || guard == nil || guard.pause != "" {
+			return halted
+		}
+		c.gateWindowDecision(ctx, guard, req)
+		return halted || guard.repeated || guard.pause != "" || guard.failure != nil
 	}
 }
 

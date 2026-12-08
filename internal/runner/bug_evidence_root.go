@@ -24,7 +24,7 @@ func gateEvidenceRoot(ctx context.Context, req GateIngestRequest, runDir string,
 		}
 		return "", nil
 	}
-	if role != gateresult.RoleSuccess || !bugEvidenceGate(req.Gate) {
+	if !bugEvidenceGate(req.Gate) || (role != gateresult.RoleSuccess && !(req.Gate == "code_review" && role == gateresult.RoleRouteRework)) {
 		return "", nil
 	}
 	identity, exists, err := gaterun.ReadIdentity(runDir)

@@ -1,0 +1,104 @@
+package runner
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+)
+
+func supportedBugReviewVersion(version int) bool { return version == 0 || version == 2 || version == 3 }
+
+// findingRelatedPaths preserves legacy extension interpretation while requiring
+// an explicit, unique set of canonical paths for packet v3.
+func findingRelatedPaths(raw json.RawMessage) (reviewGitPaths, error) {
+	if raw == nil {
+		return nil, fmt.Errorf("related_files is required")
+	}
+	var paths reviewGitPaths
+	if err := json.Unmarshal(raw, &paths); err != nil {
+		return nil, fmt.Errorf("invalid related_files: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, path := range paths {
+		if seen[path] {
+			return nil, fmt.Errorf("duplicate related_files path")
+		}
+		seen[path] = true
+	}
+	return paths, nil
+}
+
+func equalFindingRelatedPaths(a, b json.RawMessage) bool {
+	left, err := findingRelatedPaths(a)
+	if err != nil {
+		return false
+	}
+	right, err := findingRelatedPaths(b)
+	if err != nil || len(left) != len(right) {
+		return false
+	}
+	set := pathSet(left)
+	for _, path := range right {
+		if !set[path] {
+			return false
+		}
+	}
+	return true
+}
+
+// predecessorFindingImpacts extracts parent-validated finding scope. Result-level
+// findings have no path contract and therefore invalidate the whole predecessor.
+func predecessorFindingImpacts(req gatepersist.Request) ([]reviewGitPaths, error) {
+	if err := requireNoGateFindings(req); err != nil {
+		return nil, err
+	}
+	_, data, err := readBugEvidence(req, "bug_review_decisions")
+	if err != nil {
+		return nil, err
+	}
+	var packet bugReviewDecisions
+	if err := json.Unmarshal(data, &packet); err != nil {
+		return nil, err
+	}
+	if packet.ReviewContractVersion == 2 {
+		return nil, requireNoV2FindingScope(req)
+	}
+	if packet.ReviewContractVersion != 3 {
+		return nil, fmt.Errorf("unknown review finding scope")
+	}
+	return collectV3FindingImpacts(packet.Findings)
+}
+
+func collectV3FindingImpacts(findings []bugReviewDecision) ([]reviewGitPaths, error) {
+	var impacts []reviewGitPaths
+	for _, finding := range findings {
+		related, err := findingRelatedPaths(finding.RelatedFiles)
+		if err != nil {
+			return nil, err
+		}
+		if !validReviewGitPath(string(finding.File)) {
+			return nil, fmt.Errorf("invalid finding primary path")
+		}
+		if finding.Disposition == "refuted" {
+			continue
+		}
+		impacts = append(impacts, append(reviewGitPaths{string(finding.File)}, related...))
+	}
+	return impacts, nil
+}
+
+func (p *bugPredecessor) requireUnaffectedUnit(unit bugCarriedUnit) error {
+	if p.activeFindings != nil {
+		return p.activeFindings.requireUnaffected(unit)
+	}
+	targets := pathSet(append([]string{string(unit.Path)}, unit.Inputs...))
+	for _, impact := range p.findingImpacts {
+		for _, path := range impact {
+			if targets[path] {
+				return fmt.Errorf("review finding affects %q", path)
+			}
+		}
+	}
+	return nil
+}

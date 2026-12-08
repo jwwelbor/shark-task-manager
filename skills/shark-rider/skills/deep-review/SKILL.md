@@ -79,6 +79,8 @@ revalidates candidate, diff and manifest and persists their identities. Pass
 recorded as unknown. On `run-cli`, `--effective-model` describes the first eligible CLI. Supply
 `--fallback-effective-model` only when the host independently verified the model for the second CLI.
 
+For six-angle bug review, ask every specialist and the consolidator for review packet version 3. Each finding must carry `related_files`: use an explicit empty array only when its impact is known to be limited to its primary file; otherwise list each additional impacted repository-relative path once. Preserve the same paths in consolidation. If scope is unknown, retain the finding and report the uncertainty instead of supplying an empty array. These bug-specific instructions override version 2 examples in the angle references.
+
 For a bug, set `REVIEW_BASE` to the independently approved `bug_review_baseline` commit and `REVIEW_PLAN_SHA256` to the 64 lowercase hex characters of the approved plan digest before capture. Every angle must include that digest as `candidate_identity.repair_plan_sha256`; supply the same scope field and `repair_context.plan_revision` (`sha256:<digest>`) to the native workflow. A report for a different plan revision or baseline cannot satisfy the gate.
 
 On Windows, snapshot inventory delegates its confined filesystem reads to the installed Shark binary; it must include the matching `review-source-inventory` helper. Set `SHARK_REVIEW_INVENTORY_BIN` to that binary when it is not the `shark` on PATH. The parent still owns review dispatch and transitions.

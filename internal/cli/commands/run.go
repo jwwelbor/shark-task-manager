@@ -19,12 +19,15 @@ import (
 )
 
 var (
-	runDryRun   bool
-	runVerbose  bool
-	runWorkDir  string
-	runWorktree bool
-	runResumeID string
-	runSession  string
+	runDryRun             bool
+	runVerbose            bool
+	runWorkDir            string
+	runCandidatePathsFile string
+	runReviewUnitsFile    string
+	runReviewPreviewID    string
+	runWorktree           bool
+	runResumeID           string
+	runSession            string
 )
 
 func dispatchPromptAssembler(entityType string) runner.PromptAssembler {
@@ -159,6 +162,9 @@ the checkout Shark created is removed; a --workdir you selected is untouched.`,
 func init() {
 	runCmd.Flags().BoolVar(&runDryRun, "dry-run", false, "Preview actions without dispatching agents or advancing status")
 	runCmd.Flags().BoolVar(&runVerbose, "verbose", false, "Show detailed stage progress")
+	runCmd.Flags().StringVar(&runReviewPreviewID, "review-preview", "", "Preview a parent-captured review run without dispatching")
+	runCmd.Flags().StringVar(&runReviewUnitsFile, "review-units-file", "", "Parent-owned JSON map of per-angle review units and closed inputs")
+	runCmd.Flags().StringVar(&runCandidatePathsFile, "candidate-paths-file", "", "Parent-selected JSON array of repository-relative review paths")
 	runCmd.Flags().StringVar(&runWorkDir, "workdir", "", "Working directory override for agent processes")
 	runCmd.Flags().BoolVar(&runWorktree, "worktree", false, "Create an isolated git worktree for agent dispatch; bug worktrees are retained for evidence")
 	runCmd.Flags().String(
@@ -191,6 +197,7 @@ func outputRunResult(result *runner.RunResult) error {
 	fmt.Printf("  Status:     %s\n", result.FinalStatus)
 	fmt.Printf("  Stages:     %d completed\n", result.StagesCompleted)
 	fmt.Printf("  Duration:   %s\n", result.TotalDuration)
+	fmt.Print(renderReworkStop(result.ReworkStop))
 	if result.Error != "" {
 		fmt.Printf("  Error:      %s\n", result.Error)
 	}

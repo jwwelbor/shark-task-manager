@@ -23,14 +23,15 @@ var bugCLIModel = regexp.MustCompile("\\*\\*Adversarial model:\\*\\*[ \\t]*`([^`
 var bugCLIFallback = regexp.MustCompile(`\*\*Fallback reason:\*\*[ \t]*([^·\r\n]*)`)
 
 type bugAngleFinding struct {
-	Severity  string        `json:"severity"`
-	File      reviewGitPath `json:"file"`
-	Line      int           `json:"line"`
-	Rule      string        `json:"rule"`
-	Summary   string        `json:"summary"`
-	Diagnosis string        `json:"diagnosis"`
-	Impact    string        `json:"impact"`
-	Evidence  string        `json:"evidence"`
+	RelatedFiles json.RawMessage `json:"related_files,omitempty"`
+	Severity     string          `json:"severity"`
+	File         reviewGitPath   `json:"file"`
+	Line         int             `json:"line"`
+	Rule         string          `json:"rule"`
+	Summary      string          `json:"summary"`
+	Diagnosis    string          `json:"diagnosis"`
+	Impact       string          `json:"impact"`
+	Evidence     string          `json:"evidence"`
 }
 type bugReviewIdentity struct {
 	Commit string `json:"commit"`
@@ -136,11 +137,15 @@ func verifyBugAngleArtifact(ctx context.Context, req gatepersist.Request, scope 
 	if err := verifyReviewArtifactHash(header, "Angle results", data); err != nil {
 		return err
 	}
-	if err := validateBugReviewAnglesWith(data, scope, decisions, verdict, credit.verifier(ctx, req, scope)); err != nil {
-		return err
-	}
 	var angles map[string]bugAngle
 	if err := json.Unmarshal(data, &angles); err != nil {
+		return err
+	}
+	var units []bugCarriedUnit
+	for _, angle := range angles {
+		units = append(units, angle.CarriedUnits...)
+	}
+	if err := validateBugReviewAnglesWith(data, scope, decisions, verdict, credit.verifier(ctx, req, scope, units)); err != nil {
 		return err
 	}
 	return verifyBugDiscoveries(decisionData, angles, scope)

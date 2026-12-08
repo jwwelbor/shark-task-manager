@@ -19,18 +19,19 @@ type bugFindingKey struct {
 	Evidence  string
 }
 type bugReviewDecision struct {
-	Origin      json.RawMessage `json:"origin,omitempty"`
-	FindingID   string          `json:"finding_id"`
-	File        reviewGitPath   `json:"file"`
-	Line        int             `json:"line"`
-	Severity    string          `json:"severity"`
-	Rule        string          `json:"rule"`
-	Summary     string          `json:"summary"`
-	Diagnosis   string          `json:"diagnosis"`
-	Impact      string          `json:"impact"`
-	Evidence    string          `json:"evidence"`
-	Disposition string          `json:"disposition"`
-	Reason      string          `json:"reason"`
+	RelatedFiles json.RawMessage `json:"related_files,omitempty"`
+	Origin       json.RawMessage `json:"origin,omitempty"`
+	FindingID    string          `json:"finding_id"`
+	File         reviewGitPath   `json:"file"`
+	Line         int             `json:"line"`
+	Severity     string          `json:"severity"`
+	Rule         string          `json:"rule"`
+	Summary      string          `json:"summary"`
+	Diagnosis    string          `json:"diagnosis"`
+	Impact       string          `json:"impact"`
+	Evidence     string          `json:"evidence"`
+	Disposition  string          `json:"disposition"`
+	Reason       string          `json:"reason"`
 }
 type bugReviewDecisions struct {
 	ReviewContractVersion int                 `json:"review_contract_version"`
@@ -57,14 +58,14 @@ func validateBugReviewDecisions(data []byte, scope bugCandidateScope, verdict st
 	if packet.Findings == nil {
 		return nil, fmt.Errorf("review decisions findings missing")
 	}
-	if packet.ReviewContractVersion != 0 && packet.ReviewContractVersion != 2 {
+	if !supportedBugReviewVersion(packet.ReviewContractVersion) {
 		return nil, fmt.Errorf("unsupported review contract version")
 	}
 	found, err := indexBugReviewDecisions(packet, verdict)
 	if err != nil {
 		return nil, err
 	}
-	if packet.ReviewContractVersion == 2 && strings.EqualFold(verdict, "PASS-WITH-TRIAGE") && !hasBugTriageBasis(found) {
+	if packet.ReviewContractVersion >= 2 && strings.EqualFold(verdict, "PASS-WITH-TRIAGE") && !hasBugTriageBasis(found) {
 		return nil, fmt.Errorf("PASS-with-triage requires at least one retained finding with an actionable or report-only disposition")
 	}
 	return &bugReviewDecisionIndex{version: packet.ReviewContractVersion, byFinding: found, reviewedFiles: packet.ReviewedFiles}, nil
@@ -102,7 +103,7 @@ func currentDecisionOrigin(raw json.RawMessage) (string, error) {
 
 func decisionSourceKey(f bugReviewDecision, version int, ids map[string]bool) (bugFindingKey, error) {
 	key := bugFindingKey{File: f.File, Line: f.Line, Rule: f.Rule, Summary: f.Summary, Diagnosis: f.Diagnosis}
-	if version != 2 {
+	if version != 2 && version != 3 {
 		return key, nil
 	}
 	origin, err := currentDecisionOrigin(f.Origin)
@@ -129,6 +130,11 @@ func indexBugReviewDecisions(packet bugReviewDecisions, verdict string) (map[bug
 	found := make(map[bugFindingKey]bugReviewDecision, len(packet.Findings))
 	ids := make(map[string]bool)
 	for _, finding := range packet.Findings {
+		if packet.ReviewContractVersion == 3 {
+			if _, err := findingRelatedPaths(finding.RelatedFiles); err != nil {
+				return nil, err
+			}
+		}
 		if err := validateBugReviewDecision(finding, verdict); err != nil {
 			return nil, err
 		}
@@ -149,7 +155,7 @@ func indexBugReviewDecisions(packet bugReviewDecisions, verdict string) (map[bug
 
 // Previously applied legacy packets predate the impact and evidence fields.
 func validateFindingSupport(version int, severity, impact, evidence string) error {
-	if version != 2 {
+	if version != 2 && version != 3 {
 		return nil
 	}
 	if severity == "nit" {
@@ -170,10 +176,10 @@ func validateBugReviewDecision(f bugReviewDecision, verdict string) error {
 	}
 	switch f.Severity {
 	case "blocker":
-		if f.Disposition != "refuted" {
+		if f.Disposition != "refuted" && !strings.EqualFold(verdict, "FAIL") {
 			return fmt.Errorf("review contains unresolved blocker")
 		}
-		if bugNegatedRefutation.MatchString(f.Reason) {
+		if f.Disposition == "refuted" && bugNegatedRefutation.MatchString(f.Reason) {
 			return fmt.Errorf("refutation reason contradicts its disposition")
 		}
 	case "non-blocker", "nit":

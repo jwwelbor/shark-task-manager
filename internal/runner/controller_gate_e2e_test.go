@@ -381,7 +381,7 @@ func TestRunController_TaskStructuredSameStageRetryKeepsLease(t *testing.T) {
 		}
 		return &DispatchResult{ExitCode: 0, Stdout: envelope}, nil
 	}}}
-	ctrl, err := NewRunController(RunControllerDeps{Transitioner: shared, ActionSvc: actions, WorkflowSvc: defaultWorkflowSvc(), Dispatchers: dispatchers, GateIngest: &GateIngestDeps{Coordinator: coordinator}})
+	ctrl, err := NewRunController(RunControllerDeps{Transitioner: shared, ActionSvc: actions, WorkflowSvc: reworkPhaseWorkflowSvc(), Dispatchers: dispatchers, GateIngest: &GateIngestDeps{Coordinator: coordinator}})
 	require.NoError(t, err)
 	_, err = ctrl.Run(context.Background(), key, RunOptions{ProjectRoot: t.TempDir(), RunID: "run-task-same-stage", SessionID: "sess-1", EntityType: "task"})
 	require.NoError(t, err)

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -16,13 +17,14 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 		return fmt.Errorf("six angle results are required")
 	}
 	version := angles["a"].ReviewContractVersion
-	if version != 0 && version != 2 {
+	if !supportedBugReviewVersion(version) {
 		return fmt.Errorf("unsupported angle review contract version")
 	}
 	if version != decisions.version {
 		return fmt.Errorf("angle and decision review contract versions differ")
 	}
 	matches := newBugAngleMatcher(angles, decisions)
+	var issues []error
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		angle, found := angles[name]
 		if !found {
@@ -32,8 +34,11 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 			return fmt.Errorf("angle review contract versions differ")
 		}
 		if err := validateBugReviewAngle(name, angle, scope, matches, verdict, verify); err != nil {
-			return fmt.Errorf("angle %s: %w", name, err)
+			issues = append(issues, fmt.Errorf("angle %s: %w", name, err))
 		}
+	}
+	if len(issues) != 0 {
+		return errors.Join(issues...)
 	}
 	return matches.checkRemaining()
 }
@@ -76,7 +81,7 @@ func (m *bugAngleMatcher) match(origin string, f bugAngleFinding) (bugReviewDeci
 		key = site
 		decision, ok = m.decisions.byFinding[key]
 	}
-	if !ok || m.matched[key] || decision.Evidence != f.Evidence {
+	if !ok || m.matched[key] || decision.Evidence != f.Evidence || (m.decisions.version == 3 && !equalFindingRelatedPaths(decision.RelatedFiles, f.RelatedFiles)) {
 		return bugReviewDecision{}, false
 	}
 	m.matched[key] = true
@@ -109,6 +114,11 @@ func validateBugReviewAngle(name string, angle bugAngle, scope bugCandidateScope
 		return fmt.Errorf("findings missing")
 	}
 	for _, finding := range angle.Findings {
+		if angle.ReviewContractVersion == 3 {
+			if _, err := findingRelatedPaths(finding.RelatedFiles); err != nil {
+				return err
+			}
+		}
 		if err := validateFindingSupport(angle.ReviewContractVersion, finding.Severity, finding.Impact, finding.Evidence); err != nil {
 			return err
 		}
@@ -129,12 +139,13 @@ func verifyDeclaredReviewPaths(inspected, required []string) error {
 		}
 		seen[path] = true
 	}
+	var gaps []error
 	for _, path := range required {
 		if !seen[path] {
-			return fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))
+			gaps = append(gaps, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path)))
 		}
 	}
-	return nil
+	return errors.Join(gaps...)
 }
 
 func validateBugAngleFinding(name string, f bugAngleFinding, matches *bugAngleMatcher, verdict string) error {
@@ -148,7 +159,7 @@ func validateBugAngleFinding(name string, f bugAngleFinding, matches *bugAngleMa
 		}
 		return fmt.Errorf("finding has no explicit disposition at %s:%d", quoteReviewGitPath(string(f.File)), f.Line)
 	}
-	if f.Severity == "blocker" && !resolvedBugRawBlocker(decision, verdict) {
+	if f.Severity == "blocker" && !strings.EqualFold(verdict, "FAIL") && !resolvedBugRawBlocker(decision, verdict) {
 		return fmt.Errorf("unresolved blocker")
 	}
 	return nil

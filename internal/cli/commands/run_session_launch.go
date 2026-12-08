@@ -48,7 +48,7 @@ func (s *runInvocation) launch(ctx context.Context) error {
 // runs under (the lease's, so a lost heartbeat cancels the run).
 func (s *runInvocation) runOptions(ctx context.Context, projectRoot, workingDir string) (runner.RunOptions, context.Context) {
 	opts := runner.RunOptions{
-		DryRun: runDryRun, Verbose: runVerbose, WorkingDir: workingDir, RunID: s.runID,
+		DryRun: runDryRun, Verbose: runVerbose, WorkingDir: workingDir, RunID: s.runID, CandidatePathsFile: runCandidatePathsFile, ReviewUnitsFile: runReviewUnitsFile,
 		ProjectRoot: projectRoot, EntityType: s.entityType, Observability: s.obs,
 		HarnessOverride: s.harness, Progress: s.rec.Observe,
 	}

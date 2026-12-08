@@ -142,9 +142,26 @@ func readBugReviewScope(ctx context.Context, req gatepersist.Request) (workercon
 	if !strings.EqualFold("sha256:"+scope.RepairPlanSHA256, planRef.Summary) {
 		return ref, fmt.Errorf("review scope plan revision differs from approved plan")
 	}
+	checked, err := verifyOptionalCapturedScope(ctx, req, scope, data)
+	if err != nil || checked {
+		return ref, err
+	}
 	root := bugEvidenceProject(req)
 	if err := verifyBugCandidate(ctx, root, data); err != nil {
 		return ref, fmt.Errorf("review candidate is stale or invalid: %w", err)
 	}
 	return ref, nil
+}
+
+func verifyOptionalCapturedScope(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, data []byte) (bool, error) {
+	if req.Gate == "code_review" && scope.Source != nil {
+		digest, err := boundCaptureDigest(req, scope, data)
+		if err != nil {
+			return true, err
+		}
+		if digest != "" {
+			return true, verifyCapturedCandidate(ctx, req, scope, data)
+		}
+	}
+	return false, nil
 }

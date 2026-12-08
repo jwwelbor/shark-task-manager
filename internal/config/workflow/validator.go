@@ -1,10 +1,8 @@
 package workflow
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -76,6 +74,11 @@ func validateWorkflowForLevel(workflow *WorkflowConfig, level string) error {
 		return err
 	}
 
+	// E42-F02: a declared rework_limit must be a positive integer.
+	if err := validateReworkLimits(workflow); err != nil {
+		return err
+	}
+
 	// Rule 5: Route-based (steps:) specific checks (E35-F06). The legacy-map
 	// rules above already cover reachability/terminal-paths via the derived
 	// maps; these add the checks only the route-based schema can express.
@@ -117,7 +120,12 @@ func validateRouteBased(workflow *WorkflowConfig, level string) error {
 	if err := validateBugRouteForLevel(workflow, level); err != nil {
 		return err
 	}
+	return validateRouteDesignations(workflow, level)
+}
 
+// validateRouteDesignations checks that aliases, primary designations,
+// terminal progress exclusion and parking actions are unambiguous.
+func validateRouteDesignations(workflow *WorkflowConfig, level string) error {
 	// No old-status alias may be claimed by two steps.
 	if _, aliasErrs := workflow.AliasMap(); len(aliasErrs) > 0 {
 		return &WorkflowValidationError{
@@ -364,306 +372,6 @@ func requireDesignation(workflow *WorkflowConfig, kind string, candidates []stri
 		Message: fmt.Sprintf("ambiguous %s selection: %d candidate steps (%s) and none is tagged primary", kind, len(ambiguous.Candidates), strings.Join(ambiguous.Candidates, ", ")),
 		Fix:     "tag exactly one of these steps with primary: true, then run 'shark admin workflow validate'",
 	}
-}
-
-// validateSpecialStatuses checks that _start_ and _complete_ are defined
-func validateSpecialStatuses(workflow *WorkflowConfig) error {
-	startStatuses, hasStart := workflow.SpecialStatuses[StartStatusKey]
-	if !hasStart || len(startStatuses) == 0 {
-		return &WorkflowValidationError{
-			Message: fmt.Sprintf("missing required special status '%s'", StartStatusKey),
-			Fix:     fmt.Sprintf("add 'special_statuses.%s' array with at least one initial status (e.g., ['todo'])", StartStatusKey),
-		}
-	}
-
-	completeStatuses, hasComplete := workflow.SpecialStatuses[CompleteStatusKey]
-	if !hasComplete || len(completeStatuses) == 0 {
-		return &WorkflowValidationError{
-			Message: fmt.Sprintf("missing required special status '%s'", CompleteStatusKey),
-			Fix:     fmt.Sprintf("add 'special_statuses.%s' array with at least one terminal status (e.g., ['completed'])", CompleteStatusKey),
-		}
-	}
-
-	// Verify start statuses exist in status flow
-	for _, status := range startStatuses {
-		if _, exists := workflow.StatusFlow[status]; !exists {
-			return &WorkflowValidationError{
-				Message: fmt.Sprintf("start status '%s' is not defined in status_flow", status),
-				Fix:     fmt.Sprintf("add '%s' to status_flow map or remove from %s array", status, StartStatusKey),
-			}
-		}
-	}
-
-	// Verify complete statuses exist in status flow
-	for _, status := range completeStatuses {
-		if _, exists := workflow.StatusFlow[status]; !exists {
-			return &WorkflowValidationError{
-				Message: fmt.Sprintf("complete status '%s' is not defined in status_flow", status),
-				Fix:     fmt.Sprintf("add '%s' to status_flow map or remove from %s array", status, CompleteStatusKey),
-			}
-		}
-	}
-
-	return nil
-}
-
-// validateStatusReferences checks that all status references in transitions are defined
-func validateStatusReferences(workflow *WorkflowConfig) error {
-	// Collect all defined statuses
-	definedStatuses := make(map[string]bool)
-	for status := range workflow.StatusFlow {
-		definedStatuses[status] = true
-	}
-
-	// Check all transitions reference defined statuses
-	var undefinedStatuses []string
-	for fromStatus, transitions := range workflow.StatusFlow {
-		for _, toStatus := range transitions {
-			if !definedStatuses[toStatus] {
-				undefinedStatuses = append(undefinedStatuses, fmt.Sprintf("%s → %s", fromStatus, toStatus))
-			}
-		}
-	}
-
-	if len(undefinedStatuses) > 0 {
-		return &WorkflowValidationError{
-			Message: fmt.Sprintf("undefined status references in transitions: %s", strings.Join(undefinedStatuses, ", ")),
-			Fix:     "add missing statuses to status_flow map or remove invalid transition references",
-		}
-	}
-
-	return nil
-}
-
-// validateReachability checks that all statuses are reachable from _start_ statuses
-// Uses breadth-first search (BFS) to traverse the workflow graph
-func validateReachability(workflow *WorkflowConfig) error {
-	startStatuses := workflow.SpecialStatuses[StartStatusKey]
-
-	// BFS to find all reachable statuses
-	reachable := make(map[string]bool)
-	queue := make([]string, len(startStatuses))
-	copy(queue, startStatuses)
-
-	for _, status := range startStatuses {
-		reachable[status] = true
-	}
-
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-
-		// Add all transitions from current status
-		for _, next := range workflow.StatusFlow[current] {
-			if !reachable[next] {
-				reachable[next] = true
-				queue = append(queue, next)
-			}
-		}
-	}
-
-	// Check if any statuses are unreachable
-	var unreachable []string
-	for status := range workflow.StatusFlow {
-		if !reachable[status] {
-			unreachable = append(unreachable, status)
-		}
-	}
-
-	if len(unreachable) > 0 {
-		return &WorkflowValidationError{
-			Message: fmt.Sprintf("unreachable statuses (no path from %s): %s", StartStatusKey, strings.Join(unreachable, ", ")),
-			Fix:     fmt.Sprintf("add transitions to make these statuses reachable from %s, or remove them", strings.Join(startStatuses, ", ")),
-		}
-	}
-
-	return nil
-}
-
-// validateTerminalPaths checks that all statuses have a path to _complete_ statuses
-// Uses reverse BFS from complete statuses to check backward reachability
-func validateTerminalPaths(workflow *WorkflowConfig) error {
-	completeStatuses := workflow.SpecialStatuses[CompleteStatusKey]
-
-	// Build reverse graph (status → statuses that can reach it)
-	reverseGraph := make(map[string][]string)
-	for fromStatus, transitions := range workflow.StatusFlow {
-		for _, toStatus := range transitions {
-			reverseGraph[toStatus] = append(reverseGraph[toStatus], fromStatus)
-		}
-	}
-
-	// BFS backward from complete statuses
-	canReachComplete := make(map[string]bool)
-	queue := make([]string, len(completeStatuses))
-	copy(queue, completeStatuses)
-
-	for _, status := range completeStatuses {
-		canReachComplete[status] = true
-	}
-
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-
-		// Add all statuses that can reach current
-		for _, prev := range reverseGraph[current] {
-			if !canReachComplete[prev] {
-				canReachComplete[prev] = true
-				queue = append(queue, prev)
-			}
-		}
-	}
-
-	// Check if any statuses are dead-ends (can't reach complete)
-	var deadEnds []string
-	for status := range workflow.StatusFlow {
-		if !canReachComplete[status] {
-			deadEnds = append(deadEnds, status)
-		}
-	}
-
-	if len(deadEnds) > 0 {
-		return &WorkflowValidationError{
-			Message: fmt.Sprintf("dead-end statuses (no path to %s): %s", CompleteStatusKey, strings.Join(deadEnds, ", ")),
-			Fix:     fmt.Sprintf("add transitions from these statuses to reach %s, or remove them", strings.Join(completeStatuses, ", ")),
-		}
-	}
-
-	return nil
-}
-
-// WorkflowValidationFinding represents a single validation finding.
-type WorkflowValidationFinding struct {
-	Level   string `json:"level"`   // "error", "warning", "info"
-	Message string `json:"message"` // Human-readable message
-	Entity  string `json:"entity"`  // Entity type affected (e.g., "task", "epic")
-	File    string `json:"file"`    // Source file path
-}
-
-// ValidateWorkflowFiles validates supported workflow sources, checking for
-// duplicate definitions and missing required sub-keys. A discovered root JSON
-// source is reported through the loader's typed deprecation diagnostic.
-// Returns a list of findings (errors, warnings, info).
-func ValidateWorkflowFiles(configPath string) []WorkflowValidationFinding {
-	var results []WorkflowValidationFinding
-
-	// Load the multi-level workflow to get source tracking
-	multi, err := LoadMultiLevelWorkflow(configPath)
-	if err != nil {
-		results = append(results, WorkflowValidationFinding{
-			Level:   "error",
-			Message: fmt.Sprintf("Failed to load workflow config: %v", err),
-			File:    configPath,
-		})
-		return results
-	}
-
-	// Report sources for each entity
-	entityLevels := []string{"epic", "feature", "task", "bug", "change", "tech_debt"}
-	for _, level := range entityLevels {
-		source := multi.Sources[level]
-		results = append(results, WorkflowValidationFinding{
-			Level:   "info",
-			Message: fmt.Sprintf("%s_workflow source: %s", level, source),
-			Entity:  level,
-			File:    source,
-		})
-	}
-
-	// Check for duplicate definitions
-	configData, configErr := readRawConfigKeys(configPath)
-	var workflowFilePath string
-	if configErr == nil {
-		workflowFilePath, _ = resolveWorkflowFilePath(configPath, configData, "")
-	}
-	if workflowFilePath != "" {
-		workflowData, workflowErr := readRawConfigKeys(workflowFilePath)
-
-		if workflowErr == nil && workflowData != nil {
-			entityWorkflowKeys := []string{"epic_workflow", "feature_workflow", "task_workflow", "bug_workflow", "change_workflow", "tech_debt_workflow"}
-			for _, key := range entityWorkflowKeys {
-				_, inConfig := configData[key]
-				_, inWorkflow := workflowData[key]
-				if inConfig && inWorkflow {
-					level := strings.TrimSuffix(key, "_workflow")
-					results = append(results, WorkflowValidationFinding{
-						Level:   "warning",
-						Message: fmt.Sprintf("Duplicate definition: %s is defined in both %s and %s. Workflow file takes precedence.", key, configPath, workflowFilePath),
-						Entity:  level,
-					})
-				}
-			}
-		}
-	}
-
-	// Validate individual workflow configs
-	workflowMap := map[string]*WorkflowConfig{
-		"epic":      multi.Epic,
-		"feature":   multi.Feature,
-		"task":      multi.Task,
-		"sprint":    multi.Sprint,
-		"bug":       multi.Bug,
-		"change":    multi.Change,
-		"tech_debt": multi.TechDebt,
-	}
-
-	for level, wf := range workflowMap {
-		if wf == nil {
-			continue
-		}
-		// Check required sub-keys
-		if len(wf.StatusFlow) == 0 {
-			results = append(results, WorkflowValidationFinding{
-				Level:   "warning",
-				Message: fmt.Sprintf("%s_workflow: missing or empty status_flow", level),
-				Entity:  level,
-				File:    multi.Sources[level],
-			})
-		}
-		if len(wf.StatusMetadata) == 0 {
-			results = append(results, WorkflowValidationFinding{
-				Level:   "warning",
-				Message: fmt.Sprintf("%s_workflow: missing or empty status_metadata", level),
-				Entity:  level,
-				File:    multi.Sources[level],
-			})
-		}
-		// Run full validation
-		if err := ValidateWorkflowForLevel(wf, level); err != nil {
-			results = append(results, WorkflowValidationFinding{
-				Level:   "error",
-				Message: fmt.Sprintf("%s_workflow: %v", level, err),
-				Entity:  level,
-				File:    multi.Sources[level],
-			})
-		}
-	}
-
-	// Check for legacy key deprecation
-	if multi.HasLegacyTaskKeys {
-		results = append(results, WorkflowValidationFinding{
-			Level:   "warning",
-			Message: "Legacy top-level status_flow keys coexist with task_workflow block. Move task workflow settings into task_workflow or a per-entity YAML workflow file.",
-			Entity:  "task",
-			File:    configPath,
-		})
-	}
-
-	return results
-}
-
-// readRawConfigKeys reads a JSON file and returns the top-level keys as a map.
-func readRawConfigKeys(path string) (map[string]json.RawMessage, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
-	}
-	return raw, nil
 }
 
 // ValidateTransition checks if a status transition is valid according to workflow

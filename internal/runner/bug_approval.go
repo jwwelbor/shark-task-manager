@@ -167,7 +167,7 @@ func resolveApprovedPlanSnapshot(ctx context.Context, projectRoot, workingDir st
 	if err != nil {
 		return ApprovedPlan{}, err
 	}
-	dir, err := gaterun.RunDir(projectRoot, runID)
+	dir, err := gaterun.ExistingRunDir(projectRoot, runID)
 	if err != nil {
 		return ApprovedPlan{}, err
 	}
@@ -222,6 +222,25 @@ func BugNeedsApprovedPlan(status string) bool {
 }
 
 type bugSuccessTarget func(gate, outcome string) (string, bool)
+type bugOutcomeTarget func(gate, outcome string) (string, gateresult.OutcomeRole, bool)
+
+func bugOutcomeResolver(wf *workflow.Service) bugOutcomeTarget {
+	return func(gate, outcome string) (string, gateresult.OutcomeRole, bool) {
+		if wf == nil {
+			return "", "", false
+		}
+		target, ok := wf.GetOutcomes(gate)[outcome]
+		role, known := wf.GetOutcomeRoles(gate)[outcome]
+		return target, role, ok && known && target != ""
+	}
+}
+
+func firstBugOutcomeTarget(routes []bugOutcomeTarget) bugOutcomeTarget {
+	if len(routes) == 0 {
+		return nil
+	}
+	return routes[0]
+}
 
 // BugApprovalTargetResolver resolves a success receipt against the live bug
 // workflow, including configured outcome names and intermediate destinations.
@@ -264,10 +283,10 @@ func NewBugGateAdmissionForWorkflow(notes gatepersist.NoteReader, history gatepe
 	if wf == nil {
 		return newBugGateAdmission(notes, history, func(value string) string { return value }, BugApprovalTargetResolver(nil), items)
 	}
-	return newBugGateAdmission(notes, history, wf.NormalizeStatus, BugApprovalTargetResolver(wf), items)
+	return newBugGateAdmission(notes, history, wf.NormalizeStatus, BugApprovalTargetResolver(wf), items, bugOutcomeResolver(wf))
 }
 
-func newBugGateAdmission(notes gatepersist.NoteReader, history gatepersist.HistoryReader, status func(string) string, resolve bugSuccessTarget, items BugWorkItemResolver) func(context.Context, gatepersist.Request) error {
+func newBugGateAdmission(notes gatepersist.NoteReader, history gatepersist.HistoryReader, status func(string) string, resolve bugSuccessTarget, items BugWorkItemResolver, routes ...bugOutcomeTarget) func(context.Context, gatepersist.Request) error {
 	return func(ctx context.Context, req gatepersist.Request) error {
 		if err := BugGateAdmission(ctx, req); err != nil {
 			return err
@@ -283,17 +302,17 @@ func newBugGateAdmission(notes gatepersist.NoteReader, history gatepersist.Histo
 		}
 		if req.Role != gateresult.RoleSuccess {
 			if req.Gate == "qa" {
-				return verifyOptionalQAObservation(ctx, req, notes, history, status, resolve)
+				return verifyOptionalQAObservation(ctx, req, notes, history, status, resolve, routes...)
 			}
 			return nil
 		}
-		return admitBugDownstream(ctx, req, notes, history, status, resolve)
+		return admitBugDownstream(ctx, req, notes, history, status, resolve, routes...)
 	}
 }
 
 // An unsuccessful QA result may still cite the original host observation.
 // Verify that citation without requiring the candidate itself to pass QA.
-func verifyOptionalQAObservation(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, normalize func(string) string, resolve bugSuccessTarget) error {
+func verifyOptionalQAObservation(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, normalize func(string) string, resolve bugSuccessTarget, routes ...bugOutcomeTarget) error {
 	if len(req.EnvelopeJSON) == 0 {
 		return nil
 	}
@@ -304,10 +323,10 @@ func verifyOptionalQAObservation(ctx context.Context, req gatepersist.Request, n
 	if notes == nil || history == nil {
 		return fmt.Errorf("review approval readers are required for bug_parent_triage_observation")
 	}
-	return verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"code_review", "bug_review_scope"}, normalize, resolve)
+	return verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"code_review", "bug_review_scope"}, normalize, resolve, routes...)
 }
 
-func admitBugDownstream(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, normalize func(string) string, resolve bugSuccessTarget) error {
+func admitBugDownstream(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, normalize func(string) string, resolve bugSuccessTarget, routes ...bugOutcomeTarget) error {
 	switch req.Gate {
 	case "development", "code_review", "qa":
 	default:
@@ -316,19 +335,19 @@ func admitBugDownstream(ctx context.Context, req gatepersist.Request, notes gate
 	if notes == nil || history == nil {
 		return fmt.Errorf("plan approval readers are required")
 	}
-	if err := verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"plan_review", "bug_repair_plan"}, normalize, resolve); err != nil {
+	if err := verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"plan_review", "bug_repair_plan"}, normalize, resolve, routes...); err != nil {
 		return err
 	}
 	if req.Gate == "development" {
 		return nil
 	}
-	if _, err := readBugReviewScope(ctx, req); err != nil {
-		return err
-	}
 	if req.Gate == "code_review" {
-		return verifyBugReviewEvidence(ctx, req, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve})
+		if _, err := readBugReviewScope(ctx, req); err != nil {
+			return err
+		}
+		return verifyBugReviewEvidence(ctx, req, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: firstBugOutcomeTarget(routes)})
 	}
-	return verifyBugPriorGate(ctx, req, notes, history, bugPriorSpec{"code_review", "bug_review_scope"}, normalize, resolve)
+	return admitCapturedQA(ctx, req, notes, history, normalize, resolve, routes...)
 }
 
 type bugApprovalNote struct {
@@ -340,7 +359,7 @@ type bugApprovalNote struct {
 }
 type bugPriorSpec struct{ gate, evidenceKind string }
 
-func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, spec bugPriorSpec, normalize func(string) string, resolve bugSuccessTarget) error {
+func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, spec bugPriorSpec, normalize func(string) string, resolve bugSuccessTarget, routes ...bugOutcomeTarget) error {
 	entry, err := latestRelevantBugHistory(ctx, req, history, spec, normalize)
 	if err != nil {
 		return err
@@ -357,7 +376,7 @@ func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gate
 		return err
 	}
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
-	dir, err := gaterun.RunDir(parent, meta.RunID)
+	dir, err := gaterun.ExistingRunDir(parent, meta.RunID)
 	if err != nil {
 		return err
 	}
@@ -366,7 +385,7 @@ func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gate
 			return err
 		}
 	}
-	return compareBugApprovalEvidence(ctx, req, data, evidenceRoot, dir, spec, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, endID: entry.ID})
+	return compareBugApprovalEvidence(ctx, req, data, evidenceRoot, dir, spec, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: firstBugOutcomeTarget(routes), endID: entry.ID})
 }
 
 func latestBugApproval(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, gate string, entry *models.EntityHistory) (bugApprovalNote, error) {
@@ -409,227 +428,4 @@ func (n bugApprovalNote) matches(gate string) bool {
 }
 func (n bugApprovalNote) matchesTransition(reason string) bool {
 	return reason == gatepersist.BoundTransitionReason(n.Gate, n.Outcome, n.RunID, n.Digest)
-}
-
-func readBugApprovalResult(ctx context.Context, req gatepersist.Request, meta bugApprovalNote, gate string) ([]byte, string, error) {
-	root := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
-	dir, err := gaterun.RunDir(root, meta.RunID)
-	if err != nil {
-		return nil, "", fmt.Errorf("resolve approval run: %w", err)
-	}
-	state, exists, err := gaterun.LoadOperationState(dir)
-	if err != nil || !exists {
-		return nil, "", fmt.Errorf("approval operation state unavailable")
-	}
-	if !matchesBugApprovalState(state, req, meta, gate) {
-		return nil, "", fmt.Errorf("approval operation is not a committed matching review")
-	}
-	evidenceRoot, err := verifyBugApprovalIdentity(ctx, dir, req, meta, gate)
-	if err != nil {
-		return nil, "", err
-	}
-	data, err := decodeBugApprovalResult(dir, req, meta, gate)
-	if err == nil && gate == "plan_review" {
-		_, err = verifyApprovedBugPlan(dir, data)
-		if err == nil {
-			err = verifyBugPlanProvenance(ctx, filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir))), dir, data)
-		}
-	}
-	return data, evidenceRoot, err
-}
-
-func matchesBugApprovalState(state *gaterun.OperationState, req gatepersist.Request, meta bugApprovalNote, gate string) bool {
-	return gatepersist.IsBoundAdmission(state.AdmissionVersion) && state.PersistenceState == gaterun.PersistenceStateTransitioned && state.EntityType == string(req.EntityType) && strings.EqualFold(state.EntityKey, req.EntityKey) && state.Gate == gate && state.SourceStatus == gate && state.OperationDigest == meta.Digest
-}
-func verifyBugApprovalIdentity(ctx context.Context, dir string, req gatepersist.Request, meta bugApprovalNote, gate string) (string, error) {
-	identity, exists, err := gaterun.ReadIdentity(dir)
-	if err != nil || !exists {
-		return "", fmt.Errorf("approval run identity unavailable")
-	}
-	want := gaterun.RunIdentity{RunID: meta.RunID, EntityKey: req.EntityKey, EntityType: string(req.EntityType), SourceStatus: gate, Gate: gate, OperationDigest: meta.Digest, EvidenceRoot: identity.EvidenceRoot, PlanRoot: identity.PlanRoot, PlanCommit: identity.PlanCommit, PlanBlob: identity.PlanBlob}
-	if identity.RunID != meta.RunID || gaterun.VerifyRunIdentity(identity, want) != nil {
-		return "", fmt.Errorf("approval run identity mismatch")
-	}
-	if identity.EvidenceRoot == "" {
-		return "", nil
-	}
-	if gate == "plan_review" {
-		return identity.EvidenceRoot, nil
-	}
-	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
-	verified, err := resolveBugEvidenceRoot(ctx, parent, identity.EvidenceRoot)
-	if err != nil || verified != identity.EvidenceRoot {
-		return "", fmt.Errorf("approval evidence root is unavailable or invalid")
-	}
-	return verified, nil
-}
-
-func decodeBugApprovalResult(dir string, req gatepersist.Request, meta bugApprovalNote, gate string) ([]byte, error) {
-	data, exists, err := gaterun.ReadResult(dir)
-	if err != nil || !exists {
-		return nil, fmt.Errorf("approval result unavailable")
-	}
-	identity, exists, err := gaterun.ReadIdentity(dir)
-	if err != nil || !exists {
-		return nil, fmt.Errorf("approval run identity unavailable")
-	}
-	digest, err := gaterun.ComputeBoundOperationDigest(req.EntityKey, string(req.EntityType), gate, gate, data, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
-	if err != nil || digest != meta.Digest {
-		return nil, fmt.Errorf("approval result identity mismatch")
-	}
-	if err := validateApprovalEnvelope(data, req.EntityKey, meta.Outcome); err != nil {
-		return nil, err
-	}
-	return data, nil
-}
-
-func validateApprovalEnvelope(data []byte, entityKey, outcome string) error {
-	envelope, err := workercontrol.Decode(data)
-	if err != nil || envelope.Kind != workercontrol.KindFinal || envelope.RecommendedOutcome != outcome {
-		return fmt.Errorf("approval result is invalid")
-	}
-	result, err := gateresult.Decode(envelope.GateResult)
-	if err != nil || gateresult.ValidateRole(gateresult.RoleSuccess, result, entityKey) != nil {
-		return fmt.Errorf("approval gate result is invalid")
-	}
-	return nil
-}
-
-func compareBugApprovalEvidence(ctx context.Context, req gatepersist.Request, data []byte, evidenceRoot, priorRunDir string, spec bugPriorSpec, credit *bugCredit) error {
-	current, err := workercontrol.Decode(req.EnvelopeJSON)
-	if err != nil {
-		return err
-	}
-	prior, err := workercontrol.Decode(data)
-	if err != nil {
-		return err
-	}
-	priorRequest := gatepersist.Request{
-		EntityKey: req.EntityKey, EntityType: req.EntityType, Gate: spec.gate, SourceStatus: spec.gate,
-		RunDir: priorRunDir, RunID: filepath.Base(priorRunDir), EvidenceRoot: evidenceRoot,
-		EnvelopeJSON: data, Role: gateresult.RoleSuccess,
-	}
-	if spec.gate == "code_review" {
-		return replayReviewForQA(ctx, priorRequest, req.Role, current.Evidence, prior.Evidence, credit)
-	}
-	if !matchingBugEvidence(current.Evidence, prior.Evidence, spec.evidenceKind) {
-		return fmt.Errorf("current evidence was not approved at prior gate")
-	}
-	return compareBugBaselines(req, priorRequest)
-}
-
-func replayReviewForQA(ctx context.Context, review gatepersist.Request, qaRole gateresult.OutcomeRole, current, prior []workercontrol.EvidenceRef, credit *bugCredit) error {
-	if err := compareTriageObservation(current, prior); err != nil {
-		return err
-	}
-	if qaRole != gateresult.RoleSuccess {
-		_, _, err := readBugEvidence(review, "bug_parent_triage_observation")
-		return err
-	}
-	if !matchingBugEvidence(current, prior, "bug_review_scope") {
-		return fmt.Errorf("current evidence was not approved at prior gate")
-	}
-	review.ParentObservationInjected = hasBugEvidence(prior, "bug_parent_triage_observation")
-	if err := verifyBugReviewEvidence(ctx, review, credit); err != nil {
-		return fmt.Errorf("prior code review evidence: %w", err)
-	}
-	for _, kind := range []string{"bug_review_material_impacts", "bug_review_material_dispositions"} {
-		if hasBugEvidence(prior, kind) && !matchingBugEvidence(current, prior, kind) {
-			return fmt.Errorf("current %s evidence was not approved at prior gate", kind)
-		}
-	}
-	return nil
-}
-
-func compareTriageObservation(current, prior []workercontrol.EvidenceRef) error {
-	const kind = "bug_parent_triage_observation"
-	if !hasBugEvidence(current, kind) && !hasBugEvidence(prior, kind) {
-		return nil
-	}
-	want, err := selectBugEvidence(prior, kind)
-	if err != nil {
-		return fmt.Errorf("accepted code review: %w", err)
-	}
-	got, err := selectBugEvidence(current, kind)
-	if err != nil {
-		return err
-	}
-	if got.Pointer != want.Pointer || got.Summary != want.Summary {
-		return fmt.Errorf("%s must exactly match the accepted code review reference", kind)
-	}
-	return nil
-}
-
-func hasBugEvidence(evidence []workercontrol.EvidenceRef, kind string) bool {
-	for _, ref := range evidence {
-		if ref.Kind == kind {
-			return true
-		}
-	}
-	return false
-}
-func matchingBugEvidence(current, prior []workercontrol.EvidenceRef, kind string) bool {
-	for _, a := range current {
-		if a.Kind != kind {
-			continue
-		}
-		for _, b := range prior {
-			if b.Kind == kind && a.Pointer == b.Pointer && strings.EqualFold(a.Summary, b.Summary) {
-				return true
-			}
-		}
-	}
-	return false
-}
-func compareBugBaselines(current, prior gatepersist.Request) error {
-	a, err := readBugBaseline(current)
-	if err != nil {
-		return err
-	}
-	b, err := readBugBaseline(prior)
-	if err != nil {
-		return err
-	}
-	if a != b {
-		return fmt.Errorf("current baseline was not approved")
-	}
-	return nil
-}
-
-func latestRelevantBugHistory(ctx context.Context, req gatepersist.Request, history gatepersist.HistoryReader, spec bugPriorSpec, normalize func(string) string) (*models.EntityHistory, error) {
-	entries, err := history.GetHistory(ctx, req.EntityType, req.EntityKey)
-	if err != nil {
-		return nil, fmt.Errorf("read bug rework history: %w", err)
-	}
-	var latest *models.EntityHistory
-	for _, entry := range entries {
-		if relevantBugHistory(entry, spec, normalize) && (latest == nil || entry.ID > latest.ID) {
-			latest = entry
-		}
-	}
-	return latest, nil
-}
-func relevantBugHistory(entry *models.EntityHistory, spec bugPriorSpec, normalize func(string) string) bool {
-	if entry == nil {
-		return false
-	}
-	target := strings.ToLower(normalize(entry.ToStatus))
-	switch target {
-	case "research", "repair_plan", "plan_review":
-		return true
-	}
-	if spec.gate == "code_review" && (target == "development" || target == "code_review") {
-		return true
-	}
-	return entry.FromStatus != nil && strings.EqualFold(normalize(*entry.FromStatus), spec.gate)
-}
-func matchesBugApprovalHistory(entry *models.EntityHistory, spec bugPriorSpec, meta bugApprovalNote, normalize func(string) string, resolve bugSuccessTarget) bool {
-	if entry == nil || entry.Forced || entry.FromStatus == nil || entry.Notes == nil {
-		return false
-	}
-	if resolve == nil {
-		return false
-	}
-	target, ok := resolve(spec.gate, meta.Outcome)
-	return ok && strings.EqualFold(normalize(*entry.FromStatus), spec.gate) && strings.EqualFold(normalize(entry.ToStatus), normalize(target)) && *entry.Notes == gatepersist.BoundTransitionReason(spec.gate, meta.Outcome, meta.RunID, meta.Digest)
 }

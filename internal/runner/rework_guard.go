@@ -29,7 +29,11 @@ type reworkGuard struct {
 	seen     map[reworkObservation]struct{}
 	pin      checkoutPin
 	repeated bool
-	failure  error
+	// pause is a bounded PauseReason* that stops the run before the next launch.
+	pause string
+	// stop is the persisted-history decision behind pause, when there is one.
+	stop    *ReworkStop
+	failure error
 }
 
 // reworkRoute is one successfully applied eligible rework transition.
@@ -39,6 +43,9 @@ type reworkRoute struct {
 	outcome, role, configured string
 	applied                   string
 	evidence                  func() (string, error)
+	// gate marks a GateResult rework-role result; only those can pause on a
+	// goal-phase change (E42-F02 REQ-F-003, REQ-NF-002).
+	gate bool
 }
 
 func newReworkGuard(opts RunOptions) *reworkGuard {
@@ -57,6 +64,22 @@ func (c *RunController) observeRework(ctx context.Context, route reworkRoute) bo
 	observation := reworkObservation{key: c.failureKey(route)}
 	if c.reworkRecorder != nil {
 		c.reworkRecorder(observation.key)
+	}
+	if route.gate {
+		goalChange, phaseErr := c.goalPhaseChange(opts.EntityType, route.stage.status, route.applied)
+		if phaseErr != nil {
+			evidence := &evidenceError{"goal phase metadata is missing or indeterminate", phaseErr}
+			guard.pause = PauseReasonUnknownEvidence
+			stop := unknownEvidenceStop(ReworkStop{Gate: route.stage.status, Status: route.applied}, evidence, string(opts.EntityType), route.stage.key)
+			guard.stop = &stop
+			return true
+		}
+		if goalChange {
+			guard.pause = PauseReasonGoalPhaseChange
+			stop := ReworkStop{Gate: route.stage.status, Status: route.applied}.paused(PauseReasonGoalPhaseChange)
+			guard.stop = &stop
+			return true
+		}
 	}
 	observation.candidate, guard.failure = c.candidateIdentity(ctx, opts, guard.pin)
 	if guard.failure != nil {
@@ -107,11 +130,28 @@ func reworkHalted(ctx context.Context, stage stageRun, applied string) bool {
 		stage.result.FinalStatus = applied
 		return true
 	}
-	if guard.repeated {
+	if guard.repeated && guard.pause == "" {
+		guard.pause = PauseReasonNoProgress
+	}
+	if guard.pause != "" {
 		finishRun(stage.result, applied, "paused", stage.startTime)
+		stage.result.PauseReason = guard.pause
+		stage.result.ReworkStop = haltedReworkStop(guard, stage.status, applied)
 		return true
 	}
 	return false
+}
+
+// haltedReworkStop reports the decision that halted the run. A run-local
+// candidate repeat has no persisted decision, so it reports the bare reason.
+func haltedReworkStop(guard *reworkGuard, gate, applied string) *ReworkStop {
+	stop := ReworkStop{Gate: gate}
+	if guard.stop != nil && guard.stop.Reason == guard.pause {
+		stop = *guard.stop
+	}
+	stop = stop.paused(guard.pause)
+	stop.Status = applied
+	return &stop
 }
 
 // checkoutPin holds the selected working directory open for one run, so that a

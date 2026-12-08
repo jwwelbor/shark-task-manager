@@ -128,8 +128,8 @@ func validateSuccessorDelta(ctx context.Context, root string, scope bugCandidate
 	}, run); err != nil {
 		return err
 	}
-	if _, err := run("merge-base", "--is-ancestor", prior, scope.CandidateCommit); err != nil {
-		return fmt.Errorf("predecessor is not a candidate ancestor: %w", err)
+	if err := validateOrdinaryPredecessorAncestry(scope, prior, run); err != nil {
+		return err
 	}
 	hash := sha256.New()
 	cmd := gitutil.Command(ctx, "-c", "core.fsmonitor=false", "-C", root, "diff", "--no-ext-diff", "--binary", prior, scope.CandidateCommit)
@@ -426,6 +426,15 @@ func reconstructSnapshotTree(scope bugCandidateScope, git bugGitWithEnv) (result
 	actual, err := git(env, "write-tree")
 	if err != nil || strings.TrimSpace(string(actual)) != scope.CandidateTree {
 		return fmt.Errorf("source candidate changed")
+	}
+	return nil
+}
+
+func validateOrdinaryPredecessorAncestry(scope bugCandidateScope, prior string, run bugGitRunner) error {
+	if scope.Source == nil {
+		if _, err := run("merge-base", "--is-ancestor", prior, scope.CandidateCommit); err != nil {
+			return fmt.Errorf("predecessor is not a candidate ancestor: %w", err)
+		}
 	}
 	return nil
 }

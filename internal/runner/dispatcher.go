@@ -90,6 +90,12 @@ type DispatchInput struct {
 	// agent inherits the run controller's working directory.
 	WorkingDir string
 
+	// CandidatePathsFile is the parent-owned capture selection.
+	CandidatePathsFile    string
+	ReviewUnitsFile       string
+	ReviewPreviewPath     string
+	ReviewPreviewRequired bool
+
 	// EntityKey is the entity key (e.g. "E07-F01-001") for context and logging.
 	EntityKey string
 

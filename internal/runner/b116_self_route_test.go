@@ -167,7 +167,7 @@ func b116StructuredWith(t *testing.T, rework *b116Rework, outcome string, role g
 		ActionSvc: &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
 			return &config.PopulatedAction{Action: config.ActionSpawnAgent, AgentType: "developer", Provider: "anthropic", Instruction: "do work"}, nil
 		}},
-		WorkflowSvc: defaultWorkflowSvc(),
+		WorkflowSvc: reworkPhaseWorkflowSvc(),
 		Dispatchers: b116Dispatcher(&count, replies...),
 		GateIngest:  &GateIngestDeps{Coordinator: coordinator},
 	})

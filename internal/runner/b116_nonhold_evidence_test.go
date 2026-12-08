@@ -47,7 +47,7 @@ func TestB116_C3_NonHoldSelfRouteRetainsLeaseAndOperations(t *testing.T) {
 			}}
 			controller, err := NewRunController(RunControllerDeps{Transitioner: base, ActionSvc: &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
 				return &config.PopulatedAction{Action: config.ActionSpawnAgent, Provider: "anthropic", Instruction: "work"}, nil
-			}}, WorkflowSvc: defaultWorkflowSvc(), Dispatchers: map[string]AgentDispatcher{"anthropic": dispatcher}, GateIngest: &GateIngestDeps{Coordinator: coordinator}})
+			}}, WorkflowSvc: reworkPhaseWorkflowSvc(), Dispatchers: map[string]AgentDispatcher{"anthropic": dispatcher}, GateIngest: &GateIngestDeps{Coordinator: coordinator}})
 			require.NoError(t, err)
 			result, err := controller.Run(context.Background(), key, RunOptions{ProjectRoot: t.TempDir(), RunID: "b116-nonhold", SessionID: "session", EntityType: "task"})
 			require.NoError(t, err)
