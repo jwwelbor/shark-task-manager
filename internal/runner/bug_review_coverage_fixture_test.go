@@ -50,10 +50,11 @@ func tc001CoverageFixtureCarried(t *testing.T, root string, scope bugCandidateSc
 	runDir, err := gaterun.RunDir(root, "review-fail")
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(runDir, 0700))
+	version, outcome := tc001PacketVersion(outcome)
 	identity := bugReviewIdentity{scope.CandidateCommit, scope.CandidateTree, scope.DiffSHA256, scope.RepairPlanSHA256}
 	angles := map[string]bugAngle{}
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
-		angles[name] = bugAngle{ReviewContractVersion: 2, CandidateIdentity: identity, ReviewedFiles: scope.ChangedFiles, Findings: []bugAngleFinding{}}
+		angles[name] = bugAngle{ReviewContractVersion: version, CandidateIdentity: identity, ReviewedFiles: scope.ChangedFiles, Findings: []bugAngleFinding{}}
 	}
 	if unit != nil {
 		for name, angle := range angles {
@@ -62,12 +63,9 @@ func tc001CoverageFixtureCarried(t *testing.T, root string, scope bugCandidateSc
 			angles[name] = angle
 		}
 	}
-	decisions := bugReviewDecisions{ReviewContractVersion: 2, CandidateIdentity: identity, ReviewedFiles: scope.ChangedFiles, Findings: []bugReviewDecision{}}
+	decisions := bugReviewDecisions{ReviewContractVersion: version, CandidateIdentity: identity, ReviewedFiles: scope.ChangedFiles, Findings: []bugReviewDecision{}}
 	if withFinding {
-		angle := angles["a"]
-		angle.Findings = []bugAngleFinding{{File: reviewGitPath(scope.ChangedFiles[0]), Line: 1, Rule: "BUG", Summary: "broken", Diagnosis: "incorrect", Severity: "blocker", Impact: "failure", Evidence: "observed"}}
-		angles["a"] = angle
-		decisions.Findings = []bugReviewDecision{{Origin: json.RawMessage(`"a"`), FindingID: "F-1", File: reviewGitPath(scope.ChangedFiles[0]), Line: 1, Rule: "BUG", Summary: "broken", Diagnosis: "incorrect", Severity: "blocker", Impact: "failure", Evidence: "observed", Disposition: "open", Reason: "unresolved"}}
+		tc001AddFinding(angles, &decisions, scope, version)
 	}
 	scopeData, _ := json.Marshal(scope)
 	angleData, _ := json.Marshal(angles)
@@ -95,6 +93,30 @@ func tc001CoverageFixtureCarried(t *testing.T, root string, scope bugCandidateSc
 		role = gateresult.RoleSuccess
 	}
 	return gatepersist.Request{EntityType: models.EntityTypeBug, EntityKey: "B001", Gate: "code_review", SourceStatus: "code_review", Role: role, OutcomeKey: outcome, RunID: "review-fail", RunDir: runDir, EnvelopeJSON: envelope}
+}
+
+func tc001AddFinding(angles map[string]bugAngle, decisions *bugReviewDecisions, scope bugCandidateScope, version int) {
+	angle := angles["a"]
+	angle.Findings = []bugAngleFinding{{File: reviewGitPath(scope.ChangedFiles[0]), Line: 1, Rule: "BUG", Summary: "broken", Diagnosis: "incorrect", Severity: "blocker", Impact: "failure", Evidence: "observed"}}
+	angles["a"] = angle
+	decisions.Findings = []bugReviewDecision{{Origin: json.RawMessage(`"a"`), FindingID: "F-1", File: reviewGitPath(scope.ChangedFiles[0]), Line: 1, Rule: "BUG", Summary: "broken", Diagnosis: "incorrect", Severity: "blocker", Impact: "failure", Evidence: "observed", Disposition: "open", Reason: "unresolved"}}
+	if version == 3 {
+		angle := angles["a"]
+		angle.Findings[0].RelatedFiles = json.RawMessage(`[]`)
+		angles["a"] = angle
+		decisions.Findings[0].RelatedFiles = json.RawMessage(`[]`)
+	}
+}
+
+func tc001PacketVersion(outcome string) (int, string) {
+	switch outcome {
+	case "pass":
+		return 2, outcome
+	case "v2fail":
+		return 2, "fail"
+	default:
+		return 3, outcome
+	}
 }
 
 func TestTC001CompleteFailedReviewProducesBoundCoverage(t *testing.T) {
@@ -208,12 +230,13 @@ func TestTC001V2CarriesOnlyAfterParentAppliedFailedReview(t *testing.T) {
 	require.Error(t, f.check(packet, credit), "unknown source status must fail closed")
 }
 
-func TestTC001FailedReviewWithV2FindingsRetainsCoverageButReopensUnits(t *testing.T) {
+func TestTC001FailedReviewWithV2FindingsCannotProduceCoverage(t *testing.T) {
 	scope := bugCandidateScope{BaseCommit: strings.Repeat("b", 40), CandidateCommit: strings.Repeat("c", 40), CandidateTree: strings.Repeat("d", 40), DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"a.go"}}
-	req := tc001CoverageFixtureSetup(t, t.TempDir(), scope, true)
-	require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
-	require.NoError(t, verifyFailedCoverageReceipt(context.Background(), req))
-	require.ErrorContains(t, requireNoV2FindingScope(req), "finding scope is unknown")
+	req := tc001CoverageFixtureResult(t, t.TempDir(), scope, true, "v2fail")
+	require.ErrorContains(t, recordFailedReviewCoverage(context.Background(), req, nil), "version 3")
+	_, exists, err := gaterun.ReadReviewCoverage(req.RunDir)
+	require.NoError(t, err)
+	require.False(t, exists)
 }
 
 func TestTC001CompleteSuccessfulReviewProducesBoundCoverage(t *testing.T) {
@@ -320,7 +343,8 @@ func advanceTC001Successor(t *testing.T, f *creditFixture) {
 }
 
 func TestTC001GateResultFindingWithoutFileScopePreventsV2Carry(t *testing.T) {
-	req := tc001CoverageFixture(t)
+	scope := bugCandidateScope{BaseCommit: strings.Repeat("b", 40), CandidateCommit: strings.Repeat("c", 40), CandidateTree: strings.Repeat("d", 40), DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"a.go"}}
+	req := tc001CoverageFixtureResult(t, t.TempDir(), scope, false, "v2fail")
 	require.NoError(t, requireNoV2FindingScope(req))
 	var envelope map[string]any
 	require.NoError(t, json.Unmarshal(req.EnvelopeJSON, &envelope))

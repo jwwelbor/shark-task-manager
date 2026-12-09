@@ -23,7 +23,7 @@ func TestActiveReviewBoundEventRequiresExactOperation(t *testing.T) {
 	event, err := f.credit(0).activeReviewBoundEvent(context.Background(), req, f.history.items[0], f.notes.items)
 	require.NoError(t, err)
 	require.False(t, event.unknown)
-	require.False(t, event.complete, "v2 cannot clear v3 finding scope")
+	require.True(t, event.complete, "validated v3 coverage is complete")
 	original := f.notes.items[0].Content
 	f.notes.items[0].Content = "tampered"
 	_, err = f.credit(0).activeReviewBoundEvent(context.Background(), req, f.history.items[0], f.notes.items)

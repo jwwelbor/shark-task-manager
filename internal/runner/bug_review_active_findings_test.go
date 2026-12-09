@@ -75,7 +75,7 @@ func TestActiveReviewEventRequiresReceipt(t *testing.T) {
 	require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
 	event, err := activeReviewEventFromReceipt(context.Background(), req)
 	require.NoError(t, err)
-	require.False(t, event.complete, "legacy v2 scope cannot clear a finding")
+	require.True(t, event.complete, "validated v3 coverage is complete")
 }
 
 func TestUnknownEventCannotClearKnownFinding(t *testing.T) {

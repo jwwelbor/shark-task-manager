@@ -239,11 +239,10 @@ func tc002ApprovedPlan(t *testing.T, req gatepersist.Request, run string, id int
 
 func TestTC002LaterV2PacketFindingReopensCredit(t *testing.T) {
 	scope := bugCandidateScope{BaseCommit: strings.Repeat("b", 40), CandidateCommit: strings.Repeat("c", 40), CandidateTree: strings.Repeat("d", 40), DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"a.go"}}
-	req := tc001CoverageFixtureSetup(t, t.TempDir(), scope, true)
-	require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
+	req := tc001CoverageFixtureResult(t, t.TempDir(), scope, true, "v2fail")
+	require.ErrorContains(t, recordFailedReviewCoverage(context.Background(), req, nil), "version 3")
 	summary := bugIntervalSummary{Gate: "code_review", Role: "route_rework", Outcome: "fail", RunID: req.RunID}
-	err := (&bugCredit{}).checkIntervalResult(context.Background(), req, req.RunDir, req.EnvelopeJSON, summary, scope.RepairPlanSHA256)
-	require.ErrorContains(t, err, "finding scope")
+	require.Error(t, (&bugCredit{}).checkIntervalResult(context.Background(), req, req.RunDir, req.EnvelopeJSON, summary, scope.RepairPlanSHA256))
 }
 
 func TestTC002UnvalidatedLaterReviewCannotProveFindingAbsence(t *testing.T) {
