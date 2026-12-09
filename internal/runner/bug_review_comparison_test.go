@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -39,4 +41,27 @@ func TestReviewTreeIndexPreservesLiteralPathBytes(t *testing.T) {
 	require.Equal(t, "100644 blob abc", entries["space and\ttab"])
 	require.Equal(t, "100755 blob def", entries["line\n"+string([]byte{0xff})])
 	require.Error(t, indexReviewTree(map[string]string{}, []byte("truncated")))
+}
+
+func TestTC002TreePresenceProtectsV2WithoutChangingV1(t *testing.T) {
+	f := newCreditFixture(t, nil)
+	req := f.fixtureCurrentCapture(f.packet(nil))
+	req.EvidenceRoot = f.root
+	comparison := newReviewComparison(context.Background(), req, f.scope, []bugCarriedUnit{{Path: "leaf-a.md", Inputs: reviewGitPaths{"absent-input.go"}}})
+	require.NoError(t, comparison.sameEntries(f.predTree, f.scope.CandidateTree, []string{"absent-input.go"}, false))
+	require.ErrorContains(t, comparison.sameEntries(f.predTree, f.scope.CandidateTree, []string{"absent-input.go"}, true), "no tree entry")
+	require.NoError(t, comparison.sameEntries(f.predTree, f.scope.CandidateTree, []string{"leaf-a.md"}, true))
+}
+
+func TestTC007TreeEvidenceRequiresPresenceInBothTrees(t *testing.T) {
+	f := newCreditFixture(t, func(f *creditFixture, git func(...string) string) {
+		require.NoError(t, os.WriteFile(filepath.Join(f.root, "new-input.md"), []byte("new\n"), 0600))
+		git("add", "new-input.md")
+	})
+	req := f.fixtureCurrentCapture(f.packet(nil))
+	req.EvidenceRoot = f.root
+	unit := bugCarriedUnit{Path: "leaf-a.md", Inputs: reviewGitPaths{"new-input.md"}}
+	comparison := newReviewComparison(context.Background(), req, f.scope, []bugCarriedUnit{unit})
+	require.ErrorContains(t, comparison.sameEntries(f.predTree, f.scope.CandidateTree, []string{"new-input.md"}, true), "no tree entry")
+	require.ErrorContains(t, comparison.sameEntries(f.scope.CandidateTree, f.predTree, []string{"new-input.md"}, true), "no tree entry")
 }

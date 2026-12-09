@@ -66,7 +66,7 @@ func tc002WritePlanReview(t *testing.T, x *tc004Lifecycle, plan []byte, outcome 
 	require.NoError(t, os.WriteFile(x.f.resultPath, data, 0600))
 }
 
-func tc002RejectStalePlanCarry(t *testing.T, x *tc004Lifecycle, proposal []byte) {
+func tc002RejectStalePlanCarry(t *testing.T, x *tc004Lifecycle, proposal []byte, reasons ...string) {
 	t.Helper()
 	units := filepath.Join(t.TempDir(), "stale-units.json")
 	require.NoError(t, os.WriteFile(units, proposal, 0600))
@@ -94,6 +94,9 @@ func tc002RejectStalePlanCarry(t *testing.T, x *tc004Lifecycle, proposal []byte)
 	detail, err := retry.CombinedOutput()
 	require.Error(t, err, string(detail))
 	require.Contains(t, strings.ToLower(string(detail)), "carried")
+	if len(reasons) > 0 {
+		require.Contains(t, strings.ToLower(string(detail)), reasons[0])
+	}
 	x.f.shark("release", "B001", "--session", receipt.SessionID)
 	require.NoError(t, os.WriteFile(provider, []byte(tc004Provider), 0700))
 }

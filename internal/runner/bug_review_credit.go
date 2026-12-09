@@ -209,7 +209,7 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 		if err := pred.inspectedDirectly(angle, unit); err != nil {
 			return err
 		}
-		return comparison.sameEntries(delta.PredecessorTree, scope.CandidateTree, append([]string{string(unit.Path)}, unit.Inputs...))
+		return comparison.sameEntries(delta.PredecessorTree, scope.CandidateTree, append([]string{string(unit.Path)}, unit.Inputs...), unit.Version == 2)
 	}
 }
 

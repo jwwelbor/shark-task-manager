@@ -8,6 +8,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 )
 
 // The caller must first prove the exact applied operation and its event order.
@@ -43,7 +44,8 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 	for _, path := range pred.angles["a"].ReviewedFiles {
 		event.fresh[path] = freshReviewPrimary(pred, path)
 	}
-	// Unknown history remains a barrier until the full input manifest is proven.
+	event.bounded = boundedFullFreshCoverage(req, pred)
+	event.fullFresh = event.bounded != nil
 	if err := collectActiveAngleFindings(&event, pred); err != nil {
 		return activeReviewEvent{}, err
 	}
@@ -61,4 +63,51 @@ func collectActiveAngleFindings(event *activeReviewEvent, pred *bugPredecessor) 
 		}
 	}
 	return nil
+}
+
+func boundedFullFreshCoverage(req gatepersist.Request, pred *bugPredecessor) map[string]bool {
+	selected := boundedCaptureSelection(req, pred)
+	if selected == nil {
+		return nil
+	}
+	required := append(append([]string{}, pred.scope.ChangedFiles...), selected...)
+	if !allAnglesFresh(pred, required) {
+		return nil
+	}
+	return pathSet(required)
+}
+
+func boundedCaptureSelection(req gatepersist.Request, pred *bugPredecessor) []string {
+	receipt, exists, err := gaterun.ReadCaptureReceipt(req.RunDir)
+	if err != nil || !exists || !receipt.SelectionExplicit || pred.scope.Source == nil {
+		return nil
+	}
+	paths, exists, err := gaterun.ReadCapturePaths(req.RunDir)
+	if err != nil || !exists || coverageDigest(paths) != receipt.PathsDigest {
+		return nil
+	}
+	prefix, err := reviewRuntimePrefix(pred.scope.RuntimeProject)
+	if err != nil {
+		return nil
+	}
+	selected, err := parseCandidatePaths(paths, prefix)
+	if err != nil {
+		return nil
+	}
+	return selected
+}
+
+func allAnglesFresh(pred *bugPredecessor, required []string) bool {
+	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		angle, found := pred.angles[name]
+		if !found || !angle.CrossFileFresh || len(angle.CarriedUnits) != 0 {
+			return false
+		}
+		for _, path := range required {
+			if pred.inspectedDirectly(name, bugCarriedUnit{Path: reviewGitPath(path)}) != nil {
+				return false
+			}
+		}
+	}
+	return true
 }

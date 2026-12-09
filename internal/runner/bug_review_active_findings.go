@@ -14,6 +14,7 @@ type activeReviewEvent struct {
 	unknown       bool
 	unknownReason string
 	fullFresh     bool
+	bounded       map[string]bool
 	fresh         map[string]bool
 	findings      []bugReviewDecision
 	angleFindings map[activeFindingKey]bool
@@ -23,6 +24,7 @@ type activeReviewFindings struct {
 	impacts       map[activeFindingKey]reviewGitPaths
 	unknown       bool
 	unknownReason string
+	bounded       map[string]bool
 	latest        *reviewPredecessorSeed
 }
 
@@ -49,6 +51,13 @@ func (s *activeReviewFindings) requireUnaffected(unit bugCarriedUnit) error {
 		return fmt.Errorf("review history contains unknown finding scope: %s", s.unknownReason)
 	}
 	targets := pathSet(append([]string{string(unit.Path)}, unit.Inputs...))
+	if s.bounded != nil {
+		for path := range targets {
+			if !s.bounded[path] {
+				return fmt.Errorf("review path %q is outside the bounded fresh scope", path)
+			}
+		}
+	}
 	for _, impact := range s.impacts {
 		for _, path := range impact {
 			if targets[path] {
@@ -89,17 +98,24 @@ func activeFindingAdditions(findings []bugReviewDecision) (map[activeFindingKey]
 }
 
 func (s *activeReviewFindings) clearResolved(event activeReviewEvent, present map[activeFindingKey]bool) {
-	if event.unknown {
-		s.unknown = true
-		s.unknownReason = event.unknownReason
-	} else if event.complete && event.fullFresh {
-		s.unknown = false
-	}
+	s.updateUnknownBoundary(event)
 	if event.complete && !event.unknown {
 		for key := range s.impacts {
 			if event.fresh[key.path] && !present[key] && !event.angleFindings[key] {
 				delete(s.impacts, key)
 			}
 		}
+	}
+}
+
+func (s *activeReviewFindings) updateUnknownBoundary(event activeReviewEvent) {
+	if event.unknown {
+		s.unknown = true
+		s.unknownReason = event.unknownReason
+	} else if event.complete && event.fullFresh {
+		if s.unknown || s.bounded != nil {
+			s.bounded = event.bounded
+		}
+		s.unknown = false
 	}
 }

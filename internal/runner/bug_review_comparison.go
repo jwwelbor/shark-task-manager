@@ -140,7 +140,7 @@ func indexReviewTree(entries map[string]string, data []byte) error {
 	return nil
 }
 
-func (c *reviewComparison) sameEntries(a, b string, paths []string) error {
+func (c *reviewComparison) sameEntries(a, b string, paths []string, requirePresent ...bool) error {
 	first, err := c.entries(a)
 	if err != nil {
 		return err
@@ -150,6 +150,11 @@ func (c *reviewComparison) sameEntries(a, b string, paths []string) error {
 		return err
 	}
 	for _, path := range paths {
+		_, firstExists := first[path]
+		_, secondExists := second[path]
+		if len(requirePresent) != 0 && requirePresent[0] && (!firstExists || !secondExists) {
+			return fmt.Errorf("%q has no tree entry in the predecessor or candidate", path)
+		}
 		if first[path] != second[path] {
 			return fmt.Errorf("%q differs between the predecessor and candidate trees", path)
 		}
