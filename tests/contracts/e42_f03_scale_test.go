@@ -47,7 +47,7 @@ func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
 	f.shark("release", "B001", "--session", "scale-dev")
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// round 43 split\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "companion.go"), []byte("package p\n// new split\n"), 0600))
-	units := tc006UnitManifest(t, paths[3:], first, coverage)
+	units := tc006UnitManifest(t, append([]string{"candidate.go"}, paths[3:]...), first, coverage)
 	preview := filepath.Join(t.TempDir(), "preview.json")
 	result := filepath.Join(t.TempDir(), "result.json")
 	tc004RunProvider(t, f, tools, skill, selection, units, result, "pass", preview)
@@ -98,21 +98,29 @@ func tc006AssertPreview(t *testing.T, path string, paths []string) {
 		ReopenedCount int `json:"reopened_count"`
 		Units         []struct {
 			Path        string `json:"path"`
+			Angle       string `json:"angle"`
 			Disposition string `json:"disposition"`
+			Reason      string `json:"reason"`
 		} `json:"units"`
 	}
 	require.NoError(t, json.Unmarshal(data, &preview))
 	require.Equal(t, 408, preview.CarriedCount)
 	require.Equal(t, 4, preview.FreshCount)
-	require.Zero(t, preview.ReopenedCount)
+	require.Equal(t, 1, preview.ReopenedCount)
 	require.Len(t, preview.Units, (len(paths)+1)*6)
+	changedAngles := map[string]bool{}
 	for _, unit := range preview.Units {
+		if unit.Path == "candidate.go" {
+			require.Equal(t, "path is outside the manifest or changed since the predecessor", unit.Reason)
+			changedAngles[unit.Angle] = true
+		}
 		if unit.Path == "candidate.go" || unit.Path == "impact.go" || unit.Path == "companion.go" || unit.Path == "docs/plan/bugs/B001.repair-plan.md" {
 			require.Equal(t, "fresh", unit.Disposition)
 		} else {
 			require.Equal(t, "carried", unit.Disposition)
 		}
 	}
+	require.Equal(t, map[string]bool{"a": true, "b": true, "c": true, "d": true, "e": true, "f": true}, changedAngles)
 }
 
 func tc006AssertPreviewCleaned(t *testing.T, dir string) {
