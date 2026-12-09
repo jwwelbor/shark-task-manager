@@ -36,7 +36,7 @@ func TestTC003CapturedFindingPersistsUntilFreshPrimary(t *testing.T) {
 	preview = x.unitManifest(t, third, thirdCoverage, "impact.go")
 	_, _ = x.run(t, "after-clear", "pass", preview)
 	cleared := x.preview(t, "after-clear")
-	require.Equal(t, 6, cleared.CarriedCount, "complete fresh primary review clears the earlier finding")
+	require.Equal(t, 1, cleared.CarriedCount, "complete fresh primary review clears the earlier finding")
 	require.NotEmpty(t, firstCoverage.OperationDigest)
 	require.NotEqual(t, first.CandidateCommit, second.CandidateCommit)
 }

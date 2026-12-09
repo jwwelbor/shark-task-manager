@@ -27,6 +27,7 @@ type ReviewPreview struct {
 	Units           []ReviewPreviewUnit         `json:"units"`
 	FreshCount      int                         `json:"fresh_count"`
 	CarriedCount    int                         `json:"carried_count"`
+	ReopenedCount   int                         `json:"reopened_count"`
 	Reviewers       []string                    `json:"reviewers"`
 	CarryUnits      map[string][]bugCarriedUnit `json:"carry_units"`
 }

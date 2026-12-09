@@ -13,6 +13,14 @@ import (
 )
 
 func TestTC004SiblingSnapshotsCarryOnlyExplicitUnchangedUnit(t *testing.T) {
+	tc004SiblingSnapshots(t, "carry")
+}
+
+func TestTC005MixedAngleCountsPathFreshOnce(t *testing.T) {
+	tc004SiblingSnapshots(t, "reopened")
+}
+
+func tc004SiblingSnapshots(t *testing.T, mode string) {
 	f := prepareTC001CompleteReview(t)
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "other.go"), []byte("package p\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "impact.go"), []byte("package p\n"), 0600))
@@ -27,7 +35,8 @@ func TestTC004SiblingSnapshotsCarryOnlyExplicitUnchangedUnit(t *testing.T) {
 	skill, err := filepath.Abs("../../skills/shark-rider/skills/deep-review")
 	require.NoError(t, err)
 	firstResult := filepath.Join(t.TempDir(), "first.json")
-	tc004RunProvider(t, f, tools, skill, paths, "", firstResult, "fail", "")
+	firstPreview := tc005FirstPreview(t, mode)
+	tc004RunProvider(t, f, tools, skill, paths, "", firstResult, "fail", firstPreview)
 	firstDir, first := tc004FindCapture(t, f.project, "")
 	firstCoverage, exists, err := gaterun.ReadReviewCoverage(firstDir)
 	require.NoError(t, err)
@@ -39,18 +48,44 @@ func TestTC004SiblingSnapshotsCarryOnlyExplicitUnchangedUnit(t *testing.T) {
 	f.shark("release", "B001", "--session", "dev-session")
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// round 43\n"), 0600))
 	unitFile := tc004SiblingManifest(t, first, firstCoverage)
+	if mode == "reopened" {
+		tc005ReopenAngleInput(t, unitFile)
+	}
+	tc005SelectDirectInspection(t, mode, tools)
 	result := filepath.Join(t.TempDir(), "second.json")
 	previewPath := filepath.Join(t.TempDir(), "preview.json")
 	tc004RunProvider(t, f, tools, skill, paths, unitFile, result, "pass", previewPath)
 	secondDir, second := tc004FindCapture(t, f.project, first.RunID)
 	t.Cleanup(func() { tc004RemoveSnapshot(f.project, second.CandidateRoot) })
-	tc004AssertSiblingPreview(t, previewPath)
+	if mode == "reopened" {
+		tc005AssertMixedPreview(t, previewPath)
+	} else {
+		tc004AssertSiblingPreview(t, previewPath)
+	}
 	f.shark("claim", "B001", "--session", "qa-sibling", "--by", "test")
+	tc005AssertAppliedPacket(t, secondDir, second, mode)
 	tc004CheckCapturedReceiptIntegrity(t, f, firstDir, secondDir, result, second.CandidateRoot, "qa-sibling")
 	qa := exec.Command(f.binary, "run", "B001", "--apply-result", result, "--run-id", "tc004-qa", "--session", "qa-sibling", "--workdir", second.CandidateRoot, "--db", f.dbPath, "--json")
 	qa.Dir = f.project
 	qaOut, err := qa.CombinedOutput()
 	require.NoError(t, err, string(qaOut))
+}
+
+func tc005FirstPreview(t *testing.T, mode string) string {
+	t.Helper()
+	if mode == "reopened" {
+		return filepath.Join(t.TempDir(), "first-preview.json")
+	}
+	return ""
+}
+
+func tc005SelectDirectInspection(t *testing.T, mode, tools string) {
+	t.Helper()
+	if mode == "direct" {
+		replacement := "angles['a']['reviewed_files'].append('other.go')\nangles['a']['carried_units']=[u for u in angles['a']['carried_units'] if u['path']!='other.go']\nangle,decision=encode(angles),encode(decisions)"
+		provider := strings.Replace(tc004Provider, "angle,decision=encode(angles),encode(decisions)", replacement, 1)
+		require.NoError(t, os.WriteFile(filepath.Join(tools, "codex"), []byte(provider), 0700))
+	}
 }
 
 func tc004PauseWorkflow(t *testing.T, f *bugPlanApprovalFixture) {
@@ -162,16 +197,122 @@ func tc004AssertSiblingPreview(t *testing.T, previewPath string) {
 		Units        []struct {
 			Path        string `json:"path"`
 			Disposition string `json:"disposition"`
+			Reason      string `json:"reason"`
 		} `json:"units"`
 	}
 	require.NoError(t, json.Unmarshal(data, &preview))
-	require.Equal(t, 6, preview.CarriedCount)
+	require.Equal(t, 1, preview.CarriedCount)
 	for _, item := range preview.Units {
+		require.Contains(t, []string{"fresh", "carried"}, item.Disposition)
 		if item.Path == "impact.go" || item.Path == "candidate.go" {
 			require.Equal(t, "fresh", item.Disposition)
+			require.NotEmpty(t, item.Reason)
 		}
 	}
 	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
 		require.Equal(t, "other.go", preview.CarryUnits[angle][0]["path"])
 	}
+}
+
+func tc005ReopenAngleInput(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var units map[string][]map[string]any
+	require.NoError(t, json.Unmarshal(data, &units))
+	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+		impact := tc005UnitByPath(t, units[angle], "impact.go")
+		if angle == "a" || angle == "b" {
+			impact["inputs"] = []string{"candidate.go"}
+		} else {
+			impact["inputs"] = []string{}
+		}
+	}
+	data, err = json.Marshal(units)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0600))
+}
+
+func tc005UnitByPath(t *testing.T, units []map[string]any, path string) map[string]any {
+	t.Helper()
+	for _, unit := range units {
+		if unit["path"] == path {
+			return unit
+		}
+	}
+	t.Fatalf("unit %s missing", path)
+	return nil
+}
+
+func tc005AssertMixedPreview(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var preview struct {
+		FreshCount    int `json:"fresh_count"`
+		CarriedCount  int `json:"carried_count"`
+		ReopenedCount int `json:"reopened_count"`
+		Units         []struct {
+			Path        string `json:"path"`
+			Angle       string `json:"angle"`
+			Disposition string `json:"disposition"`
+			Reason      string `json:"reason"`
+		} `json:"units"`
+	}
+	require.NoError(t, json.Unmarshal(data, &preview))
+	paths := map[string]bool{}
+	angles := map[string]string{}
+	for _, unit := range preview.Units {
+		require.Contains(t, []string{"fresh", "carried"}, unit.Disposition)
+		paths[unit.Path] = true
+		if unit.Path == "candidate.go" || unit.Path == "docs/plan/bugs/B001.repair-plan.md" {
+			require.Equal(t, "fresh", unit.Disposition)
+			require.Equal(t, "no declared closed inputs", unit.Reason)
+		}
+		if unit.Path == "other.go" {
+			require.Equal(t, "carried", unit.Disposition)
+			require.Empty(t, unit.Reason)
+		}
+		if unit.Path == "impact.go" {
+			angles[unit.Angle] = unit.Disposition
+			if unit.Angle == "a" || unit.Angle == "b" {
+				require.Contains(t, unit.Reason, "declared input")
+			}
+		}
+	}
+	require.Equal(t, map[string]string{"a": "fresh", "b": "fresh", "c": "carried", "d": "carried", "e": "carried", "f": "carried"}, angles)
+	require.Len(t, paths, 4)
+	require.Equal(t, 1, preview.CarriedCount)
+	require.Equal(t, 1, preview.ReopenedCount)
+	require.Equal(t, 3, preview.FreshCount)
+}
+
+func tc005AssertAppliedPacket(t *testing.T, dir string, receipt *gaterun.CaptureReceipt, mode string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(receipt.CandidateRoot, ".shark", "angles.json"))
+	require.NoError(t, err)
+	var angles map[string]struct {
+		Reviewed []string `json:"reviewed_files"`
+		Carried  []struct {
+			Path string `json:"path"`
+		} `json:"carried_units"`
+	}
+	require.NoError(t, json.Unmarshal(data, &angles))
+	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+		require.Contains(t, angles[angle].Reviewed, "candidate.go")
+	}
+	if mode == "direct" {
+		require.Contains(t, angles["a"].Reviewed, "other.go")
+	} else if mode == "carry" {
+		require.NotContains(t, angles["a"].Reviewed, "other.go")
+		require.Equal(t, "other.go", angles["a"].Carried[0].Path)
+	}
+	record, exists, err := gaterun.ReadReviewCoverage(dir)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, receipt.ScopeDigest, record.ScopeDigest)
+	state, exists, err := gaterun.LoadOperationState(dir)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, gaterun.PersistenceStateTransitioned, state.PersistenceState)
 }

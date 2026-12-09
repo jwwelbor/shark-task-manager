@@ -53,8 +53,9 @@ func TestParentCaptureRetainsSelectedDirtySnapshot(t *testing.T) {
 	require.Equal(t, coverageDigest(result.Scope), receipt.ScopeDigest)
 	preview, err := PreviewBugReview(context.Background(), scenario.root, "capture-test", "B001", scenario.notes, scenario.history, defaultWorkflowSvc())
 	require.NoError(t, err)
-	require.Equal(t, 6, preview.FreshCount)
+	require.Equal(t, 1, preview.FreshCount)
 	require.Zero(t, preview.CarriedCount)
+	assertFullFreshPreview(t, result)
 	contents, err := os.ReadFile(filepath.Join(result.WorkingDir, "a.go"))
 	require.NoError(t, err)
 	require.Equal(t, "package changed\n", string(contents))
@@ -69,6 +70,16 @@ func TestParentCaptureRetainsSelectedDirtySnapshot(t *testing.T) {
 	validate.Env = append(os.Environ(), "REVIEW_PARENT_CAPTURE_SCOPE="+filepath.Join(result.RunDir, "capture-scope.json"), "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(result.RunDir, "capture-receipt.json"))
 	output, err := validate.CombinedOutput()
 	require.NoError(t, err, string(output))
+}
+
+func assertFullFreshPreview(t *testing.T, result parentCaptureResult) {
+	t.Helper()
+	fallback, err := fullFreshCapturePreview(context.Background(), spawnStage{stageRun: stageRun{key: "B001"}}, result)
+	require.NoError(t, err)
+	require.Equal(t, 1, fallback.FreshCount)
+	require.Zero(t, fallback.CarriedCount)
+	require.Zero(t, fallback.ReopenedCount)
+	require.Len(t, fallback.Units, 6)
 }
 
 func TestParentCaptureUsesCleanCommittedManifestButDoesNotGuessDirtyPaths(t *testing.T) {

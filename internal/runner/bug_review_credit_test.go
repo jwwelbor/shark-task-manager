@@ -152,7 +152,7 @@ func TestBugCarriedCreditRequiresVerifiedPredecessorAndUnchangedLeaf(t *testing.
 	require.ErrorContains(t, f.check(f.packet(func(a *bugAngle) { *a.CarriedUnits[0].DynamicLookup = true }), f.credit(0)), "closed input list")
 }
 
-func TestReviewReportsAllFreshAndCarriedCoverageGaps(t *testing.T) {
+func TestTC005ReviewReportsAllFreshAndCarriedCoverageGaps(t *testing.T) {
 	f := newCreditFixture(t, nil)
 	var angles map[string]bugAngle
 	require.NoError(t, json.Unmarshal(f.packet(nil), &angles))
@@ -173,6 +173,7 @@ func TestReviewReportsAllFreshAndCarriedCoverageGaps(t *testing.T) {
 	require.ErrorContains(t, err, "angle b: carried unit")
 	require.ErrorContains(t, err, "leaf-a.md")
 	require.ErrorContains(t, err, "predecessor unavailable")
+	require.Less(t, strings.Index(err.Error(), "angle b: carried unit"), strings.Index(err.Error(), "angle a: coverage incomplete"))
 }
 
 func TestBugCarriedCreditRejectsInterruptedHistoryAndUndeclaredTreeChange(t *testing.T) {

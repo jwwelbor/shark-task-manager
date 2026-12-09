@@ -34,11 +34,11 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 			return fmt.Errorf("angle review contract versions differ")
 		}
 		if err := validateBugReviewAngle(name, angle, scope, matches, verdict, verify); err != nil {
-			issues = append(issues, fmt.Errorf("angle %s: %w", name, err))
+			issues = appendAngleIssues(issues, name, err)
 		}
 	}
 	if len(issues) != 0 {
-		return errors.Join(issues...)
+		return orderedReviewIssues(issues, scope.ChangedFiles)
 	}
 	return matches.checkRemaining()
 }
@@ -142,7 +142,7 @@ func verifyDeclaredReviewPaths(inspected, required []string) error {
 	var gaps []error
 	for _, path := range required {
 		if !seen[path] {
-			gaps = append(gaps, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path)))
+			gaps = append(gaps, reviewGap(path, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))))
 		}
 	}
 	return errors.Join(gaps...)

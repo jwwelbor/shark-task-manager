@@ -44,6 +44,7 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 		}
 	}
 	verify := credit.verifier(ctx, req, scope, proposed, capture)
+	reopened := make(map[string]bool)
 	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
 		for _, path := range scope.ChangedFiles {
 			unit, proposed := units[angle][path]
@@ -51,15 +52,32 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 			item := ReviewPreviewUnit{Path: path, Angle: angle, Disposition: "fresh", Reason: reason}
 			if reason == "" {
 				item.Disposition = "carried"
-				result.CarriedCount++
 				result.CarryUnits[angle] = append(result.CarryUnits[angle], unit)
-			} else {
-				result.FreshCount++
+			} else if proposed {
+				reopened[path] = true
 			}
 			result.Units = append(result.Units, item)
 		}
 		// Every angle still performs the fresh cross-file obligation.
 		result.Reviewers = append(result.Reviewers, angle)
+	}
+	countPreviewPaths(result, scope.ChangedFiles)
+	result.ReopenedCount = len(reopened)
+}
+
+func countPreviewPaths(result *ReviewPreview, paths []string) {
+	fresh := make(map[string]bool, len(paths))
+	for _, unit := range result.Units {
+		if unit.Disposition == "fresh" {
+			fresh[unit.Path] = true
+		}
+	}
+	for _, path := range paths {
+		if fresh[path] {
+			result.FreshCount++
+		} else {
+			result.CarriedCount++
+		}
 	}
 }
 

@@ -94,8 +94,7 @@ func tc004AssertPreviewDrift(t *testing.T, f *bugPlanApprovalFixture, runDir str
 		SourceDrift  bool `json:"source_drift"`
 	}
 	require.NoError(t, json.Unmarshal(previewData, &preview))
-	require.GreaterOrEqual(t, preview.FreshCount, 6)
-	require.Equal(t, 0, preview.FreshCount%6)
+	require.GreaterOrEqual(t, preview.FreshCount, 1)
 	require.Zero(t, preview.CarriedCount)
 	require.True(t, preview.SourceDrift)
 	after, err := os.ReadDir(runDir)

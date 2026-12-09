@@ -93,16 +93,18 @@ func tc006AssertPreview(t *testing.T, path string, paths []string) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	var preview struct {
-		CarriedCount int `json:"carried_count"`
-		FreshCount   int `json:"fresh_count"`
-		Units        []struct {
+		CarriedCount  int `json:"carried_count"`
+		FreshCount    int `json:"fresh_count"`
+		ReopenedCount int `json:"reopened_count"`
+		Units         []struct {
 			Path        string `json:"path"`
 			Disposition string `json:"disposition"`
 		} `json:"units"`
 	}
 	require.NoError(t, json.Unmarshal(data, &preview))
-	require.Equal(t, 408*6, preview.CarriedCount)
-	require.Equal(t, 4*6, preview.FreshCount)
+	require.Equal(t, 408, preview.CarriedCount)
+	require.Equal(t, 4, preview.FreshCount)
+	require.Zero(t, preview.ReopenedCount)
 	require.Len(t, preview.Units, (len(paths)+1)*6)
 	for _, unit := range preview.Units {
 		if unit.Path == "candidate.go" || unit.Path == "impact.go" || unit.Path == "companion.go" || unit.Path == "docs/plan/bugs/B001.repair-plan.md" {

@@ -30,8 +30,8 @@ func fullFreshCapturePreview(ctx context.Context, stage spawnStage, capture pare
 		result.Reviewers = append(result.Reviewers, angle)
 		for _, path := range scope.ChangedFiles {
 			result.Units = append(result.Units, ReviewPreviewUnit{Path: path, Angle: angle, Disposition: "fresh", Reason: "parent preview unavailable"})
-			result.FreshCount++
 		}
 	}
+	result.FreshCount = len(scope.ChangedFiles)
 	return result, nil
 }

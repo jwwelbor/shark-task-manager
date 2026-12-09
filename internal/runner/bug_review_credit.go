@@ -94,23 +94,31 @@ func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope,
 	}
 	manifest, changed := pathSet(scope.ChangedFiles), pathSet(delta.ChangedFiles)
 	fresh, carried := pathSet(angle.ReviewedFiles), make(map[string]bool, len(angle.CarriedUnits))
-	for _, unit := range angle.CarriedUnits {
-		path := string(unit.Path)
-		issues = append(issues, checkCoverageUnit(name, unit, delta, manifest, changed, fresh, carried, verify)...)
-		carried[path] = true
-	}
+	issues = append(issues, carriedCoverageIssues(name, angle.CarriedUnits, delta, manifest, changed, fresh, carried, verify)...)
 	for _, path := range scope.ChangedFiles {
 		if !fresh[path] && !carried[path] {
-			issues = append(issues, fmt.Errorf("coverage incomplete: missing %q", path))
+			issues = append(issues, reviewGap(path, fmt.Errorf("coverage incomplete: missing %q", path)))
 		}
 	}
 	return errors.Join(issues...)
 }
 
+func carriedCoverageIssues(name string, units []bugCarriedUnit, delta *bugSuccessorDelta, manifest, changed, fresh, carried map[string]bool, verify bugUnitVerifier) []error {
+	var issues []error
+	for _, unit := range units {
+		path := string(unit.Path)
+		for _, issue := range checkCoverageUnit(name, unit, delta, manifest, changed, fresh, carried, verify) {
+			issues = append(issues, reviewGap(path, issue))
+		}
+		carried[path] = true
+	}
+	return issues
+}
+
 func missingCoverageDelta(angle bugAngle, scope bugCandidateScope) error {
 	issues := []error{verifyDeclaredReviewPaths(angle.ReviewedFiles, scope.ChangedFiles)}
 	for _, unit := range angle.CarriedUnits {
-		issues = append(issues, fmt.Errorf("carried unit %q: carried units require a captured successor delta", string(unit.Path)))
+		issues = append(issues, reviewGap(string(unit.Path), fmt.Errorf("carried unit %q: carried units require a captured successor delta", string(unit.Path))))
 	}
 	return errors.Join(issues...)
 }
