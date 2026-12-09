@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -44,13 +45,17 @@ func PreviewBugReview(ctx context.Context, root, run, key string, notes gatepers
 	}
 	req, scope, data, receipt, units := capture.req, capture.scope, capture.data, capture.receipt, capture.units
 	credit := &bugCredit{notes: notes, history: history, normalize: wf.NormalizeStatus, resolve: BugApprovalTargetResolver(wf), route: bugOutcomeResolver(wf)}
-	seed, _ := credit.latestReviewSeed(ctx, req, scope.BaseCommit, scope.RepairPlanSHA256)
+	seed, seedErr := credit.latestReviewSeed(ctx, req, scope.BaseCommit, scope.RepairPlanSHA256)
+	reason := "validated predecessor unavailable"
+	if errors.Is(seedErr, errReviewPredecessorPlan) || errors.Is(seedErr, errReviewForcedHistory) {
+		reason = seedErr.Error()
+	}
 	if !matchesCaptureSeed(receipt, seed) {
 		seed = nil
 	}
 	result := &ReviewPreview{RunID: run, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, ScopeDigest: receipt.ScopeDigest, Units: []ReviewPreviewUnit{}, Reviewers: []string{}, CarryUnits: map[string][]bugCarriedUnit{}}
 	result.SourceDrift = verifyBugCandidate(ctx, filepath.Join(receipt.SourceRoot, scope.RuntimeProject), data) != nil
-	evaluatePreview(ctx, req, scope, credit, seed, units, result, capture)
+	evaluatePreview(ctx, req, scope, credit, seed, units, result, capture, reason)
 	return result, nil
 }
 

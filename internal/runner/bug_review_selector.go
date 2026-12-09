@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,9 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
+
+var errReviewPredecessorPlan = errors.New("predecessor plan differs")
+var errReviewForcedHistory = errors.New("forced transition in review history")
 
 type reviewPredecessorSeed struct {
 	RunID           string `json:"run_id"`
@@ -56,8 +60,11 @@ func (c *bugCredit) latestReviewSeed(ctx context.Context, req gatepersist.Reques
 	if state.unknown || state.latest == nil {
 		return nil, fmt.Errorf("no uniquely validated predecessor")
 	}
-	if state.latest.Baseline != baseline || state.latest.PlanDigest != plan {
+	if state.latest.Baseline != baseline {
 		return nil, fmt.Errorf("predecessor scope differs")
+	}
+	if state.latest.PlanDigest != plan {
+		return nil, errReviewPredecessorPlan
 	}
 	return state.latest, nil
 }

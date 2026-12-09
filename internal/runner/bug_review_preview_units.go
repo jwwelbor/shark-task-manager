@@ -35,7 +35,7 @@ func parsePreviewProposals(data []byte) (previewProposals, error) {
 	return out, nil
 }
 
-func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, credit *bugCredit, seed *reviewPredecessorSeed, units previewProposals, result *ReviewPreview, capture previewCapture) {
+func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, credit *bugCredit, seed *reviewPredecessorSeed, units previewProposals, result *ReviewPreview, capture previewCapture, unavailableReason string) {
 	delta, _ := decodeBugSuccessorDelta(scope)
 	var proposed []bugCarriedUnit
 	for _, angle := range units {
@@ -48,7 +48,7 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
 		for _, path := range scope.ChangedFiles {
 			unit, proposed := units[angle][path]
-			reason := previewUnitReason(angle, path, unit, proposed, seed, delta, scope, verify)
+			reason := previewUnitReason(angle, path, unit, proposed, seed, delta, scope, verify, unavailableReason)
 			item := ReviewPreviewUnit{Path: path, Angle: angle, Disposition: "fresh", Reason: reason}
 			if reason == "" {
 				item.Disposition = "carried"
@@ -81,12 +81,12 @@ func countPreviewPaths(result *ReviewPreview, paths []string) {
 	}
 }
 
-func previewUnitReason(angle, path string, unit bugCarriedUnit, proposed bool, seed *reviewPredecessorSeed, delta *bugSuccessorDelta, scope bugCandidateScope, verify bugUnitVerifier) string {
+func previewUnitReason(angle, path string, unit bugCarriedUnit, proposed bool, seed *reviewPredecessorSeed, delta *bugSuccessorDelta, scope bugCandidateScope, verify bugUnitVerifier, unavailableReason string) string {
 	if !proposed {
 		return "no declared closed inputs"
 	}
 	if seed == nil || delta == nil || verify == nil {
-		return "validated predecessor unavailable"
+		return unavailableReason
 	}
 	if unit.Version != 2 || unit.PredecessorRun != seed.RunID || unit.PredecessorOperation != seed.OperationDigest {
 		return "predecessor identity differs"

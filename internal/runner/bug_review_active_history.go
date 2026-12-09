@@ -138,7 +138,7 @@ func (c *bugCredit) activeHistoryCompleteness(b activeHistoryContext, seen map[i
 			continue
 		}
 		if forcedAfterFirstReview(entry, firstReview) {
-			return fmt.Errorf("forced transition in review history")
+			return errReviewForcedHistory
 		}
 		if missingActiveHistorySummary(entry, seen) {
 			return fmt.Errorf("review transition has no ordered summary")
