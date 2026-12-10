@@ -47,6 +47,9 @@ type bugReviewDecisionIndex struct {
 }
 
 func validateBugReviewDecisions(data []byte, scope bugCandidateScope, verdict string) (*bugReviewDecisionIndex, error) {
+	if err := rejectReviewDuplicateMembers(data); err != nil {
+		return nil, fmt.Errorf("invalid review decisions: %w", err)
+	}
 	var packet bugReviewDecisions
 	if err := json.Unmarshal(data, &packet); err != nil {
 		return nil, fmt.Errorf("invalid review decisions: %w", err)

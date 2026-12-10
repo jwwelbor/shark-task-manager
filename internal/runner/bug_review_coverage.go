@@ -96,11 +96,7 @@ func validateFailedCoverageReport(ctx context.Context, req gatepersist.Request, 
 
 func failedCoverageRecord(req gatepersist.Request, scope bugCandidateScope, scopeData []byte) (gaterun.ReviewCoverage, error) {
 	var record gaterun.ReviewCoverage
-	_, angles, err := readBugEvidence(req, "bug_review_angles")
-	if err != nil {
-		return record, err
-	}
-	_, decisions, err := readBugEvidence(req, "bug_review_decisions")
+	angles, decisions, err := readUnambiguousReviewPackets(req)
 	if err != nil {
 		return record, err
 	}

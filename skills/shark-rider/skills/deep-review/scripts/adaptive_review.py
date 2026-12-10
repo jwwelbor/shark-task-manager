@@ -619,9 +619,24 @@ def _angle_findings(name, result, scope):
     return findings
 
 
+def _unique_review_members(pairs):
+    result, seen = {}, set()
+    for key, value in pairs:
+        folded = key.casefold()
+        if folded in seen:
+            raise ValueError(f"duplicate review JSON member {key!r}")
+        seen.add(folded)
+        result[key] = value
+    return result
+
+
+def _load_review_packet(data):
+    return json.loads(data, object_pairs_hook=_unique_review_members)
+
+
 def inspect_angle_packets(data, scope):
     """Count independently validated packets, retaining reasons for every gap."""
-    packets = json.loads(data.decode("utf-8"))
+    packets = _load_review_packet(data.decode("utf-8"))
     if not isinstance(packets, dict):
         raise ValueError("expected an object keyed by specialist a through f")
     findings, errors = [], []
@@ -984,7 +999,7 @@ def _packet_sha256(report, decisions):
 
 
 def _parse_cli_packet(output, scope):
-    packet = json.loads(output.strip())
+    packet = _load_review_packet(output.strip())
     if not isinstance(packet, dict):
         raise ValueError("review packet must be an object")
     report, decisions = packet["report"], packet["decisions"]
@@ -1227,7 +1242,7 @@ def _attach_carry_plan(data, plan_bytes):
         plan = {name: plan for name in "abcdef"}
     if not isinstance(plan, dict) or any(name not in "abcdef" or not isinstance(units, list) or not all(isinstance(u, dict) for u in units) for name, units in plan.items()):
         raise ValueError("carry plan must contain per-angle unit lists")
-    packets = json.loads(data.decode("utf-8"))
+    packets = _load_review_packet(data.decode("utf-8"))
     if not isinstance(packets, dict):
         raise ValueError("expected an object keyed by specialist a through f")
     for name, packet in packets.items():
@@ -1277,7 +1292,7 @@ def _writer_decisions(args, metadata, scope_error, findings, body):
     try:
         if not args.review_decisions or scope_error:
             raise ValueError("completed review requires candidate-bound decisions")
-        decisions = json.loads(read_review_file(args.review_decisions, 32 * 1024 * 1024).decode("utf-8"))
+        decisions = _load_review_packet(read_review_file(args.review_decisions, 32 * 1024 * 1024).decode("utf-8"))
         # Keep the parseable attempt beside an incomplete report as evidence of
         # the exact declared paths that failed coverage validation.
         metadata["_decisions"] = decisions

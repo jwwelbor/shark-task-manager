@@ -13,7 +13,7 @@ func validateBugReviewAngles(data []byte, scope bugCandidateScope, decisions *bu
 
 func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions *bugReviewDecisionIndex, verdict string, verify bugUnitVerifier) error {
 	var angles map[string]bugAngle
-	if err := json.Unmarshal(data, &angles); err != nil || len(angles) != 6 {
+	if err := decodeReviewAngles(data, &angles); err != nil || len(angles) != 6 {
 		return fmt.Errorf("six angle results are required")
 	}
 	version := angles["a"].ReviewContractVersion
@@ -41,6 +41,13 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 		return orderedReviewIssues(issues, scope.ChangedFiles)
 	}
 	return matches.checkRemaining()
+}
+
+func decodeReviewAngles(data []byte, angles *map[string]bugAngle) error {
+	if err := rejectReviewDuplicateMembers(data); err != nil {
+		return err
+	}
+	return json.Unmarshal(data, angles)
 }
 
 func (k bugFindingKey) site() bugFindingKey {

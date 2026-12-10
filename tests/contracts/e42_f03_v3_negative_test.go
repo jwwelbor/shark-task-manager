@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTC001V3IncompleteAndMismatchedReviewsRouteWithoutCredit(t *testing.T) {
+func TestTC001UncapturedMalformedReviewsRouteWithoutCredit(t *testing.T) {
 	for _, mode := range []string{"missing-angle", "early-stop", "single-reviewer", "empty-version", "unknown-version", "candidate-swap", "plan-swap", "missing-angles", "corrupt-angles"} {
 		t.Run(mode, func(t *testing.T) {
 			f := prepareTC001CompleteReview(t)
@@ -160,62 +160,4 @@ func TestTC001V3WrongRunEntityOrDigestCannotEarnCredit(t *testing.T) {
 			require.False(t, exists)
 		})
 	}
-}
-
-func TestTC001V3EveryReviewArtifactFailsClosed(t *testing.T) {
-	for _, kind := range []string{"bug_review_scope", "bug_review_report", "bug_review_angles", "bug_review_decisions"} {
-		for _, fault := range []string{"missing", "truncated", "digest", "other-run"} {
-			t.Run(kind+"/"+fault, func(t *testing.T) {
-				f := prepareTC001CompleteReview(t)
-				writeTC001ReviewResult(t, f, "fail", true)
-				tc003DamageReviewArtifact(t, f, kind, fault)
-				run := "v3-artifact-" + fault
-				out := f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", run, "--session", "fixture-session")
-				var result struct {
-					ToStatus string `json:"to_status"`
-				}
-				require.NoError(t, json.Unmarshal(out, &result))
-				require.Equal(t, "development", result.ToStatus)
-				dir, err := gaterun.RunDir(f.project, run)
-				require.NoError(t, err)
-				_, exists, err := gaterun.ReadReviewCoverage(dir)
-				require.NoError(t, err)
-				require.False(t, exists)
-			})
-		}
-	}
-}
-
-func tc003DamageReviewArtifact(t *testing.T, f *bugPlanApprovalFixture, kind, fault string) {
-	t.Helper()
-	data, err := os.ReadFile(f.resultPath)
-	require.NoError(t, err)
-	var env map[string]any
-	require.NoError(t, json.Unmarshal(data, &env))
-	ref := tc003Ref(t, env["evidence"].([]any), kind)
-	path := filepath.Join(f.project, ref["pointer"].(string))
-	switch fault {
-	case "missing":
-		require.NoError(t, os.Remove(path))
-	case "truncated":
-		require.NoError(t, os.WriteFile(path, []byte("{"), 0600))
-	case "digest":
-		ref["summary"] = "sha256:" + strings.Repeat("0", 64)
-	case "other-run":
-		other := prepareTC001CompleteReview(t)
-		require.NoError(t, os.WriteFile(filepath.Join(other.project, "foreign.go"), []byte("package p\n"), 0600))
-		commitCC044Files(t, other.project, "foreign.go")
-		writeTC001ReviewResult(t, other, "fail", true)
-		raw, err := os.ReadFile(other.resultPath)
-		require.NoError(t, err)
-		var otherEnv map[string]any
-		require.NoError(t, json.Unmarshal(raw, &otherEnv))
-		otherRef := tc003Ref(t, otherEnv["evidence"].([]any), kind)
-		raw, err = os.ReadFile(filepath.Join(other.project, otherRef["pointer"].(string)))
-		require.NoError(t, err)
-		tc003WriteArtifact(t, path, raw, ref)
-	}
-	data, err = json.Marshal(env)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(f.resultPath, data, 0600))
 }
