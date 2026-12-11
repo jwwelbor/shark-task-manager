@@ -559,7 +559,7 @@ async function inspectDiscovery(discovery) {
 - RANGE: lines ${discovery.start_line}-${discovery.end_line}
 - CONSOLIDATOR_DISCOVERY: ${discovery.observation}
 Return ONLY a JSON object with candidate_identity and site_inspection {file, start_line, end_line, observation} for exactly this path and range. The observation states what you found when you read it yourself.`
-  const reply = await agent(preamble(ANGLE_FILES[discovery.angle], `${specContext}\n${assignment}`), {label: `${discovery.angle.toUpperCase()}: site follow-up ${discovery.file}:${discovery.start_line}-${discovery.end_line}`, phase: 'Review', schema: SITE_SCHEMA, effort: reviewEffort})
+  const reply = await agent(preamble(ANGLE_FILES[discovery.angle], `${specContext}\n${assignment}`, discovery.angle), {label: `${discovery.angle.toUpperCase()}: site follow-up ${discovery.file}:${discovery.start_line}-${discovery.end_line}`, phase: 'Review', schema: SITE_SCHEMA, effort: reviewEffort})
   const site = reply && reply.site_inspection
   if (!reply || !validIdentity(reply.candidate_identity) || !validSite(site) || site.file !== discovery.file || site.start_line !== discovery.start_line || site.end_line !== discovery.end_line) {
     throw new Error(`angle ${discovery.angle} did not inspect ${discovery.file}:${discovery.start_line}-${discovery.end_line}`)

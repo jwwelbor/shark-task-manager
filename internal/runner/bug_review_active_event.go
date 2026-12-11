@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -53,7 +54,7 @@ func (c *bugCredit) activeReviewAppliedResult(ctx context.Context, req gatepersi
 		return activeReviewEvent{}, err
 	}
 	if unknown {
-		return activeReviewEvent{unknown: true}, nil
+		return activeReviewEvent{unknown: true, unknownCause: errReviewUnknownScope}, nil
 	}
 	role := gateresult.OutcomeRole(summary.Role)
 	if summary.Gate != "code_review" {
@@ -70,18 +71,25 @@ func (c *bugCredit) activeReviewAppliedResult(ctx context.Context, req gatepersi
 	prior.OutcomeKey, prior.Role = summary.Outcome, role
 	prior.PlanRoot, prior.PlanCommit, prior.PlanBlob = identity.PlanRoot, identity.PlanCommit, identity.PlanBlob
 	if err := verifyBugEvidenceRoot(ctx, prior); err != nil {
-		return activeReviewEvent{unknown: true}, nil
+		return activeReviewEvent{unknown: true, unknownCause: errReviewUnverifiedEvidence}, nil
 	}
 	event, err := activeReviewEventFromReceipt(ctx, prior)
 	if err != nil {
 		if verifyCleanLegacyReview(ctx, prior) == nil {
 			return activeReviewEvent{review: true}, nil
 		}
-		return activeReviewEvent{unknown: true, review: true, unknownReason: err.Error()}, nil
+		return activeReviewEvent{unknown: true, review: true, unknownCause: reviewBarrierCause(err)}, nil
 	}
 	event.review = true
 	event.seed = capturePredecessorSeed(prior, summary)
 	return event, nil
+}
+
+func reviewBarrierCause(err error) error {
+	if errors.Is(err, errReviewUnknownScope) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errReviewUnverifiedEvidence, err)
 }
 
 func (c *bugCredit) activeReviewNoTransition(ctx context.Context, req gatepersist.Request, summary bugIntervalSummary, note *models.EntityNote, state *gaterun.OperationState) (activeReviewEvent, error) {

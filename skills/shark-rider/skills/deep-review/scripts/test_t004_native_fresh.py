@@ -11,13 +11,15 @@ const id={commit:'c',tree:'t',diff_sha256:'h'};
 const u={version:2,path:'keep',obligation:'file_local',inputs:[],dynamic_lookup:false,predecessor_commit:'p',predecessor_run_id:'r',predecessor_operation_digest:'a'.repeat(64)};
 const assignments=Object.fromEntries([...'abcdef'].map(k=>[k,{fresh_paths:['new'],delta_paths:['new','restored'],base_context_paths:[],delta_context_paths:['old-name'],base_diff_path:'/owned/'+k+'.patch',base_diff_sha256:'b'.repeat(64),delta_diff_path:'/owned/'+k+'-delta.patch',delta_diff_sha256:'c'.repeat(64)}]));
 const args={diff_path:'/full.diff',skill_dir:'s',candidate_commit:'c',candidate_tree:'t',diff_sha256:'h',changed_files:['keep','new'],successor_delta:{predecessor_commit:'p',changed_files:['new','restored']},review_preview_required:true,capture_binding:{run_id:'run',scope_digest:'good'},review_preview:{run_id:'run',scope_digest:process.argv[2],candidate_commit:'c',candidate_tree:'t',carry_units:Object.fromEntries([...'abcdef'].map(k=>[k,[u]]))},review_assignments:{run_id:'run',scope_digest:process.argv[3],angles:assignments}};
-const calls=[];const agent=async(prompt,opt)=>{calls.push({prompt,label:opt.label});return opt.label==='consolidator'?{report:'Reviewed scope: all candidate files. Findings: none. Detailed checks establish complete coverage. **Verdict:** PASS',decisions:{review_contract_version:2,candidate_identity:id,findings:[]}}:{review_contract_version:2,candidate_identity:id,findings:[],reviewed_files:['new'],cross_file_fresh:true}};
+const calls=[];const agent=async(prompt,opt)=>{calls.push({prompt,label:opt.label});const site={file:'keep',start_line:1,end_line:2};if(opt.label.includes('site follow-up'))return {candidate_identity:id,site_inspection:{...site,observation:'seen'}};
+if(opt.label==='consolidator'&&process.argv[4]==='discover')return {report:'x',decisions:{discoveries:[{angle:'a',...site,observation:'found'}]}};
+return opt.label.startsWith('consolidator')?{report:'Reviewed scope: all candidate files. Findings: none. Detailed checks establish complete coverage. **Verdict:** PASS',decisions:{review_contract_version:2,candidate_identity:id,findings:[]}}:{review_contract_version:2,candidate_identity:id,findings:[],reviewed_files:['new'],cross_file_fresh:true}};
 run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(result=>process.stdout.write(JSON.stringify({result,calls})));
 '''
 
 
-def dispatch(preview_digest='good', assignment_digest='good'):
-    command = ['node', '-e', ASSIGNMENT_HARNESS, str(SCRIPT), preview_digest, assignment_digest]
+def dispatch(preview_digest='good', assignment_digest='good', mode=''):
+    command = ['node', '-e', ASSIGNMENT_HARNESS, str(SCRIPT), preview_digest, assignment_digest, mode]
     return json.loads(subprocess.check_output(command, text=True))
 
 
@@ -60,6 +62,14 @@ run(args,()=>{},async()=>Array(6).fill(packet),agent,()=>{}).then(x=>process.std
         self.assertIn('/owned/a.patch', prompt)
         self.assertIn('restored', prompt)
         self.assertIn('old-name', prompt)
+        self.assertNotIn('/full.diff', prompt)
+        self.assertNotIn('["keep","new"]', prompt)
+
+    def test_tc004_site_follow_up_keeps_the_responsible_angle_assignment(self):
+        calls = dispatch(mode='discover')['calls']
+        prompt = next(c['prompt'] for c in calls if 'site follow-up' in c['label'])
+        self.assertIn('/owned/a.patch', prompt)
+        self.assertIn('PATH: keep', prompt)
         self.assertNotIn('/full.diff', prompt)
         self.assertNotIn('["keep","new"]', prompt)
 

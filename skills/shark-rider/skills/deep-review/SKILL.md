@@ -135,7 +135,7 @@ the plan in the source inventory so later changes invalidate the review:
 ```bash
 python3 "$skill_dir/scripts/prepare_candidate.py" --project-root "$project_root" \
   --destination /absolute/new/review-worktree --metadata-file /absolute/new/snapshot.json \
-  path/to/first-candidate path/to/second-candidate
+  -- path/to/first-candidate path/to/second-candidate
 cd /absolute/new/review-worktree
 project_root=$(git rev-parse --show-toplevel)
 REVIEW_BASE="<accepted-baseline-commit>" REVIEW_SOURCE_METADATA=/absolute/new/snapshot.json \
@@ -191,7 +191,7 @@ For a parent capture, run `adaptive_review.py validate-scope` with the scope, ro
 the workflow with `review_preview_required: true`. A missing or invalid preview requires
 full fresh review; invalid capture or snapshot evidence makes the review incomplete.
 
-When the consolidator lists a `discoveries` entry (a causal site no angle inspected), dispatch the named angle once to inspect that exact path and range on the frozen tree with the same repair context, store its reply as `site_inspections` on that angle's packet (`file`, `start_line`, `end_line`, `observation`, `tree`, `assigned_angle`, `responder_angle`; the last two are set by you from the actual dispatch, never from the reply), and ask the consolidator to reconsolidate with that observation copied exactly into the discovery. The writer reports INCOMPLETE without this. The native result contains `report`, `angle_results`, and `decisions`; save these separately and pass the latter two with `--angle-results` and `--review-decisions` to `write-report`. For host dispatch, assemble the six returned objects under keys `a` through `f` and ask the consolidator for its candidate-bound decisions. Do not substitute caller-supplied counts for these artifacts. Save it first; do not dump the full report inline on a clean PASS. Tell the user only a short verdict summary plus `review_output_path`.
+When the consolidator lists a `discoveries` entry (a causal site no angle inspected), dispatch the named angle once to inspect that exact path and range on the frozen tree with the same repair context and, when `validate-scope` returned `review_assignments`, only that angle's assignment inputs (never the full diff or manifest) plus the discovered site, store its reply as `site_inspections` on that angle's packet (`file`, `start_line`, `end_line`, `observation`, `tree`, `assigned_angle`, `responder_angle`; the last two are set by you from the actual dispatch, never from the reply), and ask the consolidator to reconsolidate with that observation copied exactly into the discovery. The writer reports INCOMPLETE without this. The native result contains `report`, `angle_results`, and `decisions`; save these separately and pass the latter two with `--angle-results` and `--review-decisions` to `write-report`. For host dispatch, assemble the six returned objects under keys `a` through `f` and ask the consolidator for its candidate-bound decisions. Do not substitute caller-supplied counts for these artifacts. Save it first; do not dump the full report inline on a clean PASS. Tell the user only a short verdict summary plus `review_output_path`.
 
 For an incomplete native or host-dispatched review, pass the failure diagnostic
 with `--fallback-reason` and every returned angle packet with `--angle-results`.

@@ -57,7 +57,7 @@ func prepareParentReviewCapture(ctx context.Context, req parentCaptureRequest) (
 			_ = os.RemoveAll(temp)
 		}
 	}()
-	args := []string{filepath.Join(skill, "scripts", "prepare_candidate.py"), "--project-root", root, "--shark-project-root", req.WorkingDir, "--destination", snapshot, "--metadata-file", metadata}
+	args := []string{filepath.Join(skill, "scripts", "prepare_candidate.py"), "--project-root", root, "--shark-project-root", req.WorkingDir, "--destination", snapshot, "--metadata-file", metadata, "--"}
 	args = append(args, paths...)
 	cmd := exec.CommandContext(ctx, "python3", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {

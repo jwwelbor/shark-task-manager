@@ -147,7 +147,7 @@ func requireNoV2FindingScope(req gatepersist.Request) error {
 	}
 	var packet bugReviewDecisions
 	if err := decodeReviewJSON(data, &packet); err != nil || packet.ReviewContractVersion != 2 || len(packet.Findings) != 0 {
-		return fmt.Errorf("failed review finding scope is unknown")
+		return fmt.Errorf("failed review finding scope is unknown: %w", errReviewUnknownScope)
 	}
 	_, data, err = readBugEvidence(req, "bug_review_angles")
 	if err != nil {
@@ -159,7 +159,7 @@ func requireNoV2FindingScope(req gatepersist.Request) error {
 	}
 	for _, angle := range angles {
 		if len(angle.Findings) != 0 {
-			return fmt.Errorf("failed review finding scope is unknown")
+			return fmt.Errorf("failed review finding scope is unknown: %w", errReviewUnknownScope)
 		}
 	}
 	return nil
@@ -175,7 +175,7 @@ func requireNoGateFindings(req gatepersist.Request) error {
 		return fmt.Errorf("failed review result is invalid: %w", err)
 	}
 	if len(result.Findings) != 0 {
-		return fmt.Errorf("failed review finding scope is unknown")
+		return fmt.Errorf("failed review finding scope is unknown: %w", errReviewUnknownScope)
 	}
 	return nil
 }

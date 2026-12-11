@@ -90,8 +90,11 @@ func previewUnitReason(angle string, unit bugCarriedUnit, proposed bool, seed *r
 	if !proposed {
 		return "no declared closed inputs"
 	}
-	if seed == nil || delta == nil || verify == nil {
+	if seed == nil {
 		return unavailableReason
+	}
+	if delta == nil || verify == nil {
+		return "successor comparison unavailable"
 	}
 	if unit.Version != 2 || unit.PredecessorRun != seed.RunID || unit.PredecessorOperation != seed.OperationDigest {
 		return "predecessor identity differs"

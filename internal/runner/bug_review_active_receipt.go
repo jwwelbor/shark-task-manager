@@ -31,7 +31,7 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 		return event, requireNoV2FindingScope(req)
 	}
 	if packet.ReviewContractVersion != 3 {
-		return event, fmt.Errorf("unknown review finding scope")
+		return event, fmt.Errorf("%w: unsupported packet version", errReviewUnknownScope)
 	}
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
 	pred, err := readBugPredecessorEvidence(ctx, req, parent, req.RunID, req.EvidenceRoot, req.EnvelopeJSON)

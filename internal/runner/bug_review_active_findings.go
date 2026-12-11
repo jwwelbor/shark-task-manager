@@ -13,7 +13,7 @@ type activeReviewEvent struct {
 	seed          *reviewPredecessorSeed
 	complete      bool
 	unknown       bool
-	unknownReason string
+	unknownCause  error
 	fullFresh     bool
 	bounded       map[string]bool
 	fresh         map[string]bool
@@ -22,14 +22,14 @@ type activeReviewEvent struct {
 }
 
 type activeReviewFindings struct {
-	impacts       map[activeFindingKey]reviewGitPaths
-	impactPaths   map[string]bool
-	unknown       bool
-	unknownReason string
-	bounded       map[string]bool
-	latest        *reviewPredecessorSeed
-	latestAt      int64
-	forced        int64
+	impacts      map[activeFindingKey]reviewGitPaths
+	impactPaths  map[string]bool
+	unknown      bool
+	unknownCause error
+	bounded      map[string]bool
+	latest       *reviewPredecessorSeed
+	latestAt     int64
+	forced       int64
 }
 
 func newActiveReviewFindings() *activeReviewFindings {
@@ -53,7 +53,7 @@ func (s *activeReviewFindings) observe(event activeReviewEvent) error {
 
 func (s *activeReviewFindings) requireUnaffected(unit bugCarriedUnit) error {
 	if s.unknown {
-		return fmt.Errorf("review history contains unknown finding scope: %s", s.unknownReason)
+		return s.unknownCause
 	}
 	targets := pathSet(append([]string{string(unit.Path)}, unit.Inputs...))
 	if s.bounded != nil {
@@ -112,12 +112,22 @@ func (s *activeReviewFindings) clearResolved(event activeReviewEvent, present ma
 
 func (s *activeReviewFindings) updateUnknownBoundary(event activeReviewEvent) {
 	if event.unknown {
-		s.unknown = true
-		s.unknownReason = event.unknownReason
+		s.raiseUnknown(event.unknownCause)
 	} else if event.complete && event.fullFresh {
 		if s.unknown || s.bounded != nil {
 			s.bounded = event.bounded
 		}
-		s.unknown = false
+		s.unknown, s.unknownCause = false, nil
 	}
+}
+
+// raiseUnknown keeps the first cause of a standing barrier.
+func (s *activeReviewFindings) raiseUnknown(cause error) {
+	if s.unknown {
+		return
+	}
+	if cause == nil {
+		cause = errReviewUnknownScope
+	}
+	s.unknown, s.unknownCause = true, cause
 }

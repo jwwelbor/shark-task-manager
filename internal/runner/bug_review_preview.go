@@ -51,17 +51,23 @@ func previewBugReviewWithCredit(ctx context.Context, root, run, key string, cred
 	}
 	req, scope, data, receipt, units := capture.req, capture.scope, capture.data, capture.receipt, capture.units
 	seed, seedErr := credit.latestReviewSeed(ctx, req, scope.BaseCommit, scope.RepairPlanSHA256)
-	reason := "validated predecessor unavailable"
-	if errors.Is(seedErr, errReviewPredecessorPlan) || errors.Is(seedErr, errReviewForcedHistory) {
-		reason = seedErr.Error()
-	}
-	if !matchesCaptureSeed(receipt, seed) {
-		seed = nil
+	reason := previewUnavailableReason(seedErr)
+	if seedErr == nil && !matchesCaptureSeed(receipt, seed) {
+		seed, reason = nil, "captured predecessor differs"
 	}
 	result := &ReviewPreview{RunID: run, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, ScopeDigest: receipt.ScopeDigest, Units: []ReviewPreviewUnit{}, Reviewers: []string{}, CarryUnits: map[string][]bugCarriedUnit{}}
 	result.SourceDrift = verifyBugCandidate(ctx, filepath.Join(receipt.SourceRoot, scope.RuntimeProject), data) != nil
 	evaluatePreview(ctx, req, scope, credit, seed, units, result, capture, reason)
 	return result, nil
+}
+
+func previewUnavailableReason(err error) string {
+	for _, known := range []error{errReviewPredecessorPlan, errReviewForcedHistory, errReviewPredecessorBaseline, errReviewUnknownScope, errReviewUnverifiedEvidence} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	return "validated predecessor unavailable"
 }
 
 func matchesCaptureSeed(r *gaterun.CaptureReceipt, seed *reviewPredecessorSeed) bool {

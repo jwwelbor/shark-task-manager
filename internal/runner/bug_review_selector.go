@@ -14,6 +14,12 @@ import (
 
 var errReviewPredecessorPlan = errors.New("predecessor plan differs")
 var errReviewForcedHistory = errors.New("forced transition in review history")
+var errReviewPredecessorBaseline = errors.New("predecessor scope differs")
+
+// These are the bounded reopen reasons an operator may see; the underlying
+// evidence errors stay internal.
+var errReviewUnknownScope = errors.New("unknown finding scope in review history")
+var errReviewUnverifiedEvidence = errors.New("invalid predecessor: review evidence could not be verified")
 
 type reviewPredecessorSeed struct {
 	RunID           string `json:"run_id"`
@@ -59,11 +65,14 @@ func (c *bugCredit) latestReviewSeed(ctx context.Context, req gatepersist.Reques
 	if state.forced > state.latestAt {
 		return nil, errReviewForcedHistory
 	}
-	if state.unknown || state.latest == nil {
+	if state.unknown {
+		return nil, state.unknownCause
+	}
+	if state.latest == nil {
 		return nil, fmt.Errorf("no uniquely validated predecessor")
 	}
 	if state.latest.Baseline != baseline {
-		return nil, fmt.Errorf("predecessor scope differs")
+		return nil, errReviewPredecessorBaseline
 	}
 	if state.latest.PlanDigest != plan {
 		return nil, errReviewPredecessorPlan

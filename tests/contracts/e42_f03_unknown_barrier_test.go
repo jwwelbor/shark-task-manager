@@ -49,7 +49,7 @@ func tc002RunUnknownClearance(t *testing.T, mode string, complete bool) {
 	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// successor\n"), 0600))
 	proposal := x.unitManifest(t, fresh, coverage, "other.go")
 	_, _ = x.run(t, "successor", "pass", proposal)
-	disposition, reason := "fresh", "predecessor"
+	disposition, reason := "fresh", "unknown finding scope in review history"
 	if complete {
 		disposition, reason = "carried", ""
 	}
