@@ -76,7 +76,8 @@ func TestTC002ResumeBoundaryRespectsReviewCutoff(t *testing.T) {
 	f.notes.items = append(f.notes.items, &models.EntityNote{ID: 3, NoteType: models.NoteTypeDecision, Content: reason, Metadata: &metadata})
 	f.history.items = append(f.history.items, &models.EntityHistory{ID: 4, FromStatus: &status, ToStatus: status, Notes: &reason})
 	packet := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
-	require.NoError(t, f.check(packet, f.credit(2)))
+	require.NoError(t, f.check(packet, f.acceptSuccessor(3, 2)))
+	f.history.items, f.notes.items = f.history.items[:2], f.notes.items[:2]
 	require.ErrorContains(t, f.check(packet, f.credit(0)), "resume")
 	f.history.items = f.history.items[:1]
 	require.ErrorContains(t, f.check(packet, f.credit(0)), "unbound")
@@ -201,8 +202,31 @@ func TestTC002ReplayIgnoresMalformedResumeAfterReviewCutoff(t *testing.T) {
 	metadata := `{"record_kind":"human_rework_resume","marker_version":1,"entity_type":"bug","entity_key":"B001","status":"development","reason":"","authorizes_through_note_id":1}`
 	f.notes.items = append(f.notes.items, &models.EntityNote{ID: 3, NoteType: models.NoteTypeDecision, Metadata: &metadata})
 	packet := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
-	require.NoError(t, f.check(packet, f.credit(2)))
+	require.NoError(t, f.check(packet, f.acceptSuccessor(3, 2)))
 	require.Error(t, f.check(packet, f.credit(0)))
+}
+
+func TestTC002ReplayRejectsMalformedMetadataBeforeAcceptedReview(t *testing.T) {
+	f := tc002Fixture(t)
+	metadata := `{"gate":5}`
+	f.notes.items = append(f.notes.items, &models.EntityNote{ID: 2, NoteType: models.NoteType("review"), Metadata: &metadata})
+	packet := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
+	require.ErrorContains(t, f.check(packet, f.acceptSuccessor(3, 3)), "invalid interval note")
+}
+
+// An operation applied only after the accepted review was unapplied at its
+// admission, so replay skips it rather than calling it outside the interval.
+func TestTC002ReplaySkipsSummaryAppliedAfterAcceptedReview(t *testing.T) {
+	f := tc002Fixture(t)
+	var summary bugIntervalSummary
+	require.NoError(t, json.Unmarshal([]byte(*f.notes.items[0].Metadata), &summary))
+	req := gatepersist.Request{EntityType: models.EntityTypeBug, EntityKey: "B001", RunDir: filepath.Join(f.root, ".shark", "runs", "current")}
+	reason := gatepersist.BoundTransitionReason(summary.Gate, summary.Outcome, summary.RunID, summary.Digest)
+	bounds := activeHistoryContext{req: req, index: &reviewHistoryIndex{byReason: map[string][]*models.EntityHistory{reason: f.history.items}}}
+	_, entry, applied, err := (&bugCredit{endID: 2}).activeHistorySummary(context.Background(), bounds, f.notes.items[0], summary)
+	require.NoError(t, err)
+	require.False(t, applied)
+	require.Nil(t, entry)
 }
 
 func TestTC002ChangedPlanThenRevertedStillReopens(t *testing.T) {

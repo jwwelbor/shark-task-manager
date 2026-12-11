@@ -277,14 +277,18 @@ function validFinding(f, version) {
     ['rule', 'summary', 'diagnosis', 'impact', 'evidence'].every(k => typeof f[k] === 'string' && f[k].trim().length > 0)
 }
 
+// A malformed declaration never hides a path obligation: every error and every
+// path left uninspected is reported together.
 function fileCoverageError(files) {
-  if (!Array.isArray(files)) return 'missing reviewed_files declaration'
-  for (const file of files) {
-    if (!validGitPath(file)) return 'invalid reviewed path ' + JSON.stringify(file)
+  const declared = Array.isArray(files) ? files : []
+  const errors = Array.isArray(files) ? [] : ['missing reviewed_files declaration']
+  for (const file of declared) {
+    if (!validGitPath(file)) errors.push('invalid reviewed path ' + JSON.stringify(file))
   }
-  const inspected = new Set(files)
+  const inspected = new Set(declared)
   const missing = changedFiles.filter(file => !inspected.has(file))
-  return missing.length ? 'missing required paths ' + JSON.stringify(missing) : ''
+  if (missing.length) errors.push('missing required paths ' + JSON.stringify(missing))
+  return errors.join('; ')
 }
 
 const CREDIT_DIGEST = /^[0-9a-f]{64}$/
@@ -304,30 +308,36 @@ function carriedUnitError(unit, delta, manifest, changed) {
 // fresh files plus structurally valid file-local units must cover it. The
 // parent verifies receipts, tree entries and history at admission.
 function angleCoverageError(result) {
-  const units = result.carried_units
-  if (!Array.isArray(units) || units.length === 0) return fileCoverageError(result.reviewed_files)
+  const units = result?.carried_units
+  if (!Array.isArray(units) || units.length === 0) return fileCoverageError(result?.reviewed_files)
   const delta = input.successor_delta
-  if (!delta) return 'carried units require a captured successor delta'
-  if (result.cross_file_fresh !== true) return 'carried units require a fresh cross-file inspection declaration'
+  if (!delta) return ['carried units require a captured successor delta', fileCoverageError(result.reviewed_files)].filter(Boolean).join('; ')
+  const errors = result.cross_file_fresh === true ? [] : ['carried units require a fresh cross-file inspection declaration']
   const manifest = new Set(changedFiles), changed = new Set(delta.changed_files || []), carried = new Set()
   for (const unit of units) {
-    const error = carriedUnitError(unit, delta, manifest, changed)
-    if (error) return error
-    if (carried.has(unit.path)) return 'carried unit is duplicated'
-    carried.add(unit.path)
+    const error = carriedUnitError(unit, delta, manifest, changed) || (carried.has(unit.path) ? 'carried unit is duplicated' : '')
+    if (error) errors.push(error)
+    else carried.add(unit.path)
   }
-  if (!Array.isArray(result.reviewed_files) || result.reviewed_files.some(file => !validGitPath(file))) return 'missing reviewed_files declaration'
-  if (result.reviewed_files.some(file => carried.has(file))) return 'path is both fresh and carried'
-  const fresh = new Set(result.reviewed_files)
+  return errors.concat(freshCoverageErrors(result.reviewed_files, carried)).join('; ')
+}
+
+function freshCoverageErrors(files, carried) {
+  const declared = Array.isArray(files) ? files : []
+  const errors = Array.isArray(files) && declared.every(validGitPath) ? [] : ['missing reviewed_files declaration']
+  if (declared.some(file => carried.has(file))) errors.push('path is both fresh and carried')
+  const fresh = new Set(declared)
   const missing = changedFiles.filter(file => !fresh.has(file) && !carried.has(file))
-  return missing.length ? 'incomplete reviewed_files coverage ' + JSON.stringify(missing) : ''
+  if (missing.length) errors.push('incomplete reviewed_files coverage ' + JSON.stringify(missing))
+  return errors
 }
 
 function angleError(result) {
-  if (!result || ![2, 3].includes(result.review_contract_version)) return 'missing or unsupported review contract version'
-  if (!validIdentity(result.candidate_identity)) return 'missing or incorrect candidate identity'
-  if (!Array.isArray(result.findings) || !result.findings.every(f => validFinding(f, result.review_contract_version))) return 'malformed findings'
-  return angleCoverageError(result)
+  const errors = []
+  if (![2, 3].includes(result?.review_contract_version)) errors.push('missing or unsupported review contract version')
+  if (!validIdentity(result?.candidate_identity)) errors.push('missing or incorrect candidate identity')
+  if (!Array.isArray(result?.findings) || !result.findings.every(f => validFinding(f, result.review_contract_version))) errors.push('malformed findings')
+  return errors.concat(angleCoverageError(result) || []).join('; ')
 }
 
 if (!Array.isArray(angleResults)) {

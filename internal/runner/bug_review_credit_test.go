@@ -131,6 +131,17 @@ func (f *creditFixture) check(packet []byte, credit *bugCredit) error {
 	return validateBugReviewAnglesWith(packet, f.scope, &bugReviewDecisionIndex{byFinding: map[bugFindingKey]bugReviewDecision{}}, "PASS", credit.verifier(context.Background(), req, f.scope, units))
 }
 
+// acceptSuccessor records the accepted successor review at history id, with its
+// summary note, and returns the credit that replays it at QA.
+func (f *creditFixture) acceptSuccessor(id, noteID int64) *bugCredit {
+	digest := strings.Repeat("d", 64)
+	metadata := fmt.Sprintf(`{"gate":"code_review","outcome_key":"pass","run_id":"accepted","operation_digest":%q}`, digest)
+	from, reason := "code_review", gatepersist.BoundTransitionReason("code_review", "pass", "accepted", digest)
+	f.notes.items = append(f.notes.items, &models.EntityNote{ID: noteID, NoteType: models.NoteType("review"), Metadata: &metadata})
+	f.history.items = append(f.history.items, &models.EntityHistory{ID: id, FromStatus: &from, ToStatus: "qa", Notes: &reason})
+	return f.credit(id)
+}
+
 func (f *creditFixture) credit(endID int64) *bugCredit {
 	return &bugCredit{notes: f.notes, history: f.history, normalize: func(s string) string { return s }, resolve: defaultBugSuccessTarget, route: fixtureBugRoute, endID: endID}
 }
@@ -191,10 +202,10 @@ func TestBugCarriedCreditRejectsInterruptedHistoryAndUndeclaredTreeChange(t *tes
 	f := newCreditFixture(t, nil)
 	reject := fmt.Sprintf("gate qa outcome fail run r2 operation %s", strings.Repeat("a", 64))
 	gate := "qa"
-	f.history.items = append(f.history.items, &models.EntityHistory{ID: 3, FromStatus: &gate, ToStatus: "development", Notes: &reject})
+	f.history.items = append(f.history.items, &models.EntityHistory{ID: 4, FromStatus: &gate, ToStatus: "development", Notes: &reject})
 	require.ErrorContains(t, f.check(f.packet(nil), f.credit(0)), "rejection or forced")
 	// At QA replay the interval ends at the accepted successor, so a later entry is outside it.
-	require.NoError(t, f.check(f.packet(nil), f.credit(2)))
+	require.NoError(t, f.check(f.packet(nil), f.acceptSuccessor(3, 3)))
 
 	// The captured delta omits leaf-a although it differs between the two trees.
 	drift := newCreditFixture(t, func(d *creditFixture, _ func(...string) string) {

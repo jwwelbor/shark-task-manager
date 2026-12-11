@@ -47,6 +47,8 @@ for kind,name,data in [('bug_review_scope','scope.json',scope_bytes),('bug_revie
     (root/'.shark'/name).write_bytes(data)
     refs.append({'kind':kind,'pointer':'.shark/'+name,'summary':'sha256:'+hash(data)})
 envelope={'kind':'final','recommended_outcome':outcome,'evidence':refs,'gate_result':{'schema_version':1,'summary':'checked'}}
+if os.environ.get('TC004_GATE_FINDING') == 'yes':
+    envelope['gate_result']['findings']=[{'severity':'minor','class_key':'own','class_statement':'own issue','fingerprint':'own','disposition':'fixed'}]
 pathlib.Path(os.environ['TC004_RESULT']).write_text(json.dumps(envelope))
 print(json.dumps(envelope))
 `

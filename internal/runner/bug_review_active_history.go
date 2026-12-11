@@ -15,11 +15,11 @@ import (
 )
 
 type activeHistoryContext struct {
-	req                       gatepersist.Request
-	notes                     []*models.EntityNote
-	entries                   []*models.EntityHistory
-	index                     *reviewHistoryIndex
-	lower, upper, first, last int64
+	req          gatepersist.Request
+	notes        []*models.EntityNote
+	entries      []*models.EntityHistory
+	index        *reviewHistoryIndex
+	lower, first int64
 }
 
 func (c *bugCredit) activeFindingHistory(ctx context.Context, req gatepersist.Request) (*activeReviewFindings, error) {
@@ -37,16 +37,12 @@ func (c *bugCredit) loadActiveFindingHistory(ctx context.Context, req gatepersis
 		return nil, err
 	}
 	notes, entries := index.notes, index.history
-	bounds := activeHistoryContext{req: req, notes: notes, entries: entries, index: index, upper: c.endID}
+	bounds := activeHistoryContext{req: req, notes: notes, entries: entries, index: index}
 	bounds.lower, err = c.activeReviewResumeBoundary(req, notes, entries)
 	if err != nil {
 		return nil, err
 	}
-	bounds.last, err = c.intervalCutoff(entries, notes)
-	if err != nil {
-		return nil, err
-	}
-	bounds.first, err = activeResumeNoteBoundary(req, notes, index, bounds.lower, bounds.last)
+	bounds.first, err = activeResumeNoteBoundary(req, notes, index, bounds.lower)
 	if err != nil {
 		return nil, err
 	}
@@ -54,14 +50,11 @@ func (c *bugCredit) loadActiveFindingHistory(ctx context.Context, req gatepersis
 	return c.foldActiveHistory(ctx, bounds)
 }
 
-func activeResumeNoteBoundary(req gatepersist.Request, notes []*models.EntityNote, index *reviewHistoryIndex, lower, last int64) (int64, error) {
+func activeResumeNoteBoundary(req gatepersist.Request, notes []*models.EntityNote, index *reviewHistoryIndex, lower int64) (int64, error) {
 	if lower == 0 {
 		return 0, nil
 	}
 	for _, note := range notes {
-		if activeNoteAfterBoundary(note, last) {
-			continue
-		}
 		marker, ok, err := services.ParseReworkResumeMarker(note, req.EntityType, req.EntityKey)
 		if err != nil {
 			return 0, err
@@ -87,7 +80,7 @@ func (c *bugCredit) foldActiveHistory(ctx context.Context, b activeHistoryContex
 	seenHistory := map[int64]bool{}
 	var lastHistory int64
 	for _, note := range notes {
-		if !inNoteInterval(note, b.first, b.last) {
+		if !inNoteInterval(note, b.first) {
 			continue
 		}
 		summary, isSummary, err := parseActiveHistorySummary(note)
@@ -139,7 +132,11 @@ func (c *bugCredit) activeHistorySummary(ctx context.Context, b activeHistoryCon
 		return activeReviewEvent{}, nil, false, err
 	}
 	if match != nil {
-		if match.ID <= b.lower || c.afterCutoff(match.ID) {
+		// Applied at or after the accepted review: unapplied at admission.
+		if c.endID != 0 && match.ID >= c.endID {
+			return activeReviewEvent{}, nil, false, nil
+		}
+		if match.ID <= b.lower {
 			return activeReviewEvent{}, nil, false, fmt.Errorf("gate summary outside review interval")
 		}
 		event, err := c.activeReviewBoundEvent(ctx, b.req, match, b.notes)
@@ -154,7 +151,7 @@ func (c *bugCredit) activeHistorySummary(ctx context.Context, b activeHistoryCon
 func (c *bugCredit) activeHistoryCompleteness(b activeHistoryContext, seen map[int64]bool) (int64, error) {
 	var forced int64
 	for _, entry := range b.entries {
-		if c.activeHistoryOutside(entry, b.lower) {
+		if entry == nil || entry.ID <= b.lower {
 			continue
 		}
 		if entry.Forced {
@@ -208,9 +205,6 @@ func activeHistoryState(req gatepersist.Request, summary bugIntervalSummary) (*g
 	return state, nil
 }
 
-func (c *bugCredit) activeHistoryOutside(entry *models.EntityHistory, lower int64) bool {
-	return entry == nil || entry.ID <= lower || c.afterCutoff(entry.ID)
-}
 func missingActiveHistorySummary(entry *models.EntityHistory, seen map[int64]bool) bool {
 	return entry.Notes != nil && strings.HasPrefix(*entry.Notes, "gate ") && !seen[entry.ID]
 }

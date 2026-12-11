@@ -47,9 +47,9 @@ type bugCredit struct {
 	normalize func(string) string
 	resolve   bugSuccessTarget
 	route     bugOutcomeTarget
-	// endID bounds the review interval at historical QA replay: the accepted
-	// successor's own code-review transition. Zero means the interval runs to
-	// the latest history entry.
+	// endID is the accepted successor's own code-review transition at
+	// historical QA replay; only earlier evidence is replayed. Zero means the
+	// interval runs to the latest history entry.
 	endID               int64
 	historyIndex        *reviewHistoryIndex
 	historyIndexErr     error
@@ -84,11 +84,9 @@ func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope,
 		return verifyDeclaredReviewPaths(angle.ReviewedFiles, scope.ChangedFiles)
 	}
 	delta, err := decodeBugSuccessorDelta(scope)
-	if err != nil {
-		return err
-	}
 	if delta == nil {
-		return missingCoverageDelta(angle, scope)
+		// Absent or unreadable: no unit can be credited.
+		return errors.Join(err, missingCoverageDelta(angle, scope))
 	}
 	var issues []error
 	if !angle.CrossFileFresh {
@@ -356,7 +354,7 @@ func (c *bugCredit) requireUninterrupted(ctx context.Context, req gatepersist.Re
 		return fmt.Errorf("review interval is unverifiable: %w", err)
 	}
 	for _, entry := range index.history {
-		if entry == nil || entry.ID <= pred.ID || (c.endID != 0 && entry.ID > c.endID) {
+		if entry == nil || entry.ID <= pred.ID {
 			continue
 		}
 		if c.interrupts(entry) {

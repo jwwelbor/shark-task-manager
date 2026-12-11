@@ -15,7 +15,6 @@ type reviewHistoryIndex struct {
 	notes                 []*models.EntityNote
 	reviews               []*models.EntityNote
 	history               []*models.EntityHistory
-	byID                  map[int64]*models.EntityHistory
 	byReason              map[string][]*models.EntityHistory
 	summaries             map[string][]reviewIndexedSummary
 	invalidMetadata       bool
@@ -60,13 +59,61 @@ func (c *bugCredit) reviewHistory(ctx context.Context, req gatepersist.Request) 
 		c.historyIndexErr = err
 		return nil, err
 	}
-	index := &reviewHistoryIndex{notes: notes, history: history, byID: map[int64]*models.EntityHistory{}, byReason: map[string][]*models.EntityHistory{}, summaries: map[string][]reviewIndexedSummary{}}
+	notes, earlier, err := c.beforeAcceptedReview(notes, history)
+	if err != nil {
+		c.historyIndexErr = err
+		return nil, err
+	}
+	index := &reviewHistoryIndex{notes: notes, history: earlier, byReason: map[string][]*models.EntityHistory{}, summaries: map[string][]reviewIndexedSummary{}}
 	observeReviewWork(ctx, reviewWorkEvent{kind: "history-index", run: req.RunID, phase: req.Gate, cutoff: c.endID})
 	index.indexNotes(notes)
 	sort.Slice(index.summaryIDs, func(a, b int) bool { return index.summaryIDs[a] < index.summaryIDs[b] })
 	index.indexHistory(history)
 	c.historyIndex = index
 	return index, nil
+}
+
+// beforeAcceptedReview limits a QA replay to what the accepted review's own
+// admission could see. Its summary is the first note that operation wrote and
+// endID is its transition, so both bounds are exclusive.
+func (c *bugCredit) beforeAcceptedReview(notes []*models.EntityNote, history []*models.EntityHistory) ([]*models.EntityNote, []*models.EntityHistory, error) {
+	if c.endID == 0 {
+		return notes, history, nil
+	}
+	accepted, earlier := splitAtAccepted(history, c.endID)
+	if accepted == nil {
+		return nil, nil, fmt.Errorf("review cutoff is unbound")
+	}
+	var reviews []*models.EntityNote
+	for _, note := range notes {
+		if isReviewNote(note) {
+			reviews = append(reviews, note)
+		}
+	}
+	cut, err := intervalNoteBoundary(accepted, reviews)
+	if err != nil {
+		return nil, nil, err
+	}
+	var visible []*models.EntityNote
+	for _, note := range notes {
+		if note != nil && note.ID < cut {
+			visible = append(visible, note)
+		}
+	}
+	return visible, earlier, nil
+}
+
+func splitAtAccepted(history []*models.EntityHistory, acceptedID int64) (accepted *models.EntityHistory, earlier []*models.EntityHistory) {
+	for _, entry := range history {
+		switch {
+		case entry == nil:
+		case entry.ID == acceptedID:
+			accepted = entry
+		case entry.ID < acceptedID:
+			earlier = append(earlier, entry)
+		}
+	}
+	return accepted, earlier
 }
 
 func (i *reviewHistoryIndex) indexNotes(notes []*models.EntityNote) {
@@ -123,7 +170,6 @@ func (i *reviewHistoryIndex) indexHistory(history []*models.EntityHistory) {
 		if entry == nil {
 			continue
 		}
-		i.byID[entry.ID] = entry
 		if entry.Notes != nil {
 			i.byReason[*entry.Notes] = append(i.byReason[*entry.Notes], entry)
 		}

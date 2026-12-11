@@ -287,6 +287,25 @@ run(args, () => {}, parallel, agent, () => {}).then(report => process.stdout.wri
                     self.assertEqual(report['runner_mode'], 'incomplete')
                     self.assertRegex(report['report'], self.MESSAGES[case['error_key']])
 
+    def test_tc005_malformed_angle_still_reports_every_path_gap(self):
+        every = 'missing required paths ["a.go","b.go"]'
+        cases = {
+            'omitted list': ({'reviewed_files': None}, ['missing reviewed_files declaration', every]),
+            'invalid path': ({'reviewed_files': ['../x', 'a.go']}, ['invalid reviewed path', 'missing required paths ["b.go"]']),
+            'version': ({'review_contract_version': 9, 'reviewed_files': ['a.go']}, ['unsupported review contract version', 'missing required paths ["b.go"]']),
+            'identity': ({'candidate_identity': None, 'reviewed_files': ['a.go']}, ['incorrect candidate identity', 'missing required paths ["b.go"]']),
+            'findings': ({'findings': None, 'reviewed_files': ['a.go']}, ['malformed findings', 'missing required paths ["b.go"]']),
+            'carried without delta': ({'carried_units': [{}], 'reviewed_files': ['a.go']}, ['captured successor delta', 'missing required paths ["b.go"]']),
+            'bad carried unit': ({'carried_units': [{'path': 'b.go'}], 'reviewed_files': None}, ['missing reviewed_files declaration', every]),
+        }
+        for name, (broken, expected) in cases.items():
+            with self.subTest(case=name):
+                report = self.run_workflow({'angle': {'reviewed_files': ['a.go', 'b.go']}, 'changed_files': ['a.go', 'b.go'],
+                                            'angle_by_label': {'a': broken}, 'extra': {}})
+                self.assertEqual(report['runner_mode'], 'incomplete')
+                for message in expected:
+                    self.assertIn(message, report['report'])
+
     def test_parent_preview_attaches_only_each_angles_units(self):
         doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
         unit = doc['cases'][0]['angle']['carried_units'][0]

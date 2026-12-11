@@ -19,10 +19,6 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 	if err != nil {
 		return fmt.Errorf("six angle results are required: %w", err)
 	}
-	version, err := commonAngleVersion(angles, decisions.version)
-	if err != nil {
-		return err
-	}
 	matches := newBugAngleMatcher(angles, decisions)
 	issues := append(listIssues, missingAngleGaps(angles, scope.ChangedFiles)...)
 	for _, name := range reviewAngleNames {
@@ -30,8 +26,8 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 		if !found {
 			continue
 		}
-		if angle.ReviewContractVersion != version {
-			return fmt.Errorf("angle review contract versions differ")
+		if angle.ReviewContractVersion != decisions.version {
+			issues = appendAngleIssues(issues, name, fmt.Errorf("angle and decision review contract versions differ"))
 		}
 		if err := validateBugReviewAngle(name, angle, scope, matches, verdict, verify); err != nil {
 			issues = appendAngleIssues(issues, name, err)
@@ -101,23 +97,6 @@ func missingAngleGaps(angles map[string]bugAngle, manifest []string) []error {
 	return gaps
 }
 
-func commonAngleVersion(angles map[string]bugAngle, decided int) (int, error) {
-	version := decided
-	for _, name := range reviewAngleNames {
-		if angle, found := angles[name]; found {
-			version = angle.ReviewContractVersion
-			break
-		}
-	}
-	if !supportedBugReviewVersion(version) {
-		return 0, fmt.Errorf("unsupported angle review contract version")
-	}
-	if version != decided {
-		return 0, fmt.Errorf("angle and decision review contract versions differ")
-	}
-	return version, nil
-}
-
 func (k bugFindingKey) site() bugFindingKey {
 	k.Origin, k.Evidence = "", ""
 	return k
@@ -179,10 +158,11 @@ func (m *bugAngleMatcher) checkRemaining() error {
 }
 
 func validateBugReviewAngle(name string, angle bugAngle, scope bugCandidateScope, matches *bugAngleMatcher, verdict string, verify bugUnitVerifier) error {
+	var identity error
 	if !angle.CandidateIdentity.matches(scope) {
-		return fmt.Errorf("candidate mismatch")
+		identity = fmt.Errorf("candidate mismatch")
 	}
-	if err := checkBugAngleCoverage(name, angle, scope, verify); err != nil {
+	if err := errors.Join(identity, checkBugAngleCoverage(name, angle, scope, verify)); err != nil {
 		return err
 	}
 	if angle.Findings == nil {
