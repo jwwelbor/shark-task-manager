@@ -57,6 +57,16 @@ func TestTC002ReasonedResumeInvalidatesEarlierPredecessor(t *testing.T) {
 	require.ErrorContains(t, f.check(packet, f.credit(0)), "resume")
 }
 
+// Admission, not only the preview selector, must refuse a receipt that a later
+// force postdates.
+func TestTC002ForceAfterPredecessorReopensAtAdmission(t *testing.T) {
+	f := tc002Fixture(t)
+	status := "development"
+	f.history.items = append(f.history.items, &models.EntityHistory{ID: 3, FromStatus: &status, ToStatus: status, Forced: true})
+	packet := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
+	require.ErrorContains(t, f.check(packet, f.credit(0)), "forced transition after predecessor")
+}
+
 func TestTC002ResumeBoundaryRespectsReviewCutoff(t *testing.T) {
 	f := tc002Fixture(t)
 	marker := services.ReworkResumeMarker{RecordKind: services.ReworkResumeRecordKind, MarkerVersion: 1, EntityType: "bug", EntityKey: "B001", Status: "development", Reason: "later", AuthorizesThroughNoteID: 1}

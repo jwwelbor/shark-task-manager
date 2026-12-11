@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/stretchr/testify/require"
 )
 
@@ -102,6 +103,39 @@ func TestTC002ForcedAndInvalidPredecessorReopenAtDispatch(t *testing.T) {
 			tc002ApplyQA(t, x, "successor", "pass", "reopen-qa")
 		})
 	}
+}
+
+// A force voids the predecessors it postdates. A complete review made after it
+// is a new predecessor and must carry again.
+func TestTC002ForceVoidsOnlyEarlierPredecessors(t *testing.T) {
+	cases := []struct{ name, predecessor, disposition, reason string }{
+		{"post-force receipt", "successor", "carried", ""},
+		{"pre-force receipt", "first", "fresh", "predecessor"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			x := tc004NewLifecycle(t)
+			receipts := map[string]*gaterun.CaptureReceipt{}
+			coverages := map[string]*gaterun.ReviewCoverage{}
+			receipts["first"], coverages["first"] = x.run(t, "first", "fail", nil)
+			x.develop(t, "window-dev")
+			x.f.shark("status", "set", "B001", "development", "--force", "--reason", "exercise forced review interval")
+			x.develop(t, "forced-dev")
+			tc002ChangeCandidate(t, x, "successor")
+			receipts["successor"], coverages["successor"] = x.run(t, "successor", "fail", x.unitManifest(t, receipts["first"], coverages["first"], "other.go"))
+			tc002AssertPreviewUnit(t, x.rounds["successor"].preview, "other.go", "fresh", "forced")
+			x.develop(t, "post-force-dev")
+			tc002ChangeCandidate(t, x, "third")
+			x.run(t, "third", "pass", x.unitManifest(t, receipts[c.predecessor], coverages[c.predecessor], "other.go"))
+			tc002AssertPreviewUnit(t, x.rounds["third"].preview, "other.go", c.disposition, c.reason)
+			tc002ApplyQA(t, x, "third", "pass", "force-window-qa")
+		})
+	}
+}
+
+func tc002ChangeCandidate(t *testing.T, x *tc004Lifecycle, label string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// "+label+"\n"), 0600))
 }
 
 func tc002UsePrimaryImpactFinding(t *testing.T, x *tc004Lifecycle) {

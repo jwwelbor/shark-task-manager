@@ -9,6 +9,7 @@ type activeFindingKey struct{ path, rule string }
 
 type activeReviewEvent struct {
 	review        bool
+	position      int64 // history ID that orders this event against a force
 	seed          *reviewPredecessorSeed
 	complete      bool
 	unknown       bool
@@ -27,6 +28,8 @@ type activeReviewFindings struct {
 	unknownReason string
 	bounded       map[string]bool
 	latest        *reviewPredecessorSeed
+	latestAt      int64
+	forced        int64
 }
 
 func newActiveReviewFindings() *activeReviewFindings {

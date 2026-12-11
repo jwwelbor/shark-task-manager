@@ -56,6 +56,9 @@ func (c *bugCredit) latestReviewSeed(ctx context.Context, req gatepersist.Reques
 	if err != nil {
 		return nil, err
 	}
+	if state.forced > state.latestAt {
+		return nil, errReviewForcedHistory
+	}
 	if state.unknown || state.latest == nil {
 		return nil, fmt.Errorf("no uniquely validated predecessor")
 	}

@@ -85,7 +85,7 @@ func (c *bugCredit) foldActiveHistory(ctx context.Context, b activeHistoryContex
 	sort.SliceStable(notes, func(i, j int) bool { return noteID(notes[i]) < noteID(notes[j]) })
 	var events []orderedActiveReviewEvent
 	seenHistory := map[int64]bool{}
-	var lastHistory, firstReview int64
+	var lastHistory int64
 	for _, note := range notes {
 		if !inNoteInterval(note, b.first, b.last) {
 			continue
@@ -104,16 +104,24 @@ func (c *bugCredit) foldActiveHistory(ctx context.Context, b activeHistoryContex
 		if !applied {
 			continue
 		}
-		lastHistory, firstReview, err = updateActiveHistoryOrder(entry, summary, lastHistory, firstReview, seenHistory)
+		lastHistory, err = updateActiveHistoryOrder(entry, lastHistory, seenHistory)
 		if err != nil {
 			return nil, err
 		}
+		// A review without its own transition keeps the last applied position.
+		event.position = lastHistory
 		events = append(events, orderedActiveReviewEvent{order: note.ID, run: summary.RunID, digest: summary.Digest, event: event})
 	}
-	if err := c.activeHistoryCompleteness(b, seenHistory, firstReview); err != nil {
+	forced, err := c.activeHistoryCompleteness(b, seenHistory)
+	if err != nil {
 		return nil, err
 	}
-	return foldOrderedActiveReviewEvents(events)
+	state, err := foldOrderedActiveReviewEvents(events)
+	if err != nil {
+		return nil, err
+	}
+	state.forced = forced
+	return state, nil
 }
 
 func (c *bugCredit) activeHistorySummary(ctx context.Context, b activeHistoryContext, note *models.EntityNote, summary bugIntervalSummary) (activeReviewEvent, *models.EntityHistory, bool, error) {
@@ -141,19 +149,22 @@ func (c *bugCredit) activeHistorySummary(ctx context.Context, b activeHistoryCon
 	return event, nil, true, err
 }
 
-func (c *bugCredit) activeHistoryCompleteness(b activeHistoryContext, seen map[int64]bool, firstReview int64) error {
+// activeHistoryCompleteness returns the latest forced transition in the
+// window. A force voids only the predecessors that it postdates.
+func (c *bugCredit) activeHistoryCompleteness(b activeHistoryContext, seen map[int64]bool) (int64, error) {
+	var forced int64
 	for _, entry := range b.entries {
 		if c.activeHistoryOutside(entry, b.lower) {
 			continue
 		}
-		if forcedAfterFirstReview(entry, firstReview) {
-			return errReviewForcedHistory
+		if entry.Forced {
+			forced = max(forced, entry.ID)
 		}
 		if missingActiveHistorySummary(entry, seen) {
-			return fmt.Errorf("review transition has no ordered summary")
+			return 0, fmt.Errorf("review transition has no ordered summary")
 		}
 	}
-	return nil
+	return forced, nil
 }
 
 func activeHistoryTransition(entries []*models.EntityHistory, summary bugIntervalSummary) (*models.EntityHistory, error) {
@@ -197,14 +208,8 @@ func activeHistoryState(req gatepersist.Request, summary bugIntervalSummary) (*g
 	return state, nil
 }
 
-func firstActiveReview(summary bugIntervalSummary, first int64) bool {
-	return summary.Gate == "code_review" && first == 0
-}
 func (c *bugCredit) activeHistoryOutside(entry *models.EntityHistory, lower int64) bool {
 	return entry == nil || entry.ID <= lower || c.afterCutoff(entry.ID)
-}
-func forcedAfterFirstReview(entry *models.EntityHistory, first int64) bool {
-	return entry.Forced && (first == 0 || entry.ID > first)
 }
 func missingActiveHistorySummary(entry *models.EntityHistory, seen map[int64]bool) bool {
 	return entry.Notes != nil && strings.HasPrefix(*entry.Notes, "gate ") && !seen[entry.ID]
@@ -218,16 +223,13 @@ func parseActiveHistorySummary(note *models.EntityNote) (bugIntervalSummary, boo
 	return summary, summary.RecordKind == "gate_summary", nil
 }
 
-func updateActiveHistoryOrder(entry *models.EntityHistory, summary bugIntervalSummary, last, first int64, seen map[int64]bool) (int64, int64, error) {
+func updateActiveHistoryOrder(entry *models.EntityHistory, last int64, seen map[int64]bool) (int64, error) {
 	if entry == nil {
-		return last, first, nil
+		return last, nil
 	}
 	if entry.ID <= last {
-		return last, first, fmt.Errorf("review event order is unverified")
+		return last, fmt.Errorf("review event order is unverified")
 	}
 	seen[entry.ID] = true
-	if firstActiveReview(summary, first) {
-		first = entry.ID
-	}
-	return entry.ID, first, nil
+	return entry.ID, nil
 }
