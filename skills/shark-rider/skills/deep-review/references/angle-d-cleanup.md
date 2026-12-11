@@ -102,4 +102,4 @@ Name the simpler form explicitly.
 
 Correctness bugs always outrank cleanup — focus on genuine issues with concrete cost, not style preferences.
 
-For a clean review, keep contract version 2, the captured identity and the inspection list, and return an empty findings array. `reviewed_files` must list every changed file you opened or inspected. Return ONLY the JSON object, no other text.
+For a clean review, keep contract version 2, the captured identity and the inspection list, and return an empty findings array. `reviewed_files` must list every changed file you opened or inspected. Add `"cross_file_fresh": true` only after completing a fresh cross-file inspection of callers and inputs. Return ONLY the JSON object, no other text.

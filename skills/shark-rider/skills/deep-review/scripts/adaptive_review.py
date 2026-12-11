@@ -1264,7 +1264,7 @@ def _writer_angles(args, metadata, scope_error):
         if args.angle_results:
             metadata["_angle_bytes"] = read_review_file(args.angle_results, 32 * 1024 * 1024)
             if getattr(args, "carry_plan", None):
-                metadata["_angle_bytes"] = _attach_carry_plan(metadata["_angle_bytes"], read_review_file(args.carry_plan, 2 * 1024 * 1024))
+                metadata["_angle_bytes"] = _attach_carry_plan(metadata["_angle_bytes"], read_review_file(args.carry_plan, 32 * 1024 * 1024))
         if scope_error or not check_packets:
             return [], is_six
         if not args.angle_results:

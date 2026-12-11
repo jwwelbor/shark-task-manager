@@ -82,7 +82,9 @@ When bug review dispatch provides `REVIEW_PARENT_CAPTURE_SCOPE` and
 capture before launching specialists, following the deep-review skill's
 `validate-scope --preview-file` handoff. Supply each angle its verified fresh
 paths and frozen patch; preserve actual inspections when applying eligible
-carry. If preview validation fails, assign the full manifest fresh. If capture
+carry. A host-dispatched review requires `cross_file_fresh` from each angle and
+passes the verified preview to `write-report --carry-plan`, as the deep-review
+skill's Runner 2 describes. If preview validation fails, assign the full manifest fresh. If capture
 validation fails, stop that review without applying its evidence.
 
 ## Roots vs collections

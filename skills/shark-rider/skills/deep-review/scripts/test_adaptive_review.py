@@ -1922,6 +1922,20 @@ class HostCarryPlanTest(unittest.TestCase):
         result = subprocess.run(argv, capture_output=True, text=True)
         return result, report, angle_file
 
+    def test_write_report_reads_a_parent_preview_larger_than_two_mebibytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, scope, scope_file, predecessor = self._fixture(root)
+            identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
+            packet = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': ['leaf-b.md'], 'cross_file_fresh': True, 'findings': []}
+            unit = {'version': 1, 'path': 'leaf-a.md', 'obligation': 'file_local', 'inputs': [], 'dynamic_lookup': False,
+                    'predecessor_commit': predecessor, 'predecessor_run_id': 'review-a', 'predecessor_operation_digest': 'b' * 64}
+            # The documented host step passes the whole preview, whose unit rows grow with the manifest.
+            preview = {'carry_units': {label: [unit] for label in 'abcdef'}, 'units': 'x' * (3 * 1024 * 1024)}
+            result, _, _ = self._write(root, repo, scope, scope_file, {label: packet for label in 'abcdef'}, preview, 'large')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)['verdict'], 'PASS')
+
     def test_write_report_credits_the_unchanged_leaf_only_with_a_parent_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

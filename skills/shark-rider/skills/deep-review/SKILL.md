@@ -198,7 +198,8 @@ with `--fallback-reason` and every returned angle packet with `--angle-results`.
 Preserve the producing labels even when some packets fail validation. The writer
 checks their candidate and coverage before recording the specialist count. If
 dispatch returned no observations, omit the angle file and pass
-`--specialists-completed unknown`.
+`--specialists-completed unknown`. For host dispatch, include `--carry-plan` as
+in Runner 2 step 5.
 
 ```text
 runner_mode=canonical-six-angle
@@ -228,6 +229,7 @@ subagent dispatch. Do not use the alternate-model CLI in that case.
    Give every agent its verified angle assignment, its one assigned angle
    prompt, the canonical craft criteria (`shark skill get quality workflows/review-code.md` and `shark skill get quality context/craft-rubric.md`, or each extracted file), and these constraints: read-only work; no edits, commits, pushes,
    or PR comments; return the required JSON schema with `candidate_identity` containing the exact captured commit, tree and diff hash; list every file inspected.
+   Every agent also returns `"cross_file_fresh": true`, but only after completing a fresh cross-file inspection of callers and inputs; otherwise it omits the field. Carried coverage requires it.
    Use each angle's `fresh_paths` as `changed_files`, `base_diff_path` as DIFF_PATH,
    and `delta_diff_path` for successor changes. Include deleted and restored paths and
    trace changed inputs and callers. When validated assignments are unavailable, provide
@@ -242,7 +244,7 @@ subagent dispatch. Do not use the alternate-model CLI in that case.
    incomplete.
 4. Dispatch one read-only consolidator with `references/consolidator.md`, the
    captured scope (including `diff_path`, `base_commit` and any `successor_delta`), the complete changed-file
-   manifest as CHANGED_FILES, and ANGLE_RESULTS keyed by the six producing invocations (a through f). Preserve the original packets, including each ordered declaration, findings and supporting observations. Require the consolidator to verify
+   manifest as CHANGED_FILES, and ANGLE_RESULTS keyed by the six producing invocations (a through f). When `validate-scope` returned `review_assignments`, add to each packet a `carried_units` list holding that angle's `review_preview.carry_units` entries whose path is absent from its `reviewed_files`; for a parent-resolved `carry_units` list, do the same with that list. Preserve the original packets, including each ordered declaration, findings and supporting observations. Require the consolidator to verify
    coverage and return the required Markdown report and a decisions JSON object. The decisions object contains `candidate_identity` and a `findings` array; each finding has `file`, positive integer `line`, `severity`, `rule`, `summary`, `diagnosis`, `disposition`, and a nonempty `reason`. Give each specialist decision a unique `finding_id`, set `origin` to its original lowercase packet label (`a` through `f`), and copy its original `evidence`. Give a consolidator-only decision the origin `consolidator`. Every raw finding must have an exact matching decision. A raw blocker must be refuted with evidence or downgraded with an evidence-based reason; record the original concern and contrary evidence. If only a preference remains, record the host’s report-only disposition and end triage for that finding with zero source edits and tracker writes. Route a substantive remainder through normal triage. A downgrade permits only PASS-with-triage, and a clean PASS cannot retain an unrefuted finding. An empty findings array explicitly asserts no findings.
 5. Persist with `scripts/adaptive_review.py write-report`, passing the
    captured `base_commit` and `diff_path` and the consolidator's verdict. If
@@ -252,6 +254,11 @@ subagent dispatch. Do not use the alternate-model CLI in that case.
    `fallback_reason=native Workflow unavailable`. Otherwise use
    `runner_mode=incomplete` with `specialists_completed` and
    `consolidator_completed` reflecting what actually completed.
+   In either case, attach eligible carry with `--carry-plan`, or the writer counts
+   the carried paths as uninspected. When `validate-scope` returned
+   `review_assignments`, pass `--carry-plan "$REVIEW_PARENT_PREVIEW_PATH"`. For a
+   parent-resolved `carry_units` list without a preview, save that list to a file
+   and pass it. Omit the flag after a `preview_error`.
 
 ## Runner 3: alternate/comparable-model CLI
 
