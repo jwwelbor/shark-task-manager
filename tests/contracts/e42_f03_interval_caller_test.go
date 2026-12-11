@@ -124,9 +124,12 @@ func TestTC002ForceVoidsOnlyEarlierPredecessors(t *testing.T) {
 			tc002ChangeCandidate(t, x, "successor")
 			receipts["successor"], coverages["successor"] = x.run(t, "successor", "fail", x.unitManifest(t, receipts["first"], coverages["first"], "other.go"))
 			tc002AssertPreviewUnit(t, x.rounds["successor"].preview, "other.go", "fresh", "forced")
+			// Dispatch must not even select the receipt that predates the force.
+			require.Empty(t, receipts["successor"].PredecessorRun)
 			x.develop(t, "post-force-dev")
 			tc002ChangeCandidate(t, x, "third")
-			x.run(t, "third", "pass", x.unitManifest(t, receipts[c.predecessor], coverages[c.predecessor], "other.go"))
+			third, _ := x.run(t, "third", "pass", x.unitManifest(t, receipts[c.predecessor], coverages[c.predecessor], "other.go"))
+			require.Equal(t, receipts["successor"].RunID, third.PredecessorRun)
 			tc002AssertPreviewUnit(t, x.rounds["third"].preview, "other.go", c.disposition, c.reason)
 			tc002ApplyQA(t, x, "third", "pass", "force-window-qa")
 		})
