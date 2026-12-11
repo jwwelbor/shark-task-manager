@@ -408,12 +408,21 @@ func (c *bugCredit) requireSummaryTransition(ctx context.Context, req gatepersis
 		return fmt.Errorf("summary operation state invalid")
 	}
 	reason := gatepersist.BoundTransitionReason(summary.Gate, summary.Outcome, summary.RunID, summary.Digest)
-	for _, entry := range c.historyForReason(entries, reason) {
-		if hasHistoryReason(entry, reason) {
-			return nil
-		}
+	if c.hasBoundTransition(entries, reason) {
+		return nil
 	}
 	return c.verifyNoTransition(ctx, req, summary, note, state, plan)
+}
+
+// hasBoundTransition accepts a transition inside the window, or one applied
+// after the accepted review, whose summary was unapplied at admission.
+func (c *bugCredit) hasBoundTransition(entries []*models.EntityHistory, reason string) bool {
+	for _, entry := range c.historyForReason(entries, reason) {
+		if hasHistoryReason(entry, reason) {
+			return true
+		}
+	}
+	return c.appliedAfterAccepted(reason)
 }
 
 func (c *bugCredit) matchesNoTransitionRoute(summary bugIntervalSummary, state *gaterun.OperationState) bool {

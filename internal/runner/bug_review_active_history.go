@@ -142,6 +142,9 @@ func (c *bugCredit) activeHistorySummary(ctx context.Context, b activeHistoryCon
 		event, err := c.activeReviewBoundEvent(ctx, b.req, match, b.notes)
 		return event, match, true, err
 	}
+	if c.appliedAfterAccepted(reason) {
+		return activeReviewEvent{}, nil, false, nil
+	}
 	event, err := c.activeReviewNoTransition(ctx, b.req, summary, note, state)
 	return event, nil, true, err
 }

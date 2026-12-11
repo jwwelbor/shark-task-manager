@@ -16,6 +16,7 @@ type reviewHistoryIndex struct {
 	reviews               []*models.EntityNote
 	history               []*models.EntityHistory
 	byReason              map[string][]*models.EntityHistory
+	laterByReason         map[string][]*models.EntityHistory
 	summaries             map[string][]reviewIndexedSummary
 	invalidMetadata       bool
 	invalidReviewMetadata bool
@@ -64,21 +65,24 @@ func (c *bugCredit) reviewHistory(ctx context.Context, req gatepersist.Request) 
 		c.historyIndexErr = err
 		return nil, err
 	}
-	index := &reviewHistoryIndex{notes: notes, history: visible.earlier, byReason: map[string][]*models.EntityHistory{}, summaries: map[string][]reviewIndexedSummary{}}
+	index := &reviewHistoryIndex{notes: notes, history: visible.earlier, byReason: map[string][]*models.EntityHistory{}, laterByReason: map[string][]*models.EntityHistory{}, summaries: map[string][]reviewIndexedSummary{}}
 	observeReviewWork(ctx, reviewWorkEvent{kind: "history-index", run: req.RunID, phase: req.Gate, cutoff: c.endID})
 	index.indexNotes(notes)
 	sort.Slice(index.summaryIDs, func(a, b int) bool { return index.summaryIDs[a] < index.summaryIDs[b] })
-	index.indexHistory(visible.reasons)
+	index.indexHistory(visible.reasons, index.byReason)
+	index.indexHistory(visible.later, index.laterByReason)
 	c.historyIndex = index
 	return index, nil
 }
 
-// replayHistory is the only history the index builder can reach: the entries
-// before the accepted review, and those plus the accepted entry for reason
-// lookups, which activeHistorySummary needs to see the accepted transition.
+// replayHistory is what a QA replay may read: the entries before the accepted
+// review; those plus the accepted entry for reason lookups that error on
+// ambiguity; and the entries after it, used only to recognise a summary that
+// was applied after the accepted review.
 type replayHistory struct {
 	earlier []*models.EntityHistory
 	reasons []*models.EntityHistory
+	later   []*models.EntityHistory
 }
 
 // beforeAcceptedReview limits a QA replay to what the accepted review's own
@@ -88,7 +92,7 @@ func (c *bugCredit) beforeAcceptedReview(notes []*models.EntityNote, history []*
 	if c.endID == 0 {
 		return notes, replayHistory{earlier: history, reasons: history}, nil
 	}
-	accepted, earlier := splitAtAccepted(history, c.endID)
+	accepted, earlier, later := splitAtAccepted(history, c.endID)
 	if accepted == nil {
 		return nil, replayHistory{}, fmt.Errorf("review cutoff is unbound")
 	}
@@ -108,10 +112,10 @@ func (c *bugCredit) beforeAcceptedReview(notes []*models.EntityNote, history []*
 			visible = append(visible, note)
 		}
 	}
-	return visible, replayHistory{earlier: earlier, reasons: append(append([]*models.EntityHistory(nil), earlier...), accepted)}, nil
+	return visible, replayHistory{earlier: earlier, reasons: append(append([]*models.EntityHistory(nil), earlier...), accepted), later: later}, nil
 }
 
-func splitAtAccepted(history []*models.EntityHistory, acceptedID int64) (accepted *models.EntityHistory, earlier []*models.EntityHistory) {
+func splitAtAccepted(history []*models.EntityHistory, acceptedID int64) (accepted *models.EntityHistory, earlier, later []*models.EntityHistory) {
 	for _, entry := range history {
 		switch {
 		case entry == nil:
@@ -119,9 +123,11 @@ func splitAtAccepted(history []*models.EntityHistory, acceptedID int64) (accepte
 			accepted = entry
 		case entry.ID < acceptedID:
 			earlier = append(earlier, entry)
+		default:
+			later = append(later, entry)
 		}
 	}
-	return accepted, earlier
+	return accepted, earlier, later
 }
 
 func (i *reviewHistoryIndex) indexNotes(notes []*models.EntityNote) {
@@ -173,13 +179,13 @@ func (c *bugCredit) notesForSummary(notes []*models.EntityNote, summary bugInter
 	return result
 }
 
-func (i *reviewHistoryIndex) indexHistory(history []*models.EntityHistory) {
+func (i *reviewHistoryIndex) indexHistory(history []*models.EntityHistory, into map[string][]*models.EntityHistory) {
 	for _, entry := range history {
 		if entry == nil {
 			continue
 		}
 		if entry.Notes != nil {
-			i.byReason[*entry.Notes] = append(i.byReason[*entry.Notes], entry)
+			into[*entry.Notes] = append(into[*entry.Notes], entry)
 		}
 	}
 }
@@ -219,6 +225,12 @@ func (c *bugCredit) historyForReason(history []*models.EntityHistory, reason str
 		return c.historyIndex.byReason[reason]
 	}
 	return history
+}
+
+// appliedAfterAccepted reports a bound transition recorded after the accepted
+// review: its summary was unapplied at admission, so replay skips it.
+func (c *bugCredit) appliedAfterAccepted(reason string) bool {
+	return c.historyIndex != nil && len(c.historyIndex.laterByReason[reason]) > 0
 }
 
 func (c *bugCredit) indexedSummary(notes []*models.EntityNote, match []string, reviewsOnly bool) (bugIntervalSummary, error) {

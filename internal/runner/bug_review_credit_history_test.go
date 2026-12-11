@@ -214,19 +214,62 @@ func TestTC002ReplayRejectsMalformedMetadataBeforeAcceptedReview(t *testing.T) {
 	require.ErrorContains(t, f.check(packet, f.acceptSuccessor(3, 3)), "invalid interval note")
 }
 
-// An operation applied only after the accepted review was unapplied at its
-// admission, so replay skips it rather than calling it outside the interval.
-func TestTC002ReplaySkipsSummaryAppliedAfterAcceptedReview(t *testing.T) {
-	f := tc002Fixture(t)
-	var summary bugIntervalSummary
-	require.NoError(t, json.Unmarshal([]byte(*f.notes.items[0].Metadata), &summary))
-	req := gatepersist.Request{EntityType: models.EntityTypeBug, EntityKey: "B001", RunDir: filepath.Join(f.root, ".shark", "runs", "current")}
-	reason := gatepersist.BoundTransitionReason(summary.Gate, summary.Outcome, summary.RunID, summary.Digest)
-	bounds := activeHistoryContext{req: req, index: &reviewHistoryIndex{byReason: map[string][]*models.EntityHistory{reason: f.history.items}}}
-	_, entry, applied, err := (&bugCredit{endID: 2}).activeHistorySummary(context.Background(), bounds, f.notes.items[0], summary)
+// replayReq is the QA replay request the production caller builds.
+func (f *creditFixture) replayReq() gatepersist.Request {
+	return f.fixtureCurrentCapture(f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 }))
+}
+
+// addLaterResume records a human resume before the accepted review and the
+// same-reason resume after it (the shape that made replay "ambiguous").
+func (f *creditFixture) addResumes(t *testing.T, earlyHistoryID, laterHistoryID int64) {
+	t.Helper()
+	marker := services.ReworkResumeMarker{RecordKind: services.ReworkResumeRecordKind, MarkerVersion: 1, EntityType: "bug", EntityKey: "B001", Status: "development", Reason: "again", AuthorizesThroughNoteID: 1}
+	raw, err := json.Marshal(marker)
 	require.NoError(t, err)
-	require.False(t, applied)
-	require.Nil(t, entry)
+	metadata, status, reason := string(raw), "development", "Human resumed automatic rework: again"
+	f.notes.items = append(f.notes.items, &models.EntityNote{ID: 3, NoteType: models.NoteTypeDecision, Content: reason, Metadata: &metadata})
+	f.history.items = append(f.history.items, &models.EntityHistory{ID: earlyHistoryID, FromStatus: &status, ToStatus: status, Notes: &reason})
+	if laterHistoryID != 0 {
+		f.history.items = append(f.history.items, &models.EntityHistory{ID: laterHistoryID, FromStatus: &status, ToStatus: status, Notes: &reason})
+	}
+}
+
+// TC-002 replay-window contract: the QA replay of an admitted carry must give
+// the same answer whatever is recorded after the accepted review. Driven
+// through reviewHistory/activeFindingHistory with the real index builder.
+func TestTC002ReplayWindowContractThroughActiveFindingHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		laterSummary, laterResume bool
+	}{
+		{"later summary application", true, false},
+		{"later same-reason resume", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc002Fixture(t)
+			if tc.laterResume {
+				f.addResumes(t, 3, 9)
+			}
+			credit := f.acceptSuccessor(6, 5)
+			if tc.laterSummary {
+				f.history.items[0].ID = 7 // summary 1 applied only after the accepted review
+			}
+			_, err := credit.activeFindingHistory(context.Background(), f.replayReq())
+			require.NoError(t, err)
+		})
+	}
+}
+
+// The admission-side consumer (requireSummaryTransition) must also accept a
+// gate summary whose operation was applied only after the accepted review.
+func TestTC002AdmissionAcceptsSummaryAppliedAfterAcceptedReview(t *testing.T) {
+	f := tc002Fixture(t)
+	tc002AppendGateFailure(t, f, "qa")
+	credit := f.acceptSuccessor(6, 5)
+	f.history.items[1].ID = 7
+	packet := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
+	require.NoError(t, f.check(packet, credit))
 }
 
 func TestTC002ChangedPlanThenRevertedStillReopens(t *testing.T) {
