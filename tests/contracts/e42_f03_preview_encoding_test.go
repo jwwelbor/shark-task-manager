@@ -29,9 +29,9 @@ func TestTC007CLIReviewPreviewRejectsUnrepresentableGitBytes(t *testing.T) {
 	cmd.Env = append(os.Environ(), "DEEP_REVIEW_SKILL_DIR="+skill)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
-	require.Contains(t, string(output), "not valid UTF-8")
 	_, receipt := tc004FindCapture(t, f.project)
 	t.Cleanup(func() { tc004RemoveSnapshot(f.project, receipt.CandidateRoot) })
+	require.Contains(t, string(output), "not valid UTF-8")
 
 	preview := exec.Command(f.binary, "run", "B001", "--review-preview", receipt.RunID, "--db", f.dbPath, "--json")
 	preview.Dir = f.project

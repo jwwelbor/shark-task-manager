@@ -21,6 +21,13 @@ class TC003DuplicateMembersTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'duplicate review JSON member'):
             adaptive_review._parse_cli_packet(duplicate, scope)
 
+    def test_carry_plan_rejects_duplicate_members(self):
+        packet = json.dumps({n: {} for n in 'abcdef'}).encode()
+        for alias in ('carry_units', 'CARRY_UNITS'):
+            plan = ('{"carry_units": [{"path": "a.go"}], "%s": []}' % alias).encode()
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValueError, 'duplicate review JSON member'):
+                adaptive_review._attach_carry_plan(packet, plan)
+
     def test_public_writer_rejects_raw_duplicates_before_any_rewrite(self):
         for kind in ('angles', 'decisions'):
             for order in ('wide-first', 'empty-first', 'alias', 'single'):

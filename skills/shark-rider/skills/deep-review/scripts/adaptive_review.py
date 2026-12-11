@@ -1235,7 +1235,7 @@ def _record_angle_count(args, metadata, completed, errors):
 
 def _attach_carry_plan(data, plan_bytes):
     """Parent-supplied file-local credit: the host, not the reviewer, attaches it."""
-    plan = json.loads(plan_bytes.decode("utf-8"))
+    plan = _load_review_packet(plan_bytes.decode("utf-8"))
     if isinstance(plan, dict) and "carry_units" in plan:
         plan = plan["carry_units"]
     if isinstance(plan, list):
