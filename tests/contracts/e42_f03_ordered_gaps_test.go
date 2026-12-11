@@ -23,7 +23,7 @@ func TestTC005AdmissionRejectsDuplicateAndOverlappingCarry(t *testing.T) {
 }
 
 func TestTC005AdmissionReportsEveryPathForMissingReviewedFiles(t *testing.T) {
-	for _, mode := range []string{"missing-list", "missing-mixed", "missing-two-angles"} {
+	for _, mode := range []string{"missing-list", "missing-mixed", "missing-two-angles", "missing-angle", "invalid-path", "malformed-list"} {
 		t.Run(mode, func(t *testing.T) { tc005AdmissionRejection(t, mode) })
 	}
 }
@@ -80,6 +80,12 @@ func tc005InvalidPacket(mode string) (string, string) {
 		return "del angles['a']['reviewed_files']" + end, "angle a: coverage incomplete: missing \"candidate.go\"\nangle a: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle a: coverage incomplete: missing \"impact.go\"\nangle a: reviewed_files missing"
 	case "missing-two-angles":
 		return "del angles['a']['reviewed_files']; del angles['b']['reviewed_files']" + end, "angle a: coverage incomplete: missing \"candidate.go\"\nangle b: coverage incomplete: missing \"candidate.go\"\nangle a: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle b: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle a: coverage incomplete: missing \"impact.go\"\nangle b: coverage incomplete: missing \"impact.go\"\nangle a: reviewed_files missing\nangle b: reviewed_files missing"
+	case "missing-angle":
+		return "del angles['c']; del angles['a']['reviewed_files']" + end, "angle c: coverage incomplete: missing \"candidate.go\"\nangle a: coverage incomplete: missing \"candidate.go\"\nangle c: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle a: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle c: coverage incomplete: missing \"impact.go\"\nangle a: coverage incomplete: missing \"impact.go\"\nangle c: coverage incomplete: missing \"other.go\"\nsix angle results are required\nangle a: reviewed_files missing"
+	case "invalid-path":
+		return "angles['a']['reviewed_files']=['../x']; angles['a']['carried_units']=[]" + end, "angle a: coverage incomplete: missing \"candidate.go\"\nangle a: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle a: coverage incomplete: missing \"impact.go\"\nangle a: coverage incomplete: missing \"other.go\"\nangle a: unreadable reviewed_files: invalid repository-relative Git path \"../x\"\nangle a: reviewed_files missing"
+	case "malformed-list":
+		return "angles['a']['reviewed_files']='candidate.go'" + end, "angle a: coverage incomplete: missing \"candidate.go\"\nangle a: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle a: coverage incomplete: missing \"impact.go\"\nangle a: unreadable reviewed_files: json: cannot unmarshal string into Go value of type []json.RawMessage\nangle a: reviewed_files missing"
 	case "duplicate":
 		return "angles['a']['carried_units'].append(angles['a']['carried_units'][0])" + end, `angle a: carried unit "other.go" is duplicated`
 	case "overlap":

@@ -11,25 +11,25 @@ func validateBugReviewAngles(data []byte, scope bugCandidateScope, decisions *bu
 	return validateBugReviewAnglesWith(data, scope, decisions, verdict, nil)
 }
 
+var reviewAngleNames = []string{"a", "b", "c", "d", "e", "f"}
+
 func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions *bugReviewDecisionIndex, verdict string, verify bugUnitVerifier) error {
 	var angles map[string]bugAngle
-	if err := decodeReviewAngles(data, &angles); err != nil {
+	listIssues, err := decodeReviewAnglesForGaps(data, &angles)
+	if err != nil {
 		return fmt.Errorf("six angle results are required: %w", err)
 	}
-	if err := requireSixAngles(angles, scope.ChangedFiles); err != nil {
+	version, err := commonAngleVersion(angles, decisions.version)
+	if err != nil {
 		return err
 	}
-	version := angles["a"].ReviewContractVersion
-	if !supportedBugReviewVersion(version) {
-		return fmt.Errorf("unsupported angle review contract version")
-	}
-	if version != decisions.version {
-		return fmt.Errorf("angle and decision review contract versions differ")
-	}
 	matches := newBugAngleMatcher(angles, decisions)
-	var issues []error
-	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
-		angle := angles[name]
+	issues := append(listIssues, missingAngleGaps(angles, scope.ChangedFiles)...)
+	for _, name := range reviewAngleNames {
+		angle, found := angles[name]
+		if !found {
+			continue
+		}
 		if angle.ReviewContractVersion != version {
 			return fmt.Errorf("angle review contract versions differ")
 		}
@@ -47,33 +47,53 @@ func decodeReviewAngles(data []byte, angles *map[string]bugAngle) error {
 	if err := rejectReviewDuplicateMembers(data); err != nil {
 		return err
 	}
-	data, err := omitNullReviewedFiles(data)
-	if err != nil {
-		return err
-	}
 	return json.Unmarshal(data, angles)
 }
 
-// omitNullReviewedFiles treats a null file list like an omitted one, so that
-// coverage validation can still name every unmet path.
-func omitNullReviewedFiles(data []byte) ([]byte, error) {
-	var angles map[string]map[string]json.RawMessage
-	if err := json.Unmarshal(data, &angles); err != nil {
+// decodeReviewAnglesForGaps drops each unreadable file list and reports why, so
+// that coverage validation can still name every unmet path. A dropped list
+// earns no inspection credit.
+func decodeReviewAnglesForGaps(data []byte, angles *map[string]bugAngle) ([]error, error) {
+	if err := rejectReviewDuplicateMembers(data); err != nil {
 		return nil, err
 	}
-	for _, angle := range angles {
-		for key, value := range angle {
-			if strings.EqualFold(key, "reviewed_files") && string(value) == "null" {
-				delete(angle, key)
-			}
-		}
+	var raw map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
 	}
-	return json.Marshal(angles)
+	var issues []error
+	for _, name := range reviewAngleNames {
+		issues = append(issues, dropUnreadableReviewedFiles(name, raw[name])...)
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	return issues, json.Unmarshal(data, angles)
 }
 
-func requireSixAngles(angles map[string]bugAngle, manifest []string) error {
+func dropUnreadableReviewedFiles(name string, angle map[string]json.RawMessage) []error {
+	var issues []error
+	for key, value := range angle {
+		if !strings.EqualFold(key, "reviewed_files") {
+			continue
+		}
+		var paths reviewGitPaths
+		err := json.Unmarshal(value, &paths)
+		if err == nil {
+			continue
+		}
+		delete(angle, key)
+		if string(value) != "null" {
+			issues = append(issues, fmt.Errorf("angle %s: unreadable reviewed_files: %w", name, err))
+		}
+	}
+	return issues
+}
+
+func missingAngleGaps(angles map[string]bugAngle, manifest []string) []error {
 	var gaps []error
-	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, name := range reviewAngleNames {
 		if _, found := angles[name]; found {
 			continue
 		}
@@ -81,10 +101,27 @@ func requireSixAngles(angles map[string]bugAngle, manifest []string) error {
 			gaps = append(gaps, reviewGap(path, fmt.Errorf("angle %s: coverage incomplete: missing %s", name, quoteReviewGitPath(path))))
 		}
 	}
-	if len(angles) == 6 && len(gaps) == 0 {
-		return nil
+	if len(angles) != len(reviewAngleNames) || len(gaps) != 0 {
+		gaps = append(gaps, fmt.Errorf("six angle results are required"))
 	}
-	return errors.Join(fmt.Errorf("six angle results are required"), orderedReviewIssues(gaps, manifest))
+	return gaps
+}
+
+func commonAngleVersion(angles map[string]bugAngle, decided int) (int, error) {
+	version := decided
+	for _, name := range reviewAngleNames {
+		if angle, found := angles[name]; found {
+			version = angle.ReviewContractVersion
+			break
+		}
+	}
+	if !supportedBugReviewVersion(version) {
+		return 0, fmt.Errorf("unsupported angle review contract version")
+	}
+	if version != decided {
+		return 0, fmt.Errorf("angle and decision review contract versions differ")
+	}
+	return version, nil
 }
 
 func (k bugFindingKey) site() bugFindingKey {

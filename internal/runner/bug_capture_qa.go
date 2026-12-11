@@ -117,7 +117,7 @@ func verifyQACoverageOrFreshFallback(ctx context.Context, prior gatepersist.Requ
 		return err
 	}
 	var angles map[string]bugAngle
-	if err := json.Unmarshal(data, &angles); err != nil {
+	if err := decodeReviewAngles(data, &angles); err != nil {
 		return err
 	}
 	for _, angle := range angles {

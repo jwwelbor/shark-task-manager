@@ -138,7 +138,7 @@ func verifyBugAngleArtifact(ctx context.Context, req gatepersist.Request, scope 
 		return err
 	}
 	var angles map[string]bugAngle
-	if err := json.Unmarshal(data, &angles); err != nil {
+	if _, err := decodeReviewAnglesForGaps(data, &angles); err != nil {
 		return err
 	}
 	var units []bugCarriedUnit

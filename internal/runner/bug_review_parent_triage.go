@@ -186,7 +186,7 @@ func rawBugFindingSeverities(req gatepersist.Request) (map[bugFindingKey]string,
 
 func rawSeveritiesFromAngles(data []byte) (map[bugFindingKey]string, error) {
 	var angles map[string]bugAngle
-	if err := json.Unmarshal(data, &angles); err != nil {
+	if err := decodeReviewAngles(data, &angles); err != nil {
 		return nil, err
 	}
 	rank := map[string]int{"nit": 1, "non-blocker": 2, "blocker": 3}
