@@ -95,7 +95,7 @@ func TestTC002ForcedAndInvalidPredecessorReopenAtDispatch(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// successor\n"), 0600))
 			_, _ = x.run(t, "successor", "pass", x.unitManifest(t, first, coverage, "other.go"))
-			reason := "predecessor"
+			reason := "invalid predecessor"
 			if mode == "forced" {
 				reason = "forced"
 			}
