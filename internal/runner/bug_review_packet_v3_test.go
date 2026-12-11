@@ -66,6 +66,22 @@ func TestTC003PacketV3RequiresMatchingKnownFindingScope(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestTC003AngleAdmissionRejectsDuplicateFindingMembers(t *testing.T) {
+	scope, angles, packet := tc003Packets(t)
+	decisions, err := json.Marshal(packet)
+	require.NoError(t, err)
+	index, err := validateBugReviewDecisions(decisions, scope, "FAIL")
+	require.NoError(t, err)
+	data, err := json.Marshal(angles)
+	require.NoError(t, err)
+	// Last-member-wins decoding would hide the narrowed scope from the parent.
+	original := `"related_files":["lib.go"]`
+	ambiguous := strings.Replace(string(data), original, `"related_files":[],`+original, 1)
+	require.NotEqual(t, string(data), ambiguous)
+	require.NoError(t, validateBugReviewAngles(data, scope, index, "FAIL"))
+	require.Error(t, validateBugReviewAngles([]byte(ambiguous), scope, index, "FAIL"))
+}
+
 func TestTC001V3CompleteFailedReviewRecordsCoverage(t *testing.T) {
 	req := tc003CoverageFixture(t, true)
 	require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))

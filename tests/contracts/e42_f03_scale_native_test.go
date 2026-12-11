@@ -34,11 +34,18 @@ const args = {diff_path:'/tmp/diff', skill_dir:process.env.DEEP_REVIEW_SKILL_DIR
   repair_plan_sha256:s.repair_plan_sha256, changed_files:s.changed_files, successor_delta:s.successor_delta,
   review_preview:preview, capture_binding:input.binding, review_assignments:input.assignments, review_preview_required:true,
   repair_context:{plan:'accepted', plan_revision:'sha256:'+s.repair_plan_sha256, research:'accepted', coverage:'accepted', prior_findings:[]}};
-const agent = async (_, options) => {
+// A reviewer gets only what the workflow's prompt tells it, never the harness input.
+const assignmentFrom = prompt => {
+  const field = name => (prompt.match(new RegExp('^(?:- )?'+name+':[ \\t]*(.*)$','m')) || [])[1];
+  return {fresh_paths: JSON.parse(prompt.match(/^- CHANGED_FILES:\n(.*)$/m)[1]),
+    base_diff_path: field('DIFF_PATH'), base_diff_sha256: field('ASSIGNED_DIFF_SHA256'),
+    delta_diff_path: field('SUCCESSOR_DIFF_PATH'), delta_diff_sha256: field('SUCCESSOR_DIFF_SHA256')};
+};
+const agent = async (prompt, options) => {
   if (options.label === 'consolidator') return {report:'Scope: all candidate files and callers inspected. Findings: review completed. VERDICT: '+input.outcome.toUpperCase(), decisions:input.decisions};
   const angle = options.label[0].toLowerCase();
   const child = cp.spawnSync(process.execPath, [path.join(path.dirname(process.argv[1]), 'angle-reviewer.js')],
-    {input:JSON.stringify({angle,packet:input.angles[angle],preview,assignment:input.assignments.angles[angle]}),encoding:'utf8',maxBuffer:8*1024*1024});
+    {input:JSON.stringify({angle,packet:input.angles[angle],preview,assignment:assignmentFrom(prompt)}),encoding:'utf8',maxBuffer:8*1024*1024});
   if (child.status !== 0) throw new Error(child.stderr || 'reviewer failed');
   return JSON.parse(child.stdout);
 };
@@ -57,7 +64,8 @@ for (const kind of ['base','delta']) {
   if (crypto.createHash('sha256').update(bytes).digest('hex') !== input.assignment[kind+'_diff_sha256']) process.exit(3);
 }
 for (const file of input.assignment.fresh_paths) { if (fs.existsSync(file)) fs.readFileSync(file); }
-fs.appendFileSync(path.join(process.env.TC004_SOURCE,'.shark','tc006-reviewer-trace.jsonl'), JSON.stringify({angle:input.angle,commit:preview.candidate_commit,tree:preview.candidate_tree,scope:preview.scope_digest,pid:process.pid,preview_path:process.env.REVIEW_PARENT_PREVIEW_PATH})+'\n');
+const patched = ['base','delta'].flatMap(kind => Array.from(fs.readFileSync(input.assignment[kind+'_diff_path'],'utf8').matchAll(/^diff --git a\/.* b\/(.*)$/gm), match => match[1]));
+fs.appendFileSync(path.join(process.env.TC004_SOURCE,'.shark','tc006-reviewer-trace.jsonl'), JSON.stringify({fresh_paths:input.assignment.fresh_paths,patched_paths:patched,angle:input.angle,commit:preview.candidate_commit,tree:preview.candidate_tree,scope:preview.scope_digest,pid:process.pid,preview_path:process.env.REVIEW_PARENT_PREVIEW_PATH})+'\n');
 process.stdout.write(JSON.stringify(input.packet));
 `
 
@@ -75,6 +83,8 @@ func tc006AssertReviewerProcesses(t *testing.T, root, firstDir, secondDir string
 			Angle, Commit, Tree, Scope string
 			PreviewPath                string `json:"preview_path"`
 			PID                        int
+			FreshPaths                 []string `json:"fresh_paths"`
+			PatchedPaths               []string `json:"patched_paths"`
 		}
 		require.NoError(t, json.Unmarshal(scanner.Bytes(), &event))
 		receipt := first
@@ -82,6 +92,7 @@ func tc006AssertReviewerProcesses(t *testing.T, root, firstDir, secondDir string
 		if event.Commit == second.CandidateCommit {
 			receipt = second
 			dir = secondDir
+			tc006AssertReducedAssignment(t, event.FreshPaths, event.PatchedPaths)
 		}
 		require.Equal(t, receipt.CandidateCommit, event.Commit)
 		require.Equal(t, receipt.CandidateTree, event.Tree)
@@ -106,4 +117,14 @@ func tc006AssertReviewerProcesses(t *testing.T, root, firstDir, secondDir string
 			require.True(t, seen[receipt.CandidateCommit][angle])
 		}
 	}
+}
+
+// tc006AssertReducedAssignment holds the successor's reviewers to the reopened
+// work: carried files must reach them neither as paths nor as patch content.
+func tc006AssertReducedAssignment(t *testing.T, fresh, patched []string) {
+	t.Helper()
+	want := []string{"candidate.go", "companion.go", "docs/plan/bugs/B001.repair-plan.md", "impact.go"}
+	require.ElementsMatch(t, want, fresh)
+	require.Contains(t, patched, "candidate.go")
+	require.Subset(t, want, patched)
 }
