@@ -1929,7 +1929,7 @@ class HostCarryPlanTest(unittest.TestCase):
             self.assertEqual(scope['successor_delta']['changed_files'], ['leaf-b.md'])
             self.assertEqual(sorted(scope['changed_files']), ['leaf-a.md', 'leaf-b.md'])
             identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
-            packet = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': ['leaf-b.md'], 'findings': []}
+            packet = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': ['leaf-b.md'], 'cross_file_fresh': True, 'findings': []}
             angles = {label: packet for label in 'abcdef'}
             unit = {'version': 1, 'path': 'leaf-a.md', 'obligation': 'file_local', 'inputs': [], 'dynamic_lookup': False,
                     'predecessor_commit': predecessor, 'predecessor_run_id': 'review-a', 'predecessor_operation_digest': 'b' * 64}
@@ -1949,10 +1949,10 @@ class HostCarryPlanTest(unittest.TestCase):
                 self.assertEqual(saved[label]['reviewed_files'], ['leaf-b.md'])
                 self.assertIs(saved[label]['cross_file_fresh'], True)
             self.assertIn(hashlib.sha256(Path(metadata['retained_angles']).read_bytes()).hexdigest(), report.read_text())
-            # A plan naming a path the successor changed, or another predecessor, is refused.
+            # A reviewed path stays fresh even when proposed; another predecessor is refused.
             changed = {**unit, 'path': 'leaf-b.md'}
             result, _, _ = self._write(root, repo, scope, scope_file, angles, [changed], 'changed')
-            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.returncode, 2)  # leaf-a remains uncovered
             result, _, _ = self._write(root, repo, scope, scope_file, angles, [{**unit, 'predecessor_commit': 'c' * 40}], 'other')
             self.assertEqual(result.returncode, 2)
 

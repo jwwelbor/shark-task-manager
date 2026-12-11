@@ -69,16 +69,34 @@ const fileList = JSON.stringify(changedFiles)
 let comparisonContext = `- BASE_COMMIT: ${base_commit || '(not provided)'}`
 if (input.successor_delta) {
   comparisonContext += `\n- SUCCESSOR_DELTA: ${JSON.stringify(input.successor_delta)}
-Inspect changes from predecessor_commit to CANDIDATE_COMMIT and trace their effects, including inputs restored to baseline. CHANGED_FILES is the full review manifest. Credit for prior work requires independent verification.`
+Inspect changes from predecessor_commit to CANDIDATE_COMMIT and trace their effects, including inputs restored to baseline. Credit for prior work requires independent verification.`
 }
 // The parent preview is advisory. Admission independently checks every unit.
 let preview = input.review_preview
-const invalidPreview = (input.review_preview_required === true && !preview) || (preview && (preview.candidate_commit !== candidate_commit || preview.candidate_tree !== candidate_tree ||
+const binding = input.capture_binding
+const invalidPreview = (input.review_preview_required === true && !preview) || (preview && (!binding || !binding.run_id || !binding.scope_digest || preview.run_id !== binding.run_id || preview.scope_digest !== binding.scope_digest || preview.candidate_commit !== candidate_commit || preview.candidate_tree !== candidate_tree ||
     !preview.carry_units || typeof preview.carry_units !== 'object' || Array.isArray(preview.carry_units) ||
     Object.values(preview.carry_units).some(units => !Array.isArray(units) ||
       units.some(unit => !unit || typeof unit !== 'object' || Array.isArray(unit) || !validGitPath(unit.path)))))
 if (invalidPreview) preview = null
-const legacyCarryUnits = !invalidPreview && Array.isArray(input.carry_units) ? input.carry_units : []
+const assignments = input.review_assignments
+function validAssignments() {
+  if (!preview || !binding || !assignments || assignments.run_id !== binding.run_id || assignments.scope_digest !== binding.scope_digest || !assignments.angles) return false
+  return Array.from('abcdef').every(label => {
+    const item = assignments.angles[label], carry = new Set((preview.carry_units[label] || []).map(unit => unit.path))
+    const expected = changedFiles.filter(path => !carry.has(path))
+    const delta = input.successor_delta?.changed_files || []
+    return item && Array.isArray(item.fresh_paths) && JSON.stringify(item.fresh_paths) === JSON.stringify(expected) &&
+      Array.isArray(item.delta_paths) && JSON.stringify(item.delta_paths) === JSON.stringify(delta) &&
+      Array.isArray(item.base_context_paths) && item.base_context_paths.every(validGitPath) &&
+      Array.isArray(item.delta_context_paths) && item.delta_context_paths.every(validGitPath) &&
+      typeof item.base_diff_path === 'string' && /^[0-9a-f]{64}$/.test(item.base_diff_sha256) &&
+      typeof item.delta_diff_path === 'string' && /^[0-9a-f]{64}$/.test(item.delta_diff_sha256)
+  })
+}
+const assigned = validAssignments()
+if (preview && !assigned) preview = null
+const legacyCarryUnits = !input.review_preview && !input.review_preview_required && Array.isArray(input.carry_units) ? input.carry_units : []
 function angleCarryUnits(label) {
   if (!preview) return legacyCarryUnits
   const units = preview.carry_units[label]
@@ -89,9 +107,8 @@ function angleCarryUnits(label) {
 function withCarriedUnits(result, index) {
   const units = angleCarryUnits('abcdef'[index])
   if (units.length === 0 || !result || typeof result !== 'object') return result
-  const carried = new Set(units.map(unit => unit.path))
-  const fresh = Array.isArray(result.reviewed_files) ? result.reviewed_files.filter(file => !carried.has(file)) : result.reviewed_files
-  return {...result, reviewed_files: fresh, carried_units: units, cross_file_fresh: true}
+  const fresh = new Set(Array.isArray(result.reviewed_files) ? result.reviewed_files : [])
+  return {...result, carried_units: units.filter(unit => !fresh.has(unit.path))}
 }
 function scopeDescription() {
   return {count: changed_file_count || changedFiles.length, line: `- DIFF_SHORTSTAT: ${diff_shortstat || '(not provided)'}`}
@@ -132,6 +149,7 @@ const FINDING_SCHEMA = {
       type: 'array',
       items: { type: 'string' },
     },
+    cross_file_fresh: {type: 'boolean'},
   },
   required: ['review_contract_version', 'candidate_identity', 'findings', 'reviewed_files'],
 }
@@ -186,21 +204,23 @@ const ANGLE_FILES = {a: 'angle-a-bugs.md', b: 'angle-b-behavior.md', c: 'angle-c
 // PROJECT_ROOT as descriptive placeholders; agents substitute from this context.
 
 function preamble(angleFile, extraContext, label) {
-  const units = angleCarryUnits(label)
-  const carryContext = units.length ? `- CARRIED_PATHS: ${JSON.stringify(units.map(unit => unit.path))}\nTrace fresh cross-file effects into these paths.` : ""
+  const assignment = assigned ? assignments.angles[label] : null
+  const paths = assignment ? assignment.fresh_paths : changedFiles
+  const angleDiff = assignment ? assignment.base_diff_path : diff_path
+  const deltaDiff = assignment ? `- ASSIGNED_DIFF_SHA256: ${assignment.base_diff_sha256}\n- SUCCESSOR_DIFF_PATH: ${assignment.delta_diff_path}\n- SUCCESSOR_DIFF_SHA256: ${assignment.delta_diff_sha256}\n- BASE_CONTEXT_PATHS: ${JSON.stringify(assignment.base_context_paths)}\n- SUCCESSOR_CONTEXT_PATHS: ${JSON.stringify(assignment.delta_context_paths)}\nDIFF_SHA256 below identifies the complete frozen candidate diff; ASSIGNED_DIFF_SHA256 identifies this angle's filtered patch. Inspect original context paths and their removed content when tracing changes.\n` : ''
   const standardsLine = coding_standards_path
     ? `- CODING_STANDARDS_PATH: ${coding_standards_path}  ← read this for any standards citation`
     : `- CODING_STANDARDS_PATH: (not found — do not claim standards violations; retain only independently evidenced impact)`
   return `CONTEXT (substitute these wherever the instructions say the placeholder name):
-- DIFF_PATH:      ${diff_path}
+- DIFF_PATH:      ${angleDiff}
+${deltaDiff}
 ${comparisonContext}
-${carryContext}
 - CANDIDATE_COMMIT: ${candidate_commit}
 - CANDIDATE_TREE: ${candidate_tree}
 - DIFF_SHA256: ${diff_sha256}
-- CHANGED_FILE_COUNT: ${changedFileCount}
+- CHANGED_FILE_COUNT: ${paths.length}
 - CHANGED_FILES:
-${fileList}
+${JSON.stringify(paths)}
 - PROJECT_ROOT:   ${project_root || '.'}
 ${diffScopeLine}
 ${standardsLine}
@@ -210,7 +230,7 @@ ${extraContext || ''}
 Your detailed review instructions are in: ${refsDir}/${angleFile}
 
 Read that file completely. Also read the canonical portable craft criteria via shark skill get quality workflows/review-code.md and shark skill get quality context/craft-rubric.md (or the corresponding extracted bundle files), and apply them within your angle. Then execute the review substituting the CONTEXT values above.
-Set review_contract_version to ${packetVersion}. ${packetVersion === 3 ? 'For each finding include related_files: [] for a known single-file impact or every additional repository-relative impacted path.' : ''} Return ONLY a JSON object with candidate_identity {commit, tree, diff_sha256${entity_type === 'bug' ? ', repair_plan_sha256 (the 64 hex characters in the accepted plan revision)' : ''}}, a findings array and a reviewed_files array of every changed file you actually opened or inspected. No other text.`
+Set review_contract_version to ${packetVersion}. ${packetVersion === 3 ? 'For each finding include related_files: [] for a known single-file impact or every additional repository-relative impacted path.' : ''} Return ONLY a JSON object with candidate_identity {commit, tree, diff_sha256${entity_type === 'bug' ? ', repair_plan_sha256 (the 64 hex characters in the accepted plan revision)' : ''}}, a findings array and a reviewed_files array of every changed file you actually opened or inspected. Set cross_file_fresh to true only when you completed the fresh cross-file inspection. No other text.`
 }
 
 // ─── Phase 1: Parallel review angles ────────────────────────────────────────

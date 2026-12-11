@@ -14,7 +14,10 @@ import (
 const tc006InvokeNativeWorkflow = `import subprocess
 native_path=os.path.join(os.path.dirname(os.path.realpath(__file__)), 'native-review.js')
 workflow=os.path.join(os.environ['DEEP_REVIEW_SKILL_DIR'], 'scripts', 'review_workflow.js')
-payload={'scope':scope,'preview':preview,'angles':angles,'decisions':decisions,'outcome':os.environ.get('TC004_OUTCOME','pass')}
+validator=os.path.join(os.environ['DEEP_REVIEW_SKILL_DIR'], 'scripts', 'adaptive_review.py')
+verified=json.loads(subprocess.run(['python3',validator,'validate-scope','--scope-file',os.environ['REVIEW_PARENT_CAPTURE_SCOPE'],'--preview-file',os.environ['REVIEW_PARENT_PREVIEW_PATH'],'--project-root',str(root),'--source-root',os.environ['TC004_SOURCE']],text=True,capture_output=True,check=True).stdout)
+assert 'review_assignments' in verified, verified
+payload={'scope':scope,'preview':verified['review_preview'],'binding':verified['capture_binding'],'assignments':verified['review_assignments'],'angles':angles,'decisions':decisions,'outcome':os.environ.get('TC004_OUTCOME','pass')}
 native=subprocess.run(['node',native_path,workflow],input=json.dumps(payload),text=True,capture_output=True,check=True)
 validated=json.loads(native.stdout)
 assert validated['runner_mode']=='canonical-six-angle', validated
@@ -29,13 +32,13 @@ const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','
 const args = {diff_path:'/tmp/diff', skill_dir:process.env.DEEP_REVIEW_SKILL_DIR, entity_type:'bug',
   candidate_commit:s.candidate_commit, candidate_tree:s.candidate_tree, diff_sha256:s.diff_sha256,
   repair_plan_sha256:s.repair_plan_sha256, changed_files:s.changed_files, successor_delta:s.successor_delta,
-  review_preview:preview, review_preview_required:true,
+  review_preview:preview, capture_binding:input.binding, review_assignments:input.assignments, review_preview_required:true,
   repair_context:{plan:'accepted', plan_revision:'sha256:'+s.repair_plan_sha256, research:'accepted', coverage:'accepted', prior_findings:[]}};
 const agent = async (_, options) => {
   if (options.label === 'consolidator') return {report:'Scope: all candidate files and callers inspected. Findings: review completed. VERDICT: '+input.outcome.toUpperCase(), decisions:input.decisions};
   const angle = options.label[0].toLowerCase();
   const child = cp.spawnSync(process.execPath, [path.join(path.dirname(process.argv[1]), 'angle-reviewer.js')],
-    {input:JSON.stringify({angle,packet:input.angles[angle],preview}),encoding:'utf8',maxBuffer:8*1024*1024});
+    {input:JSON.stringify({angle,packet:input.angles[angle],preview,assignment:input.assignments.angles[angle]}),encoding:'utf8',maxBuffer:8*1024*1024});
   if (child.status !== 0) throw new Error(child.stderr || 'reviewer failed');
   return JSON.parse(child.stdout);
 };
@@ -48,6 +51,12 @@ const fs = require('fs'), path = require('path');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const preview = JSON.parse(fs.readFileSync(process.env.REVIEW_PARENT_PREVIEW_PATH, 'utf8'));
 if (preview.scope_digest !== input.preview.scope_digest || preview.candidate_commit !== input.packet.candidate_identity.commit || preview.candidate_tree !== input.packet.candidate_identity.tree) process.exit(2);
+const crypto = require('crypto');
+for (const kind of ['base','delta']) {
+  const bytes = fs.readFileSync(input.assignment[kind+'_diff_path']);
+  if (crypto.createHash('sha256').update(bytes).digest('hex') !== input.assignment[kind+'_diff_sha256']) process.exit(3);
+}
+for (const file of input.assignment.fresh_paths) { if (fs.existsSync(file)) fs.readFileSync(file); }
 fs.appendFileSync(path.join(process.env.TC004_SOURCE,'.shark','tc006-reviewer-trace.jsonl'), JSON.stringify({angle:input.angle,commit:preview.candidate_commit,tree:preview.candidate_tree,scope:preview.scope_digest,pid:process.pid,preview_path:process.env.REVIEW_PARENT_PREVIEW_PATH})+'\n');
 process.stdout.write(JSON.stringify(input.packet));
 `

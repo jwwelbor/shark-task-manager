@@ -1251,10 +1251,9 @@ def _attach_carry_plan(data, plan_bytes):
         units = plan.get(name, [])
         if not units:
             continue
-        carried = {u.get("path") for u in units}
         files = packet.get("reviewed_files")
-        fresh = [f for f in files if f not in carried] if isinstance(files, list) else files
-        packets[name] = {**packet, "reviewed_files": fresh, "carried_units": units, "cross_file_fresh": True}
+        fresh = {f for f in files if isinstance(f, str)} if isinstance(files, list) else set()
+        packets[name] = {**packet, "carried_units": [u for u in units if u.get("path") not in fresh]}
     return json.dumps(packets, sort_keys=True).encode("utf-8")
 
 
@@ -1476,6 +1475,7 @@ def parser() -> argparse.ArgumentParser:
     validate.add_argument("--project-root", required=True)
     validate.add_argument("--source-root", required=True)
     validate.add_argument("--shark-project-root")
+    validate.add_argument("--preview-file")
     select = sub.add_parser("select")
     select.add_argument("--workflow-available", action=argparse.BooleanOptionalAction, default=None)
     select.add_argument("--agent-dispatch-available", action=argparse.BooleanOptionalAction, default=None)
@@ -1534,13 +1534,27 @@ def main() -> int:
     args = parser().parse_args()
     if args.command == "validate-scope":
         try:
-            scope = json.loads(read_review_file(args.scope_file, 32 * 1024 * 1024).decode("utf-8"))
-            parent_capture = _parent_capture_matches(read_review_file(args.scope_file, 32 * 1024 * 1024), scope)
+            scope_bytes = read_review_file(args.scope_file, 32 * 1024 * 1024)
+            scope = json.loads(scope_bytes.decode("utf-8"))
+            parent_capture = _parent_capture_matches(scope_bytes, scope)
             validate_scope(scope, scope["base_commit"], scope["diff_path"], args.project_root, args.source_root, args.shark_project_root, parent_capture=parent_capture)
         except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             print(json.dumps({"valid": False, "error": str(exc)}))
             return 2
-        print(json.dumps({"valid": True, "candidate_tree": scope["candidate_tree"], "diff_sha256": scope["diff_sha256"]}))
+        result = {"valid": True, "candidate_tree": scope["candidate_tree"], "diff_sha256": scope["diff_sha256"]}
+        if parent_capture:
+            receipt = json.loads(read_review_file(os.environ["REVIEW_PARENT_CAPTURE_RECEIPT"], 2 * 1024 * 1024))
+            result["capture_binding"] = {"run_id": receipt["run_id"], "scope_digest": hashlib.sha256(scope_bytes).hexdigest()}
+            if args.preview_file:
+                try:
+                    from review_assignments import verify_assignments
+                    preview = json.loads(read_review_file(args.preview_file, 32 * 1024 * 1024))
+                    run_dir = Path(os.environ["REVIEW_PARENT_CAPTURE_RECEIPT"]).parent.resolve(strict=True)
+                    result["review_assignments"] = verify_assignments(scope, preview, receipt, run_dir)
+                    result["review_preview"] = preview
+                except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                    result["preview_error"] = str(exc)
+        print(json.dumps(result))
         return 0
     if args.command == "select":
         caps = detect_capabilities(args.workflow_available, args.agent_dispatch_available, args.codex_command, args.claude_command)

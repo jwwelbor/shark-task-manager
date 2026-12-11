@@ -152,7 +152,7 @@ baseline when specified; otherwise omit it to use the merge base.
 
 Retain `candidate_commit`, `candidate_tree`, `diff_sha256`, `diff_path`, `base_commit`, `changed_files`, `changed_file_count`, `diff_shortstat`,
 `project_root`, `coding_standards_path`, `branch`, and `review_output_path`. Review the complete
-changed-file list unless the user explicitly narrows scope.
+changed-file list unless a verified parent assignment identifies eligible carried coverage.
 When capture supplies `successor_delta`, pass that object intact with the full scope to
 the native workflow, each host specialist and the consolidator. Use its predecessor
 commit and the frozen candidate to inspect changed inputs, including a path restored
@@ -160,9 +160,9 @@ to baseline. Trace the effects on callers in the full review manifest.
 Credit for an earlier inspection is optional and parent-owned. Only when the parent has
 resolved a prior applied code-review receipt for the same entity may it pass `carry_units`
 (version 1, `file_local` obligation, closed `inputs`, `dynamic_lookup: false`, predecessor
-commit, run id and operation digest) to the native workflow; a host runner records the same
-units as `carried_units` with `cross_file_fresh: true` in each angle packet and lists only fresh
-paths in `reviewed_files`. A carried path must be unchanged since the predecessor, along with every
+commit, run id and operation digest) to the native workflow. Each reviewer reports actual
+`reviewed_files` and explicitly asserts `cross_file_fresh: true` only after completing fresh
+cross-file inspection. The runner attaches only units the reviewer did not inspect. A carried path must be unchanged since the predecessor, along with every
 declared input. Admission re-verifies the receipt, the predecessor angle's direct inspection, Git tree
 entries and an uninterrupted history; otherwise every angle must list the full manifest.
 
@@ -184,6 +184,12 @@ When `Workflow` is available, invoke `scripts/review_workflow.js` with the scope
 requested effort (`low|medium|high|xhigh|max`). It runs all six angle prompts in parallel and the
 consolidator. Only a valid result from all six angles, complete changed-file coverage, and a valid consolidator report may be recorded as complete. An exception, partial result, coverage gap, or malformed report is INCOMPLETE; persist actual counts, or `unknown` when the host did not return them, and never replace it with a CLI pass. The returned report is compact on a clean PASS and detailed only for findings or
 triage. Persist the returned body with `adaptive_review.py write-report` and:
+
+For a parent capture, run `adaptive_review.py validate-scope` with the scope, roots and
+`--preview-file "$REVIEW_PARENT_PREVIEW_PATH"` immediately before dispatch. Pass its
+`capture_binding`, `review_preview` and `review_assignments` output fields unchanged to
+the workflow with `review_preview_required: true`. A missing or invalid preview requires
+full fresh review; invalid capture or snapshot evidence makes the review incomplete.
 
 When the consolidator lists a `discoveries` entry (a causal site no angle inspected), dispatch the named angle once to inspect that exact path and range on the frozen tree with the same repair context, store its reply as `site_inspections` on that angle's packet (`file`, `start_line`, `end_line`, `observation`, `tree`, `assigned_angle`, `responder_angle`; the last two are set by you from the actual dispatch, never from the reply), and ask the consolidator to reconsolidate with that observation copied exactly into the discovery. The writer reports INCOMPLETE without this. The native result contains `report`, `angle_results`, and `decisions`; save these separately and pass the latter two with `--angle-results` and `--review-decisions` to `write-report`. For host dispatch, assemble the six returned objects under keys `a` through `f` and ask the consolidator for its candidate-bound decisions. Do not substitute caller-supplied counts for these artifacts. Save it first; do not dump the full report inline on a clean PASS. Tell the user only a short verdict summary plus `review_output_path`.
 
@@ -211,18 +217,25 @@ subagent dispatch. Do not use the alternate-model CLI in that case.
 
 1. Read `references/angle-a-bugs.md` through
    `references/angle-f-standards.md` and `references/consolidator.md`.
+   For a parent capture, run `adaptive_review.py validate-scope` with the
+   capture scope, project and source roots, and `--preview-file "$REVIEW_PARENT_PREVIEW_PATH"`
+   immediately before dispatch. Use only the returned verified assignments;
+   if preview verification fails, review the full manifest fresh. A capture
+   validation failure makes the review incomplete.
 2. Dispatch all six angle agents through the host subagent tool, using the
    available parallel capacity. If the host cannot queue all six at once,
    dispatch the remaining angles as slots become available.
-   Give every agent the complete captured scope, its one assigned angle
+   Give every agent its verified angle assignment, its one assigned angle
    prompt, the canonical craft criteria (`shark skill get quality workflows/review-code.md` and `shark skill get quality context/craft-rubric.md`, or each extracted file), and these constraints: read-only work; no edits, commits, pushes,
    or PR comments; return the required JSON schema with `candidate_identity` containing the exact captured commit, tree and diff hash; list every file inspected.
-   Pass `changed_files` as the exact JSON array from capture or a reference that resolves to it in the recipient’s checkout. Preserve array order and literal Git names.
-   Include deleted paths and supply the frozen diff or exact base object so each reviewer can read removed lines.
+   Use each angle's `fresh_paths` as `changed_files`, `base_diff_path` as DIFF_PATH,
+   and `delta_diff_path` for successor changes. Include deleted and restored paths and
+   trace changed inputs and callers. When validated assignments are unavailable, provide
+   the complete captured manifest and diff for a full fresh review.
    Keep the same frozen candidate and scope for every angle, regardless of
    scheduling; do not consolidate until all six results have arrived.
 3. Wait for all six results. If any result is missing, malformed, timed out, has a mismatched candidate identity,
-   or does not list the entire changed-file manifest, mark the review `incomplete` and skip to
+   or its actual fresh paths plus verified carried units do not cover its manifest obligations, mark the review `incomplete` and skip to
    step 5 to persist it. Do not replace a failed dispatched review with the
    CLI fallback; the comparable-CLI retry rule applies when Runner 3's
    preferred alternate CLI is unavailable, not when a six-angle dispatch is

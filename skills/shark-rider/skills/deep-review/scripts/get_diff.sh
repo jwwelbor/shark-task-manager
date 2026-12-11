@@ -41,7 +41,7 @@ if { [ "$(git log -1 --format=%s)" = "Shark isolated review snapshot v1" ] || [ 
   echo '{"error": "isolated snapshot requires REVIEW_SOURCE_METADATA"}' >&2
   exit 1
 fi
-diff_path=$(mktemp /tmp/code-review-diff-XXXXXX.txt)
+diff_path=$(mktemp "${TMPDIR:-/tmp}/code-review-diff-XXXXXX.txt")
 git diff --no-ext-diff --binary "$base_commit" "$candidate_commit" > "$diff_path"
 diff_sha256=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$diff_path")
 

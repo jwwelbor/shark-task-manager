@@ -31,6 +31,7 @@ type ReviewPreview struct {
 	ReopenedCount   int                         `json:"reopened_count"`
 	Reviewers       []string                    `json:"reviewers"`
 	CarryUnits      map[string][]bugCarriedUnit `json:"carry_units"`
+	Assignments     *reviewAssignments          `json:"review_assignments,omitempty"`
 }
 
 // PreviewBugReview evaluates only explicit host-supplied obligations. It reads

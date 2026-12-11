@@ -21,6 +21,30 @@ def run_writer(command, **kwargs):
 
 
 class CaptureScopeTest(unittest.TestCase):
+    def test_tc004_capture_diff_stays_in_supplied_temporary_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'project'
+            owned = Path(tmp) / 'owned-temp'
+            root.mkdir()
+            owned.mkdir()
+            def git(*args):
+                return subprocess.run(['git', '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
+                                       '-c', 'user.email=test@example.invalid', *args], cwd=root,
+                                      check=True, capture_output=True).stdout.decode().strip()
+            git('init', '-b', 'main')
+            (root / 'source').write_text('base\n')
+            git('add', 'source')
+            git('commit', '-m', 'base')
+            base = git('rev-parse', 'HEAD')
+            (root / 'source').write_text('candidate\n')
+            git('commit', '-am', 'candidate')
+            result = subprocess.run(['bash', str(SCRIPT)], cwd=root, check=True, capture_output=True,
+                                    env={**os.environ, 'REVIEW_BASE': base, 'TMPDIR': str(owned)})
+            diff = Path(json.loads(result.stdout)['diff_path'])
+            self.assertEqual(diff.parent, owned)
+            self.assertTrue(diff.is_file())
+            self.assertIn(b'candidate', diff.read_bytes())
+
     @unittest.skipUnless(os.name == 'posix', 'requires byte-valued Git paths')
     def test_scope_path_bytes_survive_locale_changes_and_snapshot_reconstruction(self):
         # R40 Capture: each selected input must keep its identity across processes.

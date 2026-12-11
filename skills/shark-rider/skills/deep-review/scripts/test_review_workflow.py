@@ -260,7 +260,7 @@ const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 const run = new AsyncFunction('args', 'phase', 'parallel', 'agent', 'log', body);
 const spec = JSON.parse(process.argv[2]);
 const identity = {commit:'abc', tree:'tree', diff_sha256:'hash', repair_plan_sha256:'a'.repeat(64)};
-const parallel = async funcs => Array(6).fill({review_contract_version: 2, candidate_identity: identity, findings: [], ...spec.angle});
+const parallel = async funcs => Array.from('abcdef', label => ({review_contract_version: 2, candidate_identity: identity, findings: [], ...spec.angle, ...(spec.angle_by_label?.[label] || {})}));
 const agent = async () => ({report: 'Reviewed scope: all candidate files. Findings: none. Detailed checks establish complete coverage. **Verdict:** PASS', decisions: {review_contract_version: 2, candidate_identity: identity, findings: []}});
 const args = {diff_path:'/tmp/diff', skill_dir:'/tmp/skill', candidate_commit:'abc', candidate_tree:'tree', diff_sha256:'hash', repair_plan_sha256:'a'.repeat(64), entity_type:'bug',
   repair_context:{plan:'p', plan_revision:'sha256:'+'a'.repeat(64), research:'r', coverage:'c', prior_findings:[]}, changed_files: spec.changed_files, ...spec.extra};
@@ -290,9 +290,16 @@ run(args, () => {}, parallel, agent, () => {}).then(report => process.stdout.wri
     def test_parent_preview_attaches_only_each_angles_units(self):
         doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
         unit = doc['cases'][0]['angle']['carried_units'][0]
-        preview = {'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [unit]}}
-        spec = {'angle': {'reviewed_files': doc['changed_files']}, 'changed_files': doc['changed_files'],
-                'extra': {'successor_delta': doc['successor_delta'], 'review_preview': preview}}
+        preview = {'run_id': 'run', 'scope_digest': 'scope', 'candidate_commit': 'abc', 'candidate_tree': 'tree', 'carry_units': {'a': [unit]}}
+        assignments = {'run_id': 'run', 'scope_digest': 'scope', 'angles': {
+            label: {'fresh_paths': ['leaf-b.md'] if label == 'a' else doc['changed_files'],
+                    'delta_paths': doc['successor_delta']['changed_files'], 'base_diff_path': f'/tmp/{label}.patch',
+                    'base_context_paths': [], 'delta_context_paths': [],
+                    'base_diff_sha256': 'a' * 64, 'delta_diff_path': f'/tmp/{label}-delta.patch', 'delta_diff_sha256': 'b' * 64}
+            for label in 'abcdef'}}
+        spec = {'angle': {'reviewed_files': ['leaf-b.md'], 'cross_file_fresh': True}, 'changed_files': doc['changed_files'],
+                'angle_by_label': {label: {'reviewed_files': doc['changed_files']} for label in 'bcdef'},
+                'extra': {'successor_delta': doc['successor_delta'], 'review_preview': preview, 'review_assignments': assignments, 'capture_binding': {'run_id': 'run', 'scope_digest': 'scope'}}}
         result = self.run_workflow(spec)
         self.assertEqual(result['runner_mode'], 'canonical-six-angle')
         self.assertEqual(result['angle_results']['a']['carried_units'], [unit])
@@ -301,7 +308,7 @@ run(args, () => {}, parallel, agent, () => {}).then(report => process.stdout.wri
     def test_dispatcher_attaches_parent_carry_plan(self):
         doc = json.loads((SCRIPT.parent / 'testdata' / 'credit_cases.json').read_text())
         unit = doc['cases'][0]['angle']['carried_units'][0]
-        spec = {'angle': {'reviewed_files': doc['changed_files']}, 'changed_files': doc['changed_files'],
+        spec = {'angle': {'reviewed_files': ['leaf-b.md'], 'cross_file_fresh': True}, 'changed_files': doc['changed_files'],
                 'extra': {'successor_delta': doc['successor_delta'], 'carry_units': [unit]}}
         self.assertEqual(self.run_workflow(spec)['runner_mode'], 'canonical-six-angle')
         del spec['extra']['successor_delta']
@@ -401,7 +408,7 @@ const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','
 const plan = 'a'.repeat(64), identity = {commit:'c',tree:'t',diff_sha256:'d',repair_plan_sha256:plan};
 const unit = {version:2,path:'a.go',obligation:'file_local',inputs:[],dynamic_lookup:false,predecessor_commit:'p',predecessor_run_id:'r',predecessor_operation_digest:'b'.repeat(64)};
 const args = {diff_path:'d',skill_dir:'s',candidate_commit:'c',candidate_tree:'t',diff_sha256:'d',repair_plan_sha256:plan,changed_files:['a.go','b.go'],entity_type:'bug',repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]},carry_units:[unit],successor_delta:{predecessor_commit:'p',changed_files:['b.go']}};
-const agent = async (_,opt) => opt.label === 'consolidator' ? {report:'Scope: all changed files and callers inspected. Findings: none after careful review. VERDICT: PASS',decisions:{review_contract_version:3,candidate_identity:identity,findings:[]}} : {review_contract_version:3,candidate_identity:identity,reviewed_files:['b.go'],findings:[]};
+const agent = async (_,opt) => opt.label === 'consolidator' ? {report:'Scope: all changed files and callers inspected. Findings: none after careful review. VERDICT: PASS',decisions:{review_contract_version:3,candidate_identity:identity,findings:[]}} : {review_contract_version:3,candidate_identity:identity,reviewed_files:['b.go'],cross_file_fresh:true,findings:[]};
 run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>process.stdout.write(JSON.stringify(x)));
 '''
         result = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT)], text=True))

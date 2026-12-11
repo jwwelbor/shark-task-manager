@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"unicode/utf8"
 )
 
 // prepareCaptureDispatch runs only for an explicit parent selection. No dirty
@@ -40,11 +41,7 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	if err != nil {
 		return stage, input, err
 	}
-	preview, err := c.previewOrFresh(ctx, stage, capture)
-	if err != nil {
-		return stage, input, err
-	}
-	previewPath, err := writeDispatchPreview(capture.RunDir, preview)
+	previewPath, err := c.prepareDispatchPreview(ctx, stage, capture)
 	if err != nil {
 		return stage, input, err
 	}
@@ -53,11 +50,37 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	stage.opts.WorkingDir, input.WorkingDir = capture.WorkingDir, capture.WorkingDir
 	scopePath := filepath.Join(capture.RunDir, "capture-scope.json")
 	input.Env = append(input.Env, "REVIEW_SOURCE_METADATA="+capture.MetadataPath, "REVIEW_PARENT_CAPTURE_SCOPE="+scopePath, "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(capture.RunDir, "capture-receipt.json"), "REVIEW_PARENT_PREVIEW_PATH="+previewPath, "REVIEW_PARENT_PREVIEW_REQUIRED=1")
-	input.Instruction += "\n\nThe parent prepared the frozen review candidate. Use the exact scope JSON at " + scopePath + " and the current snapshot worktree for this review; preserve its bytes when retaining the scope. Set review_preview_required: true in native workflow args. Read the parent preview JSON at REVIEW_PARENT_PREVIEW_PATH and pass it as review_preview. If it is unavailable or invalid, omit review_preview and carry_units and review all files fresh. The parent source project is " + sourceRepo + "; pass this trusted source to report validation. Source may change independently during review.\n"
+	input.Instruction += "\n\nThe parent prepared the frozen review candidate. Use the exact scope JSON at " + scopePath + " and the current snapshot worktree; preserve its bytes in the report. Before reviewer launch run adaptive_review.py validate-scope with --scope-file, --project-root, --source-root and --preview-file \"$REVIEW_PARENT_PREVIEW_PATH\"; include --shark-project-root when nested. Pass its independently verified capture_binding, review_preview and review_assignments fields to native workflow, or use the same validated per-angle assignments for host dispatch. Set review_preview_required: true. If the preview is unavailable or invalid, omit review_preview, review_assignments and carry_units and review all files fresh; an invalid capture stops the review. The parent source project is " + sourceRepo + "; use it for --source-root. Source may change independently during review.\n"
 	return stage, input, nil
 }
 
+func (c *RunController) prepareDispatchPreview(ctx context.Context, stage spawnStage, capture parentCaptureResult) (string, error) {
+	preview, err := c.previewOrFresh(ctx, stage, capture)
+	if err != nil {
+		return "", err
+	}
+	if err := preparePreviewAssignments(ctx, capture, preview); err != nil {
+		return "", err
+	}
+	return writeDispatchPreview(capture.RunDir, preview)
+}
+
+func preparePreviewAssignments(ctx context.Context, capture parentCaptureResult, preview *ReviewPreview) error {
+	var scope bugCandidateScope
+	if err := json.Unmarshal(capture.Scope, &scope); err != nil {
+		return err
+	}
+	assignments, err := writeReviewAssignments(ctx, scope, preview, capture.RunDir)
+	if err == nil {
+		preview.Assignments = assignments
+	}
+	return err
+}
+
 func writeDispatchPreview(dir string, preview *ReviewPreview) (string, error) {
+	if err := validatePreviewPathEncoding(preview); err != nil {
+		return "", err
+	}
 	previewJSON, err := json.Marshal(preview)
 	if err != nil {
 		return "", err
@@ -77,6 +100,27 @@ func writeDispatchPreview(dir string, preview *ReviewPreview) (string, error) {
 		return "", fmt.Errorf("close advisory review preview: %w", err)
 	}
 	return previewPath, nil
+}
+
+func validatePreviewPathEncoding(preview *ReviewPreview) error {
+	for _, unit := range preview.Units {
+		if !utf8.ValidString(unit.Path) {
+			return fmt.Errorf("preview path is not valid UTF-8")
+		}
+	}
+	for _, units := range preview.CarryUnits {
+		for _, unit := range units {
+			if !utf8.ValidString(string(unit.Path)) {
+				return fmt.Errorf("preview path is not valid UTF-8")
+			}
+			for _, input := range unit.Inputs {
+				if !utf8.ValidString(input) {
+					return fmt.Errorf("preview input is not valid UTF-8")
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (c *RunController) captureDispatchEnabled(stage spawnStage) bool {

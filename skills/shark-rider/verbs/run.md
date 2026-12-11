@@ -77,6 +77,14 @@ on this call. QA verifies the original review run, pointer and digest.
 
 The child never claims, advances, releases, or heartbeats.
 
+When bug review dispatch provides `REVIEW_PARENT_CAPTURE_SCOPE` and
+`REVIEW_PARENT_PREVIEW_PATH`, the review host validates both against the parent
+capture before launching specialists, following the deep-review skill's
+`validate-scope --preview-file` handoff. Supply each angle its verified fresh
+paths and frozen patch; preserve actual inspections when applying eligible
+carry. If preview validation fails, assign the full manifest fresh. If capture
+validation fails, stop that review without applying its evidence.
+
 ## Roots vs collections
 
 - A specific key is worked by repeatedly calling `shark next <that-key> --json`.
