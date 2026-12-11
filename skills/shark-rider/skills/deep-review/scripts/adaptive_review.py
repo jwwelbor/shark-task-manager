@@ -1240,7 +1240,7 @@ def _attach_carry_plan(data, plan_bytes):
         plan = plan["carry_units"]
     if isinstance(plan, list):
         plan = {name: plan for name in "abcdef"}
-    if not isinstance(plan, dict) or any(name not in "abcdef" or not isinstance(units, list) or not all(isinstance(u, dict) for u in units) for name, units in plan.items()):
+    if not isinstance(plan, dict) or any(name not in "abcdef" or not isinstance(units, list) or not all(isinstance(u, dict) and isinstance(u.get("path"), str) for u in units) for name, units in plan.items()):
         raise ValueError("carry plan must contain per-angle unit lists")
     packets = _load_review_packet(data.decode("utf-8"))
     if not isinstance(packets, dict):

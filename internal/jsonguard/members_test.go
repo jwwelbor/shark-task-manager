@@ -12,7 +12,7 @@ func TestTC003CheckMembersRejectsEquivalentMemberNames(t *testing.T) {
 	for name, body := range map[string]string{
 		"exact":            `{"findings":[],"findings":[]}`,
 		"case":             `{"findings":[],"Findings":[]}`,
-		"escaped":          `{"findings":[],"findings":[]}`,
+		"escaped":          `{"findings":[],"\u0066indings":[]}`,
 		"kelvin sign":      `{"kind":1,"` + "K" + `ind":2}`,
 		"long s":           `{"s":1,"` + "ſ" + `":2}`,
 		"nested in arrays": `{"a":[[{"b":1,"B":2}]]}`,

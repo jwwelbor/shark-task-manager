@@ -47,19 +47,43 @@ func decodeReviewAngles(data []byte, angles *map[string]bugAngle) error {
 // that coverage validation can still name every unmet path. A dropped list
 // earns no inspection credit.
 func decodeReviewAnglesForGaps(data []byte, angles *map[string]bugAngle) ([]error, error) {
-	var raw map[string]map[string]json.RawMessage
+	var raw map[string]json.RawMessage
 	if err := decodeReviewJSON(data, &raw); err != nil {
 		return nil, err
 	}
 	var issues []error
-	for _, name := range reviewAngleNames {
-		issues = append(issues, dropUnreadableReviewedFiles(name, raw[name])...)
+	decoded := make(map[string]bugAngle, len(raw))
+	for name, packet := range raw {
+		angle, angleIssues, err := decodeReviewAngleForGaps(name, packet)
+		issues = append(issues, angleIssues...)
+		if err != nil {
+			// An unreadable packet earns no credit, but must not hide other angles' gaps.
+			if isReviewAngle(name) {
+				issues = append(issues, fmt.Errorf("angle %s: unreadable packet: %w", name, err))
+			}
+			continue
+		}
+		decoded[name] = angle
 	}
-	data, err := json.Marshal(raw)
+	*angles = decoded
+	return issues, nil
+}
+
+func decodeReviewAngleForGaps(name string, packet json.RawMessage) (bugAngle, []error, error) {
+	var angle bugAngle
+	var fields map[string]json.RawMessage
+	if err := decodeReviewJSON(packet, &fields); err != nil {
+		return angle, nil, err
+	}
+	var issues []error
+	if isReviewAngle(name) {
+		issues = dropUnreadableReviewedFiles(name, fields)
+	}
+	data, err := json.Marshal(fields)
 	if err != nil {
-		return nil, err
+		return angle, issues, err
 	}
-	return issues, decodeReviewJSON(data, angles)
+	return angle, issues, decodeReviewJSON(data, &angle)
 }
 
 func dropUnreadableReviewedFiles(name string, angle map[string]json.RawMessage) []error {

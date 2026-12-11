@@ -1967,6 +1967,15 @@ class HostCarryPlanTest(unittest.TestCase):
             changed = {**unit, 'path': 'leaf-b.md'}
             result, _, _ = self._write(root, repo, scope, scope_file, angles, [changed], 'changed')
             self.assertEqual(result.returncode, 2)  # leaf-a remains uncovered
+            # With leaf-a credited, the proposed reviewed path is dropped: accepted, and only leaf-a is carried.
+            result, _, _ = self._write(root, repo, scope, scope_file, angles, [unit, changed], 'changed-covered')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            saved = json.loads(Path(json.loads(result.stdout)['retained_angles']).read_bytes())
+            self.assertEqual(saved['a']['carried_units'], [unit])
+            # A unit whose path is not a string is refused cleanly, not with a traceback.
+            result, _, _ = self._write(root, repo, scope, scope_file, angles, [{**unit, 'path': ['leaf-a.md']}], 'nonstring')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('Traceback', result.stderr)
             result, _, _ = self._write(root, repo, scope, scope_file, angles, [{**unit, 'predecessor_commit': 'c' * 40}], 'other')
             self.assertEqual(result.returncode, 2)
 

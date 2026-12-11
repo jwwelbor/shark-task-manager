@@ -10,7 +10,7 @@ import (
 func TestTC003DecodeRejectsEquivalentMemberSpellings(t *testing.T) {
 	for name, extra := range map[string]string{
 		"outer member": `"Gate_Result":{"schema_version":1,"summary":"s"}`,
-		"escaped":      `"gate_result":null`,
+		"escaped":      `"gate\u005fresult":null`,
 		"kelvin":       `"` + "K" + `ind":"final"`,
 		"nested":       `"evidence":[{"kind":"a","Kind":"b"}]`,
 	} {

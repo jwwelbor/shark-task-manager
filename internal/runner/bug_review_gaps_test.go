@@ -52,3 +52,15 @@ func TestTC005UnreadableSuccessorDeltaKeepsEveryKnowableGap(t *testing.T) {
 	require.ErrorContains(t, err, "decode predecessor comparison")
 	require.ErrorContains(t, err, `coverage incomplete: missing "two.go"`)
 }
+
+// A mistyped non-path member of one angle must not hide the path gaps of the
+// others or of that angle itself.
+func TestGapEnumerationSurvivesNonPathAngleFieldErrors(t *testing.T) {
+	scope := bugCandidateScope{ChangedFiles: reviewGitPaths{"leaf-a.md", "leaf-b.md"}}
+	packet := []byte(`{"a":{"cross_file_fresh":"yes","reviewed_files":[]},"b":"not an object","c":{"reviewed_files":["leaf-a.md"]}}`)
+	err := validateBugReviewAnglesWith(packet, scope, &bugReviewDecisionIndex{byFinding: map[bugFindingKey]bugReviewDecision{}}, "PASS", nil)
+	require.Error(t, err)
+	for _, want := range []string{"angle a: unreadable packet", "angle b: unreadable packet", `angle a: coverage incomplete: missing "leaf-a.md"`, `angle b: coverage incomplete: missing "leaf-b.md"`, `angle c: coverage incomplete: missing "leaf-b.md"`} {
+		require.Contains(t, err.Error(), want)
+	}
+}
