@@ -31,3 +31,8 @@ func TestTC001RetainedReadersRejectEquivalentMemberSpellings(t *testing.T) {
 		})
 	}
 }
+
+func TestTC003OperationDigestRejectsCollapsibleMembers(t *testing.T) {
+	_, err := ComputeOperationDigest("B001", "bug", "qa", "qa", []byte(`{"kind":"final","kind":"progress"}`))
+	require.ErrorContains(t, err, "JSON member")
+}

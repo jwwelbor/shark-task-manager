@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/jwwelbor/shark-task-manager/internal/checkout"
+	"github.com/jwwelbor/shark-task-manager/internal/jsonguard"
 )
 
 // ComputeOperationDigest computes the REQ-F-003 operation digest: SHA-256
@@ -21,7 +22,7 @@ import (
 // internal/gateresult.
 func ComputeOperationDigest(entityKey, entityType, sourceStatus, gate string, envelope json.RawMessage) (string, error) {
 	var envelopeValue interface{}
-	if err := json.Unmarshal(envelope, &envelopeValue); err != nil {
+	if err := jsonguard.Unmarshal(envelope, &envelopeValue); err != nil {
 		return "", fmt.Errorf("gaterun: decode envelope for digest: %w", err)
 	}
 

@@ -29,9 +29,11 @@ func (e *DuplicateMemberError) Error() string {
 
 // Unmarshal is json.Unmarshal for evidence: it refuses ambiguous members first.
 func Unmarshal(data []byte, target any) error {
-	if err := CheckMembers(data); err != nil {
+	var duplicate *DuplicateMemberError
+	if err := CheckMembers(data); errors.As(err, &duplicate) || errors.Is(err, ErrTooDeep) {
 		return err
 	}
+	// Malformed input is reported with json.Unmarshal's own error.
 	return json.Unmarshal(data, target)
 }
 

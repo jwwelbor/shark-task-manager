@@ -4,13 +4,13 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/jsonguard"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
@@ -91,7 +91,7 @@ func parseQuestionResponseHandoff(stdout string) (QuestionResponseHandoff, error
 		}
 		var handoff QuestionResponseHandoff
 		body := strings.TrimSpace(strings.TrimPrefix(line, questionResponseHandoffPrefix))
-		if err := json.Unmarshal([]byte(body), &handoff); err != nil {
+		if err := jsonguard.Unmarshal([]byte(body), &handoff); err != nil {
 			return QuestionResponseHandoff{}, fmt.Errorf("invalid Question response handoff: %w", err)
 		}
 		if strings.TrimSpace(handoff.Summary) == "" || strings.TrimSpace(handoff.EvidencePointer) == "" {

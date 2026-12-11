@@ -16,6 +16,10 @@ func TestTC004SiblingSnapshotsCarryOnlyExplicitUnchangedUnit(t *testing.T) {
 	tc004SiblingSnapshots(t, "carry")
 }
 
+func TestTC004AmbiguousPredecessorCoverageCarriesNothing(t *testing.T) {
+	tc004SiblingSnapshots(t, "ambiguous")
+}
+
 func TestTC005MixedAngleCountsPathFreshOnce(t *testing.T) {
 	tc004SiblingSnapshots(t, "reopened")
 }
@@ -52,6 +56,9 @@ func tc004SiblingSnapshots(t *testing.T, mode string) {
 		tc005ReopenAngleInput(t, unitFile)
 	}
 	tc005SelectDirectInspection(t, mode, tools)
+	if tc004AssertAmbiguousSeedCarriesNothing(t, f, mode, tools, skill, paths, unitFile, firstDir) {
+		return
+	}
 	result := filepath.Join(t.TempDir(), "second.json")
 	previewPath := filepath.Join(t.TempDir(), "preview.json")
 	tc004RunProvider(t, f, tools, skill, paths, unitFile, result, "pass", previewPath)
@@ -65,10 +72,44 @@ func tc004SiblingSnapshots(t *testing.T, mode string) {
 	f.shark("claim", "B001", "--session", "qa-sibling", "--by", "test")
 	tc005AssertAppliedPacket(t, secondDir, second, mode)
 	tc004CheckCapturedReceiptIntegrity(t, f, firstDir, secondDir, result, second.CandidateRoot, "qa-sibling")
-	qa := exec.Command(f.binary, "run", "B001", "--apply-result", result, "--run-id", "tc004-qa", "--session", "qa-sibling", "--workdir", second.CandidateRoot, "--db", f.dbPath, "--json")
+	tc004ApplyQA(t, f, result, second.CandidateRoot)
+}
+
+func tc004ApplyQA(t *testing.T, f *bugPlanApprovalFixture, result, workdir string) {
+	t.Helper()
+	qa := exec.Command(f.binary, "run", "B001", "--apply-result", result, "--run-id", "tc004-qa", "--session", "qa-sibling", "--workdir", workdir, "--db", f.dbPath, "--json")
 	qa.Dir = f.project
-	qaOut, err := qa.CombinedOutput()
-	require.NoError(t, err, string(qaOut))
+	out, err := qa.CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
+// A predecessor record that two readers could read differently seeds no carry.
+func tc004AssertAmbiguousSeedCarriesNothing(t *testing.T, f *bugPlanApprovalFixture, mode, tools, skill, paths, units, firstDir string) bool {
+	t.Helper()
+	if mode != "ambiguous" {
+		return false
+	}
+	path := filepath.Join(firstDir, "review-coverage.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &fields))
+	require.Contains(t, fields, "run_id")
+	ambiguous := `{"RUN_ID":` + string(fields["run_id"]) + "," + strings.TrimPrefix(strings.TrimSpace(string(data)), "{")
+	require.NoError(t, os.Chmod(path, 0600))
+	require.NoError(t, os.WriteFile(path, []byte(ambiguous), 0600))
+	preview := filepath.Join(t.TempDir(), "preview.json")
+	tc004RunProvider(t, f, tools, skill, paths, units, filepath.Join(t.TempDir(), "second.json"), "pass", preview)
+	_, second := tc004FindCapture(t, f.project, filepath.Base(firstDir))
+	t.Cleanup(func() { tc004RemoveSnapshot(f.project, second.CandidateRoot) })
+	out, err := os.ReadFile(preview)
+	require.NoError(t, err)
+	var got struct {
+		CarriedCount int `json:"carried_count"`
+	}
+	require.NoError(t, json.Unmarshal(out, &got))
+	require.Zero(t, got.CarriedCount)
+	return true
 }
 
 func tc005FirstPreview(t *testing.T, mode string) string {

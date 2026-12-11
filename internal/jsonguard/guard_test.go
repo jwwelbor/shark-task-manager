@@ -16,7 +16,6 @@ var rawDecodeExemptions = map[string]string{
 	"gateresult/gateresult.go#Decode":                           "typed decode after CheckMembers",
 	"workercontrol/envelope.go#Decode":                          "typed decode after CheckMembers",
 	"workercontrol/envelope.go#validateOpaqueJSON":              "untyped value of an envelope already checked whole",
-	"gaterun/digest.go#ComputeOperationDigest":                  "untyped value; no case-insensitive field matching",
 	"gatepersist/coordinator_transition.go#writeNote":           "untyped value of an envelope already checked whole",
 	"gatepersist/summary_provenance.go#VerifySummaryProvenance": "parent-written note metadata into a map",
 	"gatepersist/reconcile.go#decodeMetadata":                   "parent-written note metadata into a map",

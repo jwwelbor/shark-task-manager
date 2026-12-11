@@ -11,7 +11,7 @@ import (
 )
 
 // rawDecodeExemptions lists the functions that may call encoding/json decoding
-// directly, each because its input is not reviewer- or parent-supplied evidence.
+// directly, each because its input cannot be read two ways.
 var rawDecodeExemptions = map[string]string{
 	"bug_review_json.go#decodeStrict":                         "the strict helper itself",
 	"bug_review_active_event.go#activeBoundSummaryProvenance": "parent-written database note metadata",
@@ -26,11 +26,18 @@ var rawDecodeExemptions = map[string]string{
 	"bug_candidate.go#UnmarshalJSON":                          "nested value of a scope already checked whole",
 	"bug_candidate_paths.go#parseCandidatePaths":              "string array only; objects cannot decode",
 	"bug_git_paths.go#UnmarshalJSON":                          "string array only; objects cannot decode",
+	"claude_envelope.go#decodeClaudeEnvelope":                 "exact-case key switch that refuses duplicates",
+	"claude_envelope.go#decodeClaudeValues":                   "scalar decode of members already split by key",
+	"rework_evidence.go#gateEvidenceDigest":                   "envelope of an applied gate result, checked whole at ingestion",
+	"rework_evidence.go#normalizeGateResult":                  "re-decode of parent-encoded canonical JSON",
+	"rework_evidence.go#withoutOutcomeToken":                  "map decode of a reply whose outcome line recommendedOutcome accepted",
+	"rework_blocker_history.go#decodeGateSummary":             "parent-written database note metadata",
+	"rework_window.go#isGateSummaryNote":                      "parent-written database note metadata",
 }
 
 // A decode that skips the helper silently collapses duplicate members.
 func TestTC003ReviewEvidenceDecodesRejectDuplicateMembers(t *testing.T) {
-	files, err := filepath.Glob("bug_*.go")
+	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.Contains(t, files, "bug_review_preview_units.go")
 	used := map[string]bool{}

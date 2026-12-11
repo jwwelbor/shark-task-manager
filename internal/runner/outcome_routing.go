@@ -3,12 +3,12 @@
 package runner
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/jwwelbor/shark-task-manager/internal/jsonguard"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
@@ -140,7 +140,7 @@ func outcomeFromFinalJSON(stdout string) (string, bool, error) {
 	var body struct {
 		Outcome string `json:"outcome"`
 	}
-	if err := json.Unmarshal([]byte(lastNonEmpty), &body); err != nil {
+	if err := jsonguard.Unmarshal([]byte(lastNonEmpty), &body); err != nil {
 		return "", false, &invalidOutcomeJSONError{cause: err}
 	}
 	// Report as specified even when empty, matching the text-line
