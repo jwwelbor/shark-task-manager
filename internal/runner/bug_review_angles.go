@@ -136,8 +136,9 @@ func validateBugReviewAngle(name string, angle bugAngle, scope bugCandidateScope
 	return nil
 }
 func verifyDeclaredReviewPaths(inspected, required []string) error {
+	var gaps []error
 	if inspected == nil {
-		return fmt.Errorf("reviewed_files missing")
+		gaps = append(gaps, fmt.Errorf("reviewed_files missing"))
 	}
 	seen := make(map[string]bool, len(inspected))
 	for _, path := range inspected {
@@ -146,7 +147,6 @@ func verifyDeclaredReviewPaths(inspected, required []string) error {
 		}
 		seen[path] = true
 	}
-	var gaps []error
 	for _, path := range required {
 		if !seen[path] {
 			gaps = append(gaps, reviewGap(path, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))))

@@ -22,6 +22,7 @@ type activeReviewEvent struct {
 
 type activeReviewFindings struct {
 	impacts       map[activeFindingKey]reviewGitPaths
+	impactPaths   map[string]bool
 	unknown       bool
 	unknownReason string
 	bounded       map[string]bool
@@ -39,6 +40,7 @@ func (s *activeReviewFindings) observe(event activeReviewEvent) error {
 	if err != nil {
 		return err
 	}
+	s.impactPaths = nil
 	s.clearResolved(event, present)
 	for key, paths := range additions {
 		s.impacts[key] = append(s.impacts[key], paths...)
@@ -58,23 +60,20 @@ func (s *activeReviewFindings) requireUnaffected(unit bugCarriedUnit) error {
 			}
 		}
 	}
-	for _, impact := range s.impacts {
-		for _, path := range impact {
-			if targets[path] {
-				return fmt.Errorf("review finding affects %q", path)
+	if s.impactPaths == nil {
+		s.impactPaths = make(map[string]bool)
+		for _, impact := range s.impacts {
+			for _, path := range impact {
+				s.impactPaths[path] = true
 			}
 		}
 	}
-	return nil
-}
-
-func freshReviewPrimary(pred *bugPredecessor, path string) bool {
-	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
-		if pred.inspectedDirectly(name, bugCarriedUnit{Path: reviewGitPath(path)}) != nil {
-			return false
+	for path := range targets {
+		if s.impactPaths[path] {
+			return fmt.Errorf("review finding affects %q", path)
 		}
 	}
-	return true
+	return nil
 }
 
 func activeFindingAdditions(findings []bugReviewDecision) (map[activeFindingKey]bool, map[activeFindingKey]reviewGitPaths, error) {

@@ -22,6 +22,12 @@ func TestTC005AdmissionRejectsDuplicateAndOverlappingCarry(t *testing.T) {
 	}
 }
 
+func TestTC005AdmissionReportsEveryPathForMissingReviewedFiles(t *testing.T) {
+	for _, mode := range []string{"missing-list", "missing-mixed", "missing-two-angles"} {
+		t.Run(mode, func(t *testing.T) { tc005AdmissionRejection(t, mode) })
+	}
+}
+
 func tc005AdmissionRejection(t *testing.T, mode string) {
 	f := prepareTC001CompleteReview(t)
 	for _, name := range []string{"other.go", "impact.go"} {
@@ -68,6 +74,12 @@ func tc005AdmissionRejection(t *testing.T, mode string) {
 func tc005InvalidPacket(mode string) (string, string) {
 	end := "\nangle,decision=encode(angles),encode(decisions)"
 	switch mode {
+	case "missing-list":
+		return "del angles['a']['reviewed_files']; angles['a']['carried_units']=[]" + end, "angle a: coverage incomplete: missing \"candidate.go\"\nangle a: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle a: coverage incomplete: missing \"impact.go\"\nangle a: coverage incomplete: missing \"other.go\"\nangle a: reviewed_files missing"
+	case "missing-mixed":
+		return "del angles['a']['reviewed_files']" + end, "angle a: coverage incomplete: missing \"candidate.go\"\nangle a: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle a: coverage incomplete: missing \"impact.go\"\nangle a: reviewed_files missing"
+	case "missing-two-angles":
+		return "del angles['a']['reviewed_files']; del angles['b']['reviewed_files']" + end, "angle a: coverage incomplete: missing \"candidate.go\"\nangle b: coverage incomplete: missing \"candidate.go\"\nangle a: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle b: coverage incomplete: missing \"docs/plan/bugs/B001.repair-plan.md\"\nangle a: coverage incomplete: missing \"impact.go\"\nangle b: coverage incomplete: missing \"impact.go\"\nangle a: reviewed_files missing\nangle b: reviewed_files missing"
 	case "duplicate":
 		return "angles['a']['carried_units'].append(angles['a']['carried_units'][0])" + end, `angle a: carried unit "other.go" is duplicated`
 	case "overlap":

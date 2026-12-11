@@ -44,11 +44,16 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 		}
 	}
 	verify := credit.verifier(ctx, req, scope, proposed, capture)
+	manifest := pathSet(scope.ChangedFiles)
+	changed := map[string]bool{}
+	if delta != nil {
+		changed = pathSet(delta.ChangedFiles)
+	}
 	reopened := make(map[string]bool)
 	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
 		for _, path := range scope.ChangedFiles {
 			unit, proposed := units[angle][path]
-			reason := previewUnitReason(angle, path, unit, proposed, seed, delta, scope, verify, unavailableReason)
+			reason := previewUnitReason(angle, unit, proposed, seed, delta, manifest, changed, verify, unavailableReason)
 			item := ReviewPreviewUnit{Path: path, Angle: angle, Disposition: "fresh", Reason: reason}
 			if reason == "" {
 				item.Disposition = "carried"
@@ -81,7 +86,7 @@ func countPreviewPaths(result *ReviewPreview, paths []string) {
 	}
 }
 
-func previewUnitReason(angle, path string, unit bugCarriedUnit, proposed bool, seed *reviewPredecessorSeed, delta *bugSuccessorDelta, scope bugCandidateScope, verify bugUnitVerifier, unavailableReason string) string {
+func previewUnitReason(angle string, unit bugCarriedUnit, proposed bool, seed *reviewPredecessorSeed, delta *bugSuccessorDelta, manifest, changed map[string]bool, verify bugUnitVerifier, unavailableReason string) string {
 	if !proposed {
 		return "no declared closed inputs"
 	}
@@ -91,7 +96,7 @@ func previewUnitReason(angle, path string, unit bugCarriedUnit, proposed bool, s
 	if unit.Version != 2 || unit.PredecessorRun != seed.RunID || unit.PredecessorOperation != seed.OperationDigest {
 		return "predecessor identity differs"
 	}
-	if err := checkCarriedShape(unit, delta, pathSet(scope.ChangedFiles), pathSet(delta.ChangedFiles)); err != nil {
+	if err := checkCarriedShape(unit, delta, manifest, changed); err != nil {
 		return err.Error()
 	}
 	if err := verify(angle, unit); err != nil {

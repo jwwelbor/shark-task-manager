@@ -23,7 +23,7 @@ func (c *bugCredit) activeReviewBoundEvent(ctx context.Context, req gatepersist.
 	if err != nil {
 		return activeReviewEvent{}, err
 	}
-	summary, err := intervalSummary(notes, match)
+	summary, err := c.indexedSummary(notes, match, false)
 	if err != nil {
 		return activeReviewEvent{}, err
 	}
@@ -38,7 +38,7 @@ func (c *bugCredit) activeReviewBoundEvent(ctx context.Context, req gatepersist.
 	if err != nil {
 		return activeReviewEvent{}, fmt.Errorf("%s/%s: %w", summary.Gate, summary.RunID, err)
 	}
-	if err := activeBoundSummaryProvenance(dir, data, summary, notes); err != nil {
+	if err := activeBoundSummaryProvenance(dir, data, summary, c.notesForSummary(notes, summary)); err != nil {
 		return activeReviewEvent{}, err
 	}
 	return c.activeReviewAppliedResult(ctx, req, summary, dir, data)

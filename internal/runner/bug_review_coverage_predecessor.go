@@ -88,23 +88,18 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 
 func (c *bugCredit) failedCoverageHistory(ctx context.Context, req gatepersist.Request, unit bugCarriedUnit) (bugApprovalNote, *models.EntityHistory, error) {
 	var empty bugApprovalNote
-	notes, err := c.notes.ListNotes(ctx, req.EntityType, req.EntityKey, []string{"review"})
+	index, err := c.reviewHistory(ctx, req)
 	if err != nil {
 		return empty, nil, err
 	}
-	history, err := c.history.GetHistory(ctx, req.EntityType, req.EntityKey)
-	if err != nil {
-		return empty, nil, err
-	}
-	for _, note := range notes {
+	for _, note := range index.reviews {
 		meta, ok := failedCoverageNote(note, unit)
 		if !ok {
 			continue
 		}
-		for _, entry := range history {
-			if entry != nil && entry.Notes != nil && *entry.Notes == gatepersist.BoundTransitionReason(meta.Gate, meta.Outcome, meta.RunID, meta.Digest) {
-				return meta, entry, nil
-			}
+		entries := index.byReason[gatepersist.BoundTransitionReason(meta.Gate, meta.Outcome, meta.RunID, meta.Digest)]
+		if len(entries) > 0 {
+			return meta, entries[0], nil
 		}
 	}
 	return empty, nil, fmt.Errorf("validated coverage receipt is unavailable")

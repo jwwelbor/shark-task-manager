@@ -20,14 +20,11 @@ import (
 // requireResumeBoundary joins the F02 decision note to its audit history entry;
 // note IDs and history IDs belong to different sequences and cannot be compared.
 func (c *bugCredit) requireResumeBoundary(ctx context.Context, req gatepersist.Request, pred *models.EntityHistory) error {
-	notes, err := c.notes.ListNotes(ctx, req.EntityType, req.EntityKey, []string{"review", "review-finding", "decision"})
+	index, err := c.reviewHistory(ctx, req)
 	if err != nil {
 		return fmt.Errorf("resume history unavailable: %w", err)
 	}
-	history, err := c.history.GetHistory(ctx, req.EntityType, req.EntityKey)
-	if err != nil {
-		return fmt.Errorf("resume history unavailable: %w", err)
-	}
+	notes, history := index.notes, index.history
 	cutoff, err := c.intervalCutoff(history, notes)
 	if err != nil {
 		return err
@@ -47,14 +44,14 @@ func (c *bugCredit) checkResumeNotes(req gatepersist.Request, pred *models.Entit
 		if !ok {
 			continue
 		}
-		audit, err := resumeAudit(note, marker, history)
+		audit, err := resumeAudit(note, marker, c.historyForReason(history, note.Content))
 		if err != nil {
 			return err
 		}
 		if c.afterCutoff(audit.ID) {
 			continue
 		}
-		if unreviewedSummary(notes, marker.AuthorizesThroughNoteID, note.ID) != 0 {
+		if c.hasUnreviewedSummary(notes, marker.AuthorizesThroughNoteID, note.ID) {
 			return fmt.Errorf("resume history has unreviewed evidence")
 		}
 		if audit.ID > pred.ID {
@@ -97,14 +94,11 @@ func (c *bugCredit) requireUnaffected(ctx context.Context, req gatepersist.Reque
 	if err := c.requireResumeBoundary(ctx, req, pred); err != nil {
 		return err
 	}
-	entries, err := c.history.GetHistory(ctx, req.EntityType, req.EntityKey)
+	index, err := c.reviewHistory(ctx, req)
 	if err != nil {
 		return fmt.Errorf("review interval unavailable: %w", err)
 	}
-	notes, err := c.notes.ListNotes(ctx, req.EntityType, req.EntityKey, []string{"review"})
-	if err != nil {
-		return fmt.Errorf("review interval notes unavailable: %w", err)
-	}
+	entries, notes := index.history, index.reviews
 	if err := c.verifyIntervalSummaries(ctx, req, pred, entries, notes, plan); err != nil {
 		return err
 	}
@@ -185,7 +179,7 @@ func validIntervalState(state *gaterun.OperationState, req gatepersist.Request, 
 }
 
 func (c *bugCredit) verifyIntervalEvent(ctx context.Context, req gatepersist.Request, entry *models.EntityHistory, notes []*models.EntityNote, match []string, plan string) error {
-	summary, err := intervalSummary(notes, match)
+	summary, err := c.indexedSummary(notes, match, true)
 	if err != nil {
 		return err
 	}
@@ -314,11 +308,11 @@ func checkIntervalPlan(ctx context.Context, req gatepersist.Request, dir string,
 // verifyIntervalSummaries detects applied operations that have no joinable
 // transition. Pending operations are infrastructure retries, not history.
 func (c *bugCredit) verifyIntervalSummaries(ctx context.Context, req gatepersist.Request, pred *models.EntityHistory, entries []*models.EntityHistory, notes []*models.EntityNote, plan string) error {
-	first, err := intervalNoteBoundary(pred, notes)
+	first, err := c.indexedBoundary(pred, notes, true)
 	if err != nil {
 		return err
 	}
-	last, err := c.intervalCutoff(entries, notes)
+	last, err := c.intervalCutoff(entries, notes, true)
 	if err != nil {
 		return err
 	}
@@ -350,9 +344,16 @@ func inNoteInterval(note *models.EntityNote, first, last int64) bool {
 	return note != nil && note.Metadata != nil && note.ID > first && (last == 0 || note.ID <= last)
 }
 
-func (c *bugCredit) intervalCutoff(entries []*models.EntityHistory, notes []*models.EntityNote) (int64, error) {
+func (c *bugCredit) intervalCutoff(entries []*models.EntityHistory, notes []*models.EntityNote, reviewsOnly ...bool) (int64, error) {
 	if c.endID == 0 {
 		return 0, nil
+	}
+	if c.historyIndex != nil {
+		entry := c.historyIndex.byID[c.endID]
+		if entry == nil {
+			return 0, fmt.Errorf("review cutoff is unbound")
+		}
+		return c.indexedBoundary(entry, notes, len(reviewsOnly) > 0 && reviewsOnly[0])
 	}
 	for _, entry := range entries {
 		if entry != nil && entry.ID == c.endID {
@@ -360,6 +361,13 @@ func (c *bugCredit) intervalCutoff(entries []*models.EntityHistory, notes []*mod
 		}
 	}
 	return 0, fmt.Errorf("review cutoff is unbound")
+}
+
+func (c *bugCredit) indexedBoundary(entry *models.EntityHistory, notes []*models.EntityNote, reviewsOnly bool) (int64, error) {
+	if c.historyIndex != nil {
+		return c.historyIndex.boundary(entry, reviewsOnly)
+	}
+	return intervalNoteBoundary(entry, notes)
 }
 
 func intervalBoundaryMatch(entry *models.EntityHistory) ([]string, error) {
@@ -436,7 +444,7 @@ func (c *bugCredit) requireSummaryTransition(ctx context.Context, req gatepersis
 		return fmt.Errorf("summary operation state invalid")
 	}
 	reason := gatepersist.BoundTransitionReason(summary.Gate, summary.Outcome, summary.RunID, summary.Digest)
-	for _, entry := range entries {
+	for _, entry := range c.historyForReason(entries, reason) {
 		if hasHistoryReason(entry, reason) {
 			return nil
 		}

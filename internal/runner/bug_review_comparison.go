@@ -103,6 +103,7 @@ func (c *reviewComparison) entries(tree string) (map[string]string, error) {
 	entries := map[string]string{}
 	c.trees[tree] = entries
 	c.treeReads++
+	observeReviewWork(c.ctx, reviewWorkEvent{kind: "tree-read", run: c.req.RunID, phase: c.req.Gate, tree: tree})
 	if !validGitHash(tree) {
 		c.treeErrors[tree] = fmt.Errorf("invalid tree identity")
 		return entries, c.treeErrors[tree]

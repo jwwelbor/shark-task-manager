@@ -16,6 +16,7 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	if !c.captureDispatchEnabled(stage) {
 		return stage, input, nil
 	}
+	ctx = context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview")
 	if c.approvedBugPlan == nil {
 		return stage, input, fmt.Errorf("capture requires parent-approved repair plan")
 	}
@@ -32,7 +33,8 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 		return stage, input, fmt.Errorf("capture requires approved review baseline")
 	}
 	hash := sha256.Sum256(plan.Bytes)
-	seed := c.dispatchPredecessorSeed(ctx, stage, baseline, fmt.Sprintf("%x", hash), source)
+	credit := c.dispatchReviewCredit()
+	seed := c.dispatchPredecessorSeed(ctx, stage, baseline, fmt.Sprintf("%x", hash), source, credit)
 	capture, err := prepareParentReviewCapture(ctx, parentCaptureRequest{ProjectRoot: stage.opts.ProjectRoot, WorkingDir: source, SkillDir: os.Getenv("DEEP_REVIEW_SKILL_DIR"), PathsFile: stage.opts.CandidatePathsFile, UnitsFile: stage.opts.ReviewUnitsFile, RunID: gateStageRunID(stage.opts.RunID, stage.key, stage.stageN), EntityKey: stage.key, SessionID: stage.opts.SessionID, Baseline: baseline, PlanDigest: fmt.Sprintf("%x", hash), Predecessor: seed})
 	if err != nil {
 		return stage, input, err
@@ -41,7 +43,7 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	if err != nil {
 		return stage, input, err
 	}
-	previewPath, err := c.prepareDispatchPreview(ctx, stage, capture)
+	previewPath, err := c.prepareDispatchPreview(ctx, stage, capture, credit)
 	if err != nil {
 		return stage, input, err
 	}
@@ -54,8 +56,8 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	return stage, input, nil
 }
 
-func (c *RunController) prepareDispatchPreview(ctx context.Context, stage spawnStage, capture parentCaptureResult) (string, error) {
-	preview, err := c.previewOrFresh(ctx, stage, capture)
+func (c *RunController) prepareDispatchPreview(ctx context.Context, stage spawnStage, capture parentCaptureResult, credit *bugCredit) (string, error) {
+	preview, err := c.previewOrFresh(ctx, stage, capture, credit)
 	if err != nil {
 		return "", err
 	}
@@ -109,14 +111,21 @@ func validatePreviewPathEncoding(preview *ReviewPreview) error {
 		}
 	}
 	for _, units := range preview.CarryUnits {
-		for _, unit := range units {
-			if !utf8.ValidString(string(unit.Path)) {
-				return fmt.Errorf("preview path is not valid UTF-8")
-			}
-			for _, input := range unit.Inputs {
-				if !utf8.ValidString(input) {
-					return fmt.Errorf("preview input is not valid UTF-8")
-				}
+		if err := validatePreviewUnitEncoding(units); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validatePreviewUnitEncoding(units []bugCarriedUnit) error {
+	for _, unit := range units {
+		if !utf8.ValidString(string(unit.Path)) {
+			return fmt.Errorf("preview path is not valid UTF-8")
+		}
+		for _, input := range unit.Inputs {
+			if !utf8.ValidString(input) {
+				return fmt.Errorf("preview input is not valid UTF-8")
 			}
 		}
 	}
@@ -127,17 +136,18 @@ func (c *RunController) captureDispatchEnabled(stage spawnStage) bool {
 	return stage.opts.EntityType == "bug" && (stage.opts.CandidatePathsFile != "" || os.Getenv("DEEP_REVIEW_SKILL_DIR") != "") && c.workflowSvc.ForLevel("bug").NormalizeStatus(stage.status) == "code_review"
 }
 
-func (c *RunController) captureDispatchPreview(ctx context.Context, stage spawnStage, capture parentCaptureResult) (*ReviewPreview, error) {
+func (c *RunController) captureDispatchPreview(ctx context.Context, stage spawnStage, capture parentCaptureResult, credit *bugCredit) (*ReviewPreview, error) {
 	if c.gateIngest == nil || c.gateIngest.Coordinator == nil {
 		return nil, fmt.Errorf("parent preview readers unavailable")
 	}
-	coord := c.gateIngest.Coordinator
-	wf := c.workflowSvc.ForLevel("bug")
-	return PreviewBugReview(ctx, stage.opts.ProjectRoot, gateStageRunID(stage.opts.RunID, stage.key, stage.stageN), stage.key, coord.NoteReader, coord.History, wf)
+	if credit == nil {
+		return nil, fmt.Errorf("parent preview readers unavailable")
+	}
+	return previewBugReviewWithCredit(ctx, stage.opts.ProjectRoot, gateStageRunID(stage.opts.RunID, stage.key, stage.stageN), stage.key, credit)
 }
 
-func (c *RunController) previewOrFresh(ctx context.Context, stage spawnStage, capture parentCaptureResult) (*ReviewPreview, error) {
-	preview, err := c.captureDispatchPreview(ctx, stage, capture)
+func (c *RunController) previewOrFresh(ctx context.Context, stage spawnStage, capture parentCaptureResult, credit *bugCredit) (*ReviewPreview, error) {
+	preview, err := c.captureDispatchPreview(ctx, stage, capture, credit)
 	if err != nil {
 		return fullFreshCapturePreview(ctx, stage, capture)
 	}

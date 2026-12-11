@@ -69,7 +69,7 @@ func (c *bugCredit) latestReviewSeed(ctx context.Context, req gatepersist.Reques
 	return state.latest, nil
 }
 
-func (c *RunController) dispatchPredecessorSeed(ctx context.Context, stage spawnStage, baseline, plan, source string) *reviewPredecessorSeed {
+func (c *RunController) dispatchReviewCredit() *bugCredit {
 	if c.gateIngest == nil || c.gateIngest.Coordinator == nil {
 		return nil
 	}
@@ -78,12 +78,18 @@ func (c *RunController) dispatchPredecessorSeed(ctx context.Context, stage spawn
 		return nil
 	}
 	wf := c.workflowSvc.ForLevel("bug")
-	credit := &bugCredit{notes: coordinator.NoteReader, history: coordinator.History, normalize: wf.NormalizeStatus, resolve: BugApprovalTargetResolver(wf), route: bugOutcomeResolver(wf)}
+	return &bugCredit{notes: coordinator.NoteReader, history: coordinator.History, normalize: wf.NormalizeStatus, resolve: BugApprovalTargetResolver(wf), route: bugOutcomeResolver(wf)}
+}
+
+func (c *RunController) dispatchPredecessorSeed(ctx context.Context, stage spawnStage, baseline, plan, source string, credit *bugCredit) *reviewPredecessorSeed {
+	if credit == nil {
+		return nil
+	}
 	dir, err := gaterun.RunDir(stage.opts.ProjectRoot, gateStageRunID(stage.opts.RunID, stage.key, stage.stageN))
 	if err != nil {
 		return nil
 	}
-	req := gatepersist.Request{RunDir: dir, EntityKey: stage.key, EntityType: models.EntityTypeBug}
+	req := gatepersist.Request{RunDir: dir, RunID: gateStageRunID(stage.opts.RunID, stage.key, stage.stageN), Gate: "code_review", EntityKey: stage.key, EntityType: models.EntityTypeBug}
 	seed, err := credit.latestReviewSeed(ctx, req, baseline, plan)
 	if err != nil || seed == nil || !seed.Snapshot {
 		return nil

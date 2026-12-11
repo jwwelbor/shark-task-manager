@@ -27,14 +27,14 @@ func (c *bugCredit) activeReviewResumeBoundary(req gatepersist.Request, notes []
 		if !ok {
 			continue
 		}
-		audit, err := resumeAudit(note, marker, history)
+		audit, err := resumeAudit(note, marker, c.historyForReason(history, note.Content))
 		if err != nil {
 			return 0, err
 		}
 		if c.afterCutoff(audit.ID) {
 			continue
 		}
-		if unreviewedSummary(notes, marker.AuthorizesThroughNoteID, note.ID) != 0 {
+		if c.hasUnreviewedSummary(notes, marker.AuthorizesThroughNoteID, note.ID) {
 			return 0, fmt.Errorf("resume history has unreviewed evidence")
 		}
 		if audit.ID > lower {

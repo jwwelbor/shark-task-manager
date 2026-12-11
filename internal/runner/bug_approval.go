@@ -294,6 +294,7 @@ func newBugGateAdmission(notes gatepersist.NoteReader, history gatepersist.Histo
 		if req.EntityType != models.EntityTypeBug {
 			return nil
 		}
+		ctx = newReviewEvaluation(ctx)
 		if err := verifyBugSweepGuards(ctx, req, items); err != nil {
 			return err
 		}
@@ -385,6 +386,7 @@ func verifyBugPriorGate(ctx context.Context, req gatepersist.Request, notes gate
 			return err
 		}
 	}
+	ctx = context.WithValue(ctx, reviewWorkPhaseKey{}, req.Gate)
 	return compareBugApprovalEvidence(ctx, req, data, evidenceRoot, dir, spec, &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: firstBugOutcomeTarget(routes), endID: entry.ID})
 }
 

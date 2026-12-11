@@ -41,10 +41,11 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 	}
 	event.complete, event.findings = true, packet.Findings
 	event.fresh, event.angleFindings = map[string]bool{}, map[activeFindingKey]bool{}
+	indexes := make(map[*bugPredecessor]map[string]reviewInspectionIndex)
 	for _, path := range pred.angles["a"].ReviewedFiles {
-		event.fresh[path] = freshReviewPrimary(pred, path)
+		event.fresh[path] = allAnglesInspected(indexes, pred, path)
 	}
-	event.bounded = boundedFullFreshCoverage(req, pred)
+	event.bounded = boundedFullFreshCoverage(req, pred, indexes)
 	event.fullFresh = event.bounded != nil
 	if err := collectActiveAngleFindings(&event, pred); err != nil {
 		return activeReviewEvent{}, err
@@ -65,13 +66,13 @@ func collectActiveAngleFindings(event *activeReviewEvent, pred *bugPredecessor) 
 	return nil
 }
 
-func boundedFullFreshCoverage(req gatepersist.Request, pred *bugPredecessor) map[string]bool {
+func boundedFullFreshCoverage(req gatepersist.Request, pred *bugPredecessor, indexes map[*bugPredecessor]map[string]reviewInspectionIndex) map[string]bool {
 	selected := boundedCaptureSelection(req, pred)
 	if selected == nil {
 		return nil
 	}
 	required := append(append([]string{}, pred.scope.ChangedFiles...), selected...)
-	if !allAnglesFresh(pred, required) {
+	if !allAnglesFresh(pred, required, indexes) {
 		return nil
 	}
 	return pathSet(required)
@@ -97,14 +98,14 @@ func boundedCaptureSelection(req gatepersist.Request, pred *bugPredecessor) []st
 	return selected
 }
 
-func allAnglesFresh(pred *bugPredecessor, required []string) bool {
+func allAnglesFresh(pred *bugPredecessor, required []string, indexes map[*bugPredecessor]map[string]reviewInspectionIndex) bool {
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		angle, found := pred.angles[name]
 		if !found || !angle.CrossFileFresh || len(angle.CarriedUnits) != 0 {
 			return false
 		}
 		for _, path := range required {
-			if pred.inspectedDirectly(name, bugCarriedUnit{Path: reviewGitPath(path)}) != nil {
+			if indexedDirectInspection(indexes, pred, name, bugCarriedUnit{Path: reviewGitPath(path)}) != nil {
 				return false
 			}
 		}

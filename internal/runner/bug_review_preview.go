@@ -40,12 +40,17 @@ func PreviewBugReview(ctx context.Context, root, run, key string, notes gatepers
 	if notes == nil || history == nil || wf == nil {
 		return nil, fmt.Errorf("preview history is unavailable")
 	}
+	ctx = context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview")
+	credit := &bugCredit{notes: notes, history: history, normalize: wf.NormalizeStatus, resolve: BugApprovalTargetResolver(wf), route: bugOutcomeResolver(wf)}
+	return previewBugReviewWithCredit(ctx, root, run, key, credit)
+}
+
+func previewBugReviewWithCredit(ctx context.Context, root, run, key string, credit *bugCredit) (*ReviewPreview, error) {
 	capture, err := loadPreviewCapture(ctx, root, run, key)
 	if err != nil {
 		return nil, err
 	}
 	req, scope, data, receipt, units := capture.req, capture.scope, capture.data, capture.receipt, capture.units
-	credit := &bugCredit{notes: notes, history: history, normalize: wf.NormalizeStatus, resolve: BugApprovalTargetResolver(wf), route: bugOutcomeResolver(wf)}
 	seed, seedErr := credit.latestReviewSeed(ctx, req, scope.BaseCommit, scope.RepairPlanSHA256)
 	reason := "validated predecessor unavailable"
 	if errors.Is(seedErr, errReviewPredecessorPlan) || errors.Is(seedErr, errReviewForcedHistory) {

@@ -39,13 +39,16 @@ func TestFreshPrimaryRequiresAllSixDirectInspections(t *testing.T) {
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		pred.angles[name] = bugAngle{ReviewedFiles: reviewGitPaths{"a.go"}}
 	}
-	require.True(t, freshReviewPrimary(pred, "a.go"))
+	indexes := func() map[*bugPredecessor]map[string]reviewInspectionIndex {
+		return make(map[*bugPredecessor]map[string]reviewInspectionIndex)
+	}
+	require.True(t, allAnglesInspected(indexes(), pred, "a.go"))
 	angle := pred.angles["a"]
 	angle.CarriedUnits = []bugCarriedUnit{{Path: "a.go"}}
 	pred.angles["a"] = angle
-	require.False(t, freshReviewPrimary(pred, "a.go"))
+	require.False(t, allAnglesInspected(indexes(), pred, "a.go"))
 	delete(pred.angles, "a")
-	require.False(t, freshReviewPrimary(pred, "a.go"))
+	require.False(t, allAnglesInspected(indexes(), pred, "a.go"))
 }
 
 func TestActiveReviewUnknownBarrierNeedsCompleteFullFreshReview(t *testing.T) {

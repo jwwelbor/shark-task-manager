@@ -50,7 +50,12 @@ type bugCredit struct {
 	// endID bounds the review interval at historical QA replay: the accepted
 	// successor's own code-review transition. Zero means the interval runs to
 	// the latest history entry.
-	endID int64
+	endID               int64
+	historyIndex        *reviewHistoryIndex
+	historyIndexErr     error
+	activeHistory       *activeReviewFindings
+	activeHistoryErr    error
+	activeHistoryLoaded bool
 }
 
 func decodeBugSuccessorDelta(scope bugCandidateScope) (*bugSuccessorDelta, error) {
@@ -181,12 +186,14 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 	if !c.hasParentReaders() {
 		return nil
 	}
+	c = c.evaluationCredit(len(preloaded) != 0)
 	delta, err := decodeBugSuccessorDelta(scope)
 	if err != nil || delta == nil {
 		return nil
 	}
 	memo := make(map[string]*bugPredecessor)
 	failed := make(map[string]error)
+	inspections := make(map[*bugPredecessor]map[string]reviewInspectionIndex)
 	comparison := newReviewComparison(ctx, req, scope, units)
 	comparison.usePreview(preloaded)
 	return func(angle string, unit bugCarriedUnit) error {
@@ -206,7 +213,7 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 		if err := pred.checkV2FindingImpact(unit, scope); err != nil {
 			return err
 		}
-		if err := pred.inspectedDirectly(angle, unit); err != nil {
+		if err := indexedDirectInspection(inspections, pred, angle, unit); err != nil {
 			return err
 		}
 		return comparison.sameEntries(delta.PredecessorTree, scope.CandidateTree, append([]string{string(unit.Path)}, unit.Inputs...), unit.Version == 2)
@@ -217,6 +224,9 @@ func (c *bugCredit) memoizedPredecessor(ctx context.Context, req gatepersist.Req
 	key := fmt.Sprintf("%d/%s/%s", unit.Version, unit.PredecessorRun, unit.PredecessorOperation)
 	if err, found := failed[key]; found {
 		return nil, err
+	}
+	if !hasReviewPredecessor(memo, unit) {
+		observeReviewWork(ctx, reviewWorkEvent{kind: "predecessor-load", run: req.RunID, phase: req.Gate, operation: unit.PredecessorOperation, cutoff: c.endID})
 	}
 	pred, err := c.predecessorForVersion(ctx, req, unit, memo)
 	if err != nil {
@@ -259,24 +269,6 @@ type bugPredecessor struct {
 func (p *bugPredecessor) matchesDelta(scope bugCandidateScope, delta *bugSuccessorDelta) error {
 	if p.scope.CandidateCommit != delta.PredecessorCommit || p.scope.CandidateTree != delta.PredecessorTree || p.scope.BaseCommit != scope.BaseCommit {
 		return fmt.Errorf("predecessor receipt does not bind the captured predecessor commit and baseline")
-	}
-	return nil
-}
-
-func (p *bugPredecessor) inspectedDirectly(name string, unit bugCarriedUnit) error {
-	angle, found := p.angles[name]
-	if !found || !angle.CandidateIdentity.matches(p.scope) {
-		return fmt.Errorf("predecessor angle %s is unavailable", name)
-	}
-	for _, carried := range angle.CarriedUnits {
-		if carried.Path == unit.Path {
-			return fmt.Errorf("recursive credit is not allowed")
-		}
-	}
-	for _, path := range append([]string{string(unit.Path)}, unit.Inputs...) {
-		if !pathSet(angle.ReviewedFiles)[path] {
-			return fmt.Errorf("predecessor angle %s has no direct inspection of %q", name, path)
-		}
 	}
 	return nil
 }
@@ -324,21 +316,18 @@ func readBugPredecessorEvidence(_ context.Context, req gatepersist.Request, pare
 // findPredecessorReceipt resolves the unit's run and operation digest against
 // parent-held approval notes and applied history, never by filename order.
 func (c *bugCredit) findPredecessorReceipt(ctx context.Context, req gatepersist.Request, unit bugCarriedUnit) (bugApprovalNote, *models.EntityHistory, error) {
-	entries, err := c.history.GetHistory(ctx, req.EntityType, req.EntityKey)
+	index, err := c.reviewHistory(ctx, req)
 	if err != nil {
 		return bugApprovalNote{}, nil, fmt.Errorf("predecessor history unavailable: %w", err)
 	}
-	notes, err := c.notes.ListNotes(ctx, req.EntityType, req.EntityKey, []string{"review"})
-	if err != nil {
-		return bugApprovalNote{}, nil, fmt.Errorf("predecessor notes unavailable: %w", err)
-	}
 	spec := bugPriorSpec{"code_review", "bug_review_scope"}
-	for _, note := range notes {
+	for _, note := range index.reviews {
 		meta, ok := approvalNoteFor(note, unit)
 		if !ok {
 			continue
 		}
-		for _, entry := range entries {
+		reason := gatepersist.BoundTransitionReason(spec.gate, meta.Outcome, meta.RunID, meta.Digest)
+		for _, entry := range index.byReason[reason] {
 			if matchesBugApprovalHistory(entry, spec, meta, c.normalize, c.resolve) {
 				return meta, entry, nil
 			}
@@ -359,11 +348,11 @@ func approvalNoteFor(note *models.EntityNote, unit bugCarriedUnit) (bugApprovalN
 // non-success outcome role, or a forced transition, occurred before the end of
 // the review interval. Roles come from workflow configuration.
 func (c *bugCredit) requireUninterrupted(ctx context.Context, req gatepersist.Request, pred *models.EntityHistory) error {
-	entries, err := c.history.GetHistory(ctx, req.EntityType, req.EntityKey)
+	index, err := c.reviewHistory(ctx, req)
 	if err != nil {
 		return fmt.Errorf("review interval is unverifiable: %w", err)
 	}
-	for _, entry := range entries {
+	for _, entry := range index.history {
 		if entry == nil || entry.ID <= pred.ID || (c.endID != 0 && entry.ID > c.endID) {
 			continue
 		}

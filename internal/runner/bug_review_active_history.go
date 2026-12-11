@@ -18,19 +18,26 @@ type activeHistoryContext struct {
 	req                       gatepersist.Request
 	notes                     []*models.EntityNote
 	entries                   []*models.EntityHistory
+	index                     *reviewHistoryIndex
 	lower, upper, first, last int64
 }
 
 func (c *bugCredit) activeFindingHistory(ctx context.Context, req gatepersist.Request) (*activeReviewFindings, error) {
-	notes, err := c.notes.ListNotes(ctx, req.EntityType, req.EntityKey, []string{"review", "review-finding", "decision"})
+	if c.activeHistoryLoaded {
+		return c.activeHistory, c.activeHistoryErr
+	}
+	c.activeHistoryLoaded = true
+	c.activeHistory, c.activeHistoryErr = c.loadActiveFindingHistory(ctx, req)
+	return c.activeHistory, c.activeHistoryErr
+}
+
+func (c *bugCredit) loadActiveFindingHistory(ctx context.Context, req gatepersist.Request) (*activeReviewFindings, error) {
+	index, err := c.reviewHistory(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := c.history.GetHistory(ctx, req.EntityType, req.EntityKey)
-	if err != nil {
-		return nil, err
-	}
-	bounds := activeHistoryContext{req: req, notes: notes, entries: entries, upper: c.endID}
+	notes, entries := index.notes, index.history
+	bounds := activeHistoryContext{req: req, notes: notes, entries: entries, index: index, upper: c.endID}
 	bounds.lower, err = c.activeReviewResumeBoundary(req, notes, entries)
 	if err != nil {
 		return nil, err
@@ -39,14 +46,15 @@ func (c *bugCredit) activeFindingHistory(ctx context.Context, req gatepersist.Re
 	if err != nil {
 		return nil, err
 	}
-	bounds.first, err = activeResumeNoteBoundary(req, notes, entries, bounds.lower, bounds.last)
+	bounds.first, err = activeResumeNoteBoundary(req, notes, index, bounds.lower, bounds.last)
 	if err != nil {
 		return nil, err
 	}
+	observeReviewWork(ctx, reviewWorkEvent{kind: "history-fold", run: req.RunID, phase: req.Gate, cutoff: c.endID})
 	return c.foldActiveHistory(ctx, bounds)
 }
 
-func activeResumeNoteBoundary(req gatepersist.Request, notes []*models.EntityNote, entries []*models.EntityHistory, lower, last int64) (int64, error) {
+func activeResumeNoteBoundary(req gatepersist.Request, notes []*models.EntityNote, index *reviewHistoryIndex, lower, last int64) (int64, error) {
 	if lower == 0 {
 		return 0, nil
 	}
@@ -61,7 +69,7 @@ func activeResumeNoteBoundary(req gatepersist.Request, notes []*models.EntityNot
 		if !ok {
 			continue
 		}
-		audit, err := resumeAudit(note, marker, entries)
+		audit, err := resumeAudit(note, marker, index.byReason[note.Content])
 		if err != nil {
 			return 0, err
 		}
@@ -117,7 +125,8 @@ func (c *bugCredit) activeHistorySummary(ctx context.Context, b activeHistoryCon
 	if err != nil || !applied {
 		return activeReviewEvent{}, nil, false, err
 	}
-	match, err := activeHistoryTransition(b.entries, summary)
+	reason := gatepersist.BoundTransitionReason(summary.Gate, summary.Outcome, summary.RunID, summary.Digest)
+	match, err := activeHistoryTransition(b.index.byReason[reason], summary)
 	if err != nil {
 		return activeReviewEvent{}, nil, false, err
 	}
