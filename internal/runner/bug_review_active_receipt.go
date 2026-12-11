@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 
@@ -25,7 +24,7 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 		return event, err
 	}
 	var packet bugReviewDecisions
-	if err := json.Unmarshal(data, &packet); err != nil {
+	if err := decodeReviewJSON(data, &packet); err != nil {
 		return event, err
 	}
 	if packet.ReviewContractVersion == 2 {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -55,7 +54,7 @@ func buildFailedReviewCoverage(ctx context.Context, req gatepersist.Request, cre
 		return record, err
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(scopeData, &scope); err != nil {
+	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return record, err
 	}
 	scope.EntityKey = req.EntityKey
@@ -101,7 +100,7 @@ func failedCoverageRecord(req gatepersist.Request, scope bugCandidateScope, scop
 		return record, err
 	}
 	var packet bugReviewDecisions
-	if err := json.Unmarshal(decisions, &packet); err != nil || (packet.ReviewContractVersion != 2 && packet.ReviewContractVersion != 3) {
+	if err := decodeReviewJSON(decisions, &packet); err != nil || (packet.ReviewContractVersion != 2 && packet.ReviewContractVersion != 3) {
 		return record, fmt.Errorf("failed coverage requires current packet")
 	}
 	if isFailedReview(req) && packet.ReviewContractVersion != 3 {
@@ -178,7 +177,7 @@ func coverageRecordFromEvidence(req gatepersist.Request) (gaterun.ReviewCoverage
 		return empty, err
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(scopeData, &scope); err != nil {
+	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return empty, err
 	}
 	return failedCoverageRecord(req, scope, scopeData)
@@ -295,7 +294,7 @@ func buildSuccessfulReviewCoverage(ctx context.Context, req gatepersist.Request,
 		return record, err
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(scopeData, &scope); err != nil {
+	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return record, err
 	}
 	return failedCoverageRecord(req, scope, scopeData)

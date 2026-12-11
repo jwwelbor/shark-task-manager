@@ -2,9 +2,9 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
@@ -76,20 +76,9 @@ func verifyBugSweepGuards(ctx context.Context, req gatepersist.Request, items Bu
 // verifyOpenSweepLink requires an open sweep to retain its reason and a link
 // to an existing work item whose title or description covers the class.
 func verifyOpenSweepLink(ctx context.Context, req gatepersist.Request, sweep gateresult.DefectClassSweep, items BugWorkItemResolver) error {
-	pointer := sweep.Guard.CounterfactualPointer
-	if !filepath.IsLocal(pointer) {
-		return fmt.Errorf("open sweep link pointer must be project-local")
-	}
-	data, err := readBoundedBugEvidence(bugEvidenceProject(req), pointer, bugEvidenceLimit(""))
+	link, err := readOpenSweepLink(req, sweep)
 	if err != nil {
-		return fmt.Errorf("open sweep link record is unreadable: %w", err)
-	}
-	var link bugOpenSweepLink
-	if err := decodeStrict(data, &link); err != nil {
-		return fmt.Errorf("invalid open sweep link record: %w", err)
-	}
-	if link.Kind != "open_sweep_link" || link.ClassKey != sweep.ClassKey || strings.TrimSpace(link.Reason) == "" || strings.TrimSpace(link.WorkItemKey) == "" {
-		return fmt.Errorf("open sweep link must name its class, reason and work item")
+		return err
 	}
 	if items == nil {
 		return fmt.Errorf("work item %s cannot be resolved: no resolver is configured", link.WorkItemKey)
@@ -102,6 +91,25 @@ func verifyOpenSweepLink(ctx context.Context, req gatepersist.Request, sweep gat
 		return fmt.Errorf("linked work item %s does not cover class %s", link.WorkItemKey, sweep.ClassKey)
 	}
 	return nil
+}
+
+func readOpenSweepLink(req gatepersist.Request, sweep gateresult.DefectClassSweep) (bugOpenSweepLink, error) {
+	var link bugOpenSweepLink
+	pointer := sweep.Guard.CounterfactualPointer
+	if !filepath.IsLocal(pointer) {
+		return link, fmt.Errorf("open sweep link pointer must be project-local")
+	}
+	data, err := readBoundedBugEvidence(bugEvidenceProject(req), pointer, bugEvidenceLimit(""))
+	if err != nil {
+		return link, fmt.Errorf("open sweep link record is unreadable: %w", err)
+	}
+	if err := decodeStrict(data, &link); err != nil {
+		return link, fmt.Errorf("invalid open sweep link record: %w", err)
+	}
+	if link.Kind != "open_sweep_link" || link.ClassKey != sweep.ClassKey || strings.TrimSpace(link.Reason) == "" || strings.TrimSpace(link.WorkItemKey) == "" {
+		return link, fmt.Errorf("open sweep link must name its class, reason and work item")
+	}
+	return link, nil
 }
 
 // verifyBugSweepGuard checks a completed sweep's guard pair. The corrected run
@@ -134,20 +142,25 @@ func checkBugGuardExecution(scopeReq gatepersist.Request, sweep gateresult.Defec
 	if !run.Enabled {
 		return fmt.Errorf("guard was skipped or disabled")
 	}
-	site := false
-	for _, instance := range sweep.Instances {
-		site = site || instance.SitePointer == run.Site
-	}
-	if !site {
+	if !slices.ContainsFunc(sweep.Instances, func(i gateresult.SweepInstance) bool { return i.SitePointer == run.Site }) {
 		return fmt.Errorf("execution record exercises a site outside the sweep")
 	}
+	if err := checkBugGuardOutcomes(run); err != nil {
+		return err
+	}
+	return checkBugGuardCandidate(scopeReq, run.Candidate)
+}
+
+// checkBugGuardOutcomes requires the guard to fail on the restored defect and
+// pass on the corrected code.
+func checkBugGuardOutcomes(run bugGuardExecution) error {
 	if run.Restored.ExitCode == nil || *run.Restored.ExitCode == 0 || run.Restored.FlaggedSite != run.Site || !strings.Contains(run.Restored.Diagnostic, run.Site) {
 		return fmt.Errorf("guard did not flag the restored defect at its own site")
 	}
 	if run.Corrected.ExitCode == nil || *run.Corrected.ExitCode != 0 {
 		return fmt.Errorf("guard did not pass on the corrected candidate")
 	}
-	return checkBugGuardCandidate(scopeReq, run.Candidate)
+	return nil
 }
 
 // checkBugGuardCandidate binds the corrected-code observation to the reviewed
@@ -164,15 +177,11 @@ func checkBugGuardCandidate(req gatepersist.Request, candidate string) error {
 		return fmt.Errorf("retained review scope is unreadable: %w", err)
 	}
 	var scope bugCandidateScope
-	if err := decodeJSONLoose(data, &scope); err != nil {
+	if err := decodeReviewJSON(data, &scope); err != nil {
 		return err
 	}
 	if scope.CandidateCommit != candidate {
 		return fmt.Errorf("execution record is for a different candidate")
 	}
 	return nil
-}
-
-func decodeJSONLoose(data []byte, target any) error {
-	return json.Unmarshal(data, target)
 }

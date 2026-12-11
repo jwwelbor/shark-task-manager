@@ -16,7 +16,7 @@ func findingRelatedPaths(raw json.RawMessage) (reviewGitPaths, error) {
 		return nil, fmt.Errorf("related_files is required")
 	}
 	var paths reviewGitPaths
-	if err := json.Unmarshal(raw, &paths); err != nil {
+	if err := decodeReviewJSON(raw, &paths); err != nil {
 		return nil, fmt.Errorf("invalid related_files: %w", err)
 	}
 	seen := map[string]bool{}
@@ -58,7 +58,7 @@ func predecessorFindingImpacts(req gatepersist.Request) ([]reviewGitPaths, error
 		return nil, err
 	}
 	var packet bugReviewDecisions
-	if err := json.Unmarshal(data, &packet); err != nil {
+	if err := decodeReviewJSON(data, &packet); err != nil {
 		return nil, err
 	}
 	if packet.ReviewContractVersion == 2 {

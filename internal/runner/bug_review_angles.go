@@ -44,21 +44,15 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 }
 
 func decodeReviewAngles(data []byte, angles *map[string]bugAngle) error {
-	if err := rejectReviewDuplicateMembers(data); err != nil {
-		return err
-	}
-	return json.Unmarshal(data, angles)
+	return decodeReviewJSON(data, angles)
 }
 
 // decodeReviewAnglesForGaps drops each unreadable file list and reports why, so
 // that coverage validation can still name every unmet path. A dropped list
 // earns no inspection credit.
 func decodeReviewAnglesForGaps(data []byte, angles *map[string]bugAngle) ([]error, error) {
-	if err := rejectReviewDuplicateMembers(data); err != nil {
-		return nil, err
-	}
 	var raw map[string]map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	if err := decodeReviewJSON(data, &raw); err != nil {
 		return nil, err
 	}
 	var issues []error
@@ -69,7 +63,7 @@ func decodeReviewAnglesForGaps(data []byte, angles *map[string]bugAngle) ([]erro
 	if err != nil {
 		return nil, err
 	}
-	return issues, json.Unmarshal(data, angles)
+	return issues, decodeReviewJSON(data, angles)
 }
 
 func dropUnreadableReviewedFiles(name string, angle map[string]json.RawMessage) []error {
@@ -79,7 +73,7 @@ func dropUnreadableReviewedFiles(name string, angle map[string]json.RawMessage) 
 			continue
 		}
 		var paths reviewGitPaths
-		err := json.Unmarshal(value, &paths)
+		err := decodeReviewJSON(value, &paths)
 		if err == nil {
 			continue
 		}

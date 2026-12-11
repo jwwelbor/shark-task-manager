@@ -299,7 +299,7 @@ func readBugPredecessorEvidence(_ context.Context, req gatepersist.Request, pare
 		return nil, fmt.Errorf("predecessor scope: %w", err)
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(scopeData, &scope); err != nil {
+	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return nil, err
 	}
 	_, angleData, err := readBugEvidence(prior, "bug_review_angles")

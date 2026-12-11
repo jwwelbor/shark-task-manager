@@ -47,11 +47,8 @@ type bugReviewDecisionIndex struct {
 }
 
 func validateBugReviewDecisions(data []byte, scope bugCandidateScope, verdict string) (*bugReviewDecisionIndex, error) {
-	if err := rejectReviewDuplicateMembers(data); err != nil {
-		return nil, fmt.Errorf("invalid review decisions: %w", err)
-	}
 	var packet bugReviewDecisions
-	if err := json.Unmarshal(data, &packet); err != nil {
+	if err := decodeReviewJSON(data, &packet); err != nil {
 		return nil, fmt.Errorf("invalid review decisions: %w", err)
 	}
 	id := packet.CandidateIdentity
@@ -93,7 +90,7 @@ func currentDecisionOrigin(raw json.RawMessage) (string, error) {
 		return "", nil
 	}
 	var origin *string
-	if err := json.Unmarshal(raw, &origin); err != nil || origin == nil {
+	if err := decodeReviewJSON(raw, &origin); err != nil || origin == nil {
 		return "", fmt.Errorf("review decision origin must be a string")
 	}
 	switch *origin {

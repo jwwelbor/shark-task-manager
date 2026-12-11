@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,7 +50,7 @@ func verifyCaptureParent(scope bugCandidateScope, run bugGitRunner) error {
 // re-reading mutable source contents after the snapshot has been frozen.
 func verifyPreReceiptSnapshot(ctx context.Context, sourceRoot string, data []byte, selected []string) error {
 	var scope bugCandidateScope
-	if err := json.Unmarshal(data, &scope); err != nil || scope.Source == nil {
+	if err := decodeReviewJSON(data, &scope); err != nil || scope.Source == nil {
 		return fmt.Errorf("captured snapshot scope unavailable")
 	}
 	if scope.Source.SourceRoot != sourceRoot || !slices.Equal(selected, []string(scope.Source.SelectedPaths)) {

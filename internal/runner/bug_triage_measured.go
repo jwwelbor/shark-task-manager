@@ -9,12 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
-	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/trackerattempts"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
@@ -115,18 +113,38 @@ func ObserveBugReportOnlyTriage(ctx context.Context, w BugTriageWindow, envelope
 	if err != nil || len(ids) == 0 {
 		return envelopeBytes, false, err
 	}
-	edits, err := measureCheckoutEdits(ctx, w.WorkingDir, envelope.Evidence)
+	observation, err := measureHostObservation(ctx, w, envelope.Evidence, ids, all)
 	if err != nil {
 		return nil, false, err
 	}
-	attempts, err := measureEditAttempts(ctx, w.WorkingDir, envelope.Evidence, w.Started)
+	observation["candidate_identity"] = identity
+	data, err := json.Marshal(observation)
 	if err != nil {
 		return nil, false, err
+	}
+	path, err := writeExclusiveObservation(w.ProjectRoot, w.RunID, data)
+	if err != nil {
+		return nil, false, err
+	}
+	attached, err := AttachParentTriageObservation(w.ProjectRoot, w.RunID, path, envelopeBytes)
+	return attached, err == nil, err
+}
+
+// measureHostObservation records the edits and tracker attempts the parent
+// itself observed for each report-only or triage finding.
+func measureHostObservation(ctx context.Context, w BugTriageWindow, refs []workercontrol.EvidenceRef, ids []measuredHostAction, all []bugReviewDecision) (map[string]any, error) {
+	edits, err := measureCheckoutEdits(ctx, w.WorkingDir, refs)
+	if err != nil {
+		return nil, err
+	}
+	attempts, err := measureEditAttempts(ctx, w.WorkingDir, refs, w.Started)
+	if err != nil {
+		return nil, err
 	}
 	var ledger *trackerattempts.Ledger
 	if w.RequireLedger {
 		if ledger, err = readTrackerLedger(w.ProjectRoot, w.RunID); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 	}
 	actions := make([]map[string]any, 0, len(ids))
@@ -144,20 +162,11 @@ func ObserveBugReportOnlyTriage(ctx context.Context, w BugTriageWindow, envelope
 		}
 		actions = append(actions, action)
 	}
-	observation := map[string]any{"candidate_identity": identity, "observed_by": "parent", "run_id": w.RunID, "actions": actions}
+	observation := map[string]any{"observed_by": "parent", "run_id": w.RunID, "actions": actions}
 	if ledger != nil {
 		observation["tracker_attempt_ledger"] = map[string]any{"run_id": w.RunID, "sha256": ledger.SHA256, "entries": len(ledger.Entries)}
 	}
-	data, err := json.Marshal(observation)
-	if err != nil {
-		return nil, false, err
-	}
-	path, err := writeExclusiveObservation(w.ProjectRoot, w.RunID, data)
-	if err != nil {
-		return nil, false, err
-	}
-	attached, err := AttachParentTriageObservation(w.ProjectRoot, w.RunID, path, envelopeBytes)
-	return attached, err == nil, err
+	return observation, nil
 }
 
 func readDigestBoundEvidence(root string, refs []workercontrol.EvidenceRef, kind string) ([]byte, error) {
@@ -190,7 +199,7 @@ func measuredReportOnlyFindings(root string, refs []workercontrol.EvidenceRef) (
 		return nil, nil, bugReviewIdentity{}, err
 	}
 	var packet bugReviewDecisions
-	if err := json.Unmarshal(data, &packet); err != nil {
+	if err := decodeReviewJSON(data, &packet); err != nil {
 		return nil, nil, bugReviewIdentity{}, fmt.Errorf("invalid review decisions: %w", err)
 	}
 	decisions := make(map[bugFindingKey]bugReviewDecision, len(packet.Findings))
@@ -228,93 +237,6 @@ func measuredRawSeverities(root string, refs []workercontrol.EvidenceRef) (map[b
 		return nil, err
 	}
 	return rawSeveritiesFromAngles(data)
-}
-
-// measureCheckoutEdits counts changed or untracked source entries relative to
-// the frozen candidate commit, ignoring Shark runtime artifacts.
-func measureCheckoutEdits(ctx context.Context, workingDir string, refs []workercontrol.EvidenceRef) (int, error) {
-	data, err := readDigestBoundEvidence(workingDir, refs, "bug_review_scope")
-	if err != nil {
-		return 0, err
-	}
-	var scope bugCandidateScope
-	if err := json.Unmarshal(data, &scope); err != nil {
-		return 0, err
-	}
-	run := func(args ...string) ([]byte, error) {
-		return gitutil.Command(ctx, append([]string{"-c", "core.fsmonitor=false", "-C", workingDir}, args...)...).Output()
-	}
-	if err := validateCleanBugHeadCommit(scope, run); err != nil {
-		return 0, err
-	}
-	status, err := cleanReviewStatus(normalizedRuntimeProject(scope.RuntimeProject), run)
-	if err != nil {
-		return 0, err
-	}
-	return len(bytes.FieldsFunc(status, func(r rune) bool { return r == 0 })), nil
-}
-
-// measureEditAttempts counts source entries in the checkout whose modification
-// time falls inside the dispatch window, including edits that were restored to
-// their original bytes. Shark runtime artifacts are ignored. A negative result
-// means the window start is unknown and nothing was measured.
-func measureEditAttempts(ctx context.Context, workingDir string, refs []workercontrol.EvidenceRef, started time.Time) (int, error) {
-	if started.IsZero() {
-		return -1, nil
-	}
-	data, err := readDigestBoundEvidence(workingDir, refs, "bug_review_scope")
-	if err != nil {
-		return 0, err
-	}
-	var scope bugCandidateScope
-	if err := json.Unmarshal(data, &scope); err != nil {
-		return 0, err
-	}
-	runtimeDir := normalizedRuntimeProject(scope.RuntimeProject)
-	skip := []string{".git/", filepath.ToSlash(filepath.Join(runtimeDir, ".shark")) + "/"}
-	count := 0
-	for _, flags := range [][]string{{"ls-files", "-z"}, {"ls-files", "-z", "--others", "--exclude-standard"}} {
-		out, err := gitutil.Command(ctx, append([]string{"-c", "core.fsmonitor=false", "-C", workingDir}, flags...)...).Output()
-		if err != nil {
-			return 0, err
-		}
-		for _, name := range bytes.Split(out, []byte{0}) {
-			path := string(name)
-			if path == "" || hasAnyPrefix(path, skip) {
-				continue
-			}
-			info, err := os.Lstat(filepath.Join(workingDir, path))
-			if os.IsNotExist(err) {
-				// A deleted tracked file is an attempted edit made inside the window.
-				count++
-				continue
-			}
-			if err != nil {
-				return 0, err
-			}
-			if info.ModTime().After(started) {
-				count++
-			}
-		}
-	}
-	return count, nil
-}
-
-func hasAnyPrefix(path string, prefixes []string) bool {
-	for _, prefix := range prefixes {
-		if strings.HasPrefix(path, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func validateCleanBugHeadCommit(scope bugCandidateScope, run bugGitRunner) error {
-	head, err := run("rev-parse", "HEAD")
-	if err != nil || string(bytes.TrimSpace(head)) != scope.CandidateCommit {
-		return fmt.Errorf("checkout moved off the frozen candidate commit")
-	}
-	return nil
 }
 
 func writeExclusiveObservation(projectRoot, runID string, data []byte) (string, error) {
@@ -427,14 +349,9 @@ func findingWriteAttempts(ledger trackerattempts.Ledger, id string, all []bugRev
 // the ledger, so the host never self-reports those counts. The rewritten file
 // is the one AttachParentTriageObservation digests.
 func BindTrackerLedger(projectRoot, workingDir, runID, path string, envelopeBytes []byte) error {
-	runDir, err := gaterun.RunDir(projectRoot, runID)
+	runDir, actualPath, err := parentObservationPath(projectRoot, runID, path)
 	if err != nil {
 		return err
-	}
-	expectedPath := filepath.Join(runDir, "parent-triage-observation.json")
-	actualPath, err := filepath.Abs(path)
-	if err != nil || actualPath != expectedPath {
-		return fmt.Errorf("parent observation must be at the run-scoped parent-triage-observation.json path")
 	}
 	ledger, err := readRunLedger(runDir, runID)
 	if err != nil {
@@ -453,17 +370,11 @@ func BindTrackerLedger(projectRoot, workingDir, runID, path string, envelopeByte
 		return err
 	}
 	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := decodeReviewJSON(data, &doc); err != nil {
 		return fmt.Errorf("invalid parent triage observation: %w", err)
 	}
-	actions, _ := doc["actions"].([]any)
-	for _, raw := range actions {
-		action, ok := raw.(map[string]any)
-		if !ok {
-			return fmt.Errorf("invalid parent triage observation action")
-		}
-		id, _ := action["finding_id"].(string)
-		action["tracker_attempts"] = findingWriteAttempts(*ledger, id, all)
+	if err := setTrackerAttempts(doc, *ledger, all); err != nil {
+		return err
 	}
 	doc["run_id"] = runID
 	doc["tracker_attempt_ledger"] = map[string]any{"run_id": runID, "sha256": ledger.SHA256, "entries": len(ledger.Entries)}
@@ -472,6 +383,31 @@ func BindTrackerLedger(projectRoot, workingDir, runID, path string, envelopeByte
 		return err
 	}
 	return os.WriteFile(actualPath, bound, 0o600)
+}
+
+func parentObservationPath(projectRoot, runID, path string) (string, string, error) {
+	runDir, err := gaterun.RunDir(projectRoot, runID)
+	if err != nil {
+		return "", "", err
+	}
+	actualPath, err := filepath.Abs(path)
+	if err != nil || actualPath != filepath.Join(runDir, "parent-triage-observation.json") {
+		return "", "", fmt.Errorf("parent observation must be at the run-scoped parent-triage-observation.json path")
+	}
+	return runDir, actualPath, nil
+}
+
+func setTrackerAttempts(doc map[string]any, ledger trackerattempts.Ledger, all []bugReviewDecision) error {
+	actions, _ := doc["actions"].([]any)
+	for _, raw := range actions {
+		action, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("invalid parent triage observation action")
+		}
+		id, _ := action["finding_id"].(string)
+		action["tracker_attempts"] = findingWriteAttempts(ledger, id, all)
+	}
+	return nil
 }
 
 // PrepareTrackerAttemptEnv creates the run's empty ledger and returns the

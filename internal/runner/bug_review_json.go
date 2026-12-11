@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"unicode"
 
@@ -71,6 +72,33 @@ func walkReviewJSONObject(dec *json.Decoder) error {
 	}
 	_, err := dec.Token()
 	return err
+}
+
+// decodeReviewJSON is the decode for reviewer- or parent-supplied review
+// evidence. It rejects duplicate and case-variant members, which encoding/json
+// would silently collapse, and keeps accepting unknown members.
+func decodeReviewJSON(data []byte, target any) error {
+	if err := rejectReviewDuplicateMembers(data); err != nil {
+		return err
+	}
+	return json.Unmarshal(data, target)
+}
+
+// decodeStrict additionally rejects unknown members and trailing data.
+func decodeStrict(data []byte, target any) error {
+	if err := rejectReviewDuplicateMembers(data); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return fmt.Errorf("trailing JSON data")
+	}
+	return nil
 }
 
 // encoding/json matches struct fields case-insensitively using Unicode simple folding.

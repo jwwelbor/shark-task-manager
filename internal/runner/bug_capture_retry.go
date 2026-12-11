@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -55,7 +54,7 @@ func loadRetryCaptureArtifacts(dir string) ([]byte, bugCandidateScope, error) {
 	if err != nil || !exists {
 		return nil, scope, fmt.Errorf("capture retry scope unavailable")
 	}
-	if err := json.Unmarshal(data, &scope); err != nil || scope.Source == nil {
+	if err := decodeReviewJSON(data, &scope); err != nil || scope.Source == nil {
 		return nil, scope, fmt.Errorf("capture retry scope invalid")
 	}
 	source, exists, err := gaterun.ReadCaptureSource(dir)
@@ -63,7 +62,7 @@ func loadRetryCaptureArtifacts(dir string) ([]byte, bugCandidateScope, error) {
 		return nil, scope, fmt.Errorf("capture retry source metadata unavailable")
 	}
 	var metadata bugSourceSnapshot
-	if err := json.Unmarshal(source, &metadata); err != nil || !reflect.DeepEqual(metadata, *scope.Source) {
+	if err := decodeReviewJSON(source, &metadata); err != nil || !reflect.DeepEqual(metadata, *scope.Source) {
 		return nil, scope, fmt.Errorf("capture retry source metadata differs")
 	}
 	return data, scope, nil

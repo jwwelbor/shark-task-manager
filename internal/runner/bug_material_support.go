@@ -3,7 +3,6 @@ package runner
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 
@@ -101,7 +100,7 @@ func readMaterialRuns(req gatepersist.Request, pointer string) ([]materialRunObs
 		return nil, err
 	}
 	var observed []materialRunObservation
-	if err := json.Unmarshal(data, &observed); err != nil {
+	if err := decodeReviewJSON(data, &observed); err != nil {
 		return nil, fmt.Errorf("decode run observations: %w", err)
 	}
 	return observed, nil

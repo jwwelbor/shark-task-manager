@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"unicode/utf8"
 )
 
 // prepareCaptureDispatch runs only for an explicit parent selection. No dirty
@@ -69,7 +68,7 @@ func (c *RunController) prepareDispatchPreview(ctx context.Context, stage spawnS
 
 func preparePreviewAssignments(ctx context.Context, capture parentCaptureResult, preview *ReviewPreview) error {
 	var scope bugCandidateScope
-	if err := json.Unmarshal(capture.Scope, &scope); err != nil {
+	if err := decodeReviewJSON(capture.Scope, &scope); err != nil {
 		return err
 	}
 	assignments, err := writeReviewAssignments(ctx, scope, preview, capture.RunDir)
@@ -80,9 +79,6 @@ func preparePreviewAssignments(ctx context.Context, capture parentCaptureResult,
 }
 
 func writeDispatchPreview(dir string, preview *ReviewPreview) (string, error) {
-	if err := validatePreviewPathEncoding(preview); err != nil {
-		return "", err
-	}
 	previewJSON, err := json.Marshal(preview)
 	if err != nil {
 		return "", err
@@ -102,34 +98,6 @@ func writeDispatchPreview(dir string, preview *ReviewPreview) (string, error) {
 		return "", fmt.Errorf("close advisory review preview: %w", err)
 	}
 	return previewPath, nil
-}
-
-func validatePreviewPathEncoding(preview *ReviewPreview) error {
-	for _, unit := range preview.Units {
-		if !utf8.ValidString(unit.Path) {
-			return fmt.Errorf("preview path is not valid UTF-8")
-		}
-	}
-	for _, units := range preview.CarryUnits {
-		if err := validatePreviewUnitEncoding(units); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validatePreviewUnitEncoding(units []bugCarriedUnit) error {
-	for _, unit := range units {
-		if !utf8.ValidString(string(unit.Path)) {
-			return fmt.Errorf("preview path is not valid UTF-8")
-		}
-		for _, input := range unit.Inputs {
-			if !utf8.ValidString(input) {
-				return fmt.Errorf("preview input is not valid UTF-8")
-			}
-		}
-	}
-	return nil
 }
 
 func (c *RunController) captureDispatchEnabled(stage spawnStage) bool {

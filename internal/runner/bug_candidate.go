@@ -70,7 +70,7 @@ func verifyBugCandidate(ctx context.Context, root string, data []byte) error {
 	}
 	root = gitProject
 	var scope bugCandidateScope
-	if err := json.Unmarshal(data, &scope); err != nil {
+	if err := decodeReviewJSON(data, &scope); err != nil {
 		return fmt.Errorf("decode review scope: %w", err)
 	}
 	if scope.RuntimeProject == "" { // Legacy captures used the repository root.
@@ -107,9 +107,7 @@ func verifyBugCandidate(ctx context.Context, root string, data []byte) error {
 // parent receipt or establish eligibility to credit any previous inspection.
 func validateSuccessorDelta(ctx context.Context, root string, scope bugCandidateScope, run bugGitRunner) error {
 	var delta bugSuccessorDelta
-	decoder := json.NewDecoder(bytes.NewReader(scope.SuccessorDelta))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&delta); err != nil {
+	if err := decodeStrict(scope.SuccessorDelta, &delta); err != nil {
 		return fmt.Errorf("decode predecessor comparison: %w", err)
 	}
 	prior := delta.PredecessorCommit

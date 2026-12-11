@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -41,29 +40,41 @@ func verifyBugDiscoveries(decisionData []byte, angles map[string]bugAngle, scope
 	var packet struct {
 		Discoveries []bugDiscovery `json:"discoveries"`
 	}
-	if err := json.Unmarshal(decisionData, &packet); err != nil {
+	if err := decodeReviewJSON(decisionData, &packet); err != nil {
 		return fmt.Errorf("invalid review decisions: %w", err)
 	}
 	for _, discovery := range packet.Discoveries {
-		if !discovery.valid() || strings.Count("abcdef", discovery.Angle) != 1 || len(discovery.Angle) != 1 {
-			return fmt.Errorf("consolidation discovery is malformed")
-		}
-		label := fmt.Sprintf("%s:%d-%d", discovery.File, discovery.StartLine, discovery.EndLine)
-		matched, carried := false, false
-		for _, probe := range angles[discovery.Angle].SiteInspections {
-			if !probe.valid() || probe.File != discovery.File || probe.StartLine != discovery.StartLine || probe.EndLine != discovery.EndLine ||
-				probe.Tree != scope.CandidateTree || probe.AssignedAngle != discovery.Angle || probe.ResponderName != discovery.Angle {
-				continue
-			}
-			matched = true
-			carried = carried || probe.Observation == discovery.Observation
-		}
-		if !matched {
-			return fmt.Errorf("discovered site %s lacks a fresh inspection by responsible angle %s on the frozen tree", label, discovery.Angle)
-		}
-		if !carried {
-			return fmt.Errorf("reconsolidation for %s does not carry angle %s's follow-up observation", label, discovery.Angle)
+		if err := verifyBugDiscovery(discovery, angles, scope); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func verifyBugDiscovery(discovery bugDiscovery, angles map[string]bugAngle, scope bugCandidateScope) error {
+	if !discovery.valid() || len(discovery.Angle) != 1 || !isReviewAngle(discovery.Angle) {
+		return fmt.Errorf("consolidation discovery is malformed")
+	}
+	matched, carried := false, false
+	for _, probe := range angles[discovery.Angle].SiteInspections {
+		if probe.answers(discovery, scope.CandidateTree) {
+			matched = true
+			carried = carried || probe.Observation == discovery.Observation
+		}
+	}
+	label := fmt.Sprintf("%s:%d-%d", discovery.File, discovery.StartLine, discovery.EndLine)
+	if !matched {
+		return fmt.Errorf("discovered site %s lacks a fresh inspection by responsible angle %s on the frozen tree", label, discovery.Angle)
+	}
+	if !carried {
+		return fmt.Errorf("reconsolidation for %s does not carry angle %s's follow-up observation", label, discovery.Angle)
+	}
+	return nil
+}
+
+// answers reports whether the responsible angle inspected the discovered range
+// on the frozen tree.
+func (p bugSiteInspection) answers(d bugDiscovery, tree string) bool {
+	sameRange := p.File == d.File && p.StartLine == d.StartLine && p.EndLine == d.EndLine
+	return p.valid() && sameRange && p.Tree == tree && p.AssignedAngle == d.Angle && p.ResponderName == d.Angle
 }

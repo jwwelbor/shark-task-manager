@@ -60,7 +60,7 @@ func verifyBugReviewEvidence(ctx context.Context, req gatepersist.Request, credi
 		return err
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(scopeData, &scope); err != nil {
+	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return err
 	}
 	scope.EntityKey = req.EntityKey

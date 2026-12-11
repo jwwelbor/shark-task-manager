@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -85,7 +84,7 @@ func captureDiff(ctx context.Context, skill, working, metadata string, req paren
 
 func retainParentCapture(req parentCaptureRequest, sourceRoot string, result parentCaptureResult, paths, units []byte) error {
 	var scope bugCandidateScope
-	if err := json.Unmarshal(result.Scope, &scope); err != nil || scope.Source == nil {
+	if err := decodeReviewJSON(result.Scope, &scope); err != nil || scope.Source == nil {
 		return fmt.Errorf("captured snapshot metadata unavailable")
 	}
 	source := scope.Source
@@ -129,7 +128,7 @@ func parentCapturePaths(ctx context.Context, req parentCaptureRequest, skill str
 		return nil, fmt.Errorf("explicit candidate paths required for dirty source: %w", err)
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(data, &scope); err != nil || len(scope.ChangedFiles) == 0 {
+	if err := decodeReviewJSON(data, &scope); err != nil || len(scope.ChangedFiles) == 0 {
 		return nil, fmt.Errorf("committed candidate manifest unavailable")
 	}
 	quoted := make([]string, 0, len(scope.ChangedFiles))
@@ -216,7 +215,7 @@ func completeParentCapture(ctx context.Context, req parentCaptureRequest, skill,
 		return err
 	}
 	var selected reviewGitPaths
-	if err := json.Unmarshal(paths, &selected); err != nil {
+	if err := decodeReviewJSON(paths, &selected); err != nil {
 		return err
 	}
 	if err := verifyPreReceiptSnapshot(ctx, root, result.Scope, []string(selected)); err != nil {

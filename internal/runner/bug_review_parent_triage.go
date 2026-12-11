@@ -1,10 +1,7 @@
 package runner
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 
@@ -200,19 +197,6 @@ func rawSeveritiesFromAngles(data []byte) (map[bugFindingKey]string, error) {
 		}
 	}
 	return raw, nil
-}
-
-func decodeStrict(data []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return fmt.Errorf("trailing JSON data")
-	}
-	return nil
 }
 
 func (action bugParentTriageAction) verifyEditAttempts(want string) error {

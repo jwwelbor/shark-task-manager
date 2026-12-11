@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 
@@ -13,7 +12,7 @@ import (
 
 func fullFreshCapturePreview(ctx context.Context, stage spawnStage, capture parentCaptureResult) (*ReviewPreview, error) {
 	var scope bugCandidateScope
-	if err := json.Unmarshal(capture.Scope, &scope); err != nil {
+	if err := decodeReviewJSON(capture.Scope, &scope); err != nil {
 		return nil, err
 	}
 	receipt, exists, err := gaterun.ReadCaptureReceipt(capture.RunDir)

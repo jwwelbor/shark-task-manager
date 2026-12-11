@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -37,7 +36,7 @@ func capturePredecessorSeed(prior gatepersist.Request, summary bugIntervalSummar
 		return nil
 	}
 	var scope bugCandidateScope
-	if json.Unmarshal(data, &scope) != nil {
+	if decodeReviewJSON(data, &scope) != nil {
 		return nil
 	}
 	source := scope.CandidateCommit

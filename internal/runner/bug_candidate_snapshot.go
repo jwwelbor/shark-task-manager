@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -77,7 +76,7 @@ func validateSnapshotMarker(scope bugCandidateScope, run snapshotGitRunner) erro
 		return fmt.Errorf("snapshot provenance marker: %w", err)
 	}
 	var marker bugSourceSnapshot
-	if err := json.Unmarshal(raw, &marker); err != nil || !reflect.DeepEqual(marker, *scope.Source) {
+	if err := decodeReviewJSON(raw, &marker); err != nil || !reflect.DeepEqual(marker, *scope.Source) {
 		return fmt.Errorf("snapshot provenance marker mismatch")
 	}
 	return nil

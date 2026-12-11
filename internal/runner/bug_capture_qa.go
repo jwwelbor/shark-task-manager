@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 
@@ -83,7 +82,7 @@ func verifyAcceptedCaptureSource(ctx context.Context, prior gatepersist.Request,
 		return err
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(scopeData, &scope); err != nil {
+	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return err
 	}
 	digest, err := boundCaptureDigest(prior, scope, scopeData)

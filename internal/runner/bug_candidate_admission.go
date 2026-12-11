@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -129,7 +128,7 @@ func readBugReviewScope(ctx context.Context, req gatepersist.Request) (workercon
 		return ref, err
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(data, &scope); err != nil {
+	if err := decodeReviewJSON(data, &scope); err != nil {
 		return ref, err
 	}
 	if scope.BaseCommit != baseline {

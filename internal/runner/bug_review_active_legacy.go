@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
@@ -35,7 +34,7 @@ func requireCleanLegacyPackets(req gatepersist.Request) error {
 		return err
 	}
 	var decisions bugReviewDecisions
-	if err := json.Unmarshal(data, &decisions); err != nil || len(decisions.Findings) != 0 {
+	if err := decodeReviewJSON(data, &decisions); err != nil || len(decisions.Findings) != 0 {
 		return fmt.Errorf("legacy finding scope is unknown")
 	}
 	_, data, err = readBugEvidence(req, "bug_review_angles")
@@ -43,7 +42,7 @@ func requireCleanLegacyPackets(req gatepersist.Request) error {
 		return err
 	}
 	var angles map[string]bugAngle
-	if err := json.Unmarshal(data, &angles); err != nil || len(angles) != 6 {
+	if err := decodeReviewJSON(data, &angles); err != nil || len(angles) != 6 {
 		return fmt.Errorf("legacy angle coverage unavailable")
 	}
 	for _, angle := range angles {

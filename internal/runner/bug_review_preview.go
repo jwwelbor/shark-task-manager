@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -92,7 +91,7 @@ func loadPreviewCapture(ctx context.Context, root, run, key string) (previewCapt
 		return result, fmt.Errorf("parent capture scope unavailable")
 	}
 	var scope bugCandidateScope
-	if err := json.Unmarshal(data, &scope); err != nil {
+	if err := decodeReviewJSON(data, &scope); err != nil {
 		return result, err
 	}
 	req := gatepersist.Request{RunDir: dir, RunID: run, EntityKey: key, EntityType: models.EntityTypeBug, Gate: "code_review", SourceStatus: receipt.SourceStatus, EvidenceRoot: filepath.Join(receipt.CandidateRoot, scope.RuntimeProject)}

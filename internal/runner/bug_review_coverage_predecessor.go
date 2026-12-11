@@ -145,7 +145,7 @@ func requireNoV2FindingScope(req gatepersist.Request) error {
 		return err
 	}
 	var packet bugReviewDecisions
-	if err := json.Unmarshal(data, &packet); err != nil || packet.ReviewContractVersion != 2 || len(packet.Findings) != 0 {
+	if err := decodeReviewJSON(data, &packet); err != nil || packet.ReviewContractVersion != 2 || len(packet.Findings) != 0 {
 		return fmt.Errorf("failed review finding scope is unknown")
 	}
 	_, data, err = readBugEvidence(req, "bug_review_angles")
@@ -153,7 +153,7 @@ func requireNoV2FindingScope(req gatepersist.Request) error {
 		return err
 	}
 	var angles map[string]bugAngle
-	if err := json.Unmarshal(data, &angles); err != nil {
+	if err := decodeReviewJSON(data, &angles); err != nil {
 		return err
 	}
 	for _, angle := range angles {
