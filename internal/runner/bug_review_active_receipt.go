@@ -80,7 +80,7 @@ func boundedFullFreshCoverage(req gatepersist.Request, pred *bugPredecessor, ind
 
 func boundedCaptureSelection(req gatepersist.Request, pred *bugPredecessor) []string {
 	receipt, exists, err := gaterun.ReadCaptureReceipt(req.RunDir)
-	if err != nil || !exists || !receipt.SelectionExplicit || pred.scope.Source == nil {
+	if err != nil || !exists || pred.scope.Source == nil {
 		return nil
 	}
 	paths, exists, err := gaterun.ReadCapturePaths(req.RunDir)

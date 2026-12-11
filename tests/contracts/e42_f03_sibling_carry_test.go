@@ -109,7 +109,10 @@ func tc004PauseWorkflow(t *testing.T, f *bugPlanApprovalFixture) {
 
 func tc004RunProvider(t *testing.T, f *bugPlanApprovalFixture, tools, skill, paths, units, result, outcome, preview string) {
 	t.Helper()
-	args := []string{"run", "B001", "--harness", "codex", "--candidate-paths-file", paths, "--db", f.dbPath, "--json"}
+	args := []string{"run", "B001", "--harness", "codex", "--db", f.dbPath, "--json"}
+	if paths != "" {
+		args = append(args, "--candidate-paths-file", paths)
+	}
 	if units != "" {
 		args = append(args, "--review-units-file", units)
 	}

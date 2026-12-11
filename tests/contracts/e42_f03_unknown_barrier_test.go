@@ -10,32 +10,51 @@ import (
 )
 
 func TestTC002UnknownScopeClearsOnlyAfterBoundedFullFreshReview(t *testing.T) {
-	for _, complete := range []bool{false, true} {
-		name := "no-cross-file-proof"
-		if complete {
-			name = "complete-fresh"
-		}
-		t.Run(name, func(t *testing.T) {
-			x := tc004NewLifecycle(t)
-			tc002InstallUnknownResult(t, x)
-			_, _ = x.run(t, "seed", "fail", nil)
-			x.develop(t, "unknown-dev")
-			tc002InstallFreshReviewer(t, x, complete)
-			require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// fresh baseline\n"), 0600))
-			fresh, coverage := x.run(t, "fresh", "pass", nil)
-			x.qaFailure(t, "fresh-qa")
-			x.develop(t, "fresh-dev")
-			require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// successor\n"), 0600))
-			proposal := x.unitManifest(t, fresh, coverage, "other.go")
-			_, _ = x.run(t, "successor", "pass", proposal)
-			disposition, reason := "fresh", "predecessor"
+	for _, mode := range tc002CaptureModes {
+		for _, complete := range []bool{false, true} {
+			name := mode + "/no-cross-file-proof"
 			if complete {
-				disposition, reason = "carried", ""
+				name = mode + "/complete-fresh"
 			}
-			tc002AssertPreviewUnit(t, x.rounds["successor"].preview, "other.go", disposition, reason)
-			tc002ApplyQA(t, x, "successor", "pass", "unknown-qa")
-		})
+			t.Run(name, func(t *testing.T) {
+				tc002RunUnknownClearance(t, mode, complete)
+			})
+		}
 	}
+}
+
+// Recovery must not depend on how the operator captured the candidate.
+var tc002CaptureModes = []string{"explicit", "implicit"}
+
+func tc002NewLifecycle(t *testing.T, mode string) *tc004Lifecycle {
+	t.Helper()
+	x := tc004NewLifecycle(t)
+	if mode == "implicit" {
+		x.paths = ""
+	}
+	return x
+}
+
+func tc002RunUnknownClearance(t *testing.T, mode string, complete bool) {
+	t.Helper()
+	x := tc002NewLifecycle(t, mode)
+	tc002InstallUnknownResult(t, x)
+	_, _ = x.run(t, "seed", "fail", nil)
+	x.develop(t, "unknown-dev")
+	tc002InstallFreshReviewer(t, x, complete)
+	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// fresh baseline\n"), 0600))
+	fresh, coverage := x.run(t, "fresh", "pass", nil)
+	x.qaFailure(t, "fresh-qa")
+	x.develop(t, "fresh-dev")
+	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// successor\n"), 0600))
+	proposal := x.unitManifest(t, fresh, coverage, "other.go")
+	_, _ = x.run(t, "successor", "pass", proposal)
+	disposition, reason := "fresh", "predecessor"
+	if complete {
+		disposition, reason = "carried", ""
+	}
+	tc002AssertPreviewUnit(t, x.rounds["successor"].preview, "other.go", disposition, reason)
+	tc002ApplyQA(t, x, "successor", "pass", "unknown-qa")
 }
 
 func tc002InstallUnknownResult(t *testing.T, x *tc004Lifecycle) {
@@ -57,13 +76,14 @@ func tc002InstallFreshReviewer(t *testing.T, x *tc004Lifecycle, complete bool) {
 }
 
 func TestTC002UnknownResetDoesNotAuthorizeUnselectedInputs(t *testing.T) {
-	for _, selected := range []bool{false, true} {
-		name := "unselected"
-		if selected {
-			name = "selected"
-		}
-		t.Run(name, func(t *testing.T) {
-			x := tc004NewLifecycle(t)
+	// Implicit capture selects only changed files, so an unchanged input stays unselected.
+	for _, tc := range []struct {
+		name, mode string
+		selected   bool
+	}{{"unselected", "explicit", false}, {"selected", "explicit", true}, {"implicit-unchanged", "implicit", false}} {
+		selected := tc.selected
+		t.Run(tc.name, func(t *testing.T) {
+			x := tc002NewLifecycle(t, tc.mode)
 			tc002InstallUnknownResult(t, x)
 			_, _ = x.run(t, "seed", "fail", nil)
 			x.develop(t, "scope-dev")

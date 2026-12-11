@@ -66,6 +66,10 @@ func (x *tc004Lifecycle) run(t *testing.T, label, outcome string, units []byte) 
 		manifest = filepath.Join(t.TempDir(), "units.json")
 		require.NoError(t, os.WriteFile(manifest, units, 0600))
 	}
+	// Implicit capture (no paths file) accepts only a committed candidate.
+	if x.paths == "" {
+		commitCC044Files(t, x.f.project, "candidate.go")
+	}
 	result := filepath.Join(t.TempDir(), "result.json")
 	preview := filepath.Join(t.TempDir(), label+".json")
 	// Only the first failure emits the initial finding.
