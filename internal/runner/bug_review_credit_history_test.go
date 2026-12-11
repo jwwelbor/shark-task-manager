@@ -76,29 +76,7 @@ func TestTC002UnrelatedBoundFailureWithoutFindingsPreservesCredit(t *testing.T) 
 	for _, gate := range []string{"qa", "development"} {
 		t.Run(gate, func(t *testing.T) {
 			f := tc002Fixture(t)
-			data := []byte(`{"kind":"final","recommended_outcome":"fail","gate_result":{"schema_version":1,"summary":"no findings"}}`)
-			digest, err := gaterun.ComputeOperationDigest("B001", "bug", gate, gate, data)
-			require.NoError(t, err)
-			dir, err := gaterun.RunDir(f.root, gate+"-fail")
-			require.NoError(t, err)
-			_, err = gaterun.CreateIdentity(dir, gaterun.RunIdentity{RunID: gate + "-fail", EntityKey: "B001", EntityType: "bug", SourceStatus: gate, Gate: gate, OperationDigest: digest})
-			require.NoError(t, err)
-			_, err = gaterun.CreateResult(dir, data)
-			require.NoError(t, err)
-			state := gaterun.NewOperationState(gate+"-fail", "B001", "bug", gate, gate, digest)
-			state.AdmissionVersion = gatepersist.CurrentAdmissionVersion
-			sub := gaterun.DeriveSuboperationID(digest, "gate_summary", "gate_summary")
-			state.AddCompletedSuboperation(sub)
-			require.NoError(t, state.MarkPersistenceComplete())
-			require.NoError(t, state.MarkTransitionApplied())
-			require.NoError(t, state.Save(dir))
-			content := "[" + gate + "] no findings"
-			hash := sha256.Sum256([]byte("gate_summary\x00gate_summary\x00review\x00" + content + `{"record_kind":"gate_summary"}`))
-			meta, err := json.Marshal(map[string]string{"record_kind": "gate_summary", "gate": gate, "role": "route_rework", "outcome_key": "fail", "run_id": gate + "-fail", "operation_digest": digest, "suboperation_id": sub, "content_digest": fmt.Sprintf("%x", hash)})
-			require.NoError(t, err)
-			metadata, from, reason := string(meta), gate, gatepersist.BoundTransitionReason(gate, "fail", gate+"-fail", digest)
-			f.notes.items = append(f.notes.items, &models.EntityNote{ID: 3, NoteType: models.NoteType("review"), Content: content, Metadata: &metadata})
-			f.history.items = append(f.history.items, &models.EntityHistory{ID: 3, FromStatus: &from, ToStatus: "development", Notes: &reason})
+			state, dir, digest := tc002AppendGateFailure(t, f, gate)
 			packet := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
 			require.NoError(t, f.check(packet, f.credit(0)))
 			entry := f.history.items[1]
@@ -107,6 +85,9 @@ func TestTC002UnrelatedBoundFailureWithoutFindingsPreservesCredit(t *testing.T) 
 			credit.route = func(source, outcome string) (string, gateresult.OutcomeRole, bool) {
 				if source == "development" && outcome == "fail" {
 					return "development", gateresult.RoleRouteRework, true
+				}
+				if source == "code_review" {
+					return fixtureBugRoute(source, outcome)
 				}
 				return "", "", false
 			}
@@ -120,6 +101,36 @@ func TestTC002UnrelatedBoundFailureWithoutFindingsPreservesCredit(t *testing.T) 
 			require.Error(t, f.check(packet, f.credit(0)))
 		})
 	}
+}
+
+// tc002AppendGateFailure records an applied, finding-free failure of gate that
+// returned the bug to development.
+func tc002AppendGateFailure(t *testing.T, f *creditFixture, gate string) (*gaterun.OperationState, string, string) {
+	t.Helper()
+	data := []byte(`{"kind":"final","recommended_outcome":"fail","gate_result":{"schema_version":1,"summary":"no findings"}}`)
+	digest, err := gaterun.ComputeOperationDigest("B001", "bug", gate, gate, data)
+	require.NoError(t, err)
+	dir, err := gaterun.RunDir(f.root, gate+"-fail")
+	require.NoError(t, err)
+	_, err = gaterun.CreateIdentity(dir, gaterun.RunIdentity{RunID: gate + "-fail", EntityKey: "B001", EntityType: "bug", SourceStatus: gate, Gate: gate, OperationDigest: digest})
+	require.NoError(t, err)
+	_, err = gaterun.CreateResult(dir, data)
+	require.NoError(t, err)
+	state := gaterun.NewOperationState(gate+"-fail", "B001", "bug", gate, gate, digest)
+	state.AdmissionVersion = gatepersist.CurrentAdmissionVersion
+	sub := gaterun.DeriveSuboperationID(digest, "gate_summary", "gate_summary")
+	state.AddCompletedSuboperation(sub)
+	require.NoError(t, state.MarkPersistenceComplete())
+	require.NoError(t, state.MarkTransitionApplied())
+	require.NoError(t, state.Save(dir))
+	content := "[" + gate + "] no findings"
+	hash := sha256.Sum256([]byte("gate_summary\x00gate_summary\x00review\x00" + content + `{"record_kind":"gate_summary"}`))
+	meta, err := json.Marshal(map[string]string{"record_kind": "gate_summary", "gate": gate, "role": "route_rework", "outcome_key": "fail", "run_id": gate + "-fail", "operation_digest": digest, "suboperation_id": sub, "content_digest": fmt.Sprintf("%x", hash)})
+	require.NoError(t, err)
+	metadata, from, reason := string(meta), gate, gatepersist.BoundTransitionReason(gate, "fail", gate+"-fail", digest)
+	f.notes.items = append(f.notes.items, &models.EntityNote{ID: 3, NoteType: models.NoteType("review"), Content: content, Metadata: &metadata})
+	f.history.items = append(f.history.items, &models.EntityHistory{ID: 3, FromStatus: &from, ToStatus: "development", Notes: &reason})
+	return state, dir, digest
 }
 
 func tc002CheckNoTransition(t *testing.T, f *creditFixture, credit *bugCredit, packet []byte, state *gaterun.OperationState, dir, digest string) {

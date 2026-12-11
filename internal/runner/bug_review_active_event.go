@@ -30,6 +30,9 @@ func (c *bugCredit) activeReviewBoundEvent(ctx context.Context, req gatepersist.
 	if c.normalize(*entry.FromStatus) != summary.Gate {
 		return activeReviewEvent{}, fmt.Errorf("review history source mismatch")
 	}
+	if !c.reviewDestinationBound(entry, summary) {
+		return activeReviewEvent{}, fmt.Errorf("review history destination mismatch")
+	}
 	source, err := activeHistorySource(req, summary)
 	if err != nil || c.normalize(source) != summary.Gate {
 		return activeReviewEvent{}, fmt.Errorf("review history identity source mismatch")

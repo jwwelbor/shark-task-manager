@@ -76,6 +76,12 @@ func tc004CheckCapturedHistory(t *testing.T, f *bugPlanApprovalFixture, dir, res
 	tc004RejectQA(t, f, result, workdir, session, "qa-unbound-history", "receipt")
 	_, err = database.ExecContext(context.Background(), "UPDATE entity_history SET notes=? WHERE notes=?", bound, plain)
 	require.NoError(t, err)
+	// TC-001: reason, run and digest stay intact; only the destination is wrong.
+	_, err = database.ExecContext(context.Background(), "UPDATE entity_history SET to_status='qa' WHERE notes=?", bound)
+	require.NoError(t, err)
+	tc004RejectQA(t, f, result, workdir, session, "qa-wrong-destination", "receipt")
+	_, err = database.ExecContext(context.Background(), "UPDATE entity_history SET to_status='development' WHERE notes=?", bound)
+	require.NoError(t, err)
 }
 
 func tc004RejectQA(t *testing.T, f *bugPlanApprovalFixture, result, workdir, session, run, want string) {

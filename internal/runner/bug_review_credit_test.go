@@ -132,7 +132,18 @@ func (f *creditFixture) check(packet []byte, credit *bugCredit) error {
 }
 
 func (f *creditFixture) credit(endID int64) *bugCredit {
-	return &bugCredit{notes: f.notes, history: f.history, normalize: func(s string) string { return s }, resolve: defaultBugSuccessTarget, endID: endID}
+	return &bugCredit{notes: f.notes, history: f.history, normalize: func(s string) string { return s }, resolve: defaultBugSuccessTarget, route: fixtureBugRoute, endID: endID}
+}
+
+// fixtureBugRoute mirrors the shipped bug workflow routes the fixtures record.
+func fixtureBugRoute(gate, outcome string) (string, gateresult.OutcomeRole, bool) {
+	if target, ok := defaultBugSuccessTarget(gate, outcome); ok && outcome == "pass" {
+		return target, gateresult.RoleSuccess, true
+	}
+	if outcome == "fail" {
+		return "development", gateresult.RoleRouteRework, true
+	}
+	return "", "", false
 }
 
 func TestBugCarriedCreditRequiresVerifiedPredecessorAndUnchangedLeaf(t *testing.T) {

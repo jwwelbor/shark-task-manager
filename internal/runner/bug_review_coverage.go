@@ -183,8 +183,8 @@ func coverageRecordFromEvidence(req gatepersist.Request) (gaterun.ReviewCoverage
 	return failedCoverageRecord(req, scope, scopeData)
 }
 
-func verifyFailedPredecessor(ctx context.Context, req gatepersist.Request, meta bugApprovalNote, entry *models.EntityHistory, normalize func(string) string) error {
-	if !matchesFailedCoverageTransition(entry, meta, normalize) {
+func (c *bugCredit) verifyFailedPredecessor(ctx context.Context, req gatepersist.Request, meta bugApprovalNote, entry *models.EntityHistory) error {
+	if !c.matchesFailedCoverageTransition(entry, meta) {
 		return fmt.Errorf("failed coverage is not bound to an applied transition")
 	}
 	if !matchesFailedCoverageMetadata(meta, req) {
@@ -205,8 +205,34 @@ func matchesFailedCoverageMetadata(meta bugApprovalNote, req gatepersist.Request
 	return meta.Gate == "code_review" && meta.Role == "route_rework" && meta.Outcome == "fail" && meta.RunID == req.RunID
 }
 
-func matchesFailedCoverageTransition(entry *models.EntityHistory, meta bugApprovalNote, normalize func(string) string) bool {
-	return normalize != nil && entry != nil && !entry.Forced && entry.FromStatus != nil && entry.Notes != nil && normalize(*entry.FromStatus) == "code_review" && entry.ToStatus != "" && *entry.Notes == gatepersist.BoundTransitionReason("code_review", "fail", meta.RunID, meta.Digest)
+func (c *bugCredit) matchesFailedCoverageTransition(entry *models.EntityHistory, meta bugApprovalNote) bool {
+	if c.normalize == nil || entry == nil || entry.Forced || entry.FromStatus == nil || entry.Notes == nil {
+		return false
+	}
+	role, bound := c.boundDestination(entry, "code_review", "fail")
+	return bound && role == gateresult.RoleRouteRework && c.normalize(*entry.FromStatus) == "code_review" && *entry.Notes == gatepersist.BoundTransitionReason("code_review", "fail", meta.RunID, meta.Digest)
+}
+
+// reviewDestinationBound requires a code review event, the only kind that can
+// clear findings, to have reached its configured target. Other gates only
+// invalidate, and must stay readable after their routes are edited.
+func (c *bugCredit) reviewDestinationBound(entry *models.EntityHistory, summary bugIntervalSummary) bool {
+	if summary.Gate != "code_review" {
+		return true
+	}
+	_, bound := c.boundDestination(entry, summary.Gate, summary.Outcome)
+	return bound
+}
+
+// boundDestination reports whether entry moved to the configured target of the
+// gate outcome, and that outcome's role. A bound reason alone does not prove
+// which transition was applied; an unknown route proves nothing.
+func (c *bugCredit) boundDestination(entry *models.EntityHistory, gate, outcome string) (gateresult.OutcomeRole, bool) {
+	if c.route == nil || c.normalize == nil {
+		return "", false
+	}
+	target, role, ok := c.route(gate, outcome)
+	return role, ok && strings.EqualFold(c.normalize(entry.ToStatus), c.normalize(target))
 }
 
 func PrepareBugReviewCoverage(ctx context.Context, req gatepersist.Request, notes gatepersist.NoteReader, history gatepersist.HistoryReader, wf *workflow.Service) error {

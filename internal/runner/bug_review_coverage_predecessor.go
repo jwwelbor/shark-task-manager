@@ -26,7 +26,7 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyFailedPredecessor(ctx, prior, meta, entry, c.normalize); err != nil {
+	if err := c.verifyFailedPredecessor(ctx, prior, meta, entry); err != nil {
 		return nil, err
 	}
 	impacts, err := predecessorFindingImpacts(prior)
@@ -97,9 +97,10 @@ func (c *bugCredit) failedCoverageHistory(ctx context.Context, req gatepersist.R
 		if !ok {
 			continue
 		}
-		entries := index.byReason[gatepersist.BoundTransitionReason(meta.Gate, meta.Outcome, meta.RunID, meta.Digest)]
-		if len(entries) > 0 {
-			return meta, entries[0], nil
+		for _, entry := range index.byReason[gatepersist.BoundTransitionReason(meta.Gate, meta.Outcome, meta.RunID, meta.Digest)] {
+			if c.matchesFailedCoverageTransition(entry, meta) {
+				return meta, entry, nil
+			}
 		}
 	}
 	return empty, nil, fmt.Errorf("validated coverage receipt is unavailable")

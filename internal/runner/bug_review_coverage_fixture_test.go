@@ -179,10 +179,12 @@ func TestTC001FailedPredecessorRequiresAppliedMatchingTransition(t *testing.T) {
 	reason := gatepersist.BoundTransitionReason("code_review", "fail", req.RunID, digest)
 	entry := &models.EntityHistory{ID: 5, FromStatus: &from, ToStatus: "development", Notes: &reason}
 	meta := bugApprovalNote{Gate: "code_review", Role: "route_rework", Outcome: "fail", RunID: req.RunID, Digest: digest}
-	normalize := func(status string) string { return status }
-	require.NoError(t, verifyFailedPredecessor(context.Background(), req, meta, entry, normalize))
-	entry.Forced = true
-	require.Error(t, verifyFailedPredecessor(context.Background(), req, meta, entry, normalize))
+	credit := &bugCredit{normalize: func(status string) string { return status }, route: fixtureBugRoute}
+	require.NoError(t, credit.verifyFailedPredecessor(context.Background(), req, meta, entry))
+	entry.ToStatus = "qa"
+	require.Error(t, credit.verifyFailedPredecessor(context.Background(), req, meta, entry), "wrong destination")
+	entry.ToStatus, entry.Forced = "development", true
+	require.Error(t, credit.verifyFailedPredecessor(context.Background(), req, meta, entry))
 }
 
 func TestTC001V2CarriesOnlyAfterParentAppliedFailedReview(t *testing.T) {
