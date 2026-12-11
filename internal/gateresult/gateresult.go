@@ -24,10 +24,12 @@ package gateresult
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/jwwelbor/shark-task-manager/internal/jsonguard"
 	"github.com/jwwelbor/shark-task-manager/internal/keys"
 )
 
@@ -164,43 +166,84 @@ type DefectClassSweep struct {
 	Status             string          `json:"status"`
 }
 
-// AffectedArtifact is one artifact invalidated by a change, within an I-04
-// ChangeImpactSet.
-type AffectedArtifact struct {
-	Path            string `json:"path"`
-	ArtifactKind    string `json:"artifact_kind"`
-	InvalidatedText string `json:"invalidated_text"`
-	Disposition     string `json:"disposition"`
-	FollowUpKey     string `json:"follow_up_key,omitempty"`
+func (s DefectClassSweep) validate(index int) error {
+	prefix := fmt.Sprintf("remediation_sweeps[%d]", index)
+	if err := boundedFields(prefix,
+		textField{"class_key", s.ClassKey, IdentityMaxBytes},
+		textField{"class_statement", s.ClassStatement, SummaryMaxBytes}); err != nil {
+		return err
+	}
+	if err := boundedList(prefix+".search_scope", s.SearchScope, PointerMaxBytes); err != nil {
+		return err
+	}
+	if err := boundedList(prefix+".prior_designs", s.PriorDesigns, PointerMaxBytes); err != nil {
+		return err
+	}
+	if err := s.validateCounts(prefix); err != nil {
+		return err
+	}
+	if err := uniqueItems(prefix+".instances", s.Instances,
+		func(i int, inst SweepInstance) error { return inst.validate(prefix, i) },
+		func(inst SweepInstance) string { return inst.Fingerprint },
+		"fingerprint must be unique within the sweep"); err != nil {
+		return err
+	}
+	if err := s.Guard.validate(prefix); err != nil {
+		return err
+	}
+	return s.validateStatus(prefix)
 }
 
-// AffectedConsumer is one production caller accounted for by an I-04
-// ChangeImpactSet.
-type AffectedConsumer struct {
-	EntityKey             string   `json:"entity_key"`
-	ProductionCallerPath  string   `json:"production_caller_path"`
-	AffectedIDs           []string `json:"affected_ids,omitempty"`
-	RegressionTestPointer string   `json:"regression_test_pointer"`
+func (s DefectClassSweep) validateCounts(prefix string) error {
+	if min(s.SearchedCount, s.MatchingCount, s.FixedCount, s.DispositionedCount, s.OpenCount) < 0 {
+		return newValidationError(prefix, ErrorClassSchema, "counts must be non-negative")
+	}
+	if s.MatchingCount > s.SearchedCount {
+		return newValidationError(prefix+".matching_count", ErrorClassSchema, "must not exceed searched_count")
+	}
+	if s.FixedCount+s.DispositionedCount+s.OpenCount != s.MatchingCount {
+		return newValidationError(prefix, ErrorClassSchema, "fixed_count plus dispositioned_count plus open_count must equal matching_count")
+	}
+	return nil
 }
 
-// SharedName is one owned name and its checked producer/consumer usages,
-// within an I-04 ChangeImpactSet.
-type SharedName struct {
-	Name   string   `json:"name"`
-	Usages []string `json:"usages,omitempty"`
+func (s DefectClassSweep) validateStatus(prefix string) error {
+	switch s.Status {
+	case "open":
+		return nil
+	case "complete":
+	default:
+		return newValidationError(prefix+".status", ErrorClassSchema, "must be open or complete")
+	}
+	if s.OpenCount != 0 {
+		return newValidationError(prefix+".status", ErrorClassSchema, "a complete sweep must have open_count 0")
+	}
+	if len(s.Instances) != s.MatchingCount {
+		return newValidationError(prefix+".instances", ErrorClassSchema, "a complete sweep must represent every matching instance exactly once")
+	}
+	if s.Guard.Status != "verified" {
+		return newValidationError(prefix+".guard.status", ErrorClassSchema, "a complete sweep requires a verified guard")
+	}
+	return nil
 }
 
-// ChangeImpactSet is the I-04 ChangeImpactSet v1 payload.
-type ChangeImpactSet struct {
-	SourceKind        string             `json:"source_kind"`
-	SourceKey         string             `json:"source_key"`
-	SourcePointer     string             `json:"source_pointer"`
-	ChangeSummary     string             `json:"change_summary"`
-	AffectedArtifacts []AffectedArtifact `json:"affected_artifacts,omitempty"`
-	AffectedConsumers []AffectedConsumer `json:"affected_consumers,omitempty"`
-	SharedNames       []SharedName       `json:"shared_names,omitempty"`
-	Verification      []string           `json:"verification,omitempty"`
-	Status            string             `json:"status"`
+func (i SweepInstance) validate(prefix string, index int) error {
+	p := fmt.Sprintf("%s.instances[%d]", prefix, index)
+	if err := boundedFields(p,
+		textField{"fingerprint", i.Fingerprint, IdentityMaxBytes},
+		textField{"site_pointer", i.SitePointer, PointerMaxBytes},
+		textField{"disposition", i.Disposition, IdentityMaxBytes}); err != nil {
+		return err
+	}
+	return boundedList(p+".evidence_pointers", i.EvidencePointers, PointerMaxBytes)
+}
+
+func (g SweepGuard) validate(prefix string) error {
+	return boundedFields(prefix+".guard",
+		textField{"kind", g.Kind, IdentityMaxBytes},
+		textField{"implementation_pointer", g.ImplementationPointer, PointerMaxBytes},
+		textField{"counterfactual_pointer", g.CounterfactualPointer, PointerMaxBytes},
+		textField{"status", g.Status, IdentityMaxBytes})
 }
 
 // GateResult is the I-02 GateResult v1 nested payload. Entity, source status,
@@ -247,86 +290,17 @@ func Decode(data []byte) (*GateResult, error) {
 	return &result, nil
 }
 
-// rejectDuplicateKeys walks the raw JSON token stream and rejects a document
-// that repeats a key within the same JSON object, at any nesting depth.
-// encoding/json.Unmarshal silently accepts a duplicate key (the last value
-// wins) which would let a hostile or malformed second value for, say,
-// schema_version or a nested finding's severity slip past every
-// field-level check in this package undetected. REQ-F-001 requires
-// rejecting duplicate envelopes; this closes that gap at the token level
-// before any typed decoding happens.
+// rejectDuplicateKeys refuses a document with two members that the typed decode
+// would read as one field, or nesting too deep to check. Malformed JSON is left
+// to that decode, which classifies it.
 func rejectDuplicateKeys(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	tok, err := dec.Token()
-	if err != nil {
-		// Malformed JSON is reported by the typed decode that follows.
-		return nil
+	err := jsonguard.CheckMembers(data)
+	var duplicate *jsonguard.DuplicateMemberError
+	if errors.As(err, &duplicate) {
+		return newValidationError(duplicate.Key, ErrorClassDuplicate, "must not appear more than once in the same JSON object")
 	}
-	return walkDuplicateKeys(dec, tok)
-}
-
-// walkDuplicateKeys checks tok (already read from dec) and, if it opens an
-// object or array, recurses into dec to check every nested value as well.
-// Any decode error encountered while walking is deliberately swallowed: the
-// typed decode that runs after this pass is the single source of truth for
-// shape/malformed-JSON errors, so this pass only ever reports duplicate keys.
-func walkDuplicateKeys(dec *json.Decoder, tok json.Token) error {
-	delim, ok := tok.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		return walkDuplicateKeysObject(dec)
-	case '[':
-		return walkDuplicateKeysArray(dec)
-	default:
-		return nil
-	}
-}
-
-func walkDuplicateKeysObject(dec *json.Decoder) error {
-	seen := make(map[string]struct{})
-	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		key, ok := keyTok.(string)
-		if !ok {
-			return nil
-		}
-		if _, exists := seen[key]; exists {
-			return newValidationError(key, ErrorClassDuplicate, "must not appear more than once in the same JSON object")
-		}
-		seen[key] = struct{}{}
-
-		valTok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		if err := walkDuplicateKeys(dec, valTok); err != nil {
-			return err
-		}
-	}
-	if _, err := dec.Token(); err != nil { // consume closing '}'
-		return nil
-	}
-	return nil
-}
-
-func walkDuplicateKeysArray(dec *json.Decoder) error {
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		if err := walkDuplicateKeys(dec, tok); err != nil {
-			return err
-		}
-	}
-	if _, err := dec.Token(); err != nil { // consume closing ']'
-		return nil
+	if errors.Is(err, jsonguard.ErrTooDeep) {
+		return newValidationError("", ErrorClassBounds, "must not exceed the maximum JSON nesting depth")
 	}
 	return nil
 }
@@ -360,96 +334,70 @@ func (r *GateResult) Validate() error {
 	if err := boundedText("summary", r.Summary, 1, SummaryMaxBytes); err != nil {
 		return err
 	}
-
-	if err := boundCollection("findings", len(r.Findings)); err != nil {
+	if err := r.validateCollections(); err != nil {
 		return err
 	}
-	seenFingerprints := make(map[string]struct{}, len(r.Findings))
-	for i, f := range r.Findings {
-		if err := f.validate(i); err != nil {
-			return err
-		}
-		if _, exists := seenFingerprints[f.Fingerprint]; exists {
-			return newValidationError("findings", ErrorClassDuplicate, "fingerprint must be unique within the result")
-		}
-		seenFingerprints[f.Fingerprint] = struct{}{}
-	}
-
-	if err := boundCollection("kickbacks", len(r.Kickbacks)); err != nil {
+	if err := optionalText("no_kickback_reason", r.NoKickbackReason, SummaryMaxBytes); err != nil {
 		return err
 	}
-	// Dedup is canonical-identity-aware, not raw string equality: entity_key
-	// is arbitrary bounded free text (boundedText performs no key-shape
-	// validation), and two kickbacks whose entity_key values are different
-	// textual aliases of the SAME real entity (e.g. a task's short-form vs.
-	// its T-prefixed form) both passing this check let a worker apply two
-	// SEQUENTIAL, independently workflow-legal transitions to one real
-	// entity within a single gate result -- defeating the
-	// one-kickback-per-entity design intent this dedup exists to enforce
-	// (code-review round 12 finding). keys.KeyService.Normalize folds the
-	// slugged/short-form/T-prefixed alias pairs it recognizes to the same
-	// canonical form, matching ValidateRole's main-entity-kickback
-	// comparison immediately above it in this package.
-	//
-	// IMPORTANT -- this is a SYNTACTIC FIRST PASS ONLY, not the authoritative
-	// check: this package has no database access (by design), and Normalize
-	// cannot fold every alias production repository resolution folds -- a
-	// feature's bare suffix form ("F05") has no epic context for Normalize
-	// to resolve against, but FeatureRepository.GetByKey's suffix-match
-	// resolves it to the same row as its full form ("E34-F05"), a gap this
-	// check cannot catch. The authoritative, repository-backed cross-kickback
-	// dedup lives in internal/gatepersist.validateKickbacks via the same
-	// gatepersist.IdentityResolver pattern used for the main-entity
-	// self-kickback check; this check here exists only to reject cheaply,
-	// defense-in-depth, before gatepersist is ever reached.
+	return r.validateEncodedSize()
+}
+
+func (r *GateResult) validateCollections() error {
+	if err := uniqueItems("findings", r.Findings,
+		func(i int, f Finding) error { return f.validate(i) },
+		func(f Finding) string { return f.Fingerprint },
+		"fingerprint must be unique within the result"); err != nil {
+		return err
+	}
+	if err := r.validateKickbacks(); err != nil {
+		return err
+	}
+	if err := uniqueItems("remediation_sweeps", r.RemediationSweeps,
+		func(i int, s DefectClassSweep) error { return s.validate(i) },
+		func(s DefectClassSweep) string { return s.ClassKey },
+		"class_key must be unique within the result"); err != nil {
+		return err
+	}
+	return uniqueItems("change_impacts", r.ChangeImpacts,
+		func(i int, c ChangeImpactSet) error { return c.validate(i) },
+		func(c ChangeImpactSet) [2]string { return [2]string{c.SourceKind, c.SourceKey} },
+		"source_kind plus source_key must be unique within the result")
+}
+
+// Dedup is canonical-identity-aware, not raw string equality: entity_key
+// is arbitrary bounded free text (boundedText performs no key-shape
+// validation), and two kickbacks whose entity_key values are different
+// textual aliases of the SAME real entity (e.g. a task's short-form vs.
+// its T-prefixed form) both passing this check let a worker apply two
+// SEQUENTIAL, independently workflow-legal transitions to one real
+// entity within a single gate result -- defeating the
+// one-kickback-per-entity design intent this dedup exists to enforce
+// (code-review round 12 finding). keys.KeyService.Normalize folds the
+// slugged/short-form/T-prefixed alias pairs it recognizes to the same
+// canonical form, matching ValidateRole's main-entity-kickback
+// comparison immediately above it in this package.
+//
+// IMPORTANT -- this is a SYNTACTIC FIRST PASS ONLY, not the authoritative
+// check: this package has no database access (by design), and Normalize
+// cannot fold every alias production repository resolution folds -- a
+// feature's bare suffix form ("F05") has no epic context for Normalize
+// to resolve against, but FeatureRepository.GetByKey's suffix-match
+// resolves it to the same row as its full form ("E34-F05"), a gap this
+// check cannot catch. The authoritative, repository-backed cross-kickback
+// dedup lives in internal/gatepersist.validateKickbacks via the same
+// gatepersist.IdentityResolver pattern used for the main-entity
+// self-kickback check; this check here exists only to reject cheaply,
+// defense-in-depth, before gatepersist is ever reached.
+func (r *GateResult) validateKickbacks() error {
 	ks := keys.NewKeyService()
-	seenKickbacks := make(map[string]struct{}, len(r.Kickbacks))
-	for i, k := range r.Kickbacks {
-		if err := k.validate(i); err != nil {
-			return err
-		}
-		canonical := ks.Normalize(k.EntityKey)
-		if _, exists := seenKickbacks[canonical]; exists {
-			return newValidationError("kickbacks", ErrorClassDuplicate, "entity_key must be unique within the result")
-		}
-		seenKickbacks[canonical] = struct{}{}
-	}
+	return uniqueItems("kickbacks", r.Kickbacks,
+		func(i int, k Kickback) error { return k.validate(i) },
+		func(k Kickback) string { return ks.Normalize(k.EntityKey) },
+		"entity_key must be unique within the result")
+}
 
-	if err := boundCollection("remediation_sweeps", len(r.RemediationSweeps)); err != nil {
-		return err
-	}
-	seenSweeps := make(map[string]struct{}, len(r.RemediationSweeps))
-	for i, s := range r.RemediationSweeps {
-		if err := s.validate(i); err != nil {
-			return err
-		}
-		if _, exists := seenSweeps[s.ClassKey]; exists {
-			return newValidationError("remediation_sweeps", ErrorClassDuplicate, "class_key must be unique within the result")
-		}
-		seenSweeps[s.ClassKey] = struct{}{}
-	}
-
-	if err := boundCollection("change_impacts", len(r.ChangeImpacts)); err != nil {
-		return err
-	}
-	seenImpacts := make(map[[2]string]struct{}, len(r.ChangeImpacts))
-	for i, c := range r.ChangeImpacts {
-		if err := c.validate(i); err != nil {
-			return err
-		}
-		key := [2]string{c.SourceKind, c.SourceKey}
-		if _, exists := seenImpacts[key]; exists {
-			return newValidationError("change_impacts", ErrorClassDuplicate, "source_kind plus source_key must be unique within the result")
-		}
-		seenImpacts[key] = struct{}{}
-	}
-
-	if r.NoKickbackReason != "" {
-		if err := boundedText("no_kickback_reason", r.NoKickbackReason, 1, SummaryMaxBytes); err != nil {
-			return err
-		}
-	}
-
+func (r *GateResult) validateEncodedSize() error {
 	encoded, err := json.Marshal(r)
 	if err != nil {
 		return newValidationError("", ErrorClassShape, "could not be canonically encoded")
@@ -462,306 +410,45 @@ func (r *GateResult) Validate() error {
 
 func (f Finding) validate(index int) error {
 	prefix := fmt.Sprintf("findings[%d]", index)
-	if err := boundedText(prefix+".severity", f.Severity, 1, IdentityMaxBytes); err != nil {
+	if err := boundedFields(prefix,
+		textField{"severity", f.Severity, IdentityMaxBytes},
+		textField{"class_key", f.ClassKey, IdentityMaxBytes},
+		textField{"class_statement", f.ClassStatement, SummaryMaxBytes},
+		textField{"fingerprint", f.Fingerprint, IdentityMaxBytes}); err != nil {
 		return err
 	}
-	if err := boundedText(prefix+".class_key", f.ClassKey, 1, IdentityMaxBytes); err != nil {
+	if err := boundedList(prefix+".affected_ids", f.AffectedIDs, IdentityMaxBytes); err != nil {
 		return err
 	}
-	if err := boundedText(prefix+".class_statement", f.ClassStatement, 1, SummaryMaxBytes); err != nil {
+	if err := boundedList(prefix+".evidence_pointers", f.EvidencePointers, PointerMaxBytes); err != nil {
 		return err
 	}
-	if err := boundedText(prefix+".fingerprint", f.Fingerprint, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundCollection(prefix+".affected_ids", len(f.AffectedIDs)); err != nil {
-		return err
-	}
-	for i, id := range f.AffectedIDs {
-		if err := boundedText(fmt.Sprintf("%s.affected_ids[%d]", prefix, i), id, 1, IdentityMaxBytes); err != nil {
-			return err
-		}
-	}
-	if err := boundCollection(prefix+".evidence_pointers", len(f.EvidencePointers)); err != nil {
-		return err
-	}
-	for i, p := range f.EvidencePointers {
-		if err := boundedText(fmt.Sprintf("%s.evidence_pointers[%d]", prefix, i), p, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
+	return f.validateDisposition(prefix)
+}
+
+func (f Finding) validateDisposition(prefix string) error {
 	switch f.Disposition {
 	case DispositionOpen, DispositionFixed, DispositionAlreadyDispositioned, DispositionSeverityConflict, DispositionNotReproducible:
 	default:
 		return newValidationError(prefix+".disposition", ErrorClassSchema, "must be one of open, fixed, already_dispositioned, severity_conflict, not_reproducible")
 	}
 	requiresPointer := f.Disposition == DispositionAlreadyDispositioned || f.Disposition == DispositionSeverityConflict
-	if requiresPointer {
-		if err := boundedText(prefix+".disposition_pointer", f.DispositionPointer, 1, PointerMaxBytes); err != nil {
-			return newValidationError(prefix+".disposition_pointer", ErrorClassSchema, "is required and must point to a durable decision when disposition is already_dispositioned or severity_conflict")
-		}
-	} else if f.DispositionPointer != "" {
-		if err := boundedText(prefix+".disposition_pointer", f.DispositionPointer, 1, PointerMaxBytes); err != nil {
-			return err
-		}
+	if !requiresPointer {
+		return optionalText(prefix+".disposition_pointer", f.DispositionPointer, PointerMaxBytes)
+	}
+	if err := boundedText(prefix+".disposition_pointer", f.DispositionPointer, 1, PointerMaxBytes); err != nil {
+		return newValidationError(prefix+".disposition_pointer", ErrorClassSchema, "is required and must point to a durable decision when disposition is already_dispositioned or severity_conflict")
 	}
 	return nil
 }
 
 func (k Kickback) validate(index int) error {
-	prefix := fmt.Sprintf("kickbacks[%d]", index)
-	if err := boundedText(prefix+".entity_key", k.EntityKey, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
 	// target_status is opaque here: only bounded-text shape is checked. See
 	// the package doc comment — workflow membership validation against the
 	// target entity's configured outcomes is deferred to the persistence
 	// coordinator (REQ-F-002).
-	if err := boundedText(prefix+".target_status", k.TargetStatus, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(prefix+".reason", k.Reason, 1, SummaryMaxBytes); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (s DefectClassSweep) validate(index int) error {
-	prefix := fmt.Sprintf("remediation_sweeps[%d]", index)
-	if err := boundedText(prefix+".class_key", s.ClassKey, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(prefix+".class_statement", s.ClassStatement, 1, SummaryMaxBytes); err != nil {
-		return err
-	}
-	if err := boundCollection(prefix+".search_scope", len(s.SearchScope)); err != nil {
-		return err
-	}
-	for i, v := range s.SearchScope {
-		if err := boundedText(fmt.Sprintf("%s.search_scope[%d]", prefix, i), v, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
-	if err := boundCollection(prefix+".prior_designs", len(s.PriorDesigns)); err != nil {
-		return err
-	}
-	for i, v := range s.PriorDesigns {
-		if err := boundedText(fmt.Sprintf("%s.prior_designs[%d]", prefix, i), v, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
-	if s.SearchedCount < 0 || s.MatchingCount < 0 || s.FixedCount < 0 || s.DispositionedCount < 0 || s.OpenCount < 0 {
-		return newValidationError(prefix, ErrorClassSchema, "counts must be non-negative")
-	}
-	if s.MatchingCount > s.SearchedCount {
-		return newValidationError(prefix+".matching_count", ErrorClassSchema, "must not exceed searched_count")
-	}
-	if s.FixedCount+s.DispositionedCount+s.OpenCount != s.MatchingCount {
-		return newValidationError(prefix, ErrorClassSchema, "fixed_count plus dispositioned_count plus open_count must equal matching_count")
-	}
-	if err := boundCollection(prefix+".instances", len(s.Instances)); err != nil {
-		return err
-	}
-	seenFingerprints := make(map[string]struct{}, len(s.Instances))
-	for i, inst := range s.Instances {
-		if err := inst.validate(prefix, i); err != nil {
-			return err
-		}
-		if _, exists := seenFingerprints[inst.Fingerprint]; exists {
-			return newValidationError(prefix+".instances", ErrorClassDuplicate, "fingerprint must be unique within the sweep")
-		}
-		seenFingerprints[inst.Fingerprint] = struct{}{}
-	}
-	if err := s.Guard.validate(prefix); err != nil {
-		return err
-	}
-	switch s.Status {
-	case "open":
-	case "complete":
-		if s.OpenCount != 0 {
-			return newValidationError(prefix+".status", ErrorClassSchema, "a complete sweep must have open_count 0")
-		}
-		if len(s.Instances) != s.MatchingCount {
-			return newValidationError(prefix+".instances", ErrorClassSchema, "a complete sweep must represent every matching instance exactly once")
-		}
-		if s.Guard.Status != "verified" {
-			return newValidationError(prefix+".guard.status", ErrorClassSchema, "a complete sweep requires a verified guard")
-		}
-	default:
-		return newValidationError(prefix+".status", ErrorClassSchema, "must be open or complete")
-	}
-	return nil
-}
-
-func (i SweepInstance) validate(prefix string, index int) error {
-	p := fmt.Sprintf("%s.instances[%d]", prefix, index)
-	if err := boundedText(p+".fingerprint", i.Fingerprint, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".site_pointer", i.SitePointer, 1, PointerMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".disposition", i.Disposition, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundCollection(p+".evidence_pointers", len(i.EvidencePointers)); err != nil {
-		return err
-	}
-	for j, ep := range i.EvidencePointers {
-		if err := boundedText(fmt.Sprintf("%s.evidence_pointers[%d]", p, j), ep, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (g SweepGuard) validate(prefix string) error {
-	p := prefix + ".guard"
-	if err := boundedText(p+".kind", g.Kind, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".implementation_pointer", g.ImplementationPointer, 1, PointerMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".counterfactual_pointer", g.CounterfactualPointer, 1, PointerMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".status", g.Status, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	return nil
-}
-
-// ValidateChangeImpactSet validates a standalone I-04 ChangeImpactSet v1
-// payload outside of a GateResult (REQ-F-006's `shark impact record` ADR
-// adoption boundary). It reuses the exact same field-level bounds and
-// required-shape checks GateResult.Validate applies to each entry of its
-// change_impacts collection; standalone callers get one validation error
-// class, not a second parser.
-func ValidateChangeImpactSet(c ChangeImpactSet) error {
-	return c.validate(0)
-}
-
-func (c ChangeImpactSet) validate(index int) error {
-	prefix := fmt.Sprintf("change_impacts[%d]", index)
-	// source_kind's literal token set (question/tech_debt/change_card/adr/...)
-	// is not yet fixed by any canonical spec text; only bounded-text shape is
-	// checked here rather than inventing enum tokens ahead of that decision.
-	if err := boundedText(prefix+".source_kind", c.SourceKind, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(prefix+".source_key", c.SourceKey, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(prefix+".source_pointer", c.SourcePointer, 1, PointerMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(prefix+".change_summary", c.ChangeSummary, 1, SummaryMaxBytes); err != nil {
-		return err
-	}
-	if err := boundCollection(prefix+".affected_artifacts", len(c.AffectedArtifacts)); err != nil {
-		return err
-	}
-	for i, a := range c.AffectedArtifacts {
-		if err := a.validate(prefix, i); err != nil {
-			return err
-		}
-	}
-	if err := boundCollection(prefix+".affected_consumers", len(c.AffectedConsumers)); err != nil {
-		return err
-	}
-	for i, a := range c.AffectedConsumers {
-		if err := a.validate(prefix, i); err != nil {
-			return err
-		}
-	}
-	if err := boundCollection(prefix+".shared_names", len(c.SharedNames)); err != nil {
-		return err
-	}
-	for i, sn := range c.SharedNames {
-		if err := sn.validate(prefix, i); err != nil {
-			return err
-		}
-	}
-	if err := boundCollection(prefix+".verification", len(c.Verification)); err != nil {
-		return err
-	}
-	for i, v := range c.Verification {
-		if err := boundedText(fmt.Sprintf("%s.verification[%d]", prefix, i), v, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
-	switch c.Status {
-	case "accounted", "incomplete":
-	default:
-		return newValidationError(prefix+".status", ErrorClassSchema, "must be accounted or incomplete")
-	}
-	return nil
-}
-
-func (a AffectedArtifact) validate(prefix string, index int) error {
-	p := fmt.Sprintf("%s.affected_artifacts[%d]", prefix, index)
-	if err := boundedText(p+".path", a.Path, 1, PointerMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".artifact_kind", a.ArtifactKind, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".invalidated_text", a.InvalidatedText, 1, SummaryMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".disposition", a.Disposition, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if a.FollowUpKey != "" {
-		if err := boundedText(p+".follow_up_key", a.FollowUpKey, 1, IdentityMaxBytes); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (a AffectedConsumer) validate(prefix string, index int) error {
-	p := fmt.Sprintf("%s.affected_consumers[%d]", prefix, index)
-	if err := boundedText(p+".entity_key", a.EntityKey, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundedText(p+".production_caller_path", a.ProductionCallerPath, 1, PointerMaxBytes); err != nil {
-		return err
-	}
-	if err := boundCollection(p+".affected_ids", len(a.AffectedIDs)); err != nil {
-		return err
-	}
-	for i, id := range a.AffectedIDs {
-		if err := boundedText(fmt.Sprintf("%s.affected_ids[%d]", p, i), id, 1, IdentityMaxBytes); err != nil {
-			return err
-		}
-	}
-	if err := boundedText(p+".regression_test_pointer", a.RegressionTestPointer, 1, PointerMaxBytes); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (sn SharedName) validate(prefix string, index int) error {
-	p := fmt.Sprintf("%s.shared_names[%d]", prefix, index)
-	if err := boundedText(p+".name", sn.Name, 1, IdentityMaxBytes); err != nil {
-		return err
-	}
-	if err := boundCollection(p+".usages", len(sn.Usages)); err != nil {
-		return err
-	}
-	for i, u := range sn.Usages {
-		if err := boundedText(fmt.Sprintf("%s.usages[%d]", p, i), u, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func boundCollection(field string, n int) error {
-	if n > MaxCollectionItems {
-		return newValidationError(field, ErrorClassBounds, "must contain at most "+strconv.Itoa(MaxCollectionItems)+" entries")
-	}
-	return nil
+	return boundedFields(fmt.Sprintf("kickbacks[%d]", index),
+		textField{"entity_key", k.EntityKey, IdentityMaxBytes},
+		textField{"target_status", k.TargetStatus, IdentityMaxBytes},
+		textField{"reason", k.Reason, SummaryMaxBytes})
 }

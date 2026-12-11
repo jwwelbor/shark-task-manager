@@ -79,7 +79,7 @@ func ReadReviewCoverage(dir string) (*ReviewCoverage, bool, error) {
 		return nil, exists, err
 	}
 	var record ReviewCoverage
-	if err := json.Unmarshal(data, &record); err != nil {
+	if err := decodeRetained(data, &record); err != nil {
 		return nil, true, fmt.Errorf("gaterun: decode review coverage: %w", err)
 	}
 	if err := record.validate(); err != nil {

@@ -77,7 +77,7 @@ func ReadCaptureReceipt(dir string) (*CaptureReceipt, bool, error) {
 		return nil, exists, err
 	}
 	var receipt CaptureReceipt
-	if err := json.Unmarshal(data, &receipt); err != nil {
+	if err := decodeRetained(data, &receipt); err != nil {
 		return nil, true, err
 	}
 	if err := receipt.validate(); err != nil {
@@ -93,7 +93,7 @@ func CaptureReceiptDigest(dir string) (string, bool, error) {
 		return "", exists, err
 	}
 	var receipt CaptureReceipt
-	if err := json.Unmarshal(data, &receipt); err != nil {
+	if err := decodeRetained(data, &receipt); err != nil {
 		return "", true, err
 	}
 	if err := receipt.validate(); err != nil {

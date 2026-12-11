@@ -225,7 +225,7 @@ func (s *OperationState) Save(dir string) error {
 // UnmarshalOperationState decodes operation-state.json bytes.
 func UnmarshalOperationState(data []byte) (*OperationState, error) {
 	var s OperationState
-	if err := json.Unmarshal(data, &s); err != nil {
+	if err := decodeRetained(data, &s); err != nil {
 		return nil, fmt.Errorf("gaterun: decode operation state: %w", err)
 	}
 	s.ensureIndex()

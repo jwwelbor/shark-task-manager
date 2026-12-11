@@ -99,7 +99,7 @@ func ReadIdentity(dir string) (*RunIdentity, bool, error) {
 		return nil, exists, err
 	}
 	var rec RunIdentity
-	if err := json.Unmarshal(data, &rec); err != nil {
+	if err := decodeRetained(data, &rec); err != nil {
 		return nil, true, fmt.Errorf("gaterun: decode run identity: %w", err)
 	}
 	return &rec, true, nil

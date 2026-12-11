@@ -27,10 +27,14 @@ func tc004CheckCapturedReceiptIntegrity(t *testing.T, f *bugPlanApprovalFixture,
 	record["operation_digest"] = strings.Repeat("0", 64)
 	mismatch, err := json.Marshal(record)
 	require.NoError(t, err)
+	// TC-001: same decoded record, two spellings of one member.
+	alias, err := json.Marshal(record["run_id"])
+	require.NoError(t, err)
+	ambiguous := []byte(strings.TrimSuffix(string(original), "}") + `,"RUN_ID":` + string(alias) + "}")
 	for _, item := range []struct {
 		name string
 		data []byte
-	}{{"missing", nil}, {"corrupt", []byte("{")}, {"mismatch", mismatch}, {"foreign", foreign}} {
+	}{{"missing", nil}, {"corrupt", []byte("{")}, {"mismatch", mismatch}, {"foreign", foreign}, {"ambiguous", ambiguous}} {
 		if item.data == nil {
 			require.NoError(t, os.Remove(path))
 		} else {

@@ -5,88 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
-	"unicode"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/jsonguard"
 )
-
-// rejectReviewDuplicateMembers checks the original sidecar before typed decoding
-// can collapse ambiguous object members, including nested findings.
-func rejectReviewDuplicateMembers(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	token, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	return walkReviewJSON(dec, token)
-}
-
-func walkReviewJSON(dec *json.Decoder, token json.Token) error {
-	delim, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		return walkReviewJSONObject(dec)
-	case '[':
-		for dec.More() {
-			item, err := dec.Token()
-			if err != nil {
-				return err
-			}
-			if err := walkReviewJSON(dec, item); err != nil {
-				return err
-			}
-		}
-		_, err := dec.Token()
-		return err
-	}
-	return fmt.Errorf("unexpected JSON delimiter %q", delim)
-}
-
-func walkReviewJSONObject(dec *json.Decoder) error {
-	seen := make(map[string]bool)
-	for dec.More() {
-		token, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		key, ok := token.(string)
-		if !ok {
-			return fmt.Errorf("invalid JSON object member")
-		}
-		folded := foldReviewJSONKey(key)
-		if seen[folded] {
-			return fmt.Errorf("duplicate review JSON member %q", key)
-		}
-		seen[folded] = true
-		value, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		if err := walkReviewJSON(dec, value); err != nil {
-			return err
-		}
-	}
-	_, err := dec.Token()
-	return err
-}
 
 // decodeReviewJSON is the decode for reviewer- or parent-supplied review
 // evidence. It rejects duplicate and case-variant members, which encoding/json
 // would silently collapse, and keeps accepting unknown members.
 func decodeReviewJSON(data []byte, target any) error {
-	if err := rejectReviewDuplicateMembers(data); err != nil {
-		return err
-	}
-	return json.Unmarshal(data, target)
+	return jsonguard.Unmarshal(data, target)
 }
 
 // decodeStrict additionally rejects unknown members and trailing data.
 func decodeStrict(data []byte, target any) error {
-	if err := rejectReviewDuplicateMembers(data); err != nil {
+	if err := jsonguard.CheckMembers(data); err != nil {
 		return err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -101,22 +34,9 @@ func decodeStrict(data []byte, target any) error {
 	return nil
 }
 
-// encoding/json matches struct fields case-insensitively using Unicode simple folding.
-func foldReviewJSONKey(key string) string {
-	return strings.Map(func(r rune) rune {
-		min := r
-		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
-			if next < min {
-				min = next
-			}
-		}
-		return min
-	}, key)
-}
-
 func checkReviewPacketMembers(packets ...[]byte) error {
 	for _, packet := range packets {
-		if err := rejectReviewDuplicateMembers(packet); err != nil {
+		if err := jsonguard.CheckMembers(packet); err != nil {
 			return err
 		}
 	}

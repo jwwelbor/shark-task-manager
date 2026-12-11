@@ -30,11 +30,14 @@ package workercontrol
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jwwelbor/shark-task-manager/internal/jsonguard"
 )
 
 // Bounds. Reused verbatim from internal/gateresult so the outer envelope and
@@ -136,26 +139,8 @@ type EvidenceRef struct {
 
 func (e EvidenceRef) validate(index int) error {
 	prefix := fmt.Sprintf("evidence[%d]", index)
-	if err := boundedText(prefix+".kind", e.Kind, 1, IdentityMaxBytes); err != nil {
+	if err := e.validateText(prefix); err != nil {
 		return err
-	}
-	if err := boundedText(prefix+".pointer", e.Pointer, 1, PointerMaxBytes); err != nil {
-		return err
-	}
-	if e.Summary != "" {
-		if err := boundedText(prefix+".summary", e.Summary, 1, SummaryMaxBytes); err != nil {
-			return err
-		}
-	}
-	if e.Command != "" {
-		if err := boundedText(prefix+".command", e.Command, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
-	if e.WorkingDirectory != "" {
-		if err := boundedText(prefix+".working_directory", e.WorkingDirectory, 1, PointerMaxBytes); err != nil {
-			return err
-		}
 	}
 	if err := validateOpaqueJSON(prefix+".counts", e.Counts); err != nil {
 		return err
@@ -163,8 +148,27 @@ func (e EvidenceRef) validate(index int) error {
 	if err := validateOpaqueJSON(prefix+".expected_skips", e.ExpectedSkips); err != nil {
 		return err
 	}
-	if err := validateOpaqueJSON(prefix+".unexpected_skips", e.UnexpectedSkips); err != nil {
-		return err
+	return validateOpaqueJSON(prefix+".unexpected_skips", e.UnexpectedSkips)
+}
+
+func (e EvidenceRef) validateText(prefix string) error {
+	for _, field := range []struct {
+		name, value string
+		required    bool
+		max         int
+	}{
+		{"kind", e.Kind, true, IdentityMaxBytes},
+		{"pointer", e.Pointer, true, PointerMaxBytes},
+		{"summary", e.Summary, false, SummaryMaxBytes},
+		{"command", e.Command, false, PointerMaxBytes},
+		{"working_directory", e.WorkingDirectory, false, PointerMaxBytes},
+	} {
+		if !field.required && field.value == "" {
+			continue
+		}
+		if err := boundedText(prefix+"."+field.name, field.value, 1, field.max); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -242,90 +246,17 @@ func (e *Envelope) Validate() error {
 	return e.validateEvidence()
 }
 
-// rejectDuplicateKeys walks the raw JSON token stream and rejects a document
-// that repeats a key within the same JSON object, at any nesting depth.
-// encoding/json.Unmarshal silently accepts a duplicate key (the last value
-// wins), which would let a hostile or malformed second value for, say,
-// recommended_outcome or a nested evidence entry slip past every field-level
-// check in this package undetected — the same class of defect
-// internal/gateresult.rejectDuplicateKeys closes for the nested gate_result
-// payload (T-E34-F05-001). internal/gateresult's implementation is
-// unexported, so this is a local, deliberately identical port rather than an
-// import (T-E34-F05-004 UAT rework, CRITICAL finding sibling #3) — this
-// package's own doc comment already commits to restating gateresult's shared
-// constants rather than importing it, for the same package-boundary reason.
+// rejectDuplicateKeys refuses a document with two members that the typed decode
+// would read as one field, or nesting too deep to check. Malformed JSON is left
+// to that decode, which classifies it.
 func rejectDuplicateKeys(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	tok, err := dec.Token()
-	if err != nil {
-		// Malformed JSON is reported by the typed decode that follows.
-		return nil
+	err := jsonguard.CheckMembers(data)
+	var duplicate *jsonguard.DuplicateMemberError
+	if errors.As(err, &duplicate) {
+		return newValidationError(duplicate.Key, ErrorClassDuplicate, "must not appear more than once in the same JSON object")
 	}
-	return walkDuplicateKeys(dec, tok)
-}
-
-// walkDuplicateKeys checks tok (already read from dec) and, if it opens an
-// object or array, recurses into dec to check every nested value as well.
-// Any decode error encountered while walking is deliberately swallowed: the
-// typed decode that runs after this pass is the single source of truth for
-// shape/malformed-JSON errors, so this pass only ever reports duplicate keys.
-func walkDuplicateKeys(dec *json.Decoder, tok json.Token) error {
-	delim, ok := tok.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		return walkDuplicateKeysObject(dec)
-	case '[':
-		return walkDuplicateKeysArray(dec)
-	default:
-		return nil
-	}
-}
-
-func walkDuplicateKeysObject(dec *json.Decoder) error {
-	seen := make(map[string]struct{})
-	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		key, ok := keyTok.(string)
-		if !ok {
-			return nil
-		}
-		if _, exists := seen[key]; exists {
-			return newValidationError(key, ErrorClassDuplicate, "must not appear more than once in the same JSON object")
-		}
-		seen[key] = struct{}{}
-
-		valTok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		if err := walkDuplicateKeys(dec, valTok); err != nil {
-			return err
-		}
-	}
-	if _, err := dec.Token(); err != nil { // consume closing '}'
-		return nil
-	}
-	return nil
-}
-
-func walkDuplicateKeysArray(dec *json.Decoder) error {
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		if err := walkDuplicateKeys(dec, tok); err != nil {
-			return err
-		}
-	}
-	if _, err := dec.Token(); err != nil { // consume closing ']'
-		return nil
+	if errors.Is(err, jsonguard.ErrTooDeep) {
+		return newValidationError("", ErrorClassBounds, "must not exceed the maximum JSON nesting depth")
 	}
 	return nil
 }

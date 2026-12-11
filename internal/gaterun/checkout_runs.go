@@ -183,7 +183,10 @@ func (r *CheckoutRuns) Owner() (CheckoutOwner, bool, error) {
 		return CheckoutOwner{}, found, err
 	}
 	var owner CheckoutOwner
-	if err := json.Unmarshal(raw, &owner); err != nil || owner.Path == "" {
+	if err := decodeRetained(raw, &owner); err != nil {
+		return CheckoutOwner{}, false, fmt.Errorf("invalid checkout ownership record: %w", err)
+	}
+	if owner.Path == "" {
 		return CheckoutOwner{}, false, fmt.Errorf("invalid checkout ownership record")
 	}
 	return owner, true, nil

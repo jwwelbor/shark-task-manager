@@ -13,8 +13,6 @@ import (
 // rawDecodeExemptions lists the functions that may call encoding/json decoding
 // directly, each because its input is not reviewer- or parent-supplied evidence.
 var rawDecodeExemptions = map[string]string{
-	"bug_review_json.go#rejectReviewDuplicateMembers":         "the duplicate-member walker itself",
-	"bug_review_json.go#decodeReviewJSON":                     "the lenient helper itself",
 	"bug_review_json.go#decodeStrict":                         "the strict helper itself",
 	"bug_review_active_event.go#activeBoundSummaryProvenance": "parent-written database note metadata",
 	"bug_review_active_history.go#parseActiveHistorySummary":  "parent-written database note metadata",
