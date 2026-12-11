@@ -4,6 +4,21 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name('review_workflow.js')
+ASSIGNMENT_HARNESS = r'''
+const fs=require('fs'); const src=fs.readFileSync(process.argv[1],'utf8');
+const run=new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
+const id={commit:'c',tree:'t',diff_sha256:'h'};
+const u={version:2,path:'keep',obligation:'file_local',inputs:[],dynamic_lookup:false,predecessor_commit:'p',predecessor_run_id:'r',predecessor_operation_digest:'a'.repeat(64)};
+const assignments=Object.fromEntries([...'abcdef'].map(k=>[k,{fresh_paths:['new'],delta_paths:['new','restored'],base_context_paths:[],delta_context_paths:['old-name'],base_diff_path:'/owned/'+k+'.patch',base_diff_sha256:'b'.repeat(64),delta_diff_path:'/owned/'+k+'-delta.patch',delta_diff_sha256:'c'.repeat(64)}]));
+const args={diff_path:'/full.diff',skill_dir:'s',candidate_commit:'c',candidate_tree:'t',diff_sha256:'h',changed_files:['keep','new'],successor_delta:{predecessor_commit:'p',changed_files:['new','restored']},review_preview_required:true,capture_binding:{run_id:'run',scope_digest:'good'},review_preview:{run_id:'run',scope_digest:process.argv[2],candidate_commit:'c',candidate_tree:'t',carry_units:Object.fromEntries([...'abcdef'].map(k=>[k,[u]]))},review_assignments:{run_id:'run',scope_digest:process.argv[3],angles:assignments}};
+const calls=[];const agent=async(prompt,opt)=>{calls.push({prompt,label:opt.label});return opt.label==='consolidator'?{report:'Reviewed scope: all candidate files. Findings: none. Detailed checks establish complete coverage. **Verdict:** PASS',decisions:{review_contract_version:2,candidate_identity:id,findings:[]}}:{review_contract_version:2,candidate_identity:id,findings:[],reviewed_files:['new'],cross_file_fresh:true}};
+run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(result=>process.stdout.write(JSON.stringify({result,calls})));
+'''
+
+
+def dispatch(preview_digest='good', assignment_digest='good'):
+    command = ['node', '-e', ASSIGNMENT_HARNESS, str(SCRIPT), preview_digest, assignment_digest]
+    return json.loads(subprocess.check_output(command, text=True))
 
 
 class NativeFreshTest(unittest.TestCase):
@@ -39,17 +54,7 @@ run(args,()=>{},async()=>Array(6).fill(packet),agent,()=>{}).then(x=>process.std
         self.assertFalse(result['angle_results']['a'].get('carried_units'))
 
     def test_tc004_native_receives_per_angle_frozen_assignment(self):
-        harness = r'''
-const fs=require('fs'); const src=fs.readFileSync(process.argv[1],'utf8');
-const run=new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
-const id={commit:'c',tree:'t',diff_sha256:'h'};
-const u={version:2,path:'keep',obligation:'file_local',inputs:[],dynamic_lookup:false,predecessor_commit:'p',predecessor_run_id:'r',predecessor_operation_digest:'a'.repeat(64)};
-const assignments=Object.fromEntries([...'abcdef'].map(k=>[k,{fresh_paths:['new'],delta_paths:['new','restored'],base_context_paths:[],delta_context_paths:['old-name'],base_diff_path:'/owned/'+k+'.patch',base_diff_sha256:'b'.repeat(64),delta_diff_path:'/owned/'+k+'-delta.patch',delta_diff_sha256:'c'.repeat(64)}]));
-const args={diff_path:'/full.diff',skill_dir:'s',candidate_commit:'c',candidate_tree:'t',diff_sha256:'h',changed_files:['keep','new'],successor_delta:{predecessor_commit:'p',changed_files:['new','restored']},review_preview_required:true,capture_binding:{run_id:'run',scope_digest:'good'},review_preview:{run_id:'run',scope_digest:'good',candidate_commit:'c',candidate_tree:'t',carry_units:Object.fromEntries([...'abcdef'].map(k=>[k,[u]]))},review_assignments:{run_id:'run',scope_digest:'good',angles:assignments}};
-const calls=[];const agent=async(prompt,opt)=>{calls.push({prompt,label:opt.label});return opt.label==='consolidator'?{report:'Reviewed scope: all candidate files. Findings: none. Detailed checks establish complete coverage. **Verdict:** PASS',decisions:{review_contract_version:2,candidate_identity:id,findings:[]}}:{review_contract_version:2,candidate_identity:id,findings:[],reviewed_files:['new'],cross_file_fresh:true}};
-run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(result=>process.stdout.write(JSON.stringify({result,calls})));
-'''
-        result = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT)], text=True))
+        result = dispatch()
         self.assertEqual(result['result']['runner_mode'], 'canonical-six-angle', result['result'])
         prompt = result['calls'][0]['prompt']
         self.assertIn('/owned/a.patch', prompt)
@@ -57,3 +62,10 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(result=
         self.assertIn('old-name', prompt)
         self.assertNotIn('/full.diff', prompt)
         self.assertNotIn('["keep","new"]', prompt)
+
+    def test_tc004_foreign_scope_digest_never_narrows_reviewer_work(self):
+        for digests in (('other', 'good'), ('good', 'other')):
+            with self.subTest(preview=digests[0], assignments=digests[1]):
+                prompt = dispatch(*digests)['calls'][0]['prompt']
+                self.assertIn('["keep","new"]', prompt)
+                self.assertNotIn('/owned/a.patch', prompt)

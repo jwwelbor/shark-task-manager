@@ -13,8 +13,11 @@ func validateBugReviewAngles(data []byte, scope bugCandidateScope, decisions *bu
 
 func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions *bugReviewDecisionIndex, verdict string, verify bugUnitVerifier) error {
 	var angles map[string]bugAngle
-	if err := decodeReviewAngles(data, &angles); err != nil || len(angles) != 6 {
-		return fmt.Errorf("six angle results are required")
+	if err := decodeReviewAngles(data, &angles); err != nil {
+		return fmt.Errorf("six angle results are required: %w", err)
+	}
+	if err := requireSixAngles(angles, scope.ChangedFiles); err != nil {
+		return err
 	}
 	version := angles["a"].ReviewContractVersion
 	if !supportedBugReviewVersion(version) {
@@ -26,10 +29,7 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 	matches := newBugAngleMatcher(angles, decisions)
 	var issues []error
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
-		angle, found := angles[name]
-		if !found {
-			return fmt.Errorf("angle %s missing", name)
-		}
+		angle := angles[name]
 		if angle.ReviewContractVersion != version {
 			return fmt.Errorf("angle review contract versions differ")
 		}
@@ -47,7 +47,44 @@ func decodeReviewAngles(data []byte, angles *map[string]bugAngle) error {
 	if err := rejectReviewDuplicateMembers(data); err != nil {
 		return err
 	}
+	data, err := omitNullReviewedFiles(data)
+	if err != nil {
+		return err
+	}
 	return json.Unmarshal(data, angles)
+}
+
+// omitNullReviewedFiles treats a null file list like an omitted one, so that
+// coverage validation can still name every unmet path.
+func omitNullReviewedFiles(data []byte) ([]byte, error) {
+	var angles map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(data, &angles); err != nil {
+		return nil, err
+	}
+	for _, angle := range angles {
+		for key, value := range angle {
+			if strings.EqualFold(key, "reviewed_files") && string(value) == "null" {
+				delete(angle, key)
+			}
+		}
+	}
+	return json.Marshal(angles)
+}
+
+func requireSixAngles(angles map[string]bugAngle, manifest []string) error {
+	var gaps []error
+	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		if _, found := angles[name]; found {
+			continue
+		}
+		for _, path := range manifest {
+			gaps = append(gaps, reviewGap(path, fmt.Errorf("angle %s: coverage incomplete: missing %s", name, quoteReviewGitPath(path))))
+		}
+	}
+	if len(angles) == 6 && len(gaps) == 0 {
+		return nil
+	}
+	return errors.Join(fmt.Errorf("six angle results are required"), orderedReviewIssues(gaps, manifest))
 }
 
 func (k bugFindingKey) site() bugFindingKey {

@@ -216,7 +216,7 @@ func (c *bugCredit) verifier(ctx context.Context, req gatepersist.Request, scope
 		if err := indexedDirectInspection(inspections, pred, angle, unit); err != nil {
 			return err
 		}
-		return comparison.sameEntries(delta.PredecessorTree, scope.CandidateTree, append([]string{string(unit.Path)}, unit.Inputs...), unit.Version == 2)
+		return comparison.sameCarried(delta.PredecessorTree, scope.CandidateTree, unit)
 	}
 }
 
@@ -307,7 +307,10 @@ func readBugPredecessorEvidence(_ context.Context, req gatepersist.Request, pare
 		return nil, fmt.Errorf("predecessor angles: %w", err)
 	}
 	var angles map[string]bugAngle
-	if err := json.Unmarshal(angleData, &angles); err != nil || len(angles) != 6 {
+	if err := decodeReviewAngles(angleData, &angles); err != nil {
+		return nil, fmt.Errorf("predecessor angle packet is invalid: %w", err)
+	}
+	if len(angles) != 6 {
 		return nil, fmt.Errorf("predecessor angle packet is invalid")
 	}
 	return &bugPredecessor{scope: scope, angles: angles}, nil

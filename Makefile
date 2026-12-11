@@ -85,6 +85,9 @@ dev:
 # Repository tests that need DB isolation should use test.NewIsolatedTestDB(t)
 # instead of the shared test.GetTestDB() singleton.
 test:
+	@echo "Cleaning test database..."
+	@rm -f internal/repository/test-shark-tasks.db*
+	@rm -f /tmp/shark-test-tasks.db*
 	@echo "Running tests..."
 	@export PATH=$$PATH:$$HOME/go/bin && go test -v ./...
 

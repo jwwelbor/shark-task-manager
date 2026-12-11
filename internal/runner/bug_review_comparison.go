@@ -141,6 +141,15 @@ func indexReviewTree(entries map[string]string, data []byte) error {
 	return nil
 }
 
+// sameCarried requires object evidence for every declared input, whatever the
+// credit version; two trees that both lack an input prove nothing about it.
+func (c *reviewComparison) sameCarried(a, b string, unit bugCarriedUnit) error {
+	if err := c.sameEntries(a, b, unit.Inputs, true); err != nil {
+		return err
+	}
+	return c.sameEntries(a, b, append([]string{string(unit.Path)}, unit.Inputs...), unit.Version == 2)
+}
+
 func (c *reviewComparison) sameEntries(a, b string, paths []string, requirePresent ...bool) error {
 	first, err := c.entries(a)
 	if err != nil {
