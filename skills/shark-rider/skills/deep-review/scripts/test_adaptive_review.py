@@ -1922,7 +1922,7 @@ class HostCarryPlanTest(unittest.TestCase):
         result = subprocess.run(argv, capture_output=True, text=True)
         return result, report, angle_file
 
-    def test_write_report_reads_a_parent_preview_larger_than_two_mebibytes(self):
+    def test_tc004_write_report_reads_parent_preview_over_two_mebibytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             repo, scope, scope_file, predecessor = self._fixture(root)
