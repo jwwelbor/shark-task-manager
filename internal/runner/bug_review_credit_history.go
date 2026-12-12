@@ -61,7 +61,7 @@ func resumeAudit(note *models.EntityNote, marker services.ReworkResumeMarker, hi
 		}
 		match = entry
 	}
-	if match == nil || note.Content != "Human resumed automatic rework: "+marker.Reason {
+	if match == nil || note.Content != resumeAuditPrefix+marker.Reason {
 		return nil, fmt.Errorf("resume history is unbound")
 	}
 	return match, nil
