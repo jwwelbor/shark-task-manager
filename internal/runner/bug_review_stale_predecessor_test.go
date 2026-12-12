@@ -77,7 +77,7 @@ func TestTC001StalePassedPredecessorIsRefusedAtAdmissionAndQA(t *testing.T) {
 // a later review B at admission and on both sides of QA's replay window.
 func requireStalePredecessorRefused(t *testing.T, applyA func(*testing.T, *creditFixture, string, int64, int64)) {
 	t.Helper()
-	fresh := func() *creditFixture {
+	fresh := func(t *testing.T) *creditFixture {
 		f := newCreditFixture(t, nil)
 		f.scope.RepairPlanSHA256 = strings.Repeat("f", 64)
 		f.notes, f.history = bugApprovalNotes{}, bugApprovalHistory{}
@@ -88,26 +88,30 @@ func requireStalePredecessorRefused(t *testing.T, applyA func(*testing.T, *credi
 		return f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
 	}
 
-	a := fresh()
-	applyA(t, a, "review-fail", 1, 2)
-	runA, digestA := a.run, a.digest
-	require.NoError(t, a.check(packet(a, runA, digestA), a.credit(0)), "A is the immediate review")
-	applyFailedReview(t, a, "review-b", 3, 4)
-	require.ErrorContains(t, a.check(packet(a, runA, digestA), a.credit(0)), "latest applied review", "admission after B")
-
-	qa := fresh()
-	applyA(t, qa, "review-fail", 1, 2)
-	runA, digestA = qa.run, qa.digest
-	applyFailedReview(t, qa, "review-b", 3, 4)
-	credit := qa.acceptSuccessor(7, 7)
-	require.ErrorContains(t, qa.check(packet(qa, runA, digestA), credit), "latest applied review", "QA replay of an acceptance after B")
-
-	late := fresh()
-	applyA(t, late, "review-fail", 1, 2)
-	runA, digestA = late.run, late.digest
-	credit = late.acceptSuccessor(3, 3)
-	applyFailedReview(t, late, "review-b", 5, 6)
-	require.NoError(t, late.check(packet(late, runA, digestA), credit), "B applied after the accepted review is outside the replay window")
+	t.Run("admission", func(t *testing.T) {
+		a := fresh(t)
+		applyA(t, a, "review-fail", 1, 2)
+		runA, digestA := a.run, a.digest
+		require.NoError(t, a.check(packet(a, runA, digestA), a.credit(0)), "A is the immediate review")
+		applyFailedReview(t, a, "review-b", 3, 4)
+		require.ErrorContains(t, a.check(packet(a, runA, digestA), a.credit(0)), "latest applied review", "admission after B")
+	})
+	t.Run("qa replay", func(t *testing.T) {
+		qa := fresh(t)
+		applyA(t, qa, "review-fail", 1, 2)
+		runA, digestA := qa.run, qa.digest
+		applyFailedReview(t, qa, "review-b", 3, 4)
+		credit := qa.acceptSuccessor(7, 7)
+		require.ErrorContains(t, qa.check(packet(qa, runA, digestA), credit), "latest applied review", "QA replay of an acceptance after B")
+	})
+	t.Run("review applied after acceptance", func(t *testing.T) {
+		late := fresh(t)
+		applyA(t, late, "review-fail", 1, 2)
+		runA, digestA := late.run, late.digest
+		credit := late.acceptSuccessor(3, 3)
+		applyFailedReview(t, late, "review-b", 5, 6)
+		require.NoError(t, late.check(packet(late, runA, digestA), credit), "B applied after the accepted review is outside the replay window")
+	})
 }
 
 // TC-001 (UAT3 B2 sweep): the version 1 loader shares the defect class. A later
