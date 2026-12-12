@@ -46,8 +46,14 @@ func tc001CoverageFixtureResult(t *testing.T, root string, scope bugCandidateSco
 }
 
 func tc001CoverageFixtureCarried(t *testing.T, root string, scope bugCandidateScope, withFinding bool, outcome string, unit *bugCarriedUnit, extra ...map[string]string) gatepersist.Request {
+	return tc001CoverageFixtureRun(t, root, "review-fail", scope, withFinding, outcome, unit, extra...)
+}
+
+// tc001CoverageFixtureRun writes one review run under its own run id; a run
+// other than the default keeps its evidence files apart from the default run's.
+func tc001CoverageFixtureRun(t *testing.T, root, run string, scope bugCandidateScope, withFinding bool, outcome string, unit *bugCarriedUnit, extra ...map[string]string) gatepersist.Request {
 	t.Helper()
-	runDir, err := gaterun.RunDir(root, "review-fail")
+	runDir, err := gaterun.RunDir(root, run)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(runDir, 0700))
 	version, outcome := tc001PacketVersion(outcome)
@@ -79,6 +85,9 @@ func tc001CoverageFixtureCarried(t *testing.T, root string, scope bugCandidateSc
 		data       []byte
 	}{{"bug_review_scope", "scope.json", scopeData}, {"bug_review_report", "report.md", []byte(report)}, {"bug_review_angles", "angles.json", angleData}, {"bug_review_decisions", "decisions.json", decisionData}} {
 		file := filepath.Join(".shark", item.file)
+		if run != "review-fail" {
+			file = filepath.Join(".shark", run+"-"+item.file)
+		}
 		require.NoError(t, os.WriteFile(filepath.Join(root, file), item.data, 0600))
 		refs = append(refs, map[string]string{"kind": item.kind, "pointer": filepath.ToSlash(file), "summary": "sha256:" + hash(item.data)})
 	}
@@ -86,13 +95,13 @@ func tc001CoverageFixtureCarried(t *testing.T, root string, scope bugCandidateSc
 	require.NoError(t, err)
 	digest, err := gaterun.ComputeOperationDigest("B001", "bug", "code_review", "code_review", envelope)
 	require.NoError(t, err)
-	_, err = gaterun.CreateIdentity(runDir, gaterun.RunIdentity{RunID: "review-fail", EntityKey: "B001", EntityType: "bug", SourceStatus: "code_review", Gate: "code_review", OperationDigest: digest})
+	_, err = gaterun.CreateIdentity(runDir, gaterun.RunIdentity{RunID: run, EntityKey: "B001", EntityType: "bug", SourceStatus: "code_review", Gate: "code_review", OperationDigest: digest})
 	require.NoError(t, err)
 	role := gateresult.RoleRouteRework
 	if outcome == "pass" {
 		role = gateresult.RoleSuccess
 	}
-	return gatepersist.Request{EntityType: models.EntityTypeBug, EntityKey: "B001", Gate: "code_review", SourceStatus: "code_review", Role: role, OutcomeKey: outcome, RunID: "review-fail", RunDir: runDir, EnvelopeJSON: envelope}
+	return gatepersist.Request{EntityType: models.EntityTypeBug, EntityKey: "B001", Gate: "code_review", SourceStatus: "code_review", Role: role, OutcomeKey: outcome, RunID: run, RunDir: runDir, EnvelopeJSON: envelope}
 }
 
 func tc001AddFinding(angles map[string]bugAngle, decisions *bugReviewDecisions, scope bugCandidateScope, version int) {

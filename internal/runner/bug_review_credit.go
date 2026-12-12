@@ -360,8 +360,20 @@ func (c *bugCredit) requireUninterrupted(ctx context.Context, req gatepersist.Re
 		if c.interrupts(entry) {
 			return fmt.Errorf("a rejection or forced transition occurred after the predecessor receipt")
 		}
+		if appliedCodeReview(entry) {
+			return fmt.Errorf("a later review was applied after the predecessor receipt")
+		}
 	}
 	return nil
+}
+
+// appliedCodeReview reports a bound code_review gate transition of any role.
+func appliedCodeReview(entry *models.EntityHistory) bool {
+	if entry.Notes == nil {
+		return false
+	}
+	match := bugGateTransitionNote.FindStringSubmatch(*entry.Notes)
+	return match != nil && strings.EqualFold(match[1], "code_review")
 }
 
 func (c *bugCredit) interrupts(entry *models.EntityHistory) bool {

@@ -25,6 +25,7 @@ func foldOrderedActiveReviewEvents(events []orderedActiveReviewEvent) (*activeRe
 		seen[key] = true
 		if item.event.review {
 			state.latest, state.latestAt = item.event.seed, item.event.position
+			state.latestRun, state.latestOp = item.run, item.digest
 		}
 		if err := state.observe(item.event); err != nil {
 			return nil, err

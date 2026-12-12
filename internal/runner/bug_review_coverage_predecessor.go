@@ -40,7 +40,7 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 		pred.captureBound = predecessorHasCapture(prior.RunDir)
 		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
 		if err == nil {
-			pred.activeFindings, err = c.activeFindingHistory(ctx, req)
+			pred.activeFindings, err = c.immediateActiveFindings(ctx, req, unit)
 		}
 	}
 	if err == nil {
@@ -77,13 +77,23 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 		pred.captureBound = predecessorHasCapture(prior.RunDir)
 		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
 		if err == nil {
-			pred.activeFindings, err = c.activeFindingHistory(ctx, req)
+			pred.activeFindings, err = c.immediateActiveFindings(ctx, req, unit)
 		}
 	}
 	if err == nil {
 		memo[key] = pred
 	}
 	return pred, err
+}
+
+// immediateActiveFindings folds the review history and requires the credited
+// review to be its latest applied one, as of admission or QA's accepted review.
+func (c *bugCredit) immediateActiveFindings(ctx context.Context, req gatepersist.Request, unit bugCarriedUnit) (*activeReviewFindings, error) {
+	state, err := c.activeFindingHistory(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return state, state.requireImmediate(unit)
 }
 
 func (c *bugCredit) failedCoverageHistory(ctx context.Context, req gatepersist.Request, unit bugCarriedUnit) (bugApprovalNote, *models.EntityHistory, error) {

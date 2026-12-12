@@ -28,6 +28,8 @@ type activeReviewFindings struct {
 	unknownCause error
 	bounded      map[string]bool
 	latest       *reviewPredecessorSeed
+	latestRun    string // run and operation of the latest applied review event
+	latestOp     string
 	latestAt     int64
 	forced       int64
 }
@@ -47,6 +49,17 @@ func (s *activeReviewFindings) observe(event activeReviewEvent) error {
 	s.clearResolved(event, present)
 	for key, paths := range additions {
 		s.impacts[key] = append(s.impacts[key], paths...)
+	}
+	return nil
+}
+
+// requireImmediate refuses a credit whose run and operation are not the latest
+// review applied within the window the fold saw (admission, or QA's cutoff at
+// the accepted review). An older review's inspections are not the immediate
+// predecessor's, whatever its frozen receipt says.
+func (s *activeReviewFindings) requireImmediate(unit bugCarriedUnit) error {
+	if s.latestRun != unit.PredecessorRun || s.latestOp != unit.PredecessorOperation {
+		return fmt.Errorf("credited review %s is not the latest applied review", unit.PredecessorRun)
 	}
 	return nil
 }
