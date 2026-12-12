@@ -20,7 +20,8 @@ def split_stageable(root, paths, env):
     which is the state of a removal that HEAD already contains.
     """
     listed = _git(root, '--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--', *paths, env=env)
-    present = set()
+    # '.' is the whole tree, present as soon as anything is listed.
+    present = {'.'} if listed else set()
     for entry in listed.split(b'\0'):
         name = os.fsdecode(entry).rstrip('/')
         while name and name not in present:

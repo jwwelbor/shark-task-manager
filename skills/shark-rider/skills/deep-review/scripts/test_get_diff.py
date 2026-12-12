@@ -160,6 +160,12 @@ class CaptureScopeTest(unittest.TestCase):
                            check=True, capture_output=True)
             self.assertFalse((destination / 'gone').exists())
             self.assertEqual((destination / 'other').read_text(), 'base\n')
+            whole = Path(tmp) / 'whole'
+            subprocess.run([sys.executable, str(SCRIPT.with_name('prepare_candidate.py')),
+                            '--project-root', str(root), '--destination', str(whole),
+                            '--metadata-file', str(Path(tmp) / 'whole.json'), './'],
+                           check=True, capture_output=True)
+            self.assertEqual((whole / 'other').read_text(), 'unrelated dirt\n')
 
     def test_successor_capture_keeps_baseline_scope_and_restored_policy_delta(self):
         # R40 Capture: removing a policy from the current manifest still changes its caller.

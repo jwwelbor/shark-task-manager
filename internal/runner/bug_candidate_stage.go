@@ -33,7 +33,8 @@ func stageSelectedPaths(env, selected []string, git bugGitWithEnv) error {
 
 // presentGitPaths indexes NUL-separated Git names and their parent directories.
 func presentGitPaths(listed string) map[string]bool {
-	present := map[string]bool{}
+	// "." is the whole tree, present as soon as anything is listed.
+	present := map[string]bool{".": listed != ""}
 	for _, name := range strings.Split(listed, "\x00") {
 		for name = strings.TrimSuffix(name, "/"); name != "" && name != "." && !present[name]; name = path.Dir(name) {
 			present[name] = true

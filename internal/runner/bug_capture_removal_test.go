@@ -130,3 +130,9 @@ func TestTC007CaptureRefusesUnknownAndImplicitDirtyRemovals(t *testing.T) {
 	_, err = prepareParentReviewCapture(context.Background(), implicit.input)
 	require.ErrorContains(t, err, "explicit candidate paths required")
 }
+
+// QA accepts "./" from a script capture, so its replay must still stage it.
+func TestTC007WholeTreeSelectionIsPresentWhenAnythingIsListed(t *testing.T) {
+	require.True(t, presentGitPaths("a.go\x00")["."])
+	require.False(t, presentGitPaths("")["."])
+}
