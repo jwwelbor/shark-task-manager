@@ -417,8 +417,7 @@ func reconstructSnapshotTree(scope bugCandidateScope, git bugGitWithEnv) (result
 	if _, err = git(env, "read-tree", scope.Source.SourceCommit); err != nil {
 		return err
 	}
-	args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, scope.Source.SelectedPaths...)
-	if _, err = git(env, args...); err != nil {
+	if err = stageSelectedPaths(env, scope.Source.SelectedPaths, git); err != nil {
 		return err
 	}
 	actual, err := git(env, "write-tree")

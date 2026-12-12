@@ -14,6 +14,7 @@ import subprocess
 from bounded_git import run as run_bounded_git
 import tempfile
 
+from review_diff import split_stageable
 from source_inventory import source_inventory
 from review_status import git_path_text, registered_worktrees, runtime_prefix, runtime_project, selection_overlaps_runtime
 
@@ -78,7 +79,13 @@ def main():
                    GIT_AUTHOR_NAME='Review Snapshot', GIT_AUTHOR_EMAIL='review-snapshot@localhost',
                    GIT_COMMITTER_NAME='Review Snapshot', GIT_COMMITTER_EMAIL='review-snapshot@localhost')
         git('read-tree', head, env=env)
-        git('--literal-pathspecs', 'add', '-A', '--', *args.paths, env=env)
+        stageable, missing = split_stageable(root, args.paths, env)
+        unknown = [path for path in missing if not git('--literal-pathspecs', 'log', '-1', '--format=%H', head, '--', path)]
+        if unknown:
+            parser.error('selected paths exist neither in the worktree nor in HEAD history: ' + ', '.join(sorted(unknown)))
+        # `git add -A --` without a pathspec would stage the whole worktree.
+        if stageable:
+            git('--literal-pathspecs', 'add', '-A', '--', *stageable, env=env)
         tree = git('write-tree', env=env)
         commit = git('-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', head,
                      env=env, input='Shark isolated review snapshot v1\n')

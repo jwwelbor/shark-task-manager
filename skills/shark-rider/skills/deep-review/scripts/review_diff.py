@@ -1,5 +1,6 @@
 """Compare frozen Git objects in the repository used for review capture."""
 import hashlib
+import os
 import re
 import subprocess
 
@@ -7,9 +8,28 @@ from bounded_git import OutputLimitExceeded, run as run_bounded_git
 from review_status import git_path_text
 
 
-def _git(root, *args):
+def _git(root, *args, env=None):
     return run_bounded_git(['git', '-c', 'core.fsmonitor=false', '-C', str(root), *args],
-                           check=True, capture_output=True).stdout
+                           env=env, check=True, capture_output=True).stdout
+
+
+def split_stageable(root, paths, env):
+    """Split paths by whether `git add` can stage them over the index named in env.
+
+    `git add` rejects a name that is in neither that index nor the worktree,
+    which is the state of a removal that HEAD already contains.
+    """
+    listed = _git(root, '--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--', *paths, env=env)
+    present = set()
+    for entry in listed.split(b'\0'):
+        name = os.fsdecode(entry).rstrip('/')
+        while name and name not in present:
+            present.add(name)
+            name = name.rpartition('/')[0]
+    stageable, missing = [], []
+    for path in paths:
+        (stageable if os.path.normpath(path).replace(os.sep, '/') in present else missing).append(path)
+    return stageable, missing
 
 
 def changed_paths(root, start, end):

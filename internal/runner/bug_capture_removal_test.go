@@ -1,0 +1,132 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+type removalCapture struct {
+	root, skill string
+	git         func(...string)
+	input       parentCaptureRequest
+}
+
+// newRemovalCapture leaves docs/plan/plan.md in the review baseline and a.go in
+// the committed candidate.
+func newRemovalCapture(t *testing.T) removalCapture {
+	t.Helper()
+	scenario, req := tc001ParentCoverageFixture(t, "pass")
+	_, data, err := readBugEvidence(req, "bug_review_scope")
+	require.NoError(t, err)
+	var scope bugCandidateScope
+	require.NoError(t, json.Unmarshal(data, &scope))
+	skill, err := filepath.Abs("../../skills/shark-rider/skills/deep-review")
+	require.NoError(t, err)
+	git := func(args ...string) {
+		out, runErr := exec.Command("git", append([]string{"-C", scenario.root, "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		require.NoError(t, runErr, string(out))
+	}
+	input := parentCaptureRequest{ProjectRoot: scenario.root, WorkingDir: scenario.root, SkillDir: skill, RunID: "removal", EntityKey: "B001", SessionID: "session", Baseline: scope.BaseCommit, PlanDigest: scope.RepairPlanSHA256}
+	return removalCapture{root: scenario.root, skill: skill, git: git, input: input}
+}
+
+func (c removalCapture) selectPaths(t *testing.T, paths string) removalCapture {
+	t.Helper()
+	c.input.PathsFile = filepath.Join(t.TempDir(), "paths.json")
+	require.NoError(t, os.WriteFile(c.input.PathsFile, []byte(paths), 0600))
+	return c
+}
+
+func (c removalCapture) write(t *testing.T, path, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(c.root, path)), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(c.root, path), []byte(content), 0600))
+}
+
+func (c removalCapture) commitRemoval(t *testing.T) {
+	t.Helper()
+	c.git("rm", "-q", "docs/plan/plan.md")
+	c.git("commit", "-qm", "remove plan")
+}
+
+// capture runs the parent capture, then both source reconstructions: the Go one
+// used at QA and the host preflight's.
+func (c removalCapture) capture(t *testing.T) parentCaptureResult {
+	t.Helper()
+	result, err := prepareParentReviewCapture(context.Background(), c.input)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = exec.Command("git", "-C", c.root, "worktree", "remove", "--force", result.WorkingDir).Run()
+		_ = os.RemoveAll(filepath.Dir(result.WorkingDir))
+	})
+	require.NoError(t, verifyBugCandidate(context.Background(), c.root, result.Scope))
+	// Without the parent-capture variables the preflight fails on source drift
+	// instead of only recording it.
+	validate := exec.Command("python3", filepath.Join(c.skill, "scripts", "adaptive_review.py"), "validate-scope", "--project-root", result.WorkingDir, "--source-root", c.root, "--scope-file", filepath.Join(result.RunDir, "capture-scope.json"))
+	output, err := validate.CombinedOutput()
+	require.NoError(t, err, string(output))
+	return result
+}
+
+func TestTC007SelectionOfOnlyCommittedRemovalsLeavesUnrelatedDirtOut(t *testing.T) {
+	for name, selected := range map[string]string{"file": `["docs/plan/plan.md"]`, "directory": `["docs"]`} {
+		t.Run(name, func(t *testing.T) {
+			c := newRemovalCapture(t)
+			c.commitRemoval(t)
+			c.write(t, "a.go", "package unrelated\n")
+			result := c.selectPaths(t, selected).capture(t)
+			require.NoFileExists(t, filepath.Join(result.WorkingDir, "docs/plan/plan.md"))
+			frozen, err := os.ReadFile(filepath.Join(result.WorkingDir, "a.go"))
+			require.NoError(t, err)
+			require.Equal(t, "package sample\n", string(frozen))
+		})
+	}
+}
+
+func TestTC007SelectedRemovalStates(t *testing.T) {
+	cases := map[string]struct {
+		arrange      func(*testing.T, removalCapture)
+		path, frozen string
+	}{
+		"uncommitted worktree removal": {path: "docs/plan/plan.md", arrange: func(t *testing.T, c removalCapture) {
+			require.NoError(t, os.Remove(filepath.Join(c.root, "docs/plan/plan.md")))
+		}},
+		"staged removal": {path: "docs/plan/plan.md", arrange: func(_ *testing.T, c removalCapture) { c.git("rm", "-q", "docs/plan/plan.md") }},
+		"committed removal that reappears": {path: "docs/plan/plan.md", frozen: "back\n", arrange: func(t *testing.T, c removalCapture) {
+			c.commitRemoval(t)
+			c.write(t, "docs/plan/plan.md", "back\n")
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := newRemovalCapture(t)
+			tc.arrange(t, c)
+			result := c.selectPaths(t, `["`+tc.path+`"]`).capture(t)
+			frozen := filepath.Join(result.WorkingDir, tc.path)
+			if tc.frozen == "" {
+				require.NoFileExists(t, frozen)
+				return
+			}
+			data, err := os.ReadFile(frozen)
+			require.NoError(t, err)
+			require.Equal(t, tc.frozen, string(data))
+		})
+	}
+}
+
+func TestTC007CaptureRefusesUnknownAndImplicitDirtyRemovals(t *testing.T) {
+	c := newRemovalCapture(t)
+	unknown := c.selectPaths(t, `["a.go","never-existed.go"]`)
+	_, err := prepareParentReviewCapture(context.Background(), unknown.input)
+	require.ErrorContains(t, err, "neither in the worktree nor in HEAD history")
+	implicit := newRemovalCapture(t)
+	require.NoError(t, os.Remove(filepath.Join(implicit.root, "a.go")))
+	_, err = prepareParentReviewCapture(context.Background(), implicit.input)
+	require.ErrorContains(t, err, "explicit candidate paths required")
+}

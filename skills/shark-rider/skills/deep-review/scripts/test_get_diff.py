@@ -134,6 +134,33 @@ class CaptureScopeTest(unittest.TestCase):
                     result = validate(scope, snapshot, env)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_tc007_selection_of_only_a_committed_removal_freezes_no_other_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            root.mkdir()
+
+            def git(*args):
+                return subprocess.run(['git', '-C', str(root), '-c', 'commit.gpgsign=false',
+                                       '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Test',
+                                       '-c', 'user.email=test@example.invalid', *args],
+                                      check=True, capture_output=True).stdout.decode().strip()
+
+            git('init', '-b', 'main')
+            (root / 'gone').write_text('base\n')
+            (root / 'other').write_text('base\n')
+            git('add', '-A')
+            git('commit', '-m', 'base')
+            git('rm', '-q', 'gone')
+            git('commit', '-m', 'remove')
+            (root / 'other').write_text('unrelated dirt\n')
+            destination = Path(tmp) / 'snapshot'
+            subprocess.run([sys.executable, str(SCRIPT.with_name('prepare_candidate.py')),
+                            '--project-root', str(root), '--destination', str(destination),
+                            '--metadata-file', str(Path(tmp) / 'metadata.json'), 'gone'],
+                           check=True, capture_output=True)
+            self.assertFalse((destination / 'gone').exists())
+            self.assertEqual((destination / 'other').read_text(), 'base\n')
+
     def test_successor_capture_keeps_baseline_scope_and_restored_policy_delta(self):
         # R40 Capture: removing a policy from the current manifest still changes its caller.
         with tempfile.TemporaryDirectory() as tmp:
