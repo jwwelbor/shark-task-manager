@@ -167,6 +167,37 @@ class CaptureScopeTest(unittest.TestCase):
                            check=True, capture_output=True)
             self.assertEqual((whole / 'other').read_text(), 'unrelated dirt\n')
 
+    def test_tc007_capture_stages_selections_that_touch_ignore_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            (root / 'docs').mkdir(parents=True)
+
+            def git(*args):
+                subprocess.run(['git', '-C', str(root), '-c', 'commit.gpgsign=false',
+                                '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Test',
+                                '-c', 'user.email=test@example.invalid', *args],
+                               check=True, capture_output=True)
+
+            git('init', '-b', 'main')
+            for name in ('docs/kept', 'docs/edited', 'untracked-later'):
+                (root / name).write_text('base\n')
+            git('add', '-A')
+            git('commit', '-m', 'base')
+            (root / '.gitignore').write_text('docs/\nuntracked-later\n')
+            git('rm', '-q', '--cached', 'untracked-later')
+            git('add', '.gitignore')
+            git('commit', '-m', 'ignore')
+            (root / 'docs/edited').write_text('dirty\n')
+            destination = Path(tmp) / 'snapshot'
+            subprocess.run([sys.executable, str(SCRIPT.with_name('prepare_candidate.py')),
+                            '--project-root', str(root), '--destination', str(destination),
+                            '--metadata-file', str(Path(tmp) / 'metadata.json'),
+                            'docs/kept', 'docs/edited', 'untracked-later'],
+                           check=True, capture_output=True)
+            self.assertEqual((destination / 'docs/kept').read_text(), 'base\n')
+            self.assertEqual((destination / 'docs/edited').read_text(), 'dirty\n')
+            self.assertFalse((destination / 'untracked-later').exists())
+
     def test_successor_capture_keeps_baseline_scope_and_restored_policy_delta(self):
         # R40 Capture: removing a policy from the current manifest still changes its caller.
         with tempfile.TemporaryDirectory() as tmp:

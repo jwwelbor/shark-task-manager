@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from review_diff import changed_paths, split_stageable, successor_delta
+from review_diff import changed_paths, staging_commands, successor_delta
 from source_inventory import source_inventory
 from safe_review_io import MAX_ARTIFACT_BYTES, read_review_file
 from review_status import filter_status, registered_worktrees, runtime_prefix, runtime_project, selection_overlaps_runtime, validate_index_flags
@@ -411,9 +411,9 @@ def _validate_snapshot_content(source, tree):
     with tempfile.TemporaryDirectory(prefix="review-verify-index-") as temp:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"))
         _scope_git(root, "read-tree", source["source_commit"], env=env)
-        stageable, _ = split_stageable(root, paths, env)
-        if stageable:  # without a pathspec, `add -A` would stage the whole worktree
-            _scope_git(root, "--literal-pathspecs", "add", "-A", "--", *stageable, env=env)
+        commands, _ = staging_commands(root, paths, env)
+        for command in commands:
+            _scope_git(root, *command, env=env)
         if _scope_git(root, "write-tree", env=env).decode().strip() != tree:
             raise ValueError("source candidate changed since capture")
 

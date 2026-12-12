@@ -55,6 +55,23 @@ func (c removalCapture) commitRemoval(t *testing.T) {
 	c.git("commit", "-qm", "remove plan")
 }
 
+// untrackAndIgnore commits the removal of path while leaving it on disk, ignored.
+func (c removalCapture) untrackAndIgnore(t *testing.T, path string) {
+	t.Helper()
+	c.git("rm", "-q", "--cached", path)
+	c.write(t, ".gitignore", path+"\n")
+	c.git("add", ".gitignore")
+	c.git("commit", "-qm", "untrack and ignore")
+}
+
+// ignoreTracked commits an ignore rule that covers already tracked files.
+func (c removalCapture) ignoreTracked(t *testing.T, pattern string) {
+	t.Helper()
+	c.write(t, ".gitignore", pattern+"\n")
+	c.git("add", ".gitignore")
+	c.git("commit", "-qm", "ignore tracked")
+}
+
 // capture runs the parent capture, then both source reconstructions: the Go one
 // used at QA and the host preflight's.
 func (c removalCapture) capture(t *testing.T) parentCaptureResult {
@@ -102,13 +119,33 @@ func TestTC007SelectedRemovalStates(t *testing.T) {
 			c.commitRemoval(t)
 			c.write(t, "docs/plan/plan.md", "back\n")
 		}},
+		"committed untrack of a file left ignored": {path: "docs/plan/plan.md", arrange: func(t *testing.T, c removalCapture) {
+			c.untrackAndIgnore(t, "docs/plan/plan.md")
+		}},
+		"directory holding only an ignored file": {path: "docs", arrange: func(t *testing.T, c removalCapture) {
+			c.untrackAndIgnore(t, "docs/plan/plan.md")
+		}},
+		"committed change under an ignored directory": {path: "docs/plan/plan.md", frozen: "new\n", arrange: func(t *testing.T, c removalCapture) {
+			c.ignoreTracked(t, "docs/")
+			c.write(t, "docs/plan/plan.md", "new\n")
+			c.git("add", "-u")
+			c.git("commit", "-qm", "change plan")
+		}},
+		"dirty change under an ignored directory": {path: "docs/plan", frozen: "dirty\n", arrange: func(t *testing.T, c removalCapture) {
+			c.ignoreTracked(t, "docs/")
+			c.write(t, "docs/plan/plan.md", "dirty\n")
+		}},
+		"worktree removal under an ignored directory": {path: "docs/plan/plan.md", arrange: func(t *testing.T, c removalCapture) {
+			c.ignoreTracked(t, "docs/")
+			require.NoError(t, os.Remove(filepath.Join(c.root, "docs/plan/plan.md")))
+		}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			c := newRemovalCapture(t)
 			tc.arrange(t, c)
 			result := c.selectPaths(t, `["`+tc.path+`"]`).capture(t)
-			frozen := filepath.Join(result.WorkingDir, tc.path)
+			frozen := filepath.Join(result.WorkingDir, "docs/plan/plan.md")
 			if tc.frozen == "" {
 				require.NoFileExists(t, frozen)
 				return
@@ -125,6 +162,13 @@ func TestTC007CaptureRefusesUnknownAndImplicitDirtyRemovals(t *testing.T) {
 	unknown := c.selectPaths(t, `["a.go","never-existed.go"]`)
 	_, err := prepareParentReviewCapture(context.Background(), unknown.input)
 	require.ErrorContains(t, err, "neither in the worktree nor in HEAD history")
+	ignored := newRemovalCapture(t)
+	ignored.write(t, ".gitignore", "secret.go\n")
+	ignored.git("add", ".gitignore")
+	ignored.git("commit", "-qm", "ignore")
+	ignored.write(t, "secret.go", "package secret\n")
+	_, err = prepareParentReviewCapture(context.Background(), ignored.selectPaths(t, `["secret.go"]`).input)
+	require.ErrorContains(t, err, "ignored files are not staged")
 	implicit := newRemovalCapture(t)
 	require.NoError(t, os.Remove(filepath.Join(implicit.root, "a.go")))
 	_, err = prepareParentReviewCapture(context.Background(), implicit.input)

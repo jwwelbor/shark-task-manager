@@ -13,13 +13,28 @@ def _git(root, *args, env=None):
                            env=env, check=True, capture_output=True).stdout
 
 
-def split_stageable(root, paths, env):
-    """Split paths by whether `git add` can stage them over the index named in env.
+def staging_commands(root, paths, env):
+    """Plan the `git add` calls that stage paths over the index named in env.
 
-    `git add` rejects a name that is in neither that index nor the worktree,
-    which is the state of a removal that HEAD already contains.
+    `add -u` stages changes to tracked files, even under an ignored directory,
+    where `add -A` exits non-zero. `add -A` is therefore limited to names that
+    hold untracked files that are not ignored. Also return the paths neither call
+    can name, such as a removal that HEAD already contains.
     """
-    listed = _git(root, '--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--', *paths, env=env)
+    commands, named = [], set()
+    for flag, listing in (('-u', ['--cached']), ('-A', ['--others', '--exclude-standard'])):
+        listed = _git(root, '--literal-pathspecs', 'ls-files', '-z', *listing, '--', *paths, env=env)
+        present = _present_names(listed)
+        matched = [path for path in paths if os.path.normpath(path).replace(os.sep, '/') in present]
+        # `git add` without a pathspec would stage the whole worktree.
+        if matched:
+            commands.append(['--literal-pathspecs', 'add', flag, '--', *matched])
+            named.update(matched)
+    return commands, [path for path in paths if path not in named]
+
+
+def _present_names(listed):
+    """Index NUL-separated Git names and their parent directories."""
     # '.' is the whole tree, present as soon as anything is listed.
     present = {'.'} if listed else set()
     for entry in listed.split(b'\0'):
@@ -27,10 +42,7 @@ def split_stageable(root, paths, env):
         while name and name not in present:
             present.add(name)
             name = name.rpartition('/')[0]
-    stageable, missing = [], []
-    for path in paths:
-        (stageable if os.path.normpath(path).replace(os.sep, '/') in present else missing).append(path)
-    return stageable, missing
+    return present
 
 
 def changed_paths(root, start, end):

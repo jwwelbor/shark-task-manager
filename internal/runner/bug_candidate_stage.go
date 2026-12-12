@@ -7,23 +7,34 @@ import (
 )
 
 // stageSelectedPaths replays the snapshot's staging over the index named in env.
-// `git add` rejects a name that is in neither that index nor the worktree, which
-// is the state of a removal that the source commit already contains.
+// `add -u` stages changes to tracked files, even under an ignored directory,
+// where `add -A` exits non-zero. `add -A` is therefore limited to names that hold
+// untracked files that are not ignored. A removal that the source commit already
+// contains is named by neither.
 func stageSelectedPaths(env, selected []string, git bugGitWithEnv) error {
-	args := append([]string{"--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--"}, selected...)
-	listed, err := git(env, args...)
+	if err := stageListedPaths(env, selected, git, "-u", "--cached"); err != nil {
+		return err
+	}
+	return stageListedPaths(env, selected, git, "-A", "--others", "--exclude-standard")
+}
+
+// stageListedPaths runs `git add <mode>` for the selected names that the
+// ls-files listing holds.
+func stageListedPaths(env, selected []string, git bugGitWithEnv, mode string, listing ...string) error {
+	args := append([]string{"--literal-pathspecs", "ls-files", "-z"}, listing...)
+	listed, err := git(env, append(append(args, "--"), selected...)...)
 	if err != nil {
 		return err
 	}
 	present := presentGitPaths(string(listed))
-	add := []string{"--literal-pathspecs", "add", "-A", "--"}
+	add := []string{"--literal-pathspecs", "add", mode, "--"}
 	options := len(add)
 	for _, name := range selected {
 		if present[path.Clean(filepath.ToSlash(name))] {
 			add = append(add, name)
 		}
 	}
-	// `git add -A --` without a pathspec would stage the whole worktree.
+	// `git add` without a pathspec would stage the whole worktree.
 	if len(add) == options {
 		return nil
 	}
