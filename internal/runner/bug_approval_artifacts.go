@@ -114,8 +114,8 @@ func compareBugApprovalEvidence(ctx context.Context, req gatepersist.Request, da
 	if spec.gate == "code_review" {
 		return replayReviewForQA(ctx, priorRequest, req.Role, current.Evidence, prior.Evidence, credit)
 	}
-	if !matchingBugEvidence(current.Evidence, prior.Evidence, spec.evidenceKind) {
-		return fmt.Errorf("current evidence was not approved at prior gate")
+	if err := matchingBugEvidence(current.Evidence, prior.Evidence, spec.evidenceKind); err != nil {
+		return err
 	}
 	return compareBugBaselines(req, priorRequest)
 }
@@ -128,16 +128,19 @@ func replayReviewForQA(ctx context.Context, review gatepersist.Request, qaRole g
 		_, _, err := readBugEvidence(review, "bug_parent_triage_observation")
 		return err
 	}
-	if !matchingBugEvidence(current, prior, "bug_review_scope") {
-		return fmt.Errorf("current evidence was not approved at prior gate")
+	if err := matchingBugEvidence(current, prior, "bug_review_scope"); err != nil {
+		return err
 	}
 	review.ParentObservationInjected = hasBugEvidence(prior, "bug_parent_triage_observation")
 	if err := verifyBugReviewEvidence(ctx, review, credit); err != nil {
 		return fmt.Errorf("prior code review evidence: %w", err)
 	}
 	for _, kind := range []string{"bug_review_material_impacts", "bug_review_material_dispositions"} {
-		if hasBugEvidence(prior, kind) && !matchingBugEvidence(current, prior, kind) {
-			return fmt.Errorf("current %s evidence was not approved at prior gate", kind)
+		if !hasBugEvidence(current, kind) && !hasBugEvidence(prior, kind) {
+			continue
+		}
+		if err := matchingBugEvidence(current, prior, kind); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -148,11 +151,7 @@ func compareTriageObservation(current, prior []workercontrol.EvidenceRef) error 
 	if !hasBugEvidence(current, kind) && !hasBugEvidence(prior, kind) {
 		return nil
 	}
-	want, err := selectBugEvidence(prior, kind)
-	if err != nil {
-		return fmt.Errorf("accepted code review: %w", err)
-	}
-	got, err := selectBugEvidence(current, kind)
+	got, want, err := bugEvidencePair(current, prior, kind)
 	if err != nil {
 		return err
 	}
@@ -170,18 +169,26 @@ func hasBugEvidence(evidence []workercontrol.EvidenceRef, kind string) bool {
 	}
 	return false
 }
-func matchingBugEvidence(current, prior []workercontrol.EvidenceRef, kind string) bool {
-	for _, a := range current {
-		if a.Kind != kind {
-			continue
-		}
-		for _, b := range prior {
-			if b.Kind == kind && a.Pointer == b.Pointer && strings.EqualFold(a.Summary, b.Summary) {
-				return true
-			}
-		}
+
+// bugEvidencePair requires one reference of the kind on each side, so that
+// neither envelope can name a second artifact beside the compared one.
+func bugEvidencePair(current, prior []workercontrol.EvidenceRef, kind string) (got, want workercontrol.EvidenceRef, err error) {
+	if want, err = selectBugEvidence(prior, kind); err != nil {
+		return got, want, fmt.Errorf("accepted prior gate: %w", err)
 	}
-	return false
+	got, err = selectBugEvidence(current, kind)
+	return got, want, err
+}
+
+func matchingBugEvidence(current, prior []workercontrol.EvidenceRef, kind string) error {
+	got, want, err := bugEvidencePair(current, prior, kind)
+	if err != nil {
+		return err
+	}
+	if got.Pointer != want.Pointer || !strings.EqualFold(got.Summary, want.Summary) {
+		return fmt.Errorf("current %s evidence was not approved at prior gate", kind)
+	}
+	return nil
 }
 func compareBugBaselines(current, prior gatepersist.Request) error {
 	a, err := readBugBaseline(current)
