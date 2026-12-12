@@ -14,13 +14,31 @@ import (
 )
 
 // applyFailedReview records a complete failed review as parent-applied history
-// and returns its run and operation digest. It leaves f.run/f.digest on it.
+// and leaves f.run/f.digest on it.
 func applyFailedReview(t *testing.T, f *creditFixture, run string, noteID, historyID int64) {
 	t.Helper()
+	applyCompleteReview(t, f, run, "fail", noteID, historyID)
+}
+
+// applyPassedReview is applyFailedReview for a complete passing review.
+func applyPassedReview(t *testing.T, f *creditFixture, run string, noteID, historyID int64) {
+	t.Helper()
+	applyCompleteReview(t, f, run, "pass", noteID, historyID)
+}
+
+func applyCompleteReview(t *testing.T, f *creditFixture, run, outcome string, noteID, historyID int64) {
+	t.Helper()
 	scope := bugCandidateScope{BaseCommit: f.scope.BaseCommit, CandidateCommit: f.delta.PredecessorCommit, CandidateTree: f.delta.PredecessorTree, DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"leaf-a.md", "leaf-b.md"}}
-	req := tc001CoverageFixtureRun(t, f.root, run, scope, false, "fail", nil)
-	require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
-	_, err := gaterun.CreateResult(req.RunDir, req.EnvelopeJSON)
+	req := tc001CoverageFixtureRun(t, f.root, run, scope, false, outcome, nil)
+	build := buildFailedReviewCoverage
+	if outcome == "pass" {
+		build = buildSuccessfulReviewCoverage
+	}
+	record, err := build(context.Background(), req, nil)
+	require.NoError(t, err)
+	_, err = gaterun.CreateReviewCoverage(req.RunDir, record)
+	require.NoError(t, err)
+	_, err = gaterun.CreateResult(req.RunDir, req.EnvelopeJSON)
 	require.NoError(t, err)
 	digest, err := gaterun.ComputeOperationDigest("B001", "bug", "code_review", "code_review", req.EnvelopeJSON)
 	require.NoError(t, err)
@@ -29,13 +47,15 @@ func applyFailedReview(t *testing.T, f *creditFixture, run string, noteID, histo
 	require.NoError(t, state.MarkPersistenceComplete())
 	require.NoError(t, state.MarkTransitionApplied())
 	require.NoError(t, state.Save(req.RunDir))
-	meta, err := json.Marshal(bugApprovalNote{Gate: "code_review", Role: "route_rework", Outcome: "fail", RunID: run, Digest: digest})
+	target, role, ok := fixtureBugRoute("code_review", outcome)
+	require.True(t, ok)
+	meta, err := json.Marshal(bugApprovalNote{Gate: "code_review", Role: string(role), Outcome: outcome, RunID: run, Digest: digest})
 	require.NoError(t, err)
 	metadata, from := string(meta), "code_review"
-	reason := gatepersist.BoundTransitionReason("code_review", "fail", run, digest)
+	reason := gatepersist.BoundTransitionReason("code_review", outcome, run, digest)
 	f.run, f.digest = run, digest
 	f.notes.items = append(f.notes.items, &models.EntityNote{ID: noteID, Metadata: &metadata})
-	f.history.items = append(f.history.items, &models.EntityHistory{ID: historyID, FromStatus: &from, ToStatus: "development", Notes: &reason})
+	f.history.items = append(f.history.items, &models.EntityHistory{ID: historyID, FromStatus: &from, ToStatus: target, Notes: &reason})
 	tc004BindSummary(t, f)
 }
 
@@ -44,6 +64,19 @@ func applyFailedReview(t *testing.T, f *creditFixture, run string, noteID, histo
 // QA replay of an acceptance that postdates B. B placed after the acceptance is
 // outside the replay window and must not disturb it.
 func TestTC001StaleFailedPredecessorIsRefusedAtAdmissionAndQA(t *testing.T) {
+	requireStalePredecessorRefused(t, applyFailedReview)
+}
+
+// TC-001 (UAT3 B2): the passed predecessor loads through its own path and is
+// held to the same latest-applied-review rule as the failed one.
+func TestTC001StalePassedPredecessorIsRefusedAtAdmissionAndQA(t *testing.T) {
+	requireStalePredecessorRefused(t, applyPassedReview)
+}
+
+// requireStalePredecessorRefused credits review A, recorded by applyA, against
+// a later review B at admission and on both sides of QA's replay window.
+func requireStalePredecessorRefused(t *testing.T, applyA func(*testing.T, *creditFixture, string, int64, int64)) {
+	t.Helper()
 	fresh := func() *creditFixture {
 		f := newCreditFixture(t, nil)
 		f.scope.RepairPlanSHA256 = strings.Repeat("f", 64)
@@ -56,21 +89,21 @@ func TestTC001StaleFailedPredecessorIsRefusedAtAdmissionAndQA(t *testing.T) {
 	}
 
 	a := fresh()
-	applyFailedReview(t, a, "review-fail", 1, 2)
+	applyA(t, a, "review-fail", 1, 2)
 	runA, digestA := a.run, a.digest
 	require.NoError(t, a.check(packet(a, runA, digestA), a.credit(0)), "A is the immediate review")
 	applyFailedReview(t, a, "review-b", 3, 4)
 	require.ErrorContains(t, a.check(packet(a, runA, digestA), a.credit(0)), "latest applied review", "admission after B")
 
 	qa := fresh()
-	applyFailedReview(t, qa, "review-fail", 1, 2)
+	applyA(t, qa, "review-fail", 1, 2)
 	runA, digestA = qa.run, qa.digest
 	applyFailedReview(t, qa, "review-b", 3, 4)
 	credit := qa.acceptSuccessor(7, 7)
 	require.ErrorContains(t, qa.check(packet(qa, runA, digestA), credit), "latest applied review", "QA replay of an acceptance after B")
 
 	late := fresh()
-	applyFailedReview(t, late, "review-fail", 1, 2)
+	applyA(t, late, "review-fail", 1, 2)
 	runA, digestA = late.run, late.digest
 	credit = late.acceptSuccessor(3, 3)
 	applyFailedReview(t, late, "review-b", 5, 6)
