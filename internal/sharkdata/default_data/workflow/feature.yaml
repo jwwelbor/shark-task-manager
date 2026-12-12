@@ -96,7 +96,7 @@ steps:
     agent: tech-lead
     provider: anthropic
     model: sonnet
-    effort: xhigh
+    effort: high
     skills: [quality]
     prompt: feature/code_review.md
     result_contract: gate_result_v1
