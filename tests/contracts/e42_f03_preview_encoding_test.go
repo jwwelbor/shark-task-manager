@@ -13,6 +13,7 @@ import (
 // The operator preview must refuse a Git path that JSON cannot carry, instead of
 // printing U+FFFD and merging it with a genuinely different name.
 func TestTC007CLIReviewPreviewRejectsUnrepresentableGitBytes(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("needs a filesystem that accepts non-UTF-8 names")
 	}

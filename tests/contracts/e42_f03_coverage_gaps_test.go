@@ -13,6 +13,7 @@ import (
 )
 
 func TestTC005AdmissionReportsAllAngleCoverageGaps(t *testing.T) {
+	t.Parallel()
 	f := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, f, "pass")
 	data, err := os.ReadFile(f.resultPath)

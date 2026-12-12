@@ -36,6 +36,7 @@ func prepareTC001CompleteReview(t *testing.T) *bugPlanApprovalFixture {
 }
 
 func TestTC001UncapturedFailedReviewAppliesWithoutNewCoverage(t *testing.T) {
+	t.Parallel()
 	fixture := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, fixture, "fail")
 	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc001-review", "--session", "fixture-session")
@@ -51,6 +52,7 @@ func TestTC001UncapturedFailedReviewAppliesWithoutNewCoverage(t *testing.T) {
 }
 
 func TestTC001UncapturedSuccessfulReviewAppliesWithoutNewCoverage(t *testing.T) {
+	t.Parallel()
 	fixture := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, fixture, "pass")
 	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc001-pass-review", "--session", "fixture-session")
@@ -117,6 +119,7 @@ func tc001GitBytes(t *testing.T, project string, args ...string) []byte {
 }
 
 func TestTC001SparseFailureStillRoutesWithoutCoverage(t *testing.T) {
+	t.Parallel()
 	fixture := prepareBugPlanApprovalFixture(t)
 	attachPlanApprovalEvidence(t, fixture)
 	fixture.write("approved")
@@ -155,6 +158,7 @@ func tc003PopulatePacket(angles map[string]any, decisions map[string]any, invali
 }
 
 func TestTC001UncapturedV3FailureReplayHasNoCoverage(t *testing.T) {
+	t.Parallel()
 	fixture := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, fixture, "fail", true)
 	fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc003-review", "--session", "fixture-session")
@@ -170,6 +174,7 @@ func TestTC001UncapturedV3FailureReplayHasNoCoverage(t *testing.T) {
 }
 
 func TestTC001MalformedV3FailureRoutesWithoutReceipt(t *testing.T) {
+	t.Parallel()
 	fixture := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, fixture, "fail", true, true)
 	out := fixture.shark("run", "B001", "--apply-result", fixture.resultPath, "--run-id", "tc003-invalid", "--session", "fixture-session")

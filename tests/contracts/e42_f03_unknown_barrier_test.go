@@ -10,6 +10,7 @@ import (
 )
 
 func TestTC002UnknownScopeClearsOnlyAfterBoundedFullFreshReview(t *testing.T) {
+	t.Parallel()
 	for _, mode := range tc002CaptureModes {
 		for _, complete := range []bool{false, true} {
 			name := mode + "/no-cross-file-proof"
@@ -76,6 +77,7 @@ func tc002InstallFreshReviewer(t *testing.T, x *tc004Lifecycle, complete bool) {
 }
 
 func TestTC002UnknownResetDoesNotAuthorizeUnselectedInputs(t *testing.T) {
+	t.Parallel()
 	// Implicit capture selects only changed files, so an unchanged input stays unselected.
 	for _, tc := range []struct {
 		name, mode string

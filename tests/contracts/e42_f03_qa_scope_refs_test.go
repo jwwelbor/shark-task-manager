@@ -17,6 +17,7 @@ import (
 // QA identifies one reviewed candidate. A second scope or material reference
 // beside the approved one must refuse the result, in either order.
 func TestTC005QARefusesContradictoryEvidenceReferences(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, kind string
 		first      bool

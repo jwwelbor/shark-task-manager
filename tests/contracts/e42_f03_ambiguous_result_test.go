@@ -10,6 +10,7 @@ import (
 )
 
 func TestTC003ApplyResultRejectsAmbiguousResultMembers(t *testing.T) {
+	t.Parallel()
 	for name, member := range map[string][2]string{
 		"findings case":    {`"schema_version":1`, `"findings":[],"Findings":[],"schema_version":1`},
 		"findings escaped": {`"schema_version":1`, `"findings":[],"\u0066indings":[],"schema_version":1`},

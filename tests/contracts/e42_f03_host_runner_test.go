@@ -51,6 +51,7 @@ type tc004HostReview struct {
 }
 
 func TestTC004HostRunnerSuccessorCarriesThroughWriteReport(t *testing.T) {
+	t.Parallel()
 	h := tc004PrepareHostReview(t)
 	firstDir, first := tc004HostFailedReview(t, h)
 	coverage, exists, err := gaterun.ReadReviewCoverage(firstDir)

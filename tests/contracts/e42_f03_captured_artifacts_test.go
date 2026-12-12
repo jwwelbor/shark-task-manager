@@ -13,6 +13,7 @@ import (
 )
 
 func TestTC001CapturedV3EveryReviewArtifactFailsClosed(t *testing.T) {
+	t.Parallel()
 	t.Run("intact", func(t *testing.T) {
 		x := tc004NewLifecycle(t)
 		dir, _ := tc003RunDisposableReview(t, x)

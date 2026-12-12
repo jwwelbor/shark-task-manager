@@ -19,6 +19,7 @@ type tc004Lifecycle struct {
 }
 
 func TestTC003CapturedFindingPersistsUntilFreshPrimary(t *testing.T) {
+	t.Parallel()
 	x := tc004NewLifecycle(t)
 	first, firstCoverage := x.run(t, "first", "fail", nil)
 	x.develop(t, "dev-first")

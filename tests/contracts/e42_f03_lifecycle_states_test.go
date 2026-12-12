@@ -9,6 +9,7 @@ import (
 )
 
 func TestTC005LifecycleStatesHaveProductionWitnesses(t *testing.T) {
+	t.Parallel()
 	witnessed := map[string]bool{}
 	if t.Run("fresh and verified carry", func(t *testing.T) { tc004SiblingSnapshots(t, "carry") }) {
 		witnessed["fresh_required"] = true

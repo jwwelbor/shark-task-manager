@@ -15,6 +15,7 @@ import (
 // review and QA: the removed name is part of the change, not a capture error.
 // A rename lists its new name; the old name reaches reviewers as rename context.
 func TestTC007CommittedRemovalCapturesImplicitlyAndReachesQA(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		git                      []string
 		removed, listed, omitted string

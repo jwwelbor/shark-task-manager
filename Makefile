@@ -80,6 +80,8 @@ dev:
 	@export PATH=$$PATH:$$HOME/go/bin && air
 
 # Run tests
+# tests/contracts drives real CLI and Git processes and can exceed Go's 10m
+# default per-package timeout.
 # Packages run in parallel by default (Go's default -p=GOMAXPROCS).
 # Tests within each package that call t.Parallel() also run concurrently.
 # Repository tests that need DB isolation should use test.NewIsolatedTestDB(t)
@@ -89,7 +91,7 @@ test:
 	@rm -f internal/repository/test-shark-tasks.db*
 	@rm -f /tmp/shark-test-tasks.db*
 	@echo "Running tests..."
-	@export PATH=$$PATH:$$HOME/go/bin && go test -v ./...
+	@export PATH=$$PATH:$$HOME/go/bin && go test -timeout=20m -v ./...
 
 # Run tests with coverage
 test-coverage:
@@ -97,7 +99,7 @@ test-coverage:
 	@rm -f internal/repository/test-shark-tasks.db*
 	@rm -f /tmp/shark-test-tasks.db*
 	@echo "Running tests with coverage..."
-	@export PATH=$$PATH:$$HOME/go/bin && go test -v -coverprofile=coverage.out ./...
+	@export PATH=$$PATH:$$HOME/go/bin && go test -timeout=20m -v -coverprofile=coverage.out ./...
 	@export PATH=$$PATH:$$HOME/go/bin && go tool cover -html=coverage.out -o coverage.html
 	@echo "Coverage report generated: coverage.html"
 

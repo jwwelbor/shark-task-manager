@@ -12,6 +12,7 @@ import (
 )
 
 func TestTC002ResumeBoundarySurvivesReclaimAndQAUsesCutoff(t *testing.T) {
+	t.Parallel()
 	x := tc004NewLifecycle(t)
 	tc002SetReworkLimit(t, x)
 	_, _ = x.run(t, "first", "fail", nil)

@@ -20,7 +20,7 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
@@ -40,7 +40,7 @@ jobs:
           # Collect coverage in a single test pass; limit to packages with test
           # files to avoid "go: no such tool covdata" on some Go toolchains.
           pkgs=$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./...)
-          go test -v -coverprofile=coverage.out $pkgs
+          go test -timeout=20m -v -coverprofile=coverage.out $pkgs
 
       - name: Upload coverage
         uses: codecov/codecov-action@v3

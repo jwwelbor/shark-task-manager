@@ -16,6 +16,7 @@ import (
 )
 
 func TestTC001UncapturedMalformedReviewsRouteWithoutCredit(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing-angle", "early-stop", "single-reviewer", "empty-version", "unknown-version", "candidate-swap", "plan-swap", "missing-angles", "corrupt-angles"} {
 		t.Run(mode, func(t *testing.T) {
 			f := prepareTC001CompleteReview(t)
@@ -127,6 +128,7 @@ func tc003WriteArtifact(t *testing.T, path string, data []byte, ref map[string]a
 }
 
 func TestTC001V3WrongRunEntityOrDigestCannotEarnCredit(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"run", "entity", "digest"} {
 		t.Run(mode, func(t *testing.T) {
 			f := prepareTC001CompleteReview(t)

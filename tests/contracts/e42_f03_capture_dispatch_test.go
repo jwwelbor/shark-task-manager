@@ -54,6 +54,7 @@ print(json.dumps(envelope))
 `
 
 func TestTC004DispatchCapturesAndQARejectsSourceDrift(t *testing.T) {
+	t.Parallel()
 	f := prepareTC001CompleteReview(t)
 	f.shark("release", "B001", "--session", "fixture-session")
 	tc004PauseWorkflow(t, f)

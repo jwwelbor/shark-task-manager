@@ -12,6 +12,7 @@ import (
 )
 
 func TestTC002ScopedFindingImpactAtDispatchAdmissionAndQA(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, path              string
 		inputs                  []string
@@ -81,6 +82,7 @@ func tc002AssertPreviewUnit(t *testing.T, path, target, disposition, reason stri
 }
 
 func TestTC002ForcedAndInvalidPredecessorReopenAtDispatch(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"forced", "invalid predecessor"} {
 		t.Run(mode, func(t *testing.T) {
 			x := tc004NewLifecycle(t)
@@ -108,6 +110,7 @@ func TestTC002ForcedAndInvalidPredecessorReopenAtDispatch(t *testing.T) {
 // A force voids the predecessors it postdates. A complete review made after it
 // is a new predecessor and must carry again.
 func TestTC002ForceVoidsOnlyEarlierPredecessors(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, predecessor, disposition, reason string }{
 		{"post-force receipt", "successor", "carried", ""},
 		{"pre-force receipt", "first", "fresh", "predecessor"},

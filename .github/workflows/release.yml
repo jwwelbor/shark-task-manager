@@ -21,7 +21,7 @@ jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
 
     steps:
       - name: Checkout code
@@ -39,7 +39,7 @@ jobs:
         run: go mod download
 
       - name: Run tests
-        run: go test -v -p=1 ./...
+        run: go test -timeout=20m -v -p=1 ./...
 
       - name: Verify build
         run: go build -v ./cmd/shark/main.go

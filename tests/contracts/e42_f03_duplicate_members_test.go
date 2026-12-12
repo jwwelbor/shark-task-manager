@@ -12,6 +12,7 @@ import (
 )
 
 func TestTC003CapturedDuplicateFindingMembersEarnNoCredit(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"angle", "decision"} {
 		for _, order := range []string{"wide-first", "empty-first", "alias", "single"} {
 			t.Run(kind+"/"+order, func(t *testing.T) {

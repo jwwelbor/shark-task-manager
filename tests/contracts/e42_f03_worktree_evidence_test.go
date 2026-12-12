@@ -10,6 +10,7 @@ import (
 )
 
 func TestFailedReviewUsesParentSelectedWorktreeEvidence(t *testing.T) {
+	t.Parallel()
 	for _, complete := range []bool{true, false} {
 		name := "sparse"
 		if complete {

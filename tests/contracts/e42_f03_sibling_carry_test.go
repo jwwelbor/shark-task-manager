@@ -13,14 +13,17 @@ import (
 )
 
 func TestTC004SiblingSnapshotsCarryOnlyExplicitUnchangedUnit(t *testing.T) {
+	t.Parallel()
 	tc004SiblingSnapshots(t, "carry")
 }
 
 func TestTC004AmbiguousPredecessorCoverageCarriesNothing(t *testing.T) {
+	t.Parallel()
 	tc004SiblingSnapshots(t, "ambiguous")
 }
 
 func TestTC005MixedAngleCountsPathFreshOnce(t *testing.T) {
+	t.Parallel()
 	tc004SiblingSnapshots(t, "reopened")
 }
 

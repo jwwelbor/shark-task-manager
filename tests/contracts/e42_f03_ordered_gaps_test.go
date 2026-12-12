@@ -13,16 +13,19 @@ import (
 )
 
 func TestTC005AdmissionOrdersInvalidCarryAndMissingInspection(t *testing.T) {
+	t.Parallel()
 	tc005AdmissionRejection(t, "invalid")
 }
 
 func TestTC005AdmissionRejectsDuplicateAndOverlappingCarry(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"duplicate", "overlap"} {
 		t.Run(mode, func(t *testing.T) { tc005AdmissionRejection(t, mode) })
 	}
 }
 
 func TestTC005AdmissionReportsEveryPathForMissingReviewedFiles(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing-list", "missing-mixed", "missing-two-angles", "missing-angle", "invalid-path", "malformed-list"} {
 		t.Run(mode, func(t *testing.T) { tc005AdmissionRejection(t, mode) })
 	}

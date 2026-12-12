@@ -12,6 +12,7 @@ import (
 )
 
 func TestTC001CapturedFailedPacketCreditVersionBoundary(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{2, 3} {
 		t.Run(fmt.Sprintf("packet-v%d", version), func(t *testing.T) {
 			x := tc004NewLifecycle(t)

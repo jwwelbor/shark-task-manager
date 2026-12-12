@@ -90,24 +90,23 @@ func TestB077DefaultAnthropicBugRouteSelectsCodexCLIModel(t *testing.T) {
 
 // C01-C05: execute the Rider preflight and launch blocks against a recording CLI.
 func TestB077RecordingCodexReceivesSelectedRoute(t *testing.T) {
+	t.Parallel()
 	runB077ProcedureFixture(t, "b077_codex_route.py", "b077_catalog_cases.py")
 }
 
 func TestB077QuestionResponderHandover(t *testing.T) {
+	t.Parallel()
 	runB077ProcedureFixture(t, "b077_question_route.py")
 }
 
 func TestB077WorkerExclusivity(t *testing.T) {
+	t.Parallel()
 	runB077ProcedureFixture(t, "b077_worker_exclusivity.py")
 }
 
 func runB077ProcedureFixture(t *testing.T, fixtures ...string) {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "shark")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/shark")
-	build.Dir = filepath.Join("..", "..")
-	built, err := build.CombinedOutput()
-	require.NoError(t, err, "%s", built)
+	binary := b091Binary(t)
 	for _, fixture := range fixtures {
 		t.Run(fixture, func(t *testing.T) {
 			cmd := exec.Command("python3", filepath.Join("testdata", fixture))

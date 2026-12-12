@@ -11,6 +11,7 @@ import (
 )
 
 func TestTC001CapturedMalformedV3ReviewRoutesWithoutCredit(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"missing-angle", "early-stop", "single-reviewer", "absent-version", "zero-version", "unknown-version", "candidate-swap", "plan-swap"} {
 		t.Run(fault, func(t *testing.T) {
 			x := tc004NewLifecycle(t)

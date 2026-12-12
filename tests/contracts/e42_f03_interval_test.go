@@ -14,6 +14,7 @@ import (
 )
 
 func TestTC002BoundFailureProvenanceFromRealCoordinator(t *testing.T) {
+	t.Parallel()
 	f := prepareTC001CompleteReview(t)
 	writeTC001ReviewResult(t, f, "pass")
 	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "tc002-review", "--session", "fixture-session")

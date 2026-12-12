@@ -14,6 +14,7 @@ import (
 )
 
 func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
+	t.Parallel()
 	f := prepareTC001CompleteReview(t)
 	paths := []string{"candidate.go", "impact.go", "companion.go"}
 	for i := 0; i < 408; i++ {
@@ -131,6 +132,7 @@ func tc006AssertPreviewCleaned(t *testing.T, dir string) {
 }
 
 func TestCapturedPreviewRemovedAfterProviderFailure(t *testing.T) {
+	t.Parallel()
 	f := prepareTC001CompleteReview(t)
 	tc004PauseWorkflow(t, f)
 	f.shark("release", "B001", "--session", "fixture-session")

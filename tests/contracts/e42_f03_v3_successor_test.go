@@ -16,6 +16,7 @@ import (
 )
 
 func TestTC001UncapturedV3FailureCannotFundNewCredit(t *testing.T) {
+	t.Parallel()
 	f := prepareTC001CompleteReview(t)
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "other.go"), []byte("package p\n"), 0600))
 	commitCC044Files(t, f.project, "other.go")
@@ -115,6 +116,7 @@ func tc003WriteSuccessor(t *testing.T, f *bugPlanApprovalFixture, prior, tree, p
 }
 
 func TestTC001V1PassStillCarriesThroughRealAdmission(t *testing.T) {
+	t.Parallel()
 	f := prepareTC001CompleteReview(t)
 	tc003ConfigureSuccessfulQAReturn(t, f)
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "other.go"), []byte("package p\n"), 0600))

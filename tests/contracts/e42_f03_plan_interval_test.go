@@ -15,6 +15,7 @@ import (
 )
 
 func TestTC002ApprovedPlanChangeAndReversionReopenAtDispatch(t *testing.T) {
+	t.Parallel()
 	for _, revert := range []bool{false, true} {
 		t.Run(fmt.Sprintf("revert=%t", revert), func(t *testing.T) {
 			x := tc004NewLifecycle(t)

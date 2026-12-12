@@ -10,6 +10,7 @@ import (
 )
 
 func TestTC002DeclaredInputNeedsTreeEvidence(t *testing.T) {
+	t.Parallel()
 	for _, item := range []struct{ input, disposition, reason string }{
 		{"absent-input.go", "fresh", "tree"},
 		{"go.mod", "carried", ""},
