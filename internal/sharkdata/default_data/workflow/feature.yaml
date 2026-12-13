@@ -94,8 +94,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: tech-lead
-    provider: anthropic
-    model: sonnet
+    provider: openai
     effort: high
     skills: [quality]
     prompt: feature/code_review.md

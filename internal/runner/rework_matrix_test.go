@@ -94,7 +94,7 @@ var reworkBaselineTuples = map[string]string{
 	"epic research":           "researcher|anthropic|sonnet||research",
 	"feature approval":        "uat-agent|openai|||quality,uat",
 	"feature assessment":      "researcher|anthropic|haiku|low|assessment,research",
-	"feature code_review":     "tech-lead|anthropic|sonnet|high|quality",
+	"feature code_review":     "tech-lead|openai||high|quality",
 	"feature qa":              "qa|anthropic|sonnet|high|quality,test-driven-development",
 	"feature research":        "researcher|anthropic|sonnet||research",
 	"feature specification":   "architect|anthropic|opus|high|architecture,specification-writing",
