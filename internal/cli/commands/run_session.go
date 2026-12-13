@@ -86,28 +86,50 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 		return true, fmt.Errorf("invalid entity key %q: %w", s.args[0], err)
 	}
 	s.entityType, s.key = entityType, normalizedKey
-	if runReviewPreviewID != "" {
-		return true, runReviewPreview(cmd, entityType, normalizedKey)
+	if handled, err := s.handleSpecialRunAction(cmd); handled || err != nil {
+		return true, err
 	}
-	if runResumeID != "" {
-		return true, runResumeRun(cmd.Context(), entityType, normalizedKey)
-	}
-	if entityType == "bug" {
-		if err := config.ValidateBugEvidenceRoutes(cli.GetWorkflowService().ForLevel("bug").GetWorkflow()); err != nil {
-			return true, fmt.Errorf("invalid bug workflow: %w", err)
-		}
-	}
-	if runTrackerLedgerEnv {
-		return true, runTrackerLedgerSetup()
-	}
-	if runValidateResultPath != "" {
-		return true, runValidateResult(cmd, entityType, normalizedKey)
-	}
-	if runApplyResultSet() {
-		return true, runApplyResult(cmd, entityType, normalizedKey)
+	if err := validateBugWorkflowAndCaptureCLI(cmd.Context(), entityType); err != nil {
+		return true, err
 	}
 	s.harness, err = harnessOverrideFromFlags(cmd)
 	return err != nil, err
+}
+
+func (s *runInvocation) handleSpecialRunAction(cmd *cobra.Command) (bool, error) {
+	switch {
+	case runReviewPreviewID != "":
+		return true, runReviewPreview(cmd, s.entityType, s.key)
+	case runResumeID != "":
+		return true, runResumeRun(cmd.Context(), s.entityType, s.key)
+	case runTrackerLedgerEnv:
+		return true, runTrackerLedgerSetup()
+	case runValidateResultPath != "":
+		return true, runValidateResult(cmd, s.entityType, s.key)
+	case runApplyResultSet():
+		return true, runApplyResult(cmd, s.entityType, s.key)
+	default:
+		return false, nil
+	}
+}
+
+func validateBugWorkflowAndCaptureCLI(ctx context.Context, entityType string) error {
+	if entityType == "bug" {
+		if err := config.ValidateBugEvidenceRoutes(cli.GetWorkflowService().ForLevel("bug").GetWorkflow()); err != nil {
+			return fmt.Errorf("invalid bug workflow: %w", err)
+		}
+	}
+	return validateExplicitCaptureCLI(ctx, entityType)
+}
+
+func validateExplicitCaptureCLI(ctx context.Context, entityType string) error {
+	if runCandidatePathsFile == "" && runReviewUnitsFile == "" {
+		return nil
+	}
+	if entityType != "bug" {
+		return fmt.Errorf("--candidate-paths-file and --review-units-file require a bug entity")
+	}
+	return runner.ValidateExplicitCapturePrerequisites(ctx, os.Getenv("DEEP_REVIEW_SKILL_DIR"), runCandidatePathsFile, runReviewUnitsFile)
 }
 
 // begin emits run.start and starts the liveness recorder before any

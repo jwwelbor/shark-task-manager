@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // prepareCaptureDispatch runs only for an explicit parent selection. No dirty
@@ -100,8 +101,73 @@ func writeDispatchPreview(dir string, preview *ReviewPreview) (string, error) {
 	return previewPath, nil
 }
 
+func hasExplicitCaptureInput(opts RunOptions) bool {
+	return opts.CandidatePathsFile != "" || opts.ReviewUnitsFile != ""
+}
+
+// ValidateExplicitCapturePrerequisites verifies that when --candidate-paths-file
+// or --review-units-file is supplied, DEEP_REVIEW_SKILL_DIR identifies a valid
+// installation and the supplied files decode cleanly within size limits.
+func ValidateExplicitCapturePrerequisites(ctx context.Context, skillDir, pathsFile, unitsFile string) error {
+	if pathsFile == "" && unitsFile == "" {
+		return nil
+	}
+	if _, err := resolveCaptureSkill(ctx, skillDir); err != nil {
+		return err
+	}
+	if err := validateCandidatePathsFile(pathsFile); err != nil {
+		return err
+	}
+	return validateReviewUnitsFile(unitsFile)
+}
+
+func validateCandidatePathsFile(pathsFile string) error {
+	if pathsFile == "" {
+		return nil
+	}
+	data, err := os.ReadFile(pathsFile)
+	if err != nil || len(data) > 2*1024*1024 {
+		return fmt.Errorf("candidate paths file unavailable or too large")
+	}
+	_, err = parseCandidatePaths(data, "")
+	return err
+}
+
+func validateReviewUnitsFile(unitsFile string) error {
+	if unitsFile == "" {
+		return nil
+	}
+	data, err := os.ReadFile(unitsFile)
+	if err != nil || len(data) > 2*1024*1024 {
+		return fmt.Errorf("review units file unavailable or too large")
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		return fmt.Errorf("invalid parent review unit manifest")
+	}
+	_, err = parsePreviewProposals(data)
+	return err
+}
+
+func (c *RunController) validateExplicitCaptureRun(ctx context.Context, opts RunOptions, currentStatus string) error {
+	if !hasExplicitCaptureInput(opts) {
+		return nil
+	}
+	if opts.DryRun {
+		return fmt.Errorf("explicit capture options cannot be combined with dry-run")
+	}
+	if opts.EntityType != "bug" {
+		return fmt.Errorf("explicit capture options require a bug entity")
+	}
+	if c.workflowSvc.ForLevel("bug").NormalizeStatus(currentStatus) != "code_review" {
+		return fmt.Errorf("explicit capture options require bug status code_review (got %s)", currentStatus)
+	}
+	return ValidateExplicitCapturePrerequisites(ctx, os.Getenv("DEEP_REVIEW_SKILL_DIR"), opts.CandidatePathsFile, opts.ReviewUnitsFile)
+}
+
 func (c *RunController) captureDispatchEnabled(stage spawnStage) bool {
-	return stage.opts.EntityType == "bug" && (stage.opts.CandidatePathsFile != "" || os.Getenv("DEEP_REVIEW_SKILL_DIR") != "") && c.workflowSvc.ForLevel("bug").NormalizeStatus(stage.status) == "code_review"
+	return stage.opts.EntityType == "bug" &&
+		(hasExplicitCaptureInput(stage.opts) || os.Getenv("DEEP_REVIEW_SKILL_DIR") != "") &&
+		c.workflowSvc.ForLevel("bug").NormalizeStatus(stage.status) == "code_review"
 }
 
 func (c *RunController) captureDispatchPreview(ctx context.Context, stage spawnStage, capture parentCaptureResult, credit *bugCredit) (*ReviewPreview, error) {

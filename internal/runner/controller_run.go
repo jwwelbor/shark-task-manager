@@ -75,6 +75,9 @@ func (c *RunController) openRun(ctx context.Context, key string, opts RunOptions
 	}
 
 	currentStatus := nextInfo.CurrentStatus
+	if err := c.validateExplicitCaptureRun(ctx, opts, currentStatus); err != nil {
+		return nil, false, err
+	}
 
 	// Step 2: Already terminal? Return immediately.
 	if nextInfo.IsTerminal {
@@ -309,6 +312,7 @@ func (c *RunController) bugStalled(stage stageRun, action, nextStatus string) bo
 
 // advanceLoop moves the loop to the stage's next status.
 func (c *RunController) advanceLoop(ctx context.Context, loop *runLoop, outcome stageOutcome) bool {
+	loop.opts.CandidatePathsFile, loop.opts.ReviewUnitsFile = "", ""
 	loop.status = outcome.nextStatus
 	if outcome.nextInfo != nil {
 		loop.nextInfo = outcome.nextInfo

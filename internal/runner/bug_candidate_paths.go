@@ -7,7 +7,8 @@ import (
 	"io"
 )
 
-// parseCandidatePaths accepts only the explicit parent-provided selection.
+// parseCandidatePaths accepts only the explicit parent-provided selection. When
+// runtimePrefix is non-empty it also rejects paths overlapping the runtime dir.
 func parseCandidatePaths(data []byte, runtimePrefix string) ([]string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	var paths reviewGitPaths
@@ -20,7 +21,7 @@ func parseCandidatePaths(data []byte, runtimePrefix string) ([]string, error) {
 	}
 	seen := make(map[string]bool, len(paths))
 	for _, path := range paths {
-		if !validReviewGitPath(path) || selectionOverlapsRuntime(path, runtimePrefix) || seen[path] {
+		if !validReviewGitPath(path) || (runtimePrefix != "" && selectionOverlapsRuntime(path, runtimePrefix)) || seen[path] {
 			return nil, fmt.Errorf("candidate path %q is invalid, repeated, or overlaps runtime", path)
 		}
 		seen[path] = true
