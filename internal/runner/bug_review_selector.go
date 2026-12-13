@@ -62,7 +62,9 @@ func (c *bugCredit) latestReviewSeed(ctx context.Context, req gatepersist.Reques
 	if err != nil {
 		return nil, err
 	}
-	if state.forced > state.latestAt {
+	// A force voids only a predecessor it postdates. Without one, an unknown
+	// finding scope is the cause to report.
+	if state.forced > state.latestAt && (state.latest != nil || !state.unknown) {
 		return nil, errReviewForcedHistory
 	}
 	if state.unknown {

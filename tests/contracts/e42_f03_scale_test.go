@@ -20,9 +20,7 @@ func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
 		want       tc006PreviewCounts
 	}{
 		{"linked", "['F-1']", tc006PreviewCounts{Carried: 408, Fresh: 4, Reopened: 1, ChangedReason: "path is outside the manifest or changed since the predecessor"}},
-		// With no validated predecessor, the fixture's forced setup step is the
-		// reported cause; TC-003 asserts the unknown-scope reason.
-		{"unlinked", "[]", tc006PreviewCounts{Fresh: 412, Reopened: 409, ChangedReason: "forced transition in review history"}},
+		{"unlinked", "[]", tc006PreviewCounts{Fresh: 412, Reopened: 409, ChangedReason: "unknown finding scope in review history"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

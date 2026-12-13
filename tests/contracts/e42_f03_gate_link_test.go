@@ -53,34 +53,22 @@ func TestTC003AppliedFailedReviewCarriesOnlyWithValidFindingLinks(t *testing.T) 
 			if tc.carried {
 				disposition, reason = "carried", ""
 			}
-			x := tc003ReviewAfterValidFailure(t, tc003GateFindingProvider(t, tc.refuted, tc.links...))
+			x := tc003ReviewAfterFailure(t, tc003GateFindingProvider(t, tc.refuted, tc.links...))
 			tc002AssertPreviewUnit(t, x.rounds["successor"].preview, "other.go", disposition, reason)
 			tc002ApplyQA(t, x, "successor", "pass", "link-qa")
 		})
 	}
 }
 
-// tc003ReviewAfterValidFailure runs a validly linked failed review, then the
-// failed review under test, then its successor. The first review postdates the
-// fixture's forced setup step, so the second one's own cause is reported.
-func tc003ReviewAfterValidFailure(t *testing.T, provider string) *tc004Lifecycle {
+// tc003ReviewAfterFailure applies the failed review under test, then runs its
+// successor.
+func tc003ReviewAfterFailure(t *testing.T, provider string) *tc004Lifecycle {
 	t.Helper()
 	x := tc004NewLifecycle(t)
-	install := func(source string) {
-		require.NoError(t, os.WriteFile(filepath.Join(x.tools, "codex"), []byte(source), 0700))
-	}
-	candidate := func(body string) {
-		require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n"+body), 0600))
-	}
-	install(tc003GateFindingProvider(t, false, tc003LinkedLink))
-	x.run(t, "first", "fail", nil)
-	x.develop(t, "link-dev-first")
-	install(provider)
-	candidate("// under test\n")
-	// Only the "first" label emits findings.
-	second, coverage := x.run(t, "first", "fail", nil)
-	x.develop(t, "link-dev-second")
-	candidate("// successor\n")
-	x.run(t, "successor", "pass", x.unitManifest(t, second, coverage, "other.go"))
+	require.NoError(t, os.WriteFile(filepath.Join(x.tools, "codex"), []byte(provider), 0700))
+	first, coverage := x.run(t, "first", "fail", nil)
+	x.develop(t, "link-dev")
+	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// successor\n"), 0600))
+	x.run(t, "successor", "pass", x.unitManifest(t, first, coverage, "other.go"))
 	return x
 }
