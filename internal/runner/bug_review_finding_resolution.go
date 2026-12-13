@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
@@ -56,11 +57,7 @@ func resolveV3PacketFindingPaths(ctx context.Context, req gatepersist.Request, s
 	if err != nil {
 		return err
 	}
-	repo, _, err := candidateRepository(ctx, bugEvidenceProject(req))
-	if err != nil {
-		return fmt.Errorf("finding scope repository unavailable: %w: %w", errReviewUnknownScope, err)
-	}
-	return resolvePathsAgainstTrees(ctx, repo, trees, paths)
+	return resolvePathsAgainstTrees(ctx, req, trees, paths)
 }
 
 func collectV3FindingResolutionPaths(decisions []bugReviewDecision, angles map[string]bugAngle) ([]string, error) {
@@ -167,14 +164,14 @@ func addReceiptPredecessorTree(req gatepersist.Request, seen map[string]bool, tr
 	return appendBoundTree(trees, seen, oid)
 }
 
-func resolvePathsAgainstTrees(ctx context.Context, repo string, trees, unresolved []string) error {
+func resolvePathsAgainstTrees(ctx context.Context, req gatepersist.Request, trees, unresolved []string) error {
 	for _, tree := range trees {
 		if len(unresolved) == 0 {
 			return nil
 		}
-		entries, err := readTreeLeafEntries(ctx, repo, tree, unresolved)
+		entries, err := readCachedReviewTree(ctx, req, tree)
 		if err != nil {
-			return err
+			return fmt.Errorf("read bound finding tree %s: %w: %w", tree, errReviewUnknownScope, err)
 		}
 		unresolved = filterUnresolvedPaths(unresolved, entries)
 	}
@@ -184,16 +181,43 @@ func resolvePathsAgainstTrees(ctx context.Context, repo string, trees, unresolve
 	return nil
 }
 
-func readTreeLeafEntries(ctx context.Context, repo, tree string, paths []string) (map[string]string, error) {
-	args := []string{"-c", "core.fsmonitor=false", "--literal-pathspecs", "-C", repo, "ls-tree", "-rz", "--full-tree", tree, "--"}
-	args = append(args, paths...)
-	out, err := gitutil.Command(ctx, args...).Output()
-	if err != nil {
-		return nil, fmt.Errorf("read bound finding tree %s: %w: %w", tree, errReviewUnknownScope, err)
+func readCachedReviewTree(ctx context.Context, req gatepersist.Request, tree string) (map[string]string, error) {
+	cache := evalTreeCache(ctx)
+	if cache != nil {
+		cache.mu.Lock()
+		entries, ok := cache.trees[tree]
+		cachedErr := cache.errs[tree]
+		cache.mu.Unlock()
+		if ok {
+			return entries, cachedErr
+		}
 	}
-	entries := make(map[string]string)
+	observeReviewWork(ctx, reviewWorkEvent{kind: "tree-read", run: evalRunID(ctx, req.RunID), phase: req.Gate, tree: tree})
+	entries, err := loadReviewTreeEntries(ctx, req, tree)
+	if cache != nil {
+		cache.mu.Lock()
+		cache.trees[tree] = entries
+		cache.errs[tree] = err
+		cache.mu.Unlock()
+	}
+	return entries, err
+}
+
+func loadReviewTreeEntries(ctx context.Context, req gatepersist.Request, tree string) (map[string]string, error) {
+	entries := map[string]string{}
+	if !validGitHash(tree) {
+		return entries, fmt.Errorf("invalid tree identity")
+	}
+	repo, _, err := candidateRepository(ctx, bugEvidenceProject(req))
+	if err != nil {
+		return entries, fmt.Errorf("read tree entries: %w", err)
+	}
+	out, err := gitutil.Command(ctx, "-c", "core.fsmonitor=false", "-C", repo, "ls-tree", "-rtz", "--full-tree", tree).Output()
+	if err != nil {
+		return entries, fmt.Errorf("read tree entries: %w", err)
+	}
 	if err := indexReviewTree(entries, out); err != nil {
-		return nil, fmt.Errorf("parse bound finding tree %s: %w: %w", tree, errReviewUnknownScope, err)
+		return entries, fmt.Errorf("read tree entries: %w", err)
 	}
 	return entries, nil
 }
@@ -201,7 +225,7 @@ func readTreeLeafEntries(ctx context.Context, repo, tree string, paths []string)
 func filterUnresolvedPaths(unresolved []string, entries map[string]string) []string {
 	var next []string
 	for _, path := range unresolved {
-		if _, ok := entries[path]; !ok {
+		if meta, ok := entries[path]; !ok || strings.HasPrefix(meta, "040000 ") {
 			next = append(next, path)
 		}
 	}

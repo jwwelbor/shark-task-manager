@@ -600,7 +600,7 @@ def _check_angle_coverage(result, scope):
         raise ValueError(f"incomplete reviewed_files coverage: {json.dumps(missing)}")
 
 
-def _angle_findings(name, result, scope):
+def _angle_findings(name, result, scope, *, finding_cache=None):
     if not isinstance(result, dict) or result.get("review_contract_version") not in (2, 3):
         raise ValueError(f"angle {name} uses an unsupported review contract")
     identity = result.get("candidate_identity") if isinstance(result, dict) else None
@@ -620,7 +620,7 @@ def _angle_findings(name, result, scope):
             _validate_finding_scope(finding)
     if result["review_contract_version"] == 3 and findings:
         try:
-            _resolve_finding_paths(findings, scope)
+            _resolve_finding_paths(findings, scope, finding_cache=finding_cache)
         except ValueError as exc:
             raise ValueError(f"angle {name}: {exc}") from exc
     return findings
@@ -641,16 +641,18 @@ def _load_review_packet(data):
     return json.loads(data, object_pairs_hook=_unique_review_members)
 
 
-def inspect_angle_packets(data, scope):
+def inspect_angle_packets(data, scope, *, finding_cache=None):
     """Count independently validated packets, retaining reasons for every gap."""
     packets = _load_review_packet(data.decode("utf-8"))
     if not isinstance(packets, dict):
         raise ValueError("expected an object keyed by specialist a through f")
+    if finding_cache is None:
+        finding_cache = {}
     findings, errors = [], []
     completed = 0
     for name in "abcdef":
         try:
-            findings.extend(dict(finding, origin=name) for finding in _angle_findings(name, packets.get(name), scope))
+            findings.extend(dict(finding, origin=name) for finding in _angle_findings(name, packets.get(name), scope, finding_cache=finding_cache))
             completed += 1
         except ValueError as exc:
             errors.append(str(exc))
@@ -696,11 +698,11 @@ def _finding_scope_trees(scope):
     return trees
 
 
-def _ls_tree_paths(root, tree_ish, unresolved):
-    has_surrogate = any(any(0xDC80 <= ord(ch) <= 0xDCFF for ch in path) for path in unresolved)
-    cmd = ["git", "-c", "core.fsmonitor=false", "--literal-pathspecs", "-C", str(root), "ls-tree", "-rz", "--full-tree", tree_ish]
-    if not has_surrogate:
-        cmd.extend(["--", *unresolved])
+def _ls_tree_paths(root, tree_ish, finding_cache=None):
+    key = (str(root), tree_ish)
+    if finding_cache is not None and key in finding_cache:
+        return finding_cache[key]
+    cmd = ["git", "-c", "core.fsmonitor=false", "-C", str(root), "ls-tree", "-rz", "--full-tree", tree_ish]
     try:
         out = run_bounded_git(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
     except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
@@ -713,21 +715,25 @@ def _ls_tree_paths(root, tree_ish, unresolved):
         if not sep or not path_bytes:
             raise ValueError(f"invalid git tree entry in {tree_ish}")
         entries.add(path_bytes.decode("utf-8", "surrogateescape"))
+    if finding_cache is not None:
+        finding_cache[key] = entries
     return entries
 
 
-def _resolve_finding_paths(findings, scope):
+def _resolve_finding_paths(findings, scope, *, finding_cache=None):
     unique = sorted({path for finding in findings for path in (finding["file"], *finding["related_files"])})
     if not unique:
         return
     root = scope.get("project_root")
     if root is None:
         return
+    if finding_cache is None:
+        finding_cache = {}
     unresolved = unique
     for tree_ish in _finding_scope_trees(scope):
         if not unresolved:
             return
-        present = _ls_tree_paths(root, tree_ish, unresolved)
+        present = _ls_tree_paths(root, tree_ish, finding_cache=finding_cache)
         unresolved = [path for path in unresolved if path not in present]
     if unresolved:
         raise ValueError(f"finding path {json.dumps(unresolved[0])} does not resolve in bound Git scope")
@@ -844,7 +850,7 @@ def _resolved_raw_blocker(decision, verdict):
     return verdict.upper() == "PASS-WITH-TRIAGE" and decision["disposition"] != "refuted"
 
 
-def validate_review_decisions(decisions: object, scope: dict[str, object], raw_findings: list[dict[str, object]], verdict: str, *, require_reviewed_files: bool = False) -> None:
+def validate_review_decisions(decisions: object, scope: dict[str, object], raw_findings: list[dict[str, object]], verdict: str, *, require_reviewed_files: bool = False, finding_cache=None) -> None:
     """Bind explicit dispositions to the candidate and every reported blocker."""
     if not isinstance(decisions, dict) or not isinstance(decisions.get("candidate_identity"), dict):
         raise ValueError("review decisions require candidate identity")
@@ -863,7 +869,7 @@ def validate_review_decisions(decisions: object, scope: dict[str, object], raw_f
         for finding in all_findings:
             _validate_finding_scope(finding)
         if all_findings:
-            _resolve_finding_paths(all_findings, scope)
+            _resolve_finding_paths(all_findings, scope, finding_cache=finding_cache)
     by_key = _index_decisions(findings, verdict, require_reviewed_files)
     _check_raw_findings(raw_findings, by_key, verdict, version)
     if verdict.upper() == "PASS-WITH-TRIAGE" and not any(
@@ -1330,7 +1336,7 @@ def _attach_carry_plan(data, plan_bytes):
     return json.dumps(packets, sort_keys=True).encode("utf-8")
 
 
-def _writer_angles(args, metadata, scope_error):
+def _writer_angles(args, metadata, scope_error, *, finding_cache=None):
     is_six = args.runner_mode in {"canonical-six-angle", "dispatched-six-angle"}
     check_packets = is_six or (args.runner_mode == "incomplete" and args.angle_results is not None)
     try:
@@ -1342,7 +1348,7 @@ def _writer_angles(args, metadata, scope_error):
             return [], is_six
         if not args.angle_results:
             raise ValueError("six-angle results are required")
-        findings, completed, errors = inspect_angle_packets(metadata["_angle_bytes"], metadata["_scope"])
+        findings, completed, errors = inspect_angle_packets(metadata["_angle_bytes"], metadata["_scope"], finding_cache=finding_cache)
     except (OSError, ValueError) as exc:
         count = "unknown" if check_packets else args.specialists_completed
         _record_angle_count(args, metadata, count, [f"angle evidence unavailable: {exc}"])
@@ -1352,7 +1358,7 @@ def _writer_angles(args, metadata, scope_error):
     return findings, bool(errors) or not claimed_complete
 
 
-def _writer_decisions(args, metadata, scope_error, findings, body):
+def _writer_decisions(args, metadata, scope_error, findings, body, *, finding_cache=None):
     passing = args.verdict.upper() in {"PASS", "PASS-WITH-TRIAGE"}
     failing = args.verdict.upper() == "FAIL"
     invalid_pass = passing and not valid_passing_report(body, args.verdict)
@@ -1379,6 +1385,7 @@ def _writer_decisions(args, metadata, scope_error, findings, body):
             findings,
             args.verdict,
             require_reviewed_files=not is_six,
+            finding_cache=finding_cache,
         )
         metadata["review_contract_version"] = decisions["review_contract_version"]
         _require_finding_decision(body, decisions)
@@ -1499,7 +1506,8 @@ def write_report(args: argparse.Namespace) -> int:
     """Persist Workflow/dispatch output using the same metadata contract as CLI fallback."""
     metadata = _writer_metadata(args)
     scope_error = bind_scope(metadata, args)
-    angle_findings, incomplete_six = _writer_angles(args, metadata, scope_error)
+    finding_cache = {}
+    angle_findings, incomplete_six = _writer_angles(args, metadata, scope_error, finding_cache=finding_cache)
     incomplete_six = _writer_material(args, metadata) or incomplete_six
     try:
         body = read_review_file(args.body_file, 32 * 1024 * 1024).decode("utf-8")
@@ -1509,7 +1517,7 @@ def write_report(args: argparse.Namespace) -> int:
         metadata["fallback_reason"] = f"review body unavailable: {exc}"
         _finish_written_report(args, metadata, "", False)
         return 2
-    invalid = any(_writer_decisions(args, metadata, scope_error, angle_findings, body))
+    invalid = any(_writer_decisions(args, metadata, scope_error, angle_findings, body, finding_cache=finding_cache))
     if scope_error:
         metadata["fallback_reason"] = scope_error
     if args.runner_mode == "adversarial-cli" and not scope_error and not invalid and "_decisions" in metadata:

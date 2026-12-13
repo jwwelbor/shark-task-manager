@@ -352,8 +352,17 @@ function wirePathHex(value) {
   return Buffer.from(bytes).toString('hex')
 }
 
-function hasSurrogateWireByte(value) {
-  return /[\uDC80-\uDCFF]/.test(value)
+function gitTimeoutMs() {
+  const raw = globalThis.process?.env?.SHARK_REVIEW_GIT_TIMEOUT
+  if (raw === undefined) return {seconds: 120, ms: 120000, error: ''}
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return {seconds: 0, ms: 0, error: 'SHARK_REVIEW_GIT_TIMEOUT must be a positive finite number'}
+  }
+  const seconds = Number(raw)
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return {seconds: 0, ms: 0, error: 'SHARK_REVIEW_GIT_TIMEOUT must be a positive finite number'}
+  }
+  return {seconds, ms: Math.max(1, Math.ceil(seconds * 1000)), error: ''}
 }
 
 function findingScopeTrees() {
@@ -372,8 +381,9 @@ function findingScopeTrees() {
 }
 
 async function loadGitRunner() {
+  if (input.git_runner_unavailable === true) return null
   try {
-    return (await import('node:child_process')).execFileSync
+    return (await import('node:child_process')).spawnSync
   } catch (error) {
     if (error && ['ERR_MODULE_NOT_FOUND', 'ERR_UNKNOWN_BUILTIN_MODULE', 'MODULE_NOT_FOUND'].includes(error.code)) {
       return null
@@ -382,38 +392,76 @@ async function loadGitRunner() {
   }
 }
 
+function gitSubprocessError(res, deadline, tree) {
+  if (res.error) {
+    if (res.error.code === 'ETIMEDOUT') return `git ls-tree timed out after ${deadline.seconds}s on ${tree}`
+    if (res.error.code === 'ENOENT') return 'git executable is unavailable for finding scope resolution'
+    if (res.error.code === 'ENOBUFS') return `git ls-tree output exceeded buffer limit on ${tree}`
+    return `git ls-tree failed to execute on ${tree}: ${res.error.code || res.error.message}`
+  }
+  if (res.status === 0) return ''
+  const stderr = res.stderr ? res.stderr.toString('utf8').trim() : ''
+  const firstLine = stderr ? stderr.split(/\r?\n/, 1)[0].slice(0, 160) : ''
+  const sig = res.signal ? ` (${res.signal})` : ''
+  return `git ls-tree exited ${res.status}${sig} on ${tree}${firstLine ? `: ${firstLine}` : ''}`
+}
+
+const boundTreeCache = new Map()
+
+function readBoundTreeEntries(spawnSync, repo, tree) {
+  if (boundTreeCache.has(tree)) return boundTreeCache.get(tree)
+  const deadline = gitTimeoutMs()
+  if (deadline.error) {
+    const failed = {present: null, error: deadline.error}
+    boundTreeCache.set(tree, failed)
+    return failed
+  }
+  const args = ['-c', 'core.fsmonitor=false', '-C', repo, 'ls-tree', '-rz', '--full-tree', tree]
+  const res = spawnSync('git', args, {maxBuffer: 128 * 1024 * 1024, timeout: deadline.ms, killSignal: 'SIGKILL'})
+  const err = gitSubprocessError(res, deadline, tree)
+  if (err) {
+    const failed = {present: null, error: err}
+    boundTreeCache.set(tree, failed)
+    return failed
+  }
+  const raw = res.stdout || Buffer.alloc(0)
+  const present = new Set()
+  let offset = 0
+  while (offset < raw.length) {
+    const end = raw.indexOf(0, offset)
+    if (end < 0) {
+      const failed = {present: null, error: 'invalid tree entry in bound Git tree ' + tree}
+      boundTreeCache.set(tree, failed)
+      return failed
+    }
+    const record = raw.subarray(offset, end)
+    const tab = record.indexOf(9)
+    if (tab < 0 || tab === record.length - 1) {
+      const failed = {present: null, error: 'invalid tree entry in bound Git tree ' + tree}
+      boundTreeCache.set(tree, failed)
+      return failed
+    }
+    present.add(record.subarray(tab + 1).toString('hex'))
+    offset = end + 1
+  }
+  const cached = {present, error: ''}
+  boundTreeCache.set(tree, cached)
+  return cached
+}
+
 async function resolveBoundFindingPaths(findings) {
   const unique = [...new Set(findings.flatMap(f => [f.file, ...(f.related_files || [])]))].sort()
   if (!unique.length) return ''
-  const execFileSync = await loadGitRunner()
-  if (!execFileSync) return ''
+  const spawnSync = await loadGitRunner()
+  if (!spawnSync) return 'native Git execution is unavailable to verify finding paths'
   const trees = findingScopeTrees()
   if (!trees) return 'unresolvable finding scope identity'
   const repo = project_root || '.'
   let unresolved = unique.map(path => ({path, hex: wirePathHex(path)}))
   for (const tree of trees) {
     if (!unresolved.length) return ''
-    let raw
-    try {
-      const args = ['-c', 'core.fsmonitor=false', '--literal-pathspecs', '-C', repo, 'ls-tree', '-rz', '--full-tree', tree]
-      if (!unresolved.some(item => hasSurrogateWireByte(item.path))) {
-        args.push('--', ...unresolved.map(item => item.path))
-      }
-      raw = execFileSync('git', args, {maxBuffer: 32 * 1024 * 1024})
-    } catch {
-      return 'unable to resolve finding paths in bound Git tree ' + tree
-    }
-    const present = new Set()
-    let offset = 0
-    while (offset < raw.length) {
-      const end = raw.indexOf(0, offset)
-      if (end < 0) return 'invalid tree entry in bound Git tree ' + tree
-      const record = raw.subarray(offset, end)
-      const tab = record.indexOf(9)
-      if (tab < 0 || tab === record.length - 1) return 'invalid tree entry in bound Git tree ' + tree
-      present.add(record.subarray(tab + 1).toString('hex'))
-      offset = end + 1
-    }
+    const {present, error} = readBoundTreeEntries(spawnSync, repo, tree)
+    if (error) return error
     unresolved = unresolved.filter(item => !present.has(item.hex))
   }
   return unresolved.length ? 'unresolvable finding path ' + JSON.stringify(unresolved[0].path) : ''

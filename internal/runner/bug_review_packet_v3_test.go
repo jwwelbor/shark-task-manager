@@ -90,8 +90,9 @@ func TestTC001V3CompleteFailedReviewRecordsCoverage(t *testing.T) {
 
 func tc003CoverageFixture(t *testing.T, finding bool) gatepersist.Request {
 	t.Helper()
-	scope := bugCandidateScope{BaseCommit: strings.Repeat("b", 40), CandidateCommit: strings.Repeat("c", 40), CandidateTree: strings.Repeat("d", 40), DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"a.go"}}
-	req := tc001CoverageFixtureSetup(t, t.TempDir(), scope, finding)
+	f := newCreditFixture(t, nil)
+	scope := bugCandidateScope{BaseCommit: f.scope.BaseCommit, CandidateCommit: f.delta.PredecessorCommit, CandidateTree: f.delta.PredecessorTree, DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"leaf-b.md", "leaf-a.md"}}
+	req := tc001CoverageFixtureSetup(t, f.root, scope, finding)
 	return tc003UpgradeCoverage(t, req)
 }
 

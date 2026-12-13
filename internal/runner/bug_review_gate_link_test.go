@@ -101,7 +101,15 @@ func TestTC003ReceiptReadersAcceptOnlyLinkedV3GateFindings(t *testing.T) {
 				req = tc003RewriteFindingPaths(t, f.root, req, tt.unknownPrimary, tt.unknownRelated)
 			}
 			req = tc003SetGateFindings(t, req, tc003GateFinding("a", tt.id))
-			require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
+			if tt.unknownPrimary || tt.unknownRelated {
+				require.ErrorIs(t, recordFailedReviewCoverage(context.Background(), req, nil), errReviewUnknownScope)
+				rec, err := coverageRecordFromEvidence(req)
+				require.NoError(t, err)
+				_, err = gaterun.CreateReviewCoverage(req.RunDir, rec)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
+			}
 			impacts, predecessorErr := predecessorFindingImpacts(context.Background(), req)
 			event, activeErr := activeReviewEventFromReceipt(context.Background(), req)
 			if !tt.ok {
@@ -203,7 +211,15 @@ func tc003AppliedFailedReview(t *testing.T, unknownPrimary, unknownRelated bool,
 		req = tc003RewriteFindingPaths(t, f.root, req, unknownPrimary, unknownRelated)
 	}
 	req = tc003SetGateFindings(t, req, findings...)
-	require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
+	if unknownPrimary || unknownRelated {
+		require.ErrorIs(t, recordFailedReviewCoverage(context.Background(), req, nil), errReviewUnknownScope)
+		rec, err := coverageRecordFromEvidence(req)
+		require.NoError(t, err)
+		_, err = gaterun.CreateReviewCoverage(req.RunDir, rec)
+		require.NoError(t, err)
+	} else {
+		require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
+	}
 	_, err := gaterun.CreateResult(req.RunDir, req.EnvelopeJSON)
 	require.NoError(t, err)
 	digest, err := gaterun.ComputeOperationDigest("B001", "bug", "code_review", "code_review", req.EnvelopeJSON)

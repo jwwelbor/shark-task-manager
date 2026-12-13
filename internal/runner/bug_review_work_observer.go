@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"sync"
 
 	"github.com/google/uuid"
 )
@@ -22,9 +23,40 @@ type reviewWorkEvent struct {
 type reviewWorkObserverKey struct{}
 type reviewWorkPhaseKey struct{}
 type reviewWorkEvaluationKey struct{}
+type reviewEvalTreesKey struct{}
+type reviewEvalRunKey struct{}
+
+type reviewEvalTreeCache struct {
+	mu    sync.Mutex
+	trees map[string]map[string]string
+	errs  map[string]error
+}
 
 func newReviewEvaluation(ctx context.Context) context.Context {
-	return context.WithValue(ctx, reviewWorkEvaluationKey{}, uuid.NewString())
+	ctx = context.WithValue(ctx, reviewWorkEvaluationKey{}, uuid.NewString())
+	return context.WithValue(ctx, reviewEvalTreesKey{}, &reviewEvalTreeCache{
+		trees: map[string]map[string]string{},
+		errs:  map[string]error{},
+	})
+}
+
+func withReviewEvaluationRun(ctx context.Context, runID string) context.Context {
+	if runID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, reviewEvalRunKey{}, runID)
+}
+
+func evalRunID(ctx context.Context, fallback string) string {
+	if runID, ok := ctx.Value(reviewEvalRunKey{}).(string); ok && runID != "" {
+		return runID
+	}
+	return fallback
+}
+
+func evalTreeCache(ctx context.Context) *reviewEvalTreeCache {
+	cache, _ := ctx.Value(reviewEvalTreesKey{}).(*reviewEvalTreeCache)
+	return cache
 }
 
 func reviewWork(ctx context.Context) *reviewWorkObserver {

@@ -20,7 +20,8 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	if !c.captureDispatchEnabled(stage) {
 		return stage, input, nil
 	}
-	ctx = context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview")
+	runID := gateStageRunID(stage.opts.RunID, stage.key, stage.stageN)
+	ctx = withReviewEvaluationRun(context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview"), runID)
 	if c.approvedBugPlan == nil {
 		return stage, input, fmt.Errorf("capture requires parent-approved repair plan")
 	}
@@ -39,7 +40,7 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	hash := sha256.Sum256(plan.Bytes)
 	credit := c.dispatchReviewCredit()
 	seed := c.dispatchPredecessorSeed(ctx, stage, baseline, fmt.Sprintf("%x", hash), source, credit)
-	capture, err := prepareParentReviewCapture(ctx, parentCaptureRequest{ProjectRoot: stage.opts.ProjectRoot, WorkingDir: source, SkillDir: os.Getenv("DEEP_REVIEW_SKILL_DIR"), PathsFile: stage.opts.CandidatePathsFile, UnitsFile: stage.opts.ReviewUnitsFile, RunID: gateStageRunID(stage.opts.RunID, stage.key, stage.stageN), EntityKey: stage.key, SessionID: stage.opts.SessionID, Baseline: baseline, PlanDigest: fmt.Sprintf("%x", hash), Predecessor: seed})
+	capture, err := prepareParentReviewCapture(ctx, parentCaptureRequest{ProjectRoot: stage.opts.ProjectRoot, WorkingDir: source, SkillDir: os.Getenv("DEEP_REVIEW_SKILL_DIR"), PathsFile: stage.opts.CandidatePathsFile, UnitsFile: stage.opts.ReviewUnitsFile, RunID: runID, EntityKey: stage.key, SessionID: stage.opts.SessionID, Baseline: baseline, PlanDigest: fmt.Sprintf("%x", hash), Predecessor: seed})
 	if err != nil {
 		return stage, input, err
 	}

@@ -2242,3 +2242,35 @@ class TC003PacketScopeTest(unittest.TestCase):
                     metadata = json.loads(result.stdout)
                     self.assertEqual(metadata['verdict'], 'FAIL', result.stdout + result.stderr)
                     self.assertEqual(result.returncode, 0)
+
+    def test_write_report_caches_finding_tree_lookups_across_angles_and_decisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, scope, scope_file = scope_fixture(root)
+            identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
+            finding = {'file': 'source', 'line': 1, 'severity': 'blocker', 'rule': 'BUG', 'summary': 'bad', 'diagnosis': 'wrong', 'impact': 'bad result', 'evidence': 'observed', 'related_files': ['lib.go']}
+            angles = {label: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': scope['changed_files'], 'findings': [{**finding, 'evidence': f'seen in {label}'}]} for label in 'abcdef'}
+            decisions = {'review_contract_version': 3, 'candidate_identity': identity, 'findings': [{**finding, 'evidence': f'seen in {label}', 'origin': label, 'finding_id': f'F-{idx}', 'disposition': 'open', 'reason': 'confirmed'} for idx, label in enumerate('abcdef', 1)]}
+            body = root / 'body.txt'
+            body.write_text('Scope: all changed files and callers were inspected in the candidate. Findings: confirmed blockers. VERDICT: FAIL')
+            angle_file, decision_file = root / 'angles.json', root / 'decisions.json'
+            angle_file.write_text(json.dumps(angles)); decision_file.write_text(json.dumps(decisions))
+            args = adaptive_review.parser().parse_args([
+                'write-report', '--body-file', str(body), '--project-root', str(repo), '--source-root', str(repo),
+                '--review-output-path', str(root / 'cached.md'), '--runner-mode', 'dispatched-six-angle',
+                '--specialists-completed', '6', '--consolidator-completed', 'true', '--fallback-reason', 'host dispatch',
+                '--base-commit', scope['base_commit'], '--diff-path', scope['diff_path'], '--verdict', 'FAIL',
+                '--scope-file', str(scope_file), '--angle-results', str(angle_file), '--review-decisions', str(decision_file),
+            ])
+            calls = []
+            orig = adaptive_review.run_bounded_git
+            def counting(argv, **kw):
+                if 'ls-tree' in argv:
+                    calls.append(argv[-1])
+                return orig(argv, **kw)
+            with patch.object(adaptive_review, 'run_bounded_git', side_effect=counting):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = adaptive_review.write_report(args)
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertEqual(calls, [scope['candidate_tree']])

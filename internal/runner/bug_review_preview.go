@@ -39,7 +39,7 @@ func PreviewBugReview(ctx context.Context, root, run, key string, notes gatepers
 	if notes == nil || history == nil || wf == nil {
 		return nil, fmt.Errorf("preview history is unavailable")
 	}
-	ctx = context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview")
+	ctx = withReviewEvaluationRun(context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview"), run)
 	credit := &bugCredit{notes: notes, history: history, normalize: wf.NormalizeStatus, resolve: BugApprovalTargetResolver(wf), route: bugOutcomeResolver(wf)}
 	return previewBugReviewWithCredit(ctx, root, run, key, credit)
 }

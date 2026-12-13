@@ -121,7 +121,10 @@ func validateReviewRunnerEvidence(ctx context.Context, req gatepersist.Request, 
 		return nil, err
 	}
 	if !six {
-		return nil, decisions.validateCLI(scope)
+		if err := decisions.validateCLI(scope); err != nil {
+			return nil, err
+		}
+		return nil, resolveCurrentV3FindingPaths(ctx, req, scope, decisions, nil)
 	}
 	if err := verifyBugAngleArtifact(ctx, req, scope, header, decisions, decisionData, verdict, credit); err != nil {
 		return nil, err
@@ -148,7 +151,33 @@ func verifyBugAngleArtifact(ctx context.Context, req gatepersist.Request, scope 
 	if err := validateBugReviewAnglesWith(data, scope, decisions, verdict, credit.verifier(ctx, req, scope, units)); err != nil {
 		return err
 	}
+	if err := resolveCurrentV3FindingPaths(ctx, req, scope, decisions, angles); err != nil {
+		return err
+	}
 	return verifyBugDiscoveries(decisionData, angles, scope)
+}
+
+func resolveCurrentV3FindingPaths(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, decisions *bugReviewDecisionIndex, angles map[string]bugAngle) error {
+	if !hasV3PacketFindings(decisions, angles) {
+		return nil
+	}
+	list := make([]bugReviewDecision, 0, len(decisions.byFinding))
+	for _, decision := range decisions.byFinding {
+		list = append(list, decision)
+	}
+	return resolveV3PacketFindingPaths(ctx, req, scope, list, angles)
+}
+
+func hasV3PacketFindings(decisions *bugReviewDecisionIndex, angles map[string]bugAngle) bool {
+	if decisions != nil && decisions.version == 3 {
+		return true
+	}
+	for _, angle := range angles {
+		if angle.ReviewContractVersion == 3 {
+			return true
+		}
+	}
+	return false
 }
 
 func requireBugFindingDecisions(body string, decisions map[bugFindingKey]bugReviewDecision) error {

@@ -132,6 +132,7 @@ func replayReviewForQA(ctx context.Context, review gatepersist.Request, qaRole g
 		return err
 	}
 	review.ParentObservationInjected = hasBugEvidence(prior, "bug_parent_triage_observation")
+	ctx = withReviewEvaluationRun(ctx, review.RunID)
 	if err := verifyBugReviewEvidence(ctx, review, credit); err != nil {
 		return fmt.Errorf("prior code review evidence: %w", err)
 	}

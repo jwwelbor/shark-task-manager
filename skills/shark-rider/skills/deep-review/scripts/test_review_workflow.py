@@ -1,6 +1,8 @@
 import itertools
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -488,3 +490,80 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>proc
             for mode in ('mismatch', 'missing', 'mixed-angle', 'mixed-decision', 'unknown-primary', 'unknown-related'):
                 with self.subTest(mode=mode):
                     self.assertEqual(run(mode)['runner_mode'], 'incomplete')
+
+    def test_native_git_deadline_diagnostics_unavailable_and_cache(self):
+        harness = r'''
+const fs = require('fs'), cp = require('child_process');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
+const repo = process.argv[2], unavailable = process.argv[3] === 'unavailable', empty = process.argv[4] === 'empty', plan = 'a'.repeat(64);
+const git = (...a) => cp.execFileSync('git', ['-c','user.name=T','-c','user.email=t@e.invalid','-c','commit.gpgsign=false','-C',repo,...a], {encoding:'utf8'}).trim();
+const base=git('rev-parse','main'), commit=git('rev-parse','HEAD'), tree=git('rev-parse','HEAD^{tree}');
+const identity={commit,tree,diff_sha256:'d',repair_plan_sha256:plan};
+const args={diff_path:'d',skill_dir:'s',project_root:repo,base_commit:base,candidate_commit:commit,candidate_tree:tree,diff_sha256:'d',repair_plan_sha256:plan,changed_files:['a.go'],entity_type:'bug',git_runner_unavailable:unavailable,repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]}};
+const finding={file:'a.go',line:1,severity:'blocker',rule:'BUG',summary:'bad',diagnosis:'wrong',impact:'bad',evidence:'observed',related_files:['lib.go']};
+const agent=async (_,opt)=>{
+ if(opt.label==='consolidator') return {report:'Scope: all changed files and their callers inspected. Findings: reviewed cleanly. VERDICT: '+(empty?'PASS':'FAIL'),decisions:{review_contract_version:3,candidate_identity:identity,findings:empty?[]:[{...finding,origin:'a',finding_id:'F-1',disposition:'open',reason:'confirmed'}]}};
+ return {review_contract_version:3,candidate_identity:identity,reviewed_files:['a.go'],findings:!empty && opt.label.startsWith('A:')?[finding]:[]};
+};
+run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>process.stdout.write(JSON.stringify(x)));
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / 'repo'
+            repo.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a], text=True).strip()
+            git('init', '-b', 'main')
+            (repo / 'lib.go').write_text('package p\n')
+            git('add', 'lib.go')
+            git('commit', '-m', 'base')
+            (repo / 'a.go').write_text('package p\n')
+            git('add', 'a.go')
+            git('commit', '-m', 'candidate')
+            real_git = shutil.which('git')
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            log_file = root / 'git-calls.log'
+            wrapper = bin_dir / 'git'
+            wrapper.write_text(
+                f"#!/usr/bin/env python3\n"
+                f"import os, subprocess, sys, time\n"
+                f"if 'ls-tree' in sys.argv:\n"
+                f"    with open({str(log_file)!r}, 'a') as f: f.write('ls-tree\\n')\n"
+                f"    if os.environ.get('FAKE_GIT_DELAY') == '1': time.sleep(0.18)\n"
+                f"    if os.environ.get('FAKE_GIT_FAIL') == '1':\n"
+                f"        sys.stderr.write('fatal: bad tree object abc\\n'); sys.exit(128)\n"
+                f"sys.exit(subprocess.call([{real_git!r}, *sys.argv[1:]]))\n"
+            )
+            wrapper.chmod(0o700)
+            def run_case(extra_env=None, unavailable=False, empty=False):
+                env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+                if extra_env:
+                    env.update(extra_env)
+                return json.loads(subprocess.check_output(
+                    ['node', '-e', harness, str(SCRIPT), str(repo), 'unavailable' if unavailable else 'real', 'empty' if empty else 'finding'],
+                    env=env, text=True))
+
+            ok = run_case()
+            self.assertEqual(ok['runner_mode'], 'canonical-six-angle')
+            self.assertEqual(log_file.read_text().splitlines(), ['ls-tree'])
+
+            timed_out = run_case({'FAKE_GIT_DELAY': '1', 'SHARK_REVIEW_GIT_TIMEOUT': '0.04'})
+            self.assertEqual(timed_out['runner_mode'], 'incomplete')
+            self.assertIn('timed out', timed_out['report'])
+
+            invalid_timeout = run_case({'SHARK_REVIEW_GIT_TIMEOUT': '0'})
+            self.assertEqual(invalid_timeout['runner_mode'], 'incomplete')
+            self.assertIn('SHARK_REVIEW_GIT_TIMEOUT', invalid_timeout['report'])
+
+            failed = run_case({'FAKE_GIT_FAIL': '1'})
+            self.assertEqual(failed['runner_mode'], 'incomplete')
+            self.assertIn('exited 128', failed['report'])
+            self.assertIn('fatal: bad tree object', failed['report'])
+
+            unavail = run_case(unavailable=True)
+            self.assertEqual(unavail['runner_mode'], 'incomplete')
+            self.assertIn('unavailable', unavail['report'])
+
+            self.assertEqual(run_case(unavailable=True, empty=True)['runner_mode'], 'canonical-six-angle')

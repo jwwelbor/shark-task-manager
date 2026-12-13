@@ -9,7 +9,6 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
-	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 )
 
 // reviewComparison lasts for one preview or admission, never across runs.
@@ -100,28 +99,11 @@ func (c *reviewComparison) entries(tree string) (map[string]string, error) {
 	if entries, ok := c.trees[tree]; ok {
 		return entries, c.treeErrors[tree]
 	}
-	entries := map[string]string{}
+	entries, err := readCachedReviewTree(c.ctx, c.req, tree)
 	c.trees[tree] = entries
+	c.treeErrors[tree] = err
 	c.treeReads++
-	observeReviewWork(c.ctx, reviewWorkEvent{kind: "tree-read", run: c.req.RunID, phase: c.req.Gate, tree: tree})
-	if !validGitHash(tree) {
-		c.treeErrors[tree] = fmt.Errorf("invalid tree identity")
-		return entries, c.treeErrors[tree]
-	}
-	repo, _, err := candidateRepository(c.ctx, bugEvidenceProject(c.req))
-	if err == nil {
-		var out []byte
-		args := []string{"-c", "core.fsmonitor=false", "--literal-pathspecs", "-C", repo, "ls-tree", "-rtz", "--full-tree", tree, "--"}
-		args = append(args, c.paths...)
-		out, err = gitutil.Command(c.ctx, args...).Output()
-		if err == nil {
-			err = indexReviewTree(entries, out)
-		}
-	}
-	if err != nil {
-		c.treeErrors[tree] = fmt.Errorf("read tree entries: %w", err)
-	}
-	return entries, c.treeErrors[tree]
+	return entries, err
 }
 
 func indexReviewTree(entries map[string]string, data []byte) error {
