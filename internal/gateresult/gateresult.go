@@ -131,6 +131,10 @@ type Finding struct {
 	EvidencePointers   []string    `json:"evidence_pointers,omitempty"`
 	Disposition        Disposition `json:"disposition"`
 	DispositionPointer string      `json:"disposition_pointer,omitempty"`
+	// ReviewFindingIDs names the review packet decisions that scope this
+	// finding's file impact. It is optional here; readers decide what an
+	// unlinked finding means.
+	ReviewFindingIDs []string `json:"review_finding_ids,omitempty"`
 }
 
 // SweepGuard is the I-03 guard describing how a completed sweep's fix class
@@ -423,7 +427,19 @@ func (f Finding) validate(index int) error {
 	if err := boundedList(prefix+".evidence_pointers", f.EvidencePointers, PointerMaxBytes); err != nil {
 		return err
 	}
+	if err := f.validateReviewFindingIDs(prefix + ".review_finding_ids"); err != nil {
+		return err
+	}
 	return f.validateDisposition(prefix)
+}
+
+func (f Finding) validateReviewFindingIDs(field string) error {
+	return uniqueItems(field, f.ReviewFindingIDs,
+		func(i int, id string) error {
+			return boundedText(fmt.Sprintf("%s[%d]", field, i), id, 1, IdentityMaxBytes)
+		},
+		func(id string) string { return id },
+		"entries must be unique within the finding")
 }
 
 func (f Finding) validateDisposition(prefix string) error {

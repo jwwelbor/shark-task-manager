@@ -47,12 +47,10 @@ func equalFindingRelatedPaths(a, b json.RawMessage) bool {
 	return true
 }
 
-// predecessorFindingImpacts extracts parent-validated finding scope. Result-level
-// findings have no path contract and therefore invalidate the whole predecessor.
+// predecessorFindingImpacts extracts parent-validated finding scope. A
+// result-level finding without a valid packet v3 link invalidates the whole
+// predecessor.
 func predecessorFindingImpacts(req gatepersist.Request) ([]reviewGitPaths, error) {
-	if err := requireNoGateFindings(req); err != nil {
-		return nil, err
-	}
 	_, data, err := readBugEvidence(req, "bug_review_decisions")
 	if err != nil {
 		return nil, err
@@ -67,7 +65,42 @@ func predecessorFindingImpacts(req gatepersist.Request) ([]reviewGitPaths, error
 	if packet.ReviewContractVersion != 3 {
 		return nil, fmt.Errorf("unknown review finding scope")
 	}
+	if err := requireScopedV3GateFindings(req, packet.Findings); err != nil {
+		return nil, err
+	}
 	return collectV3FindingImpacts(packet.Findings)
+}
+
+// requireScopedV3GateFindings accepts result-level findings on a packet v3 code
+// review only when each one names unrefuted packet decisions, and no decision
+// is named twice. Those decisions already carry the file impact, so a valid
+// link adds none.
+func requireScopedV3GateFindings(req gatepersist.Request, decisions []bugReviewDecision) error {
+	if req.Gate != "code_review" {
+		return requireNoGateFindings(req)
+	}
+	findings, err := reviewGateFindings(req)
+	if err != nil {
+		return err
+	}
+	linkable := make(map[string]bool, len(decisions))
+	for _, decision := range decisions {
+		if decision.FindingID != "" && decision.Disposition != "refuted" {
+			linkable[decision.FindingID] = true
+		}
+	}
+	for _, finding := range findings {
+		if len(finding.ReviewFindingIDs) == 0 {
+			return fmt.Errorf("failed review finding scope is unknown, finding is unlinked: %w", errReviewUnknownScope)
+		}
+		for _, id := range finding.ReviewFindingIDs {
+			if !linkable[id] {
+				return fmt.Errorf("failed review finding scope is unknown, link %q is invalid: %w", id, errReviewUnknownScope)
+			}
+			delete(linkable, id)
+		}
+	}
+	return nil
 }
 
 func collectV3FindingImpacts(findings []bugReviewDecision) ([]reviewGitPaths, error) {

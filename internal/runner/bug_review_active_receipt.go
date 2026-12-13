@@ -16,9 +16,6 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 	if err := verifyCoverageReceipt(ctx, req, req.Role == gateresult.RoleSuccess); err != nil {
 		return event, err
 	}
-	if err := requireNoGateFindings(req); err != nil {
-		return event, err
-	}
 	_, data, err := readBugEvidence(req, "bug_review_decisions")
 	if err != nil {
 		return event, err
@@ -32,6 +29,9 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 	}
 	if packet.ReviewContractVersion != 3 {
 		return event, fmt.Errorf("%w: unsupported packet version", errReviewUnknownScope)
+	}
+	if err := requireScopedV3GateFindings(req, packet.Findings); err != nil {
+		return event, err
 	}
 	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
 	pred, err := readBugPredecessorEvidence(ctx, req, parent, req.RunID, req.EvidenceRoot, req.EnvelopeJSON)

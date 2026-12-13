@@ -176,18 +176,26 @@ func requireNoV2FindingScope(req gatepersist.Request) error {
 }
 
 func requireNoGateFindings(req gatepersist.Request) error {
-	envelope, err := workercontrol.Decode(req.EnvelopeJSON)
+	findings, err := reviewGateFindings(req)
 	if err != nil {
-		return fmt.Errorf("failed review result is unavailable: %w", err)
+		return err
 	}
-	result, err := gateresult.Decode(envelope.GateResult)
-	if err != nil {
-		return fmt.Errorf("failed review result is invalid: %w", err)
-	}
-	if len(result.Findings) != 0 {
+	if len(findings) != 0 {
 		return fmt.Errorf("failed review finding scope is unknown: %w", errReviewUnknownScope)
 	}
 	return nil
+}
+
+func reviewGateFindings(req gatepersist.Request) ([]gateresult.Finding, error) {
+	envelope, err := workercontrol.Decode(req.EnvelopeJSON)
+	if err != nil {
+		return nil, fmt.Errorf("failed review result is unavailable: %w", err)
+	}
+	result, err := gateresult.Decode(envelope.GateResult)
+	if err != nil {
+		return nil, fmt.Errorf("failed review result is invalid: %w", err)
+	}
+	return result.Findings, nil
 }
 
 func predecessorHasCapture(dir string) bool {

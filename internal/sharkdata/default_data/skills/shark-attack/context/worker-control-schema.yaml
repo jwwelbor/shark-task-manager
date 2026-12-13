@@ -30,7 +30,9 @@ example_final:
 # validated by Shark (schema_version, summary, findings[], kickbacks[],
 # remediation_sweeps[], change_impacts[], no_kickback_reason). This file does
 # not restate the field list; the dispatched step prompt's final-response
-# section and the skills it names carry it. A worker
+# section and the skills it names carry it. On a packet v3 bug code review,
+# findings[].review_finding_ids lists the bug_review_decisions finding_id values
+# that scope a finding's file impact. A worker
 # dispatched to a gate_result_v1 step emits this envelope on stdout (the
 # ENTIRE trimmed stdout must be the JSON object — prose merely mentioning it
 # is never accepted); the host adapter then calls the shared ingestion CLI

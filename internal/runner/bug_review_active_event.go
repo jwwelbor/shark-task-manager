@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
@@ -127,11 +128,15 @@ func activeResultScopeUnknown(req gatepersist.Request, summary bugIntervalSummar
 	if err := gateresult.ValidateRole(role, result, req.EntityKey); err != nil {
 		return false, err
 	}
-	if len(result.Findings) != 0 {
-		return true, nil
+	if len(result.Findings) == 0 {
+		return false, nil
 	}
-	return false, nil
+	// Linked code-review findings are checked against their packet by the
+	// receipt reader.
+	return summary.Gate != "code_review" || slices.ContainsFunc(result.Findings, unlinkedFinding), nil
 }
+
+func unlinkedFinding(finding gateresult.Finding) bool { return len(finding.ReviewFindingIDs) == 0 }
 
 func activeBoundSummaryProvenance(dir string, data []byte, summary bugIntervalSummary, notes []*models.EntityNote) error {
 	state, exists, err := gaterun.LoadOperationState(dir)

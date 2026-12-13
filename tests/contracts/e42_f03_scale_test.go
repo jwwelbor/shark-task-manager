@@ -15,6 +15,25 @@ import (
 
 func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name, link string
+		want       tc006PreviewCounts
+	}{
+		{"linked", "['F-1']", tc006PreviewCounts{Carried: 408, Fresh: 4, Reopened: 1, ChangedReason: "path is outside the manifest or changed since the predecessor"}},
+		// With no validated predecessor, the fixture's forced setup step is the
+		// reported cause; TC-003 asserts the unknown-scope reason.
+		{"unlinked", "[]", tc006PreviewCounts{Fresh: 412, Reopened: 409, ChangedReason: "forced transition in review history"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc006Replay(t, tc.link, tc.want)
+		})
+	}
+}
+
+// tc006Project commits the historical-size tree and returns its path selection.
+func tc006Project(t *testing.T) (*bugPlanApprovalFixture, []string, string) {
+	t.Helper()
 	f := prepareTC001CompleteReview(t)
 	paths := []string{"candidate.go", "impact.go", "companion.go"}
 	for i := 0; i < 408; i++ {
@@ -27,11 +46,17 @@ func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
 	tc004PauseWorkflow(t, f)
 	f.shark("release", "B001", "--session", "fixture-session")
 	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// round 42\n"), 0600))
-	tools := tc006ReviewerTools(t)
 	selection := filepath.Join(t.TempDir(), "paths.json")
 	data, err := json.Marshal(paths)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(selection, data, 0600))
+	return f, paths, selection
+}
+
+func tc006Replay(t *testing.T, link string, want tc006PreviewCounts) {
+	t.Helper()
+	f, paths, selection := tc006Project(t)
+	tools := tc006ReviewerTools(t, link)
 	skill, err := filepath.Abs("../../skills/shark-rider/skills/deep-review")
 	require.NoError(t, err)
 	firstResult := filepath.Join(t.TempDir(), "first.json")
@@ -42,6 +67,7 @@ func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
 	coverage, exists, err := gaterun.ReadReviewCoverage(firstDir)
 	require.NoError(t, err)
 	require.True(t, exists)
+	tc006AssertLinkedGateFinding(t, firstResult, link)
 	f.shark("claim", "B001", "--session", "scale-dev", "--by", "test")
 	f.write("pass")
 	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "scale-dev", "--session", "scale-dev")
@@ -54,9 +80,12 @@ func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
 	tc004RunProvider(t, f, tools, skill, selection, units, result, "pass", preview)
 	secondDir, second := tc004FindCapture(t, f.project, first.RunID)
 	tc006AssertPreviewCleaned(t, secondDir)
-	tc006AssertReviewerProcesses(t, f.project, firstDir, secondDir, first, second)
 	t.Cleanup(func() { tc004RemoveSnapshot(f.project, second.CandidateRoot) })
-	tc006AssertPreview(t, preview, paths)
+	// The reduced-assignment check applies only when something carries.
+	if want.Carried > 0 {
+		tc006AssertReviewerProcesses(t, f.project, firstDir, secondDir, first, second)
+	}
+	tc006AssertPreview(t, preview, paths, want)
 	f.shark("claim", "B001", "--session", "scale-qa", "--by", "test")
 	qa := exec.Command(f.binary, "run", "B001", "--apply-result", result, "--run-id", "scale-qa", "--session", "scale-qa", "--workdir", second.CandidateRoot, "--db", f.dbPath, "--json")
 	qa.Dir = f.project
@@ -64,10 +93,31 @@ func TestTC006HistoricalSizeCapturedReviewCarriesUnaffectedPaths(t *testing.T) {
 	require.NoError(t, err, string(output))
 }
 
-func tc006ReviewerTools(t *testing.T) string {
+func tc006AssertLinkedGateFinding(t *testing.T, path, link string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var envelope struct {
+		GateResult struct {
+			Findings []struct {
+				ReviewFindingIDs []string `json:"review_finding_ids"`
+			} `json:"findings"`
+		} `json:"gate_result"`
+	}
+	require.NoError(t, json.Unmarshal(data, &envelope))
+	require.Len(t, envelope.GateResult.Findings, 1)
+	ids := envelope.GateResult.Findings[0].ReviewFindingIDs
+	require.Equal(t, link == "['F-1']", len(ids) == 1, "linked fixture must name the packet decision")
+}
+
+func tc006ReviewerTools(t *testing.T, link string) string {
 	t.Helper()
 	tools := t.TempDir()
-	provider := strings.Replace(tc004Provider, "encode=lambda value", tc006InvokeNativeWorkflow+"\nencode=lambda value", 1)
+	finding := ""
+	if link != "[]" {
+		finding = ",'review_finding_ids':" + link
+	}
+	provider := strings.Replace(tc003GateFindingProvider(t, false, finding), "encode=lambda value", tc006InvokeNativeWorkflow+"\nencode=lambda value", 1)
 	require.NoError(t, os.WriteFile(filepath.Join(tools, "codex"), []byte(provider), 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(tools, "native-review.js"), []byte(tc006NativeWorkflow), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(tools, "angle-reviewer.js"), []byte(tc006AngleReviewer), 0600))
@@ -89,7 +139,12 @@ func tc006UnitManifest(t *testing.T, paths []string, first *gaterun.CaptureRecei
 	return path
 }
 
-func tc006AssertPreview(t *testing.T, path string, paths []string) {
+type tc006PreviewCounts struct {
+	Carried, Fresh, Reopened int
+	ChangedReason            string
+}
+
+func tc006AssertPreview(t *testing.T, path string, paths []string, want tc006PreviewCounts) {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -105,20 +160,23 @@ func tc006AssertPreview(t *testing.T, path string, paths []string) {
 		} `json:"units"`
 	}
 	require.NoError(t, json.Unmarshal(data, &preview))
-	require.Equal(t, 408, preview.CarriedCount)
-	require.Equal(t, 4, preview.FreshCount)
-	require.Equal(t, 1, preview.ReopenedCount)
+	require.Equal(t, want.Carried, preview.CarriedCount)
+	require.Equal(t, want.Fresh, preview.FreshCount)
+	require.Equal(t, want.Reopened, preview.ReopenedCount)
 	require.Len(t, preview.Units, (len(paths)+1)*6)
 	changedAngles := map[string]bool{}
 	for _, unit := range preview.Units {
 		if unit.Path == "candidate.go" {
-			require.Equal(t, "path is outside the manifest or changed since the predecessor", unit.Reason)
+			require.Equal(t, want.ChangedReason, unit.Reason)
 			changedAngles[unit.Angle] = true
 		}
 		if unit.Path == "candidate.go" || unit.Path == "impact.go" || unit.Path == "companion.go" || unit.Path == "docs/plan/bugs/B001.repair-plan.md" {
 			require.Equal(t, "fresh", unit.Disposition)
-		} else {
+		} else if want.Carried > 0 {
 			require.Equal(t, "carried", unit.Disposition)
+		} else {
+			require.Equal(t, "fresh", unit.Disposition)
+			require.Equal(t, want.ChangedReason, unit.Reason)
 		}
 	}
 	require.Equal(t, map[string]bool{"a": true, "b": true, "c": true, "d": true, "e": true, "f": true}, changedAngles)

@@ -224,6 +224,7 @@ The empty arrays above are illustrative. If this prompt requires outer
 | `findings[]` | `disposition_pointer` | 2048 B max; required for `already_dispositioned` and `severity_conflict` |
 | `findings[]` | `affected_ids` | optional strings, 256 B max each |
 | `findings[]` | `evidence_pointers` | optional strings, 2048 B max each |
+| `findings[]` | `review_finding_ids` | optional unique strings, 256 B max each |
 | `kickbacks[]` | `entity_key` | required, 256 B max |
 | `kickbacks[]` | `target_status` | required, 256 B max |
 | `kickbacks[]` | `reason` | required, 1000 B max |
