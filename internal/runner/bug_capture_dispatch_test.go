@@ -1,12 +1,15 @@
 package runner
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/stretchr/testify/require"
 )
 
@@ -111,4 +114,37 @@ func TestAdvanceLoopClearsOneShotCaptureOptions(t *testing.T) {
 	require.True(t, ok)
 	require.Empty(t, loop.opts.CandidatePathsFile)
 	require.Empty(t, loop.opts.ReviewUnitsFile)
+}
+
+func TestExplicitCaptureManifestReadersEnforceBoundedRegularFilesAndNonEmptyUnits(t *testing.T) {
+	skillDir, err := filepath.Abs("../../skills/shark-rider/skills/deep-review")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	runDir := t.TempDir()
+
+	realUnits := filepath.Join(dir, "real-units.json")
+	require.NoError(t, os.WriteFile(realUnits, []byte(`{"a":[]}`), 0o600))
+	symUnits := filepath.Join(dir, "sym-units.json")
+	require.NoError(t, os.Symlink(realUnits, symUnits))
+	err = ValidateExplicitCapturePrerequisites(context.Background(), skillDir, "", symUnits)
+	require.Error(t, err)
+	_, err = parentCaptureUnits(symUnits, runDir)
+	require.Error(t, err)
+
+	oversized := filepath.Join(dir, "big.json")
+	big := append([]byte(`{"a":[`+"\"a.go\""), bytes.Repeat([]byte(" "), maxCaptureManifestBytes)...)
+	require.NoError(t, os.WriteFile(oversized, append(big, []byte("]}")...), 0o600))
+	err = ValidateExplicitCapturePrerequisites(context.Background(), skillDir, "", oversized)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, gaterun.ErrSizeLimitExceeded))
+	_, err = parentCaptureUnits(oversized, runDir)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, gaterun.ErrSizeLimitExceeded))
+
+	blankUnits := filepath.Join(dir, "blank-units.json")
+	require.NoError(t, os.WriteFile(blankUnits, []byte(" \n "), 0o600))
+	err = ValidateExplicitCapturePrerequisites(context.Background(), skillDir, "", blankUnits)
+	require.ErrorContains(t, err, "invalid parent review unit manifest")
+	_, err = parentCaptureUnits(blankUnits, runDir)
+	require.ErrorContains(t, err, "invalid parent review unit manifest")
 }

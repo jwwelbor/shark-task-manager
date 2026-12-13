@@ -8,7 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 )
+
+const maxCaptureManifestBytes = 2 * 1024 * 1024
 
 // prepareCaptureDispatch runs only for an explicit parent selection. No dirty
 // source paths are guessed from Git or model-authored content.
@@ -107,7 +111,7 @@ func hasExplicitCaptureInput(opts RunOptions) bool {
 
 // ValidateExplicitCapturePrerequisites verifies that when --candidate-paths-file
 // or --review-units-file is supplied, DEEP_REVIEW_SKILL_DIR identifies a valid
-// installation and the supplied files decode cleanly within size limits.
+// installation and the supplied files decode cleanly within bounded regular-file limits.
 func ValidateExplicitCapturePrerequisites(ctx context.Context, skillDir, pathsFile, unitsFile string) error {
 	if pathsFile == "" && unitsFile == "" {
 		return nil
@@ -115,37 +119,42 @@ func ValidateExplicitCapturePrerequisites(ctx context.Context, skillDir, pathsFi
 	if _, err := resolveCaptureSkill(ctx, skillDir); err != nil {
 		return err
 	}
-	if err := validateCandidatePathsFile(pathsFile); err != nil {
-		return err
+	if pathsFile != "" {
+		if _, err := readExplicitCandidatePathsFile(pathsFile); err != nil {
+			return err
+		}
 	}
-	return validateReviewUnitsFile(unitsFile)
+	if unitsFile != "" {
+		if _, err := readExplicitReviewUnitsFile(unitsFile); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func validateCandidatePathsFile(pathsFile string) error {
-	if pathsFile == "" {
-		return nil
+func readExplicitCandidatePathsFile(path string) ([]byte, error) {
+	data, err := gaterun.ReadBoundedRegularFile(path, maxCaptureManifestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("candidate paths file unavailable or too large: %w", err)
 	}
-	data, err := os.ReadFile(pathsFile)
-	if err != nil || len(data) > 2*1024*1024 {
-		return fmt.Errorf("candidate paths file unavailable or too large")
+	if _, err := parseCandidatePaths(data, ""); err != nil {
+		return nil, err
 	}
-	_, err = parseCandidatePaths(data, "")
-	return err
+	return data, nil
 }
 
-func validateReviewUnitsFile(unitsFile string) error {
-	if unitsFile == "" {
-		return nil
-	}
-	data, err := os.ReadFile(unitsFile)
-	if err != nil || len(data) > 2*1024*1024 {
-		return fmt.Errorf("review units file unavailable or too large")
+func readExplicitReviewUnitsFile(path string) ([]byte, error) {
+	data, err := gaterun.ReadBoundedRegularFile(path, maxCaptureManifestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("review units file unavailable or too large: %w", err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
-		return fmt.Errorf("invalid parent review unit manifest")
+		return nil, fmt.Errorf("invalid parent review unit manifest")
 	}
-	_, err = parsePreviewProposals(data)
-	return err
+	if _, err := parsePreviewProposals(data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func (c *RunController) validateExplicitCaptureRun(ctx context.Context, opts RunOptions, currentStatus string) error {

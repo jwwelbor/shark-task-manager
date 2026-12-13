@@ -7,21 +7,72 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type runFlagState struct {
+	dryRun             bool
+	worktree           bool
+	trackerLedgerEnv   bool
+	reviewPreviewID    string
+	resumeID           string
+	validateResultPath string
+	applyResultPath    string
+	applyRunID         string
+	parentTriageObs    string
+	session            string
+	candidatePathsFile string
+	reviewUnitsFile    string
+}
+
 type runModeSpec struct {
 	name, value string
 	active      bool
 }
 
+func currentRunFlagState() runFlagState {
+	return runFlagState{
+		dryRun:             runDryRun,
+		worktree:           runWorktree,
+		trackerLedgerEnv:   runTrackerLedgerEnv,
+		reviewPreviewID:    runReviewPreviewID,
+		resumeID:           runResumeID,
+		validateResultPath: runValidateResultPath,
+		applyResultPath:    runApplyResultPath,
+		applyRunID:         runApplyRunID,
+		parentTriageObs:    runParentTriageObservationPath,
+		session:            runSession,
+		candidatePathsFile: runCandidatePathsFile,
+		reviewUnitsFile:    runReviewUnitsFile,
+	}
+}
+
+func bindRunModeFlags(cmd *cobra.Command, dst *runFlagState) {
+	cmd.Flags().BoolVar(&dst.dryRun, "dry-run", false, "")
+	cmd.Flags().BoolVar(&dst.worktree, "worktree", false, "")
+	cmd.Flags().BoolVar(&dst.trackerLedgerEnv, "tracker-ledger-env", false, "")
+	cmd.Flags().StringVar(&dst.reviewPreviewID, "review-preview", "", "")
+	cmd.Flags().StringVar(&dst.resumeID, "resume-run", "", "")
+	cmd.Flags().StringVar(&dst.validateResultPath, "validate-result", "", "")
+	cmd.Flags().StringVar(&dst.applyResultPath, "apply-result", "", "")
+	cmd.Flags().StringVar(&dst.applyRunID, "run-id", "", "")
+	cmd.Flags().StringVar(&dst.parentTriageObs, "parent-triage-observation", "", "")
+	cmd.Flags().StringVar(&dst.session, "session", "", "")
+	cmd.Flags().StringVar(&dst.candidatePathsFile, "candidate-paths-file", "", "")
+	cmd.Flags().StringVar(&dst.reviewUnitsFile, "review-units-file", "", "")
+}
+
 // validateRunModes prevents malformed or conflicting special operations,
-// explicit capture options, and inapplicable companion flags from falling
-// through silently into the ordinary run lifecycle.
+// explicit capture options, dry-run combinations, and inapplicable companion
+// flags from mutating state or falling through silently into ordinary runs.
 func validateRunModes(cmd *cobra.Command) error {
+	return validateRunModeState(cmd, currentRunFlagState())
+}
+
+func validateRunModeState(cmd *cobra.Command, st runFlagState) error {
 	special := []runModeSpec{
-		{"review-preview", runReviewPreviewID, runModeActive(cmd, "review-preview", runReviewPreviewID)},
-		{"resume-run", runResumeID, cmd.Flags().Changed("resume-run") || runResumeID != ""},
-		{"validate-result", runValidateResultPath, cmd.Flags().Changed("validate-result") || runValidateResultPath != ""},
-		{"apply-result", runApplyResultPath, cmd.Flags().Changed("apply-result") || runApplyResultPath != ""},
-		{"tracker-ledger-env", "enabled", cmd.Flags().Changed("tracker-ledger-env") || runTrackerLedgerEnv},
+		{"review-preview", st.reviewPreviewID, runStringFlagActive(cmd, "review-preview", st.reviewPreviewID)},
+		{"resume-run", st.resumeID, runStringFlagActive(cmd, "resume-run", st.resumeID)},
+		{"validate-result", st.validateResultPath, runStringFlagActive(cmd, "validate-result", st.validateResultPath)},
+		{"apply-result", st.applyResultPath, runStringFlagActive(cmd, "apply-result", st.applyResultPath)},
+		{"tracker-ledger-env", "enabled", st.trackerLedgerEnv},
 	}
 	specialActive, activeName := countActiveSpecialModes(special)
 	if specialActive > 1 {
@@ -32,10 +83,13 @@ func validateRunModes(cmd *cobra.Command) error {
 			return fmt.Errorf("--%s requires a nonempty value", mode.name)
 		}
 	}
-	if err := validateRunCaptureFlags(cmd, activeName); err != nil {
+	if st.dryRun && activeName != "" {
+		return fmt.Errorf("--dry-run cannot be combined with --%s", activeName)
+	}
+	if err := validateRunCaptureFlags(cmd, st, activeName); err != nil {
 		return err
 	}
-	return validateRunCompanionFlags(cmd, special, activeName)
+	return validateRunCompanionFlags(cmd, st, special, activeName)
 }
 
 func countActiveSpecialModes(modes []runModeSpec) (int, string) {
@@ -50,12 +104,11 @@ func countActiveSpecialModes(modes []runModeSpec) (int, string) {
 	return count, activeName
 }
 
-func validateRunCaptureFlags(cmd *cobra.Command, activeSpecial string) error {
+func validateRunCaptureFlags(cmd *cobra.Command, st runFlagState, activeSpecial string) error {
 	captureFlags := []runModeSpec{
-		{"candidate-paths-file", runCandidatePathsFile, runModeActive(cmd, "candidate-paths-file", runCandidatePathsFile)},
-		{"review-units-file", runReviewUnitsFile, runModeActive(cmd, "review-units-file", runReviewUnitsFile)},
+		{"candidate-paths-file", st.candidatePathsFile, runStringFlagActive(cmd, "candidate-paths-file", st.candidatePathsFile)},
+		{"review-units-file", st.reviewUnitsFile, runStringFlagActive(cmd, "review-units-file", st.reviewUnitsFile)},
 	}
-	dryRunActive := cmd.Flags().Changed("dry-run") || runDryRun
 	for _, f := range captureFlags {
 		if !f.active {
 			continue
@@ -66,14 +119,14 @@ func validateRunCaptureFlags(cmd *cobra.Command, activeSpecial string) error {
 		if activeSpecial != "" {
 			return fmt.Errorf("--%s cannot be combined with --%s", f.name, activeSpecial)
 		}
-		if dryRunActive {
+		if st.dryRun {
 			return fmt.Errorf("--%s cannot be combined with --dry-run", f.name)
 		}
 	}
 	return nil
 }
 
-func validateRunCompanionFlags(cmd *cobra.Command, special []runModeSpec, activeSpecial string) error {
+func validateRunCompanionFlags(cmd *cobra.Command, st runFlagState, special []runModeSpec, activeSpecial string) error {
 	modeSet := make(map[string]bool, len(special))
 	for _, m := range special {
 		modeSet[m.name] = m.active
@@ -82,19 +135,19 @@ func validateRunCompanionFlags(cmd *cobra.Command, special []runModeSpec, active
 		name, value, allowedDesc string
 		active, allowed          bool
 	}{
-		{"parent-triage-observation", runParentTriageObservationPath, "--apply-result",
-			runModeActive(cmd, "parent-triage-observation", runParentTriageObservationPath), modeSet["apply-result"]},
-		{"run-id", runApplyRunID, "--apply-result or --tracker-ledger-env",
-			runModeActive(cmd, "run-id", runApplyRunID), modeSet["apply-result"] || modeSet["tracker-ledger-env"]},
-		{"session", runSession, "--apply-result, --resume-run, or --validate-result",
-			runModeActive(cmd, "session", runSession), modeSet["apply-result"] || modeSet["resume-run"] || modeSet["validate-result"]},
+		{"parent-triage-observation", st.parentTriageObs, "--apply-result",
+			runStringFlagActive(cmd, "parent-triage-observation", st.parentTriageObs), modeSet["apply-result"]},
+		{"run-id", st.applyRunID, "--apply-result or --tracker-ledger-env",
+			runStringFlagActive(cmd, "run-id", st.applyRunID), modeSet["apply-result"] || modeSet["tracker-ledger-env"]},
+		{"session", st.session, "--apply-result, --resume-run, or --validate-result",
+			runStringFlagActive(cmd, "session", st.session), modeSet["apply-result"] || modeSet["resume-run"] || modeSet["validate-result"]},
 	}
 	for _, c := range companions {
 		if err := validateCompanionFlag(c.name, c.value, c.allowedDesc, c.active, c.allowed); err != nil {
 			return err
 		}
 	}
-	if (cmd.Flags().Changed("worktree") || runWorktree) && activeSpecial != "" {
+	if st.worktree && activeSpecial != "" {
 		return fmt.Errorf("--worktree cannot be combined with --%s", activeSpecial)
 	}
 	return nil
@@ -113,6 +166,6 @@ func validateCompanionFlag(name, value, allowedDesc string, active, allowed bool
 	return nil
 }
 
-func runModeActive(cmd *cobra.Command, name, value string) bool {
+func runStringFlagActive(cmd *cobra.Command, name, value string) bool {
 	return cmd.Flags().Changed(name) || value != ""
 }

@@ -117,11 +117,7 @@ func parentCapturePaths(ctx context.Context, req parentCaptureRequest, skill str
 		}
 	}
 	if req.PathsFile != "" {
-		data, err := os.ReadFile(req.PathsFile)
-		if err != nil || len(data) > 2*1024*1024 {
-			return nil, fmt.Errorf("candidate paths file unavailable or too large")
-		}
-		return data, nil
+		return readExplicitCandidatePathsFile(req.PathsFile)
 	}
 	data, err := captureDiff(ctx, skill, req.WorkingDir, "", req)
 	if err != nil {
@@ -194,12 +190,11 @@ func parentCaptureUnits(path, runDir string) ([]byte, error) {
 	data := []byte("{}")
 	if path != "" {
 		var err error
-		data, err = os.ReadFile(path)
-		if err != nil || len(data) > 2*1024*1024 {
-			return nil, fmt.Errorf("review units file unavailable or too large")
+		data, err = readExplicitReviewUnitsFile(path)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if _, err := parsePreviewProposals(data); err != nil {
+	} else if _, err := parsePreviewProposals(data); err != nil {
 		return nil, err
 	}
 	if _, err := gaterun.CreateCaptureUnits(runDir, data); err != nil {
