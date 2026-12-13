@@ -42,7 +42,7 @@ func requireCleanLegacyPackets(req gatepersist.Request) error {
 		return err
 	}
 	var angles map[string]bugAngle
-	if err := decodeReviewJSON(data, &angles); err != nil || len(angles) != 6 {
+	if err := decodeReviewJSON(data, &angles); err != nil || len(angles) != len(reviewAngleNames) {
 		return fmt.Errorf("legacy angle coverage unavailable")
 	}
 	for _, angle := range angles {

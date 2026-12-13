@@ -8,7 +8,7 @@ type reviewInspectionIndex struct {
 }
 
 func allAnglesInspected(indexes map[*bugPredecessor]map[string]reviewInspectionIndex, pred *bugPredecessor, path string) bool {
-	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, angle := range reviewAngleNames {
 		if indexedDirectInspection(indexes, pred, angle, bugCarriedUnit{Path: reviewGitPath(path)}) != nil {
 			return false
 		}

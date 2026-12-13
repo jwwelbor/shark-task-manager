@@ -25,7 +25,7 @@ func fullFreshCapturePreview(ctx context.Context, stage spawnStage, capture pare
 	}
 	result := &ReviewPreview{RunID: receipt.RunID, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, ScopeDigest: receipt.ScopeDigest, Units: []ReviewPreviewUnit{}, Reviewers: []string{}, CarryUnits: map[string][]bugCarriedUnit{}}
 	result.SourceDrift = verifyBugCandidate(ctx, filepath.Join(receipt.SourceRoot, scope.RuntimeProject), capture.Scope) != nil
-	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, angle := range reviewAngleNames {
 		result.Reviewers = append(result.Reviewers, angle)
 		for _, path := range scope.ChangedFiles {
 			result.Units = append(result.Units, ReviewPreviewUnit{Path: path, Angle: angle, Disposition: "fresh", Reason: "parent preview unavailable"})

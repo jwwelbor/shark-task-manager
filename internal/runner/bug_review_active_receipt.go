@@ -98,7 +98,7 @@ func boundedCaptureSelection(req gatepersist.Request, pred *bugPredecessor) []st
 }
 
 func allAnglesFresh(pred *bugPredecessor, required []string, indexes map[*bugPredecessor]map[string]reviewInspectionIndex) bool {
-	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, name := range reviewAngleNames {
 		angle, found := pred.angles[name]
 		if !found || !angle.CrossFileFresh || len(angle.CarriedUnits) != 0 {
 			return false

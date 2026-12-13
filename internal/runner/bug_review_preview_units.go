@@ -18,9 +18,8 @@ func parsePreviewProposals(data []byte) (previewProposals, error) {
 	if err := decodeStrict(data, &raw); err != nil || raw == nil {
 		return nil, fmt.Errorf("invalid parent review unit manifest")
 	}
-	valid := map[string]bool{"a": true, "b": true, "c": true, "d": true, "e": true, "f": true}
 	for angle, units := range raw {
-		if !valid[angle] || units == nil {
+		if !isReviewAngle(angle) || units == nil {
 			return nil, fmt.Errorf("invalid review angle proposal")
 		}
 		out[angle] = map[string]bugCarriedUnit{}
@@ -50,7 +49,7 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 		changed = pathSet(delta.ChangedFiles)
 	}
 	reopened := make(map[string]bool)
-	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, angle := range reviewAngleNames {
 		for _, path := range scope.ChangedFiles {
 			unit, proposed := units[angle][path]
 			reason := previewUnitReason(angle, unit, proposed, seed, delta, manifest, changed, verify, unavailableReason)

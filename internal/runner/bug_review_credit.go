@@ -308,7 +308,7 @@ func readBugPredecessorEvidence(_ context.Context, req gatepersist.Request, pare
 	if err := decodeReviewAngles(angleData, &angles); err != nil {
 		return nil, fmt.Errorf("predecessor angle packet is invalid: %w", err)
 	}
-	if len(angles) != 6 {
+	if len(angles) != len(reviewAngleNames) {
 		return nil, fmt.Errorf("predecessor angle packet is invalid")
 	}
 	return &bugPredecessor{scope: scope, angles: angles}, nil

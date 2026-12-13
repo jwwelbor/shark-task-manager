@@ -18,26 +18,47 @@ def staging_commands(root, paths, env):
 
     `add -u` stages changes to tracked files, even under an ignored directory,
     where `add -A` exits non-zero. `add -A` is therefore limited to names that
-    hold untracked files that are not ignored. Also return the paths neither call
-    can name, such as a removal that HEAD already contains.
+    hold untracked files that are not ignored. Neither reaches a new ignored file
+    that the source index holds, so those are added by file name. Also return the
+    paths no call can name, such as a removal that HEAD already contains.
     """
     commands, named = [], set()
+    staged = _staged_additions(root, paths, env)
     for flag, listing in (('-u', ['--cached']), ('-A', ['--others', '--exclude-standard'])):
-        listed = _git(root, '--literal-pathspecs', 'ls-files', '-z', *listing, '--', *paths, env=env)
-        present = _present_names(listed)
-        matched = [path for path in paths if os.path.normpath(path).replace(os.sep, '/') in present]
+        present = _present_names(_listed(root, paths, env, *listing))
+        matched = [path for path in paths if _git_name(path) in present]
         # `git add` without a pathspec would stage the whole worktree.
         if matched:
             commands.append(['--literal-pathspecs', 'add', flag, '--', *matched])
             named.update(matched)
+    if staged:
+        # `-f` is given file names only, so it takes no unstaged ignored file along.
+        commands.append(['--literal-pathspecs', 'add', '-f', '--', *map(os.fsdecode, staged)])
+        present = _present_names(staged)
+        named.update(path for path in paths if _git_name(path) in present)
     return commands, [path for path in paths if path not in named]
 
 
+def _staged_additions(root, paths, env):
+    """Selected files the source index holds, the index in env lacks, and the worktree has."""
+    skip = {*_listed(root, paths, env, '--cached'), *_listed(root, paths, None, '--deleted')}
+    return sorted(set(_listed(root, paths, None, '--cached')) - skip)
+
+
+def _listed(root, paths, env, *listing):
+    listed = _git(root, '--literal-pathspecs', 'ls-files', '-z', *listing, '--', *paths, env=env)
+    return [name for name in listed.split(b'\0') if name]
+
+
+def _git_name(path):
+    return os.path.normpath(path).replace(os.sep, '/')
+
+
 def _present_names(listed):
-    """Index NUL-separated Git names and their parent directories."""
+    """Index Git names and their parent directories."""
     # '.' is the whole tree, present as soon as anything is listed.
     present = {'.'} if listed else set()
-    for entry in listed.split(b'\0'):
+    for entry in listed:
         name = os.fsdecode(entry).rstrip('/')
         while name and name not in present:
             present.add(name)

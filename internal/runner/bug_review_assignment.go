@@ -82,7 +82,7 @@ func writeReviewAssignments(ctx context.Context, scope bugCandidateScope, previe
 	if err != nil {
 		return nil, err
 	}
-	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, angle := range reviewAngleNames {
 		fresh, changed, err := reviewAssignmentPaths(scope, preview, angle)
 		if err != nil {
 			return nil, err

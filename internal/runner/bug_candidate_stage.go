@@ -9,13 +9,60 @@ import (
 // stageSelectedPaths replays the snapshot's staging over the index named in env.
 // `add -u` stages changes to tracked files, even under an ignored directory,
 // where `add -A` exits non-zero. `add -A` is therefore limited to names that hold
-// untracked files that are not ignored. A removal that the source commit already
-// contains is named by neither.
+// untracked files that are not ignored. Neither reaches a new ignored file that
+// the source index holds, so those are added by file name. A removal that the
+// source commit already contains is named by none of them.
 func stageSelectedPaths(env, selected []string, git bugGitWithEnv) error {
+	staged, err := stagedAdditions(env, selected, git)
+	if err != nil {
+		return err
+	}
 	if err := stageListedPaths(env, selected, git, "-u", "--cached"); err != nil {
 		return err
 	}
-	return stageListedPaths(env, selected, git, "-A", "--others", "--exclude-standard")
+	if err := stageListedPaths(env, selected, git, "-A", "--others", "--exclude-standard"); err != nil {
+		return err
+	}
+	if len(staged) == 0 {
+		return nil
+	}
+	// `-f` is given file names only, so it takes no unstaged ignored file along.
+	_, err = git(env, append([]string{"--literal-pathspecs", "add", "-f", "--"}, staged...)...)
+	return err
+}
+
+// stagedAdditions lists the selected files that the source index (the ambient
+// one) holds, the index named in env does not, and the worktree still has.
+func stagedAdditions(env, selected []string, git bugGitWithEnv) ([]string, error) {
+	list := func(index []string, mode string) ([]string, error) {
+		args := []string{"--literal-pathspecs", "ls-files", "-z", mode, "--"}
+		listed, err := git(index, append(args, selected...)...)
+		return strings.Split(string(listed), "\x00"), err
+	}
+	committed, err := list(env, "--cached")
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := list(nil, "--deleted")
+	if err != nil {
+		return nil, err
+	}
+	indexed, err := list(nil, "--cached")
+	if err != nil {
+		return nil, err
+	}
+	skip := map[string]bool{"": true}
+	for _, name := range append(committed, deleted...) {
+		skip[name] = true
+	}
+	var staged []string
+	for _, name := range indexed {
+		if !skip[name] {
+			staged = append(staged, name)
+			skip[name] = true
+		}
+	}
+	return staged, nil
 }
 
 // stageListedPaths runs `git add <mode>` for the selected names that the

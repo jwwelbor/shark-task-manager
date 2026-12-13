@@ -198,6 +198,39 @@ class CaptureScopeTest(unittest.TestCase):
             self.assertEqual((destination / 'docs/edited').read_text(), 'dirty\n')
             self.assertFalse((destination / 'untracked-later').exists())
 
+    def test_tc007_capture_keeps_force_added_files_under_ignore_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            (root / 'docs').mkdir(parents=True)
+
+            def git(*args):
+                subprocess.run(['git', '-C', str(root), '-c', 'commit.gpgsign=false',
+                                '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Test',
+                                '-c', 'user.email=test@example.invalid', *args],
+                               check=True, capture_output=True)
+
+            git('init', '-b', 'main')
+            (root / 'docs/plan').write_text('base\n')
+            git('add', '-A')
+            git('commit', '-m', 'base')
+            git('rm', '-q', '--cached', 'docs/plan')
+            (root / '.gitignore').write_text('docs/\n')
+            git('add', '.gitignore')
+            git('commit', '-m', 'untrack and ignore')
+            (root / 'docs/plan').write_text('again\n')
+            (root / 'docs/new').write_text('new\n')
+            (root / 'docs/ignored').write_text('never staged\n')
+            git('add', '-f', 'docs/plan', 'docs/new')
+            for label, selection in (('files', ['docs/plan', 'docs/new']), ('directory', ['docs'])):
+                destination = Path(tmp) / label
+                subprocess.run([sys.executable, str(SCRIPT.with_name('prepare_candidate.py')),
+                                '--project-root', str(root), '--destination', str(destination),
+                                '--metadata-file', str(Path(tmp) / (label + '.json')), *selection],
+                               check=True, capture_output=True)
+                self.assertEqual((destination / 'docs/plan').read_text(), 'again\n')
+                self.assertEqual((destination / 'docs/new').read_text(), 'new\n')
+                self.assertFalse((destination / 'docs/ignored').exists())
+
     def test_successor_capture_keeps_baseline_scope_and_restored_policy_delta(self):
         # R40 Capture: removing a policy from the current manifest still changes its caller.
         with tempfile.TemporaryDirectory() as tmp:

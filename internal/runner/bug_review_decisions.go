@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -81,7 +82,7 @@ func hasBugTriageBasis(found map[bugFindingKey]bugReviewDecision) bool {
 }
 
 func isReviewAngle(origin string) bool {
-	return len(origin) == 1 && strings.Contains("abcdef", origin)
+	return slices.Contains(reviewAngleNames, origin)
 }
 
 // Older packets could carry arbitrary extensions under this name.
@@ -93,8 +94,8 @@ func currentDecisionOrigin(raw json.RawMessage) (string, error) {
 	if err := decodeReviewJSON(raw, &origin); err != nil || origin == nil {
 		return "", fmt.Errorf("review decision origin must be a string")
 	}
-	switch *origin {
-	case "", "consolidator", "single-reviewer", "a", "b", "c", "d", "e", "f":
+	switch {
+	case slices.Contains([]string{"", "consolidator", "single-reviewer"}, *origin), isReviewAngle(*origin):
 		return *origin, nil
 	default:
 		return "", fmt.Errorf("invalid review decision origin %q", *origin)
