@@ -231,6 +231,31 @@ class CaptureScopeTest(unittest.TestCase):
                 self.assertEqual((destination / 'docs/new').read_text(), 'new\n')
                 self.assertFalse((destination / 'docs/ignored').exists())
 
+    def test_tc007_capture_refuses_a_staged_removal_of_a_kept_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            root.mkdir()
+
+            def git(*args):
+                subprocess.run(['git', '-C', str(root), '-c', 'commit.gpgsign=false',
+                                '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Test',
+                                '-c', 'user.email=test@example.invalid', *args],
+                               check=True, capture_output=True)
+
+            git('init', '-b', 'main')
+            (root / 'secret').write_text('base\n')
+            git('add', '-A')
+            git('commit', '-m', 'base')
+            git('rm', '-q', '--cached', 'secret')
+            destination = Path(tmp) / 'snapshot'
+            result = subprocess.run([sys.executable, str(SCRIPT.with_name('prepare_candidate.py')),
+                                     '--project-root', str(root), '--destination', str(destination),
+                                     '--metadata-file', str(Path(tmp) / 'metadata.json'), 'secret'],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('divergent staged and worktree', result.stderr)
+            self.assertFalse(destination.exists())
+
     def test_successor_capture_keeps_baseline_scope_and_restored_policy_delta(self):
         # R40 Capture: removing a policy from the current manifest still changes its caller.
         with tempfile.TemporaryDirectory() as tmp:

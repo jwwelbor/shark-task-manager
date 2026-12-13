@@ -64,12 +64,18 @@ def main():
     head = git('rev-parse', 'HEAD')
     # A single snapshot tree cannot represent two different versions of one
     # selected file. Never silently discard either the staged or worktree one.
-    def changed_names(*options):
-        raw = run_bounded_git(['git', '-c', 'core.fsmonitor=false', '-C', str(root), '--literal-pathspecs', 'diff', *options, '--name-only', '-z', '--no-renames', '--', *args.paths], check=True, capture_output=True).stdout
+    def names(*argv, paths):
+        raw = run_bounded_git(['git', '-c', 'core.fsmonitor=false', '-C', str(root), '--literal-pathspecs', *argv, '-z', '--', *paths], check=True, capture_output=True).stdout
         return {os.fsdecode(path) for path in raw.split(b'\0') if path}
+    def changed_names(*options):
+        return names('diff', *options, '--name-only', '--no-renames', paths=args.paths)
     staged = changed_names('--cached')
-    unstaged = changed_names()
-    divergent = staged & unstaged
+    divergent = staged & changed_names()
+    # `diff` never lists untracked files, so a staged removal whose file is still
+    # on disk needs its own check.
+    removed = sorted(changed_names('--cached', '--diff-filter=D'))
+    if removed:
+        divergent |= set(removed) & names('ls-files', '--others', paths=removed)
     if divergent:
         parser.error('selected paths have divergent staged and worktree versions: ' + ', '.join(sorted(divergent)))
     inventory = source_inventory(root, project)

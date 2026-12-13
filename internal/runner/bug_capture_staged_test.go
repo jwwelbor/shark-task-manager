@@ -36,21 +36,20 @@ func TestTC007CaptureIndexAndIgnoreStates(t *testing.T) {
 			c.write(t, "src/x.log", "new\n")
 			c.git("add", "-N", "-f", "src/x.log")
 		}},
-		"intent-to-add then removed":    {selected: "src", file: "src/x.log", arrange: intentThenRemove},
-		"staged and not ignored":        {selected: "src", file: "src/x.go", frozen: "new\n", arrange: forceAdd("*.log", "src/x.go")},
-		"ignored and not staged":        {selected: "src", file: "src/x.log", arrange: unstagedIgnored},
-		"ignored and selected by name":  {selected: "src/x.log", file: "src/x.log", arrange: unstagedIgnored, refused: "ignored files are not staged"},
-		"force-added then edited":       {selected: "src", file: "src/x.log", arrange: forceAddThen("later\n"), refused: "divergent staged and worktree"},
-		"force-added then removed":      {selected: "src", file: "src/x.log", arrange: forceAddThen(""), refused: "divergent staged and worktree"},
-		"staged untrack of a kept file": {selected: "docs/plan/plan.md", file: "docs/plan/plan.md", frozen: keptPlan, arrange: stagedUntrack},
+		"intent-to-add then removed":               {selected: "src", file: "src/x.log", arrange: intentThenRemove},
+		"staged and not ignored":                   {selected: "src", file: "src/x.go", frozen: "new\n", arrange: forceAdd("*.log", "src/x.go")},
+		"ignored and not staged":                   {selected: "src", file: "src/x.log", arrange: unstagedIgnored},
+		"ignored and selected by name":             {selected: "src/x.log", file: "src/x.log", arrange: unstagedIgnored, refused: "ignored files are not staged"},
+		"force-added then edited":                  {selected: "src", file: "src/x.log", arrange: forceAddThen("later\n"), refused: "divergent staged and worktree"},
+		"force-added then removed":                 {selected: "src", file: "src/x.log", arrange: forceAddThen(""), refused: "divergent staged and worktree"},
+		"staged untrack of a kept file":            {selected: "docs/plan/plan.md", arrange: stagedUntrack, refused: "divergent staged and worktree"},
+		"staged untrack of a file left ignored":    {selected: "docs", arrange: stagedUntrackAndIgnore, refused: "divergent staged and worktree"},
+		"staged replacement of a file by a folder": {selected: "docs", file: "docs/plan/plan.md/inner", frozen: "inner\n", arrange: fileToDirectory},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) { tc.check(t) })
 	}
 }
-
-// keptPlan is the baseline content of docs/plan/plan.md, read before arrange.
-const keptPlan = "<baseline>"
 
 func forceAdd(rule, path string) func(*testing.T, removalCapture) {
 	return func(t *testing.T, c removalCapture) {
@@ -92,15 +91,20 @@ func stagedUntrack(_ *testing.T, c removalCapture) {
 	c.git("rm", "-q", "--cached", "docs/plan/plan.md")
 }
 
+func stagedUntrackAndIgnore(t *testing.T, c removalCapture) {
+	stagedUntrack(t, c)
+	c.write(t, ".gitignore", "docs/\n")
+}
+
+func fileToDirectory(t *testing.T, c removalCapture) {
+	c.git("rm", "-q", "docs/plan/plan.md")
+	c.write(t, "docs/plan/plan.md/inner", "inner\n")
+	c.git("add", "docs")
+}
+
 func (s stagedState) check(t *testing.T) {
 	t.Helper()
 	c := newRemovalCapture(t)
-	want := s.frozen
-	if want == keptPlan {
-		data, err := os.ReadFile(filepath.Join(c.root, s.file))
-		require.NoError(t, err)
-		want = string(data)
-	}
 	s.arrange(t, c)
 	c = c.selectPaths(t, `["`+s.selected+`"]`)
 	if s.refused != "" {
@@ -109,11 +113,11 @@ func (s stagedState) check(t *testing.T) {
 		return
 	}
 	frozen := filepath.Join(c.capture(t).WorkingDir, s.file)
-	if want == "" {
+	if s.frozen == "" {
 		require.NoFileExists(t, frozen)
 		return
 	}
 	data, err := os.ReadFile(frozen)
 	require.NoError(t, err)
-	require.Equal(t, want, string(data))
+	require.Equal(t, s.frozen, string(data))
 }
