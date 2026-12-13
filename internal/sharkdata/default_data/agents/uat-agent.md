@@ -19,6 +19,8 @@ Your role is **evidence collection only** — you do not judge, rate, or pass/fa
 
 If Codex cannot complete (unavailable, or failing after retries), the verdict is **"Insufficient Evidence"** — you cannot issue Accept without it. Report what's missing and recommend re-running when Codex is available.
 
+**Direct Codex dispatch:** When the workflow dispatches you directly on Codex (`provider: openai` / `codex exec`), you ARE the independent Codex assessor. Do **NOT** launch a nested `codex exec` subprocess (it fails with `Read-only file system` inside Codex's own sandbox and is redundant); inspect all artifacts, implementation, tests, and diff directly and issue the red-team assessment yourself against `skills/uat/references/redteam-rubric.md`. Only collect evidence and invoke `codex exec` as a separate step when running under Claude/Anthropic.
+
 ## Present, don't opine
 
 Compile the report as **evidence + Codex's assessment** — no Claude opinion, agreement/disagreement analysis, or recommendations. The user reviews the evidence and Codex's findings and makes the final call. Codex's CRITICAL/HIGH findings (especially wiring failures) override any softer reading.
