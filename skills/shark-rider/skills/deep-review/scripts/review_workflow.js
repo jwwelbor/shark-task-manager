@@ -340,6 +340,85 @@ function angleError(result) {
   return errors.concat(angleCoverageError(result) || []).join('; ')
 }
 
+const FINDING_OID = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/
+
+function wirePathHex(value) {
+  const bytes = []
+  for (const ch of value) {
+    const code = ch.codePointAt(0)
+    if (code >= 0xDC80 && code <= 0xDCFF) bytes.push(code & 0xFF)
+    else bytes.push(...Buffer.from(ch, 'utf8'))
+  }
+  return Buffer.from(bytes).toString('hex')
+}
+
+function hasSurrogateWireByte(value) {
+  return /[\uDC80-\uDCFF]/.test(value)
+}
+
+function findingScopeTrees() {
+  if (!FINDING_OID.test(String(candidate_tree || ''))) return null
+  const trees = [candidate_tree]
+  if (base_commit != null) {
+    if (!FINDING_OID.test(String(base_commit))) return null
+    if (!trees.includes(base_commit)) trees.push(base_commit)
+  }
+  if (input.successor_delta !== undefined) {
+    const pred = input.successor_delta && (input.successor_delta.predecessor_tree || input.successor_delta.predecessor_commit)
+    if (!FINDING_OID.test(String(pred || ''))) return null
+    if (!trees.includes(pred)) trees.push(pred)
+  }
+  return trees
+}
+
+async function loadGitRunner() {
+  try {
+    return (await import('node:child_process')).execFileSync
+  } catch (error) {
+    if (error && ['ERR_MODULE_NOT_FOUND', 'ERR_UNKNOWN_BUILTIN_MODULE', 'MODULE_NOT_FOUND'].includes(error.code)) {
+      return null
+    }
+    throw error
+  }
+}
+
+async function resolveBoundFindingPaths(findings) {
+  const unique = [...new Set(findings.flatMap(f => [f.file, ...(f.related_files || [])]))].sort()
+  if (!unique.length) return ''
+  const execFileSync = await loadGitRunner()
+  if (!execFileSync) return ''
+  const trees = findingScopeTrees()
+  if (!trees) return 'unresolvable finding scope identity'
+  const repo = project_root || '.'
+  let unresolved = unique.map(path => ({path, hex: wirePathHex(path)}))
+  for (const tree of trees) {
+    if (!unresolved.length) return ''
+    let raw
+    try {
+      const args = ['-c', 'core.fsmonitor=false', '--literal-pathspecs', '-C', repo, 'ls-tree', '-rz', '--full-tree', tree]
+      if (!unresolved.some(item => hasSurrogateWireByte(item.path))) {
+        args.push('--', ...unresolved.map(item => item.path))
+      }
+      raw = execFileSync('git', args, {maxBuffer: 32 * 1024 * 1024})
+    } catch {
+      return 'unable to resolve finding paths in bound Git tree ' + tree
+    }
+    const present = new Set()
+    let offset = 0
+    while (offset < raw.length) {
+      const end = raw.indexOf(0, offset)
+      if (end < 0) return 'invalid tree entry in bound Git tree ' + tree
+      const record = raw.subarray(offset, end)
+      const tab = record.indexOf(9)
+      if (tab < 0 || tab === record.length - 1) return 'invalid tree entry in bound Git tree ' + tree
+      present.add(record.subarray(tab + 1).toString('hex'))
+      offset = end + 1
+    }
+    unresolved = unresolved.filter(item => !present.has(item.hex))
+  }
+  return unresolved.length ? 'unresolvable finding path ' + JSON.stringify(unresolved[0].path) : ''
+}
+
 if (!Array.isArray(angleResults)) {
   return {report: 'INCOMPLETE: specialist dispatch returned no result vector.', runner_mode: 'incomplete',
     specialists_completed: 'unknown', consolidator_completed: false, angle_results: null}
@@ -351,7 +430,10 @@ let completed = 0
 for (const [index, label] of Array.from('abcdef').entries()) {
   const result = angleResults[index]
   if (result != null) retainedAngles[label] = result
-  const error = angleError(result)
+  let error = angleError(result)
+  if (!error && result.review_contract_version === 3 && result.findings.length) {
+    error = await resolveBoundFindingPaths(result.findings)
+  }
   if (error) errors.push(`angle ${label}: ${error}`)
   else completed++
 }
@@ -584,10 +666,16 @@ function discoveriesCarried(value, inspections) {
       item.end_line === inspection.end_line && item.observation === inspection.observation))
 }
 
+async function consolidationScopeError(value) {
+  return value && value.review_contract_version === 3 && Array.isArray(value.findings) && value.findings.length
+    ? resolveBoundFindingPaths(value.findings)
+    : ''
+}
+
 const discovered = discoveryList(decisions)
 if (discovered === null) return incomplete('consolidator returned malformed discoveries.')
 if (discovered.length === 0) {
-  const problem = consolidationProblem(report, decisions, allFindings)
+  const problem = consolidationProblem(report, decisions, allFindings) || await consolidationScopeError(decisions)
   if (problem) return incomplete('consolidator returned ' + problem)
   return {report, runner_mode: 'canonical-six-angle', specialists_completed: completed, consolidator_completed: true, decisions, angle_results: retainedAngles}
 }
@@ -616,7 +704,7 @@ Return the same JSON shape. Its decisions must list every discovery again with t
   return incomplete(`reconsolidation failed: ${String(error)}`, {discoveries: discovered})
 }
 const second = consolidationFields(reconsolidation)
-if (consolidationProblem(second.report, second.decisions, allFindings) || !discoveriesCarried(second.decisions, inspections)) {
+if (consolidationProblem(second.report, second.decisions, allFindings) || !discoveriesCarried(second.decisions, inspections) || await consolidationScopeError(second.decisions)) {
   return incomplete('reconsolidation did not account for the responsible-angle follow-up.', {discoveries: discovered})
 }
 return {report: second.report, runner_mode: 'canonical-six-angle', specialists_completed: completed, consolidator_completed: true, decisions: second.decisions, angle_results: retainedAngles}

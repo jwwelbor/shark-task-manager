@@ -50,6 +50,7 @@ func newCreditFixture(t *testing.T, mutate func(*creditFixture, func(args ...str
 	}
 	write("leaf-a.md", "base a\n")
 	write("leaf-b.md", "base b\n")
+	write("lib.go", "package lib\n")
 	git("add", ".")
 	git("commit", "-m", "base")
 	base := git("rev-parse", "HEAD")

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -50,7 +51,7 @@ func equalFindingRelatedPaths(a, b json.RawMessage) bool {
 // predecessorFindingImpacts extracts parent-validated finding scope. A
 // result-level finding without a valid packet v3 link invalidates the whole
 // predecessor.
-func predecessorFindingImpacts(req gatepersist.Request) ([]reviewGitPaths, error) {
+func predecessorFindingImpacts(ctx context.Context, req gatepersist.Request) ([]reviewGitPaths, error) {
 	_, data, err := readBugEvidence(req, "bug_review_decisions")
 	if err != nil {
 		return nil, err
@@ -66,6 +67,9 @@ func predecessorFindingImpacts(req gatepersist.Request) ([]reviewGitPaths, error
 		return nil, fmt.Errorf("unknown review finding scope")
 	}
 	if err := requireScopedV3GateFindings(req, packet.Findings); err != nil {
+		return nil, err
+	}
+	if err := resolvePredecessorFindingPaths(ctx, req, packet.Findings); err != nil {
 		return nil, err
 	}
 	return collectV3FindingImpacts(packet.Findings)

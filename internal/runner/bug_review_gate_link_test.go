@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -81,16 +82,27 @@ func TestTC003ScopedGateFindingsRequireValidDecisionLinks(t *testing.T) {
 }
 
 func TestTC003ReceiptReadersAcceptOnlyLinkedV3GateFindings(t *testing.T) {
-	scope := bugCandidateScope{BaseCommit: strings.Repeat("b", 40), CandidateCommit: strings.Repeat("c", 40), CandidateTree: strings.Repeat("d", 40), DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"a.go"}}
 	for _, tt := range []struct {
-		id string
-		ok bool
-	}{{"F-1", true}, {"F-9", false}} {
-		t.Run(tt.id, func(t *testing.T) {
-			req := tc003UpgradeCoverage(t, tc001CoverageFixtureSetup(t, t.TempDir(), scope, true))
+		name, id       string
+		unknownPrimary bool
+		unknownRelated bool
+		ok             bool
+	}{
+		{name: "linked", id: "F-1", ok: true},
+		{name: "unknown id", id: "F-9"},
+		{name: "unknown primary", id: "F-1", unknownPrimary: true},
+		{name: "unknown related", id: "F-1", unknownRelated: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newCreditFixture(t, nil)
+			scope := bugCandidateScope{BaseCommit: f.scope.BaseCommit, CandidateCommit: f.delta.PredecessorCommit, CandidateTree: f.delta.PredecessorTree, DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"leaf-b.md", "leaf-a.md"}}
+			req := tc003UpgradeCoverage(t, tc001CoverageFixtureSetup(t, f.root, scope, true))
+			if tt.unknownPrimary || tt.unknownRelated {
+				req = tc003RewriteFindingPaths(t, f.root, req, tt.unknownPrimary, tt.unknownRelated)
+			}
 			req = tc003SetGateFindings(t, req, tc003GateFinding("a", tt.id))
 			require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
-			impacts, predecessorErr := predecessorFindingImpacts(req)
+			impacts, predecessorErr := predecessorFindingImpacts(context.Background(), req)
 			event, activeErr := activeReviewEventFromReceipt(context.Background(), req)
 			if !tt.ok {
 				require.ErrorIs(t, predecessorErr, errReviewUnknownScope)
@@ -98,12 +110,64 @@ func TestTC003ReceiptReadersAcceptOnlyLinkedV3GateFindings(t *testing.T) {
 				return
 			}
 			require.NoError(t, predecessorErr)
-			require.Equal(t, []reviewGitPaths{{"a.go", "lib.go"}}, impacts)
+			require.Equal(t, []reviewGitPaths{{"leaf-b.md", "lib.go"}}, impacts)
 			require.NoError(t, activeErr)
 			require.True(t, event.complete)
 			require.Len(t, event.findings, 1)
 		})
 	}
+}
+
+func tc003RewriteFindingPaths(t *testing.T, root string, req gatepersist.Request, unknownPrimary, unknownRelated bool) gatepersist.Request {
+	t.Helper()
+	var envelope map[string]any
+	require.NoError(t, json.Unmarshal(req.EnvelopeJSON, &envelope))
+	refs := envelope["evidence"].([]any)
+	hashes := map[string]string{}
+	rewrite := func(item map[string]any) {
+		if unknownPrimary {
+			item["file"] = "unresolved-review-path.go"
+		}
+		if unknownRelated {
+			item["related_files"] = []string{"unresolved-review-path.go"}
+		}
+	}
+	for _, entry := range refs {
+		ref := entry.(map[string]any)
+		kind := ref["kind"].(string)
+		if kind != "bug_review_angles" && kind != "bug_review_decisions" {
+			continue
+		}
+		path := filepath.Join(root, ref["pointer"].(string))
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(data, &doc))
+		if kind == "bug_review_angles" {
+			for _, item := range doc["a"].(map[string]any)["findings"].([]any) {
+				rewrite(item.(map[string]any))
+			}
+		} else {
+			for _, item := range doc["findings"].([]any) {
+				rewrite(item.(map[string]any))
+			}
+		}
+		updated, err := json.Marshal(doc)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, updated, 0600))
+		hashes[kind] = fmt.Sprintf("%x", sha256.Sum256(updated))
+		ref["summary"] = "sha256:" + hashes[kind]
+	}
+	tc003RewriteReport(t, root, refs, hashes["bug_review_angles"], hashes["bug_review_decisions"])
+	data, err := json.Marshal(envelope)
+	require.NoError(t, err)
+	req.EnvelopeJSON = data
+	digest, err := gaterun.ComputeOperationDigest("B001", "bug", "code_review", "code_review", data)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(req.RunDir, "identity.json")))
+	_, err = gaterun.CreateIdentity(req.RunDir, gaterun.RunIdentity{RunID: req.RunID, EntityKey: "B001", EntityType: "bug", SourceStatus: "code_review", Gate: "code_review", OperationDigest: digest})
+	require.NoError(t, err)
+	return req
 }
 
 func TestTC003ActiveResultScopeByGateAndLink(t *testing.T) {
@@ -129,12 +193,15 @@ func TestTC003ActiveResultScopeByGateAndLink(t *testing.T) {
 
 // tc003AppliedFailedReview applies a failed packet v3 review whose single
 // decision F-1 affects leaf-b.md and lib.go.
-func tc003AppliedFailedReview(t *testing.T, findings ...any) *creditFixture {
+func tc003AppliedFailedReview(t *testing.T, unknownPrimary, unknownRelated bool, findings ...any) *creditFixture {
 	t.Helper()
 	f := newCreditFixture(t, nil)
 	scope := bugCandidateScope{BaseCommit: f.scope.BaseCommit, CandidateCommit: f.delta.PredecessorCommit, CandidateTree: f.delta.PredecessorTree, DiffSHA256: strings.Repeat("e", 64), RepairPlanSHA256: strings.Repeat("f", 64), ChangedFiles: reviewGitPaths{"leaf-b.md", "leaf-a.md"}}
 	f.scope.RepairPlanSHA256 = scope.RepairPlanSHA256
 	req := tc003UpgradeCoverage(t, tc001CoverageFixtureSetup(t, f.root, scope, true))
+	if unknownPrimary || unknownRelated {
+		req = tc003RewriteFindingPaths(t, f.root, req, unknownPrimary, unknownRelated)
+	}
 	req = tc003SetGateFindings(t, req, findings...)
 	require.NoError(t, recordFailedReviewCoverage(context.Background(), req, nil))
 	_, err := gaterun.CreateResult(req.RunDir, req.EnvelopeJSON)
@@ -159,16 +226,20 @@ func tc003AppliedFailedReview(t *testing.T, findings ...any) *creditFixture {
 
 func TestTC003LinkedGateFindingPreservesUnaffectedCredit(t *testing.T) {
 	for _, tt := range []struct {
-		name string
-		ids  []string
-		want string // empty means leaf-a.md carries
+		name           string
+		ids            []string
+		unknownPrimary bool
+		unknownRelated bool
+		want           string // empty means leaf-a.md carries
 	}{
 		{name: "linked", ids: []string{"F-1"}},
 		{name: "unlinked", want: "unknown"},
 		{name: "unknown id", ids: []string{"F-9"}, want: "unknown finding scope in review history"},
+		{name: "unknown primary", ids: []string{"F-1"}, unknownPrimary: true, want: "unknown finding scope in review history"},
+		{name: "unknown related", ids: []string{"F-1"}, unknownRelated: true, want: "unknown finding scope in review history"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := tc003AppliedFailedReview(t, tc003GateFinding("a", tt.ids...))
+			f := tc003AppliedFailedReview(t, tt.unknownPrimary, tt.unknownRelated, tc003GateFinding("a", tt.ids...))
 			unit := f.packet(func(a *bugAngle) { a.CarriedUnits[0].Version = 2 })
 			err := f.check(unit, f.credit(0))
 			if tt.want != "" {

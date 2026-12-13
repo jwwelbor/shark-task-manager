@@ -74,7 +74,8 @@ def scope_fixture(root):
     git('config', 'user.name', 'Test')
     git('config', 'user.email', 'test@example.invalid')
     (repo / 'source').write_text('old')
-    git('add', 'source')
+    (repo / 'lib.go').write_text('package lib\n')
+    git('add', 'source', 'lib.go')
     git('commit', '-m', 'base')
     git('checkout', '-b', 'candidate')
     (repo / 'source').write_text('new')
@@ -2154,11 +2155,18 @@ class TC003PacketScopeTest(unittest.TestCase):
             finding = {'file': 'source', 'line': 1, 'severity': 'blocker', 'rule': 'BUG', 'summary': 'bad', 'diagnosis': 'wrong', 'impact': 'bad result', 'evidence': 'observed'}
             body = root / 'body.txt'
             body.write_text('Scope: all changed files and callers were inspected in the candidate. Findings: one confirmed blocker. VERDICT: FAIL')
-            for name, raw_paths, decision_paths, expected in [('single', [], [], 'FAIL'), ('cross', ['lib.go'], ['lib.go'], 'FAIL'), ('mismatch', ['lib.go'], [], 'INCOMPLETE')]:
+            for name, file_path, raw_paths, decision_paths, expected in [
+                ('single', 'source', [], [], 'FAIL'),
+                ('cross', 'source', ['lib.go'], ['lib.go'], 'FAIL'),
+                ('mismatch', 'source', ['lib.go'], [], 'INCOMPLETE'),
+                ('unknown-primary', 'unresolved-review-path.go', [], [], 'INCOMPLETE'),
+                ('unknown-related', 'source', ['unresolved-review-path.go'], ['unresolved-review-path.go'], 'INCOMPLETE'),
+            ]:
                 with self.subTest(name=name):
-                    raw = {**finding, 'related_files': raw_paths}
+                    item = {**finding, 'file': file_path}
+                    raw = {**item, 'related_files': raw_paths}
                     angles = {label: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': scope['changed_files'], 'findings': [raw] if label == 'a' else []} for label in 'abcdef'}
-                    decision = {**finding, 'related_files': decision_paths, 'origin': 'a', 'finding_id': 'F-1', 'disposition': 'open', 'reason': 'confirmed'}
+                    decision = {**item, 'related_files': decision_paths, 'origin': 'a', 'finding_id': 'F-1', 'disposition': 'open', 'reason': 'confirmed'}
                     decisions = {'review_contract_version': 3, 'candidate_identity': identity, 'findings': [decision]}
                     angle_file, decision_file = root / 'angles.json', root / 'decisions.json'
                     angle_file.write_text(json.dumps(angles)); decision_file.write_text(json.dumps(decisions))
@@ -2176,3 +2184,61 @@ class TC003PacketScopeTest(unittest.TestCase):
                         self.assertEqual(retained['findings'][0]['related_files'], ['lib.go'])
                     if name == 'mismatch':
                         self.assertIn('scope differ', metadata['fallback_reason'])
+                    if name in ('unknown-primary', 'unknown-related'):
+                        self.assertIn('does not resolve', metadata['fallback_reason'])
+
+    def test_writer_resolves_baseline_deletion_rename_and_predecessor_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / 'repo'
+            repo.mkdir()
+            def git(*args):
+                return subprocess.run(['git', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+            git('init', '-b', 'main')
+            git('config', 'commit.gpgsign', 'false')
+            git('config', 'user.name', 'Test')
+            git('config', 'user.email', 'test@example.invalid')
+            (repo / 'dep.go').write_text('package p\n')
+            (repo / 'removed.go').write_text('package p\n')
+            (repo / 'old_name.go').write_text('package p\n')
+            git('add', 'dep.go', 'removed.go', 'old_name.go')
+            git('commit', '-m', 'base')
+            base = git('rev-parse', 'HEAD')
+            (repo / 'temp.go').write_text('package p\n')
+            git('add', 'temp.go')
+            git('commit', '-m', 'pred')
+            pred = git('rev-parse', 'HEAD')
+            git('rm', 'removed.go', 'temp.go')
+            git('mv', 'old_name.go', 'new_name.go')
+            (repo / 'changed.go').write_text('package p\n')
+            git('add', 'changed.go')
+            git('commit', '-m', 'candidate')
+            capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, env={**os.environ, 'REVIEW_BASE': base, 'REVIEW_PREDECESSOR_COMMIT': pred}, check=True, capture_output=True, text=True)
+            scope = json.loads(capture.stdout)
+            scope_file = root / 'scope.json'
+            scope_file.write_text(capture.stdout)
+            identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
+            body = root / 'body.txt'
+            body.write_text('Scope: all changed files and callers were inspected in the candidate. Findings: one confirmed blocker. VERDICT: FAIL')
+            for idx, (primary, related) in enumerate([
+                ('dep.go', []),
+                ('removed.go', ['dep.go']),
+                ('old_name.go', ['new_name.go']),
+                ('temp.go', ['changed.go']),
+            ]):
+                with self.subTest(primary=primary, related=related):
+                    finding = {'file': primary, 'line': 1, 'severity': 'blocker', 'rule': 'BUG', 'summary': 'bad', 'diagnosis': 'wrong', 'impact': 'bad result', 'evidence': 'observed', 'related_files': related}
+                    angles = {label: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': scope['changed_files'], 'findings': [finding] if label == 'a' else []} for label in 'abcdef'}
+                    decision = {**finding, 'origin': 'a', 'finding_id': 'F-1', 'disposition': 'open', 'reason': 'confirmed'}
+                    decisions = {'review_contract_version': 3, 'candidate_identity': identity, 'findings': [decision]}
+                    angle_file, decision_file = root / f'angles-{idx}.json', root / f'decisions-{idx}.json'
+                    angle_file.write_text(json.dumps(angles)); decision_file.write_text(json.dumps(decisions))
+                    result = subprocess.run([sys.executable, str(HERE / 'adaptive_review.py'), 'write-report', '--body-file', str(body),
+                        '--project-root', str(repo), '--source-root', str(repo), '--review-output-path', str(root / f'report-{idx}.md'),
+                        '--runner-mode', 'dispatched-six-angle', '--specialists-completed', '6', '--consolidator-completed', 'true', '--fallback-reason', 'host dispatch',
+                        '--base-commit', scope['base_commit'], '--diff-path', scope['diff_path'], '--verdict', 'FAIL',
+                        '--scope-file', str(scope_file), '--angle-results', str(angle_file), '--review-decisions', str(decision_file)],
+                        capture_output=True, text=True)
+                    metadata = json.loads(result.stdout)
+                    self.assertEqual(metadata['verdict'], 'FAIL', result.stdout + result.stderr)
+                    self.assertEqual(result.returncode, 0)

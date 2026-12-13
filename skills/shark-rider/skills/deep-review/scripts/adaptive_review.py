@@ -618,6 +618,11 @@ def _angle_findings(name, result, scope):
             raise ValueError(f"angle {name} has malformed finding")
         if result["review_contract_version"] == 3:
             _validate_finding_scope(finding)
+    if result["review_contract_version"] == 3 and findings:
+        try:
+            _resolve_finding_paths(findings, scope)
+        except ValueError as exc:
+            raise ValueError(f"angle {name}: {exc}") from exc
     return findings
 
 
@@ -663,6 +668,69 @@ def _validate_finding_scope(finding):
     _check_reviewed_files([finding.get("file"), *finding["related_files"]], [])
     if len(set(finding["related_files"])) != len(finding["related_files"]):
         raise ValueError("related_files contains duplicate paths")
+
+
+_FINDING_OID_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
+
+
+def _finding_scope_trees(scope):
+    candidate_tree = scope.get("candidate_tree")
+    base_commit = scope.get("base_commit")
+    if not isinstance(candidate_tree, str) or not _FINDING_OID_RE.fullmatch(candidate_tree):
+        raise ValueError("invalid candidate identity for finding scope")
+    trees = [candidate_tree]
+    if base_commit is not None:
+        if not isinstance(base_commit, str) or not _FINDING_OID_RE.fullmatch(base_commit):
+            raise ValueError("invalid candidate identity for finding scope")
+        if base_commit not in trees:
+            trees.append(base_commit)
+    delta = scope.get("successor_delta")
+    if delta is not None:
+        if not isinstance(delta, dict):
+            raise ValueError("invalid candidate identity for finding scope")
+        pred = delta.get("predecessor_tree") or delta.get("predecessor_commit")
+        if not isinstance(pred, str) or not _FINDING_OID_RE.fullmatch(pred):
+            raise ValueError("invalid candidate identity for finding scope")
+        if pred not in trees:
+            trees.append(pred)
+    return trees
+
+
+def _ls_tree_paths(root, tree_ish, unresolved):
+    has_surrogate = any(any(0xDC80 <= ord(ch) <= 0xDCFF for ch in path) for path in unresolved)
+    cmd = ["git", "-c", "core.fsmonitor=false", "--literal-pathspecs", "-C", str(root), "ls-tree", "-rz", "--full-tree", tree_ish]
+    if not has_surrogate:
+        cmd.extend(["--", *unresolved])
+    try:
+        out = run_bounded_git(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"unable to resolve finding paths in {tree_ish}") from exc
+    entries = set()
+    for record in out.split(b"\x00"):
+        if not record:
+            continue
+        _, sep, path_bytes = record.partition(b"\t")
+        if not sep or not path_bytes:
+            raise ValueError(f"invalid git tree entry in {tree_ish}")
+        entries.add(path_bytes.decode("utf-8", "surrogateescape"))
+    return entries
+
+
+def _resolve_finding_paths(findings, scope):
+    unique = sorted({path for finding in findings for path in (finding["file"], *finding["related_files"])})
+    if not unique:
+        return
+    root = scope.get("project_root")
+    if root is None:
+        return
+    unresolved = unique
+    for tree_ish in _finding_scope_trees(scope):
+        if not unresolved:
+            return
+        present = _ls_tree_paths(root, tree_ish, unresolved)
+        unresolved = [path for path in unresolved if path not in present]
+    if unresolved:
+        raise ValueError(f"finding path {json.dumps(unresolved[0])} does not resolve in bound Git scope")
 
 
 def _valid_site(item):
@@ -791,8 +859,11 @@ def validate_review_decisions(decisions: object, scope: dict[str, object], raw_f
         raise ValueError("review decisions require a findings array")
     version = decisions["review_contract_version"]
     if version == 3:
-        for finding in [*findings, *raw_findings]:
+        all_findings = [*findings, *raw_findings]
+        for finding in all_findings:
             _validate_finding_scope(finding)
+        if all_findings:
+            _resolve_finding_paths(all_findings, scope)
     by_key = _index_decisions(findings, verdict, require_reviewed_files)
     _check_raw_findings(raw_findings, by_key, verdict, version)
     if verdict.upper() == "PASS-WITH-TRIAGE" and not any(

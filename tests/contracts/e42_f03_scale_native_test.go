@@ -29,7 +29,7 @@ const source = fs.readFileSync(process.argv[2], 'utf8');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const s = input.scope, preview = input.preview;
 const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',source.slice(source.indexOf('// ─── Args')));
-const args = {diff_path:'/tmp/diff', skill_dir:process.env.DEEP_REVIEW_SKILL_DIR, entity_type:'bug',
+const args = {diff_path:'/tmp/diff', skill_dir:process.env.DEEP_REVIEW_SKILL_DIR, project_root:s.project_root, base_commit:s.base_commit, entity_type:'bug',
   candidate_commit:s.candidate_commit, candidate_tree:s.candidate_tree, diff_sha256:s.diff_sha256,
   repair_plan_sha256:s.repair_plan_sha256, changed_files:s.changed_files, successor_delta:s.successor_delta,
   review_preview:preview, capture_binding:input.binding, review_assignments:input.assignments, review_preview_required:true,

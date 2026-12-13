@@ -38,8 +38,19 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 	if err != nil {
 		return event, err
 	}
-	event.complete, event.findings = true, packet.Findings
-	event.fresh, event.angleFindings = map[string]bool{}, map[activeFindingKey]bool{}
+	if err := resolveV3PacketFindingPaths(ctx, req, pred.scope, packet.Findings, pred.angles); err != nil {
+		return event, err
+	}
+	return populateCompleteActiveReviewEvent(req, pred, packet.Findings)
+}
+
+func populateCompleteActiveReviewEvent(req gatepersist.Request, pred *bugPredecessor, findings []bugReviewDecision) (activeReviewEvent, error) {
+	event := activeReviewEvent{
+		complete:      true,
+		findings:      findings,
+		fresh:         map[string]bool{},
+		angleFindings: map[activeFindingKey]bool{},
+	}
 	indexes := make(map[*bugPredecessor]map[string]reviewInspectionIndex)
 	for _, path := range pred.angles["a"].ReviewedFiles {
 		event.fresh[path] = allAnglesInspected(indexes, pred, path)
@@ -58,6 +69,11 @@ func collectActiveAngleFindings(event *activeReviewEvent, pred *bugPredecessor) 
 			key := activeFindingKey{path: string(finding.File), rule: finding.Rule}
 			if !validReviewGitPath(key.path) || key.rule == "" {
 				return fmt.Errorf("unknown angle finding identity")
+			}
+			if angle.ReviewContractVersion == 3 {
+				if _, err := findingRelatedPaths(finding.RelatedFiles); err != nil {
+					return fmt.Errorf("%w: %w", errReviewUnknownScope, err)
+				}
 			}
 			event.angleFindings[key] = true
 		}

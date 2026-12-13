@@ -75,7 +75,8 @@ func tc004PrepareHostReview(t *testing.T) *tc004HostReview {
 	t.Helper()
 	h := &tc004HostReview{f: prepareTC001CompleteReview(t), unaffected: "unaffected.go"}
 	require.NoError(t, os.WriteFile(filepath.Join(h.f.project, h.unaffected), []byte("package p\n"), 0600))
-	commitCC044Files(t, h.f.project, h.unaffected)
+	require.NoError(t, os.WriteFile(filepath.Join(h.f.project, "impact.go"), []byte("package p\n"), 0600))
+	commitCC044Files(t, h.f.project, h.unaffected, "impact.go")
 	tc004PauseWorkflow(t, h.f)
 	h.f.shark("release", "B001", "--session", "fixture-session")
 	require.NoError(t, os.WriteFile(filepath.Join(h.f.project, "candidate.go"), []byte("package p\n// first\n"), 0600))

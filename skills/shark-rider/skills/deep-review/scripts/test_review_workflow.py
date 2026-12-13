@@ -436,21 +436,55 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>proc
 
     def test_v3_finding_scope_and_mixed_versions_fail_closed(self):
         harness = r'''
-const fs = require('fs'), src = fs.readFileSync(process.argv[1], 'utf8');
+const fs = require('fs'), cp = require('child_process'), path = require('path');
+const src = fs.readFileSync(process.argv[1], 'utf8');
 const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
-const mode=process.argv[2], plan='a'.repeat(64), identity={commit:'c',tree:'t',diff_sha256:'d',repair_plan_sha256:plan};
-const args={diff_path:'d',skill_dir:'s',candidate_commit:'c',candidate_tree:'t',diff_sha256:'d',repair_plan_sha256:plan,changed_files:['a.go'],entity_type:'bug',repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]}};
-const finding={file:'a.go',line:1,severity:'blocker',rule:'BUG',summary:'bad',diagnosis:'wrong',impact:'bad',evidence:'observed',related_files:['lib.go']};
+const mode=process.argv[2], repo=process.argv[3], plan='a'.repeat(64);
+const git = (...a) => cp.execFileSync('git', ['-c','user.name=T','-c','user.email=t@e.invalid','-c','commit.gpgsign=false','-C',repo,...a], {encoding:'utf8'}).trim();
+const base=git('rev-parse','main'), pred=git('rev-parse','pred'), commit=git('rev-parse','HEAD'), tree=git('rev-parse','HEAD^{tree}');
+const identity={commit,tree,diff_sha256:'d',repair_plan_sha256:plan};
+const args={diff_path:'d',skill_dir:'s',project_root:repo,base_commit:base,candidate_commit:commit,candidate_tree:tree,diff_sha256:'d',repair_plan_sha256:plan,changed_files:['a.go'],entity_type:'bug',successor_delta:{predecessor_commit:pred,changed_files:['a.go']},repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]}};
+const scopeByMode = {
+  'valid': {file:'a.go', related:['lib.go']},
+  'deleted-base': {file:'removed.go', related:['lib.go']},
+  'deleted-pred': {file:'temp.go', related:['a.go']},
+  'unknown-primary': {file:'unresolved-review-path.go', related:[]},
+  'unknown-related': {file:'a.go', related:['unresolved-review-path.go']},
+};
+const sel = scopeByMode[mode] || scopeByMode['valid'];
+const finding={file:sel.file,line:1,severity:'blocker',rule:'BUG',summary:'bad',diagnosis:'wrong',impact:'bad',evidence:'observed',related_files:sel.related};
 const agent=async (_,opt)=>{
- if(opt.label==='consolidator') return {report:'Scope: all changed files and their callers inspected. Findings: a confirmed defect remains. VERDICT: FAIL',decisions:{review_contract_version:mode==='mixed-decision'?2:3,candidate_identity:identity,findings:[{...finding,related_files:mode==='mismatch'?[]:['lib.go'],origin:'a',finding_id:'F-1',disposition:'open',reason:'confirmed'}]}};
+ if(opt.label==='consolidator') return {report:'Scope: all changed files and their callers inspected. Findings: a confirmed defect remains. VERDICT: FAIL',decisions:{review_contract_version:mode==='mixed-decision'?2:3,candidate_identity:identity,findings:[{...finding,related_files:mode==='mismatch'?[]:sel.related,origin:'a',finding_id:'F-1',disposition:'open',reason:'confirmed'}]}};
  const label=opt.label[0].toLowerCase(), item={...finding}; if(mode==='missing') delete item.related_files;
  return {review_contract_version:mode==='mixed-angle' && label==='b'?2:3,candidate_identity:identity,reviewed_files:['a.go'],findings:label==='a'?[item]:[]};
 };
 run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>process.stdout.write(JSON.stringify(x)));
 '''
-        def run(mode):
-            return json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), mode], text=True))
-        self.assertEqual(run('valid')['runner_mode'], 'canonical-six-angle')
-        for mode in ('mismatch', 'missing', 'mixed-angle', 'mixed-decision'):
-            with self.subTest(mode=mode):
-                self.assertEqual(run(mode)['runner_mode'], 'incomplete')
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a], text=True).strip()
+            git('init', '-b', 'main')
+            (repo / 'lib.go').write_text('package p\n')
+            (repo / 'removed.go').write_text('package p\n')
+            git('add', 'lib.go', 'removed.go')
+            git('commit', '-m', 'base')
+            git('branch', 'pred')
+            git('checkout', '-q', 'pred')
+            (repo / 'temp.go').write_text('package p\n')
+            git('add', 'temp.go')
+            git('commit', '-m', 'pred')
+            git('checkout', '-q', '-b', 'candidate')
+            git('rm', '-q', 'removed.go', 'temp.go')
+            (repo / 'a.go').write_text('package p\n')
+            git('add', 'a.go')
+            git('commit', '-m', 'candidate')
+            def run(mode):
+                return json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), mode, str(repo)], text=True))
+            for mode in ('valid', 'deleted-base', 'deleted-pred'):
+                with self.subTest(mode=mode):
+                    self.assertEqual(run(mode)['runner_mode'], 'canonical-six-angle')
+            for mode in ('mismatch', 'missing', 'mixed-angle', 'mixed-decision', 'unknown-primary', 'unknown-related'):
+                with self.subTest(mode=mode):
+                    self.assertEqual(run(mode)['runner_mode'], 'incomplete')

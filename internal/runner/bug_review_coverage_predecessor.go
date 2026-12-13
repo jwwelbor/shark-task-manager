@@ -29,7 +29,7 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 	if err := c.verifyFailedPredecessor(ctx, prior, meta, entry); err != nil {
 		return nil, err
 	}
-	impacts, err := predecessorFindingImpacts(prior)
+	impacts, err := predecessorFindingImpacts(ctx, prior)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 	if err := verifyCoverageReceipt(ctx, prior, true); err != nil {
 		return nil, err
 	}
-	impacts, err := predecessorFindingImpacts(prior)
+	impacts, err := predecessorFindingImpacts(ctx, prior)
 	if err != nil {
 		return nil, err
 	}
