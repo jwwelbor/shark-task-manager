@@ -27,14 +27,44 @@ func proveNoProjectRepository(ctx context.Context, dir string, gitErr error) err
 	return checkRepositoryMarkers(dir, gitErr)
 }
 
+// gitDiscoveryEnv lists Git environment variables that affect repository
+// discovery, object/index/worktree location, or configuration sources and
+// could cause git rev-parse to misreport a repository as absent.
+var gitDiscoveryEnv = map[string]bool{
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+	"GIT_CEILING_DIRECTORIES":          true,
+	"GIT_COMMON_DIR":                   true,
+	"GIT_CONFIG":                       true,
+	"GIT_CONFIG_COUNT":                 true,
+	"GIT_CONFIG_GLOBAL":                true,
+	"GIT_CONFIG_NOSYSTEM":              true,
+	"GIT_CONFIG_PARAMETERS":            true,
+	"GIT_CONFIG_SYSTEM":                true,
+	"GIT_DIR":                          true,
+	"GIT_DISCOVERY_ACROSS_FILESYSTEM":  true,
+	"GIT_GRAFT_FILE":                   true,
+	"GIT_IMPLICIT_WORK_TREE":           true,
+	"GIT_INDEX_FILE":                   true,
+	"GIT_NO_REPLACE_OBJECTS":           true,
+	"GIT_OBJECT_DIRECTORY":             true,
+	"GIT_PREFIX":                       true,
+	"GIT_REPLACE_REF_BASE":             true,
+	"GIT_SHALLOW_FILE":                 true,
+	"GIT_TEST_ASSUME_DIFFERENT_OWNER":  true,
+	"GIT_WORK_TREE":                    true,
+}
+
+func isGitDiscoveryEnv(name string) bool {
+	if gitDiscoveryEnv[name] {
+		return true
+	}
+	return strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_")
+}
+
 func checkDiscoveryEnvironment(gitErr error) error {
 	for _, item := range os.Environ() {
 		name, value, _ := strings.Cut(item, "=")
-		if !strings.HasPrefix(name, "GIT_") || value == "" {
-			continue
-		}
-		// Pager settings cannot alter repository discovery.
-		if name == "GIT_PAGER" {
+		if value == "" || !isGitDiscoveryEnv(name) {
 			continue
 		}
 		// The fixture and normal deployment may explicitly disable global config.

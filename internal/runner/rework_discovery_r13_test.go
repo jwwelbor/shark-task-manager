@@ -85,3 +85,47 @@ func TestB092_R13_RepositoryAbsenceFailsOnAmbiguity(t *testing.T) {
 	require.NoError(t, os.WriteFile(ordinaryFile, []byte("x"), 0600))
 	require.Error(t, proveNoProjectRepository(context.Background(), ordinaryFile, exit))
 }
+
+func TestB124_OnlyDiscoveryVariablesBlockAbsenceProof(t *testing.T) {
+	isolateGit(t)
+	dir := t.TempDir()
+	exit := exec.Command("sh", "-c", "exit 128").Run()
+	require.Error(t, exit)
+
+	allowed := []struct{ name, val string }{
+		{"GIT_EDITOR", "true"},
+		{"GIT_SEQUENCE_EDITOR", "true"},
+		{"GIT_AUTHOR_NAME", "tester"},
+		{"GIT_COMMITTER_EMAIL", "t@example.com"},
+		{"GIT_TERMINAL_PROMPT", "0"},
+		{"GIT_ASKPASS", "/bin/true"},
+		{"GIT_SSH_COMMAND", "ssh"},
+		{"GIT_TRACE", "0"},
+		{"GIT_PAGER", "cat"},
+	}
+	for _, tc := range allowed {
+		t.Run("allows/"+tc.name, func(t *testing.T) {
+			t.Setenv(tc.name, tc.val)
+			require.NoError(t, proveNoProjectRepository(context.Background(), dir, exit))
+		})
+	}
+
+	blocked := []struct{ name, val string }{
+		{"GIT_DIR", filepath.Join(dir, ".git")},
+		{"GIT_WORK_TREE", dir},
+		{"GIT_COMMON_DIR", filepath.Join(dir, "common")},
+		{"GIT_CEILING_DIRECTORIES", dir},
+		{"GIT_DISCOVERY_ACROSS_FILESYSTEM", "1"},
+		{"GIT_CONFIG_PARAMETERS", "'core.worktree=/tmp'"},
+		{"GIT_CONFIG_COUNT", "1"},
+		{"GIT_CONFIG_KEY_0", "core.worktree"},
+		{"GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig")},
+		{"GIT_INDEX_FILE", filepath.Join(dir, "index")},
+	}
+	for _, tc := range blocked {
+		t.Run("blocks/"+tc.name, func(t *testing.T) {
+			t.Setenv(tc.name, tc.val)
+			require.Error(t, proveNoProjectRepository(context.Background(), dir, exit))
+		})
+	}
+}
