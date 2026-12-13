@@ -223,6 +223,8 @@ For every finding, label it:
 
 The host is responsible for routing every entry in `non_blockers_to_triage` through the triage skill's decision tree (fix-now gate, duplicate search, type classification) before creating any entity — severity ("non-blocker") is not entity type. The fix-now gate may resolve a finding in place with no entity created at all; that counts as triaged. Only findings the decision tree resolves as a maintainability/performance/architectural cost that can safely wait become tech-debt; others may become a bug, task, question, or change instead. Apply the triage skill's unattended review disposition procedure for host authority, verification and parent escalation. Keep delivery pending until every actionable fingerprint has a verified disposition.
 
+**Ordinary-use reachability & severity proportionality.** Do not mark an issue a **Blocker** when triggering it requires rare, contrived, or self-inflicted misuse outside ordinary user or caller workflows (such as forcing ignored files, corrupting git internals, or combining unsupported debug hooks), provided ordinary hot-path execution remains intact and does not silently corrupt shared state, violate security/access controls, or misreport a passing gate. Retain such contrived edge cases as **Non-blocker** findings (with concrete evidence of the narrow trigger) so the host routes them through the triage skill's decision tree rather than blocking delivery.
+
 **Stable fingerprint.** Compute `fingerprint` for every `non_blockers_to_triage` entry from inputs that survive a line-number shift across review rounds: the file path relative to the repo root, the `rule` category, and a short normalized slug of the finding's defect (lowercase, non-alphanumeric collapsed to `-`, e.g. `dry-duplicated-catch-block`) — never the raw line number, which drifts. Format: `<relative_file_path>#<rule>#<slug>`. The triage skill's duplicate search (Step 3 of its own decision tree) checks existing entities for this exact string before creating a new one; if found, it links/updates that entity instead of filing a second one for the same recurring finding.
 
 ## Required output structure (report content)
@@ -317,6 +319,7 @@ For the full report skeleton, see `../context/code-review-reference.md`.
 - Missing nice-to-have test cases (triage instead).
 - **File-organization preferences** that no resolved limit requires (e.g., "group these tests by theme"). Route through the triage skill's decision tree only if there is concrete maintainability impact; otherwise drop entirely.
 - **Micro-style preferences on tiny static-data paths** — e.g., a single sync `Path.read_text()` for a small static prompt file inside an `async def`. Async-purity / hot-path rules apply on hot paths; without concrete impact, omit the preference.
+- **Contrived or non-ordinary misuse edge cases** outside normal caller/operator workflows when ordinary hot-path behavior is sound, no security/invariant boundary is broken, and no silent state corruption or false gate pass occurs (label as **Non-blocker** so it routes through the triage skill's decision tree instead).
 
 ### Always prefer:
 

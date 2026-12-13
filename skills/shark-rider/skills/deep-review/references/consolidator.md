@@ -54,6 +54,8 @@ Default to PLAUSIBLE for realistic runtime scenarios. Only REFUTE when the code 
 
 **Do NOT refute on current-caller-reachability grounds.** A missing guard on an *exported* / public function, or missing shape-validation at a deserialization / external-input boundary (`JSON.parse`, file import, request body), is **not** "impossible" merely because every *present* caller happens to pass a valid value — future callers are unconstrained and the boundary is real. Retain these findings only when concrete user, behavior, invariant, security, documented-standard or maintenance impact is evidenced; otherwise omit preference-only feedback. REFUTE is reserved for findings the code makes *logically* impossible (the guard already exists, or the branch is unreachable by construction), not findings that merely have no triggering caller today.
 
+**Ordinary-use reachability & severity proportionality.** Distinguish *logical impossibility* (`REFUTED`) from *practical severity* (`Non-blocker`): retain an edge-case finding whose trigger requires rare, contrived, or self-inflicted misuse outside ordinary caller/operator workflows when hot-path behavior is intact and no security boundary, silent state corruption, or false gate pass is involved, but downgrade it to **Non-blocker** (documenting the narrow contrived trigger) rather than blocking delivery.
+
 ## Step 4: Impact-based finding admission and triage
 
 A retained finding must name an affected user/caller, behavior, invariant, documented standard or maintenance operation; state its concrete consequence; and cite evidence. Omit preference-only comments. Preserve the original blocker and refutation evidence when withdrawn. Under the authorized report-only downgrade disposition, record the explanation with zero source edits and zero tracker writes. Substantive surviving findings continue through normal triage.
@@ -66,6 +68,8 @@ Read the craft rubric (`shark skill get quality context/craft-rubric.md` or the 
 | **Non-blocker** | Evidence-backed craft issue with an identifiable user, behavior, invariant, documented-standard or maintenance effect that does not violate a hard contract, including a limit finding that the rubric's Severity table rates a non-blocker |
 
 The host routes each actionable non-blocker through the triage decision tree. A withdrawn/refuted blocker is not an actionable non-blocker and is not triaged.
+
+Downgrade valid but contrived or non-ordinary misuse edge cases (where hot-path execution is intact without security, silent state corruption, or false gate-pass consequences) from **Blocker** to **Non-blocker** so the host routes them through the triage skill's decision tree instead of blocking delivery.
 
 **Stable fingerprint.** Compute a fingerprint for every actionable non-blocker from the relative file path, rule category and normalized defect slug; do not include a line number.
 
