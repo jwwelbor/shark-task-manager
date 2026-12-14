@@ -48,39 +48,64 @@ func buildSuccessorObligations(scope bugCandidateScope, delta *bugSuccessorDelta
 	return successorObligations{delta: delta, effectiveChanged: effective, extra: extra, required: required}
 }
 
+type successorDeltaTarget struct {
+	commit, tree string
+	changed      []string
+}
+
+func successorDeltaTargets(delta *bugSuccessorDelta) []successorDeltaTarget {
+	if delta == nil {
+		return nil
+	}
+	targets := make([]successorDeltaTarget, 0, 1+len(delta.AdditionalPredecessors))
+	targets = append(targets, successorDeltaTarget{commit: delta.PredecessorCommit, tree: delta.PredecessorTree, changed: delta.ChangedFiles})
+	for _, extra := range delta.AdditionalPredecessors {
+		targets = append(targets, successorDeltaTarget{commit: extra.PredecessorCommit, tree: extra.PredecessorTree, changed: extra.ChangedFiles})
+	}
+	return targets
+}
+
 func resolveSuccessorObligations(ctx context.Context, req gatepersist.Request, scope bugCandidateScope) (successorObligations, error) {
 	delta, err := decodeBugSuccessorDelta(scope)
 	if err != nil || delta == nil {
 		return buildSuccessorObligations(scope, delta, nil), err
 	}
-	changed := append([]string(nil), delta.ChangedFiles...)
-	if !hasSuccessorRepoContext(req, scope) {
-		return buildSuccessorObligations(scope, delta, changed), nil
+	targets := successorDeltaTargets(delta)
+	var changed []string
+	for _, target := range targets {
+		changed = append(changed, target.changed...)
 	}
-	startObj, endObj := successorGitEndpoints(scope, delta)
-	if startObj == "" || endObj == "" {
-		return buildSuccessorObligations(scope, delta, changed), fmt.Errorf("successor comparison identity unavailable")
+	if !hasSuccessorRepoContext(req, scope) {
+		return buildSuccessorObligations(scope, delta, uniqueOrderedPaths(changed)), nil
 	}
 	repo, err := successorRenameRepo(ctx, req, scope)
 	if err != nil {
-		return buildSuccessorObligations(scope, delta, changed), err
+		return buildSuccessorObligations(scope, delta, uniqueOrderedPaths(changed)), err
 	}
-	renames, err := readCachedRenameSources(ctx, repo, startObj, endObj)
-	if err != nil {
-		return buildSuccessorObligations(scope, delta, changed), err
+	resolved := make([]string, 0, len(changed))
+	for _, target := range targets {
+		startObj, endObj := successorTargetEndpoints(scope, target)
+		if startObj == "" || endObj == "" {
+			return buildSuccessorObligations(scope, delta, uniqueOrderedPaths(changed)), fmt.Errorf("successor comparison identity unavailable")
+		}
+		renames, err := readCachedRenameSources(ctx, repo, startObj, endObj)
+		if err != nil {
+			return buildSuccessorObligations(scope, delta, uniqueOrderedPaths(changed)), err
+		}
+		resolved = append(resolved, target.changed...)
+		resolved = append(resolved, renamedSourcePaths(target.changed, renames)...)
 	}
-	changed = append(changed, renamedSourcePaths(changed, renames)...)
-	return buildSuccessorObligations(scope, delta, changed), nil
+	return buildSuccessorObligations(scope, delta, uniqueOrderedPaths(resolved)), nil
 }
 
 func hasSuccessorRepoContext(req gatepersist.Request, scope bugCandidateScope) bool {
 	return req.EvidenceRoot != "" || req.RunDir != "" || (scope.Source != nil && scope.Source.SourceRoot != "") || scope.ProjectRoot != ""
 }
 
-func successorGitEndpoints(scope bugCandidateScope, delta *bugSuccessorDelta) (string, string) {
-	startObj := delta.PredecessorTree
+func successorTargetEndpoints(scope bugCandidateScope, target successorDeltaTarget) (string, string) {
+	startObj := target.tree
 	if !validGitHash(startObj) {
-		startObj = delta.PredecessorCommit
+		startObj = target.commit
 	}
 	endObj := scope.CandidateTree
 	if !validGitHash(endObj) {

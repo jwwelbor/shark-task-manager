@@ -86,6 +86,19 @@ func validateCapturePredecessor(receipt *gaterun.CaptureReceipt, scope bugCandid
 	if delta == nil || delta.PredecessorCommit != commit || delta.PredecessorTree != tree {
 		return fmt.Errorf("capture predecessor does not match successor comparison")
 	}
+	return validateAdditionalCaptureComparisons(receipt, delta)
+}
+
+func validateAdditionalCaptureComparisons(receipt *gaterun.CaptureReceipt, delta *bugSuccessorDelta) error {
+	if len(delta.AdditionalPredecessors) != len(receipt.AdditionalComparisons) {
+		return fmt.Errorf("capture additional comparisons do not match successor delta")
+	}
+	for i, ref := range receipt.AdditionalComparisons {
+		extra := delta.AdditionalPredecessors[i]
+		if extra.PredecessorCommit != ref.Commit || extra.PredecessorTree != ref.Tree {
+			return fmt.Errorf("capture intermediate comparison does not match successor delta")
+		}
+	}
 	return nil
 }
 

@@ -10,36 +10,45 @@ import (
 // CaptureReceipt is created by the parent before dispatch. Result identity is
 // bound later by the independently parent-authored review coverage receipt.
 type CaptureReceipt struct {
-	Version              int    `json:"version"`
-	RunID                string `json:"run_id"`
-	EntityKey            string `json:"entity_key"`
-	EntityType           string `json:"entity_type"`
-	SessionID            string `json:"session_id"`
-	Gate                 string `json:"gate"`
-	SourceStatus         string `json:"source_status"`
-	SourceRoot           string `json:"source_root"`
-	CandidateRoot        string `json:"candidate_root"`
-	SourceCommit         string `json:"source_commit"`
-	CandidateCommit      string `json:"candidate_commit"`
-	CandidateTree        string `json:"candidate_tree"`
-	Baseline             string `json:"baseline"`
-	PlanDigest           string `json:"plan_digest"`
-	ScopeDigest          string `json:"scope_digest"`
-	PathsDigest          string `json:"paths_digest"`
-	IndexDigest          string `json:"index_digest"`
-	InventoryDigest      string `json:"inventory_digest"`
-	UnitsDigest          string `json:"units_digest,omitempty"`
-	SelectionExplicit    bool   `json:"selection_explicit,omitempty"`
-	PredecessorRun       string `json:"predecessor_run,omitempty"`
-	PredecessorOperation string `json:"predecessor_operation,omitempty"`
-	PredecessorCommit    string `json:"predecessor_commit,omitempty"`
-	PredecessorTree      string `json:"predecessor_tree,omitempty"`
-	PredecessorSource    string `json:"predecessor_source,omitempty"`
-	ComparisonRun        string `json:"comparison_run,omitempty"`
-	ComparisonOperation  string `json:"comparison_operation,omitempty"`
-	ComparisonCommit     string `json:"comparison_commit,omitempty"`
-	ComparisonTree       string `json:"comparison_tree,omitempty"`
-	ComparisonSource     string `json:"comparison_source,omitempty"`
+	Version               int                    `json:"version"`
+	RunID                 string                 `json:"run_id"`
+	EntityKey             string                 `json:"entity_key"`
+	EntityType            string                 `json:"entity_type"`
+	SessionID             string                 `json:"session_id"`
+	Gate                  string                 `json:"gate"`
+	SourceStatus          string                 `json:"source_status"`
+	SourceRoot            string                 `json:"source_root"`
+	CandidateRoot         string                 `json:"candidate_root"`
+	SourceCommit          string                 `json:"source_commit"`
+	CandidateCommit       string                 `json:"candidate_commit"`
+	CandidateTree         string                 `json:"candidate_tree"`
+	Baseline              string                 `json:"baseline"`
+	PlanDigest            string                 `json:"plan_digest"`
+	ScopeDigest           string                 `json:"scope_digest"`
+	PathsDigest           string                 `json:"paths_digest"`
+	IndexDigest           string                 `json:"index_digest"`
+	InventoryDigest       string                 `json:"inventory_digest"`
+	UnitsDigest           string                 `json:"units_digest,omitempty"`
+	SelectionExplicit     bool                   `json:"selection_explicit,omitempty"`
+	PredecessorRun        string                 `json:"predecessor_run,omitempty"`
+	PredecessorOperation  string                 `json:"predecessor_operation,omitempty"`
+	PredecessorCommit     string                 `json:"predecessor_commit,omitempty"`
+	PredecessorTree       string                 `json:"predecessor_tree,omitempty"`
+	PredecessorSource     string                 `json:"predecessor_source,omitempty"`
+	ComparisonRun         string                 `json:"comparison_run,omitempty"`
+	ComparisonOperation   string                 `json:"comparison_operation,omitempty"`
+	ComparisonCommit      string                 `json:"comparison_commit,omitempty"`
+	ComparisonTree        string                 `json:"comparison_tree,omitempty"`
+	ComparisonSource      string                 `json:"comparison_source,omitempty"`
+	AdditionalComparisons []CaptureComparisonRef `json:"additional_comparisons,omitempty"`
+}
+
+type CaptureComparisonRef struct {
+	RunID           string `json:"run_id"`
+	OperationDigest string `json:"operation_digest"`
+	Commit          string `json:"commit"`
+	Tree            string `json:"tree"`
+	SourceCommit    string `json:"source_commit"`
 }
 
 func (c CaptureReceipt) validate() error {
@@ -146,7 +155,21 @@ func (c CaptureReceipt) validComparison() bool {
 		return false
 	}
 	if c.ComparisonRun != "" && c.PredecessorRun != "" {
-		return c.ComparisonCommit == c.PredecessorCommit && c.ComparisonTree == c.PredecessorTree
+		if c.ComparisonCommit != c.PredecessorCommit || c.ComparisonTree != c.PredecessorTree {
+			return false
+		}
+	}
+	return c.validAdditionalComparisons()
+}
+
+func (c CaptureReceipt) validAdditionalComparisons() bool {
+	if len(c.AdditionalComparisons) > 0 && c.ComparisonRun == "" {
+		return false
+	}
+	for _, ref := range c.AdditionalComparisons {
+		if ref.RunID == "" || !validReceiptChainRef(ref.RunID, ref.OperationDigest, ref.Commit, ref.Tree, ref.SourceCommit) {
+			return false
+		}
 	}
 	return true
 }

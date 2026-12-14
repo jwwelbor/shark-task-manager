@@ -45,17 +45,35 @@ func retryPredecessorMatches(r *gaterun.CaptureReceipt, req parentCaptureRequest
 	} else if !matchesCaptureSeed(r, req.Predecessor) {
 		return false
 	}
-	return retryComparisonMatches(r, effectiveCaptureComparison(req))
+	return retryComparisonMatches(r, req)
 }
 
-func retryComparisonMatches(r *gaterun.CaptureReceipt, comp *reviewPredecessorSeed) bool {
+func retryComparisonMatches(r *gaterun.CaptureReceipt, req parentCaptureRequest) bool {
+	comp := effectiveCaptureComparison(req)
 	if comp == nil {
-		return r.ComparisonRun == "" && r.PredecessorRun == ""
+		return r.ComparisonRun == "" && r.PredecessorRun == "" && len(r.AdditionalComparisons) == 0
 	}
-	if r.ComparisonRun != "" {
-		return r.ComparisonRun == comp.RunID && r.ComparisonOperation == comp.OperationDigest && r.ComparisonCommit == comp.Commit && r.ComparisonTree == comp.Tree && r.ComparisonSource == comp.SourceCommit
+	return retryPrimaryComparisonMatches(r, comp) && retryAdditionalComparisonsMatch(r.AdditionalComparisons, req.AdditionalComparisons)
+}
+
+func retryPrimaryComparisonMatches(r *gaterun.CaptureReceipt, comp *reviewPredecessorSeed) bool {
+	if r.ComparisonRun == "" {
+		return matchesCaptureSeed(r, comp)
 	}
-	return matchesCaptureSeed(r, comp)
+	return r.ComparisonRun == comp.RunID && r.ComparisonOperation == comp.OperationDigest && r.ComparisonCommit == comp.Commit && r.ComparisonTree == comp.Tree && r.ComparisonSource == comp.SourceCommit
+}
+
+func retryAdditionalComparisonsMatch(got []gaterun.CaptureComparisonRef, want []*reviewPredecessorSeed) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i, ref := range got {
+		extra := want[i]
+		if ref.RunID != extra.RunID || ref.OperationDigest != extra.OperationDigest || ref.Commit != extra.Commit || ref.Tree != extra.Tree || ref.SourceCommit != extra.SourceCommit {
+			return false
+		}
+	}
+	return true
 }
 
 func retryCaptureIdentityMatches(r *gaterun.CaptureReceipt, req parentCaptureRequest, sourceRoot string) bool {

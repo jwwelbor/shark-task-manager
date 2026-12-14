@@ -14,8 +14,9 @@ import (
 var errReviewComparisonUnverified = errors.New("required predecessor comparison could not be verified")
 
 type comparisonAnchor struct {
-	required bool
-	seed     *reviewPredecessorSeed
+	required   bool
+	seed       *reviewPredecessorSeed
+	additional []*reviewPredecessorSeed
 }
 
 type comparisonFoldState struct {
@@ -23,7 +24,7 @@ type comparisonFoldState struct {
 	firstHistoryID int64
 	seen           map[int64]bool
 	required       bool
-	seed           *reviewPredecessorSeed
+	anchors        []*reviewPredecessorSeed
 	err            error
 }
 
@@ -37,19 +38,46 @@ func (s *comparisonFoldState) recordHistoryEntry(entry *models.EntityHistory) {
 	}
 }
 
-func (s *comparisonFoldState) setSeed(seed *reviewPredecessorSeed) {
-	s.required = true
-	s.seed = seed
-	s.err = nil
-}
-
 func (s *comparisonFoldState) fail(err error) {
 	s.required = true
-	s.seed = nil
+	s.anchors = nil
 	s.err = err
 }
 
-// latestComparisonAnchor returns the verified comparison predecessor anchor from
+func (s *comparisonFoldState) anchorsForBaseline(baseline string) []*reviewPredecessorSeed {
+	var matching []*reviewPredecessorSeed
+	for _, anchor := range s.anchors {
+		if anchor != nil && anchor.Baseline == baseline {
+			matching = append(matching, anchor)
+		}
+	}
+	return matching
+}
+
+func (s *comparisonFoldState) replaceBaselineAnchors(baseline string, next []*reviewPredecessorSeed) {
+	kept := make([]*reviewPredecessorSeed, 0, len(s.anchors)+len(next))
+	for _, anchor := range s.anchors {
+		if anchor != nil && anchor.Baseline != baseline {
+			kept = append(kept, anchor)
+		}
+	}
+	kept = append(kept, next...)
+	s.anchors = kept
+	s.required = len(s.anchors) > 0
+	s.err = nil
+}
+
+func (s *comparisonFoldState) appendBaselineAnchor(seed *reviewPredecessorSeed) {
+	for _, existing := range s.anchors {
+		if existing != nil && existing.Baseline == seed.Baseline && existing.Commit == seed.Commit && existing.Tree == seed.Tree {
+			return
+		}
+	}
+	s.anchors = append(s.anchors, seed)
+	s.required = true
+}
+
+// latestComparisonAnchor returns the verified comparison predecessor anchor(s) from
 // the single active-history fold. Force transitions void carry eligibility in
 // latestReviewSeed, never comparison obligations.
 func (c *bugCredit) latestComparisonAnchor(ctx context.Context, req gatepersist.Request, baseline string) (comparisonAnchor, error) {
@@ -66,10 +94,11 @@ func (c *bugCredit) latestComparisonAnchor(ctx context.Context, req gatepersist.
 	if comp.err != nil {
 		return comparisonAnchor{required: true}, comp.err
 	}
-	if !comp.required || comp.seed == nil || comp.seed.Baseline != baseline {
+	matching := comp.anchorsForBaseline(baseline)
+	if !comp.required || len(matching) == 0 {
 		return comparisonAnchor{}, nil
 	}
-	return comparisonAnchor{required: true, seed: comp.seed}, nil
+	return comparisonAnchor{required: true, seed: matching[0], additional: matching[1:]}, nil
 }
 
 func (c *bugCredit) comparisonHistoryCompleteness(b activeHistoryContext, seen map[int64]bool, comp *comparisonFoldState) error {
@@ -137,16 +166,29 @@ func (c *bugCredit) requireExpectedComparison(ctx context.Context, req gatepersi
 	if !anchor.required || anchor.seed == nil {
 		return nil
 	}
-	return matchExpectedComparisonDelta(anchor.seed, scope)
+	anchors := append([]*reviewPredecessorSeed{anchor.seed}, anchor.additional...)
+	return matchExpectedComparisonAnchors(anchors, scope)
 }
 
-func matchExpectedComparisonDelta(seed *reviewPredecessorSeed, scope bugCandidateScope) error {
+func matchExpectedComparisonAnchors(anchors []*reviewPredecessorSeed, scope bugCandidateScope) error {
+	if len(anchors) == 0 {
+		return nil
+	}
 	delta, err := decodeBugSuccessorDelta(scope)
 	if err != nil || delta == nil {
-		return fmt.Errorf("missing required predecessor comparison against %s", seed.RunID)
+		return fmt.Errorf("missing required predecessor comparison against %s", anchors[0].RunID)
 	}
-	if delta.PredecessorCommit != seed.Commit || delta.PredecessorTree != seed.Tree {
-		return fmt.Errorf("predecessor comparison does not match latest applied review %s", seed.RunID)
+	if delta.PredecessorCommit != anchors[0].Commit || delta.PredecessorTree != anchors[0].Tree {
+		return fmt.Errorf("predecessor comparison does not match latest applied review %s", anchors[0].RunID)
+	}
+	if len(delta.AdditionalPredecessors) != len(anchors)-1 {
+		return fmt.Errorf("missing required intermediate predecessor comparison")
+	}
+	for i, extra := range anchors[1:] {
+		got := delta.AdditionalPredecessors[i]
+		if got.PredecessorCommit != extra.Commit || got.PredecessorTree != extra.Tree {
+			return fmt.Errorf("intermediate predecessor comparison does not match applied review %s", extra.RunID)
+		}
 	}
 	return nil
 }
@@ -191,32 +233,42 @@ func (c *bugCredit) applyPreResumeComparisonSummary(ctx context.Context, b activ
 		return err
 	}
 	if summary.Gate == "code_review" {
+		compErr := checkPreEventComparison(&event, comp)
+		if match != nil {
+			c.historicalComparisonErr[match.ID] = compErr
+		}
 		c.recordComparisonFromAppliedReview(ctx, b.req, summary, match, state, event, comp)
 	}
 	return nil
 }
 
-func enforcePreEventComparisonOnCarry(event *activeReviewEvent, comp *comparisonFoldState) {
-	if !event.review || event.unknown || !event.complete {
-		return
+func checkPreEventComparison(event *activeReviewEvent, comp *comparisonFoldState) error {
+	if !event.review {
+		return nil
 	}
 	if comp.err != nil {
-		*event = degradedHistoricalComparisonEvent(*event, comp.err)
-		return
-	}
-	if !comp.required || comp.seed == nil {
-		return
+		return degradeUnverifiedEvent(event, comp.err)
 	}
 	scope, ok := eventReviewScope(*event)
 	if !ok {
-		*event = degradedHistoricalComparisonEvent(*event, fmt.Errorf("missing historical review scope"))
-		return
+		return degradeUnverifiedEvent(event, fmt.Errorf("missing historical review scope"))
 	}
-	if scope.BaseCommit == comp.seed.Baseline {
-		if err := matchExpectedComparisonDelta(comp.seed, scope); err != nil {
-			*event = degradedHistoricalComparisonEvent(*event, err)
-		}
+	anchors := comp.anchorsForBaseline(scope.BaseCommit)
+	if len(anchors) == 0 {
+		return nil
 	}
+	err := matchExpectedComparisonAnchors(anchors, scope)
+	if err != nil {
+		return degradeUnverifiedEvent(event, err)
+	}
+	return nil
+}
+
+func degradeUnverifiedEvent(event *activeReviewEvent, cause error) error {
+	if !event.unknown && event.complete {
+		*event = degradedHistoricalComparisonEvent(*event, cause)
+	}
+	return cause
 }
 
 func degradedHistoricalComparisonEvent(event activeReviewEvent, cause error) activeReviewEvent {
@@ -281,17 +333,16 @@ func advanceComparisonFloor(comp *comparisonFoldState, cand comparisonCandidate)
 	if comp.err != nil {
 		return
 	}
-	if !comp.required || comp.seed == nil {
-		comp.setSeed(cand.seed)
+	prior := comp.anchorsForBaseline(cand.seed.Baseline)
+	if len(prior) == 0 {
+		comp.replaceBaselineAnchors(cand.seed.Baseline, []*reviewPredecessorSeed{cand.seed})
 		return
 	}
-	if !cand.paid {
+	if cand.paid && matchExpectedComparisonAnchors(prior, cand.scope) == nil {
+		comp.replaceBaselineAnchors(cand.seed.Baseline, []*reviewPredecessorSeed{cand.seed})
 		return
 	}
-	if cand.scope.BaseCommit == comp.seed.Baseline && matchExpectedComparisonDelta(comp.seed, cand.scope) != nil {
-		return
-	}
-	comp.setSeed(cand.seed)
+	comp.appendBaselineAnchor(cand.seed)
 }
 
 func verifyParentCaptureSeed(prior gatepersist.Request, summary bugIntervalSummary, receipt *gaterun.CaptureReceipt) (*reviewPredecessorSeed, bugCandidateScope, error) {
@@ -300,8 +351,11 @@ func verifyParentCaptureSeed(prior gatepersist.Request, summary bugIntervalSumma
 		return nil, scope, fmt.Errorf("capture receipt identity mismatch")
 	}
 	scopeData, exists, err := gaterun.ReadCaptureScope(prior.RunDir)
-	if err != nil || !exists {
-		return nil, scope, fmt.Errorf("capture scope unavailable")
+	if err != nil {
+		return nil, scope, fmt.Errorf("read capture scope: %w", err)
+	}
+	if !exists {
+		return nil, scope, fmt.Errorf("capture scope is missing")
 	}
 	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return nil, scope, err

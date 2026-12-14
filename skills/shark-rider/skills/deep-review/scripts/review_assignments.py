@@ -50,7 +50,13 @@ def verify_assignments(scope, preview, receipt, run_dir):
     base_renames = rename_sources(root, scope['base_commit'], candidate)
     delta_renames = rename_sources(root, predecessor, candidate)
     delta_context = _rename_context(changed, delta_renames)
-    successor_only = list(dict.fromkeys(p for p in [*changed, *delta_context] if p not in manifest_set))
+    effective = [*changed, *delta_context]
+    for extra_delta in delta.get('additional_predecessors') or []:
+        extra_changed = extra_delta.get('changed_files', [])
+        extra_renames = rename_sources(root, extra_delta.get('predecessor_commit', candidate), candidate)
+        effective.extend(extra_changed)
+        effective.extend(_rename_context(extra_changed, extra_renames))
+    successor_only = list(dict.fromkeys(p for p in effective if p not in manifest_set))
     if ('successor_only_paths' in preview and preview.get('successor_only_paths') != successor_only) or (
         'successor_only_count' in preview and preview.get('successor_only_count') != len(successor_only)
     ):

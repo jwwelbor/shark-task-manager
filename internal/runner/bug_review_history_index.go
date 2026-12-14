@@ -36,7 +36,7 @@ func (c *bugCredit) beginEvaluation() *bugCredit {
 	local.scoped = true
 	local.historyIndex, local.historyIndexErr = nil, nil
 	local.activeHistory, local.activeHistoryErr, local.activeHistoryLoaded = nil, nil, false
-	local.comparisonState, local.comparisonErr = nil, nil
+	local.comparisonState, local.comparisonErr, local.historicalComparisonErr = nil, nil, nil
 	return &local
 }
 
@@ -47,7 +47,7 @@ func (c *bugCredit) evaluationCredit(preloaded bool) *bugCredit {
 	local := *c
 	local.historyIndex, local.historyIndexErr = nil, nil
 	local.activeHistory, local.activeHistoryErr, local.activeHistoryLoaded = nil, nil, false
-	local.comparisonState, local.comparisonErr = nil, nil
+	local.comparisonState, local.comparisonErr, local.historicalComparisonErr = nil, nil, nil
 	return &local
 }
 

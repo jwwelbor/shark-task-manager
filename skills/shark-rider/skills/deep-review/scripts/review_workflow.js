@@ -150,17 +150,22 @@ async function successorRenameSources(delta) {
 async function resolveSuccessorChangedFiles() {
   const delta = input.successor_delta
   if (!delta) return []
-  const raw = delta.changed_files === undefined ? [] : delta.changed_files
-  if (!Array.isArray(raw) || !raw.every(validGitPath)) {
-    throw new Error('successor_delta.changed_files must be an array of exact Git filenames')
+  const rawExtra = delta.additional_predecessors
+  if (rawExtra !== undefined && (!Array.isArray(rawExtra) || rawExtra.some(item => !item || typeof item !== 'object' || Array.isArray(item)))) {
+    throw new Error('successor_delta.additional_predecessors must be an array of predecessor comparisons')
   }
-  const renames = await successorRenameSources(delta)
-  const seen = new Set(raw), ordered = [...raw]
-  for (const path of raw) {
-    const source = renames.get(path)
-    if (source && !seen.has(source)) {
-      seen.add(source)
-      ordered.push(source)
+  const entries = [delta, ...(rawExtra || [])]
+  const seen = new Set(), ordered = []
+  for (const entry of entries) {
+    const raw = entry.changed_files === undefined ? [] : entry.changed_files
+    if (!Array.isArray(raw) || !raw.every(validGitPath)) {
+      throw new Error('successor_delta.changed_files must be an array of exact Git filenames')
+    }
+    const renames = await successorRenameSources(entry)
+    for (const path of raw) {
+      if (!seen.has(path)) { seen.add(path); ordered.push(path) }
+      const source = renames.get(path)
+      if (source && !seen.has(source)) { seen.add(source); ordered.push(source) }
     }
   }
   return ordered
@@ -482,9 +487,14 @@ function findingScopeTrees() {
     if (!trees.includes(base_commit)) trees.push(base_commit)
   }
   if (input.successor_delta !== undefined) {
-    const pred = input.successor_delta && (input.successor_delta.predecessor_tree || input.successor_delta.predecessor_commit)
-    if (!FINDING_OID.test(String(pred || ''))) return null
-    if (!trees.includes(pred)) trees.push(pred)
+    const delta = input.successor_delta
+    const entries = delta && typeof delta === 'object' ? [delta, ...(Array.isArray(delta.additional_predecessors) ? delta.additional_predecessors : [])] : []
+    if (!entries.length) return null
+    for (const entry of entries) {
+      const pred = entry && (entry.predecessor_tree || entry.predecessor_commit)
+      if (!FINDING_OID.test(String(pred || ''))) return null
+      if (!trees.includes(pred)) trees.push(pred)
+    }
   }
   return trees
 }

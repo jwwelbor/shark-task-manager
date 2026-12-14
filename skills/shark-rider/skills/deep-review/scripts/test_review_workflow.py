@@ -648,3 +648,41 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>proc
             self.assertEqual(no_runner['runner_mode'], 'incomplete')
             self.assertIn('git runner unavailable for successor rename inspection', no_runner['report'])
             self.assertEqual(no_runner['agent_calls'], 0)
+
+    def test_additional_predecessors_union_in_native_workflow(self):
+        harness = r'''
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
+const [repo, base, mid, commit, tree, mode] = process.argv.slice(2);
+const plan = 'a'.repeat(64);
+const identity = {commit, tree, diff_sha256: 'd', repair_plan_sha256: plan};
+const files = mode === 'cover' ? ['keep.go', 'mid_only.go'] : ['keep.go'];
+const args = {diff_path: 'd', skill_dir: 's', project_root: repo, base_commit: base, candidate_commit: commit, candidate_tree: tree, diff_sha256: 'd', repair_plan_sha256: plan, changed_files: ['keep.go'], entity_type: 'bug', successor_delta: {predecessor_commit: base, changed_files: ['keep.go'], additional_predecessors: [{predecessor_commit: mid, changed_files: ['mid_only.go']}]}, repair_context: {plan: 'p', plan_revision: 'sha256:' + plan, research: 'r', coverage: 'c', prior_findings: []}};
+const agent = async (_, opt) => opt.label === 'consolidator' ? {report: 'Scope: all changed files and related callers were inspected. Findings: none after careful verification. VERDICT: PASS', decisions: {review_contract_version: 3, candidate_identity: identity, findings: []}} : {review_contract_version: 3, candidate_identity: identity, reviewed_files: files, findings: []};
+run(args, () => {}, tasks => Promise.all(tasks.map(f => f())), agent, () => {}).then(x => process.stdout.write(JSON.stringify(x)));
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a], text=True).strip()
+            git('init', '-b', 'main')
+            (repo / 'keep.go').write_text('package p\n')
+            git('add', 'keep.go')
+            git('commit', '-m', 'base')
+            base = git('rev-parse', 'HEAD')
+            (repo / 'mid_only.go').write_text('package p\n')
+            git('add', 'mid_only.go')
+            git('commit', '-m', 'mid')
+            mid = git('rev-parse', 'HEAD')
+            git('rm', 'mid_only.go')
+            (repo / 'keep.go').write_text('package p\n// changed\n')
+            git('add', 'keep.go')
+            git('commit', '-m', 'cand')
+            head, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+            omit = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, mid, head, tree, 'omit'], text=True))
+            self.assertEqual(omit['runner_mode'], 'incomplete')
+            self.assertIn('mid_only.go', omit['report'])
+            cover = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, mid, head, tree, 'cover'], text=True))
+            self.assertEqual(cover['runner_mode'], 'canonical-six-angle')

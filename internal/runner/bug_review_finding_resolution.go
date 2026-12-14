@@ -139,11 +139,23 @@ func addDeltaPredecessorTree(scope bugCandidateScope, seen map[string]bool, tree
 	if err != nil || delta == nil {
 		return fmt.Errorf("finding scope successor delta invalid: %w", errReviewUnknownScope)
 	}
-	oid := delta.PredecessorTree
-	if oid == "" {
-		oid = delta.PredecessorCommit
+	for _, target := range successorDeltaTargets(delta) {
+		oid := target.tree
+		if oid == "" {
+			oid = target.commit
+		}
+		if err := appendBoundTree(trees, seen, oid); err != nil {
+			return err
+		}
 	}
-	return appendBoundTree(trees, seen, oid)
+	return nil
+}
+
+func preferredTreeOID(tree, commit string) string {
+	if tree != "" {
+		return tree
+	}
+	return commit
 }
 
 func addReceiptPredecessorTree(req gatepersist.Request, seen map[string]bool, trees *[]string) error {
@@ -157,18 +169,18 @@ func addReceiptPredecessorTree(req gatepersist.Request, seen map[string]bool, tr
 	if !exists {
 		return nil
 	}
-	oid := receipt.PredecessorTree
-	if oid == "" {
-		oid = receipt.PredecessorCommit
-	}
-	if err := appendBoundTree(trees, seen, oid); err != nil {
+	if err := appendBoundTree(trees, seen, preferredTreeOID(receipt.PredecessorTree, receipt.PredecessorCommit)); err != nil {
 		return err
 	}
-	compOID := receipt.ComparisonTree
-	if compOID == "" {
-		compOID = receipt.ComparisonCommit
+	if err := appendBoundTree(trees, seen, preferredTreeOID(receipt.ComparisonTree, receipt.ComparisonCommit)); err != nil {
+		return err
 	}
-	return appendBoundTree(trees, seen, compOID)
+	for _, ref := range receipt.AdditionalComparisons {
+		if err := appendBoundTree(trees, seen, preferredTreeOID(ref.Tree, ref.Commit)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func resolvePathsAgainstTrees(ctx context.Context, req gatepersist.Request, trees, unresolved []string) error {

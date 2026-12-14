@@ -352,7 +352,16 @@ def _validate_scope_diff(scope, base_commit, diff_path, root, candidate):
         raise ValueError("scope manifest does not match candidate")
     if "successor_delta" in scope:
         claimed = scope["successor_delta"]
-        if not isinstance(claimed, dict) or successor_delta(root, base_commit, claimed.get("predecessor_commit"), candidate, allow_siblings=bool(scope.get("source_snapshot"))) != claimed:
+        if not isinstance(claimed, dict):
+            raise ValueError("successor delta does not match the frozen Git comparison")
+        additional = claimed.get("additional_predecessors")
+        extra_commits = None
+        if additional is not None:
+            if not isinstance(additional, list) or not additional or not all(isinstance(item, dict) for item in additional):
+                raise ValueError("successor delta does not match the frozen Git comparison")
+            extra_commits = [item.get("predecessor_commit") for item in additional]
+        if successor_delta(root, base_commit, claimed.get("predecessor_commit"), candidate,
+                           allow_siblings=bool(scope.get("source_snapshot")), additional_commits=extra_commits) != claimed:
             raise ValueError("successor delta does not match the frozen Git comparison")
     return diff
 
@@ -608,22 +617,22 @@ def _resolve_successor_paths(scope, *, finding_cache=None):
     delta = scope.get("successor_delta")
     if not isinstance(delta, dict):
         return None, [], None
-    declared = [path for path in (delta.get("changed_files") or []) if isinstance(path, str)]
-    renames, rename_error = _successor_renames(scope, delta, finding_cache=finding_cache)
-    if rename_error is not None:
-        return None, [], rename_error
-    seen, ordered = set(declared), list(declared)
-    for path in declared:
-        source = renames.get(path)
-        if source and source not in seen:
-            seen.add(source)
-            ordered.append(source)
+    entries = [delta]
+    for item in delta.get("additional_predecessors") or []:
+        if isinstance(item, dict):
+            entries.append(item)
+    seen, ordered = set(), []
+    for item in entries:
+        declared = [path for path in (item.get("changed_files") or []) if isinstance(path, str)]
+        renames, rename_error = _successor_renames(scope, item, finding_cache=finding_cache)
+        if rename_error is not None:
+            return None, [], rename_error
+        for path in [*declared, *(renames.get(p) for p in declared if renames.get(p))]:
+            if path not in seen:
+                seen.add(path)
+                ordered.append(path)
     manifest = set(scope.get("changed_files") or [])
-    extra_seen, extra = set(), []
-    for path in ordered:
-        if path not in manifest and path not in extra_seen:
-            extra_seen.add(path)
-            extra.append(path)
+    extra = [path for path in ordered if path not in manifest]
     return ordered, extra, None
 
 
@@ -763,11 +772,14 @@ def _finding_scope_trees(scope):
     if delta is not None:
         if not isinstance(delta, dict):
             raise ValueError("invalid candidate identity for finding scope")
-        pred = delta.get("predecessor_tree") or delta.get("predecessor_commit")
-        if not isinstance(pred, str) or not _FINDING_OID_RE.fullmatch(pred):
-            raise ValueError("invalid candidate identity for finding scope")
-        if pred not in trees:
-            trees.append(pred)
+        for entry in [delta, *(delta.get("additional_predecessors") or [])]:
+            if not isinstance(entry, dict):
+                raise ValueError("invalid candidate identity for finding scope")
+            pred = entry.get("predecessor_tree") or entry.get("predecessor_commit")
+            if not isinstance(pred, str) or not _FINDING_OID_RE.fullmatch(pred):
+                raise ValueError("invalid candidate identity for finding scope")
+            if pred not in trees:
+                trees.append(pred)
     return trees
 
 

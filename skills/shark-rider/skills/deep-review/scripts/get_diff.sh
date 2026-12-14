@@ -159,8 +159,10 @@ scope = {
   "diff_sha256": os.environ.get("DIFF_SHA256") or None,
   "review_output_path": os.environ.get("REVIEW_OUTPUT_PATH") or None,
 }
+extra_commits = [item for item in os.environ.get("REVIEW_ADDITIONAL_PREDECESSOR_COMMITS", "").split(",") if item]
 delta = successor_delta(project_root, scope["base_commit"], os.environ.get("REVIEW_PREDECESSOR_COMMIT"),
-                        scope["candidate_commit"], allow_siblings=bool(os.environ.get("REVIEW_SOURCE_METADATA")))
+                        scope["candidate_commit"], allow_siblings=bool(os.environ.get("REVIEW_SOURCE_METADATA")),
+                        additional_commits=extra_commits)
 if delta is not None:
   scope["successor_delta"] = delta
 source_path = os.environ.get("REVIEW_SOURCE_METADATA")

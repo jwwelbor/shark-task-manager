@@ -50,15 +50,16 @@ type bugCredit struct {
 	// endID is the accepted successor's own code-review transition at
 	// historical QA replay; only earlier evidence is replayed. Zero means the
 	// interval runs to the latest history entry.
-	endID               int64
-	scoped              bool
-	historyIndex        *reviewHistoryIndex
-	historyIndexErr     error
-	activeHistory       *activeReviewFindings
-	activeHistoryErr    error
-	activeHistoryLoaded bool
-	comparisonState     *comparisonFoldState
-	comparisonErr       error
+	endID                   int64
+	scoped                  bool
+	historyIndex            *reviewHistoryIndex
+	historyIndexErr         error
+	activeHistory           *activeReviewFindings
+	activeHistoryErr        error
+	activeHistoryLoaded     bool
+	comparisonState         *comparisonFoldState
+	comparisonErr           error
+	historicalComparisonErr map[int64]error
 }
 
 func decodeBugSuccessorDelta(scope bugCandidateScope) (*bugSuccessorDelta, error) {

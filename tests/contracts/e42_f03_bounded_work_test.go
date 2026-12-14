@@ -105,36 +105,52 @@ func tc007ReadWork(t *testing.T, path, phase, run, operation string) map[string]
 	require.NoError(t, err)
 	defer file.Close()
 	groups := map[string]*tc007WorkCounts{}
+	matched := map[string]bool{}
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
-		var event struct {
-			Message                      string `json:"msg"`
-			Kind, Phase, Operation, Tree string
-			Run                          string `json:"run_id"`
-			Evaluation                   string `json:"evaluation_id"`
-			Cutoff                       int64
-		}
+		var event tc007WorkEvent
 		require.NoError(t, json.Unmarshal(scanner.Bytes(), &event))
-		if event.Message != "review.comparison.work" || event.Phase != phase || event.Run != run {
+		if event.Message != "review.comparison.work" || event.Phase != phase {
 			continue
 		}
-		require.NotEmpty(t, event.Evaluation)
-		group := groups[event.Evaluation]
-		if group == nil {
-			group = &tc007WorkCounts{counts: map[string]int{}, trees: map[string]int{}}
-			groups[event.Evaluation] = group
-		}
-		group.counts[event.Kind]++
-		if event.Kind == "history-index" && phase == "qa" {
-			require.Positive(t, event.Cutoff)
-		}
-		if event.Kind == "tree-read" {
-			group.trees[event.Tree]++
-		}
-		if event.Kind == "predecessor-load" {
-			require.Equal(t, operation, event.Operation)
-		}
+		recordWorkEvent(t, groups, matched, event, run, phase, operation)
 	}
 	require.NoError(t, scanner.Err())
+	for id := range groups {
+		if !matched[id] {
+			delete(groups, id)
+		}
+	}
 	return groups
+}
+
+type tc007WorkEvent struct {
+	Message                      string `json:"msg"`
+	Kind, Phase, Operation, Tree string
+	Run                          string `json:"run_id"`
+	Evaluation                   string `json:"evaluation_id"`
+	Cutoff                       int64
+}
+
+func recordWorkEvent(t *testing.T, groups map[string]*tc007WorkCounts, matched map[string]bool, event tc007WorkEvent, run, phase, operation string) {
+	t.Helper()
+	require.NotEmpty(t, event.Evaluation)
+	group := groups[event.Evaluation]
+	if group == nil {
+		group = &tc007WorkCounts{counts: map[string]int{}, trees: map[string]int{}}
+		groups[event.Evaluation] = group
+	}
+	if event.Run == run {
+		matched[event.Evaluation] = true
+	}
+	group.counts[event.Kind]++
+	if event.Kind == "history-index" && phase == "qa" {
+		require.Positive(t, event.Cutoff)
+	}
+	if event.Kind == "tree-read" {
+		group.trees[event.Tree]++
+	}
+	if event.Kind == "predecessor-load" {
+		require.Equal(t, operation, event.Operation)
+	}
 }

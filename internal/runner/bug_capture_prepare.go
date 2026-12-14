@@ -17,6 +17,7 @@ type parentCaptureRequest struct {
 	ProjectRoot, WorkingDir, SkillDir, PathsFile, UnitsFile string
 	RunID, EntityKey, SessionID, Baseline, PlanDigest       string
 	Predecessor, Comparison                                 *reviewPredecessorSeed
+	AdditionalComparisons                                   []*reviewPredecessorSeed
 }
 
 func effectiveCaptureComparison(req parentCaptureRequest) *reviewPredecessorSeed {
@@ -24,6 +25,16 @@ func effectiveCaptureComparison(req parentCaptureRequest) *reviewPredecessorSeed
 		return req.Comparison
 	}
 	return req.Predecessor
+}
+
+func comparisonAnchorsForCapture(req parentCaptureRequest) []*reviewPredecessorSeed {
+	primary := effectiveCaptureComparison(req)
+	if primary == nil {
+		return nil
+	}
+	anchors := make([]*reviewPredecessorSeed, 0, 1+len(req.AdditionalComparisons))
+	anchors = append(anchors, primary)
+	return append(anchors, req.AdditionalComparisons...)
 }
 
 type parentCaptureResult struct {
@@ -118,18 +129,26 @@ func validateCapturedScopeAndComparison(ctx context.Context, req parentCaptureRe
 	if scope.Source.SourceRoot != sourceRoot || scope.BaseCommit != req.Baseline || scope.RepairPlanSHA256 != req.PlanDigest {
 		return scope, fmt.Errorf("captured snapshot binding mismatch")
 	}
-	comp := effectiveCaptureComparison(req)
-	if comp == nil {
-		return scope, nil
+	return scope, verifyCapturedComparisonAncestry(ctx, comparisonAnchorsForCapture(req), scope)
+}
+
+func verifyCapturedComparisonAncestry(ctx context.Context, anchors []*reviewPredecessorSeed, scope bugCandidateScope) error {
+	if len(anchors) == 0 {
+		return nil
 	}
-	if err := matchExpectedComparisonDelta(comp, scope); err != nil {
-		return scope, err
+	if err := matchExpectedComparisonAnchors(anchors, scope); err != nil {
+		return err
 	}
-	if !comp.Snapshot {
-		return scope, nil
+	for _, comp := range anchors {
+		if !comp.Snapshot {
+			continue
+		}
+		previous := bugCandidateScope{CandidateCommit: comp.Commit, Source: &bugSourceSnapshot{SourceCommit: comp.SourceCommit}}
+		if err := verifySnapshotSourceAncestry(ctx, scope.ProjectRoot, previous, scope); err != nil {
+			return err
+		}
 	}
-	previous := bugCandidateScope{CandidateCommit: comp.Commit, Source: &bugSourceSnapshot{SourceCommit: comp.SourceCommit}}
-	return scope, verifySnapshotSourceAncestry(ctx, scope.ProjectRoot, previous, scope)
+	return nil
 }
 
 func attachCapturePredecessors(receipt *gaterun.CaptureReceipt, req parentCaptureRequest) {
@@ -140,6 +159,11 @@ func attachCapturePredecessors(receipt *gaterun.CaptureReceipt, req parentCaptur
 	if comp := effectiveCaptureComparison(req); comp != nil {
 		receipt.ComparisonRun, receipt.ComparisonOperation = comp.RunID, comp.OperationDigest
 		receipt.ComparisonCommit, receipt.ComparisonTree, receipt.ComparisonSource = comp.Commit, comp.Tree, comp.SourceCommit
+	}
+	for _, extra := range req.AdditionalComparisons {
+		receipt.AdditionalComparisons = append(receipt.AdditionalComparisons, gaterun.CaptureComparisonRef{
+			RunID: extra.RunID, OperationDigest: extra.OperationDigest, Commit: extra.Commit, Tree: extra.Tree, SourceCommit: extra.SourceCommit,
+		})
 	}
 }
 
@@ -171,8 +195,8 @@ func parentCapturePaths(ctx context.Context, req parentCaptureRequest, skill str
 }
 
 func reviewCaptureEnv(req parentCaptureRequest, working, metadata string) []string {
-	blocked := []string{"REVIEW_BASE=", "REVIEW_PLAN_SHA256=", "REVIEW_SOURCE_METADATA=", "REVIEW_SHARK_PROJECT_ROOT=", "REVIEW_PREDECESSOR_COMMIT="}
-	env := make([]string, 0, len(os.Environ())+4)
+	blocked := []string{"REVIEW_BASE=", "REVIEW_PLAN_SHA256=", "REVIEW_SOURCE_METADATA=", "REVIEW_SHARK_PROJECT_ROOT=", "REVIEW_PREDECESSOR_COMMIT=", "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS="}
+	env := make([]string, 0, len(os.Environ())+6)
 	for _, item := range os.Environ() {
 		skip := false
 		for _, key := range blocked {
@@ -188,6 +212,13 @@ func reviewCaptureEnv(req parentCaptureRequest, working, metadata string) []stri
 	env = append(env, "REVIEW_BASE="+req.Baseline, "REVIEW_PLAN_SHA256="+req.PlanDigest, "REVIEW_SOURCE_METADATA="+metadata, "REVIEW_SHARK_PROJECT_ROOT="+working)
 	if comp := effectiveCaptureComparison(req); comp != nil {
 		env = append(env, "REVIEW_PREDECESSOR_COMMIT="+comp.Commit)
+	}
+	if len(req.AdditionalComparisons) > 0 {
+		commits := make([]string, 0, len(req.AdditionalComparisons))
+		for _, extra := range req.AdditionalComparisons {
+			commits = append(commits, extra.Commit)
+		}
+		env = append(env, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS="+strings.Join(commits, ","))
 	}
 	return env
 }
@@ -242,10 +273,6 @@ func verifyCompatibleSidecar(dir string, read func(string) ([]byte, bool, error)
 	}
 	if !bytes.Equal(existing, data) {
 		return fmt.Errorf("%s", conflict)
-	}
-	_, hasReceipt, err := gaterun.ReadCaptureReceipt(dir)
-	if err != nil || !hasReceipt {
-		return fmt.Errorf("capture retry receipt unavailable")
 	}
 	return nil
 }

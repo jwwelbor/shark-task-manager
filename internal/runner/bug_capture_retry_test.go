@@ -135,3 +135,25 @@ func TestTransientComparisonGitFailureDoesNotPoisonSameRunRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, retainedAfter)
 }
+
+func TestCapturePartialSidecarCanRetry(t *testing.T) {
+	ctx := context.Background()
+	fixture := newRemovalCapture(t).selectPaths(t, `["a.go"]`)
+	fixture.write(t, "a.go", "package sample\n// successor\n")
+	runDir, err := gaterun.RunDir(fixture.root, fixture.input.RunID)
+	require.NoError(t, err)
+	_, err = gaterun.CreateCapturePaths(runDir, []byte(`["a.go"]`))
+	require.NoError(t, err)
+	_, exists, err := gaterun.ReadCaptureReceipt(runDir)
+	require.NoError(t, err)
+	require.False(t, exists)
+
+	result, err := prepareParentReviewCapture(ctx, fixture.input)
+	t.Cleanup(func() {
+		if result.WorkingDir != "" {
+			_ = exec.Command("git", "-C", fixture.root, "worktree", "remove", "--force", result.WorkingDir).Run()
+			_ = os.RemoveAll(filepath.Dir(result.WorkingDir))
+		}
+	})
+	require.NoError(t, err)
+}

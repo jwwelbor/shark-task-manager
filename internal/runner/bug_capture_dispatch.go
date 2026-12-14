@@ -40,11 +40,12 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	hash := sha256.Sum256(plan.Bytes)
 	credit := c.dispatchReviewCredit().beginEvaluation()
 	seed := c.dispatchPredecessorSeed(ctx, stage, baseline, fmt.Sprintf("%x", hash), source, credit)
-	comparison, err := c.dispatchComparisonSeed(ctx, stage, baseline, source, seed, credit)
+	comparisonAnchors, err := c.dispatchComparisonSeed(ctx, stage, baseline, source, seed, credit)
 	if err != nil {
 		return stage, input, err
 	}
-	capture, err := prepareParentReviewCapture(ctx, parentCaptureRequest{ProjectRoot: stage.opts.ProjectRoot, WorkingDir: source, SkillDir: os.Getenv("DEEP_REVIEW_SKILL_DIR"), PathsFile: stage.opts.CandidatePathsFile, UnitsFile: stage.opts.ReviewUnitsFile, RunID: runID, EntityKey: stage.key, SessionID: stage.opts.SessionID, Baseline: baseline, PlanDigest: fmt.Sprintf("%x", hash), Predecessor: seed, Comparison: comparison})
+	comparison, additionalComparisons := splitComparisonAnchors(comparisonAnchors)
+	capture, err := prepareParentReviewCapture(ctx, parentCaptureRequest{ProjectRoot: stage.opts.ProjectRoot, WorkingDir: source, SkillDir: os.Getenv("DEEP_REVIEW_SKILL_DIR"), PathsFile: stage.opts.CandidatePathsFile, UnitsFile: stage.opts.ReviewUnitsFile, RunID: runID, EntityKey: stage.key, SessionID: stage.opts.SessionID, Baseline: baseline, PlanDigest: fmt.Sprintf("%x", hash), Predecessor: seed, Comparison: comparison, AdditionalComparisons: additionalComparisons})
 	if err != nil {
 		return stage, input, err
 	}
@@ -63,6 +64,13 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	input.Env = append(input.Env, "REVIEW_SOURCE_METADATA="+capture.MetadataPath, "REVIEW_PARENT_CAPTURE_SCOPE="+scopePath, "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(capture.RunDir, "capture-receipt.json"), "REVIEW_PARENT_PREVIEW_PATH="+previewPath, "REVIEW_PARENT_PREVIEW_REQUIRED=1")
 	input.Instruction += "\n\nThe parent prepared the frozen review candidate. Use the exact scope JSON at " + scopePath + " and the current snapshot worktree; preserve its bytes in the report. Before reviewer launch run adaptive_review.py validate-scope with --scope-file, --project-root, --source-root and --preview-file \"$REVIEW_PARENT_PREVIEW_PATH\"; include --shark-project-root when nested. Pass its independently verified capture_binding, review_preview and review_assignments fields to native workflow, or use the same validated per-angle assignments for host dispatch. Set review_preview_required: true. If the preview is unavailable or invalid, omit review_preview, review_assignments and carry_units and review all files fresh; an invalid capture stops the review. The parent source project is " + sourceRepo + "; use it for --source-root. Source may change independently during review.\n"
 	return stage, input, nil
+}
+
+func splitComparisonAnchors(anchors []*reviewPredecessorSeed) (*reviewPredecessorSeed, []*reviewPredecessorSeed) {
+	if len(anchors) == 0 {
+		return nil, nil
+	}
+	return anchors[0], anchors[1:]
 }
 
 func (c *RunController) prepareDispatchPreview(ctx context.Context, stage spawnStage, capture parentCaptureResult, credit *bugCredit) (string, error) {

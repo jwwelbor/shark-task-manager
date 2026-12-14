@@ -103,25 +103,40 @@ func resolveAssignmentRenames(ctx context.Context, scope bugCandidateScope, delt
 	if validGitHash(scope.CandidateTree) {
 		baseEnd = scope.CandidateTree
 	}
-	baseStart := scope.BaseCommit
-	baseRenames, err := cachedUTF8RenameSources(ctx, repo, baseStart, baseEnd)
+	baseRenames, err := cachedUTF8RenameSources(ctx, repo, scope.BaseCommit, baseEnd)
 	if err != nil {
 		return nil, nil, "", nil, err
 	}
 	if delta == nil {
 		return baseRenames, map[string]string{}, scope.CandidateCommit, []string{}, nil
 	}
-	start := delta.PredecessorCommit
-	startObj, endObj := successorGitEndpoints(scope, delta)
-	if startObj == "" {
-		startObj, endObj = start, scope.CandidateCommit
-	}
-	deltaRenames, err := cachedUTF8RenameSources(ctx, repo, startObj, endObj)
+	targets := successorDeltaTargets(delta)
+	deltaRenames, effective, err := resolveTargetRenames(ctx, repo, scope, targets)
 	if err != nil {
 		return nil, nil, "", nil, err
 	}
-	effectiveChanged := append(append([]string{}, delta.ChangedFiles...), renamedSourcePaths(delta.ChangedFiles, deltaRenames)...)
-	return baseRenames, deltaRenames, start, successorOnlyPathsFromChanged(scope.ChangedFiles, effectiveChanged), nil
+	return baseRenames, deltaRenames, delta.PredecessorCommit, successorOnlyPathsFromChanged(scope.ChangedFiles, effective), nil
+}
+
+func resolveTargetRenames(ctx context.Context, repo string, scope bugCandidateScope, targets []successorDeltaTarget) (map[string]string, []string, error) {
+	var primaryRenames map[string]string
+	var effective []string
+	for idx, target := range targets {
+		startObj, endObj := successorTargetEndpoints(scope, target)
+		if startObj == "" {
+			startObj, endObj = target.commit, scope.CandidateCommit
+		}
+		renames, err := cachedUTF8RenameSources(ctx, repo, startObj, endObj)
+		if err != nil {
+			return nil, nil, err
+		}
+		if idx == 0 {
+			primaryRenames = renames
+		}
+		effective = append(effective, target.changed...)
+		effective = append(effective, renamedSourcePaths(target.changed, renames)...)
+	}
+	return primaryRenames, effective, nil
 }
 
 func cachedUTF8RenameSources(ctx context.Context, repo, startObj, endObj string) (map[string]string, error) {

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -24,35 +25,29 @@ func verifyAppliedComparisonCandidate(ctx context.Context, prior gatepersist.Req
 	return verifyUncapturedComparisonCandidate(ctx, prior, summary, event)
 }
 
-func verifyCapturedComparisonCandidate(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, receipt *gaterun.CaptureReceipt, event activeReviewEvent, hasFloor bool) (comparisonCandidate, error) {
+func verifyCapturedComparisonCandidate(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, receipt *gaterun.CaptureReceipt, event activeReviewEvent, _ bool) (comparisonCandidate, error) {
 	seed, scope, err := verifyParentCaptureSeed(prior, summary, receipt)
 	if err != nil {
 		return comparisonCandidate{}, err
 	}
-	paid, covErr := capturedReviewPaidCoverage(ctx, prior, event)
-	if covErr != nil && hasFloor {
-		return comparisonCandidate{}, covErr
-	}
+	paid := capturedReviewPaidCoverage(ctx, prior, event)
 	return comparisonCandidate{seed: seed, scope: scope, paid: paid}, nil
 }
 
-func capturedReviewPaidCoverage(ctx context.Context, prior gatepersist.Request, event activeReviewEvent) (bool, error) {
+func capturedReviewPaidCoverage(ctx context.Context, prior gatepersist.Request, event activeReviewEvent) bool {
 	if event.seed != nil {
-		return true, nil
+		return true
 	}
 	_, hasCoverage, covErr := gaterun.ReadReviewCoverage(prior.RunDir)
-	if covErr != nil || !hasCoverage || event.unknown {
-		return false, covErr
+	if covErr != nil || !hasCoverage {
+		return false
 	}
 	if !event.rootVerified {
-		if err := verifyBugEvidenceRoot(ctx, prior); err != nil {
-			return false, err
+		if verifyBugEvidenceRoot(ctx, prior) != nil {
+			return false
 		}
 	}
-	if err := verifyCoverageReceipt(ctx, prior, prior.Role == gateresult.RoleSuccess); err != nil {
-		return false, err
-	}
-	return true, nil
+	return verifyCoverageReceipt(ctx, prior, prior.Role == gateresult.RoleSuccess) == nil
 }
 
 func verifyUncapturedComparisonCandidate(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, event activeReviewEvent) (comparisonCandidate, error) {
@@ -112,7 +107,11 @@ func verifyUncapturedEnvelopeCandidate(ctx context.Context, prior gatepersist.Re
 	if err != nil {
 		return comparisonCandidate{}, err
 	}
-	return comparisonCandidate{seed: seed, scope: scope, paid: prior.Role == gateresult.RoleSuccess && !event.unknown}, nil
+	paid := prior.Role == gateresult.RoleSuccess && !event.unknown
+	if !paid && prior.Role == gateresult.RoleSuccess && !errors.Is(event.unknownCause, errReviewUnverifiedEvidence) {
+		paid = verifyBugReviewEvidence(ctx, prior, nil) == nil
+	}
+	return comparisonCandidate{seed: seed, scope: scope, paid: paid}, nil
 }
 
 func verifyUncapturedScopeSeed(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, refs []workercontrol.EvidenceRef, rootVerified bool) (*reviewPredecessorSeed, bugCandidateScope, error) {

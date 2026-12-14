@@ -2432,3 +2432,32 @@ class TC003PacketScopeTest(unittest.TestCase):
             self.assertIn('successor rename', errs[0])
             with self.assertRaisesRegex(ValueError, 'successor rename'):
                 validate_review_decisions({'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': ['keep.go', 'carry.go', 'moved_temp.go'], 'findings': []}, broken_scope, [], 'PASS', require_reviewed_files=True)
+
+    def test_additional_predecessors_union_successor_only_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a], text=True).strip()
+            git('init', '-b', 'main')
+            (repo / 'keep.go').write_text('package p\n')
+            (repo / 'first_only.go').write_text('package p\n')
+            git('add', 'keep.go', 'first_only.go')
+            git('commit', '-m', 'base')
+            base = git('rev-parse', 'HEAD')
+            (repo / 'mid_only.go').write_text('package p\nfunc midOnly() {}\n')
+            git('add', 'mid_only.go')
+            git('commit', '-m', 'mid')
+            mid = git('rev-parse', 'HEAD')
+            git('rm', 'mid_only.go')
+            (repo / 'keep.go').write_text('package p\n// changed\n')
+            git('add', 'keep.go')
+            git('commit', '-m', 'cand')
+            cand, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+            delta = adaptive_review.successor_delta(str(repo), base, base, cand, additional_commits=[mid])
+            self.assertEqual([e['predecessor_commit'] for e in delta['additional_predecessors']], [mid])
+            scope = {'project_root': str(repo), 'base_commit': base, 'candidate_commit': cand, 'candidate_tree': tree, 'changed_files': ['keep.go'], 'successor_delta': delta}
+            _, extra, err = adaptive_review._resolve_successor_paths(scope)
+            self.assertIsNone(err)
+            self.assertEqual(extra, ['mid_only.go'])
+            self.assertEqual(adaptive_review._finding_scope_trees(scope)[-1], delta['additional_predecessors'][0]['predecessor_tree'])

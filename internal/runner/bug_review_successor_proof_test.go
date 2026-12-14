@@ -14,6 +14,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 	"github.com/stretchr/testify/require"
 )
@@ -260,11 +261,29 @@ func TestDispatchComparisonSkipsDuplicateSnapshotProof(t *testing.T) {
 	tc004BindSummary(t, f)
 	seed := &reviewPredecessorSeed{RunID: f.run, OperationDigest: f.digest, Commit: "deadbeef", SourceCommit: "deadbeef", Snapshot: true}
 	credit := f.credit(0)
-	comp := &comparisonFoldState{required: true, seed: &reviewPredecessorSeed{RunID: f.run, OperationDigest: f.digest, Commit: "deadbeef", SourceCommit: "deadbeef", Snapshot: true}}
+	comp := &comparisonFoldState{required: true, anchors: []*reviewPredecessorSeed{{RunID: f.run, OperationDigest: f.digest, Commit: "deadbeef", SourceCommit: "deadbeef", Snapshot: true}}}
 	credit.activeHistoryLoaded = true
 	credit.comparisonState = comp
 	ctrl := &RunController{}
 	got, err := ctrl.dispatchComparisonSeed(context.Background(), spawnStage{stageRun: stageRun{key: "B001", opts: RunOptions{ProjectRoot: f.root, RunID: "same"}}, stageN: 1}, "", t.TempDir(), seed, credit)
 	require.NoError(t, err)
-	require.Equal(t, comp.seed, got)
+	require.Equal(t, comp.anchors, got)
+}
+
+func TestUnreadableLaterCoveragePreservesComparisonAnchorAndFailsScopeCause(t *testing.T) {
+	f := tc002Fixture(t)
+	missingScopeDir, err := gaterun.RunDir(f.root, "missing-scope")
+	require.NoError(t, err)
+	_, _, err = verifyParentCaptureSeed(gatepersist.Request{RunDir: missingScopeDir}, bugIntervalSummary{}, &gaterun.CaptureReceipt{})
+	require.ErrorContains(t, err, "capture scope is missing")
+
+	_, _, err = verifyParentCaptureSeed(gatepersist.Request{RunDir: filepath.Join(f.root, ".shark", "runs", "no-such-dir")}, bugIntervalSummary{}, &gaterun.CaptureReceipt{})
+	require.ErrorContains(t, err, "read capture scope:")
+
+	prior := gatepersist.Request{RunDir: filepath.Join(f.root, ".shark", "runs", f.run), RunID: f.run, EntityKey: "B001", EntityType: models.EntityTypeBug, Gate: "code_review", SourceStatus: "code_review"}
+	require.NoError(t, os.WriteFile(filepath.Join(prior.RunDir, "review-coverage.json"), []byte("{"), 0600))
+	require.False(t, capturedReviewPaidCoverage(context.Background(), prior, activeReviewEvent{}))
+	cand, err := verifyCapturedComparisonCandidate(context.Background(), prior, bugIntervalSummary{RunID: f.run, Digest: f.digest}, &gaterun.CaptureReceipt{}, activeReviewEvent{}, true)
+	require.ErrorContains(t, err, "capture receipt identity mismatch")
+	require.False(t, cand.paid)
 }

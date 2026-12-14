@@ -38,9 +38,9 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 	if err == nil {
 		pred.findingImpacts = impacts
 		pred.captureBound = predecessorHasCapture(prior.RunDir)
-		err = c.requireHistoricalPredecessorComparison(ctx, prior, entry, pred.scope)
+		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
 		if err == nil {
-			err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+			err = c.requireHistoricalPredecessorComparison(ctx, req, entry)
 		}
 		if err == nil {
 			pred.activeFindings, err = c.immediateActiveFindings(ctx, req, unit)
@@ -78,9 +78,9 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 	if err == nil {
 		pred.findingImpacts = impacts
 		pred.captureBound = predecessorHasCapture(prior.RunDir)
-		err = c.requireHistoricalPredecessorComparison(ctx, prior, entry, pred.scope)
+		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
 		if err == nil {
-			err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+			err = c.requireHistoricalPredecessorComparison(ctx, req, entry)
 		}
 		if err == nil {
 			pred.activeFindings, err = c.immediateActiveFindings(ctx, req, unit)
@@ -92,14 +92,21 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 	return pred, err
 }
 
-func (c *bugCredit) requireHistoricalPredecessorComparison(ctx context.Context, prior gatepersist.Request, entry *models.EntityHistory, scope bugCandidateScope) error {
+func (c *bugCredit) requireHistoricalPredecessorComparison(ctx context.Context, req gatepersist.Request, entry *models.EntityHistory) error {
 	if entry == nil || !c.hasParentReaders() || c.route == nil {
 		return nil
 	}
-	cutoff := *c
-	cutoff.endID = entry.ID
-	cutoff.scoped = false
-	return (&cutoff).beginEvaluation().requireExpectedComparison(ctx, prior, scope)
+	if !c.activeHistoryLoaded {
+		if _, err := c.activeFindingHistory(ctx, req); err != nil {
+			return err
+		}
+	} else if c.activeHistoryErr != nil {
+		return c.activeHistoryErr
+	}
+	if err, ok := c.historicalComparisonErr[entry.ID]; ok {
+		return err
+	}
+	return c.comparisonErr
 }
 
 // immediateActiveFindings folds the review history and requires the credited

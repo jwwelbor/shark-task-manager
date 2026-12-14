@@ -113,7 +113,7 @@ func (c *RunController) dispatchPredecessorSeed(ctx context.Context, stage spawn
 	return seed
 }
 
-func (c *RunController) dispatchComparisonSeed(ctx context.Context, stage spawnStage, baseline, source string, verifiedCarry *reviewPredecessorSeed, credit *bugCredit) (*reviewPredecessorSeed, error) {
+func (c *RunController) dispatchComparisonSeed(ctx context.Context, stage spawnStage, baseline, source string, verifiedCarry *reviewPredecessorSeed, credit *bugCredit) ([]*reviewPredecessorSeed, error) {
 	if credit == nil {
 		return nil, nil
 	}
@@ -130,13 +130,16 @@ func (c *RunController) dispatchComparisonSeed(ctx context.Context, stage spawnS
 	if !anchor.required || anchor.seed == nil {
 		return nil, nil
 	}
-	if sameVerifiedSnapshotSource(anchor.seed, verifiedCarry) {
-		return anchor.seed, nil
+	anchors := append([]*reviewPredecessorSeed{anchor.seed}, anchor.additional...)
+	for _, seed := range anchors {
+		if sameVerifiedSnapshotSource(seed, verifiedCarry) {
+			continue
+		}
+		if err := verifyComparisonSource(ctx, source, seed); err != nil {
+			return nil, fmt.Errorf("%w: %w", errReviewComparisonUnverified, err)
+		}
 	}
-	if err := verifyComparisonSource(ctx, source, anchor.seed); err != nil {
-		return nil, fmt.Errorf("%w: %w", errReviewComparisonUnverified, err)
-	}
-	return anchor.seed, nil
+	return anchors, nil
 }
 
 func sameVerifiedSnapshotSource(seed, verifiedCarry *reviewPredecessorSeed) bool {

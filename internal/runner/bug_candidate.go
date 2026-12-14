@@ -31,6 +31,14 @@ type bugCandidateScope struct {
 }
 
 type bugSuccessorDelta struct {
+	PredecessorCommit      string                        `json:"predecessor_commit"`
+	PredecessorTree        string                        `json:"predecessor_tree"`
+	ChangedFiles           reviewGitPaths                `json:"changed_files"`
+	DiffSHA256             string                        `json:"diff_sha256"`
+	AdditionalPredecessors []bugAdditionalSuccessorDelta `json:"additional_predecessors,omitempty"`
+}
+
+type bugAdditionalSuccessorDelta struct {
 	PredecessorCommit string         `json:"predecessor_commit"`
 	PredecessorTree   string         `json:"predecessor_tree"`
 	ChangedFiles      reviewGitPaths `json:"changed_files"`
@@ -122,7 +130,18 @@ func validateSuccessorDeltaMode(ctx context.Context, root string, scope bugCandi
 	if err := decodeStrict(scope.SuccessorDelta, &delta); err != nil {
 		return fmt.Errorf("decode predecessor comparison: %w", err)
 	}
-	prior := delta.PredecessorCommit
+	if err := validateOneSuccessorDelta(ctx, root, scope, delta.PredecessorCommit, delta.PredecessorTree, delta.ChangedFiles, delta.DiffSHA256, allowLegacyRenames, run); err != nil {
+		return err
+	}
+	for _, extra := range delta.AdditionalPredecessors {
+		if err := validateOneSuccessorDelta(ctx, root, scope, extra.PredecessorCommit, extra.PredecessorTree, extra.ChangedFiles, extra.DiffSHA256, allowLegacyRenames, run); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateOneSuccessorDelta(ctx context.Context, root string, scope bugCandidateScope, prior, priorTree string, files reviewGitPaths, diffDigest string, allowLegacyRenames bool, run bugGitRunner) error {
 	if !validGitHash(prior) {
 		return fmt.Errorf("invalid predecessor commit")
 	}
@@ -134,7 +153,7 @@ func validateSuccessorDeltaMode(ctx context.Context, root string, scope bugCandi
 		return fmt.Errorf("predecessor object is not a commit")
 	}
 	if err := validateBugGitIdentity(bugCandidateScope{
-		BaseCommit: scope.BaseCommit, CandidateCommit: prior, CandidateTree: delta.PredecessorTree,
+		BaseCommit: scope.BaseCommit, CandidateCommit: prior, CandidateTree: priorTree,
 	}, run); err != nil {
 		return err
 	}
@@ -147,13 +166,13 @@ func validateSuccessorDeltaMode(ctx context.Context, root string, scope bugCandi
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("read predecessor comparison: %w", err)
 	}
-	if hex.EncodeToString(hash.Sum(nil)) != delta.DiffSHA256 {
+	if hex.EncodeToString(hash.Sum(nil)) != diffDigest {
 		return fmt.Errorf("predecessor diff digest mismatch")
 	}
-	if delta.ChangedFiles == nil {
+	if files == nil {
 		return fmt.Errorf("missing predecessor comparison paths")
 	}
-	return matchBugSuccessorChangedFiles(prior, scope.CandidateCommit, delta.ChangedFiles, allowLegacyRenames, run)
+	return matchBugSuccessorChangedFiles(prior, scope.CandidateCommit, files, allowLegacyRenames, run)
 }
 
 func candidateRepository(ctx context.Context, root string) (string, string, error) {

@@ -97,8 +97,7 @@ def rename_sources(root, start, end):
     return result
 
 
-def successor_delta(root, base, predecessor, candidate, allow_siblings=False):
-    """A comparison supplies inputs to review. It cannot authenticate an inspection."""
+def _single_successor_delta(root, base, predecessor, candidate, allow_siblings=False):
     if not isinstance(predecessor, str) or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', predecessor):
         return None
     try:
@@ -118,3 +117,18 @@ def successor_delta(root, base, predecessor, candidate, allow_siblings=False):
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, OutputLimitExceeded):
         # The complete baseline comparison remains available for a fresh review.
         return None
+
+
+def successor_delta(root, base, predecessor, candidate, allow_siblings=False, additional_commits=None):
+    """A comparison supplies inputs to review. It cannot authenticate an inspection."""
+    primary = _single_successor_delta(root, base, predecessor, candidate, allow_siblings=allow_siblings)
+    if primary is None or not additional_commits:
+        return primary
+    extras = []
+    for commit in additional_commits:
+        extra = _single_successor_delta(root, base, commit, candidate, allow_siblings=allow_siblings)
+        if extra is None:
+            return None
+        extras.append(extra)
+    primary['additional_predecessors'] = extras
+    return primary
