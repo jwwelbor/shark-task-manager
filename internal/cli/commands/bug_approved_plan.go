@@ -51,6 +51,7 @@ func attachBugComparisonHandoff(ctx context.Context, cache *nextAdapterCache, st
 		return NextResponse{}, fmt.Errorf("resolve comparison anchors for %s: %w", key, err)
 	}
 	if len(commits) == 0 {
+		resp.Prompt = fmt.Sprintf("%s\nBefore running get_diff.sh or prepare_candidate.py, unset REVIEW_PREDECESSOR_COMMIT and REVIEW_ADDITIONAL_PREDECESSOR_COMMITS if inherited (no prior comparison anchor applies to this review).\n", resp.Prompt)
 		return resp, nil
 	}
 	resp.ReviewPredecessorCommit = commits[0]

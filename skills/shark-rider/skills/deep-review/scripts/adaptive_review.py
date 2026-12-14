@@ -478,7 +478,7 @@ def _parent_capture_matches(scope_bytes, scope):
     scope_path = os.environ.get("REVIEW_PARENT_CAPTURE_SCOPE")
     receipt_path = os.environ.get("REVIEW_PARENT_CAPTURE_RECEIPT")
     if not scope_path and not receipt_path:
-        return False
+        return None
     if not scope_path or not receipt_path:
         raise ValueError("parent capture binding is incomplete")
     if read_review_file(scope_path, 32 * 1024 * 1024) != scope_bytes:
@@ -494,7 +494,7 @@ def _parent_capture_matches(scope_bytes, scope):
                 "source_commit": source.get("source_commit")}
     if receipt.get("version") != 1 or any(receipt.get(key) != value for key, value in expected.items()):
         raise ValueError("parent capture receipt differs")
-    return True
+    return receipt
 
 
 def bind_scope(metadata: dict[str, object], args: argparse.Namespace) -> str | None:
@@ -506,7 +506,8 @@ def bind_scope(metadata: dict[str, object], args: argparse.Namespace) -> str | N
         scope_bytes = read_review_file(args.scope_file, 32 * 1024 * 1024)
         scope = json.loads(scope_bytes.decode("utf-8"))
         captured = {}
-        parent_capture = _parent_capture_matches(scope_bytes, scope)
+        receipt = _parent_capture_matches(scope_bytes, scope)
+        parent_capture = receipt is not None
         validate_scope(scope, args.base_commit, args.diff_path, args.project_root, args.source_root, args.shark_project_root, captured, parent_capture)
         if parent_capture:
             metadata["_parent_scope_bytes"] = scope_bytes
@@ -1712,13 +1713,11 @@ def main() -> int:
         try:
             scope_bytes = read_review_file(args.scope_file, 32 * 1024 * 1024)
             scope = json.loads(scope_bytes.decode("utf-8"))
-            parent_capture = _parent_capture_matches(scope_bytes, scope)
+            receipt = _parent_capture_matches(scope_bytes, scope)
+            parent_capture = receipt is not None
             validate_scope(scope, scope["base_commit"], scope["diff_path"], args.project_root, args.source_root, args.shark_project_root, parent_capture=parent_capture)
             result = {"valid": True, "candidate_tree": scope["candidate_tree"], "diff_sha256": scope["diff_sha256"]}
             if parent_capture:
-                receipt = json.loads(read_review_file(os.environ["REVIEW_PARENT_CAPTURE_RECEIPT"], 2 * 1024 * 1024))
-                if not isinstance(receipt, dict) or not isinstance(receipt.get("run_id"), str) or not receipt["run_id"]:
-                    raise ValueError("parent capture receipt must be a JSON object with run_id")
                 result["capture_binding"] = {"run_id": receipt["run_id"], "scope_digest": hashlib.sha256(scope_bytes).hexdigest()}
         except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             print(json.dumps({"valid": False, "error": str(exc)}))

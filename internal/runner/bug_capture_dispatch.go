@@ -21,15 +21,15 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	if !c.captureDispatchEnabled(stage) {
 		return c.prepareComparisonOnlyDispatch(ctx, stage, input)
 	}
+	if !c.bugCodeReviewStructured(stage) {
+		return stage, input, fmt.Errorf("explicit review capture requires bug workflow with plan_review and code_review gate_result_v1 contracts")
+	}
 	runID := gateStageRunID(stage.opts.RunID, stage.key, stage.stageN)
 	ctx = withReviewEvaluationRun(context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview"), runID)
 	if c.approvedBugPlan == nil {
 		return stage, input, fmt.Errorf("capture requires parent-approved repair plan")
 	}
-	source := stage.opts.WorkingDir
-	if source == "" {
-		source = stage.opts.ProjectRoot
-	}
+	source := captureSourceRoot(stage)
 	plan, err := c.resolveStageBugPlan(ctx, stage, input, source)
 	if err != nil {
 		return stage, input, err
@@ -184,13 +184,21 @@ func (c *RunController) validateExplicitCaptureRun(ctx context.Context, opts Run
 	if c.workflowSvc.ForLevel("bug").NormalizeStatus(currentStatus) != "code_review" {
 		return fmt.Errorf("explicit capture options require bug status code_review (got %s)", currentStatus)
 	}
+	if !c.bugCodeReviewStructured(spawnStage{stageRun: stageRun{status: currentStatus, opts: opts}}) {
+		return fmt.Errorf("explicit review capture requires bug workflow with plan_review and code_review gate_result_v1 contracts")
+	}
 	return ValidateExplicitCapturePrerequisites(ctx, os.Getenv("DEEP_REVIEW_SKILL_DIR"), opts.CandidatePathsFile, opts.ReviewUnitsFile)
 }
 
 func (c *RunController) captureDispatchEnabled(stage spawnStage) bool {
-	return stage.opts.EntityType == "bug" &&
-		(hasExplicitCaptureInput(stage.opts) || os.Getenv("DEEP_REVIEW_SKILL_DIR") != "") &&
-		c.workflowSvc.ForLevel("bug").NormalizeStatus(stage.status) == "code_review"
+	if stage.opts.EntityType != "bug" || c.workflowSvc == nil ||
+		c.workflowSvc.ForLevel("bug").NormalizeStatus(stage.status) != "code_review" {
+		return false
+	}
+	if hasExplicitCaptureInput(stage.opts) {
+		return true
+	}
+	return c.bugCodeReviewStructured(stage) && os.Getenv("DEEP_REVIEW_SKILL_DIR") != ""
 }
 
 func (c *RunController) captureDispatchPreview(ctx context.Context, stage spawnStage, capture parentCaptureResult, credit *bugCredit) (*ReviewPreview, error) {
@@ -218,26 +226,32 @@ func (c *RunController) resolveStageBugPlan(ctx context.Context, stage spawnStag
 	return c.approvedBugPlan(ctx, stage.key, source)
 }
 
-func (c *RunController) shouldAttachComparisonOnlyHandoff(stage spawnStage) bool {
+func (c *RunController) bugCodeReviewStructured(stage spawnStage) bool {
 	if stage.opts.EntityType != "bug" || c.workflowSvc == nil {
 		return false
 	}
 	bug := c.workflowSvc.ForLevel("bug")
 	resolvedStatus := bug.NormalizeStatus(stage.status)
+	wf := bug.GetWorkflow()
 	return resolvedStatus == "code_review" &&
-		c.needsApprovedPlan(stage.opts.EntityType, stage.status) &&
-		bug.GetWorkflow().GetResultContract(resolvedStatus) == config.ResultContractGateResultV1
+		BugNeedsApprovedPlan(resolvedStatus) &&
+		wf.GetResultContract("plan_review") == config.ResultContractGateResultV1 &&
+		wf.GetResultContract(resolvedStatus) == config.ResultContractGateResultV1
+}
+
+func captureSourceRoot(stage spawnStage) string {
+	if stage.opts.WorkingDir != "" {
+		return stage.opts.WorkingDir
+	}
+	return stage.opts.ProjectRoot
 }
 
 func (c *RunController) prepareComparisonOnlyDispatch(ctx context.Context, stage spawnStage, input DispatchInput) (spawnStage, DispatchInput, error) {
 	credit := c.dispatchReviewCredit()
-	if credit == nil || !c.shouldAttachComparisonOnlyHandoff(stage) {
+	if credit == nil || c.approvedBugPlan == nil || !c.bugCodeReviewStructured(stage) {
 		return stage, input, nil
 	}
-	source := stage.opts.WorkingDir
-	if source == "" {
-		source = stage.opts.ProjectRoot
-	}
+	source := captureSourceRoot(stage)
 	plan, err := c.resolveStageBugPlan(ctx, stage, input, source)
 	if err != nil {
 		return stage, input, err
@@ -253,7 +267,7 @@ func (c *RunController) prepareComparisonOnlyDispatch(ctx context.Context, stage
 		return stage, input, err
 	}
 	commits := comparisonAnchorCommits(anchors)
-	input.Env = ReplaceComparisonHandoffEnv(input.Env, commits)
+	input.Env = replaceComparisonHandoffEnv(input.Env, commits)
 	input.Instruction = AppendBugComparisonHandoff(input.Instruction, commits)
 	return stage, input, nil
 }

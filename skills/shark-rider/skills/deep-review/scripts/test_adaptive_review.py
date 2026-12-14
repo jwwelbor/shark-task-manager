@@ -64,6 +64,14 @@ class BoundedReviewerTest(unittest.TestCase):
             self.assertFalse(marker.exists())
 
 
+def _clean_review_env(tmpdir=None, **overrides):
+    env = {k: v for k, v in os.environ.items() if not k.startswith('REVIEW_')}
+    if tmpdir is not None:
+        env['TMPDIR'] = str(tmpdir)
+    env.update(overrides)
+    return env
+
+
 def scope_fixture(root):
     repo = root / 'repo'
     repo.mkdir()
@@ -80,7 +88,7 @@ def scope_fixture(root):
     git('checkout', '-b', 'candidate')
     (repo / 'source').write_text('new')
     git('commit', '-am', 'candidate')
-    capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, check=True, capture_output=True, text=True)
+    capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, check=True, capture_output=True, text=True, env=_clean_review_env(root))
     scope = json.loads(capture.stdout)
     scope_file = root / 'scope.json'
     scope_file.write_text(capture.stdout)
@@ -2509,28 +2517,15 @@ class TC003PacketScopeTest(unittest.TestCase):
 
     def test_nonobject_capture_receipt_fails_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / 'repo'
-            root.mkdir()
-            def git(*args):
-                return subprocess.run(['git', '-C', str(root), '-c', 'user.name=T', '-c', 'user.email=t@invalid', '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True, text=True).stdout.strip()
-            git('init', '-b', 'main')
-            (root / 'f.go').write_text('package p\n')
-            git('add', 'f.go')
-            git('commit', '-m', 'base')
-            base = git('rev-parse', 'HEAD')
-            (root / 'f.go').write_text('package p\n// changed\n')
-            git('commit', '-am', 'cand')
-            scope = json.loads(subprocess.check_output(['bash', str(Path(__file__).with_name('get_diff.sh'))], cwd=root, env={**os.environ, 'REVIEW_BASE': base}, text=True))
-            scope_path = Path(tmp) / 'scope.json'
+            with patch.dict(os.environ, {'REVIEW_SHARK_PROJECT_ROOT': '/outside/checkout', 'REVIEW_BASE': 'a' * 40, 'REVIEW_PREDECESSOR_COMMIT': 'b' * 40}):
+                root, scope, scope_path = scope_fixture(Path(tmp))
             receipt_path = Path(tmp) / 'receipt.json'
-            scope_bytes = json.dumps(scope).encode('utf-8')
-            scope_path.write_bytes(scope_bytes)
             receipt_path.write_text('[]', encoding='utf-8')
+            env = _clean_review_env(tmp, REVIEW_PARENT_CAPTURE_SCOPE=str(scope_path), REVIEW_PARENT_CAPTURE_RECEIPT=str(receipt_path))
             result = subprocess.run(
-                [sys.executable, str(Path(__file__).with_name('adaptive_review.py')), 'validate-scope',
+                [sys.executable, str(HERE / 'adaptive_review.py'), 'validate-scope',
                  '--scope-file', str(scope_path), '--project-root', str(root), '--source-root', str(root)],
-                env={**os.environ, 'REVIEW_PARENT_CAPTURE_SCOPE': str(scope_path), 'REVIEW_PARENT_CAPTURE_RECEIPT': str(receipt_path)},
-                capture_output=True, text=True,
+                env=env, capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             payload = json.loads(result.stdout)
@@ -2538,8 +2533,8 @@ class TC003PacketScopeTest(unittest.TestCase):
             self.assertIn('JSON object', payload['error'])
 
             metadata = {'verdict': 'PASS', 'runner_mode': 'canonical-six-angle'}
-            with patch.dict(os.environ, {'REVIEW_PARENT_CAPTURE_SCOPE': str(scope_path), 'REVIEW_PARENT_CAPTURE_RECEIPT': str(receipt_path)}):
-                bind_err = adaptive_review.bind_scope(metadata, argparse.Namespace(scope_file=str(scope_path), base_commit=base, diff_path=scope['diff_path'], project_root=str(root), source_root=str(root), shark_project_root=str(root)))
+            with patch.dict(os.environ, env, clear=True):
+                bind_err = adaptive_review.bind_scope(metadata, argparse.Namespace(scope_file=str(scope_path), base_commit=scope['base_commit'], diff_path=scope['diff_path'], project_root=str(root), source_root=str(root), shark_project_root=str(root)))
             self.assertIn('JSON object', bind_err)
             self.assertEqual(metadata['verdict'], 'INCOMPLETE')
             self.assertEqual(metadata['runner_mode'], 'incomplete')

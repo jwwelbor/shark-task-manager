@@ -51,4 +51,13 @@ func TestEnrichBugNextPromptAttachesComparisonHandoffOnlyOnCodeReview(t *testing
 	assert.Equal(t, []string{"2222222222222222222222222222222222222222"}, revResp.ReviewAdditionalPredecessorCommits)
 	assert.Contains(t, revResp.Prompt, "REVIEW_PREDECESSOR_COMMIT=1111111111111111111111111111111111111111")
 	assert.Contains(t, revResp.Prompt, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=2222222222222222222222222222222222222222")
+
+	zeroResp, err := enrichBugNextPrompt(context.Background(), &nextAdapterCache{
+		bugWorkflow:          wf,
+		approvedBugPlan:      cache.approvedBugPlan,
+		bugComparisonHandoff: func(context.Context, string, string, runner.ApprovedPlan) ([]string, error) { return nil, nil },
+	}, strat, NextResponse{EntityType: "bug", EntityKey: "B001", Status: "code_review", Prompt: "review"})
+	require.NoError(t, err)
+	assert.Empty(t, zeroResp.ReviewPredecessorCommit)
+	assert.Contains(t, zeroResp.Prompt, "unset REVIEW_PREDECESSOR_COMMIT and REVIEW_ADDITIONAL_PREDECESSOR_COMMITS")
 }

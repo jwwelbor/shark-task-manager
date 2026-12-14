@@ -210,6 +210,35 @@ func TestE42F03_BugWorkflowRoutePreflightRunsBeforeSpecialModes(t *testing.T) {
 
 func TestLegacyBugReviewDispatchWithoutStructuredPlan(t *testing.T) {
 	t.Parallel()
+	skillDir, err := filepath.Abs("../../skills/shark-rider/skills/deep-review")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, skill string
+	}{
+		{"no-skill", ""},
+		{"inherited-skill", skillDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupLegacyBugReviewFixture(t)
+			tools, marker := newSentinelCodex(t)
+			sentinel, err := os.ReadFile(filepath.Join(tools, "codex"))
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(tools, "claude"), sentinel, 0o700))
+			out, _ := runUnitsCLI(f, tools, tc.skill, nil)
+			require.FileExists(t, marker, "legacy native review never launched (%s): %s", tc.name, out)
+		})
+	}
+	f := setupLegacyBugReviewFixture(t)
+	tools, _ := newSentinelCodex(t)
+	paths := filepath.Join(t.TempDir(), "paths.json")
+	require.NoError(t, os.WriteFile(paths, []byte(`["candidate.go"]`), 0o600))
+	out, err := runUnitsCLI(f, tools, skillDir, nil, "--candidate-paths-file", paths)
+	require.Error(t, err, out)
+	require.Contains(t, out, "explicit review capture requires bug workflow")
+}
+
+func setupLegacyBugReviewFixture(t *testing.T) *bugPlanApprovalFixture {
+	t.Helper()
 	f := prepareBugPlanApprovalFixture(t)
 	f.shark("release", "B001", "--session", "fixture-session")
 	path := filepath.Join(f.project, "shark-data", "workflow", "bug.yaml")
@@ -234,10 +263,5 @@ func TestLegacyBugReviewDispatchWithoutStructuredPlan(t *testing.T) {
 	next := string(f.shark("next", "B001"))
 	require.Contains(t, next, "code_review")
 	require.Contains(t, next, `"result_contract": "legacy"`)
-	tools, marker := newSentinelCodex(t)
-	sentinel, err := os.ReadFile(filepath.Join(tools, "codex"))
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(tools, "claude"), sentinel, 0o700))
-	out, _ := runUnitsCLI(f, tools, "", nil)
-	require.FileExists(t, marker, "legacy native review never launched: %s", out)
+	return f
 }

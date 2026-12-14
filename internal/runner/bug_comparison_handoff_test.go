@@ -18,14 +18,18 @@ import (
 )
 
 func TestBugComparisonHandoffHelpersAndNonCaptureDispatch(t *testing.T) {
-	require.Nil(t, ComparisonHandoffEnv(nil))
+	require.Equal(t, []string{"REVIEW_PREDECESSOR_COMMIT=", "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS="}, replaceComparisonHandoffEnv(nil, nil))
 	require.Equal(t, "base", AppendBugComparisonHandoff("base", nil))
 
 	commits := []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 	require.Equal(t, []string{
 		"REVIEW_PREDECESSOR_COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-	}, ComparisonHandoffEnv(commits))
+	}, replaceComparisonHandoffEnv(nil, commits))
+	require.Equal(t, []string{
+		"REVIEW_PREDECESSOR_COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=",
+	}, replaceComparisonHandoffEnv([]string{"REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=stale"}, commits[:1]))
 	prompt := AppendBugComparisonHandoff("base", commits)
 	require.Contains(t, prompt, "REVIEW_PREDECESSOR_COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	require.Contains(t, prompt, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
@@ -81,13 +85,13 @@ func TestValidateOrdinaryPredecessorAncestrySnapshotFallback(t *testing.T) {
 }
 
 func TestReplaceComparisonHandoffEnvAndRunIDCollision(t *testing.T) {
-	cleared := ReplaceComparisonHandoffEnv([]string{
+	cleared := replaceComparisonHandoffEnv([]string{
 		"KEEP=1", "REVIEW_PREDECESSOR_COMMIT=stale1", "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=stale2,stale3",
 	}, []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
 	require.Equal(t, []string{
 		"KEEP=1", "REVIEW_PREDECESSOR_COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=",
 	}, cleared)
-	emptyCleared := ReplaceComparisonHandoffEnv(cleared, nil)
+	emptyCleared := replaceComparisonHandoffEnv(cleared, nil)
 	require.Equal(t, []string{"KEEP=1", "REVIEW_PREDECESSOR_COMMIT=", "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS="}, emptyCleared)
 
 	f := tc002Fixture(t)
@@ -140,23 +144,35 @@ func TestResolveBugComparisonAnchorsNestedProject(t *testing.T) {
 	_ = gaterun.ReviewCoverage{}
 }
 
-func TestPrepareCaptureDispatchLegacyWorkflowAndPlanReuse(t *testing.T) {
+func TestPrepareCaptureDispatchLegacyWorkflow(t *testing.T) {
+	f := tc002Fixture(t)
+	tc004BindSummary(t, f)
 	legacyBug := config.DefaultBugWorkflow()
 	legacyBug.Steps["plan_review"].ResultContract = ""
 	legacyBug.Steps["code_review"].ResultContract = ""
 	calls := 0
 	legacyCtrl := &RunController{
 		workflowSvc: workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Bug: legacyBug}),
+		gateIngest:  &GateIngestDeps{Coordinator: &gatepersist.Coordinator{NoteReader: f.notes, History: f.history}},
 		approvedBugPlan: func(context.Context, string, string) (ApprovedPlan, error) {
 			calls++
 			return ApprovedPlan{}, os.ErrNotExist
 		},
 	}
 	stage := spawnStage{stageRun: stageRun{key: "B001", status: "code_review", opts: RunOptions{EntityType: "bug"}}}
-	_, _, err := legacyCtrl.prepareCaptureDispatch(context.Background(), stage, DispatchInput{Instruction: "legacy"})
-	require.NoError(t, err)
+	for _, skillDir := range []string{"", t.TempDir()} {
+		t.Setenv("DEEP_REVIEW_SKILL_DIR", skillDir)
+		_, _, err := legacyCtrl.prepareCaptureDispatch(context.Background(), stage, DispatchInput{Instruction: "legacy"})
+		require.NoError(t, err)
+	}
+	explicitOpts := RunOptions{EntityType: "bug", CandidatePathsFile: "paths.json"}
+	require.ErrorContains(t, legacyCtrl.validateExplicitCaptureRun(context.Background(), explicitOpts, "code_review"), "explicit review capture requires bug workflow")
+	_, _, err := legacyCtrl.prepareCaptureDispatch(context.Background(), spawnStage{stageRun: stageRun{key: "B001", status: "code_review", opts: explicitOpts}}, DispatchInput{Instruction: "legacy"})
+	require.ErrorContains(t, err, "explicit review capture requires bug workflow")
 	require.Zero(t, calls)
+}
 
+func TestPrepareCaptureDispatchPlanReuse(t *testing.T) {
 	f := tc002Fixture(t)
 	tc004BindSummary(t, f)
 	t.Setenv("DEEP_REVIEW_SKILL_DIR", "")

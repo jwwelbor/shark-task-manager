@@ -76,22 +76,9 @@ func comparisonAnchorCommits(anchors []*reviewPredecessorSeed) []string {
 	return commits
 }
 
-// ComparisonHandoffEnv returns REVIEW_PREDECESSOR_COMMIT and
-// REVIEW_ADDITIONAL_PREDECESSOR_COMMITS environment bindings for commits.
-func ComparisonHandoffEnv(commits []string) []string {
-	if len(commits) == 0 {
-		return nil
-	}
-	env := []string{"REVIEW_PREDECESSOR_COMMIT=" + commits[0]}
-	if len(commits) > 1 {
-		env = append(env, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS="+strings.Join(commits[1:], ","))
-	}
-	return env
-}
-
-// ReplaceComparisonHandoffEnv sets comparison handoff environment bindings and
+// replaceComparisonHandoffEnv sets comparison handoff environment bindings and
 // explicitly clears stale predecessor variables from inherited environments.
-func ReplaceComparisonHandoffEnv(env, commits []string) []string {
+func replaceComparisonHandoffEnv(env, commits []string) []string {
 	filtered := make([]string, 0, len(env)+2)
 	for _, entry := range env {
 		if strings.HasPrefix(entry, "REVIEW_PREDECESSOR_COMMIT=") || strings.HasPrefix(entry, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=") {

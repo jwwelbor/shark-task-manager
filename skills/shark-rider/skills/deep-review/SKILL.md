@@ -104,11 +104,12 @@ source_root="$project_root"  # Preserve this original root if reviewing a snapsh
 REVIEW_BASE="<accepted-baseline-commit>" bash "$skill_dir/scripts/get_diff.sh" > /tmp/deep-review-scope.json
 ```
 
-When the parent provides verified predecessor comparison anchors (either from a
-parent capture or via `shark next`'s `review_predecessor_commit` /
-`review_additional_predecessor_commits`), unset any stale inherited
-`REVIEW_PREDECESSOR_COMMIT` / `REVIEW_ADDITIONAL_PREDECESSOR_COMMITS` first and
-set only the current round's values before capture.
+For any non-parent-captured review, always `unset REVIEW_PREDECESSOR_COMMIT
+REVIEW_ADDITIONAL_PREDECESSOR_COMMITS` first (even when no predecessor anchor
+applies). When the parent provides verified predecessor comparison anchors
+(either from a parent capture or via `shark next`'s
+`review_predecessor_commit` / `review_additional_predecessor_commits`), set only
+the current round's values before capture.
 The optional `successor_delta` records that commit and tree, any
 `additional_predecessors` comparisons, the ordered paths changed since then,
 and the SHA-256 of the binary diff. Use those commits to inspect every
