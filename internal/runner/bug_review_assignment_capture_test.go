@@ -43,7 +43,7 @@ func TestTC004ParentScopedAssignmentHandoff(t *testing.T) {
 	validate := func() map[string]json.RawMessage {
 		t.Helper()
 		command := exec.Command("python3", filepath.Join(skill, "scripts", "adaptive_review.py"), "validate-scope", "--project-root", capture.WorkingDir, "--source-root", scenario.root, "--scope-file", filepath.Join(capture.RunDir, "capture-scope.json"), "--preview-file", previewPath)
-		command.Env = append(os.Environ(), "REVIEW_PARENT_CAPTURE_SCOPE="+filepath.Join(capture.RunDir, "capture-scope.json"), "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(capture.RunDir, "capture-receipt.json"))
+		command.Env = cleanReviewSubprocessEnv("REVIEW_PARENT_CAPTURE_SCOPE="+filepath.Join(capture.RunDir, "capture-scope.json"), "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(capture.RunDir, "capture-receipt.json"))
 		output, err := command.CombinedOutput()
 		require.NoError(t, err, string(output))
 		var result map[string]json.RawMessage

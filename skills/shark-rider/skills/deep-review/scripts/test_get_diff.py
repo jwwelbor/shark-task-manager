@@ -6,7 +6,14 @@ import subprocess
 import tempfile
 import sys
 import unittest
+from unittest import mock
 import uuid
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from review_test_env import IsolatedReviewTestCase, clean_review_env
 
 SCRIPT = Path(__file__).with_name('get_diff.sh').resolve()
 
@@ -17,10 +24,11 @@ def run_writer(command, **kwargs):
     path = Path(command[index])
     if path.exists():
         command[index] = str(path.with_name(path.name + '.' + uuid.uuid4().hex))
+    kwargs.setdefault('env', clean_review_env())
     return subprocess.run(command, **kwargs)
 
 
-class CaptureScopeTest(unittest.TestCase):
+class CaptureScopeTest(IsolatedReviewTestCase):
     def test_tc004_capture_diff_stays_in_supplied_temporary_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'project'
@@ -38,8 +46,13 @@ class CaptureScopeTest(unittest.TestCase):
             base = git('rev-parse', 'HEAD')
             (root / 'source').write_text('candidate\n')
             git('commit', '-am', 'candidate')
-            result = subprocess.run(['bash', str(SCRIPT)], cwd=root, check=True, capture_output=True,
-                                    env={**os.environ, 'REVIEW_BASE': base, 'TMPDIR': str(owned)})
+            with mock.patch.dict(os.environ, {
+                'REVIEW_SHARK_PROJECT_ROOT': '/outside/checkout',
+                'REVIEW_SOURCE_METADATA': str(Path(tmp) / 'missing-source.json'),
+                'REVIEW_PREDECESSOR_COMMIT': 'b' * 40,
+            }):
+                result = subprocess.run(['bash', str(SCRIPT)], cwd=root, check=True, capture_output=True,
+                                        env=clean_review_env(owned, REVIEW_BASE=base))
             diff = Path(json.loads(result.stdout)['diff_path'])
             self.assertEqual(diff.parent, owned)
             self.assertTrue(diff.is_file())
@@ -71,8 +84,8 @@ class CaptureScopeTest(unittest.TestCase):
             git('commit', '-m', 'distinct paths')
             expected = git('diff', '--name-only', '-z', base, 'HEAD').split(b'\0')[:-1]
             self.assertCountEqual(expected, names)
-            env = dict(os.environ, REVIEW_BASE=base, LC_ALL='C',
-                       PYTHONCOERCECLOCALE='0', PYTHONUTF8='0')
+            env = clean_review_env(tmp, REVIEW_BASE=base, LC_ALL='C',
+                                   PYTHONCOERCECLOCALE='0', PYTHONUTF8='0')
             scope_file = Path(tmp) / 'scope.json'
 
             def capture(cwd, environment):
@@ -89,11 +102,11 @@ class CaptureScopeTest(unittest.TestCase):
 
             for utf8_mode, reader_mode in [('1', '0'), ('0', '1')]:
                 with self.subTest(capture_utf8=utf8_mode):
-                    scope = capture(root, dict(env, PYTHONUTF8=utf8_mode))
+                    scope = capture(root, {**env, 'PYTHONUTF8': utf8_mode})
                     self.assertEqual(scope['changed_files'],
                                      [name.decode('utf-8', 'surrogateescape') for name in expected])
                     self.assertEqual(scope['changed_file_count'], len(names))
-                    result = validate(scope, root, dict(env, PYTHONUTF8=reader_mode))
+                    result = validate(scope, root, {**env, 'PYTHONUTF8': reader_mode})
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
             # Keep both spellings dirty. Select one and verify Git captured exactly its bytes.
@@ -116,9 +129,9 @@ class CaptureScopeTest(unittest.TestCase):
                                      b'edited-' + bytes([index]))
                     self.assertEqual(git('diff', '--name-only', '-z', 'HEAD^', 'HEAD', cwd=snapshot),
                                      names[index] + b'\0')
-                    scope = capture(snapshot, dict(env, REVIEW_SOURCE_METADATA=str(metadata)))
+                    scope = capture(snapshot, {**env, 'REVIEW_SOURCE_METADATA': str(metadata)})
                     for mode in ('1', '0'):
-                        result = validate(scope, snapshot, dict(env, PYTHONUTF8=mode))
+                        result = validate(scope, snapshot, {**env, 'PYTHONUTF8': mode})
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
                     wrong = dict(source, selected_paths=[wire_names[1 - index]])
@@ -268,7 +281,7 @@ class CaptureScopeTest(unittest.TestCase):
                                       cwd=repo, check=True, capture_output=True).stdout
 
             def capture(predecessor=None):
-                env = dict(os.environ, REVIEW_BASE=base, REVIEW_PREDECESSOR_COMMIT=predecessor or '')
+                env = clean_review_env(REVIEW_BASE=base, REVIEW_PREDECESSOR_COMMIT=predecessor or '')
                 return json.loads(subprocess.run(['bash', str(SCRIPT)], cwd=repo, env=env,
                                                  capture_output=True, check=True).stdout)
 
@@ -375,10 +388,10 @@ class CaptureScopeTest(unittest.TestCase):
             git('commit', '-am', 'candidate')
             worktree = root / '.shark-run-worktrees' / 'B001'
             git('worktree', 'add', '-b', 'shark-run-B001-test', str(worktree))
-            result = subprocess.run(['bash', str(SCRIPT)], cwd=root, env={**os.environ, 'REVIEW_BASE': base}, capture_output=True, text=True)
+            result = subprocess.run(['bash', str(SCRIPT)], cwd=root, env=clean_review_env(tmp, REVIEW_BASE=base), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             (root / '.shark-run-worktrees' / 'unrelated.txt').write_text('do not hide')
-            result = subprocess.run(['bash', str(SCRIPT)], cwd=root, env={**os.environ, 'REVIEW_BASE': base}, capture_output=True, text=True)
+            result = subprocess.run(['bash', str(SCRIPT)], cwd=root, env=clean_review_env(tmp, REVIEW_BASE=base), capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
 
     def test_scope_rejects_git_flags_that_hide_source_edits(self):
@@ -400,7 +413,7 @@ class CaptureScopeTest(unittest.TestCase):
                 with self.subTest(flag=flag):
                     git('update-index', '--' + flag, '--', 'file')
                     (root / 'file').write_text('hidden edit')
-                    result = subprocess.run(['bash', str(SCRIPT)], cwd=root, env={**os.environ, 'REVIEW_BASE': base}, capture_output=True, text=True)
+                    result = subprocess.run(['bash', str(SCRIPT)], cwd=root, env=clean_review_env(REVIEW_BASE=base), capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('assume-unchanged or skip-worktree', result.stderr)
                     git('update-index', '--no-' + flag, '--', 'file')
@@ -441,7 +454,7 @@ class CaptureScopeTest(unittest.TestCase):
             base = git('rev-parse', 'HEAD')
             (root / 'file').write_text('candidate')
             git('commit', '-am', 'candidate')
-            capture = subprocess.run(['bash', str(SCRIPT)], cwd=root, env={**os.environ, 'REVIEW_BASE': base}, check=True, capture_output=True, text=True)
+            capture = subprocess.run(['bash', str(SCRIPT)], cwd=root, env=clean_review_env(tmp, REVIEW_BASE=base), check=True, capture_output=True, text=True)
             scope = json.loads(capture.stdout)
             fifo = Path(tmp) / 'fifo'
             os.mkfifo(fifo)
@@ -465,7 +478,7 @@ class CaptureScopeTest(unittest.TestCase):
             base = git('rev-parse', 'HEAD')
             (root / 'file').write_text('candidate')
             git('commit', '-am', 'candidate')
-            result = subprocess.run(['bash', str(SCRIPT)], cwd=root, env={**os.environ, 'REVIEW_BASE': base}, check=True, capture_output=True, text=True)
+            result = subprocess.run(['bash', str(SCRIPT)], cwd=root, env=clean_review_env(REVIEW_BASE=base), check=True, capture_output=True, text=True)
             self.assertEqual(json.loads(result.stdout)['base_commit'], base)
 
     def test_scope_binds_baseline_candidate_and_refuses_dirty_files(self):
@@ -487,11 +500,11 @@ class CaptureScopeTest(unittest.TestCase):
             git('commit', '-am', 'repair')
             result = subprocess.run(['bash', str(SCRIPT)], cwd=root, check=True,
                                     text=True, capture_output=True,
-                                    env={**os.environ, 'REVIEW_BASE': base})
+                                    env=clean_review_env(REVIEW_BASE=base))
             scope = json.loads(result.stdout)
             second = subprocess.run(['bash', str(SCRIPT)], cwd=root, check=True,
                                     text=True, capture_output=True,
-                                    env={**os.environ, 'REVIEW_BASE': base})
+                                    env=clean_review_env(REVIEW_BASE=base))
             self.assertNotEqual(scope['review_output_path'], json.loads(second.stdout)['review_output_path'])
             self.assertEqual(scope['base_commit'], base)
             self.assertEqual(scope['candidate_tree'], git('rev-parse', 'HEAD^{tree}'))
@@ -641,7 +654,7 @@ class CaptureScopeTest(unittest.TestCase):
             amended = git(first, 'rev-parse', 'HEAD')
             second = Path(tmp) / 'second'
             git(root, 'worktree', 'add', '--detach', str(second), amended)
-            capture = subprocess.run(['bash', str(SCRIPT)], cwd=second, env={**os.environ, 'REVIEW_BASE': base}, check=True, capture_output=True, text=True)
+            capture = subprocess.run(['bash', str(SCRIPT)], cwd=second, env=clean_review_env(tmp, REVIEW_BASE=base), check=True, capture_output=True, text=True)
             scope = Path(tmp) / 'scope.json'
             scope.write_text(capture.stdout)
             result = subprocess.run([sys.executable, str(SCRIPT.with_name('adaptive_review.py')), 'validate-scope', '--project-root', str(second), '--source-root', str(root), '--scope-file', str(scope)], capture_output=True, text=True, timeout=5)
@@ -691,11 +704,11 @@ class CaptureScopeTest(unittest.TestCase):
             self.assertEqual((destination / 'new').read_text(), 'new candidate')
             self.assertEqual((destination / 'unrelated').read_text(), 'old')
             self.assertFalse((destination / 'scratch').exists())
-            missing_source = subprocess.run(['bash', str(SCRIPT)], cwd=destination, capture_output=True, text=True, env={**os.environ, 'REVIEW_BASE': base})
+            missing_source = subprocess.run(['bash', str(SCRIPT)], cwd=destination, capture_output=True, text=True, env=clean_review_env(tmp, REVIEW_BASE=base))
             self.assertNotEqual(missing_source.returncode, 0)
             self.assertIn('requires REVIEW_SOURCE_METADATA', missing_source.stderr)
             scope = subprocess.run(['bash', str(SCRIPT)], cwd=destination, check=True,
-                                   capture_output=True, text=True, env={**os.environ, 'REVIEW_BASE': base, 'REVIEW_SOURCE_METADATA': str(Path(tmp) / 'snapshot.json')})
+                                   capture_output=True, text=True, env=clean_review_env(tmp, REVIEW_BASE=base, REVIEW_SOURCE_METADATA=str(Path(tmp) / 'snapshot.json')))
             self.assertEqual(json.loads(scope.stdout)['changed_files'], ['changed', 'new'])
             self.assertEqual(json.loads(result.stdout)['candidate_tree'], json.loads(scope.stdout)['candidate_tree'])
             evidence = Path(tmp) / 'evidence'
@@ -757,7 +770,7 @@ class CaptureScopeTest(unittest.TestCase):
             self.assertEqual(stale.returncode, 2)
             self.assertEqual(json.loads(stale.stdout)['verdict'], 'INCOMPLETE')
             subprocess.run(['git', '-C', str(destination), '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '--amend', '-m', 'rewritten snapshot'], check=True, capture_output=True)
-            amended = subprocess.run(['bash', str(SCRIPT)], cwd=destination, capture_output=True, text=True, env={**os.environ, 'REVIEW_BASE': base})
+            amended = subprocess.run(['bash', str(SCRIPT)], cwd=destination, capture_output=True, text=True, env=clean_review_env(tmp, REVIEW_BASE=base))
             self.assertNotEqual(amended.returncode, 0)
             self.assertIn('requires REVIEW_SOURCE_METADATA', amended.stderr)
 

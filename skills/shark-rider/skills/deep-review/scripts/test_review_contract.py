@@ -5,15 +5,20 @@ import os
 import shutil
 import subprocess
 import tempfile
+import sys
 import unittest
 
-from adaptive_review import validate_review_decisions, inspect_angle_packets
-
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from adaptive_review import validate_review_decisions, inspect_angle_packets
+from review_test_env import IsolatedReviewTestCase, clean_review_env
+
 FIXTURE = json.loads((HERE / 'testdata' / 'decisions.json').read_text())
 
 
-class ReviewContractTests(unittest.TestCase):
+class ReviewContractTests(IsolatedReviewTestCase):
     def test_skill_helpers_use_loaded_installation_with_spaces_and_decoy_repo(self):
         skill = (HERE.parent / 'SKILL.md').read_text()
         self.assertIn('DEEP_REVIEW_SKILL_DIR', skill)
@@ -31,7 +36,7 @@ class ReviewContractTests(unittest.TestCase):
             result = subprocess.run(
                 ['bash', str(active / 'scripts/resolve_skill_dir.sh')],
                 cwd=repository,
-                env={**os.environ, 'DEEP_REVIEW_SKILL_DIR': str(active)},
+                env=clean_review_env(DEEP_REVIEW_SKILL_DIR=str(active)),
                 capture_output=True,
                 text=True,
                 check=True,
@@ -44,7 +49,7 @@ class ReviewContractTests(unittest.TestCase):
             missing = subprocess.run(
                 ['bash', str(active / 'scripts/resolve_skill_dir.sh')],
                 cwd=repository,
-                env={**os.environ, 'DEEP_REVIEW_SKILL_DIR': str(active)},
+                env=clean_review_env(DEEP_REVIEW_SKILL_DIR=str(active)),
                 capture_output=True,
                 text=True,
             )

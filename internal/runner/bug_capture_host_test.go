@@ -67,7 +67,7 @@ func TestParentCaptureRetainsSelectedDirtySnapshot(t *testing.T) {
 	require.NoError(t, verifyCapturedCandidate(context.Background(), request, frozen, result.Scope))
 	require.Error(t, verifyBugCandidate(context.Background(), scenario.root, result.Scope), "QA must reject current source drift")
 	validate := exec.Command("python3", filepath.Join(skillDir, "scripts", "adaptive_review.py"), "validate-scope", "--project-root", result.WorkingDir, "--source-root", scenario.root, "--scope-file", filepath.Join(result.RunDir, "capture-scope.json"))
-	validate.Env = append(os.Environ(), "REVIEW_PARENT_CAPTURE_SCOPE="+filepath.Join(result.RunDir, "capture-scope.json"), "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(result.RunDir, "capture-receipt.json"))
+	validate.Env = cleanReviewSubprocessEnv("REVIEW_PARENT_CAPTURE_SCOPE="+filepath.Join(result.RunDir, "capture-scope.json"), "REVIEW_PARENT_CAPTURE_RECEIPT="+filepath.Join(result.RunDir, "capture-receipt.json"))
 	output, err := validate.CombinedOutput()
 	require.NoError(t, err, string(output))
 }

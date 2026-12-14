@@ -12,12 +12,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from review_test_env import IsolatedReviewTestCase, clean_review_env
 from test_adaptive_review import HERE, adaptive_review, review_packet, scope_fixture
 
 
 @unittest.skipUnless(os.name == "posix", "requires byte filenames and executable reviewers")
-class ReviewFilenameTests(unittest.TestCase):
+class ReviewFilenameTests(IsolatedReviewTestCase):
     def setUp(self):
+        super().setUp()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -39,7 +41,7 @@ class ReviewFilenameTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "update fixture")
         capture = subprocess.check_output(["bash", str(HERE / "get_diff.sh")], cwd=self.repo,
-                                          env={**os.environ, "REVIEW_BASE": base})
+                                          env=clean_review_env(self.root, REVIEW_BASE=base))
         self.scope_file.write_bytes(capture)
         self.scope = json.loads(capture)
         expected = self.git("diff", "--name-only", "-z", base, "HEAD").split(b"\0")[:-1]
@@ -173,7 +175,7 @@ class ReviewFilenameTests(unittest.TestCase):
         for name in names:
             with open(os.fsencode(self.repo) + b"/" + name, "ab") as f:
                 f.write(b"selected")
-        envs = [{**os.environ, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": mode}
+        envs = [clean_review_env(LC_ALL="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8=mode)
                 for mode in ("0", "1")]
         observed_encodings = [subprocess.check_output(
             [sys.executable, "-c", "import sys; print(sys.getfilesystemencoding())"], env=env, text=True
@@ -198,7 +200,7 @@ class ReviewFilenameTests(unittest.TestCase):
                     self.assertEqual(f.read(), name + b"selected")
             for host, consumer in zip(observed_encodings, envs):
                 capture = subprocess.check_output(["bash", str(HERE / "get_diff.sh")], cwd=snapshot,
-                          env={**consumer, "REVIEW_BASE": base, "REVIEW_SOURCE_METADATA": str(metadata)})
+                          env=clean_review_env(base_env=consumer, REVIEW_BASE=base, REVIEW_SOURCE_METADATA=str(metadata)))
                 self.scope_file.write_bytes(capture)
                 with self.subTest(producer=index, capture=host):
                     self.assertEqual(json.loads(capture)["changed_files"],
@@ -294,7 +296,7 @@ run(scope, () => {}, tasks => Promise.all(tasks.map(task => task())), reviewer, 
                     "--diff-path", self.scope["diff_path"], "--base-commit", self.scope["base_commit"],
                     "--project-root", str(self.repo), "--source-root", str(self.repo),
                     "--review-output-path", str(self.root / f"manifest-{self.run_number}.md"),
-                    *commands], cwd=self.root, capture_output=True, check=True)
+                    *commands], cwd=self.root, env=clean_review_env(self.root), capture_output=True, check=True)
                 producers = ["codex", "claude"] if retry else ["codex"]
                 self.assertEqual(json.loads(result.stdout)["adversarial_model"], producers[-1])
                 observed = [json.loads(line) for line in attempts.read_text().splitlines()]
@@ -313,8 +315,8 @@ run(scope, () => {}, tasks => Promise.all(tasks.map(task => task())), reviewer, 
         base, predecessor = self.scope["base_commit"], self.scope["candidate_commit"]
         self.commit_names([b"edited"])
         capture = subprocess.check_output(["bash", str(HERE / "get_diff.sh")], cwd=self.repo,
-                                          env={**os.environ, "REVIEW_BASE": base,
-                                               "REVIEW_PREDECESSOR_COMMIT": predecessor})
+                                          env=clean_review_env(self.root, REVIEW_BASE=base,
+                                                               REVIEW_PREDECESSOR_COMMIT=predecessor))
         self.scope_file.write_bytes(capture)
         self.scope = json.loads(capture)
         self.assertEqual(self.scope["successor_delta"]["changed_files"], ["edited"])
@@ -347,7 +349,7 @@ run(scope, () => {}, tasks => Promise.all(tasks.map(task => task())), reviewer, 
                                              "--scope-file", str(self.scope_file), "--base-commit", self.scope["base_commit"],
                                              "--diff-path", self.scope["diff_path"], "--project-root", str(self.repo),
                                              "--source-root", str(self.repo), "--review-output-path", str(report)],
-                                            check=True, capture_output=True)
+                                            env=clean_review_env(self.root), check=True, capture_output=True)
                     metadata = json.loads(result.stdout)
                     self.assertEqual(metadata["requested_model"], requested)
                     self.assertEqual(metadata["effective_model"], effective)

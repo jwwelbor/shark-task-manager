@@ -5,11 +5,12 @@ import sys
 import tempfile
 import unittest
 
+from review_test_env import IsolatedReviewTestCase, clean_review_env
 from test_adaptive_review import HERE, review_packet, scope_fixture
 from testdata.grouped_findings import grouped_cases
 
 
-class GroupedReviewTest(unittest.TestCase):
+class GroupedReviewTest(IsolatedReviewTestCase):
     def test_consolidation_and_persisted_decisions_account_for_both_observations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -53,7 +54,7 @@ run(args, ()=>{}, tasks=>Promise.all(tasks.map(task=>task())), agent, ()=>{})
                             '--runner-mode', mode, '--specialists-completed', '6', '--consolidator-completed', 'true',
                             '--fallback-reason', 'native unavailable', '--angle-results', root / 'angles',
                             '--review-decisions', root / 'decisions', '--verdict', 'PASS-WITH-TRIAGE'],
-                            text=True, capture_output=True)
+                            env=clean_review_env(root), text=True, capture_output=True)
                         metadata = json.loads(result.stdout)
                         self.assertEqual(result.returncode == 0, not error, metadata)
                         self.assertEqual(metadata['verdict'], 'INCOMPLETE' if error else 'PASS-WITH-TRIAGE')

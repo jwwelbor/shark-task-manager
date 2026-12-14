@@ -5,11 +5,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_adaptive_review import HERE, scope_fixture
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from review_test_env import IsolatedReviewTestCase, clean_review_env
+from test_adaptive_review import scope_fixture
 import adaptive_review
 
 
-class TC003DuplicateMembersTest(unittest.TestCase):
+class TC003DuplicateMembersTest(IsolatedReviewTestCase):
     def test_cli_packet_rejects_duplicate_members_before_publication(self):
         scope = {'candidate_commit': 'c', 'candidate_tree': 't', 'diff_sha256': 'd', 'changed_files': ['a.go']}
         identity = {'commit': 'c', 'tree': 't', 'diff_sha256': 'd'}
@@ -56,7 +61,7 @@ class TC003DuplicateMembersTest(unittest.TestCase):
                         if carry:
                             plan = root / 'carry.json'; plan.write_text('{}')
                             command += ['--carry-plan', str(plan)]
-                        result = subprocess.run(command, capture_output=True, text=True)
+                        result = subprocess.run(command, env=clean_review_env(root), capture_output=True, text=True)
                         metadata = json.loads(result.stdout)
                         self.assertEqual(metadata['verdict'], 'FAIL' if order == 'single' else 'INCOMPLETE', result.stdout + result.stderr)
                         self.assertEqual(result.returncode, 0 if order == 'single' else 2)

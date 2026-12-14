@@ -297,6 +297,7 @@ func finishRiderHostReport(t *testing.T, x *tc004Lifecycle, runDir, repoRoot, sc
 		"--specialists-completed", "6", "--consolidator-completed", "true",
 		"--fallback-reason", "native Workflow unavailable", "--verdict", verdict,
 		"--project-root", repoRoot, "--source-root", repoRoot, "--shark-project-root", x.f.project)
+	writer.Env = cleanReviewContractEnv()
 	writerOut, writerErr := writer.CombinedOutput()
 	require.NoError(t, writerErr, string(writerOut))
 	if omitPath != "" {
@@ -364,7 +365,7 @@ func parseHostScopeSummary(t *testing.T, scopeBytes []byte) (map[string]string, 
 func cleanComparisonEnv(base, planDigest, pred string, additional []string) []string {
 	var env []string
 	for _, item := range os.Environ() {
-		if strings.HasPrefix(item, "REVIEW_SOURCE_METADATA=") || strings.HasPrefix(item, "REVIEW_PREDECESSOR_COMMIT=") || strings.HasPrefix(item, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=") {
+		if strings.HasPrefix(item, "REVIEW_") || strings.HasPrefix(item, "DEEP_REVIEW_") {
 			continue
 		}
 		env = append(env, item)

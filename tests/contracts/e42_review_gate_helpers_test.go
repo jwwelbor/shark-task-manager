@@ -46,6 +46,7 @@ func createBugReviewFixture(t *testing.T, root, scripts, binary string, useWorkt
 		t.Helper()
 		cmd := exec.Command(program, args...)
 		cmd.Dir = project
+		cmd.Env = cleanReviewContractEnv()
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(output))
 		return output
@@ -228,7 +229,7 @@ func captureReviewScope(t *testing.T, fixture *bugReviewGateFixture) (syntheticR
 	t.Helper()
 	cmd := exec.Command("bash", filepath.Join(fixture.scripts, "get_diff.sh"))
 	cmd.Dir = fixture.worker
-	cmd.Env = append(os.Environ(), "REVIEW_BASE="+fixture.baseline, fmt.Sprintf("REVIEW_PLAN_SHA256=%x", fixture.planHash))
+	cmd.Env = cleanReviewContractEnv("REVIEW_BASE="+fixture.baseline, fmt.Sprintf("REVIEW_PLAN_SHA256=%x", fixture.planHash))
 	data, err := cmd.Output()
 	require.NoError(t, err)
 	var scope syntheticReviewScope

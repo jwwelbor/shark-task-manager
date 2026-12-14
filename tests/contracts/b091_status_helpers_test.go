@@ -29,6 +29,7 @@ var b091Build struct {
 }
 
 func TestMain(m *testing.M) {
+	unsetAmbientReviewContractEnv()
 	cleanupProviderPath, err := setupContractProviderPATH()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "set up contract provider PATH: %v\n", err)
@@ -51,6 +52,27 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(code)
+}
+
+func unsetAmbientReviewContractEnv() {
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "REVIEW_") || strings.HasPrefix(name, "DEEP_REVIEW_") {
+			_ = os.Unsetenv(name)
+		}
+	}
+}
+
+func cleanReviewContractEnv(extra ...string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "REVIEW_") || strings.HasPrefix(name, "DEEP_REVIEW_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, extra...)
 }
 
 func setupContractProviderPATH() (func() error, error) {

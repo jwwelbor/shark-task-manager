@@ -7,6 +7,10 @@ import subprocess
 import sys
 
 root, scripts = map(Path, sys.argv[1:3])
+if str(scripts) not in sys.path:
+    sys.path.insert(0, str(scripts))
+from review_test_env import clean_review_env  # noqa: E402
+
 base, plan_digest, suite = sys.argv[3:]
 directory = root / ".shark" / "byte-receipts"
 directory.mkdir()
@@ -39,7 +43,7 @@ expected = [path.decode("utf-8", "surrogateescape")
             for path in git("diff", "--name-only", "-z", base, "HEAD").split(b"\0") if path]
 scope_path = directory / "capture.json"
 scope_path.write_bytes(subprocess.check_output(["bash", scripts / "get_diff.sh"], cwd=root,
-    env={**os.environ, "REVIEW_BASE": base, "REVIEW_PLAN_SHA256": plan_digest}))
+    env=clean_review_env(REVIEW_BASE=base, REVIEW_PLAN_SHA256=plan_digest)))
 scope = json.loads(scope_path.read_bytes())
 assert expected == scope["changed_files"] and all(name in expected for name in names)
 identity = {
@@ -85,7 +89,7 @@ def variants(mode):
         "--runner-mode", mode, "--base-commit", base, "--diff-path", scope["diff_path"],
         "--review-decisions", decision_input, "--body-file", body, "--verdict", "PASS",
         "--specialists-completed", "0" if cli else "6", "--consolidator-completed", "true",
-        "--fallback-reason", "preceding route unavailable", *options], check=True, stdout=subprocess.PIPE)
+        "--fallback-reason", "preceding route unavailable", *options], env=clean_review_env(), check=True, stdout=subprocess.PIPE)
     artifacts = {"report": report}
     for kind in ("scope", "decisions") if cli else ("scope", "decisions", "angles"):
         artifacts[kind] = Path(f"{report}.{kind}.json")

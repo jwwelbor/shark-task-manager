@@ -4,8 +4,15 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from review_test_env import IsolatedReviewTestCase, clean_review_env
 
 SCRIPT = Path(__file__).with_name("review_workflow.js")
 # Exercise the Workflow body with fixtures only at the host invocation boundary.
@@ -59,7 +66,7 @@ def exercise(paths, *, encoded=False, no_vector=False, missing=None, manifest=No
     return json.loads(observed), packets
 
 
-class NativeHandoffTest(unittest.TestCase):
+class NativeHandoffTest(IsolatedReviewTestCase):
     def test_restored_policy_reaches_each_reviewer_outside_current_manifest(self):
         # R40 Capture/Impact: a restored input still changes an unchanged wrapper's output.
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,7 +93,7 @@ class NativeHandoffTest(unittest.TestCase):
             git("commit", "-qam", "restore policy")
             self.assertEqual(subprocess.check_output(["sh", "wrapper"], cwd=root), b"base")
             scope = json.loads(subprocess.check_output(["bash", str(SCRIPT.with_name("get_diff.sh"))],
-                               cwd=root, env=dict(os.environ, REVIEW_BASE=base, REVIEW_PREDECESSOR_COMMIT=prior)))
+                               cwd=root, env=clean_review_env(root, REVIEW_BASE=base, REVIEW_PREDECESSOR_COMMIT=prior)))
             self.assertEqual(scope["changed_files"], ["leaf", "wrapper"])
             expected_delta = {
                 "predecessor_commit": prior,

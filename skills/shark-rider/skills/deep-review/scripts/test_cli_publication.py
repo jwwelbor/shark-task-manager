@@ -8,11 +8,13 @@ import sys
 import tempfile
 import unittest
 
+from review_test_env import IsolatedReviewTestCase, clean_review_env
 from test_adaptive_review import HERE, fake_reviewer, review_packet, scope_fixture
 
 
-class PublicationTests(unittest.TestCase):
+class PublicationTests(IsolatedReviewTestCase):
     def setUp(self):
+        super().setUp()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -20,7 +22,7 @@ class PublicationTests(unittest.TestCase):
         self.packet = review_packet(scope)
         self.common = ['--project-root', repo, '--source-root', repo, '--diff-path', scope['diff_path'],
                        '--base-commit', scope['base_commit'], '--scope-file', scope_file]
-        self.env = {**os.environ, 'PATH': str(self.root) + os.pathsep + os.environ['PATH']}
+        self.env = clean_review_env(self.root, PATH=str(self.root) + os.pathsep + os.environ['PATH'])
         codex = self.root / 'codex'
         codex.write_text('#!/bin/sh\nexit 7\n')
         codex.chmod(0o700)

@@ -86,6 +86,7 @@ func (c removalCapture) capture(t *testing.T) parentCaptureResult {
 	// Without the parent-capture variables the preflight fails on source drift
 	// instead of only recording it.
 	validate := exec.Command("python3", filepath.Join(c.skill, "scripts", "adaptive_review.py"), "validate-scope", "--project-root", result.WorkingDir, "--source-root", c.root, "--scope-file", filepath.Join(result.RunDir, "capture-scope.json"))
+	validate.Env = cleanReviewSubprocessEnv()
 	output, err := validate.CombinedOutput()
 	require.NoError(t, err, string(output))
 	return result

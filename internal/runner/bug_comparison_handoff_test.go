@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -202,4 +203,30 @@ func TestPrepareCaptureDispatchPlanReuse(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, structuredCalls)
 	require.Contains(t, out.Env, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=")
+}
+
+func TestMain(m *testing.M) {
+	unsetAmbientReviewEnv()
+	os.Exit(m.Run())
+}
+
+func unsetAmbientReviewEnv() {
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "REVIEW_") || strings.HasPrefix(name, "DEEP_REVIEW_") {
+			_ = os.Unsetenv(name)
+		}
+	}
+}
+
+func cleanReviewSubprocessEnv(extra ...string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "REVIEW_") || strings.HasPrefix(name, "DEEP_REVIEW_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, extra...)
 }

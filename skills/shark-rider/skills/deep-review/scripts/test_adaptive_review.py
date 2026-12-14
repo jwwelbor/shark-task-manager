@@ -28,9 +28,10 @@ from adaptive_review import (  # noqa: E402
     validate_review_decisions,
     run_bounded_reviewer,
 )
+from review_test_env import IsolatedReviewTestCase, clean_review_env  # noqa: E402
 
 
-class BoundedReviewerTest(unittest.TestCase):
+class BoundedReviewerTest(IsolatedReviewTestCase):
     def test_windows_fails_closed_before_launch(self):
         with patch('adaptive_review.os.name', 'nt'), patch('adaptive_review.subprocess.Popen') as process:
             with self.assertRaisesRegex(OSError, 'process-tree cleanup'):
@@ -64,14 +65,6 @@ class BoundedReviewerTest(unittest.TestCase):
             self.assertFalse(marker.exists())
 
 
-def _clean_review_env(tmpdir=None, **overrides):
-    env = {k: v for k, v in os.environ.items() if not k.startswith('REVIEW_')}
-    if tmpdir is not None:
-        env['TMPDIR'] = str(tmpdir)
-    env.update(overrides)
-    return env
-
-
 def scope_fixture(root):
     repo = root / 'repo'
     repo.mkdir()
@@ -88,7 +81,7 @@ def scope_fixture(root):
     git('checkout', '-b', 'candidate')
     (repo / 'source').write_text('new')
     git('commit', '-am', 'candidate')
-    capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, check=True, capture_output=True, text=True, env=_clean_review_env(root))
+    capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, check=True, capture_output=True, text=True, env=clean_review_env(root))
     scope = json.loads(capture.stdout)
     scope_file = root / 'scope.json'
     scope_file.write_text(capture.stdout)
@@ -131,7 +124,7 @@ def fake_reviewer(path, packet):
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-class AdaptiveReviewTests(unittest.TestCase):
+class AdaptiveReviewTests(IsolatedReviewTestCase):
     @unittest.skipIf(os.name == 'nt', 'uses an executable reviewer fixture')
     def test_public_writers_preserve_the_requested_and_observed_models(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -248,7 +241,7 @@ class AdaptiveReviewTests(unittest.TestCase):
                 subprocess.run(['git', 'add', '--', filename], cwd=repo, check=True)
                 subprocess.run(['git', 'commit', '-qm', 'change named file'], cwd=repo, check=True)
                 capture = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo,
-                                                  env={**os.environ, 'REVIEW_BASE': base})
+                                                  env=clean_review_env(root, REVIEW_BASE=base))
                 scope_file.write_bytes(capture)
                 scope = json.loads(capture)
                 self.assertEqual([os.fsencode(p) for p in scope['changed_files']], [filename])
@@ -465,7 +458,7 @@ class AdaptiveReviewTests(unittest.TestCase):
             subprocess.run(['git', 'add', 'changed.txt'], cwd=repo, check=True)
             subprocess.run(['git', 'commit', '-qm', 'change file'], cwd=repo, check=True)
             capture = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo,
-                                              env={**os.environ, 'REVIEW_BASE': base})
+                                              env=clean_review_env(root, REVIEW_BASE=base))
             scope_file.write_bytes(capture)
             scope = json.loads(capture)
             prompt = root / 'prompt'
@@ -663,7 +656,7 @@ class AdaptiveReviewTests(unittest.TestCase):
             git = fake_bin / 'git'
             git.write_text('#!/bin/sh\nsleep 3\n')
             git.chmod(0o700)
-            env = {**os.environ, 'PATH': str(fake_bin) + os.pathsep + os.environ['PATH'], 'SHARK_REVIEW_GIT_TIMEOUT': '0.2'}
+            env = clean_review_env(root, PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], SHARK_REVIEW_GIT_TIMEOUT='0.2')
             script = str(HERE / 'adaptive_review.py')
             validate = subprocess.run([sys.executable, script, 'validate-scope', '--scope-file', str(scope_file), '--project-root', str(repo), '--source-root', str(repo)], env=env, capture_output=True, text=True)
             self.assertEqual(validate.returncode, 2, validate.stderr)
@@ -1064,8 +1057,8 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
 """)
             claude.chmod(claude.stat().st_mode | stat.S_IXUSR)
             report = root / 'report.md'
-            env = {**os.environ, 'PATH': str(fake_bin) + os.pathsep + os.environ['PATH'],
-                   'CODEX_HOME': str(root / 'codex-home'), 'DEEP_REVIEW_FAKE_PACKET': str(packet_file)}
+            env = clean_review_env(root, PATH=str(fake_bin) + os.pathsep + os.environ['PATH'],
+                                   CODEX_HOME=str(root / 'codex-home'), DEEP_REVIEW_FAKE_PACKET=str(packet_file))
             result = subprocess.run([
                 sys.executable, str(HERE / 'adaptive_review.py'), 'run-cli',
                 '--prompt-file', str(prompt), '--project-root', str(repo), '--source-root', str(repo),
@@ -1185,7 +1178,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
                 '--base-commit', scope['base_commit'], '--review-output-path', str(report), '--host', 'claude',
                 '--claude-command', str(claude),
                 '--no-workflow-available', '--no-agent-dispatch-available',
-            ], env={**os.environ, 'PATH': str(fake_bin) + os.pathsep + os.environ['PATH']},
+            ], env=clean_review_env(root, PATH=str(fake_bin) + os.pathsep + os.environ['PATH']),
                capture_output=True, text=True)
 
             self.assertEqual(result.returncode, 2)
@@ -1315,7 +1308,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
             (repo / 'second').write_text('second changed file')
             subprocess.run(['git', 'add', 'second'], cwd=repo, check=True)
             subprocess.run(['git', 'commit', '-qm', 'add second file'], cwd=repo, check=True)
-            capture = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo)
+            capture = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo, env=clean_review_env(root))
             scope_file.write_bytes(capture)
             scope = json.loads(capture)
             self.assertEqual(set(scope['changed_files']), {'source', 'second'})
@@ -1344,7 +1337,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
                         '--base-commit', scope['base_commit'], '--review-output-path', str(report),
                         '--host', 'claude', '--codex-command', str(reviewer), '--claude-command', str(reviewer),
                         '--no-workflow-available', '--no-agent-dispatch-available',
-                    ], capture_output=True, text=True)
+                    ], env=clean_review_env(root), capture_output=True, text=True)
                     metadata = json.loads(result.stdout)
                     self.assertEqual(metadata['verdict'], expected, report.read_text())
                     self.assertEqual(result.returncode, 0 if expected == 'PASS' else 2)
@@ -1357,7 +1350,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
             (repo / 'second').write_text('second changed file')
             subprocess.run(['git', 'add', 'second'], cwd=repo, check=True)
             subprocess.run(['git', 'commit', '-qm', 'add second file'], cwd=repo, check=True)
-            scope_bytes = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo)
+            scope_bytes = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo, env=clean_review_env(root))
             scope_file.write_bytes(scope_bytes)
             scope = json.loads(scope_bytes)
             self.assertEqual(set(scope['changed_files']), {'source', 'second'})
@@ -1386,7 +1379,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
                             '--base-commit', scope['base_commit'], '--review-output-path', str(report),
                             '--host', 'claude', '--codex-command', str(reviewer), '--claude-command', str(reviewer),
                             '--no-workflow-available', '--no-agent-dispatch-available',
-                        ], capture_output=True, text=True)
+                        ], env=clean_review_env(root), capture_output=True, text=True)
                         metadata = json.loads(result.stdout)
                         expected = 'INCOMPLETE' if omitted else verdict
                         self.assertEqual(metadata['verdict'], expected, result.stdout + result.stderr)
@@ -1417,7 +1410,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
             (repo / 'second').write_text('second changed file')
             subprocess.run(['git', 'add', 'second'], cwd=repo, check=True)
             subprocess.run(['git', 'commit', '-qm', 'add second file'], cwd=repo, check=True)
-            scope_bytes = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo)
+            scope_bytes = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo, env=clean_review_env(root))
             scope_file.write_bytes(scope_bytes)
             scope = json.loads(scope_bytes)
             identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'],
@@ -1453,7 +1446,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
                         '--base-commit', scope['base_commit'], '--diff-path', scope['diff_path'],
                         '--verdict', 'PASS-WITH-TRIAGE', '--scope-file', str(scope_file),
                         '--angle-results', str(angle_file), '--review-decisions', str(decision_file),
-                    ], capture_output=True, text=True)
+                    ], env=clean_review_env(root), capture_output=True, text=True)
                     self.assertEqual(json.loads(result.stdout)['verdict'], expected, result.stdout + result.stderr)
                     self.assertEqual(result.returncode, 0 if not omitted else 2)
                     metadata = json.loads(result.stdout)
@@ -1480,7 +1473,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
             (repo / 'second').write_text('second changed file')
             subprocess.run(['git', 'add', 'second'], cwd=repo, check=True)
             subprocess.run(['git', 'commit', '-qm', 'add second file'], cwd=repo, check=True)
-            scope_bytes = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo)
+            scope_bytes = subprocess.check_output(['bash', str(HERE / 'get_diff.sh')], cwd=repo, env=clean_review_env(root))
             scope_file.write_bytes(scope_bytes)
             scope = json.loads(scope_bytes)
             decisions_path = root / 'decisions.json'
@@ -1515,7 +1508,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
                             '--base-commit', scope['base_commit'], '--diff-path', scope['diff_path'],
                             '--verdict', verdict, '--scope-file', str(scope_file), '--review-decisions', str(decisions_path),
                             '--attempts-file', str(attempts_path), '--expected-attempts-sha256', hashlib.sha256(attempts_bytes).hexdigest(),
-                        ], capture_output=True, text=True)
+                        ], env=clean_review_env(root), capture_output=True, text=True)
                         metadata = json.loads(result.stdout)
                         self.assertEqual(metadata['verdict'], expected, result.stdout + result.stderr)
                         self.assertEqual(metadata['runner_mode'], 'incomplete' if omitted else 'adversarial-cli')
@@ -1748,7 +1741,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
             prompt = root / 'prompt.txt'
             prompt.write_text('review')
             report = root / 'report.md'
-            env = {**os.environ, 'PATH': '/nonexistent'}
+            env = clean_review_env(root, PATH='/nonexistent')
             proc = subprocess.run([
                 sys.executable, str(HERE / 'adaptive_review.py'), 'run-cli',
                 '--prompt-file', str(prompt), '--project-root', str(repo), '--source-root', str(repo), '--diff-path', scope['diff_path'],
@@ -1759,7 +1752,7 @@ print(json.dumps({'session_id':'claude-attempt-1','provider':'anthropic','model'
             self.assertIn('runner_mode=incomplete', report.read_text())
 
 
-class ClaudeReceiptTests(unittest.TestCase):
+class ClaudeReceiptTests(IsolatedReviewTestCase):
     def test_model_usage_supplies_identity_the_host_omits_at_top_level(self):
         output = json.dumps({'session_id': 's-1', 'result': 'packet', 'modelUsage': {
             'claude-sonnet-5-5': {'provider': 'firstParty'}}})
@@ -1774,7 +1767,7 @@ class ClaudeReceiptTests(unittest.TestCase):
         self.assertEqual(adaptive_review._claude_attempt_receipt(output)[1]['disposition'], 'partial')
 
 
-class CliPerStreamByteLimitTest(unittest.TestCase):
+class CliPerStreamByteLimitTest(IsolatedReviewTestCase):
     """B085/5301: each reviewer stream has its own inclusive 8,388,608-byte allowance."""
     LIMIT = 8388608  # oracle fixed independently of adaptive_review.MAX_REVIEW_OUTPUT_BYTES
 
@@ -1884,7 +1877,7 @@ if __name__ == '__main__':
     unittest.main()
 
 
-class HostCarryPlanTest(unittest.TestCase):
+class HostCarryPlanTest(IsolatedReviewTestCase):
     """B087 B01: the Python host attaches a parent-supplied carry plan at write-report."""
 
     def _fixture(self, root):
@@ -1906,7 +1899,7 @@ class HostCarryPlanTest(unittest.TestCase):
         predecessor = git('rev-parse', 'HEAD')
         (repo / 'leaf-b.md').write_text('b2')
         git('commit', '-am', 'round two')
-        capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, check=True, capture_output=True, text=True, env={**os.environ, 'REVIEW_PREDECESSOR_COMMIT': predecessor})
+        capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, check=True, capture_output=True, text=True, env=clean_review_env(root, REVIEW_PREDECESSOR_COMMIT=predecessor))
         scope_file = root / 'scope.json'
         scope_file.write_text(capture.stdout)
         return repo, json.loads(capture.stdout), scope_file, predecessor
@@ -1928,20 +1921,27 @@ class HostCarryPlanTest(unittest.TestCase):
             plan_file = root / f'plan-{name}.json'
             plan_file.write_text(json.dumps(plan))
             argv += ['--carry-plan', str(plan_file)]
-        result = subprocess.run(argv, capture_output=True, text=True)
+        result = subprocess.run(argv, env=clean_review_env(root), capture_output=True, text=True)
         return result, report, angle_file
 
     def test_tc004_write_report_reads_parent_preview_over_two_mebibytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            repo, scope, scope_file, predecessor = self._fixture(root)
-            identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
-            packet = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': ['leaf-b.md'], 'cross_file_fresh': True, 'findings': []}
-            unit = {'version': 1, 'path': 'leaf-a.md', 'obligation': 'file_local', 'inputs': [], 'dynamic_lookup': False,
-                    'predecessor_commit': predecessor, 'predecessor_run_id': 'review-a', 'predecessor_operation_digest': 'b' * 64}
-            # The documented host step passes the whole preview, whose unit rows grow with the manifest.
-            preview = {'carry_units': {label: [unit] for label in 'abcdef'}, 'units': 'x' * (3 * 1024 * 1024)}
-            result, _, _ = self._write(root, repo, scope, scope_file, {label: packet for label in 'abcdef'}, preview, 'large')
+            with patch.dict(os.environ, {
+                'REVIEW_SHARK_PROJECT_ROOT': '/outside/checkout',
+                'REVIEW_PARENT_PREVIEW_PATH': str(root / 'missing-preview.json'),
+                'REVIEW_PARENT_PREVIEW_REQUIRED': '1',
+                'REVIEW_BASE': 'a' * 40,
+                'REVIEW_PREDECESSOR_COMMIT': 'b' * 40,
+            }):
+                repo, scope, scope_file, predecessor = self._fixture(root)
+                identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
+                packet = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': ['leaf-b.md'], 'cross_file_fresh': True, 'findings': []}
+                unit = {'version': 1, 'path': 'leaf-a.md', 'obligation': 'file_local', 'inputs': [], 'dynamic_lookup': False,
+                        'predecessor_commit': predecessor, 'predecessor_run_id': 'review-a', 'predecessor_operation_digest': 'b' * 64}
+                # The documented host step passes the whole preview, whose unit rows grow with the manifest.
+                preview = {'carry_units': {label: [unit] for label in 'abcdef'}, 'units': 'x' * (3 * 1024 * 1024)}
+                result, _, _ = self._write(root, repo, scope, scope_file, {label: packet for label in 'abcdef'}, preview, 'large')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(json.loads(result.stdout)['verdict'], 'PASS')
 
@@ -1989,7 +1989,7 @@ class HostCarryPlanTest(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
 
 
-class MaterialPacketWriterTest(unittest.TestCase):
+class MaterialPacketWriterTest(IsolatedReviewTestCase):
     """B087 B07: the shipped writer retains both material packets and binds their digests in the header."""
 
     def test_write_report_binds_both_material_packets(self):
@@ -2037,7 +2037,7 @@ class MaterialPacketWriterTest(unittest.TestCase):
             self.assertNotIn('material', report.read_text().split('\n---\n')[0].lower())
 
 
-class CarriedCreditShapeTest(unittest.TestCase):
+class CarriedCreditShapeTest(IsolatedReviewTestCase):
     """Shared versioned fixture; the Go admission and native workflow tests read the same file."""
 
     MESSAGES = {
@@ -2064,7 +2064,7 @@ class CarriedCreditShapeTest(unittest.TestCase):
             adaptive_review._check_angle_coverage(angle, {"changed_files": doc["changed_files"]})
 
 
-class ConsolidationDiscoveryWriterTest(unittest.TestCase):
+class ConsolidationDiscoveryWriterTest(IsolatedReviewTestCase):
     """B087 B02: the host writer refuses a discovery without the responsible angle's fresh inspection."""
 
     def test_write_report_requires_a_fresh_responsible_inspection(self):
@@ -2112,7 +2112,7 @@ class ConsolidationDiscoveryWriterTest(unittest.TestCase):
                     self.assertEqual(metadata['verdict'], 'INCOMPLETE')
                     self.assertEqual(metadata['specialists_completed'], 6)
 
-class TC003PacketScopeTest(unittest.TestCase):
+class TC003PacketScopeTest(IsolatedReviewTestCase):
     def test_v3_scope_and_cross_file_equality(self):
         scope = {'candidate_commit': 'c', 'candidate_tree': 't', 'diff_sha256': 'd', 'changed_files': ['a.go']}
         identity = {'commit': 'c', 'tree': 't', 'diff_sha256': 'd'}
@@ -2183,7 +2183,7 @@ class TC003PacketScopeTest(unittest.TestCase):
                         '--runner-mode', 'dispatched-six-angle', '--specialists-completed', '6', '--consolidator-completed', 'true', '--fallback-reason', 'host dispatch',
                         '--base-commit', scope['base_commit'], '--diff-path', scope['diff_path'], '--verdict', 'FAIL',
                         '--scope-file', str(scope_file), '--angle-results', str(angle_file), '--review-decisions', str(decision_file)],
-                        capture_output=True, text=True)
+                        env=clean_review_env(root), capture_output=True, text=True)
                     metadata = json.loads(result.stdout)
                     self.assertEqual(metadata['verdict'], expected, result.stdout + result.stderr)
                     self.assertEqual(result.returncode, 0 if expected == 'FAIL' else 2)
@@ -2221,7 +2221,7 @@ class TC003PacketScopeTest(unittest.TestCase):
             (repo / 'changed.go').write_text('package p\n')
             git('add', 'changed.go')
             git('commit', '-m', 'candidate')
-            capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, env={**os.environ, 'REVIEW_BASE': base, 'REVIEW_PREDECESSOR_COMMIT': pred}, check=True, capture_output=True, text=True)
+            capture = subprocess.run(['bash', str(HERE / 'get_diff.sh')], cwd=repo, env=clean_review_env(root, REVIEW_BASE=base, REVIEW_PREDECESSOR_COMMIT=pred), check=True, capture_output=True, text=True)
             scope = json.loads(capture.stdout)
             scope_file = root / 'scope.json'
             scope_file.write_text(capture.stdout)
@@ -2246,7 +2246,7 @@ class TC003PacketScopeTest(unittest.TestCase):
                         '--runner-mode', 'dispatched-six-angle', '--specialists-completed', '6', '--consolidator-completed', 'true', '--fallback-reason', 'host dispatch',
                         '--base-commit', scope['base_commit'], '--diff-path', scope['diff_path'], '--verdict', 'FAIL',
                         '--scope-file', str(scope_file), '--angle-results', str(angle_file), '--review-decisions', str(decision_file)],
-                        capture_output=True, text=True)
+                        env=clean_review_env(root), capture_output=True, text=True)
                     metadata = json.loads(result.stdout)
                     self.assertEqual(metadata['verdict'], 'FAIL', result.stdout + result.stderr)
                     self.assertEqual(result.returncode, 0)
@@ -2521,7 +2521,7 @@ class TC003PacketScopeTest(unittest.TestCase):
                 root, scope, scope_path = scope_fixture(Path(tmp))
             receipt_path = Path(tmp) / 'receipt.json'
             receipt_path.write_text('[]', encoding='utf-8')
-            env = _clean_review_env(tmp, REVIEW_PARENT_CAPTURE_SCOPE=str(scope_path), REVIEW_PARENT_CAPTURE_RECEIPT=str(receipt_path))
+            env = clean_review_env(tmp, REVIEW_PARENT_CAPTURE_SCOPE=str(scope_path), REVIEW_PARENT_CAPTURE_RECEIPT=str(receipt_path))
             result = subprocess.run(
                 [sys.executable, str(HERE / 'adaptive_review.py'), 'validate-scope',
                  '--scope-file', str(scope_path), '--project-root', str(root), '--source-root', str(root)],
