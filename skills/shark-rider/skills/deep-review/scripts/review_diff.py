@@ -74,23 +74,22 @@ def changed_paths(root, start, end, *, no_renames=False):
 
 def rename_sources(root, start, end):
     """Map detected rename destinations to original paths across frozen Git objects."""
-    try:
-        raw = _git(root, 'diff', '--no-ext-diff', '--name-status', '-z', '--find-renames', start, end)
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, OutputLimitExceeded):
-        return {}
-    parts = raw.split(b'\0')[:-1] if raw.endswith(b'\0') else raw.split(b'\0')
+    raw = _git(root, 'diff', '--no-ext-diff', '--name-status', '-z', '--find-renames', start, end)
+    if raw and not raw.endswith(b'\0'):
+        raise ValueError('invalid frozen rename status')
+    parts = raw.split(b'\0')[:-1] if raw else []
     result = {}
     i = 0
     while i < len(parts):
-        status = parts[i].decode('ascii', errors='replace')
+        status = parts[i].decode('ascii', errors='strict')
         i += 1
         if i >= len(parts):
-            break
+            raise ValueError('invalid frozen rename status')
         first = git_path_text(parts[i])
         i += 1
         if status.startswith(('R', 'C')):
             if i >= len(parts):
-                break
+                raise ValueError('invalid frozen rename status')
             destination = git_path_text(parts[i])
             i += 1
             if status.startswith('R'):

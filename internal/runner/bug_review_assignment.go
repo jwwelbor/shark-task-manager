@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 )
@@ -115,25 +113,7 @@ func reviewRenameSources(ctx context.Context, scope bugCandidateScope, start str
 	if err != nil {
 		return nil, fmt.Errorf("read frozen rename context: %w", err)
 	}
-	parts := strings.Split(string(data), "\x00")
-	result := make(map[string]string)
-	for i := 0; i < len(parts)-1; {
-		status := parts[i]
-		i++
-		if i >= len(parts)-1 {
-			return nil, fmt.Errorf("invalid frozen rename status")
-		}
-		first := parts[i]
-		i++
-		if strings.HasPrefix(status, "R") {
-			if i >= len(parts)-1 || !utf8.ValidString(first) {
-				return nil, fmt.Errorf("rename source is not valid UTF-8")
-			}
-			result[parts[i]] = first
-			i++
-		}
-	}
-	return result, nil
+	return parseGitRenameStatus(data, true)
 }
 
 func renamedSourcePaths(paths []string, renames map[string]string) []string {

@@ -23,8 +23,11 @@ func fullFreshCapturePreview(ctx context.Context, stage spawnStage, capture pare
 	if err := verifyCapturedCandidate(ctx, req, scope, capture.Scope); err != nil {
 		return nil, err
 	}
-	delta, _ := decodeBugSuccessorDelta(scope)
-	extra := successorOnlyPathsForScope(ctx, req, scope, delta)
+	ob, err := resolveSuccessorObligations(ctx, req, scope)
+	if err != nil {
+		return nil, err
+	}
+	extra := ob.extra
 	result := &ReviewPreview{RunID: receipt.RunID, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, ScopeDigest: receipt.ScopeDigest, Units: []ReviewPreviewUnit{}, SuccessorOnlyPaths: extra, SuccessorOnlyCount: len(extra), Reviewers: []string{}, CarryUnits: map[string][]bugCarriedUnit{}}
 	result.SourceDrift = verifyBugCandidate(ctx, filepath.Join(receipt.SourceRoot, scope.RuntimeProject), capture.Scope) != nil
 	for _, angle := range reviewAngleNames {

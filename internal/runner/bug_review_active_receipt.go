@@ -86,11 +86,11 @@ func boundedFullFreshCoverage(ctx context.Context, req gatepersist.Request, pred
 	if selected == nil {
 		return nil
 	}
-	baseRequired, _, err := requiredReviewPathsForScope(ctx, req, pred.scope)
+	ob, err := resolveSuccessorObligations(ctx, req, pred.scope)
 	if err != nil {
 		return nil
 	}
-	required := append(append([]string{}, baseRequired...), selected...)
+	required := append(append([]string{}, ob.required...), selected...)
 	if !allAnglesFresh(pred, required, indexes) {
 		return nil
 	}

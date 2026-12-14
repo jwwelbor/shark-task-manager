@@ -30,7 +30,7 @@ func verifyCapturedCandidate(ctx context.Context, req gatepersist.Request, scope
 		return err
 	}
 	if scope.SuccessorDelta != nil {
-		if err := validateSuccessorDelta(ctx, scope.ProjectRoot, scope, run); err != nil {
+		if err := validateSuccessorDeltaMode(ctx, scope.ProjectRoot, scope, true, run); err != nil {
 			return err
 		}
 	}

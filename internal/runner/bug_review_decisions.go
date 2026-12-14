@@ -211,6 +211,6 @@ func (decisions *bugReviewDecisionIndex) validateCLIContext(ctx context.Context,
 			return fmt.Errorf("CLI review cannot supply angle or consolidator decision %q", key.Origin)
 		}
 	}
-	required, _, err := requiredReviewPathsForScope(ctx, req, scope)
-	return errors.Join(err, verifyDeclaredReviewPaths(decisions.reviewedFiles, required))
+	ob, err := resolveSuccessorObligations(ctx, req, scope)
+	return errors.Join(err, verifyDeclaredReviewPaths(decisions.reviewedFiles, ob.required))
 }

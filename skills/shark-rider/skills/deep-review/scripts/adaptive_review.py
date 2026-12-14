@@ -20,7 +20,7 @@ import signal
 import shlex
 import shutil
 import subprocess
-from bounded_git import run as run_bounded_git
+from bounded_git import OutputLimitExceeded, run as run_bounded_git
 import sys
 import tempfile
 import time
@@ -571,44 +571,85 @@ def _check_carried_unit(unit, delta, manifest, changed):
     return path
 
 
-def _successor_changed_paths(scope):
-    delta = scope.get("successor_delta")
-    if not isinstance(delta, dict):
-        return []
-    declared = [path for path in (delta.get("changed_files") or []) if isinstance(path, str)]
+def _bound_successor_root(scope):
     root = scope.get("project_root")
+    if isinstance(root, str) and root:
+        return root
+    source = scope.get("source")
+    if isinstance(source, dict):
+        source_root = source.get("source_root")
+        if isinstance(source_root, str) and source_root:
+            return source_root
+    return None
+
+
+def _successor_renames(scope, delta, *, finding_cache=None):
+    root = _bound_successor_root(scope)
+    if root is None:
+        return {}, None
     start_obj = delta.get("predecessor_tree") or delta.get("predecessor_commit")
     end_obj = scope.get("candidate_tree") or scope.get("candidate_commit")
-    renames = {}
-    if (isinstance(root, str) and root and isinstance(start_obj, str) and _FINDING_OID_RE.fullmatch(start_obj)
-            and isinstance(end_obj, str) and _FINDING_OID_RE.fullmatch(end_obj) and Path(root).exists()):
-        renames = rename_sources(root, start_obj, end_obj)
+    if not (isinstance(start_obj, str) and _FINDING_OID_RE.fullmatch(start_obj)
+            and isinstance(end_obj, str) and _FINDING_OID_RE.fullmatch(end_obj)):
+        return {}, "successor comparison identity is missing or invalid"
+    key = ("successor_renames", str(root), start_obj, end_obj)
+    if finding_cache is not None and key in finding_cache:
+        return finding_cache[key]
+    try:
+        resolved = (rename_sources(root, start_obj, end_obj), None)
+    except (OSError, subprocess.SubprocessError, OutputLimitExceeded, ValueError) as exc:
+        resolved = ({}, f"unable to inspect successor rename history: {exc}")
+    if finding_cache is not None:
+        finding_cache[key] = resolved
+    return resolved
+
+
+def _resolve_successor_paths(scope, *, finding_cache=None):
+    delta = scope.get("successor_delta")
+    if not isinstance(delta, dict):
+        return None, [], None
+    declared = [path for path in (delta.get("changed_files") or []) if isinstance(path, str)]
+    renames, rename_error = _successor_renames(scope, delta, finding_cache=finding_cache)
+    if rename_error is not None:
+        return None, [], rename_error
     seen, ordered = set(declared), list(declared)
     for path in declared:
         source = renames.get(path)
         if source and source not in seen:
             seen.add(source)
             ordered.append(source)
-    return ordered
-
-
-def _successor_only_paths(scope):
     manifest = set(scope.get("changed_files") or [])
-    seen, extra = set(), []
-    for path in _successor_changed_paths(scope):
-        if path not in manifest and path not in seen:
-            seen.add(path)
+    extra_seen, extra = set(), []
+    for path in ordered:
+        if path not in manifest and path not in extra_seen:
+            extra_seen.add(path)
             extra.append(path)
+    return ordered, extra, None
+
+
+def _successor_changed_paths(scope, *, finding_cache=None):
+    ordered, _, err = _resolve_successor_paths(scope, finding_cache=finding_cache)
+    if err is not None:
+        raise ValueError(err)
+    return ordered or []
+
+
+def _successor_only_paths(scope, *, finding_cache=None):
+    _, extra, err = _resolve_successor_paths(scope, finding_cache=finding_cache)
+    if err is not None:
+        raise ValueError(err)
     return extra
 
 
-def _check_angle_coverage(result, scope):
+def _check_angle_coverage(result, scope, *, finding_cache=None):
     """Full manifest plus successor-only obligations, or fresh plus carried units.
 
     The parent verifies receipts, tree entries and history at admission; this
     writer-side check keeps unverifiable shapes out of the saved packet.
     """
-    extra = _successor_only_paths(scope)
+    changed_list, extra, err = _resolve_successor_paths(scope, finding_cache=finding_cache)
+    if err is not None:
+        raise ValueError(err)
     units = result.get("carried_units")
     if not units:
         _check_reviewed_files(result.get("reviewed_files"), [*scope["changed_files"], *extra])
@@ -618,7 +659,7 @@ def _check_angle_coverage(result, scope):
         raise ValueError("carried units require a captured successor delta")
     if result.get("cross_file_fresh") is not True:
         raise ValueError("carried units require a fresh cross-file inspection declaration")
-    manifest, changed, carried = set(scope["changed_files"]), set(_successor_changed_paths(scope)), []
+    manifest, changed, carried = set(scope["changed_files"]), set(changed_list or []), []
     for unit in units:
         carried.append(_check_carried_unit(unit, delta, manifest, changed))
     if len(set(carried)) != len(carried):
@@ -640,7 +681,7 @@ def _angle_findings(name, result, scope, *, finding_cache=None):
         raise ValueError(f"angle {name} has missing or mismatched candidate identity")
     findings = result.get("findings")
     try:
-        _check_angle_coverage(result, scope)
+        _check_angle_coverage(result, scope, finding_cache=finding_cache)
     except ValueError as exc:
         raise ValueError(f"angle {name}: {exc}") from exc
     if not isinstance(findings, list):
@@ -891,7 +932,10 @@ def validate_review_decisions(decisions: object, scope: dict[str, object], raw_f
     if not _matching_identity(decisions["candidate_identity"], scope):
         raise ValueError("review decisions identify a different candidate or plan")
     if require_reviewed_files:
-        _check_reviewed_files(decisions.get("reviewed_files"), [*scope["changed_files"], *_successor_only_paths(scope)])
+        _, extra, err = _resolve_successor_paths(scope, finding_cache=finding_cache)
+        if err is not None:
+            raise ValueError(err)
+        _check_reviewed_files(decisions.get("reviewed_files"), [*scope["changed_files"], *extra])
     elif "reviewed_files" in decisions:
         _check_reviewed_files(decisions.get("reviewed_files"), scope["changed_files"])
     findings = decisions.get("findings")

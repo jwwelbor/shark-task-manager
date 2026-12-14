@@ -80,7 +80,7 @@ func assertSuccessorOnlyPreviewCounts(t *testing.T, f *creditFixture) {
 		units[name] = map[string]bugCarriedUnit{}
 	}
 	req := f.fixtureCurrentCapture(f.packet(nil))
-	evaluatePreview(context.Background(), req, f.scope, f.credit(0), nil, units, preview, previewCapture{}, "test-fresh")
+	require.NoError(t, evaluatePreview(context.Background(), req, f.scope, f.credit(0), nil, units, preview, previewCapture{}, "test-fresh"))
 	require.Equal(t, 2, preview.FreshCount)
 	require.Equal(t, 0, preview.CarriedCount)
 	require.Equal(t, 2, preview.FreshCount+preview.CarriedCount)

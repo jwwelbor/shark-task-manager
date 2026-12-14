@@ -4,10 +4,18 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 )
+
+type successorObligations struct {
+	delta            *bugSuccessorDelta
+	effectiveChanged []string
+	extra            []string
+	required         []string
+}
 
 // successorOnlyPathsFromChanged returns ordered, unique paths present in changed
 // that are absent from manifest. Restored, predecessor-only deleted, and
@@ -29,26 +37,44 @@ func successorOnlyPathsFromChanged(manifest, changed []string) []string {
 	return extra
 }
 
-func successorOnlyPathsForScope(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, delta *bugSuccessorDelta) []string {
-	return successorOnlyPathsFromChanged(scope.ChangedFiles, successorChangedPaths(ctx, req, scope, delta))
+func buildSuccessorObligations(scope bugCandidateScope, delta *bugSuccessorDelta, effective []string) successorObligations {
+	extra := successorOnlyPathsFromChanged(scope.ChangedFiles, effective)
+	required := scope.ChangedFiles
+	if len(extra) > 0 {
+		required = make([]string, 0, len(scope.ChangedFiles)+len(extra))
+		required = append(required, scope.ChangedFiles...)
+		required = append(required, extra...)
+	}
+	return successorObligations{delta: delta, effectiveChanged: effective, extra: extra, required: required}
 }
 
-func successorChangedPaths(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, delta *bugSuccessorDelta) []string {
-	if delta == nil {
-		return nil
+func resolveSuccessorObligations(ctx context.Context, req gatepersist.Request, scope bugCandidateScope) (successorObligations, error) {
+	delta, err := decodeBugSuccessorDelta(scope)
+	if err != nil || delta == nil {
+		return buildSuccessorObligations(scope, delta, nil), err
 	}
-	changed := make([]string, len(delta.ChangedFiles))
-	copy(changed, delta.ChangedFiles)
+	changed := append([]string(nil), delta.ChangedFiles...)
+	if !hasSuccessorRepoContext(req, scope) {
+		return buildSuccessorObligations(scope, delta, changed), nil
+	}
 	startObj, endObj := successorGitEndpoints(scope, delta)
 	if startObj == "" || endObj == "" {
-		return changed
+		return buildSuccessorObligations(scope, delta, changed), fmt.Errorf("successor comparison identity unavailable")
 	}
-	repo := successorRenameRepo(ctx, req, scope)
-	if repo == "" {
-		return changed
+	repo, err := successorRenameRepo(ctx, req, scope)
+	if err != nil {
+		return buildSuccessorObligations(scope, delta, changed), err
 	}
-	renames := readCachedRenameSources(ctx, repo, startObj, endObj)
-	return append(changed, renamedSourcePaths(changed, renames)...)
+	renames, err := readCachedRenameSources(ctx, repo, startObj, endObj)
+	if err != nil {
+		return buildSuccessorObligations(scope, delta, changed), err
+	}
+	changed = append(changed, renamedSourcePaths(changed, renames)...)
+	return buildSuccessorObligations(scope, delta, changed), nil
+}
+
+func hasSuccessorRepoContext(req gatepersist.Request, scope bugCandidateScope) bool {
+	return req.EvidenceRoot != "" || req.RunDir != "" || (scope.Source != nil && scope.Source.SourceRoot != "") || scope.ProjectRoot != ""
 }
 
 func successorGitEndpoints(scope bugCandidateScope, delta *bugSuccessorDelta) (string, string) {
@@ -66,8 +92,24 @@ func successorGitEndpoints(scope bugCandidateScope, delta *bugSuccessorDelta) (s
 	return startObj, endObj
 }
 
-func successorRenameRepo(ctx context.Context, req gatepersist.Request, scope bugCandidateScope) string {
-	candidates := []string{}
+func successorRenameRepo(ctx context.Context, req gatepersist.Request, scope bugCandidateScope) (string, error) {
+	candidates := successorRepoCandidates(req, scope)
+	var lastErr error
+	for _, dir := range candidates {
+		repo, err := resolveCachedRenameRepo(ctx, dir)
+		if err == nil {
+			return repo, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		return "", fmt.Errorf("successor rename repository unavailable")
+	}
+	return "", fmt.Errorf("successor rename repository unavailable: %w", lastErr)
+}
+
+func successorRepoCandidates(req gatepersist.Request, scope bugCandidateScope) []string {
+	var candidates []string
 	if req.EvidenceRoot != "" || req.RunDir != "" {
 		candidates = append(candidates, bugEvidenceProject(req))
 	}
@@ -77,77 +119,123 @@ func successorRenameRepo(ctx context.Context, req gatepersist.Request, scope bug
 	if scope.ProjectRoot != "" {
 		candidates = append(candidates, scope.ProjectRoot)
 	}
-	for _, dir := range candidates {
-		if repo, _, err := candidateRepository(ctx, dir); err == nil {
-			return repo
-		}
-	}
-	return ""
+	return candidates
 }
 
-func readCachedRenameSources(ctx context.Context, repo, startObj, endObj string) map[string]string {
-	key := repo + "\x00" + startObj + "\x00" + endObj
+func resolveCachedRenameRepo(ctx context.Context, dir string) (string, error) {
 	cache := evalTreeCache(ctx)
 	if cache != nil {
 		cache.mu.Lock()
-		cached, ok := cache.renames[key]
+		repo, ok := cache.repos[dir]
+		err, errOk := cache.repoErrs[dir]
 		cache.mu.Unlock()
-		if ok {
-			return cached
+		if ok || errOk {
+			return repo, err
 		}
 	}
-	data, err := gitutil.Command(ctx, "-c", "core.fsmonitor=false", "-C", repo, "diff", "--no-ext-diff", "--name-status", "-z", "--find-renames", startObj, endObj).Output()
-	if err != nil {
-		return nil
-	}
-	renames := parseRenameStatusOutput(data)
+	repo, _, err := candidateRepository(ctx, dir)
 	if cache != nil {
 		cache.mu.Lock()
-		if cache.renames == nil {
-			cache.renames = map[string]map[string]string{}
+		if cache.repos == nil {
+			cache.repos = map[string]string{}
+			cache.repoErrs = map[string]error{}
 		}
-		cache.renames[key] = renames
+		if _, exists := cache.repos[dir]; !exists {
+			cache.repoLookups++
+			cache.repos[dir] = repo
+			cache.repoErrs[dir] = err
+		}
 		cache.mu.Unlock()
 	}
-	return renames
+	return repo, err
 }
 
-func parseRenameStatusOutput(data []byte) map[string]string {
+func readCachedRenameSources(ctx context.Context, repo, startObj, endObj string) (map[string]string, error) {
+	key := repo + "\x00" + startObj + "\x00" + endObj
+	if cached, err, hit := lookupCachedRenames(ctx, key); hit {
+		return cached, err
+	}
+	renames, err := fetchRenameSources(ctx, repo, startObj, endObj)
+	storeCachedRenames(ctx, key, renames, err)
+	return renames, err
+}
+
+func lookupCachedRenames(ctx context.Context, key string) (map[string]string, error, bool) {
+	cache := evalTreeCache(ctx)
+	if cache == nil {
+		return nil, nil, false
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	cached, ok := cache.renames[key]
+	err, errOk := cache.renameErrs[key]
+	return cached, err, ok || errOk
+}
+
+func storeCachedRenames(ctx context.Context, key string, renames map[string]string, err error) {
+	cache := evalTreeCache(ctx)
+	if cache == nil {
+		return
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.renames == nil {
+		cache.renames = map[string]map[string]string{}
+		cache.renameErrs = map[string]error{}
+	}
+	if _, exists := cache.renames[key]; !exists {
+		if _, errExists := cache.renameErrs[key]; !errExists {
+			cache.renameReads++
+			cache.renames[key] = renames
+			cache.renameErrs[key] = err
+		}
+	}
+}
+
+func fetchRenameSources(ctx context.Context, repo, startObj, endObj string) (map[string]string, error) {
+	data, err := gitutil.Command(ctx, "-c", "core.fsmonitor=false", "-C", repo, "diff", "--no-ext-diff", "--name-status", "-z", "--find-renames", startObj, endObj).Output()
+	if err != nil {
+		return nil, fmt.Errorf("read frozen rename context: %w", err)
+	}
+	return parseGitRenameStatus(data, false)
+}
+
+func parseGitRenameStatus(data []byte, requireUTF8 bool) (map[string]string, error) {
 	parts := strings.Split(string(data), "\x00")
+	if len(data) > 0 && parts[len(parts)-1] != "" {
+		return nil, fmt.Errorf("invalid frozen rename status")
+	}
 	result := make(map[string]string)
 	for i := 0; i < len(parts)-1; {
-		status := parts[i]
-		i++
-		if i >= len(parts)-1 {
-			break
+		next, err := parseGitRenameRecord(parts, i, requireUTF8, result)
+		if err != nil {
+			return nil, err
 		}
-		first := parts[i]
-		i++
-		if !strings.HasPrefix(status, "R") && !strings.HasPrefix(status, "C") {
-			continue
-		}
-		if i >= len(parts)-1 {
-			break
-		}
-		dest := parts[i]
-		i++
-		if strings.HasPrefix(status, "R") {
-			result[dest] = first
-		}
+		i = next
 	}
-	return result
+	return result, nil
 }
 
-func requiredReviewPathsForScope(ctx context.Context, req gatepersist.Request, scope bugCandidateScope) ([]string, *bugSuccessorDelta, error) {
-	delta, err := decodeBugSuccessorDelta(scope)
-	extra := successorOnlyPathsForScope(ctx, req, scope, delta)
-	if len(extra) == 0 {
-		return scope.ChangedFiles, delta, err
+func parseGitRenameRecord(parts []string, i int, requireUTF8 bool, result map[string]string) (int, error) {
+	status := parts[i]
+	if i+1 >= len(parts)-1 {
+		return 0, fmt.Errorf("invalid frozen rename status")
 	}
-	required := make([]string, 0, len(scope.ChangedFiles)+len(extra))
-	required = append(required, scope.ChangedFiles...)
-	required = append(required, extra...)
-	return required, delta, err
+	first := parts[i+1]
+	if !strings.HasPrefix(status, "R") && !strings.HasPrefix(status, "C") {
+		return i + 2, nil
+	}
+	if i+2 >= len(parts)-1 {
+		return 0, fmt.Errorf("invalid frozen rename status")
+	}
+	dest := parts[i+2]
+	if requireUTF8 && (!utf8.ValidString(first) || !utf8.ValidString(dest)) {
+		return 0, fmt.Errorf("rename source is not valid UTF-8")
+	}
+	if strings.HasPrefix(status, "R") {
+		result[dest] = first
+	}
+	return i + 3, nil
 }
 
 func verifyReceiptSuccessorOnlyCoverage(req gatepersist.Request, scope bugCandidateScope) error {
@@ -162,19 +250,18 @@ func verifyReceiptSuccessorOnlyCoverageBytes(ctx context.Context, req gatepersis
 	if len(scope.SuccessorDelta) == 0 {
 		return nil
 	}
-	delta, err := decodeBugSuccessorDelta(scope)
+	ob, err := resolveSuccessorObligations(ctx, req, scope)
 	if err != nil {
 		return err
 	}
-	extra := successorOnlyPathsForScope(ctx, req, scope, delta)
-	if len(extra) == 0 {
+	if len(ob.extra) == 0 {
 		return nil
 	}
 	var angles map[string]bugAngle
 	if err := decodeReviewAngles(angleData, &angles); err != nil {
 		return fmt.Errorf("validated coverage receipt angles are invalid: %w", err)
 	}
-	return missingSuccessorOnlyAngleGap(angles, extra)
+	return missingSuccessorOnlyAngleGap(angles, ob.extra)
 }
 
 func missingSuccessorOnlyAngleGap(angles map[string]bugAngle, extra []string) error {

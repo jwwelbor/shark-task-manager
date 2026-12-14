@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 
 from bounded_git import run as run_bounded_git
+from review_diff import rename_sources
 from safe_review_io import read_review_file
 
 
@@ -22,21 +23,6 @@ def _verify_patch(path, digest, expected, run_dir):
     data = read_review_file(target, 128 * 1024 * 1024)
     if hashlib.sha256(data).hexdigest() != digest or data != expected:
         raise ValueError('assignment patch differs from frozen Git objects')
-
-
-def _rename_sources(root, start, candidate):
-    command = ['git', '-c', 'core.fsmonitor=false', '-C', root, 'diff', '--no-ext-diff',
-               '--name-status', '-z', '--find-renames', start, candidate]
-    raw = run_bounded_git(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
-    parts = raw.decode('utf-8').split('\0')[:-1]
-    result = {}
-    while parts:
-        status, first, *parts = parts
-        if status.startswith(('R', 'C')):
-            destination, *parts = parts
-            if status.startswith('R'):
-                result[destination] = first
-    return result
 
 
 def _rename_context(paths, renames):
@@ -61,8 +47,8 @@ def verify_assignments(scope, preview, receipt, run_dir):
     changed = delta.get('changed_files', [])
     root, candidate = scope['project_root'], scope['candidate_commit']
     predecessor = delta.get('predecessor_commit', candidate)
-    base_renames = _rename_sources(root, scope['base_commit'], candidate)
-    delta_renames = _rename_sources(root, predecessor, candidate)
+    base_renames = rename_sources(root, scope['base_commit'], candidate)
+    delta_renames = rename_sources(root, predecessor, candidate)
     delta_context = _rename_context(changed, delta_renames)
     successor_only = list(dict.fromkeys(p for p in [*changed, *delta_context] if p not in manifest_set))
     if ('successor_only_paths' in preview and preview.get('successor_only_paths') != successor_only) or (

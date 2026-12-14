@@ -146,10 +146,17 @@ func readBugReviewScope(ctx context.Context, req gatepersist.Request) (workercon
 		return ref, err
 	}
 	root := bugEvidenceProject(req)
-	if err := verifyBugCandidate(ctx, root, data); err != nil {
+	if err := bugScopeCandidateVerifier(req.Gate)(ctx, root, data); err != nil {
 		return ref, fmt.Errorf("review candidate is stale or invalid: %w", err)
 	}
 	return ref, nil
+}
+
+func bugScopeCandidateVerifier(gate string) func(context.Context, string, []byte) error {
+	if gate == "qa" {
+		return verifyRetainedBugCandidate
+	}
+	return verifyBugCandidate
 }
 
 func verifyOptionalCapturedScope(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, data []byte) (bool, error) {

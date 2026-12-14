@@ -34,8 +34,11 @@ func parsePreviewProposals(data []byte) (previewProposals, error) {
 	return out, nil
 }
 
-func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, credit *bugCredit, seed *reviewPredecessorSeed, units previewProposals, result *ReviewPreview, capture previewCapture, unavailableReason string) {
-	delta, _ := decodeBugSuccessorDelta(scope)
+func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, credit *bugCredit, seed *reviewPredecessorSeed, units previewProposals, result *ReviewPreview, capture previewCapture, unavailableReason string) error {
+	ob, err := resolveSuccessorObligations(ctx, req, scope)
+	if err != nil {
+		return err
+	}
 	var proposed []bugCarriedUnit
 	for _, angle := range units {
 		for _, unit := range angle {
@@ -43,19 +46,18 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 		}
 	}
 	verify := credit.verifier(ctx, req, scope, proposed, capture)
-	effectiveChanged := successorChangedPaths(ctx, req, scope, delta)
 	manifest := pathSet(scope.ChangedFiles)
-	changed := pathSet(effectiveChanged)
+	changed := pathSet(ob.effectiveChanged)
 	reopened := make(map[string]bool)
 	for _, angle := range reviewAngleNames {
 		for _, path := range scope.ChangedFiles {
-			unit, proposed := units[angle][path]
-			reason := previewUnitReason(angle, unit, proposed, seed, delta, manifest, changed, verify, unavailableReason)
+			unit, hasUnit := units[angle][path]
+			reason := previewUnitReason(angle, unit, hasUnit, seed, ob.delta, manifest, changed, verify, unavailableReason)
 			item := ReviewPreviewUnit{Path: path, Angle: angle, Disposition: "fresh", Reason: reason}
 			if reason == "" {
 				item.Disposition = "carried"
 				result.CarryUnits[angle] = append(result.CarryUnits[angle], unit)
-			} else if proposed {
+			} else if hasUnit {
 				reopened[path] = true
 			}
 			result.Units = append(result.Units, item)
@@ -65,8 +67,9 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 	}
 	countPreviewPaths(result, scope.ChangedFiles)
 	result.ReopenedCount = len(reopened)
-	result.SuccessorOnlyPaths = successorOnlyPathsFromChanged(scope.ChangedFiles, effectiveChanged)
+	result.SuccessorOnlyPaths = ob.extra
 	result.SuccessorOnlyCount = len(result.SuccessorOnlyPaths)
+	return nil
 }
 
 func countPreviewPaths(result *ReviewPreview, paths []string) {

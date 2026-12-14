@@ -26,9 +26,12 @@ func validateBugReviewAnglesWithContext(ctx context.Context, req gatepersist.Req
 	if err != nil {
 		return fmt.Errorf("six angle results are required: %w", err)
 	}
-	required, _, _ := requiredReviewPathsForScope(ctx, req, scope)
+	ob, obErr := resolveSuccessorObligations(ctx, req, scope)
 	matches := newBugAngleMatcher(angles, decisions)
-	issues := append(listIssues, missingAngleGaps(angles, required)...)
+	issues := append(listIssues, missingAngleGaps(angles, ob.required)...)
+	if len(angles) == 0 && obErr != nil {
+		issues = append(issues, obErr)
+	}
 	for _, name := range reviewAngleNames {
 		angle, found := angles[name]
 		if !found {
@@ -37,12 +40,12 @@ func validateBugReviewAnglesWithContext(ctx context.Context, req gatepersist.Req
 		if angle.ReviewContractVersion != decisions.version {
 			issues = appendAngleIssues(issues, name, fmt.Errorf("angle and decision review contract versions differ"))
 		}
-		if err := validateBugReviewAngleContext(ctx, req, name, angle, scope, matches, verdict, verify); err != nil {
+		if err := validateBugReviewAngleContext(name, angle, scope, ob, obErr, matches, verdict, verify); err != nil {
 			issues = appendAngleIssues(issues, name, err)
 		}
 	}
 	if len(issues) != 0 {
-		return orderedReviewIssues(issues, required)
+		return orderedReviewIssues(issues, ob.required)
 	}
 	return matches.checkRemaining()
 }
@@ -189,12 +192,12 @@ func (m *bugAngleMatcher) checkRemaining() error {
 	return nil
 }
 
-func validateBugReviewAngleContext(ctx context.Context, req gatepersist.Request, name string, angle bugAngle, scope bugCandidateScope, matches *bugAngleMatcher, verdict string, verify bugUnitVerifier) error {
+func validateBugReviewAngleContext(name string, angle bugAngle, scope bugCandidateScope, ob successorObligations, obErr error, matches *bugAngleMatcher, verdict string, verify bugUnitVerifier) error {
 	var identity error
 	if !angle.CandidateIdentity.matches(scope) {
 		identity = fmt.Errorf("candidate mismatch")
 	}
-	if err := errors.Join(identity, checkBugAngleCoverageWithContext(ctx, req, name, angle, scope, verify)); err != nil {
+	if err := errors.Join(identity, checkBugAngleCoverageWithObligations(name, angle, scope, ob, obErr, verify)); err != nil {
 		return err
 	}
 	if angle.Findings == nil {

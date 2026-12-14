@@ -59,7 +59,9 @@ func previewBugReviewWithCredit(ctx context.Context, root, run, key string, cred
 	}
 	result := &ReviewPreview{RunID: run, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, ScopeDigest: receipt.ScopeDigest, Units: []ReviewPreviewUnit{}, SuccessorOnlyPaths: []string{}, Reviewers: []string{}, CarryUnits: map[string][]bugCarriedUnit{}}
 	result.SourceDrift = verifyBugCandidate(ctx, filepath.Join(receipt.SourceRoot, scope.RuntimeProject), data) != nil
-	evaluatePreview(ctx, req, scope, credit, seed, units, result, capture, reason)
+	if err := evaluatePreview(ctx, req, scope, credit, seed, units, result, capture, reason); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 

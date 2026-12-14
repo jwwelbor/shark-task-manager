@@ -2379,3 +2379,56 @@ class TC003PacketScopeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'pre_temp.go'):
                 adaptive_review._check_angle_coverage({'review_contract_version': 3, 'candidate_identity': {'commit': rcand, 'tree': legacy_scope['candidate_tree'], 'diff_sha256': 'd' * 64}, 'reviewed_files': ['keep.go', 'moved_temp.go'], 'findings': []}, legacy_scope)
             adaptive_review._check_angle_coverage({'review_contract_version': 3, 'candidate_identity': {'commit': rcand, 'tree': legacy_scope['candidate_tree'], 'diff_sha256': 'd' * 64}, 'reviewed_files': ['keep.go', 'moved_temp.go', 'pre_temp.go'], 'findings': []}, legacy_scope)
+
+    def test_rename_sources_called_once_and_fails_closed_when_tree_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            def git(*a):
+                return subprocess.check_output(
+                    ['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a],
+                    text=True,
+                ).strip()
+            git('init', '-b', 'main')
+            (repo / 'keep.go').write_text('package p\n')
+            (repo / 'carry.go').write_text('package p\nfunc carry() {}\n')
+            git('add', 'keep.go', 'carry.go')
+            git('commit', '-m', 'base')
+            base = git('rev-parse', 'HEAD')
+            (repo / 'pre_temp.go').write_text('package p\n// pred line 1\n// pred line 2\nfunc pred() {}\n')
+            git('add', 'pre_temp.go')
+            git('commit', '-m', 'pred')
+            pred_commit, pred_tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+            git('mv', 'pre_temp.go', 'moved_temp.go')
+            git('commit', '-m', 'rename')
+            cand_commit, cand_tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+            scope = {
+                'project_root': str(repo), 'base_commit': base, 'candidate_commit': cand_commit,
+                'candidate_tree': cand_tree, 'diff_sha256': 'd' * 64,
+                'changed_files': ['keep.go', 'carry.go', 'moved_temp.go'],
+                'successor_delta': {'predecessor_commit': pred_commit, 'predecessor_tree': pred_tree, 'changed_files': ['moved_temp.go']},
+            }
+            identity = {'commit': cand_commit, 'tree': cand_tree, 'diff_sha256': 'd' * 64}
+            fresh_packets = {name: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': ['keep.go', 'carry.go', 'moved_temp.go', 'pre_temp.go'], 'findings': []} for name in 'abcdef'}
+            with patch.object(adaptive_review, 'rename_sources', wraps=adaptive_review.rename_sources) as spy:
+                _, completed, errors = adaptive_review.inspect_angle_packets(json.dumps(fresh_packets).encode(), scope)
+                self.assertEqual((completed, errors), (6, []))
+                self.assertEqual(spy.call_count, 1)
+
+            carry_unit = {'version': 2, 'path': 'carry.go', 'obligation': 'file_local', 'inputs': [], 'dynamic_lookup': False, 'predecessor_commit': pred_commit, 'predecessor_run_id': 'r1', 'predecessor_operation_digest': 'e' * 64}
+            mixed_packets = {
+                **fresh_packets,
+                'a': {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': ['keep.go', 'moved_temp.go', 'pre_temp.go'], 'carried_units': [carry_unit], 'cross_file_fresh': True, 'findings': []},
+            }
+            with patch.object(adaptive_review, 'rename_sources', wraps=adaptive_review.rename_sources) as spy:
+                _, completed, errors = adaptive_review.inspect_angle_packets(json.dumps(mixed_packets).encode(), scope)
+                self.assertEqual((completed, errors), (6, []))
+                self.assertEqual(spy.call_count, 1)
+
+            broken_scope = {**scope, 'successor_delta': {'predecessor_commit': 'deadbeef' * 5, 'predecessor_tree': 'deadbeef' * 5, 'changed_files': ['moved_temp.go']}}
+            omitted_packets = {name: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': ['keep.go', 'carry.go', 'moved_temp.go'], 'findings': []} for name in 'abcdef'}
+            _, _, errs = adaptive_review.inspect_angle_packets(json.dumps(omitted_packets).encode(), broken_scope)
+            self.assertEqual(len(errs), 6)
+            self.assertIn('successor rename', errs[0])
+            with self.assertRaisesRegex(ValueError, 'successor rename'):
+                validate_review_decisions({'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': ['keep.go', 'carry.go', 'moved_temp.go'], 'findings': []}, broken_scope, [], 'PASS', require_reviewed_files=True)

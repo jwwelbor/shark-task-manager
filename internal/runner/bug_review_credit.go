@@ -84,37 +84,44 @@ func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope,
 }
 
 func checkBugAngleCoverageWithContext(ctx context.Context, req gatepersist.Request, name string, angle bugAngle, scope bugCandidateScope, verify bugUnitVerifier) error {
+	ob, err := resolveSuccessorObligations(ctx, req, scope)
+	return checkBugAngleCoverageWithObligations(name, angle, scope, ob, err, verify)
+}
+
+func checkBugAngleCoverageWithObligations(name string, angle bugAngle, scope bugCandidateScope, ob successorObligations, obErr error, verify bugUnitVerifier) error {
 	if len(angle.CarriedUnits) == 0 {
-		required, _, err := requiredReviewPathsForScope(ctx, req, scope)
-		return errors.Join(err, verifyDeclaredReviewPaths(angle.ReviewedFiles, required))
+		return errors.Join(obErr, verifyDeclaredReviewPaths(angle.ReviewedFiles, ob.required))
 	}
-	delta, err := decodeBugSuccessorDelta(scope)
-	if delta == nil {
+	if ob.delta == nil {
 		// Absent or unreadable: no unit can be credited.
-		return errors.Join(err, missingCoverageDelta(angle, scope))
+		return errors.Join(obErr, missingCoverageDelta(angle, scope))
 	}
 	var issues []error
+	if obErr != nil {
+		issues = append(issues, obErr)
+	}
 	if !angle.CrossFileFresh {
 		issues = append(issues, fmt.Errorf("carried units require a fresh cross-file inspection declaration"))
 	}
 	if err := verifyDeclaredReviewPaths(angle.ReviewedFiles, nil); err != nil {
 		issues = append(issues, err)
 	}
-	effectiveChanged := successorChangedPaths(ctx, req, scope, delta)
-	manifest, changed := pathSet(scope.ChangedFiles), pathSet(effectiveChanged)
+	manifest, changed := pathSet(scope.ChangedFiles), pathSet(ob.effectiveChanged)
 	fresh, carried := pathSet(angle.ReviewedFiles), make(map[string]bool, len(angle.CarriedUnits))
-	issues = append(issues, carriedCoverageIssues(name, angle.CarriedUnits, delta, manifest, changed, fresh, carried, verify)...)
-	for _, path := range scope.ChangedFiles {
+	issues = append(issues, carriedCoverageIssues(name, angle.CarriedUnits, ob.delta, manifest, changed, fresh, carried, verify)...)
+	issues = append(issues, missingAnglePathGaps(scope.ChangedFiles, fresh, carried)...)
+	issues = append(issues, missingAnglePathGaps(ob.extra, fresh, nil)...)
+	return errors.Join(issues...)
+}
+
+func missingAnglePathGaps(paths []string, fresh, carried map[string]bool) []error {
+	var issues []error
+	for _, path := range paths {
 		if !fresh[path] && !carried[path] {
 			issues = append(issues, reviewGap(path, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))))
 		}
 	}
-	for _, path := range successorOnlyPathsFromChanged(scope.ChangedFiles, effectiveChanged) {
-		if !fresh[path] {
-			issues = append(issues, reviewGap(path, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))))
-		}
-	}
-	return errors.Join(issues...)
+	return issues
 }
 
 func carriedCoverageIssues(name string, units []bugCarriedUnit, delta *bugSuccessorDelta, manifest, changed, fresh, carried map[string]bool, verify bugUnitVerifier) []error {

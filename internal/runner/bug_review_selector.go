@@ -103,7 +103,7 @@ func (c *RunController) dispatchPredecessorSeed(ctx context.Context, stage spawn
 		return nil
 	}
 	req := gatepersist.Request{RunDir: dir, RunID: gateStageRunID(stage.opts.RunID, stage.key, stage.stageN), Gate: "code_review", EntityKey: stage.key, EntityType: models.EntityTypeBug}
-	seed, err := credit.latestReviewSeed(ctx, req, baseline, plan)
+	seed, err := credit.latestComparisonSeed(ctx, req, baseline)
 	if err != nil || seed == nil || !seed.Snapshot {
 		return nil
 	}

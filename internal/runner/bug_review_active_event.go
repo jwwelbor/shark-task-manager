@@ -50,15 +50,16 @@ func (c *bugCredit) activeReviewBoundEvent(ctx context.Context, req gatepersist.
 }
 
 func (c *bugCredit) activeReviewAppliedResult(ctx context.Context, req gatepersist.Request, summary bugIntervalSummary, dir string, data []byte) (activeReviewEvent, error) {
+	isReview := summary.Gate == "code_review"
 	unknown, err := activeResultScopeUnknown(req, summary, data)
 	if err != nil {
 		return activeReviewEvent{}, err
 	}
 	if unknown {
-		return activeReviewEvent{unknown: true, unknownCause: errReviewUnknownScope}, nil
+		return activeReviewEvent{unknown: true, review: isReview, unknownCause: errReviewUnknownScope}, nil
 	}
 	role := gateresult.OutcomeRole(summary.Role)
-	if summary.Gate != "code_review" {
+	if !isReview {
 		return activeReviewEvent{}, nil
 	}
 	identity, exists, err := gaterun.ReadIdentity(dir)

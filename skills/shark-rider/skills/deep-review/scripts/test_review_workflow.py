@@ -602,3 +602,32 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>proc
             self.assertIn('pre_temp.go', bad['report'])
             good = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), 'cover'], text=True))
             self.assertEqual(good['runner_mode'], 'canonical-six-angle')
+
+    def test_unavailable_predecessor_rename_fails_closed_in_native_workflow(self):
+        harness = r'''
+const fs = require('fs'), cp = require('child_process');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
+const repo = process.argv[2], pred = process.argv[3], plan = 'a'.repeat(64);
+const git = (...a) => cp.execFileSync('git', ['-C',repo,...a], {encoding:'utf8'}).trim();
+const base=git('rev-parse','main'), commit=git('rev-parse','HEAD'), tree=git('rev-parse','HEAD^{tree}');
+const args={diff_path:'d',skill_dir:'s',project_root:repo,base_commit:base,candidate_commit:commit,candidate_tree:tree,diff_sha256:'d',repair_plan_sha256:plan,changed_files:['keep.go','moved_temp.go'],entity_type:'bug',git_runner_unavailable:process.argv[4]==='no-git',successor_delta:{predecessor_commit:pred,changed_files:['moved_temp.go']},repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]}};
+run(args,()=>{},()=>Promise.resolve([]),async()=>({}),()=>{}).then(x=>process.stdout.write(JSON.stringify(x)));
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a], text=True).strip()
+            git('init', '-b', 'main')
+            (repo / 'keep.go').write_text('package p\n')
+            git('add', 'keep.go')
+            git('commit', '-m', 'base')
+            git('mv', 'keep.go', 'moved_temp.go')
+            git('commit', '-m', 'rename')
+            missing = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), 'deadbeef' * 5, 'git'], text=True))
+            self.assertEqual(missing['runner_mode'], 'incomplete')
+            self.assertIn('INCOMPLETE:', missing['report'])
+            no_runner = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), git('rev-parse', 'HEAD^'), 'no-git'], text=True))
+            self.assertEqual(no_runner['runner_mode'], 'incomplete')
+            self.assertIn('git runner unavailable', no_runner['report'])

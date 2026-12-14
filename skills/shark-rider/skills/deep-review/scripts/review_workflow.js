@@ -106,27 +106,40 @@ function listChangedFiles() {
 }
 
 async function successorRenameSources(delta) {
+  const successorRoot = project_root || input.source?.source_root
+  if (!successorRoot) return new Map()
   const startObj = delta && (delta.predecessor_tree || delta.predecessor_commit)
   const endObj = candidate_tree || candidate_commit
-  if (!project_root || !FINDING_OID.test(String(startObj || '')) || !FINDING_OID.test(String(endObj || ''))) return new Map()
+  if (!FINDING_OID.test(String(startObj || '')) || !FINDING_OID.test(String(endObj || ''))) {
+    throw new Error('successor comparison identity unavailable for rename inspection')
+  }
   const deadline = gitTimeoutMs()
-  if (deadline.error) return new Map()
+  if (deadline.error) throw new Error(deadline.error)
   const spawnSync = await loadGitRunner()
-  if (!spawnSync) return new Map()
-  const args = ['-c', 'core.fsmonitor=false', '-C', project_root, 'diff', '--no-ext-diff', '--name-status', '-z', '--find-renames', startObj, endObj]
+  if (!spawnSync) throw new Error('git runner unavailable for successor rename inspection')
+  const args = ['-c', 'core.fsmonitor=false', '-C', successorRoot, 'diff', '--no-ext-diff', '--name-status', '-z', '--find-renames', startObj, endObj]
   const res = spawnSync('git', args, {maxBuffer: 128 * 1024 * 1024, timeout: deadline.ms, killSignal: 'SIGKILL'})
-  if (res.error || res.status !== 0 || !res.stdout) return new Map()
+  if (res.error || res.status !== 0 || !res.stdout) {
+    const detail = res.error ? res.error.message : (res.stderr ? res.stderr.toString('utf8').trim() : `exit ${res.status}`)
+    throw new Error(`unable to inspect successor rename history: ${detail || 'git diff failed'}`)
+  }
   const raw = res.stdout, tokens = []
+  if (raw.length > 0 && raw[raw.length - 1] !== 0) {
+    throw new Error('invalid frozen rename status')
+  }
   for (let offset = 0; offset < raw.length;) {
     const end = raw.indexOf(0, offset)
-    if (end < 0) break
+    if (end < 0) throw new Error('invalid frozen rename status')
     tokens.push(raw.subarray(offset, end))
     offset = end + 1
   }
   const renames = new Map()
-  for (let i = 0; i + 1 < tokens.length;) {
-    const status = tokens[i++].toString('ascii'), first = decodeWireGitPath(tokens[i++])
-    if ((status.startsWith('R') || status.startsWith('C')) && i < tokens.length) {
+  for (let i = 0; i < tokens.length;) {
+    const status = tokens[i++].toString('ascii')
+    if (i >= tokens.length) throw new Error('invalid frozen rename status')
+    const first = decodeWireGitPath(tokens[i++])
+    if (status.startsWith('R') || status.startsWith('C')) {
+      if (i >= tokens.length) throw new Error('invalid frozen rename status')
       const destination = decodeWireGitPath(tokens[i++])
       if (status.startsWith('R')) renames.set(destination, first)
     }
