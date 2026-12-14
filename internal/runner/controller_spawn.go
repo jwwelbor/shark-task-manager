@@ -144,7 +144,7 @@ func (c *RunController) prepareDispatch(ctx context.Context, stage spawnStage, s
 		stage.fail(ctx, "dispatcher_selection", err.Error())
 		return nil, DispatchInput{}, false
 	}
-	prompt, ok := c.dispatchPrompt(ctx, stage, vars)
+	prompt, plan, ok := c.dispatchPrompt(ctx, stage, vars)
 	if !ok {
 		return nil, DispatchInput{}, false
 	}
@@ -154,6 +154,7 @@ func (c *RunController) prepareDispatch(ctx context.Context, stage spawnStage, s
 		WorkingDir:         stage.opts.WorkingDir,
 		CandidatePathsFile: stage.opts.CandidatePathsFile,
 		ReviewUnitsFile:    stage.opts.ReviewUnitsFile,
+		approvedPlan:       plan,
 		EntityKey:          stage.key,
 		EntityType:         stage.opts.EntityType,
 		Status:             stage.status,
@@ -164,7 +165,7 @@ func (c *RunController) prepareDispatch(ctx context.Context, stage spawnStage, s
 
 // dispatchPrompt assembles the worker prompt, appending the approved repair
 // plan for the bug steps that need it.
-func (c *RunController) dispatchPrompt(ctx context.Context, stage spawnStage, vars map[string]string) (string, bool) {
+func (c *RunController) dispatchPrompt(ctx context.Context, stage spawnStage, vars map[string]string) (string, *ApprovedPlan, bool) {
 	prompt, err := c.assembler.AssemblePrompt(ctx, PromptAssemblyInput{
 		Instruction: stage.action.Instruction,
 		AgentType:   stage.action.AgentType,
@@ -173,17 +174,17 @@ func (c *RunController) dispatchPrompt(ctx context.Context, stage spawnStage, va
 	})
 	if err != nil {
 		stage.fail(ctx, "prompt_assembly", err.Error())
-		return "", false
+		return "", nil, false
 	}
 	if !c.needsApprovedPlan(stage.opts.EntityType, stage.status) {
-		return prompt, true
+		return prompt, nil, true
 	}
 	plan, err := c.approvedBugPlan(ctx, stage.key, stage.opts.WorkingDir)
 	if err != nil {
 		stage.fail(ctx, "approved_plan", err.Error())
-		return "", false
+		return "", nil, false
 	}
-	return AppendApprovedBugPlan(prompt, plan), true
+	return AppendApprovedBugPlan(prompt, plan), &plan, true
 }
 
 func (c *RunController) needsApprovedPlan(entityType, status string) bool {
@@ -254,7 +255,7 @@ func (c *RunController) dryRunSpawn(
 	ctx context.Context, stage spawnStage, nextInfo *services.NextStatusInfo,
 	action *config.PopulatedAction, vars map[string]string,
 ) stageOutcome {
-	if _, ok := c.dispatchPrompt(ctx, stage, vars); !ok {
+	if _, _, ok := c.dispatchPrompt(ctx, stage, vars); !ok {
 		return stageOutcome{done: true}
 	}
 	return c.dryRunAction(ctx, stage.stageRun, nextInfo, action, "post_dispatch")

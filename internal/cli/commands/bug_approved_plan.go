@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
+	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 )
@@ -39,7 +40,10 @@ func comparisonHandoffForBug(ctx context.Context, key, workingDir string, plan r
 }
 
 func attachBugComparisonHandoff(ctx context.Context, cache *nextAdapterCache, status, key string, plan runner.ApprovedPlan, resp NextResponse) (NextResponse, error) {
-	if cache.bugWorkflow.ResolveAlias(status) != "code_review" || cache.bugComparisonHandoff == nil {
+	resolved := cache.bugWorkflow.ResolveAlias(status)
+	if resolved != "code_review" ||
+		cache.bugWorkflow.GetResultContract(resolved) != configworkflow.ResultContractGateResultV1 ||
+		cache.bugComparisonHandoff == nil {
 		return resp, nil
 	}
 	commits, err := cache.bugComparisonHandoff(ctx, key, cache.bugWorkingDir, plan)

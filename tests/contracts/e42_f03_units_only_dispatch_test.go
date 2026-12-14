@@ -207,3 +207,37 @@ func TestE42F03_BugWorkflowRoutePreflightRunsBeforeSpecialModes(t *testing.T) {
 	_, dirErr := os.Stat(filepath.Join(f.project, ".shark", "runs", "bad-route-apply"))
 	require.ErrorIs(t, dirErr, os.ErrNotExist)
 }
+
+func TestLegacyBugReviewDispatchWithoutStructuredPlan(t *testing.T) {
+	t.Parallel()
+	f := prepareBugPlanApprovalFixture(t)
+	f.shark("release", "B001", "--session", "fixture-session")
+	path := filepath.Join(f.project, "shark-data", "workflow", "bug.yaml")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	lines := strings.Split(string(data), "\n")
+	legacy := make([]string, 0, len(lines))
+	roles := false
+	for _, line := range lines {
+		if line == "    outcome_roles:" {
+			roles = true
+			continue
+		}
+		if roles && strings.HasPrefix(line, "      ") {
+			continue
+		}
+		roles = false
+		legacy = append(legacy, strings.ReplaceAll(line, "result_contract: gate_result_v1", "result_contract: legacy"))
+	}
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(legacy, "\n")), 0o600))
+	setTC001CodeReview(t, f)
+	next := string(f.shark("next", "B001"))
+	require.Contains(t, next, "code_review")
+	require.Contains(t, next, `"result_contract": "legacy"`)
+	tools, marker := newSentinelCodex(t)
+	sentinel, err := os.ReadFile(filepath.Join(tools, "codex"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "claude"), sentinel, 0o700))
+	out, _ := runUnitsCLI(f, tools, "", nil)
+	require.FileExists(t, marker, "legacy native review never launched: %s", out)
+}

@@ -2506,3 +2506,40 @@ class TC003PacketScopeTest(unittest.TestCase):
             cli_prompt = adaptive_review._cli_prompt(argparse.Namespace(prompt_file=str(pf), scope_file=str(sf)), full_scope, 'c' * 64)
             self.assertIn('SUCCESSOR_ONLY_PATHS:', cli_prompt)
             self.assertIn('mid_only.go', cli_prompt)
+
+    def test_nonobject_capture_receipt_fails_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            root.mkdir()
+            def git(*args):
+                return subprocess.run(['git', '-C', str(root), '-c', 'user.name=T', '-c', 'user.email=t@invalid', '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True, text=True).stdout.strip()
+            git('init', '-b', 'main')
+            (root / 'f.go').write_text('package p\n')
+            git('add', 'f.go')
+            git('commit', '-m', 'base')
+            base = git('rev-parse', 'HEAD')
+            (root / 'f.go').write_text('package p\n// changed\n')
+            git('commit', '-am', 'cand')
+            scope = json.loads(subprocess.check_output(['bash', str(Path(__file__).with_name('get_diff.sh'))], cwd=root, env={**os.environ, 'REVIEW_BASE': base}, text=True))
+            scope_path = Path(tmp) / 'scope.json'
+            receipt_path = Path(tmp) / 'receipt.json'
+            scope_bytes = json.dumps(scope).encode('utf-8')
+            scope_path.write_bytes(scope_bytes)
+            receipt_path.write_text('[]', encoding='utf-8')
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name('adaptive_review.py')), 'validate-scope',
+                 '--scope-file', str(scope_path), '--project-root', str(root), '--source-root', str(root)],
+                env={**os.environ, 'REVIEW_PARENT_CAPTURE_SCOPE': str(scope_path), 'REVIEW_PARENT_CAPTURE_RECEIPT': str(receipt_path)},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertFalse(payload['valid'])
+            self.assertIn('JSON object', payload['error'])
+
+            metadata = {'verdict': 'PASS', 'runner_mode': 'canonical-six-angle'}
+            with patch.dict(os.environ, {'REVIEW_PARENT_CAPTURE_SCOPE': str(scope_path), 'REVIEW_PARENT_CAPTURE_RECEIPT': str(receipt_path)}):
+                bind_err = adaptive_review.bind_scope(metadata, argparse.Namespace(scope_file=str(scope_path), base_commit=base, diff_path=scope['diff_path'], project_root=str(root), source_root=str(root), shark_project_root=str(root)))
+            self.assertIn('JSON object', bind_err)
+            self.assertEqual(metadata['verdict'], 'INCOMPLETE')
+            self.assertEqual(metadata['runner_mode'], 'incomplete')

@@ -28,13 +28,13 @@ func ResolveBugComparisonAnchors(
 	if !ok {
 		return nil, fmt.Errorf("approved review baseline unavailable")
 	}
+	repoRoot, relativeProject, err := candidateRepository(ctx, projectRoot)
+	if err != nil {
+		return nil, err
+	}
 	source := sourceDir
 	if source == "" {
 		source = projectRoot
-	}
-	repoRoot, _, err := candidateRepository(ctx, projectRoot)
-	if err != nil {
-		return nil, err
 	}
 	credit := (&bugCredit{
 		notes:     notes,
@@ -44,8 +44,7 @@ func ResolveBugComparisonAnchors(
 		route:     bugOutcomeResolver(wf),
 	}).beginEvaluation()
 	req := gatepersist.Request{
-		RunDir:     filepath.Join(repoRoot, ".shark", "runs", "comparison-handoff"),
-		RunID:      "comparison-handoff",
+		RunDir:     filepath.Join(repoRoot, relativeProject, ".shark", "runs", "comparison-handoff"),
 		Gate:       "code_review",
 		EntityKey:  key,
 		EntityType: models.EntityTypeBug,
@@ -90,13 +89,33 @@ func ComparisonHandoffEnv(commits []string) []string {
 	return env
 }
 
+// ReplaceComparisonHandoffEnv sets comparison handoff environment bindings and
+// explicitly clears stale predecessor variables from inherited environments.
+func ReplaceComparisonHandoffEnv(env, commits []string) []string {
+	filtered := make([]string, 0, len(env)+2)
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "REVIEW_PREDECESSOR_COMMIT=") || strings.HasPrefix(entry, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=") {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	primary, additional := "", ""
+	if len(commits) > 0 {
+		primary = commits[0]
+	}
+	if len(commits) > 1 {
+		additional = strings.Join(commits[1:], ",")
+	}
+	return append(filtered, "REVIEW_PREDECESSOR_COMMIT="+primary, "REVIEW_ADDITIONAL_PREDECESSOR_COMMITS="+additional)
+}
+
 // AppendBugComparisonHandoff adds parent-verified predecessor comparison anchors
 // so full-fresh Rider and non-capture host reviews include required successor_delta.
 func AppendBugComparisonHandoff(prompt string, commits []string) string {
 	if len(commits) == 0 {
 		return prompt
 	}
-	extra := ""
+	extra := "\n- Unset REVIEW_ADDITIONAL_PREDECESSOR_COMMITS if inherited from an earlier run."
 	if len(commits) > 1 {
 		extra = "\n- REVIEW_ADDITIONAL_PREDECESSOR_COMMITS=" + strings.Join(commits[1:], ",")
 	}

@@ -95,6 +95,7 @@ type DispatchInput struct {
 	ReviewUnitsFile       string
 	ReviewPreviewPath     string
 	ReviewPreviewRequired bool
+	approvedPlan          *ApprovedPlan
 
 	// EntityKey is the entity key (e.g. "E07-F01-001") for context and logging.
 	EntityKey string

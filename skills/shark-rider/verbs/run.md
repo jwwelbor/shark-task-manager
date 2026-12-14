@@ -90,9 +90,10 @@ validation fails, stop that review without applying its evidence.
 When bug `code_review` dispatch omits `REVIEW_PARENT_CAPTURE_SCOPE` (full-fresh
 Rider host review without prelaunch parent capture or carry) and supplies
 `response.review_predecessor_commit` (and any `response.review_additional_predecessor_commits`,
-mirrored in the prompt), export `REVIEW_PREDECESSOR_COMMIT` (and comma-joined
-`REVIEW_ADDITIONAL_PREDECESSOR_COMMITS` when non-empty) alongside `REVIEW_BASE`
-and `REVIEW_PLAN_SHA256` before running `get_diff.sh` or `prepare_candidate.py`.
+mirrored in the prompt), first clear any inherited `REVIEW_PREDECESSOR_COMMIT` and
+`REVIEW_ADDITIONAL_PREDECESSOR_COMMITS`, then export `REVIEW_PREDECESSOR_COMMIT` (and
+comma-joined `REVIEW_ADDITIONAL_PREDECESSOR_COMMITS` when non-empty) alongside
+`REVIEW_BASE` and `REVIEW_PLAN_SHA256` before running `get_diff.sh` or `prepare_candidate.py`.
 Pass the resulting `successor_delta` (including `additional_predecessors`) into
 specialist/CLI dispatch and `write-report`, and inspect every `changed_files` and
 `successor_only_paths` entry fresh; carry remains disabled unless parent-owned.

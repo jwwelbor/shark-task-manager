@@ -484,6 +484,8 @@ def _parent_capture_matches(scope_bytes, scope):
     if read_review_file(scope_path, 32 * 1024 * 1024) != scope_bytes:
         raise ValueError("parent capture scope differs")
     receipt = json.loads(read_review_file(receipt_path, 2 * 1024 * 1024))
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("run_id"), str) or not receipt["run_id"]:
+        raise ValueError("parent capture receipt must be a JSON object with run_id")
     source = scope.get("source_snapshot") or {}
     expected = {"scope_digest": hashlib.sha256(scope_bytes).hexdigest(),
                 "candidate_commit": scope.get("candidate_commit"), "candidate_tree": scope.get("candidate_tree"),
@@ -1712,22 +1714,24 @@ def main() -> int:
             scope = json.loads(scope_bytes.decode("utf-8"))
             parent_capture = _parent_capture_matches(scope_bytes, scope)
             validate_scope(scope, scope["base_commit"], scope["diff_path"], args.project_root, args.source_root, args.shark_project_root, parent_capture=parent_capture)
+            result = {"valid": True, "candidate_tree": scope["candidate_tree"], "diff_sha256": scope["diff_sha256"]}
+            if parent_capture:
+                receipt = json.loads(read_review_file(os.environ["REVIEW_PARENT_CAPTURE_RECEIPT"], 2 * 1024 * 1024))
+                if not isinstance(receipt, dict) or not isinstance(receipt.get("run_id"), str) or not receipt["run_id"]:
+                    raise ValueError("parent capture receipt must be a JSON object with run_id")
+                result["capture_binding"] = {"run_id": receipt["run_id"], "scope_digest": hashlib.sha256(scope_bytes).hexdigest()}
         except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             print(json.dumps({"valid": False, "error": str(exc)}))
             return 2
-        result = {"valid": True, "candidate_tree": scope["candidate_tree"], "diff_sha256": scope["diff_sha256"]}
-        if parent_capture:
-            receipt = json.loads(read_review_file(os.environ["REVIEW_PARENT_CAPTURE_RECEIPT"], 2 * 1024 * 1024))
-            result["capture_binding"] = {"run_id": receipt["run_id"], "scope_digest": hashlib.sha256(scope_bytes).hexdigest()}
-            if args.preview_file:
-                try:
-                    from review_assignments import verify_assignments
-                    preview = json.loads(read_review_file(args.preview_file, 32 * 1024 * 1024))
-                    run_dir = Path(os.environ["REVIEW_PARENT_CAPTURE_RECEIPT"]).parent.resolve(strict=True)
-                    result["review_assignments"] = verify_assignments(scope, preview, receipt, run_dir)
-                    result["review_preview"] = preview
-                except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-                    result["preview_error"] = str(exc)
+        if parent_capture and args.preview_file:
+            try:
+                from review_assignments import verify_assignments
+                preview = json.loads(read_review_file(args.preview_file, 32 * 1024 * 1024))
+                run_dir = Path(os.environ["REVIEW_PARENT_CAPTURE_RECEIPT"]).parent.resolve(strict=True)
+                result["review_assignments"] = verify_assignments(scope, preview, receipt, run_dir)
+                result["review_preview"] = preview
+            except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                result["preview_error"] = str(exc)
         print(json.dumps(result))
         return 0
     if args.command == "select":

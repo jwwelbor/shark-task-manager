@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 )
 
@@ -29,7 +30,7 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	if source == "" {
 		source = stage.opts.ProjectRoot
 	}
-	plan, err := c.approvedBugPlan(ctx, stage.key, source)
+	plan, err := c.resolveStageBugPlan(ctx, stage, input, source)
 	if err != nil {
 		return stage, input, err
 	}
@@ -210,19 +211,34 @@ func (c *RunController) previewOrFresh(ctx context.Context, stage spawnStage, ca
 	return preview, nil
 }
 
-func (c *RunController) prepareComparisonOnlyDispatch(ctx context.Context, stage spawnStage, input DispatchInput) (spawnStage, DispatchInput, error) {
-	if stage.opts.EntityType != "bug" || c.workflowSvc == nil || c.workflowSvc.ForLevel("bug").NormalizeStatus(stage.status) != "code_review" {
-		return stage, input, nil
+func (c *RunController) resolveStageBugPlan(ctx context.Context, stage spawnStage, input DispatchInput, source string) (ApprovedPlan, error) {
+	if input.approvedPlan != nil {
+		return *input.approvedPlan, nil
 	}
+	return c.approvedBugPlan(ctx, stage.key, source)
+}
+
+func (c *RunController) shouldAttachComparisonOnlyHandoff(stage spawnStage) bool {
+	if stage.opts.EntityType != "bug" || c.workflowSvc == nil {
+		return false
+	}
+	bug := c.workflowSvc.ForLevel("bug")
+	resolvedStatus := bug.NormalizeStatus(stage.status)
+	return resolvedStatus == "code_review" &&
+		c.needsApprovedPlan(stage.opts.EntityType, stage.status) &&
+		bug.GetWorkflow().GetResultContract(resolvedStatus) == config.ResultContractGateResultV1
+}
+
+func (c *RunController) prepareComparisonOnlyDispatch(ctx context.Context, stage spawnStage, input DispatchInput) (spawnStage, DispatchInput, error) {
 	credit := c.dispatchReviewCredit()
-	if c.approvedBugPlan == nil || credit == nil {
+	if credit == nil || !c.shouldAttachComparisonOnlyHandoff(stage) {
 		return stage, input, nil
 	}
 	source := stage.opts.WorkingDir
 	if source == "" {
 		source = stage.opts.ProjectRoot
 	}
-	plan, err := c.approvedBugPlan(ctx, stage.key, source)
+	plan, err := c.resolveStageBugPlan(ctx, stage, input, source)
 	if err != nil {
 		return stage, input, err
 	}
@@ -237,7 +253,7 @@ func (c *RunController) prepareComparisonOnlyDispatch(ctx context.Context, stage
 		return stage, input, err
 	}
 	commits := comparisonAnchorCommits(anchors)
-	input.Env = append(input.Env, ComparisonHandoffEnv(commits)...)
+	input.Env = ReplaceComparisonHandoffEnv(input.Env, commits)
 	input.Instruction = AppendBugComparisonHandoff(input.Instruction, commits)
 	return stage, input, nil
 }
