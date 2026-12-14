@@ -47,21 +47,45 @@ func reviewAssignmentFreshPaths(scope bugCandidateScope, preview *ReviewPreview,
 	return fresh, nil
 }
 
+type reviewAdditionalDeltaDiff struct {
+	PredecessorCommit string   `json:"predecessor_commit"`
+	PredecessorTree   string   `json:"predecessor_tree,omitempty"`
+	DeltaPaths        []string `json:"delta_paths"`
+	DeltaContext      []string `json:"delta_context_paths"`
+	DeltaDiffPath     string   `json:"delta_diff_path"`
+	DeltaDiffSHA256   string   `json:"delta_diff_sha256"`
+}
 type reviewAngleAssignment struct {
-	FreshPaths         []string `json:"fresh_paths"`
-	DeltaPaths         []string `json:"delta_paths"`
-	SuccessorOnlyPaths []string `json:"successor_only_paths"`
-	BaseContext        []string `json:"base_context_paths"`
-	DeltaContext       []string `json:"delta_context_paths"`
-	BaseDiffPath       string   `json:"base_diff_path"`
-	BaseDiffSHA256     string   `json:"base_diff_sha256"`
-	DeltaDiffPath      string   `json:"delta_diff_path"`
-	DeltaDiffSHA256    string   `json:"delta_diff_sha256"`
+	FreshPaths           []string                    `json:"fresh_paths"`
+	DeltaPaths           []string                    `json:"delta_paths"`
+	SuccessorOnlyPaths   []string                    `json:"successor_only_paths"`
+	BaseContext          []string                    `json:"base_context_paths"`
+	DeltaContext         []string                    `json:"delta_context_paths"`
+	BaseDiffPath         string                      `json:"base_diff_path"`
+	BaseDiffSHA256       string                      `json:"base_diff_sha256"`
+	DeltaDiffPath        string                      `json:"delta_diff_path"`
+	DeltaDiffSHA256      string                      `json:"delta_diff_sha256"`
+	AdditionalDeltaDiffs []reviewAdditionalDeltaDiff `json:"additional_delta_diffs,omitempty"`
 }
 type reviewAssignments struct {
 	RunID       string                           `json:"run_id"`
 	ScopeDigest string                           `json:"scope_digest"`
 	Angles      map[string]reviewAngleAssignment `json:"angles"`
+}
+
+type resolvedAssignmentTargets struct {
+	baseRenames  map[string]string
+	deltaRenames map[string]string
+	start        string
+	extraPaths   []string
+	additional   []resolvedAdditionalTarget
+}
+
+type resolvedAdditionalTarget struct {
+	commit  string
+	tree    string
+	changed []string
+	context []string
 }
 
 func writeReviewAssignments(ctx context.Context, scope bugCandidateScope, preview *ReviewPreview, dir string) (*reviewAssignments, error) {
@@ -70,22 +94,16 @@ func writeReviewAssignments(ctx context.Context, scope bugCandidateScope, previe
 	if err != nil {
 		return nil, err
 	}
-	baseRenames, deltaRenames, start, extra, err := resolveAssignmentRenames(ctx, scope, delta)
+	targets, err := resolveAssignmentRenames(ctx, scope, delta)
+	if err != nil {
+		return nil, err
+	}
+	additionalDiffs, err := buildAdditionalDeltaDiffs(ctx, scope, dir, targets.additional)
 	if err != nil {
 		return nil, err
 	}
 	for _, angle := range reviewAngleNames {
-		fresh, changed, err := reviewAssignmentPaths(scope, preview, angle)
-		if err != nil {
-			return nil, err
-		}
-		successorOnly := append([]string{}, extra...)
-		assignment := reviewAngleAssignment{FreshPaths: append([]string{}, fresh...), DeltaPaths: append([]string{}, changed...), SuccessorOnlyPaths: successorOnly, BaseContext: renamedSourcePaths(fresh, baseRenames), DeltaContext: renamedSourcePaths(changed, deltaRenames)}
-		assignment.BaseDiffPath, assignment.BaseDiffSHA256, err = writeAssignmentDiff(ctx, scope, dir, scope.BaseCommit, append(fresh, assignment.BaseContext...))
-		if err != nil {
-			return nil, err
-		}
-		assignment.DeltaDiffPath, assignment.DeltaDiffSHA256, err = writeAssignmentDiff(ctx, scope, dir, start, append(changed, assignment.DeltaContext...))
+		assignment, err := buildAngleAssignment(ctx, scope, preview, dir, angle, targets, additionalDiffs)
 		if err != nil {
 			return nil, err
 		}
@@ -94,10 +112,70 @@ func writeReviewAssignments(ctx context.Context, scope bugCandidateScope, previe
 	return result, nil
 }
 
-func resolveAssignmentRenames(ctx context.Context, scope bugCandidateScope, delta *bugSuccessorDelta) (map[string]string, map[string]string, string, []string, error) {
+func buildAngleAssignment(ctx context.Context, scope bugCandidateScope, preview *ReviewPreview, dir, angle string, targets resolvedAssignmentTargets, additional []reviewAdditionalDeltaDiff) (reviewAngleAssignment, error) {
+	fresh, changed, err := reviewAssignmentPaths(scope, preview, angle)
+	if err != nil {
+		return reviewAngleAssignment{}, err
+	}
+	assignment := reviewAngleAssignment{
+		FreshPaths:           append([]string{}, fresh...),
+		DeltaPaths:           append([]string{}, changed...),
+		SuccessorOnlyPaths:   append([]string{}, targets.extraPaths...),
+		BaseContext:          renamedSourcePaths(fresh, targets.baseRenames),
+		DeltaContext:         renamedSourcePaths(changed, targets.deltaRenames),
+		AdditionalDeltaDiffs: cloneAdditionalDeltaDiffs(additional),
+	}
+	assignment.BaseDiffPath, assignment.BaseDiffSHA256, err = writeAssignmentDiff(ctx, scope, dir, scope.BaseCommit, append(fresh, assignment.BaseContext...))
+	if err != nil {
+		return reviewAngleAssignment{}, err
+	}
+	assignment.DeltaDiffPath, assignment.DeltaDiffSHA256, err = writeAssignmentDiff(ctx, scope, dir, targets.start, append(changed, assignment.DeltaContext...))
+	if err != nil {
+		return reviewAngleAssignment{}, err
+	}
+	return assignment, nil
+}
+
+func cloneAdditionalDeltaDiffs(items []reviewAdditionalDeltaDiff) []reviewAdditionalDeltaDiff {
+	if len(items) == 0 {
+		return nil
+	}
+	cloned := make([]reviewAdditionalDeltaDiff, len(items))
+	for i, item := range items {
+		cloned[i] = item
+		cloned[i].DeltaPaths = append([]string{}, item.DeltaPaths...)
+		cloned[i].DeltaContext = append([]string{}, item.DeltaContext...)
+	}
+	return cloned
+}
+
+func buildAdditionalDeltaDiffs(ctx context.Context, scope bugCandidateScope, dir string, targets []resolvedAdditionalTarget) ([]reviewAdditionalDeltaDiff, error) {
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	diffs := make([]reviewAdditionalDeltaDiff, 0, len(targets))
+	for _, target := range targets {
+		paths := append(append([]string{}, target.changed...), target.context...)
+		diffPath, diffSHA, err := writeAssignmentDiff(ctx, scope, dir, target.commit, paths)
+		if err != nil {
+			return nil, err
+		}
+		diffs = append(diffs, reviewAdditionalDeltaDiff{
+			PredecessorCommit: target.commit,
+			PredecessorTree:   target.tree,
+			DeltaPaths:        append([]string{}, target.changed...),
+			DeltaContext:      append([]string{}, target.context...),
+			DeltaDiffPath:     diffPath,
+			DeltaDiffSHA256:   diffSHA,
+		})
+	}
+	return diffs, nil
+}
+
+func resolveAssignmentRenames(ctx context.Context, scope bugCandidateScope, delta *bugSuccessorDelta) (resolvedAssignmentTargets, error) {
 	repo, err := resolveCachedRenameRepo(ctx, scope.ProjectRoot)
 	if err != nil {
-		return nil, nil, "", nil, fmt.Errorf("read frozen rename context: %w", err)
+		return resolvedAssignmentTargets{}, fmt.Errorf("read frozen rename context: %w", err)
 	}
 	baseEnd := scope.CandidateCommit
 	if validGitHash(scope.CandidateTree) {
@@ -105,22 +183,28 @@ func resolveAssignmentRenames(ctx context.Context, scope bugCandidateScope, delt
 	}
 	baseRenames, err := cachedUTF8RenameSources(ctx, repo, scope.BaseCommit, baseEnd)
 	if err != nil {
-		return nil, nil, "", nil, err
+		return resolvedAssignmentTargets{}, err
 	}
 	if delta == nil {
-		return baseRenames, map[string]string{}, scope.CandidateCommit, []string{}, nil
+		return resolvedAssignmentTargets{baseRenames: baseRenames, deltaRenames: map[string]string{}, start: scope.CandidateCommit, extraPaths: []string{}}, nil
 	}
-	targets := successorDeltaTargets(delta)
-	deltaRenames, effective, err := resolveTargetRenames(ctx, repo, scope, targets)
+	deltaRenames, effective, additional, err := resolveTargetRenames(ctx, repo, scope, successorDeltaTargets(delta))
 	if err != nil {
-		return nil, nil, "", nil, err
+		return resolvedAssignmentTargets{}, err
 	}
-	return baseRenames, deltaRenames, delta.PredecessorCommit, successorOnlyPathsFromChanged(scope.ChangedFiles, effective), nil
+	return resolvedAssignmentTargets{
+		baseRenames:  baseRenames,
+		deltaRenames: deltaRenames,
+		start:        delta.PredecessorCommit,
+		extraPaths:   successorOnlyPathsFromChanged(scope.ChangedFiles, effective),
+		additional:   additional,
+	}, nil
 }
 
-func resolveTargetRenames(ctx context.Context, repo string, scope bugCandidateScope, targets []successorDeltaTarget) (map[string]string, []string, error) {
+func resolveTargetRenames(ctx context.Context, repo string, scope bugCandidateScope, targets []successorDeltaTarget) (map[string]string, []string, []resolvedAdditionalTarget, error) {
 	var primaryRenames map[string]string
 	var effective []string
+	var additional []resolvedAdditionalTarget
 	for idx, target := range targets {
 		startObj, endObj := successorTargetEndpoints(scope, target)
 		if startObj == "" {
@@ -128,15 +212,21 @@ func resolveTargetRenames(ctx context.Context, repo string, scope bugCandidateSc
 		}
 		renames, err := cachedUTF8RenameSources(ctx, repo, startObj, endObj)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
+		ctxPaths := renamedSourcePaths(target.changed, renames)
 		if idx == 0 {
 			primaryRenames = renames
+		} else {
+			additional = append(additional, resolvedAdditionalTarget{
+				commit: target.commit, tree: target.tree,
+				changed: append([]string{}, target.changed...), context: ctxPaths,
+			})
 		}
 		effective = append(effective, target.changed...)
-		effective = append(effective, renamedSourcePaths(target.changed, renames)...)
+		effective = append(effective, ctxPaths...)
 	}
-	return primaryRenames, effective, nil
+	return primaryRenames, effective, additional, nil
 }
 
 func cachedUTF8RenameSources(ctx context.Context, repo, startObj, endObj string) (map[string]string, error) {

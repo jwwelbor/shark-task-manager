@@ -3,11 +3,14 @@ package runner
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
@@ -98,4 +101,34 @@ func loadRetryCaptureArtifacts(dir string) ([]byte, bugCandidateScope, error) {
 		return nil, scope, fmt.Errorf("capture retry source metadata differs")
 	}
 	return data, scope, nil
+}
+
+func reusePartialCaptureWorktree(ctx context.Context, root, relativeProject, runDir string, paths []string) (parentCaptureResult, bool, error) {
+	var result parentCaptureResult
+	source, exists, err := gaterun.ReadCaptureSource(runDir)
+	if err != nil || !exists {
+		return result, false, err
+	}
+	var snapshot bugSourceSnapshot
+	if err := decodeReviewJSON(source, &snapshot); err != nil || !partialSourceMatches(snapshot, root, relativeProject, paths) {
+		return result, false, nil
+	}
+	info, statErr := os.Stat(snapshot.ProjectRoot)
+	if statErr != nil || !info.IsDir() || !validGitHash(snapshot.CandidateCommit) {
+		return result, false, nil
+	}
+	head, gitErr := gitutil.Command(ctx, "-C", snapshot.ProjectRoot, "rev-parse", "HEAD").Output()
+	if gitErr != nil || strings.TrimSpace(string(head)) != snapshot.CandidateCommit {
+		return result, false, nil
+	}
+	result.WorkingDir = filepath.Join(snapshot.ProjectRoot, filepath.ToSlash(relativeProject))
+	result.MetadataPath = filepath.Join(runDir, "capture-source.json")
+	return result, true, nil
+}
+
+func partialSourceMatches(snapshot bugSourceSnapshot, root, relativeProject string, paths []string) bool {
+	if snapshot.SourceRoot != root || normalizedRuntimeProject(snapshot.RuntimeProject) != normalizedRuntimeProject(filepath.ToSlash(relativeProject)) {
+		return false
+	}
+	return reflect.DeepEqual([]string(snapshot.SelectedPaths), paths)
 }

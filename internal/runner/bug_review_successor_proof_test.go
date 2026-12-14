@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
@@ -280,10 +281,59 @@ func TestUnreadableLaterCoveragePreservesComparisonAnchorAndFailsScopeCause(t *t
 	_, _, err = verifyParentCaptureSeed(gatepersist.Request{RunDir: filepath.Join(f.root, ".shark", "runs", "no-such-dir")}, bugIntervalSummary{}, &gaterun.CaptureReceipt{})
 	require.ErrorContains(t, err, "read capture scope:")
 
-	prior := gatepersist.Request{RunDir: filepath.Join(f.root, ".shark", "runs", f.run), RunID: f.run, EntityKey: "B001", EntityType: models.EntityTypeBug, Gate: "code_review", SourceStatus: "code_review"}
-	require.NoError(t, os.WriteFile(filepath.Join(prior.RunDir, "review-coverage.json"), []byte("{"), 0600))
+	c := newRemovalCapture(t).selectPaths(t, `["a.go"]`)
+	c.write(t, "a.go", "package sample\n// captured bad coverage\n")
+	capRes, err := prepareParentReviewCapture(context.Background(), c.input)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = exec.Command("git", "-C", c.root, "worktree", "remove", "--force", capRes.WorkingDir).Run()
+		_ = os.RemoveAll(filepath.Dir(capRes.WorkingDir))
+	})
+	receipt, exists, err := gaterun.ReadCaptureReceipt(capRes.RunDir)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.NoError(t, os.WriteFile(filepath.Join(capRes.RunDir, "review-coverage.json"), []byte("{"), 0600))
+	prior := gatepersist.Request{
+		RunDir: capRes.RunDir, RunID: receipt.RunID, EntityKey: receipt.EntityKey,
+		EntityType: models.EntityTypeBug, Gate: "code_review", SourceStatus: "code_review",
+		Session: gatepersist.Session{ID: receipt.SessionID}, Role: gateresult.RoleSuccess,
+	}
 	require.False(t, capturedReviewPaidCoverage(context.Background(), prior, activeReviewEvent{}))
-	cand, err := verifyCapturedComparisonCandidate(context.Background(), prior, bugIntervalSummary{RunID: f.run, Digest: f.digest}, &gaterun.CaptureReceipt{}, activeReviewEvent{}, true)
-	require.ErrorContains(t, err, "capture receipt identity mismatch")
+	cand, err := verifyCapturedComparisonCandidate(context.Background(), prior, bugIntervalSummary{RunID: receipt.RunID, Digest: strings.Repeat("a", 64)}, receipt, activeReviewEvent{}, true)
+	require.NoError(t, err)
+	require.NotNil(t, cand.seed)
+	require.Equal(t, receipt.CandidateCommit, cand.seed.Commit)
 	require.False(t, cand.paid)
+
+	_, uncapReq := tc001ParentCoverageFixture(t, "fail")
+	require.NoError(t, os.WriteFile(filepath.Join(uncapReq.RunDir, "review-coverage.json"), []byte("{"), 0600))
+	uncapCand, err := verifyUncapturedComparisonCandidate(context.Background(), uncapReq, bugIntervalSummary{RunID: uncapReq.RunID, Digest: strings.Repeat("a", 64)}, activeReviewEvent{rootVerified: true})
+	require.NoError(t, err)
+	require.NotNil(t, uncapCand.seed)
+	require.False(t, uncapCand.paid)
+}
+
+func TestHistoricalScopeErrorsPreserveReadCause(t *testing.T) {
+	missingErr := checkPreEventComparison(&activeReviewEvent{review: true}, &comparisonFoldState{})
+	require.ErrorContains(t, missingErr, "missing historical review scope")
+
+	root := t.TempDir()
+	scopeDir := filepath.Join(root, ".shark", "runs", "r1")
+	require.NoError(t, os.MkdirAll(scopeDir, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(scopeDir, "scope.json"), []byte("{"), 0600))
+	envMalformed, err := json.Marshal(map[string]any{
+		"kind": "final", "recommended_outcome": "fail",
+		"evidence": []map[string]string{{"kind": "bug_review_scope", "pointer": ".shark/runs/r1/scope.json", "summary": "sha256:" + coverageDigest([]byte("{"))}},
+	})
+	require.NoError(t, err)
+	decodeErr := checkPreEventComparison(&activeReviewEvent{review: true, prior: &gatepersist.Request{EvidenceRoot: root, EnvelopeJSON: envMalformed}}, &comparisonFoldState{})
+	require.ErrorContains(t, decodeErr, "decode historical review scope:")
+
+	envMissingFile, err := json.Marshal(map[string]any{
+		"kind": "final", "recommended_outcome": "fail",
+		"evidence": []map[string]string{{"kind": "bug_review_scope", "pointer": ".shark/runs/r1/absent.json", "summary": "sha256:" + coverageDigest([]byte("x"))}},
+	})
+	require.NoError(t, err)
+	readErr := checkPreEventComparison(&activeReviewEvent{review: true, prior: &gatepersist.Request{EvidenceRoot: root, EnvelopeJSON: envMissingFile}}, &comparisonFoldState{})
+	require.ErrorContains(t, readErr, "read historical review scope:")
 }

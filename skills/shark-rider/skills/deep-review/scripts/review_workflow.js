@@ -164,6 +164,8 @@ async function resolveSuccessorChangedFiles() {
     const renames = await successorRenameSources(entry)
     for (const path of raw) {
       if (!seen.has(path)) { seen.add(path); ordered.push(path) }
+    }
+    for (const path of raw) {
       const source = renames.get(path)
       if (source && !seen.has(source)) { seen.add(source); ordered.push(source) }
     }
@@ -189,7 +191,7 @@ const fileList = JSON.stringify(changedFiles)
 let comparisonContext = `- BASE_COMMIT: ${base_commit || '(not provided)'}`
 if (input.successor_delta) {
   comparisonContext += `\n- SUCCESSOR_DELTA: ${JSON.stringify(input.successor_delta)}
-Inspect changes from predecessor_commit to CANDIDATE_COMMIT and trace their effects, including inputs restored to baseline. Credit for prior work requires independent verification.`
+Inspect changes from predecessor_commit and every entry in additional_predecessors to CANDIDATE_COMMIT and trace their effects, including inputs restored to baseline. Credit for prior work requires independent verification.`
 }
 // The parent preview is advisory. Admission independently checks every unit.
 let preview = input.review_preview
@@ -206,17 +208,28 @@ function validAssignments() {
       (preview.successor_only_count !== undefined && preview.successor_only_count !== successorOnlyFiles.length)) {
     return false
   }
+  const extraComparisons = input.successor_delta?.additional_predecessors || []
   return Array.from('abcdef').every(label => {
     const item = assignments.angles[label], carry = new Set((preview.carry_units[label] || []).map(unit => unit.path))
     const expected = changedFiles.filter(path => !carry.has(path))
     const delta = input.successor_delta?.changed_files || []
+    const validExtra = extraComparisons.length === 0
+      ? (item?.additional_delta_diffs === undefined || (Array.isArray(item.additional_delta_diffs) && item.additional_delta_diffs.length === 0))
+      : Array.isArray(item?.additional_delta_diffs) && item.additional_delta_diffs.length === extraComparisons.length &&
+        extraComparisons.every((extra, idx) => {
+          const entry = item.additional_delta_diffs[idx]
+          return entry && entry.predecessor_commit === (extra.predecessor_commit || candidate_commit) &&
+            JSON.stringify(entry.delta_paths) === JSON.stringify(extra.changed_files || []) &&
+            Array.isArray(entry.delta_context_paths) && entry.delta_context_paths.every(validGitPath) &&
+            typeof entry.delta_diff_path === 'string' && /^[0-9a-f]{64}$/.test(entry.delta_diff_sha256)
+        })
     return item && Array.isArray(item.fresh_paths) && JSON.stringify(item.fresh_paths) === JSON.stringify(expected) &&
       Array.isArray(item.delta_paths) && JSON.stringify(item.delta_paths) === JSON.stringify(delta) &&
       (item.successor_only_paths === undefined || JSON.stringify(item.successor_only_paths) === JSON.stringify(successorOnlyFiles)) &&
       Array.isArray(item.base_context_paths) && item.base_context_paths.every(validGitPath) &&
       Array.isArray(item.delta_context_paths) && item.delta_context_paths.every(validGitPath) &&
       typeof item.base_diff_path === 'string' && /^[0-9a-f]{64}$/.test(item.base_diff_sha256) &&
-      typeof item.delta_diff_path === 'string' && /^[0-9a-f]{64}$/.test(item.delta_diff_sha256)
+      typeof item.delta_diff_path === 'string' && /^[0-9a-f]{64}$/.test(item.delta_diff_sha256) && validExtra
   })
 }
 const assigned = validAssignments()
@@ -332,7 +345,10 @@ function preamble(angleFile, extraContext, label) {
   const assignment = assigned ? assignments.angles[label] : null
   const paths = assignment ? assignment.fresh_paths : changedFiles
   const angleDiff = assignment ? assignment.base_diff_path : diff_path
-  const deltaDiff = assignment ? `- ASSIGNED_DIFF_SHA256: ${assignment.base_diff_sha256}\n- SUCCESSOR_DIFF_PATH: ${assignment.delta_diff_path}\n- SUCCESSOR_DIFF_SHA256: ${assignment.delta_diff_sha256}\n- BASE_CONTEXT_PATHS: ${JSON.stringify(assignment.base_context_paths)}\n- SUCCESSOR_CONTEXT_PATHS: ${JSON.stringify(assignment.delta_context_paths)}\nDIFF_SHA256 below identifies the complete frozen candidate diff; ASSIGNED_DIFF_SHA256 identifies this angle's filtered patch. Inspect original context paths and their removed content when tracing changes.\n` : ''
+  const extraDeltaDiff = assignment?.additional_delta_diffs?.length
+    ? `- ADDITIONAL_SUCCESSOR_DIFFS: ${JSON.stringify(assignment.additional_delta_diffs)}\n`
+    : ''
+  const deltaDiff = assignment ? `- ASSIGNED_DIFF_SHA256: ${assignment.base_diff_sha256}\n- SUCCESSOR_DIFF_PATH: ${assignment.delta_diff_path}\n- SUCCESSOR_DIFF_SHA256: ${assignment.delta_diff_sha256}\n- BASE_CONTEXT_PATHS: ${JSON.stringify(assignment.base_context_paths)}\n- SUCCESSOR_CONTEXT_PATHS: ${JSON.stringify(assignment.delta_context_paths)}\n${extraDeltaDiff}DIFF_SHA256 below identifies the complete frozen candidate diff; ASSIGNED_DIFF_SHA256 identifies this angle's filtered patch. Inspect every successor patch, original context paths, and their removed content when tracing changes.\n` : ''
   const standardsLine = coding_standards_path
     ? `- CODING_STANDARDS_PATH: ${coding_standards_path}  ← read this for any standards citation`
     : `- CODING_STANDARDS_PATH: (not found — do not claim standards violations; retain only independently evidenced impact)`

@@ -2461,3 +2461,48 @@ class TC003PacketScopeTest(unittest.TestCase):
             self.assertIsNone(err)
             self.assertEqual(extra, ['mid_only.go'])
             self.assertEqual(adaptive_review._finding_scope_trees(scope)[-1], delta['additional_predecessors'][0]['predecessor_tree'])
+
+            import review_assignments
+            run_dir = Path(tmp) / 'run'
+            run_dir.mkdir()
+            bp, dp, ep = run_dir / 'b.patch', run_dir / 'd.patch', run_dir / 'e.patch'
+            bp.write_bytes(review_assignments._patch(str(repo), base, cand, ['keep.go']))
+            dp.write_bytes(review_assignments._patch(str(repo), base, cand, ['keep.go']))
+            extra_paths = delta['additional_predecessors'][0]['changed_files']
+            ep.write_bytes(review_assignments._patch(str(repo), mid, cand, extra_paths))
+            sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+            assign_preview = {
+                'run_id': 'r1', 'scope_digest': 's' * 64, 'candidate_commit': cand, 'candidate_tree': tree,
+                'successor_only_paths': ['mid_only.go'], 'successor_only_count': 1,
+                'carry_units': {k: [] for k in 'abcdef'},
+                'units': [{'path': 'keep.go', 'angle': k, 'disposition': 'fresh'} for k in 'abcdef'],
+                'review_assignments': {
+                    'run_id': 'r1', 'scope_digest': 's' * 64,
+                    'angles': {k: {
+                        'fresh_paths': ['keep.go'], 'delta_paths': delta['changed_files'], 'successor_only_paths': ['mid_only.go'],
+                        'base_context_paths': [], 'delta_context_paths': [],
+                        'base_diff_path': str(bp), 'base_diff_sha256': sha(bp),
+                        'delta_diff_path': str(dp), 'delta_diff_sha256': sha(dp),
+                        'additional_delta_diffs': [{
+                            'predecessor_commit': mid,
+                            'predecessor_tree': delta['additional_predecessors'][0]['predecessor_tree'],
+                            'delta_paths': extra_paths, 'delta_context_paths': [],
+                            'delta_diff_path': str(ep), 'delta_diff_sha256': sha(ep),
+                        }],
+                    } for k in 'abcdef'},
+                },
+            }
+            review_assignments.verify_assignments(scope, assign_preview, {'run_id': 'r1', 'scope_digest': 's' * 64}, run_dir)
+            tampered = json.loads(json.dumps(assign_preview))
+            tampered['review_assignments']['angles']['a']['additional_delta_diffs'][0]['delta_diff_sha256'] = '0' * 64
+            with self.assertRaisesRegex(ValueError, 'frozen Git objects'):
+                review_assignments.verify_assignments(scope, tampered, {'run_id': 'r1', 'scope_digest': 's' * 64}, run_dir)
+
+            pf = Path(tmp) / 'prompt.md'
+            sf = Path(tmp) / 'scope.json'
+            pf.write_text('review prompt')
+            full_scope = {**scope, 'diff_sha256': 'd' * 64, 'repair_plan_sha256': 'p' * 64}
+            sf.write_text(json.dumps(full_scope))
+            cli_prompt = adaptive_review._cli_prompt(argparse.Namespace(prompt_file=str(pf), scope_file=str(sf)), full_scope, 'c' * 64)
+            self.assertIn('SUCCESSOR_ONLY_PATHS:', cli_prompt)
+            self.assertIn('mid_only.go', cli_prompt)

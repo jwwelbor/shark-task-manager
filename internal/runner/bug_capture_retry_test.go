@@ -157,3 +157,26 @@ func TestCapturePartialSidecarCanRetry(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
+
+func TestRetryAfterSourceSidecarBeforeReceiptReusesSnapshot(t *testing.T) {
+	ctx := context.Background()
+	f := newRemovalCapture(t).selectPaths(t, `["a.go"]`)
+	f.write(t, "a.go", "package sample\n// candidate\n")
+	first, err := prepareParentReviewCapture(ctx, f.input)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = exec.Command("git", "-C", f.root, "worktree", "remove", "--force", first.WorkingDir).Run()
+		_ = os.RemoveAll(filepath.Dir(first.WorkingDir))
+	})
+	require.NoError(t, os.Remove(filepath.Join(first.RunDir, "capture-receipt.json")))
+	require.NoError(t, os.Remove(filepath.Join(first.RunDir, "capture-scope.json")))
+	retry, err := prepareParentReviewCapture(ctx, f.input)
+	if retry.WorkingDir != "" && retry.WorkingDir != first.WorkingDir {
+		t.Cleanup(func() {
+			_ = exec.Command("git", "-C", f.root, "worktree", "remove", "--force", retry.WorkingDir).Run()
+			_ = os.RemoveAll(filepath.Dir(retry.WorkingDir))
+		})
+	}
+	require.NoError(t, err)
+	require.Equal(t, first.WorkingDir, retry.WorkingDir)
+}

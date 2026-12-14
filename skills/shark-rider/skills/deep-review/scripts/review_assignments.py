@@ -51,11 +51,15 @@ def verify_assignments(scope, preview, receipt, run_dir):
     delta_renames = rename_sources(root, predecessor, candidate)
     delta_context = _rename_context(changed, delta_renames)
     effective = [*changed, *delta_context]
+    extra_targets = []
     for extra_delta in delta.get('additional_predecessors') or []:
+        extra_start = extra_delta.get('predecessor_commit', candidate)
         extra_changed = extra_delta.get('changed_files', [])
-        extra_renames = rename_sources(root, extra_delta.get('predecessor_commit', candidate), candidate)
+        extra_renames = rename_sources(root, extra_start, candidate)
+        extra_context = _rename_context(extra_changed, extra_renames)
         effective.extend(extra_changed)
-        effective.extend(_rename_context(extra_changed, extra_renames))
+        effective.extend(extra_context)
+        extra_targets.append((extra_start, extra_delta.get('predecessor_tree', ''), extra_changed, extra_context))
     successor_only = list(dict.fromkeys(p for p in effective if p not in manifest_set))
     if ('successor_only_paths' in preview and preview.get('successor_only_paths') != successor_only) or (
         'successor_only_count' in preview and preview.get('successor_only_count') != len(successor_only)
@@ -65,6 +69,7 @@ def verify_assignments(scope, preview, receipt, run_dir):
     angles = assignment['angles']
     if set(angles) != set('abcdef'):
         raise ValueError('assignment angles differ')
+    extra_patches = [_patch(root, start, candidate, [*paths, *ctx]) for start, _, paths, ctx in extra_targets]
     for angle in 'abcdef':
         rows = [row for row in units if row['angle'] == angle]
         if [row['path'] for row in rows] != manifest or any(row['disposition'] not in ('fresh', 'carried') for row in rows):
@@ -85,4 +90,20 @@ def verify_assignments(scope, preview, receipt, run_dir):
         successor = _patch(root, predecessor, candidate, changed + delta_context)
         _verify_patch(item['base_diff_path'], item['base_diff_sha256'], base, run_dir)
         _verify_patch(item['delta_diff_path'], item['delta_diff_sha256'], successor, run_dir)
+        _verify_additional_diffs(item.get('additional_delta_diffs'), extra_targets, extra_patches, run_dir)
     return assignment
+
+
+def _verify_additional_diffs(got, targets, patches, run_dir):
+    if not targets:
+        if got:
+            raise ValueError('unexpected additional comparison assignments')
+        return
+    if not isinstance(got, list) or len(got) != len(targets):
+        raise ValueError('additional comparison assignments differ')
+    for entry, (start, tree, paths, ctx), patch in zip(got, targets, patches):
+        if (not isinstance(entry, dict) or entry.get('predecessor_commit') != start or
+                (entry.get('predecessor_tree', '') and tree and entry.get('predecessor_tree') != tree) or
+                entry.get('delta_paths') != paths or entry.get('delta_context_paths') != ctx):
+            raise ValueError('additional comparison paths differ')
+        _verify_patch(entry['delta_diff_path'], entry['delta_diff_sha256'], patch, run_dir)

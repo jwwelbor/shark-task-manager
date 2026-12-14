@@ -65,6 +65,17 @@ func prepareParentReviewCapture(ctx context.Context, req parentCaptureRequest) (
 	if captureRetryFinished(exists, err) {
 		return retained, err
 	}
+	if partial, ok, pErr := reusePartialCaptureWorktree(ctx, root, relative, runDir, paths); ok || pErr != nil {
+		if pErr != nil {
+			return result, pErr
+		}
+		result.WorkingDir, result.MetadataPath = partial.WorkingDir, partial.MetadataPath
+		return result, completeParentCapture(ctx, req, skill, root, &result, pathsData, units)
+	}
+	return prepareNewCaptureSnapshot(ctx, req, skill, root, relative, result, pathsData, paths, units)
+}
+
+func prepareNewCaptureSnapshot(ctx context.Context, req parentCaptureRequest, skill, root, relative string, result parentCaptureResult, pathsData []byte, paths []string, units []byte) (parentCaptureResult, error) {
 	temp, err := os.MkdirTemp("", "shark-review-capture-")
 	if err != nil {
 		return result, err

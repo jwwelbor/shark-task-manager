@@ -60,6 +60,11 @@ func verifyUncapturedComparisonCandidate(ctx context.Context, prior gatepersist.
 	}
 	_, hasCoverage, covErr := gaterun.ReadReviewCoverage(prior.RunDir)
 	if covErr != nil {
+		recovered, recErr := verifyUncapturedEnvelopeCandidate(ctx, prior, summary, event)
+		if recErr == nil && recovered.seed != nil {
+			recovered.paid = false
+			return recovered, nil
+		}
 		return comparisonCandidate{}, covErr
 	}
 	if hasCoverage {

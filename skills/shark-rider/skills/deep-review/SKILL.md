@@ -231,11 +231,13 @@ subagent dispatch. Do not use the alternate-model CLI in that case.
    or PR comments; return the required JSON schema with `candidate_identity` containing the exact captured commit, tree and diff hash; list every file inspected.
    Every agent also returns `"cross_file_fresh": true`, but only after completing a fresh cross-file inspection of callers and inputs; otherwise it omits the field. Carried coverage requires it.
    Use each angle's `fresh_paths` as `changed_files`, `base_diff_path` as DIFF_PATH,
-   and `delta_diff_path` for successor changes. Include `successor_only_paths`
-   (deleted, renamed-away, and baseline-restored predecessor paths) directly in
-   every angle's `reviewed_files` and trace changed inputs and callers. When
+   `delta_diff_path` for primary successor changes, and every `additional_delta_diffs`
+   patch and `delta_context_paths` entry for additional comparisons. Include
+   `successor_only_paths` (deleted, renamed-away, and baseline-restored predecessor paths)
+   directly in every angle's `reviewed_files` and trace changed inputs and callers. When
    validated assignments are unavailable, provide
-   the complete captured manifest and diff (plus any `successor_delta.changed_files`)
+   the complete captured manifest and diff (plus any `successor_delta.changed_files`
+   and `additional_predecessors[].changed_files`)
    for a full fresh review.
    Keep the same frozen candidate and scope for every angle, regardless of
    scheduling; do not consolidate until all six results have arrived.

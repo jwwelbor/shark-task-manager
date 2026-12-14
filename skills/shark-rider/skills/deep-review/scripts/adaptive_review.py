@@ -1139,7 +1139,10 @@ def _cli_prompt(args, scope, capture_sha256):
     reference = {"path": str(Path(args.scope_file).resolve()), "sha256": capture_sha256}
     prompt += "\nFROZEN_SCOPE_REFERENCE: " + json.dumps(reference) + "\n"
     prompt += "Read this capture and verify its SHA-256 before inspecting the candidate. "
-    prompt += "Its ordered changed_files JSON array (plus any successor_delta.changed_files paths outside changed_files, including restored or deleted predecessor paths) gives the exact required Git paths. "
+    prompt += "Its ordered changed_files JSON array (plus any successor_delta.changed_files, additional_predecessors[].changed_files, and rename-source paths outside changed_files, including restored or deleted predecessor paths) gives the exact required Git paths. "
+    extra_paths = _successor_only_paths(scope) if isinstance(scope.get("successor_delta"), dict) else []
+    if extra_paths:
+        prompt += "\nSUCCESSOR_ONLY_PATHS: " + json.dumps(extra_paths) + "\n"
     prompt += "Preserve literal filenames, including escaped newlines and Git filename bytes. "
     prompt += "If the reference cannot be verified, report an incomplete inspection. "
     prompt += "\nReturn ONLY one JSON object with report (the complete Markdown report) and decisions (an object with candidate_identity, reviewed_files and findings). "

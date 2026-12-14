@@ -652,15 +652,42 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>proc
     def test_additional_predecessors_union_in_native_workflow(self):
         harness = r'''
 const fs = require('fs');
+const cp = require('child_process');
+const crypto = require('crypto');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
-const [repo, base, mid, commit, tree, mode] = process.argv.slice(2);
+const [repo, base, mid, commit, tree, mode, extraMode] = process.argv.slice(2);
 const plan = 'a'.repeat(64);
 const identity = {commit, tree, diff_sha256: 'd', repair_plan_sha256: plan};
 const files = mode === 'cover' ? ['keep.go', 'mid_only.go'] : ['keep.go'];
-const args = {diff_path: 'd', skill_dir: 's', project_root: repo, base_commit: base, candidate_commit: commit, candidate_tree: tree, diff_sha256: 'd', repair_plan_sha256: plan, changed_files: ['keep.go'], entity_type: 'bug', successor_delta: {predecessor_commit: base, changed_files: ['keep.go'], additional_predecessors: [{predecessor_commit: mid, changed_files: ['mid_only.go']}]}, repair_context: {plan: 'p', plan_revision: 'sha256:' + plan, research: 'r', coverage: 'c', prior_findings: []}};
-const agent = async (_, opt) => opt.label === 'consolidator' ? {report: 'Scope: all changed files and related callers were inspected. Findings: none after careful verification. VERDICT: PASS', decisions: {review_contract_version: 3, candidate_identity: identity, findings: []}} : {review_contract_version: 3, candidate_identity: identity, reviewed_files: files, findings: []};
-run(args, () => {}, tasks => Promise.all(tasks.map(f => f())), agent, () => {}).then(x => process.stdout.write(JSON.stringify(x)));
+const baseDiff = cp.execFileSync('git', ['-C', repo, 'diff', '--binary', base, commit, '--', 'keep.go']);
+const extraDiff = cp.execFileSync('git', ['-C', repo, 'diff', '--binary', mid, commit, '--', 'mid_only.go']);
+const bp = '/tmp/r-base.patch', dp = '/tmp/r-delta.patch', ep = '/tmp/r-extra.patch';
+fs.writeFileSync(bp, baseDiff); fs.writeFileSync(dp, baseDiff); fs.writeFileSync(ep, extraDiff);
+const sha = b => crypto.createHash('sha256').update(b).digest('hex');
+const extraEntry = {predecessor_commit: mid, delta_paths: extraMode === 'bad-extra' ? [] : ['mid_only.go'], delta_context_paths: [], delta_diff_path: ep, delta_diff_sha256: sha(extraDiff)};
+const angles = Object.fromEntries([...'abcdef'].map(k => [k, {
+  fresh_paths: ['keep.go'], delta_paths: ['keep.go'], successor_only_paths: ['mid_only.go'],
+  base_context_paths: [], delta_context_paths: [], base_diff_path: bp, base_diff_sha256: sha(baseDiff),
+  delta_diff_path: dp, delta_diff_sha256: sha(baseDiff),
+  ...(extraMode === 'no-extra' ? {} : {additional_delta_diffs: [extraEntry]}),
+}]));
+const args = {
+  diff_path: 'd', skill_dir: 's', project_root: repo, base_commit: base, candidate_commit: commit, candidate_tree: tree,
+  diff_sha256: 'd', repair_plan_sha256: plan, changed_files: ['keep.go'], entity_type: 'bug',
+  capture_binding: {run_id: 'r1', scope_digest: 's'.repeat(64)},
+  review_preview: {run_id: 'r1', scope_digest: 's'.repeat(64), candidate_commit: commit, candidate_tree: tree, successor_only_paths: ['mid_only.go'], successor_only_count: 1, carry_units: Object.fromEntries([...'abcdef'].map(k => [k, []]))},
+  review_assignments: {run_id: 'r1', scope_digest: 's'.repeat(64), angles},
+  successor_delta: {predecessor_commit: base, changed_files: ['keep.go'], additional_predecessors: [{predecessor_commit: mid, changed_files: ['mid_only.go']}]},
+  repair_context: {plan: 'p', plan_revision: 'sha256:' + plan, research: 'r', coverage: 'c', prior_findings: []},
+};
+let firstPrompt = '';
+const agent = async (prompt, opt) => {
+  if (opt.label.startsWith('A:')) firstPrompt = prompt;
+  if (opt.label === 'consolidator') return {report: 'Scope: all changed files and related callers were inspected. Findings: none after careful verification. VERDICT: PASS', decisions: {review_contract_version: 3, candidate_identity: identity, findings: []}};
+  return {review_contract_version: 3, candidate_identity: identity, reviewed_files: files, findings: []};
+};
+run(args, () => {}, tasks => Promise.all(tasks.map(f => f())), agent, () => {}).then(x => process.stdout.write(JSON.stringify({...x, first_prompt: firstPrompt})));
 '''
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / 'repo'
@@ -681,8 +708,64 @@ run(args, () => {}, tasks => Promise.all(tasks.map(f => f())), agent, () => {}).
             git('add', 'keep.go')
             git('commit', '-m', 'cand')
             head, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
-            omit = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, mid, head, tree, 'omit'], text=True))
+            omit = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, mid, head, tree, 'omit', 'ok'], text=True))
             self.assertEqual(omit['runner_mode'], 'incomplete')
             self.assertIn('mid_only.go', omit['report'])
-            cover = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, mid, head, tree, 'cover'], text=True))
+            cover = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, mid, head, tree, 'cover', 'ok'], text=True))
             self.assertEqual(cover['runner_mode'], 'canonical-six-angle')
+            self.assertIn('- ADDITIONAL_SUCCESSOR_DIFFS:', cover['first_prompt'])
+            self.assertIn(mid, cover['first_prompt'])
+            missing_extra = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, mid, head, tree, 'cover', 'no-extra'], text=True))
+            self.assertNotIn('- ADDITIONAL_SUCCESSOR_DIFFS:', missing_extra['first_prompt'])
+            bad_extra = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, mid, head, tree, 'cover', 'bad-extra'], text=True))
+            self.assertNotIn('- ADDITIONAL_SUCCESSOR_DIFFS:', bad_extra['first_prompt'])
+
+    def test_rename_context_preserves_canonical_order_for_assignments(self):
+        harness = r'''
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
+const [repo, base, pred, commit, tree] = process.argv.slice(2);
+const plan = 'a'.repeat(64);
+const identity = {commit, tree, diff_sha256: 'd', repair_plan_sha256: plan};
+const u = {version: 2, path: 'keep.go', obligation: 'file_local', inputs: [], dynamic_lookup: false, predecessor_commit: pred, predecessor_run_id: 'r1', predecessor_operation_digest: 'b'.repeat(64)};
+const angles = Object.fromEntries([...'abcdef'].map(k => [k, {
+  fresh_paths: ['a.go'], delta_paths: ['a.go', 'b.go'], successor_only_paths: ['b.go', 'z.go'],
+  base_context_paths: [], delta_context_paths: ['z.go'], base_diff_path: '/tmp/ok-b.patch', base_diff_sha256: 'c'.repeat(64),
+  delta_diff_path: '/tmp/ok-d.patch', delta_diff_sha256: 'd'.repeat(64),
+}]));
+const args = {
+  diff_path: 'd', skill_dir: 's', project_root: repo, base_commit: base, candidate_commit: commit, candidate_tree: tree,
+  diff_sha256: 'd', repair_plan_sha256: plan, changed_files: ['a.go', 'keep.go'], entity_type: 'bug',
+  review_preview_required: true, capture_binding: {run_id: 'r1', scope_digest: 's'.repeat(64)},
+  review_preview: {run_id: 'r1', scope_digest: 's'.repeat(64), candidate_commit: commit, candidate_tree: tree, successor_only_paths: ['b.go', 'z.go'], successor_only_count: 2, carry_units: Object.fromEntries([...'abcdef'].map(k => [k, [u]]))},
+  review_assignments: {run_id: 'r1', scope_digest: 's'.repeat(64), angles},
+  successor_delta: {predecessor_commit: pred, changed_files: ['a.go', 'b.go']},
+  repair_context: {plan: 'p', plan_revision: 'sha256:' + plan, research: 'r', coverage: 'c', prior_findings: []},
+};
+const agent = async (_, opt) => opt.label === 'consolidator'
+  ? {report: 'Scope: all changed files and related callers were inspected. Findings: none after careful verification. VERDICT: PASS', decisions: {review_contract_version: 3, candidate_identity: identity, findings: []}}
+  : {review_contract_version: 3, candidate_identity: identity, reviewed_files: ['a.go', 'b.go', 'z.go'], cross_file_fresh: true, findings: []};
+run(args, () => {}, tasks => Promise.all(tasks.map(f => f())), agent, () => {}).then(x => process.stdout.write(JSON.stringify(x)));
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a], text=True).strip()
+            git('init', '-b', 'main')
+            (repo / 'keep.go').write_text('package p\n')
+            git('add', 'keep.go')
+            git('commit', '-m', 'base')
+            base = git('rev-parse', 'HEAD')
+            (repo / 'z.go').write_text('package p\n// rename line 1\n// rename line 2\nfunc renamedFn() {}\n')
+            (repo / 'b.go').write_text('package p\nfunc deletedB() {}\n')
+            git('add', 'z.go', 'b.go')
+            git('commit', '-m', 'pred')
+            pred = git('rev-parse', 'HEAD')
+            git('mv', 'z.go', 'a.go')
+            git('rm', 'b.go')
+            git('commit', '-m', 'cand')
+            out = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), base, pred, git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')], text=True))
+            self.assertEqual(out['runner_mode'], 'canonical-six-angle')
+            self.assertEqual([u['path'] for u in out['angle_results']['a']['carried_units']], ['keep.go'])

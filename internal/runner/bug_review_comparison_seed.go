@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
@@ -249,16 +250,15 @@ func checkPreEventComparison(event *activeReviewEvent, comp *comparisonFoldState
 	if comp.err != nil {
 		return degradeUnverifiedEvent(event, comp.err)
 	}
-	scope, ok := eventReviewScope(*event)
-	if !ok {
-		return degradeUnverifiedEvent(event, fmt.Errorf("missing historical review scope"))
+	scope, err := readEventReviewScope(*event)
+	if err != nil {
+		return degradeUnverifiedEvent(event, err)
 	}
 	anchors := comp.anchorsForBaseline(scope.BaseCommit)
 	if len(anchors) == 0 {
 		return nil
 	}
-	err := matchExpectedComparisonAnchors(anchors, scope)
-	if err != nil {
+	if err := matchExpectedComparisonAnchors(anchors, scope); err != nil {
 		return degradeUnverifiedEvent(event, err)
 	}
 	return nil
@@ -282,21 +282,29 @@ func degradedHistoricalComparisonEvent(event activeReviewEvent, cause error) act
 }
 
 func eventReviewScope(event activeReviewEvent) (bugCandidateScope, bool) {
+	scope, err := readEventReviewScope(event)
+	return scope, err == nil
+}
+
+func readEventReviewScope(event activeReviewEvent) (bugCandidateScope, error) {
 	if event.scope != nil {
-		return *event.scope, true
+		return *event.scope, nil
 	}
 	if event.prior == nil {
-		return bugCandidateScope{}, false
+		return bugCandidateScope{}, fmt.Errorf("missing historical review scope")
 	}
 	_, data, err := readBugEvidence(*event.prior, "bug_review_scope")
 	if err != nil {
-		return bugCandidateScope{}, false
+		if strings.Contains(err.Error(), "evidence is required") {
+			return bugCandidateScope{}, fmt.Errorf("missing historical review scope")
+		}
+		return bugCandidateScope{}, fmt.Errorf("read historical review scope: %w", err)
 	}
 	var scope bugCandidateScope
-	if decodeReviewJSON(data, &scope) != nil {
-		return bugCandidateScope{}, false
+	if err := decodeReviewJSON(data, &scope); err != nil {
+		return bugCandidateScope{}, fmt.Errorf("decode historical review scope: %w", err)
 	}
-	return scope, true
+	return scope, nil
 }
 
 func wrapComparisonUnverified(runID string, cause error) error {
