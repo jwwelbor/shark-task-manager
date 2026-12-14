@@ -159,6 +159,7 @@ func stripHistoricalSuccessorDelta(t *testing.T, x *tc004Lifecycle, receipt *gat
 	resBytes := rewriteHistoricalScopeDigest(t, receipt.CandidateRoot, dir, oldDigest, scopeDigest)
 	newDigest := rebindHistoricalRunOperation(t, x.f.dbPath, dir, receipt.RunID, coverage.OperationDigest, resBytes)
 	coverage.ScopeDigest, coverage.OperationDigest = scopeDigest, newDigest
+	coverage.CaptureDigest = fmt.Sprintf("%x", sha256.Sum256(recBytes))
 	covBytes, err := json.Marshal(*coverage)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "review-coverage.json"), covBytes, 0600))
@@ -243,7 +244,62 @@ func assertUndercoveredQARefusedAndCarryBlocked(t *testing.T, x *tc004Lifecycle,
 	successor, _ := x.run(t, "successor", "pass", x.unitManifest(t, undercovered, coverage, "other.go"))
 	require.Zero(t, x.preview(t, "successor").CarriedCount)
 	require.Empty(t, successor.PredecessorRun)
-	require.Equal(t, undercovered.RunID, successor.ComparisonRun)
-	_ = first
+	require.Equal(t, first.RunID, successor.ComparisonRun)
+	assertPriorComparisonPathsObserved(t, x, first, successor)
 	tc002ApplyQA(t, x, "successor", "pass", "new-qa")
+}
+
+func TestScopedFailureCannotAdvanceUnpaidComparisonFloor(t *testing.T) {
+	t.Parallel()
+	for _, wrongBase := range []bool{false, true} {
+		name := "same-approved-base"
+		if wrongBase {
+			name = "alternate-valid-git-base"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			x := setupUnlinkedSuccessorLifecycle(t)
+			commitCC044Files(t, x.f.project, "candidate.go", "pre_temp.go", "restored.go")
+			gitBase := tc009Git(t, x.f.project, nil, "rev-parse", "HEAD")
+			first, _ := x.run(t, "first", "fail", nil)
+			x.develop(t, "after-first")
+			prepareRenameAndRestoreCandidate(t, x, "uncaptured-B")
+			commitCC044Files(t, x.f.project, "candidate.go", "moved_temp.go", "pre_temp.go", "restored.go")
+			approved := x.f.baseline
+			if wrongBase {
+				x.f.baseline = gitBase
+			}
+			applyUncapturedReviewResult(t, x, "scope-only-interposed", "fail", true)
+			x.f.baseline = approved
+			x.develop(t, "after-uncaptured")
+			require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// captured C\n"), 0600))
+			successor, coverage := x.run(t, "successor", "pass", nil)
+			require.NotNil(t, coverage)
+			require.Zero(t, x.preview(t, "successor").CarriedCount)
+			require.Equal(t, first.RunID, successor.ComparisonRun)
+			assertPriorComparisonPathsObserved(t, x, first, successor)
+			tc002ApplyQA(t, x, "successor", "pass", "successor-qa")
+		})
+	}
+}
+
+func assertPriorComparisonPathsObserved(t *testing.T, x *tc004Lifecycle, first, successor *gaterun.CaptureReceipt) {
+	t.Helper()
+	preview := readSuccessorOnlyPreview(t, x.rounds["successor"].preview)
+	names := tc009Git(t, x.f.project, nil, "diff", "--name-status", "--find-renames", first.CandidateCommit, successor.CandidateCommit)
+	require.Contains(t, names, "R100\tpre_temp.go\tmoved_temp.go")
+	require.Contains(t, names, "D\trestored.go")
+	anglesData, err := os.ReadFile(filepath.Join(successor.CandidateRoot, ".shark", "angles.json"))
+	require.NoError(t, err)
+	var angles map[string]struct {
+		ReviewedFiles []string `json:"reviewed_files"`
+	}
+	require.NoError(t, json.Unmarshal(anglesData, &angles))
+	require.Len(t, angles, 6)
+	for _, path := range []string{"pre_temp.go", "restored.go"} {
+		require.Contains(t, preview.SuccessorOnlyPaths, path)
+		for _, angle := range angles {
+			require.Contains(t, angle.ReviewedFiles, path)
+		}
+	}
 }
