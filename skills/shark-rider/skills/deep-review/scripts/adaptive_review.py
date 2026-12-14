@@ -571,15 +571,29 @@ def _check_carried_unit(unit, delta, manifest, changed):
     return path
 
 
+def _successor_only_paths(scope):
+    delta = scope.get("successor_delta")
+    if not isinstance(delta, dict):
+        return []
+    manifest = set(scope.get("changed_files") or [])
+    seen, extra = set(), []
+    for path in delta.get("changed_files") or []:
+        if isinstance(path, str) and path not in manifest and path not in seen:
+            seen.add(path)
+            extra.append(path)
+    return extra
+
+
 def _check_angle_coverage(result, scope):
-    """Full manifest, or fresh files plus structurally valid carried units.
+    """Full manifest plus successor-only obligations, or fresh plus carried units.
 
     The parent verifies receipts, tree entries and history at admission; this
     writer-side check keeps unverifiable shapes out of the saved packet.
     """
+    extra = _successor_only_paths(scope)
     units = result.get("carried_units")
     if not units:
-        _check_reviewed_files(result.get("reviewed_files"), scope["changed_files"])
+        _check_reviewed_files(result.get("reviewed_files"), [*scope["changed_files"], *extra])
         return
     delta = scope.get("successor_delta")
     if not isinstance(delta, dict) or not isinstance(units, list):
@@ -595,7 +609,7 @@ def _check_angle_coverage(result, scope):
     fresh = set(result["reviewed_files"])
     if fresh.intersection(carried):
         raise ValueError("path is both fresh and carried")
-    missing = sorted(manifest.difference(fresh).difference(carried))
+    missing = sorted(set(manifest.difference(fresh).difference(carried)).union(p for p in extra if p not in fresh))
     if missing:
         raise ValueError(f"incomplete reviewed_files coverage: {json.dumps(missing)}")
 
@@ -858,7 +872,9 @@ def validate_review_decisions(decisions: object, scope: dict[str, object], raw_f
         raise ValueError("review decisions require impact-based contract version 2 or 3")
     if not _matching_identity(decisions["candidate_identity"], scope):
         raise ValueError("review decisions identify a different candidate or plan")
-    if require_reviewed_files or "reviewed_files" in decisions:
+    if require_reviewed_files:
+        _check_reviewed_files(decisions.get("reviewed_files"), [*scope["changed_files"], *_successor_only_paths(scope)])
+    elif "reviewed_files" in decisions:
         _check_reviewed_files(decisions.get("reviewed_files"), scope["changed_files"])
     findings = decisions.get("findings")
     if not isinstance(findings, list):
@@ -1049,7 +1065,7 @@ def _cli_prompt(args, scope, capture_sha256):
     reference = {"path": str(Path(args.scope_file).resolve()), "sha256": capture_sha256}
     prompt += "\nFROZEN_SCOPE_REFERENCE: " + json.dumps(reference) + "\n"
     prompt += "Read this capture and verify its SHA-256 before inspecting the candidate. "
-    prompt += "Its ordered changed_files JSON array gives the exact required Git paths. "
+    prompt += "Its ordered changed_files JSON array (plus any successor_delta.changed_files paths outside changed_files, including restored or deleted predecessor paths) gives the exact required Git paths. "
     prompt += "Preserve literal filenames, including escaped newlines and Git filename bytes. "
     prompt += "If the reference cannot be verified, report an incomplete inspection. "
     prompt += "\nReturn ONLY one JSON object with report (the complete Markdown report) and decisions (an object with candidate_identity, reviewed_files and findings). "

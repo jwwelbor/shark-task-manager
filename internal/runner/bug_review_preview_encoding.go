@@ -16,6 +16,9 @@ func (p ReviewPreview) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("preview path %s is not valid UTF-8", quoteReviewGitPath(path))
 		}
 	}
+	if p.SuccessorOnlyPaths == nil {
+		p.SuccessorOnlyPaths = []string{}
+	}
 	type fields ReviewPreview
 	return json.Marshal(fields(p))
 }
@@ -31,6 +34,7 @@ func (p ReviewPreview) encodedPaths() []string {
 			paths = append(append(paths, string(unit.Path)), unit.Inputs...)
 		}
 	}
+	paths = append(paths, p.SuccessorOnlyPaths...)
 	return append(paths, p.Assignments.encodedPaths()...)
 }
 
@@ -40,7 +44,7 @@ func (a *reviewAssignments) encodedPaths() []string {
 	}
 	var paths []string
 	for _, angle := range a.Angles {
-		paths = append(paths, slices.Concat(angle.FreshPaths, angle.DeltaPaths, angle.BaseContext, angle.DeltaContext)...)
+		paths = append(paths, slices.Concat(angle.FreshPaths, angle.DeltaPaths, angle.SuccessorOnlyPaths, angle.BaseContext, angle.DeltaContext)...)
 		paths = append(paths, angle.BaseDiffPath, angle.DeltaDiffPath)
 	}
 	return paths

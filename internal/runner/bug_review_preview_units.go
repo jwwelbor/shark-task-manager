@@ -67,6 +67,8 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 	}
 	countPreviewPaths(result, scope.ChangedFiles)
 	result.ReopenedCount = len(reopened)
+	result.SuccessorOnlyPaths = successorOnlyPaths(scope.ChangedFiles, delta)
+	result.SuccessorOnlyCount = len(result.SuccessorOnlyPaths)
 }
 
 func countPreviewPaths(result *ReviewPreview, paths []string) {

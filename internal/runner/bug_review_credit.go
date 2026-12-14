@@ -81,7 +81,8 @@ func pathSet(paths []string) map[string]bool {
 // carried units and otherwise reconciles fresh and verified carried paths.
 func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope, verify bugUnitVerifier) error {
 	if len(angle.CarriedUnits) == 0 {
-		return verifyDeclaredReviewPaths(angle.ReviewedFiles, scope.ChangedFiles)
+		required, _, err := requiredReviewPaths(scope)
+		return errors.Join(err, verifyDeclaredReviewPaths(angle.ReviewedFiles, required))
 	}
 	delta, err := decodeBugSuccessorDelta(scope)
 	if delta == nil {
@@ -100,7 +101,12 @@ func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope,
 	issues = append(issues, carriedCoverageIssues(name, angle.CarriedUnits, delta, manifest, changed, fresh, carried, verify)...)
 	for _, path := range scope.ChangedFiles {
 		if !fresh[path] && !carried[path] {
-			issues = append(issues, reviewGap(path, fmt.Errorf("coverage incomplete: missing %q", path)))
+			issues = append(issues, reviewGap(path, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))))
+		}
+	}
+	for _, path := range successorOnlyPaths(scope.ChangedFiles, delta) {
+		if !fresh[path] {
+			issues = append(issues, reviewGap(path, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))))
 		}
 	}
 	return errors.Join(issues...)

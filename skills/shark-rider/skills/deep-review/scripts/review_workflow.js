@@ -58,9 +58,20 @@ function listChangedFiles() {
   if (validGitPath(changed_files) && !changed_files.includes('\n')) return [changed_files]
   throw new Error('changed_files must be the captured JSON array of exact Git filenames')
 }
-let changedFiles
+function listSuccessorOnlyFiles(manifest) {
+  const delta = input.successor_delta
+  if (!delta) return []
+  const raw = delta.changed_files === undefined ? [] : delta.changed_files
+  if (!Array.isArray(raw) || !raw.every(validGitPath)) {
+    throw new Error('successor_delta.changed_files must be an array of exact Git filenames')
+  }
+  const inManifest = new Set(manifest)
+  return [...new Set(raw.filter(path => !inManifest.has(path)))]
+}
+let changedFiles, successorOnlyFiles
 try {
   changedFiles = listChangedFiles()
+  successorOnlyFiles = listSuccessorOnlyFiles(changedFiles)
 } catch (error) {
   return {report: `INCOMPLETE: ${error.message}.`, runner_mode: 'incomplete', specialists_completed: 0,
     consolidator_completed: false, angle_results: null}
@@ -82,12 +93,17 @@ if (invalidPreview) preview = null
 const assignments = input.review_assignments
 function validAssignments() {
   if (!preview || !binding || !assignments || assignments.run_id !== binding.run_id || assignments.scope_digest !== binding.scope_digest || !assignments.angles) return false
+  if ((preview.successor_only_paths !== undefined && JSON.stringify(preview.successor_only_paths) !== JSON.stringify(successorOnlyFiles)) ||
+      (preview.successor_only_count !== undefined && preview.successor_only_count !== successorOnlyFiles.length)) {
+    return false
+  }
   return Array.from('abcdef').every(label => {
     const item = assignments.angles[label], carry = new Set((preview.carry_units[label] || []).map(unit => unit.path))
     const expected = changedFiles.filter(path => !carry.has(path))
     const delta = input.successor_delta?.changed_files || []
     return item && Array.isArray(item.fresh_paths) && JSON.stringify(item.fresh_paths) === JSON.stringify(expected) &&
       Array.isArray(item.delta_paths) && JSON.stringify(item.delta_paths) === JSON.stringify(delta) &&
+      (item.successor_only_paths === undefined || JSON.stringify(item.successor_only_paths) === JSON.stringify(successorOnlyFiles)) &&
       Array.isArray(item.base_context_paths) && item.base_context_paths.every(validGitPath) &&
       Array.isArray(item.delta_context_paths) && item.delta_context_paths.every(validGitPath) &&
       typeof item.base_diff_path === 'string' && /^[0-9a-f]{64}$/.test(item.base_diff_sha256) &&
@@ -211,9 +227,12 @@ function preamble(angleFile, extraContext, label) {
   const standardsLine = coding_standards_path
     ? `- CODING_STANDARDS_PATH: ${coding_standards_path}  ← read this for any standards citation`
     : `- CODING_STANDARDS_PATH: (not found — do not claim standards violations; retain only independently evidenced impact)`
+  const successorOnlyLine = input.successor_delta
+    ? `- SUCCESSOR_ONLY_COUNT: ${successorOnlyFiles.length}\n- SUCCESSOR_ONLY_PATHS:\n${JSON.stringify(successorOnlyFiles)}\n`
+    : ''
   return `CONTEXT (substitute these wherever the instructions say the placeholder name):
 - DIFF_PATH:      ${angleDiff}
-${deltaDiff}
+${deltaDiff}${successorOnlyLine}
 ${comparisonContext}
 - CANDIDATE_COMMIT: ${candidate_commit}
 - CANDIDATE_TREE: ${candidate_tree}
@@ -230,7 +249,7 @@ ${extraContext || ''}
 Your detailed review instructions are in: ${refsDir}/${angleFile}
 
 Read that file completely. Also read the canonical portable craft criteria via shark skill get quality workflows/review-code.md and shark skill get quality context/craft-rubric.md (or the corresponding extracted bundle files), and apply them within your angle. Then execute the review substituting the CONTEXT values above.
-Set review_contract_version to ${packetVersion}. ${packetVersion === 3 ? 'For each finding include related_files: [] for a known single-file impact or every additional repository-relative impacted path.' : ''} Return ONLY a JSON object with candidate_identity {commit, tree, diff_sha256${entity_type === 'bug' ? ', repair_plan_sha256 (the 64 hex characters in the accepted plan revision)' : ''}}, a findings array and a reviewed_files array of every changed file you actually opened or inspected. Set cross_file_fresh to true only when you completed the fresh cross-file inspection. No other text.`
+Set review_contract_version to ${packetVersion}. ${packetVersion === 3 ? 'For each finding include related_files: [] for a known single-file impact or every additional repository-relative impacted path.' : ''} Return ONLY a JSON object with candidate_identity {commit, tree, diff_sha256${entity_type === 'bug' ? ', repair_plan_sha256 (the 64 hex characters in the accepted plan revision)' : ''}}, a findings array and a reviewed_files array of every changed file in CHANGED_FILES${successorOnlyFiles.length ? ' and SUCCESSOR_ONLY_PATHS' : ''} you actually opened or inspected. Set cross_file_fresh to true only when you completed the fresh cross-file inspection. No other text.`
 }
 
 // ─── Phase 1: Parallel review angles ────────────────────────────────────────
@@ -279,14 +298,14 @@ function validFinding(f, version) {
 
 // A malformed declaration never hides a path obligation: every error and every
 // path left uninspected is reported together.
-function fileCoverageError(files) {
+function fileCoverageError(files, extraRequired = []) {
   const declared = Array.isArray(files) ? files : []
   const errors = Array.isArray(files) ? [] : ['missing reviewed_files declaration']
   for (const file of declared) {
     if (!validGitPath(file)) errors.push('invalid reviewed path ' + JSON.stringify(file))
   }
   const inspected = new Set(declared)
-  const missing = changedFiles.filter(file => !inspected.has(file))
+  const missing = [...changedFiles, ...extraRequired].filter(file => !inspected.has(file))
   if (missing.length) errors.push('missing required paths ' + JSON.stringify(missing))
   return errors.join('; ')
 }
@@ -309,9 +328,9 @@ function carriedUnitError(unit, delta, manifest, changed) {
 // parent verifies receipts, tree entries and history at admission.
 function angleCoverageError(result) {
   const units = result?.carried_units
-  if (!Array.isArray(units) || units.length === 0) return fileCoverageError(result?.reviewed_files)
+  if (!Array.isArray(units) || units.length === 0) return fileCoverageError(result?.reviewed_files, successorOnlyFiles)
   const delta = input.successor_delta
-  if (!delta) return ['carried units require a captured successor delta', fileCoverageError(result.reviewed_files)].filter(Boolean).join('; ')
+  if (!delta) return ['carried units require a captured successor delta', fileCoverageError(result.reviewed_files, successorOnlyFiles)].filter(Boolean).join('; ')
   const errors = result.cross_file_fresh === true ? [] : ['carried units require a fresh cross-file inspection declaration']
   const manifest = new Set(changedFiles), changed = new Set(delta.changed_files || []), carried = new Set()
   for (const unit of units) {
@@ -328,6 +347,7 @@ function freshCoverageErrors(files, carried) {
   if (declared.some(file => carried.has(file))) errors.push('path is both fresh and carried')
   const fresh = new Set(declared)
   const missing = changedFiles.filter(file => !fresh.has(file) && !carried.has(file))
+    .concat(successorOnlyFiles.filter(file => !fresh.has(file)))
   if (missing.length) errors.push('incomplete reviewed_files coverage ' + JSON.stringify(missing))
   return errors
 }
@@ -513,7 +533,7 @@ ${comparisonContext}
 - CHANGED_FILE_COUNT: ${changedFileCount}
 - CHANGED_FILES:
 ${fileList}
-- ANGLE_RESULTS:
+${input.successor_delta ? `- SUCCESSOR_ONLY_COUNT: ${successorOnlyFiles.length}\n- SUCCESSOR_ONLY_PATHS:\n${JSON.stringify(successorOnlyFiles)}\n` : ''}- ANGLE_RESULTS:
 ${JSON.stringify(retainedAngles, null, 2)}
 - PROJECT_ROOT:   ${project_root || '.'}
 ${diffScopeLine}

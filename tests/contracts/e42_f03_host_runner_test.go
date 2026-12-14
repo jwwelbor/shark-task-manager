@@ -23,7 +23,7 @@ roots=['--project-root',str(root),'--source-root',os.environ['TC004_SOURCE']]
 verified=json.loads(subprocess.run(['python3',validator,'validate-scope','--scope-file',os.environ['REVIEW_PARENT_CAPTURE_SCOPE'],'--preview-file',os.environ['REVIEW_PARENT_PREVIEW_PATH']]+roots,text=True,capture_output=True,check=True).stdout)
 assert 'review_assignments' in verified, verified
 for name,assignment in verified['review_assignments']['angles'].items():
-    angles[name]={'review_contract_version':3,'candidate_identity':identity,'reviewed_files':assignment['fresh_paths'],'findings':angles[name]['findings']}
+    angles[name]={'review_contract_version':3,'candidate_identity':identity,'reviewed_files':list(assignment['fresh_paths'])+list(assignment.get('successor_only_paths',[])),'findings':angles[name]['findings']}
     if '"cross_file_fresh": true' in runner2: angles[name]['cross_file_fresh']=True
 outcome=os.environ.get('TC004_OUTCOME','pass'); verdict=outcome.upper()
 for name,value in [('host-angles.json',angles),('host-decisions.json',decisions)]: (root/'.shark'/name).write_text(json.dumps(value))

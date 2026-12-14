@@ -55,8 +55,14 @@ def verify_assignments(scope, preview, receipt, run_dir):
         assignment.get('run_id') != receipt['run_id'] or assignment.get('scope_digest') != receipt['scope_digest']):
         raise ValueError('preview assignment binding differs')
     manifest = scope['changed_files']
+    manifest_set = set(manifest)
     delta = scope.get('successor_delta') or {}
     changed = delta.get('changed_files', [])
+    successor_only = list(dict.fromkeys(p for p in changed if p not in manifest_set))
+    if ('successor_only_paths' in preview and preview.get('successor_only_paths') != successor_only) or (
+        'successor_only_count' in preview and preview.get('successor_only_count') != len(successor_only)
+    ):
+        raise ValueError('preview successor-only paths differ')
     root, candidate = scope['project_root'], scope['candidate_commit']
     predecessor = delta.get('predecessor_commit', candidate)
     base_renames = _rename_sources(root, scope['base_commit'], candidate)
@@ -76,6 +82,8 @@ def verify_assignments(scope, preview, receipt, run_dir):
         item = angles[angle]
         if item['fresh_paths'] != fresh or item['delta_paths'] != changed:
             raise ValueError('assignment paths differ')
+        if item.get('successor_only_paths') != successor_only:
+            raise ValueError('assignment successor-only paths differ')
         base_context = _rename_context(fresh, base_renames)
         delta_context = _rename_context(changed, delta_renames)
         if item['base_context_paths'] != base_context or item['delta_context_paths'] != delta_context:

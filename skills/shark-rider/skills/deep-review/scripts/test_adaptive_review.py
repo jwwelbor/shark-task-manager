@@ -2228,7 +2228,7 @@ class TC003PacketScopeTest(unittest.TestCase):
             ]):
                 with self.subTest(primary=primary, related=related):
                     finding = {'file': primary, 'line': 1, 'severity': 'blocker', 'rule': 'BUG', 'summary': 'bad', 'diagnosis': 'wrong', 'impact': 'bad result', 'evidence': 'observed', 'related_files': related}
-                    angles = {label: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': scope['changed_files'], 'findings': [finding] if label == 'a' else []} for label in 'abcdef'}
+                    angles = {label: {'review_contract_version': 3, 'candidate_identity': identity, 'reviewed_files': [*scope['changed_files'], *adaptive_review._successor_only_paths(scope)], 'findings': [finding] if label == 'a' else []} for label in 'abcdef'}
                     decision = {**finding, 'origin': 'a', 'finding_id': 'F-1', 'disposition': 'open', 'reason': 'confirmed'}
                     decisions = {'review_contract_version': 3, 'candidate_identity': identity, 'findings': [decision]}
                     angle_file, decision_file = root / f'angles-{idx}.json', root / f'decisions-{idx}.json'
@@ -2274,3 +2274,89 @@ class TC003PacketScopeTest(unittest.TestCase):
                     rc = adaptive_review.write_report(args)
             self.assertEqual(rc, 0, buf.getvalue())
             self.assertEqual(calls, [scope['candidate_tree']])
+
+    def test_successor_only_paths_required_in_python_six_angle_cli_and_assignments(self):
+        scope = {
+            'candidate_commit': 'c' * 40,
+            'candidate_tree': 't' * 40,
+            'diff_sha256': 'd' * 64,
+            'changed_files': ['keep.go', 'edited.go'],
+            'successor_delta': {'predecessor_commit': 'p' * 40, 'changed_files': ['edited.go', 'restored.go', 'temp.go']},
+        }
+        identity = {'commit': scope['candidate_commit'], 'tree': scope['candidate_tree'], 'diff_sha256': scope['diff_sha256']}
+        unit = {
+            'version': 2, 'path': 'keep.go', 'obligation': 'file_local', 'inputs': [], 'dynamic_lookup': False,
+            'predecessor_commit': 'p' * 40, 'predecessor_run_id': 'r1', 'predecessor_operation_digest': 'a' * 64,
+        }
+        for use_carry in (False, True):
+            base_files = ['edited.go'] if use_carry else ['keep.go', 'edited.go']
+            bad_packet = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': base_files, 'findings': []}
+            good_packet = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': [*base_files, 'restored.go', 'temp.go'], 'findings': []}
+            if use_carry:
+                bad_packet.update(carried_units=[unit], cross_file_fresh=True)
+                good_packet.update(carried_units=[unit], cross_file_fresh=True)
+            with self.assertRaisesRegex(ValueError, 'restored.go'):
+                adaptive_review._check_angle_coverage(bad_packet, scope)
+            adaptive_review._check_angle_coverage(good_packet, scope)
+        cli_bad = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': ['keep.go', 'edited.go'], 'findings': []}
+        cli_good = {'review_contract_version': 2, 'candidate_identity': identity, 'reviewed_files': ['keep.go', 'edited.go', 'restored.go', 'temp.go'], 'findings': []}
+        with self.assertRaisesRegex(ValueError, 'temp.go'):
+            adaptive_review.validate_review_decisions(cli_bad, scope, [], 'PASS', require_reviewed_files=True)
+        adaptive_review.validate_review_decisions(cli_good, scope, [], 'PASS', require_reviewed_files=True)
+
+        import review_assignments
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / 'repo'
+            repo.mkdir()
+            def git(*args):
+                return subprocess.run(['git', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+            git('init', '-b', 'main')
+            git('config', 'user.name', 'Test')
+            git('config', 'user.email', 'test@example.invalid')
+            (repo / 'keep.go').write_text('package p\n')
+            (repo / 'edited.go').write_text('package p\n')
+            git('add', '.')
+            git('commit', '-m', 'base')
+            base = git('rev-parse', 'HEAD')
+            (repo / 'keep.go').write_text('package p\n// pred keep\n')
+            (repo / 'edited.go').write_text('package p\n// pred edit\n')
+            (repo / 'temp.go').write_text('package p\n// temp\n')
+            git('add', '.')
+            git('commit', '-m', 'pred')
+            pred = git('rev-parse', 'HEAD')
+            git('rm', '-q', 'temp.go')
+            (repo / 'edited.go').write_text('package p\n// cand edit\n')
+            git('commit', '-am', 'cand')
+            cand = git('rev-parse', 'HEAD')
+            run_dir = root / 'run'
+            run_dir.mkdir()
+            base_patch = subprocess.run(['git', '--literal-pathspecs', '-C', str(repo), 'diff', '--no-ext-diff', '--no-renames', '--binary', base, cand, '--', 'keep.go', 'edited.go'], check=True, capture_output=True).stdout
+            delta_patch = subprocess.run(['git', '--literal-pathspecs', '-C', str(repo), 'diff', '--no-ext-diff', '--no-renames', '--binary', pred, cand, '--', 'edited.go', 'temp.go'], check=True, capture_output=True).stdout
+            bp = run_dir / 'base.patch'; bp.write_bytes(base_patch)
+            dp = run_dir / 'delta.patch'; dp.write_bytes(delta_patch)
+            bsha = hashlib.sha256(base_patch).hexdigest(); dsha = hashlib.sha256(delta_patch).hexdigest()
+            assign_scope = {
+                'project_root': str(repo), 'base_commit': base, 'candidate_commit': cand, 'candidate_tree': git('rev-parse', cand + '^{tree}'),
+                'changed_files': ['keep.go', 'edited.go'], 'successor_delta': {'predecessor_commit': pred, 'changed_files': ['edited.go', 'temp.go']},
+            }
+            preview = {
+                'run_id': 'run-1', 'scope_digest': 's' * 64, 'candidate_commit': cand, 'candidate_tree': assign_scope['candidate_tree'],
+                'successor_only_paths': ['temp.go'], 'successor_only_count': 1,
+                'carry_units': {k: [] for k in 'abcdef'},
+                'units': [{'path': p, 'angle': k, 'disposition': 'fresh'} for k in 'abcdef' for p in ('keep.go', 'edited.go')],
+                'review_assignments': {
+                    'run_id': 'run-1', 'scope_digest': 's' * 64,
+                    'angles': {k: {
+                        'fresh_paths': ['keep.go', 'edited.go'], 'delta_paths': ['edited.go', 'temp.go'],
+                        'successor_only_paths': ['temp.go'], 'base_context_paths': [], 'delta_context_paths': [],
+                        'base_diff_path': str(bp), 'base_diff_sha256': bsha, 'delta_diff_path': str(dp), 'delta_diff_sha256': dsha,
+                    } for k in 'abcdef'},
+                },
+            }
+            receipt = {'run_id': 'run-1', 'scope_digest': 's' * 64}
+            review_assignments.verify_assignments(assign_scope, preview, receipt, run_dir)
+            bad_preview = json.loads(json.dumps(preview))
+            bad_preview['review_assignments']['angles']['a']['successor_only_paths'] = []
+            with self.assertRaisesRegex(ValueError, 'successor-only'):
+                review_assignments.verify_assignments(assign_scope, bad_preview, receipt, run_dir)

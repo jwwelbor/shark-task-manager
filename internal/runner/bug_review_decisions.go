@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -203,5 +204,6 @@ func (decisions *bugReviewDecisionIndex) validateCLI(scope bugCandidateScope) er
 			return fmt.Errorf("CLI review cannot supply angle or consolidator decision %q", key.Origin)
 		}
 	}
-	return verifyDeclaredReviewPaths(decisions.reviewedFiles, scope.ChangedFiles)
+	required, _, err := requiredReviewPaths(scope)
+	return errors.Join(err, verifyDeclaredReviewPaths(decisions.reviewedFiles, required))
 }

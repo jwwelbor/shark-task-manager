@@ -86,7 +86,11 @@ func boundedFullFreshCoverage(req gatepersist.Request, pred *bugPredecessor, ind
 	if selected == nil {
 		return nil
 	}
-	required := append(append([]string{}, pred.scope.ChangedFiles...), selected...)
+	baseRequired, _, err := requiredReviewPaths(pred.scope)
+	if err != nil {
+		return nil
+	}
+	required := append(append([]string{}, baseRequired...), selected...)
 	if !allAnglesFresh(pred, required, indexes) {
 		return nil
 	}

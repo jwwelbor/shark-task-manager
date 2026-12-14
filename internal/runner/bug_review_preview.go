@@ -19,18 +19,20 @@ type ReviewPreviewUnit struct {
 	Reason      string `json:"reason"`
 }
 type ReviewPreview struct {
-	RunID           string                      `json:"run_id"`
-	CandidateCommit string                      `json:"candidate_commit"`
-	CandidateTree   string                      `json:"candidate_tree"`
-	ScopeDigest     string                      `json:"scope_digest"`
-	SourceDrift     bool                        `json:"source_drift"`
-	Units           []ReviewPreviewUnit         `json:"units"`
-	FreshCount      int                         `json:"fresh_count"`
-	CarriedCount    int                         `json:"carried_count"`
-	ReopenedCount   int                         `json:"reopened_count"`
-	Reviewers       []string                    `json:"reviewers"`
-	CarryUnits      map[string][]bugCarriedUnit `json:"carry_units"`
-	Assignments     *reviewAssignments          `json:"review_assignments,omitempty"`
+	RunID              string                      `json:"run_id"`
+	CandidateCommit    string                      `json:"candidate_commit"`
+	CandidateTree      string                      `json:"candidate_tree"`
+	ScopeDigest        string                      `json:"scope_digest"`
+	SourceDrift        bool                        `json:"source_drift"`
+	Units              []ReviewPreviewUnit         `json:"units"`
+	FreshCount         int                         `json:"fresh_count"`
+	CarriedCount       int                         `json:"carried_count"`
+	ReopenedCount      int                         `json:"reopened_count"`
+	SuccessorOnlyPaths []string                    `json:"successor_only_paths"`
+	SuccessorOnlyCount int                         `json:"successor_only_count"`
+	Reviewers          []string                    `json:"reviewers"`
+	CarryUnits         map[string][]bugCarriedUnit `json:"carry_units"`
+	Assignments        *reviewAssignments          `json:"review_assignments,omitempty"`
 }
 
 // PreviewBugReview evaluates only explicit host-supplied obligations. It reads
@@ -55,7 +57,7 @@ func previewBugReviewWithCredit(ctx context.Context, root, run, key string, cred
 	if seedErr == nil && !matchesCaptureSeed(receipt, seed) {
 		seed, reason = nil, "captured predecessor differs"
 	}
-	result := &ReviewPreview{RunID: run, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, ScopeDigest: receipt.ScopeDigest, Units: []ReviewPreviewUnit{}, Reviewers: []string{}, CarryUnits: map[string][]bugCarriedUnit{}}
+	result := &ReviewPreview{RunID: run, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, ScopeDigest: receipt.ScopeDigest, Units: []ReviewPreviewUnit{}, SuccessorOnlyPaths: []string{}, Reviewers: []string{}, CarryUnits: map[string][]bugCarriedUnit{}}
 	result.SourceDrift = verifyBugCandidate(ctx, filepath.Join(receipt.SourceRoot, scope.RuntimeProject), data) != nil
 	evaluatePreview(ctx, req, scope, credit, seed, units, result, capture, reason)
 	return result, nil

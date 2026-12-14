@@ -49,14 +49,15 @@ func reviewAssignmentFreshPaths(scope bugCandidateScope, preview *ReviewPreview,
 }
 
 type reviewAngleAssignment struct {
-	FreshPaths      []string `json:"fresh_paths"`
-	DeltaPaths      []string `json:"delta_paths"`
-	BaseContext     []string `json:"base_context_paths"`
-	DeltaContext    []string `json:"delta_context_paths"`
-	BaseDiffPath    string   `json:"base_diff_path"`
-	BaseDiffSHA256  string   `json:"base_diff_sha256"`
-	DeltaDiffPath   string   `json:"delta_diff_path"`
-	DeltaDiffSHA256 string   `json:"delta_diff_sha256"`
+	FreshPaths         []string `json:"fresh_paths"`
+	DeltaPaths         []string `json:"delta_paths"`
+	SuccessorOnlyPaths []string `json:"successor_only_paths"`
+	BaseContext        []string `json:"base_context_paths"`
+	DeltaContext       []string `json:"delta_context_paths"`
+	BaseDiffPath       string   `json:"base_diff_path"`
+	BaseDiffSHA256     string   `json:"base_diff_sha256"`
+	DeltaDiffPath      string   `json:"delta_diff_path"`
+	DeltaDiffSHA256    string   `json:"delta_diff_sha256"`
 }
 type reviewAssignments struct {
 	RunID       string                           `json:"run_id"`
@@ -82,12 +83,15 @@ func writeReviewAssignments(ctx context.Context, scope bugCandidateScope, previe
 	if err != nil {
 		return nil, err
 	}
+	extra := successorOnlyPaths(scope.ChangedFiles, delta)
 	for _, angle := range reviewAngleNames {
 		fresh, changed, err := reviewAssignmentPaths(scope, preview, angle)
 		if err != nil {
 			return nil, err
 		}
-		assignment := reviewAngleAssignment{FreshPaths: append([]string{}, fresh...), DeltaPaths: append([]string{}, changed...), BaseContext: renamedSourcePaths(fresh, baseRenames), DeltaContext: renamedSourcePaths(changed, deltaRenames)}
+		successorOnly := make([]string, len(extra))
+		copy(successorOnly, extra)
+		assignment := reviewAngleAssignment{FreshPaths: append([]string{}, fresh...), DeltaPaths: append([]string{}, changed...), SuccessorOnlyPaths: successorOnly, BaseContext: renamedSourcePaths(fresh, baseRenames), DeltaContext: renamedSourcePaths(changed, deltaRenames)}
 		assignment.BaseDiffPath, assignment.BaseDiffSHA256, err = writeAssignmentDiff(ctx, scope, dir, scope.BaseCommit, append(fresh, assignment.BaseContext...))
 		if err != nil {
 			return nil, err

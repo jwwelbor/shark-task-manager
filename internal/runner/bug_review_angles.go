@@ -19,8 +19,9 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 	if err != nil {
 		return fmt.Errorf("six angle results are required: %w", err)
 	}
+	required, _, _ := requiredReviewPaths(scope)
 	matches := newBugAngleMatcher(angles, decisions)
-	issues := append(listIssues, missingAngleGaps(angles, scope.ChangedFiles)...)
+	issues := append(listIssues, missingAngleGaps(angles, required)...)
 	for _, name := range reviewAngleNames {
 		angle, found := angles[name]
 		if !found {
@@ -34,7 +35,7 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 		}
 	}
 	if len(issues) != 0 {
-		return orderedReviewIssues(issues, scope.ChangedFiles)
+		return orderedReviewIssues(issues, required)
 	}
 	return matches.checkRemaining()
 }

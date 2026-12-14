@@ -94,7 +94,14 @@ class NativeHandoffTest(unittest.TestCase):
                 "changed_files": ["policy"],
                 "diff_sha256": hashlib.sha256(git("diff", "--no-ext-diff", "--binary", prior, "HEAD")).hexdigest(),
             }
-            observed, _ = exercise(scope["changed_files"], scope=scope)
+            # Omitting the successor-only restored path fails closed before consolidation.
+            incomplete, _ = exercise(scope["changed_files"], scope=scope)
+            self.assertEqual(incomplete["result"]["runner_mode"], "incomplete")
+            self.assertEqual(incomplete["result"]["specialists_completed"], 0)
+            self.assertIn("policy", incomplete["result"]["report"])
+
+            observed, _ = exercise([*scope["changed_files"], "policy"], manifest=scope["changed_files"], scope=scope)
+            self.assertEqual(observed["result"]["runner_mode"], "canonical-six-angle", observed)
             self.assertEqual(len(observed["calls"]), 7)
             for call in observed["calls"]:
                 with self.subTest(recipient=call["label"]):
@@ -102,6 +109,7 @@ class NativeHandoffTest(unittest.TestCase):
                     self.assertIn("- SUCCESSOR_DELTA:", prompt)
                     delta, _ = json.JSONDecoder().raw_decode(prompt.split("- SUCCESSOR_DELTA:", 1)[1].lstrip())
                     self.assertEqual(delta, expected_delta)
+                    self.assertIn("- SUCCESSOR_ONLY_PATHS:\n[\"policy\"]", prompt)
                     self.assertIn("- BASE_COMMIT: " + base, prompt)
                     manifest, _ = json.JSONDecoder().raw_decode(prompt.split("- CHANGED_FILES:", 1)[1].lstrip())
                     self.assertEqual(manifest, ["leaf", "wrapper"])

@@ -23,10 +23,10 @@ assert preview['candidate_commit']==scope['candidate_commit'] and preview['revie
 root=pathlib.Path.cwd(); (root/'.shark').mkdir(exist_ok=True)
 if os.environ.get('TC004_DRIFT','yes') == 'yes': pathlib.Path(os.environ['TC004_SOURCE'],'candidate.go').write_text('package p\n// source drift\n')
 identity={'commit':scope['candidate_commit'],'tree':scope['candidate_tree'],'diff_sha256':scope['diff_sha256'],'repair_plan_sha256':scope['repair_plan_sha256']}
-angles={name:{'review_contract_version':3,'candidate_identity':identity,'reviewed_files':scope['changed_files'],'findings':[]} for name in 'abcdef'}
+angles={name:{'review_contract_version':3,'candidate_identity':identity,'reviewed_files':list(scope['changed_files'])+list(preview.get('successor_only_paths',[])),'findings':[]} for name in 'abcdef'}
 for name,units in preview['carry_units'].items():
     carried={unit['path'] for unit in units}
-    angles[name]['reviewed_files']=[path for path in scope['changed_files'] if path not in carried]
+    angles[name]['reviewed_files']=[path for path in scope['changed_files'] if path not in carried]+list(preview.get('successor_only_paths',[]))
     angles[name]['carried_units']=units; angles[name]['cross_file_fresh']=True
 decisions={'review_contract_version':3,'candidate_identity':identity,'reviewed_files':scope['changed_files'],'findings':[]}
 if os.environ.get('TC004_FINDING') == 'yes':

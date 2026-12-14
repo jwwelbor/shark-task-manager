@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
@@ -21,9 +22,10 @@ type tc004Lifecycle struct {
 func TestTC003CapturedFindingPersistsUntilFreshPrimary(t *testing.T) {
 	t.Parallel()
 	x := tc004NewLifecycle(t)
+	installTC003PersistentFindingProvider(t, x)
 	first, firstCoverage := x.run(t, "first", "fail", nil)
 	x.develop(t, "dev-first")
-	require.NoError(t, os.Remove(filepath.Join(x.f.project, "candidate.go")))
+	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// partial\n"), 0600))
 	second, secondCoverage := x.run(t, "partial", "fail", nil)
 	x.develop(t, "dev-second")
 	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// fresh primary\n"), 0600))
@@ -40,6 +42,19 @@ func TestTC003CapturedFindingPersistsUntilFreshPrimary(t *testing.T) {
 	require.Equal(t, 1, cleared.CarriedCount, "complete fresh primary review clears the earlier finding")
 	require.NotEmpty(t, firstCoverage.OperationDigest)
 	require.NotEqual(t, first.CandidateCommit, second.CandidateCommit)
+}
+
+func installTC003PersistentFindingProvider(t *testing.T, x *tc004Lifecycle) {
+	t.Helper()
+	provider := strings.Replace(tc004Provider, "'file':'candidate.go'", "'file':'go.mod'", 1)
+	hook := `src_candidate = (root / 'candidate.go').read_text() if (root / 'candidate.go').exists() else ''
+if '// partial' in src_candidate:
+    angles['a']['reviewed_files'].append('go.mod')
+elif '// fresh primary' in src_candidate:
+    for p in angles.values(): p['reviewed_files'].append('go.mod')
+`
+	provider = strings.Replace(provider, "encode=lambda value", hook+"encode=lambda value", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(x.tools, "codex"), []byte(provider), 0700))
 }
 
 func tc004NewLifecycle(t *testing.T) *tc004Lifecycle {

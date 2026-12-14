@@ -231,9 +231,12 @@ subagent dispatch. Do not use the alternate-model CLI in that case.
    or PR comments; return the required JSON schema with `candidate_identity` containing the exact captured commit, tree and diff hash; list every file inspected.
    Every agent also returns `"cross_file_fresh": true`, but only after completing a fresh cross-file inspection of callers and inputs; otherwise it omits the field. Carried coverage requires it.
    Use each angle's `fresh_paths` as `changed_files`, `base_diff_path` as DIFF_PATH,
-   and `delta_diff_path` for successor changes. Include deleted and restored paths and
-   trace changed inputs and callers. When validated assignments are unavailable, provide
-   the complete captured manifest and diff for a full fresh review.
+   and `delta_diff_path` for successor changes. Include `successor_only_paths`
+   (deleted, renamed-away, and baseline-restored predecessor paths) directly in
+   every angle's `reviewed_files` and trace changed inputs and callers. When
+   validated assignments are unavailable, provide
+   the complete captured manifest and diff (plus any `successor_delta.changed_files`)
+   for a full fresh review.
    Keep the same frozen candidate and scope for every angle, regardless of
    scheduling; do not consolidate until all six results have arrived.
 3. Wait for all six results. If any result is missing, malformed, timed out, has a mismatched candidate identity,
@@ -267,7 +270,8 @@ task context, the craft rubric (`craft-rubric.md`, which the reviewer reads with
 `shark skill get quality context/craft-rubric.md` or from the extracted
 `skills/quality/context/craft-rubric.md`), and the following output contract.
 The runner supplies each attempt with the absolute path and digest of the
-validated scope file. The reviewer reads its `changed_files` array for the exact
+validated scope file. The reviewer reads its `changed_files` array (plus any
+`successor_delta.changed_files` paths outside `changed_files`) for the exact
 frozen Git names and declares its own inspections in `decisions.reviewed_files`.
 
 ```text

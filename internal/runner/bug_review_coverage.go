@@ -180,6 +180,9 @@ func coverageRecordFromEvidence(req gatepersist.Request) (gaterun.ReviewCoverage
 	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return empty, err
 	}
+	if err := verifyReceiptSuccessorOnlyCoverage(req, scope); err != nil {
+		return empty, err
+	}
 	return failedCoverageRecord(req, scope, scopeData)
 }
 
