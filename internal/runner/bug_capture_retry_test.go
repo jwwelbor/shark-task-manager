@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/stretchr/testify/require"
 )
 
@@ -80,4 +83,55 @@ func TestImplicitCleanCaptureRetryKeepsSnapshotWhenSourceMoves(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first.WorkingDir, second.WorkingDir)
 	require.Equal(t, first.Scope, second.Scope)
+}
+
+func TestTransientComparisonGitFailureDoesNotPoisonSameRunRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX Git shim")
+	}
+	ctx := context.Background()
+	c := newRemovalCapture(t)
+	git, err := exec.LookPath("git")
+	require.NoError(t, err)
+	ids, err := exec.Command(git, "-C", c.root, "rev-parse", "HEAD", "HEAD^{tree}").Output()
+	require.NoError(t, err)
+	fields := strings.Fields(string(ids))
+	c.input.Comparison = &reviewPredecessorSeed{RunID: "applied", OperationDigest: strings.Repeat("a", 64), Commit: fields[0], Tree: fields[1], SourceCommit: fields[0]}
+	c = c.selectPaths(t, `["a.go"]`)
+	c.write(t, "a.go", "package sample\n// successor\n")
+
+	shim := t.TempDir()
+	script := "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"$REVIEW_PREDECESSOR_COMMIT\" ] && [ \"$SHARK_GATE_GIT_FAIL\" = yes ]; then\n    case \" $* \" in\n      *\" diff --no-ext-diff --binary \"*) printf 'comparison fail\\n' > \"$SHARK_GATE_GIT_LOG\"; exit 1;;\n    esac\n  fi\ndone\nexec \"$SHARK_GATE_REAL_GIT\" \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0700))
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("SHARK_GATE_REAL_GIT", git)
+	t.Setenv("SHARK_GATE_GIT_FAIL", "yes")
+	marker := filepath.Join(shim, "failure")
+	t.Setenv("SHARK_GATE_GIT_LOG", marker)
+
+	res, firstErr := prepareParentReviewCapture(ctx, c.input)
+	if res.WorkingDir != "" {
+		t.Cleanup(func() {
+			_ = exec.Command(git, "-C", c.root, "worktree", "remove", "--force", res.WorkingDir).Run()
+			_ = os.RemoveAll(filepath.Dir(res.WorkingDir))
+		})
+	}
+	require.Error(t, firstErr)
+	require.FileExists(t, marker)
+	dir, err := gaterun.RunDir(c.root, c.input.RunID)
+	require.NoError(t, err)
+	_, retained, err := gaterun.ReadCaptureReceipt(dir)
+	require.NoError(t, err)
+	require.False(t, retained)
+
+	t.Setenv("SHARK_GATE_GIT_FAIL", "no")
+	retryRes, retryErr := prepareParentReviewCapture(ctx, c.input)
+	t.Cleanup(func() {
+		_ = exec.Command(git, "-C", c.root, "worktree", "remove", "--force", retryRes.WorkingDir).Run()
+		_ = os.RemoveAll(filepath.Dir(retryRes.WorkingDir))
+	})
+	require.NoError(t, retryErr)
+	_, retainedAfter, err := gaterun.ReadCaptureReceipt(dir)
+	require.NoError(t, err)
+	require.True(t, retainedAfter)
 }

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -90,42 +91,56 @@ func captureDiff(ctx context.Context, skill, working, metadata string, req paren
 	return out, nil
 }
 
-func retainParentCapture(req parentCaptureRequest, sourceRoot string, result parentCaptureResult, paths, units []byte) error {
-	var scope bugCandidateScope
-	if err := decodeReviewJSON(result.Scope, &scope); err != nil || scope.Source == nil {
-		return fmt.Errorf("captured snapshot metadata unavailable")
+func retainParentCapture(req parentCaptureRequest, sourceRoot string, scope bugCandidateScope, result parentCaptureResult, paths, units, source []byte) error {
+	if _, err := gaterun.CreateCapturePaths(result.RunDir, paths); err != nil {
+		return err
 	}
-	source := scope.Source
-	if source.SourceRoot != sourceRoot || scope.BaseCommit != req.Baseline || scope.RepairPlanSHA256 != req.PlanDigest {
-		return fmt.Errorf("captured snapshot binding mismatch")
+	if _, err := gaterun.CreateCaptureUnits(result.RunDir, units); err != nil {
+		return err
+	}
+	if _, err := gaterun.CreateCaptureSource(result.RunDir, source); err != nil {
+		return err
 	}
 	if _, err := gaterun.CreateCaptureScope(result.RunDir, result.Scope); err != nil {
 		return err
 	}
-	receipt := gaterun.CaptureReceipt{Version: 1, RunID: req.RunID, EntityKey: req.EntityKey, EntityType: "bug", SessionID: req.SessionID, Gate: "code_review", SourceStatus: "code_review", SourceRoot: source.SourceRoot, CandidateRoot: scope.ProjectRoot, SourceCommit: source.SourceCommit, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, Baseline: scope.BaseCommit, PlanDigest: scope.RepairPlanSHA256, ScopeDigest: coverageDigest(result.Scope), PathsDigest: coverageDigest(paths), IndexDigest: source.SelectedIndexSHA256, InventoryDigest: source.SourceInventorySHA256, UnitsDigest: coverageDigest(units), SelectionExplicit: req.PathsFile != ""}
-	if err := attachCapturePredecessors(&receipt, req, scope); err != nil {
-		return err
-	}
+	receipt := gaterun.CaptureReceipt{Version: 1, RunID: req.RunID, EntityKey: req.EntityKey, EntityType: "bug", SessionID: req.SessionID, Gate: "code_review", SourceStatus: "code_review", SourceRoot: scope.Source.SourceRoot, CandidateRoot: scope.ProjectRoot, SourceCommit: scope.Source.SourceCommit, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, Baseline: scope.BaseCommit, PlanDigest: scope.RepairPlanSHA256, ScopeDigest: coverageDigest(result.Scope), PathsDigest: coverageDigest(paths), IndexDigest: scope.Source.SelectedIndexSHA256, InventoryDigest: scope.Source.SourceInventorySHA256, UnitsDigest: coverageDigest(units), SelectionExplicit: req.PathsFile != ""}
+	attachCapturePredecessors(&receipt, req)
 	_, err := gaterun.CreateCaptureReceipt(result.RunDir, receipt)
 	return err
 }
 
-func attachCapturePredecessors(receipt *gaterun.CaptureReceipt, req parentCaptureRequest, scope bugCandidateScope) error {
+func validateCapturedScopeAndComparison(ctx context.Context, req parentCaptureRequest, sourceRoot string, scopeData []byte) (bugCandidateScope, error) {
+	var scope bugCandidateScope
+	if err := decodeReviewJSON(scopeData, &scope); err != nil || scope.Source == nil {
+		return scope, fmt.Errorf("captured snapshot metadata unavailable")
+	}
+	if scope.Source.SourceRoot != sourceRoot || scope.BaseCommit != req.Baseline || scope.RepairPlanSHA256 != req.PlanDigest {
+		return scope, fmt.Errorf("captured snapshot binding mismatch")
+	}
+	comp := effectiveCaptureComparison(req)
+	if comp == nil {
+		return scope, nil
+	}
+	if err := matchExpectedComparisonDelta(comp, scope); err != nil {
+		return scope, err
+	}
+	if !comp.Snapshot {
+		return scope, nil
+	}
+	previous := bugCandidateScope{CandidateCommit: comp.Commit, Source: &bugSourceSnapshot{SourceCommit: comp.SourceCommit}}
+	return scope, verifySnapshotSourceAncestry(ctx, scope.ProjectRoot, previous, scope)
+}
+
+func attachCapturePredecessors(receipt *gaterun.CaptureReceipt, req parentCaptureRequest) {
 	if p := req.Predecessor; p != nil {
 		receipt.PredecessorRun, receipt.PredecessorOperation = p.RunID, p.OperationDigest
 		receipt.PredecessorCommit, receipt.PredecessorTree, receipt.PredecessorSource = p.Commit, p.Tree, p.SourceCommit
 	}
-	comp := effectiveCaptureComparison(req)
-	if comp == nil {
-		return nil
+	if comp := effectiveCaptureComparison(req); comp != nil {
+		receipt.ComparisonRun, receipt.ComparisonOperation = comp.RunID, comp.OperationDigest
+		receipt.ComparisonCommit, receipt.ComparisonTree, receipt.ComparisonSource = comp.Commit, comp.Tree, comp.SourceCommit
 	}
-	receipt.ComparisonRun, receipt.ComparisonOperation = comp.RunID, comp.OperationDigest
-	receipt.ComparisonCommit, receipt.ComparisonTree, receipt.ComparisonSource = comp.Commit, comp.Tree, comp.SourceCommit
-	if comp.Snapshot {
-		previous := bugCandidateScope{CandidateCommit: comp.Commit, Source: &bugSourceSnapshot{SourceCommit: comp.SourceCommit}}
-		return verifySnapshotSourceAncestry(context.Background(), scope.ProjectRoot, previous, scope)
-	}
-	return nil
 }
 
 // With no explicit selection only an already-clean committed candidate may be
@@ -194,15 +209,8 @@ func captureSelection(ctx context.Context, req parentCaptureRequest, skill, rela
 	if err != nil {
 		return nil, nil, "", err
 	}
-	created, err := gaterun.CreateCapturePaths(dir, data)
-	if err != nil {
+	if err := verifyCompatibleSidecar(dir, gaterun.ReadCapturePaths, data, "capture retry paths conflict"); err != nil {
 		return nil, nil, "", err
-	}
-	if !created {
-		_, exists, err := gaterun.ReadCaptureReceipt(dir)
-		if err != nil || !exists {
-			return nil, nil, "", fmt.Errorf("capture retry receipt unavailable")
-		}
 	}
 	return data, paths, dir, nil
 }
@@ -218,10 +226,28 @@ func parentCaptureUnits(path, runDir string) ([]byte, error) {
 	} else if _, err := parsePreviewProposals(data); err != nil {
 		return nil, err
 	}
-	if _, err := gaterun.CreateCaptureUnits(runDir, data); err != nil {
+	if err := verifyCompatibleSidecar(runDir, gaterun.ReadCaptureUnits, data, "capture retry units conflict"); err != nil {
 		return nil, err
 	}
 	return data, nil
+}
+
+func verifyCompatibleSidecar(dir string, read func(string) ([]byte, bool, error), data []byte, conflict string) error {
+	existing, exists, err := read(dir)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	if !bytes.Equal(existing, data) {
+		return fmt.Errorf("%s", conflict)
+	}
+	_, hasReceipt, err := gaterun.ReadCaptureReceipt(dir)
+	if err != nil || !hasReceipt {
+		return fmt.Errorf("capture retry receipt unavailable")
+	}
+	return nil
 }
 
 func completeParentCapture(ctx context.Context, req parentCaptureRequest, skill, root string, result *parentCaptureResult, paths, units []byte) error {
@@ -237,15 +263,19 @@ func completeParentCapture(ctx context.Context, req parentCaptureRequest, skill,
 	if err := verifyPreReceiptSnapshot(ctx, root, result.Scope, []string(selected)); err != nil {
 		return err
 	}
+	scope, err := validateCapturedScopeAndComparison(ctx, req, root, result.Scope)
+	if err != nil {
+		return err
+	}
 	source, err := os.ReadFile(result.MetadataPath)
 	if err != nil {
 		return err
 	}
-	if _, err := gaterun.CreateCaptureSource(result.RunDir, source); err != nil {
+	if err := retainParentCapture(req, root, scope, *result, paths, units, source); err != nil {
 		return err
 	}
 	result.MetadataPath = filepath.Join(result.RunDir, "capture-source.json")
-	return retainParentCapture(req, root, *result, paths, units)
+	return nil
 }
 
 func existingImplicitCapturePaths(req parentCaptureRequest) ([]byte, bool, error) {

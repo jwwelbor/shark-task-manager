@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -245,4 +246,25 @@ func seedQAReadScopeRequest(t *testing.T, root, base string, plan, scopeData []b
 		RunDir: filepath.Join(root, ".shark", "runs", "qa-check"), RunID: "qa-check", EntityKey: "B001", EntityType: "bug",
 		Gate: "qa", SourceStatus: "qa", EvidenceRoot: root, PlanRoot: planRoot, EnvelopeJSON: envelope,
 	}
+}
+
+func TestWrappedComparisonUnverifiedPreservesCause(t *testing.T) {
+	err := wrapComparisonUnverified("run-42", fmt.Errorf("missing capture-scope"))
+	require.True(t, errors.Is(err, errReviewComparisonUnverified))
+	require.Contains(t, err.Error(), "run-42")
+	require.Contains(t, err.Error(), "missing capture-scope")
+}
+
+func TestDispatchComparisonSkipsDuplicateSnapshotProof(t *testing.T) {
+	f := tc002Fixture(t)
+	tc004BindSummary(t, f)
+	seed := &reviewPredecessorSeed{RunID: f.run, OperationDigest: f.digest, Commit: "deadbeef", SourceCommit: "deadbeef", Snapshot: true}
+	credit := f.credit(0)
+	comp := &comparisonFoldState{required: true, seed: &reviewPredecessorSeed{RunID: f.run, OperationDigest: f.digest, Commit: "deadbeef", SourceCommit: "deadbeef", Snapshot: true}}
+	credit.activeHistoryLoaded = true
+	credit.comparisonState = comp
+	ctrl := &RunController{}
+	got, err := ctrl.dispatchComparisonSeed(context.Background(), spawnStage{stageRun: stageRun{key: "B001", opts: RunOptions{ProjectRoot: f.root, RunID: "same"}}, stageN: 1}, "", t.TempDir(), seed, credit)
+	require.NoError(t, err)
+	require.Equal(t, comp.seed, got)
 }

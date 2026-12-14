@@ -124,6 +124,7 @@ func (c *bugCredit) foldIntervalSummary(ctx context.Context, b activeHistoryCont
 	}
 	comp.recordHistoryEntry(step.entry)
 	if summary.Gate == "code_review" {
+		enforcePreEventComparisonOnCarry(&step.event, comp)
 		c.recordComparisonFromAppliedReview(ctx, b.req, summary, step.entry, step.state, step.event, comp)
 	}
 	// A review without its own transition keeps the last applied position.
@@ -150,9 +151,6 @@ func (c *bugCredit) finishActiveHistory(b activeHistoryContext, seen map[int64]b
 		return nil, err
 	}
 	state.forced = forced
-	state.comparisonRequired = comp.required
-	state.comparisonSeed = comp.seed
-	state.comparisonErr = comp.err
 	return state, nil
 }
 

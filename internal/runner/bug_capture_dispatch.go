@@ -40,7 +40,7 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 	hash := sha256.Sum256(plan.Bytes)
 	credit := c.dispatchReviewCredit().beginEvaluation()
 	seed := c.dispatchPredecessorSeed(ctx, stage, baseline, fmt.Sprintf("%x", hash), source, credit)
-	comparison, err := c.dispatchComparisonSeed(ctx, stage, baseline, source, credit)
+	comparison, err := c.dispatchComparisonSeed(ctx, stage, baseline, source, seed, credit)
 	if err != nil {
 		return stage, input, err
 	}

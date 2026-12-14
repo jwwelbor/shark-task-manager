@@ -38,7 +38,10 @@ func (c *bugCredit) failedCoveragePredecessor(ctx context.Context, req gatepersi
 	if err == nil {
 		pred.findingImpacts = impacts
 		pred.captureBound = predecessorHasCapture(prior.RunDir)
-		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+		err = c.requireHistoricalPredecessorComparison(ctx, prior, entry, pred.scope)
+		if err == nil {
+			err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+		}
 		if err == nil {
 			pred.activeFindings, err = c.immediateActiveFindings(ctx, req, unit)
 		}
@@ -75,7 +78,10 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 	if err == nil {
 		pred.findingImpacts = impacts
 		pred.captureBound = predecessorHasCapture(prior.RunDir)
-		err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+		err = c.requireHistoricalPredecessorComparison(ctx, prior, entry, pred.scope)
+		if err == nil {
+			err = c.requireUnaffected(ctx, req, entry, pred.scope.RepairPlanSHA256)
+		}
 		if err == nil {
 			pred.activeFindings, err = c.immediateActiveFindings(ctx, req, unit)
 		}
@@ -84,6 +90,16 @@ func (c *bugCredit) successCoveragePredecessor(ctx context.Context, req gatepers
 		memo[key] = pred
 	}
 	return pred, err
+}
+
+func (c *bugCredit) requireHistoricalPredecessorComparison(ctx context.Context, prior gatepersist.Request, entry *models.EntityHistory, scope bugCandidateScope) error {
+	if entry == nil || !c.hasParentReaders() || c.route == nil {
+		return nil
+	}
+	cutoff := *c
+	cutoff.endID = entry.ID
+	cutoff.scoped = false
+	return (&cutoff).beginEvaluation().requireExpectedComparison(ctx, prior, scope)
 }
 
 // immediateActiveFindings folds the review history and requires the credited

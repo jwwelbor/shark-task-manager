@@ -55,34 +55,48 @@ func (c *bugCredit) activeReviewAppliedResult(ctx context.Context, req gatepersi
 	if err != nil {
 		return activeReviewEvent{}, err
 	}
-	if unknown {
-		return activeReviewEvent{unknown: true, review: isReview, unknownCause: errReviewUnknownScope}, nil
-	}
-	role := gateresult.OutcomeRole(summary.Role)
 	if !isReview {
+		if unknown {
+			return activeReviewEvent{unknown: true, unknownCause: errReviewUnknownScope}, nil
+		}
 		return activeReviewEvent{}, nil
 	}
+	prior, err := reviewPriorRequest(req, summary, dir, data)
+	if err != nil {
+		return activeReviewEvent{}, err
+	}
+	if unknown {
+		return activeReviewEvent{unknown: true, review: true, unknownCause: errReviewUnknownScope, prior: &prior}, nil
+	}
+	if err := verifyBugEvidenceRoot(ctx, prior); err != nil {
+		return activeReviewEvent{unknown: true, review: true, unknownCause: errReviewUnverifiedEvidence, prior: &prior}, nil
+	}
+	return readReviewAppliedReceipt(ctx, prior, summary)
+}
+
+func reviewPriorRequest(req gatepersist.Request, summary bugIntervalSummary, dir string, data []byte) (gatepersist.Request, error) {
 	identity, exists, err := gaterun.ReadIdentity(dir)
 	if err != nil || !exists {
-		return activeReviewEvent{}, fmt.Errorf("review history identity unavailable")
+		return gatepersist.Request{}, fmt.Errorf("review history identity unavailable")
 	}
 	prior := req
 	prior.Session = gatepersist.Session{}
 	prior.RunDir, prior.EnvelopeJSON, prior.EvidenceRoot = dir, data, identity.EvidenceRoot
 	prior.RunID, prior.Gate, prior.SourceStatus = summary.RunID, summary.Gate, identity.SourceStatus
-	prior.OutcomeKey, prior.Role = summary.Outcome, role
+	prior.OutcomeKey, prior.Role = summary.Outcome, gateresult.OutcomeRole(summary.Role)
 	prior.PlanRoot, prior.PlanCommit, prior.PlanBlob = identity.PlanRoot, identity.PlanCommit, identity.PlanBlob
-	if err := verifyBugEvidenceRoot(ctx, prior); err != nil {
-		return activeReviewEvent{unknown: true, unknownCause: errReviewUnverifiedEvidence}, nil
-	}
+	return prior, nil
+}
+
+func readReviewAppliedReceipt(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary) (activeReviewEvent, error) {
 	event, err := activeReviewEventFromReceipt(ctx, prior)
 	if err != nil {
 		if verifyCleanLegacyReview(ctx, prior) == nil {
-			return activeReviewEvent{review: true}, nil
+			return activeReviewEvent{review: true, prior: &prior, rootVerified: true}, nil
 		}
-		return activeReviewEvent{unknown: true, review: true, unknownCause: reviewBarrierCause(err)}, nil
+		return activeReviewEvent{unknown: true, review: true, unknownCause: reviewBarrierCause(err), prior: &prior, rootVerified: true}, nil
 	}
-	event.review = true
+	event.review, event.prior, event.rootVerified = true, &prior, true
 	event.seed = capturePredecessorSeed(prior, summary)
 	return event, nil
 }

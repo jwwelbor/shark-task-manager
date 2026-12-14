@@ -3,6 +3,8 @@ package runner
 import (
 	"fmt"
 	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 )
 
 type activeFindingKey struct{ path, rule string }
@@ -11,6 +13,9 @@ type activeReviewEvent struct {
 	review        bool
 	position      int64 // history ID that orders this event against a force
 	seed          *reviewPredecessorSeed
+	prior         *gatepersist.Request
+	scope         *bugCandidateScope
+	rootVerified  bool
 	complete      bool
 	unknown       bool
 	unknownCause  error
@@ -22,19 +27,16 @@ type activeReviewEvent struct {
 }
 
 type activeReviewFindings struct {
-	impacts            map[activeFindingKey]reviewGitPaths
-	impactPaths        map[string]bool
-	unknown            bool
-	unknownCause       error
-	bounded            map[string]bool
-	latest             *reviewPredecessorSeed
-	latestRun          string // run and operation of the latest applied review event
-	latestOp           string
-	latestAt           int64
-	forced             int64
-	comparisonRequired bool
-	comparisonSeed     *reviewPredecessorSeed
-	comparisonErr      error
+	impacts      map[activeFindingKey]reviewGitPaths
+	impactPaths  map[string]bool
+	unknown      bool
+	unknownCause error
+	bounded      map[string]bool
+	latest       *reviewPredecessorSeed
+	latestRun    string // run and operation of the latest applied review event
+	latestOp     string
+	latestAt     int64
+	forced       int64
 }
 
 func newActiveReviewFindings() *activeReviewFindings {

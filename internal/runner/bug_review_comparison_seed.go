@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
 var errReviewComparisonUnverified = errors.New("required predecessor comparison could not be verified")
@@ -48,12 +51,6 @@ func (s *comparisonFoldState) fail(err error) {
 	s.required = true
 	s.seed = nil
 	s.err = err
-}
-
-func (s *comparisonFoldState) clear() {
-	s.required = false
-	s.seed = nil
-	s.err = nil
 }
 
 // latestComparisonAnchor returns the verified comparison predecessor anchor from
@@ -203,97 +200,253 @@ func (c *bugCredit) applyPreResumeComparisonSummary(ctx context.Context, b activ
 	return nil
 }
 
-func (c *bugCredit) recordComparisonFromAppliedReview(ctx context.Context, req gatepersist.Request, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState, event activeReviewEvent, comp *comparisonFoldState) {
-	prior, ok := comparisonPriorRequest(req, summary, match, state)
+func enforcePreEventComparisonOnCarry(event *activeReviewEvent, comp *comparisonFoldState) {
+	if !event.review || event.unknown || !event.complete {
+		return
+	}
+	if comp.err != nil {
+		*event = degradedHistoricalComparisonEvent(*event, comp.err)
+		return
+	}
+	if !comp.required || comp.seed == nil {
+		return
+	}
+	scope, ok := eventReviewScope(*event)
 	if !ok {
-		comp.fail(errReviewComparisonUnverified)
+		*event = degradedHistoricalComparisonEvent(*event, fmt.Errorf("missing historical review scope"))
+		return
+	}
+	if scope.BaseCommit == comp.seed.Baseline {
+		if err := matchExpectedComparisonDelta(comp.seed, scope); err != nil {
+			*event = degradedHistoricalComparisonEvent(*event, err)
+		}
+	}
+}
+
+func degradedHistoricalComparisonEvent(event activeReviewEvent, cause error) activeReviewEvent {
+	return activeReviewEvent{
+		review:       true,
+		unknown:      true,
+		unknownCause: fmt.Errorf("%w: %w", errReviewUnverifiedEvidence, cause),
+		prior:        event.prior,
+		rootVerified: event.rootVerified,
+	}
+}
+
+func eventReviewScope(event activeReviewEvent) (bugCandidateScope, bool) {
+	if event.scope != nil {
+		return *event.scope, true
+	}
+	if event.prior == nil {
+		return bugCandidateScope{}, false
+	}
+	_, data, err := readBugEvidence(*event.prior, "bug_review_scope")
+	if err != nil {
+		return bugCandidateScope{}, false
+	}
+	var scope bugCandidateScope
+	if decodeReviewJSON(data, &scope) != nil {
+		return bugCandidateScope{}, false
+	}
+	return scope, true
+}
+
+func wrapComparisonUnverified(runID string, cause error) error {
+	if cause == nil {
+		return fmt.Errorf("%w: run %s", errReviewComparisonUnverified, runID)
+	}
+	return fmt.Errorf("%w: run %s: %w", errReviewComparisonUnverified, runID, cause)
+}
+
+func (c *bugCredit) recordComparisonFromAppliedReview(ctx context.Context, req gatepersist.Request, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState, event activeReviewEvent, comp *comparisonFoldState) {
+	prior, err := resolveComparisonPrior(req, summary, match, state, event)
+	if err != nil {
+		comp.fail(wrapComparisonUnverified(summary.RunID, err))
 		return
 	}
 	receipt, hasCapture, capErr := gaterun.ReadCaptureReceipt(prior.RunDir)
 	if capErr != nil {
-		comp.fail(errReviewComparisonUnverified)
+		comp.fail(wrapComparisonUnverified(summary.RunID, capErr))
 		return
 	}
 	if hasCapture {
-		seed := verifyParentCaptureSeed(prior, summary, receipt)
-		if seed == nil {
-			comp.fail(errReviewComparisonUnverified)
+		seed, err := verifyParentCaptureSeed(prior, summary, receipt)
+		if err != nil {
+			comp.fail(wrapComparisonUnverified(summary.RunID, err))
 			return
 		}
 		comp.setSeed(seed)
 		return
 	}
-	recordCoverageComparisonSeed(ctx, prior, summary, event, comp)
+	recordCoverageOrUncapturedSeed(ctx, prior, summary, event, comp)
 }
 
-func recordCoverageComparisonSeed(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, event activeReviewEvent, comp *comparisonFoldState) {
+func resolveComparisonPrior(req gatepersist.Request, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState, event activeReviewEvent) (gatepersist.Request, error) {
+	if event.prior != nil {
+		return *event.prior, nil
+	}
+	return comparisonPriorRequest(req, summary, match, state)
+}
+
+func recordCoverageOrUncapturedSeed(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, event activeReviewEvent, comp *comparisonFoldState) {
 	if event.seed != nil {
 		comp.setSeed(event.seed)
 		return
 	}
 	_, hasCoverage, covErr := gaterun.ReadReviewCoverage(prior.RunDir)
 	if covErr != nil {
-		comp.fail(errReviewComparisonUnverified)
+		comp.fail(wrapComparisonUnverified(summary.RunID, covErr))
 		return
 	}
-	if !hasCoverage {
-		comp.clear()
+	if hasCoverage {
+		seed, err := verifyCoverageComparisonSeed(ctx, prior, summary, event.rootVerified)
+		if err != nil {
+			comp.fail(wrapComparisonUnverified(summary.RunID, err))
+			return
+		}
+		comp.setSeed(seed)
 		return
 	}
-	if verifyBugEvidenceRoot(ctx, prior) != nil || verifyCoverageReceipt(ctx, prior, prior.Role == gateresult.RoleSuccess) != nil {
-		comp.fail(errReviewComparisonUnverified)
-		return
+	recordUncapturedComparisonSeed(ctx, prior, summary, event.rootVerified, comp)
+}
+
+func verifyCoverageComparisonSeed(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, rootVerified bool) (*reviewPredecessorSeed, error) {
+	if !rootVerified {
+		if err := verifyBugEvidenceRoot(ctx, prior); err != nil {
+			return nil, err
+		}
+	}
+	if err := verifyCoverageReceipt(ctx, prior, prior.Role == gateresult.RoleSuccess); err != nil {
+		return nil, err
 	}
 	seed := capturePredecessorSeed(prior, summary)
 	if seed == nil {
-		comp.fail(errReviewComparisonUnverified)
+		return nil, fmt.Errorf("retained coverage scope unavailable")
+	}
+	return seed, nil
+}
+
+func recordUncapturedComparisonSeed(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, rootVerified bool, comp *comparisonFoldState) {
+	envelope, err := workercontrol.Decode(prior.EnvelopeJSON)
+	if err != nil {
+		comp.fail(wrapComparisonUnverified(summary.RunID, err))
+		return
+	}
+	if !hasBugEvidence(envelope.Evidence, "bug_review_scope") {
+		if prior.Role == gateresult.RoleSuccess {
+			comp.fail(wrapComparisonUnverified(summary.RunID, fmt.Errorf("bug_review_scope evidence is required")))
+		}
+		return
+	}
+	seed, err := verifyUncapturedScopeSeed(ctx, prior, summary, envelope.Evidence, rootVerified)
+	if err != nil {
+		comp.fail(wrapComparisonUnverified(summary.RunID, err))
 		return
 	}
 	comp.setSeed(seed)
 }
 
-func comparisonPriorRequest(req gatepersist.Request, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState) (gatepersist.Request, bool) {
+func verifyUncapturedScopeSeed(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, refs []workercontrol.EvidenceRef, rootVerified bool) (*reviewPredecessorSeed, error) {
+	if !rootVerified {
+		if err := verifyBugEvidenceRoot(ctx, prior); err != nil {
+			return nil, err
+		}
+	}
+	_, scopeData, err := readBugEvidence(prior, "bug_review_scope")
+	if err != nil {
+		return nil, err
+	}
+	var scope bugCandidateScope
+	if err := decodeReviewJSON(scopeData, &scope); err != nil {
+		return nil, err
+	}
+	if scope.Source != nil {
+		return nil, fmt.Errorf("uncaptured review cannot claim isolated snapshot")
+	}
+	if err := verifyUncapturedScopePlan(prior, refs, scope); err != nil {
+		return nil, err
+	}
+	if err := verifyUncapturedScopeGit(ctx, prior, scope); err != nil {
+		return nil, err
+	}
+	return &reviewPredecessorSeed{
+		RunID:           summary.RunID,
+		OperationDigest: summary.Digest,
+		Commit:          scope.CandidateCommit,
+		Tree:            scope.CandidateTree,
+		SourceCommit:    scope.CandidateCommit,
+		PlanDigest:      scope.RepairPlanSHA256,
+		Baseline:        scope.BaseCommit,
+	}, nil
+}
+
+func verifyUncapturedScopePlan(prior gatepersist.Request, refs []workercontrol.EvidenceRef, scope bugCandidateScope) error {
+	if !hasBugEvidence(refs, "bug_repair_plan") {
+		return nil
+	}
+	baseline, err := readBugBaseline(prior)
+	if err != nil {
+		return err
+	}
+	if scope.BaseCommit != baseline {
+		return fmt.Errorf("review scope baseline differs from approved baseline")
+	}
+	planRef, err := findBugEvidence(prior, "bug_repair_plan")
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold("sha256:"+scope.RepairPlanSHA256, planRef.Summary) {
+		return fmt.Errorf("review scope plan revision differs from approved plan")
+	}
+	return nil
+}
+
+func verifyUncapturedScopeGit(ctx context.Context, prior gatepersist.Request, scope bugCandidateScope) error {
+	repo, _, err := candidateRepository(ctx, bugEvidenceProject(prior))
+	if err != nil {
+		return err
+	}
+	run := func(args ...string) ([]byte, error) {
+		return gitutil.Command(ctx, append([]string{"-c", "core.fsmonitor=false", "-C", repo}, args...)...).Output()
+	}
+	return validateBugGitIdentity(scope, run)
+}
+
+func comparisonPriorRequest(req gatepersist.Request, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState) (gatepersist.Request, error) {
 	var source string
 	if match != nil {
 		var err error
 		source, err = activeHistorySource(req, summary)
 		if err != nil {
-			return gatepersist.Request{}, false
+			return gatepersist.Request{}, err
 		}
 	} else {
 		source = state.SourceStatus
 	}
 	dir, data, err := intervalEventArtifacts(req, summary, source)
 	if err != nil {
-		return gatepersist.Request{}, false
+		return gatepersist.Request{}, err
 	}
-	identity, exists, err := gaterun.ReadIdentity(dir)
-	if err != nil || !exists {
-		return gatepersist.Request{}, false
-	}
-	prior := req
-	prior.Session = gatepersist.Session{}
-	prior.RunDir, prior.EnvelopeJSON, prior.EvidenceRoot = dir, data, identity.EvidenceRoot
-	prior.RunID, prior.Gate, prior.SourceStatus = summary.RunID, summary.Gate, identity.SourceStatus
-	prior.OutcomeKey, prior.Role = summary.Outcome, gateresult.OutcomeRole(summary.Role)
-	prior.PlanRoot, prior.PlanCommit, prior.PlanBlob = identity.PlanRoot, identity.PlanCommit, identity.PlanBlob
-	return prior, true
+	return reviewPriorRequest(req, summary, dir, data)
 }
 
-func verifyParentCaptureSeed(prior gatepersist.Request, summary bugIntervalSummary, receipt *gaterun.CaptureReceipt) *reviewPredecessorSeed {
+func verifyParentCaptureSeed(prior gatepersist.Request, summary bugIntervalSummary, receipt *gaterun.CaptureReceipt) (*reviewPredecessorSeed, error) {
 	if receipt == nil || !captureIdentityMatches(receipt, prior) {
-		return nil
+		return nil, fmt.Errorf("capture receipt identity mismatch")
 	}
 	scopeData, exists, err := gaterun.ReadCaptureScope(prior.RunDir)
 	if err != nil || !exists {
-		return nil
+		return nil, fmt.Errorf("capture scope unavailable")
 	}
 	var scope bugCandidateScope
-	if decodeReviewJSON(scopeData, &scope) != nil || !captureScopeMatches(receipt, scope, scopeData) {
-		return nil
+	if err := decodeReviewJSON(scopeData, &scope); err != nil {
+		return nil, err
 	}
-	if verifyCapturePaths(prior, scope, receipt) != nil {
-		return nil
+	if !captureScopeMatches(receipt, scope, scopeData) {
+		return nil, fmt.Errorf("capture receipt scope digest mismatch")
+	}
+	if err := verifyCapturePaths(prior, scope, receipt); err != nil {
+		return nil, err
 	}
 	source := receipt.CandidateCommit
 	if scope.Source != nil {
@@ -308,5 +461,5 @@ func verifyParentCaptureSeed(prior gatepersist.Request, summary bugIntervalSumma
 		PlanDigest:      receipt.PlanDigest,
 		Baseline:        receipt.Baseline,
 		Snapshot:        scope.Source != nil,
-	}
+	}, nil
 }

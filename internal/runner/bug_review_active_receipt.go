@@ -45,7 +45,9 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 }
 
 func populateCompleteActiveReviewEvent(ctx context.Context, req gatepersist.Request, pred *bugPredecessor, findings []bugReviewDecision) (activeReviewEvent, error) {
+	scope := pred.scope
 	event := activeReviewEvent{
+		scope:         &scope,
 		complete:      true,
 		findings:      findings,
 		fresh:         map[string]bool{},
