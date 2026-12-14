@@ -469,12 +469,12 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>proc
                 return subprocess.check_output(['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a], text=True).strip()
             git('init', '-b', 'main')
             (repo / 'lib.go').write_text('package p\n')
-            (repo / 'removed.go').write_text('package p\n')
+            (repo / 'removed.go').write_text('package p\n// removed base file\nfunc removed() {}\n')
             git('add', 'lib.go', 'removed.go')
             git('commit', '-m', 'base')
             git('branch', 'pred')
             git('checkout', '-q', 'pred')
-            (repo / 'temp.go').write_text('package p\n')
+            (repo / 'temp.go').write_text('package p\n// pred temp file\nfunc temp() {}\n')
             git('add', 'temp.go')
             git('commit', '-m', 'pred')
             git('checkout', '-q', '-b', 'candidate')
@@ -567,3 +567,38 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>proc
             self.assertIn('unavailable', unavail['report'])
 
             self.assertEqual(run_case(unavailable=True, empty=True)['runner_mode'], 'canonical-six-angle')
+
+    def test_detected_rename_requires_source_path_in_native_workflow(self):
+        harness = r'''
+const fs = require('fs'), cp = require('child_process');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
+const repo = process.argv[2], coverSource = process.argv[3] === 'cover', plan = 'a'.repeat(64);
+const git = (...a) => cp.execFileSync('git', ['-c','user.name=T','-c','user.email=t@e.invalid','-c','commit.gpgsign=false','-C',repo,...a], {encoding:'utf8'}).trim();
+const base=git('rev-parse','main'), pred=git('rev-parse','pred'), commit=git('rev-parse','HEAD'), tree=git('rev-parse','HEAD^{tree}');
+const identity={commit,tree,diff_sha256:'d',repair_plan_sha256:plan};
+const args={diff_path:'d',skill_dir:'s',project_root:repo,base_commit:base,candidate_commit:commit,candidate_tree:tree,diff_sha256:'d',repair_plan_sha256:plan,changed_files:['keep.go','moved_temp.go'],entity_type:'bug',successor_delta:{predecessor_commit:pred,changed_files:['moved_temp.go']},repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]}};
+const files = coverSource ? ['keep.go','moved_temp.go','pre_temp.go'] : ['keep.go','moved_temp.go'];
+const agent=async (_,opt)=> opt.label==='consolidator' ? {report:'Scope: all changed files and related callers were inspected. Findings: none after careful verification. VERDICT: PASS',decisions:{review_contract_version:3,candidate_identity:identity,findings:[]}} : {review_contract_version:3,candidate_identity:identity,reviewed_files:files,findings:[]};
+run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>process.stdout.write(JSON.stringify(x)));
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git', '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', '-c', 'commit.gpgsign=false', '-C', str(repo), *a], text=True).strip()
+            git('init', '-b', 'main')
+            (repo / 'keep.go').write_text('package p\n')
+            git('add', 'keep.go')
+            git('commit', '-m', 'base')
+            (repo / 'pre_temp.go').write_text('package p\n// pred line 1\n// pred line 2\nfunc pred() {}\n')
+            git('add', 'pre_temp.go')
+            git('commit', '-m', 'pred')
+            git('branch', 'pred')
+            git('mv', 'pre_temp.go', 'moved_temp.go')
+            git('commit', '-m', 'rename')
+            bad = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), 'omit'], text=True))
+            self.assertEqual(bad['runner_mode'], 'incomplete')
+            self.assertIn('pre_temp.go', bad['report'])
+            good = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), 'cover'], text=True))
+            self.assertEqual(good['runner_mode'], 'canonical-six-angle')

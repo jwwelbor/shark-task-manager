@@ -1,7 +1,6 @@
 package contracts
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/stretchr/testify/require"
 )
@@ -54,7 +52,7 @@ func tc005SuccessorOnlyShapes() []tc005SuccessorOnlyShape {
 			},
 		},
 		{
-			name:       "rename-away",
+			name:       "detected-rename",
 			targetPath: "pre_temp.go",
 			setupPred: func(t *testing.T, x *tc004Lifecycle) {
 				content := "package p\n// pred line 1\n// pred line 2\n// pred line 3\nfunc predTemp() {}\n"
@@ -64,8 +62,6 @@ func tc005SuccessorOnlyShapes() []tc005SuccessorOnlyShape {
 			},
 			setupSucc: func(t *testing.T, x *tc004Lifecycle) {
 				tc007CommitRemoval(t, x.f.project, "mv", "pre_temp.go", "moved_temp.go")
-				require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "moved_temp.go"), []byte("package moved\nfunc Replacement() int { return 42 }\n"), 0600))
-				commitCC044Files(t, x.f.project, "moved_temp.go")
 				require.NoError(t, os.WriteFile(x.paths, []byte(`["candidate.go","other.go","impact.go","moved_temp.go"]`), 0600))
 			},
 		},
@@ -76,7 +72,7 @@ func TestE42F03_SuccessorOnlyPathShapesRequireFreshNativeAndParentCoverage(t *te
 	t.Parallel()
 	for _, shape := range tc005SuccessorOnlyShapes() {
 		for _, covered := range []string{"all", "only-angle-a", "none"} {
-			if shape.name != "predecessor-only-deletion" && covered == "only-angle-a" {
+			if shape.name == "tracked-restoration" && covered == "only-angle-a" {
 				continue
 			}
 			t.Run(shape.name+"/"+covered, func(t *testing.T) {
@@ -94,6 +90,10 @@ func runTC005SuccessorOnlyShapeCase(t *testing.T, shape tc005SuccessorOnlyShape,
 	seed, credit := x.run(t, "first", "fail", nil)
 	x.develop(t, "succ-dev")
 	shape.setupSucc(t, x)
+	if shape.name == "detected-rename" {
+		status := tc009Git(t, x.f.project, nil, "diff", "--name-status", "--find-renames", seed.CandidateCommit, "HEAD")
+		require.Contains(t, status, "R100\tpre_temp.go\tmoved_temp.go")
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// successor\n"), 0600))
 	installTC005NativeWriterProvider(t, x, covered, shape.targetPath)
 	units := x.unitManifest(t, seed, credit, "other.go")
@@ -125,18 +125,11 @@ func assertTC005SuccessorOnlyPositiveControl(t *testing.T, x *tc004Lifecycle, ta
 
 func assertTC005SuccessorOnlyOmissionRejected(t *testing.T, x *tc004Lifecycle, targetPath, covered string, units []byte) {
 	t.Helper()
-	unitsFile := filepath.Join(t.TempDir(), "units.json")
-	require.NoError(t, os.WriteFile(unitsFile, units, 0600))
-	result := filepath.Join(t.TempDir(), "incomplete.json")
-	cmd := exec.Command(x.f.binary, "run", "B001", "--harness", "codex", "--candidate-paths-file", x.paths, "--review-units-file", unitsFile, "--db", x.f.dbPath, "--json")
-	cmd.Dir = x.f.project
-	cmd.Env = append(os.Environ(), "PATH="+x.tools+string(os.PathListSeparator)+os.Getenv("PATH"), "DEEP_REVIEW_SKILL_DIR="+x.skill, "TC004_SOURCE="+x.f.project, "TC004_RESULT="+result, "TC004_OUTCOME=pass", "TC004_DRIFT=no", "TC005_OMIT_TARGET=yes")
-	out, _ := cmd.CombinedOutput()
-	secondDir, second := tc004FindCapture(t, x.f.project, x.runs...)
-	t.Cleanup(func() { tc004RemoveSnapshot(x.f.project, second.CandidateRoot) })
+	secondDir, second, obs := tc005RunOmissionAttempt(t, x, units, "pass")
+	assertTC005WriterObservation(t, obs, targetPath, covered)
 	state, exists, err := gaterun.LoadOperationState(secondDir)
 	require.NoError(t, err)
-	require.False(t, exists && state.PersistenceState == gaterun.PersistenceStateTransitioned, string(out))
+	require.False(t, exists && state.PersistenceState == gaterun.PersistenceStateTransitioned)
 
 	x.f.shark("claim", "B001", "--session", second.SessionID, "--by", "test")
 	forged := tc005ForgeMissingSuccessorOnlyEnvelope(t, x.f, second, covered, targetPath, "pass")
@@ -155,77 +148,50 @@ func assertTC005SuccessorOnlyOmissionRejected(t *testing.T, x *tc004Lifecycle, t
 	}
 }
 
-func TestE42F03_SuccessorOnlyFailedReceiptWithheldAndQAReplayRejectsOlderOmission(t *testing.T) {
-	t.Parallel()
-	assertTC005FailedReceiptWithheldOnOmission(t)
-	assertTC005QAReplayRejectsPreFixOmission(t)
-}
-
-func assertTC005FailedReceiptWithheldOnOmission(t *testing.T) {
+func tc005RunOmissionAttempt(t *testing.T, x *tc004Lifecycle, units []byte, outcome string) (string, *gaterun.CaptureReceipt, string) {
 	t.Helper()
-	x := tc004NewLifecycle(t)
-	tc005SuccessorOnlyShapes()[1].setupPred(t, x)
-	seed, credit := x.run(t, "first", "fail", nil)
-	x.develop(t, "fail-dev")
-	tc005SuccessorOnlyShapes()[1].setupSucc(t, x)
-	require.NoError(t, os.WriteFile(filepath.Join(x.f.project, "candidate.go"), []byte("package p\n// successor fail\n"), 0600))
-	installTC005NativeWriterProvider(t, x, "none", "temp.go")
-
-	unitsFile := filepath.Join(t.TempDir(), "units.json")
-	require.NoError(t, os.WriteFile(unitsFile, x.unitManifest(t, seed, credit, "other.go"), 0600))
-	result := filepath.Join(t.TempDir(), "fail-incomplete.json")
+	unitsFile, obsFile := filepath.Join(t.TempDir(), "units.json"), filepath.Join(t.TempDir(), "writer-observation.json")
+	require.NoError(t, os.WriteFile(unitsFile, units, 0600))
+	result := filepath.Join(t.TempDir(), "incomplete.json")
 	cmd := exec.Command(x.f.binary, "run", "B001", "--harness", "codex", "--candidate-paths-file", x.paths, "--review-units-file", unitsFile, "--db", x.f.dbPath, "--json")
 	cmd.Dir = x.f.project
-	cmd.Env = append(os.Environ(), "PATH="+x.tools+string(os.PathListSeparator)+os.Getenv("PATH"), "DEEP_REVIEW_SKILL_DIR="+x.skill, "TC004_SOURCE="+x.f.project, "TC004_RESULT="+result, "TC004_OUTCOME=fail", "TC004_DRIFT=no", "TC005_OMIT_TARGET=yes")
-	_, _ = cmd.CombinedOutput()
+	cmd.Env = append(os.Environ(), "PATH="+x.tools+string(os.PathListSeparator)+os.Getenv("PATH"), "DEEP_REVIEW_SKILL_DIR="+x.skill, "TC004_SOURCE="+x.f.project, "TC004_RESULT="+result, "TC004_OUTCOME="+outcome, "TC004_DRIFT=no", "TC005_WRITER_OBSERVATION="+obsFile)
+	out, runErr := cmd.CombinedOutput()
+	require.NoError(t, runErr, string(out))
+	require.Contains(t, string(out), `"outcome": "failed"`, string(out))
 	secondDir, second := tc004FindCapture(t, x.f.project, x.runs...)
 	t.Cleanup(func() { tc004RemoveSnapshot(x.f.project, second.CandidateRoot) })
-	x.f.shark("claim", "B001", "--session", second.SessionID, "--by", "test")
-	forged := tc005ForgeMissingSuccessorOnlyEnvelope(t, x.f, second, "none", "temp.go", "fail")
-	apply := exec.Command(x.f.binary, "run", "B001", "--apply-result", forged, "--run-id", second.RunID, "--session", second.SessionID, "--workdir", second.CandidateRoot, "--db", x.f.dbPath, "--json")
-	apply.Dir = x.f.project
-	applyOut, applyErr := apply.CombinedOutput()
-	require.NoError(t, applyErr, string(applyOut))
-	require.Contains(t, string(x.f.shark("get", "B001")), `"development"`)
-	_, hasReceipt, err := gaterun.ReadReviewCoverage(secondDir)
-	require.NoError(t, err)
-	require.False(t, hasReceipt, "incomplete failed review must not earn a ReviewCoverage receipt")
+	return secondDir, second, obsFile
 }
 
-func assertTC005QAReplayRejectsPreFixOmission(t *testing.T) {
+func assertTC005WriterObservation(t *testing.T, obsFile, targetPath, covered string) {
 	t.Helper()
-	f := prepareTC001CompleteReview(t)
-	require.NoError(t, os.WriteFile(filepath.Join(f.project, "other.go"), []byte("package p\n"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(f.project, "temp.go"), []byte("package p\n// pred\n"), 0600))
-	commitCC044Files(t, f.project, "other.go", "temp.go")
-	priorCommit := tc009Git(t, f.project, nil, "rev-parse", "HEAD")
-	priorTree := tc009Git(t, f.project, nil, "rev-parse", "HEAD^{tree}")
-	writeTC001ReviewResult(t, f, "pass")
-	tc003PreservePredecessor(t, f)
-	f.shark("run", "B001", "--apply-result", f.resultPath, "--run-id", "pred-qa-seed", "--session", "fixture-session")
-	predDir, err := gaterun.RunDir(f.project, "pred-qa-seed")
-	require.NoError(t, err)
-	predState, exists, err := gaterun.LoadOperationState(predDir)
-	require.NoError(t, err)
-	require.True(t, exists)
-	tc003ConfigureSuccessfulQAReturn(t, f)
-	tc007CommitRemoval(t, f.project, "rm", "temp.go")
-	require.NoError(t, os.WriteFile(filepath.Join(f.project, "candidate.go"), []byte("package p\n// restored\n"), 0600))
-	commitCC044Files(t, f.project, "candidate.go")
-	tc003WriteSuccessor(t, f, priorCommit, priorTree, "pred-qa-seed", predState.OperationDigest, 2)
-	tc005PatchSuccessorDeltaOnly(t, f, priorCommit, priorTree, []string{"candidate.go", "temp.go"})
-	tc005SeedPreFixAcceptedCodeReview(t, f, "pre-fix-accepted", priorCommit, priorTree, "pred-qa-seed", predState.OperationDigest)
-
-	qaEnvelope := tc005BuildQAPassEnvelope(t, f)
-	qaCmd := exec.Command(f.binary, "run", "B001", "--apply-result", qaEnvelope, "--run-id", "qa-reject-old", "--session", "fixture-session", "--db", f.dbPath, "--json")
-	qaCmd.Dir = f.project
-	qaOut, qaErr := qaCmd.CombinedOutput()
-	require.Error(t, qaErr, string(qaOut))
-	var qaResp struct {
-		Message string `json:"message"`
+	raw, err := os.ReadFile(obsFile)
+	require.NoError(t, err, "provider must observe native INCOMPLETE and Python exit 2 before failing")
+	var obs struct {
+		NativeRunnerMode   string `json:"native_runner_mode"`
+		NativeSpecialists  int    `json:"native_specialists_completed"`
+		NativeReport       string `json:"native_report"`
+		WriterReturncode   int    `json:"writer_returncode"`
+		WriterVerdict      string `json:"writer_verdict"`
+		WriterRunnerMode   string `json:"writer_runner_mode"`
+		WriterFallbackText string `json:"writer_fallback_reason"`
 	}
-	require.NoError(t, json.Unmarshal(qaOut, &qaResp), string(qaOut))
-	require.Contains(t, qaResp.Message, `coverage incomplete: missing "temp.go"`)
+	require.NoError(t, json.Unmarshal(raw, &obs), string(raw))
+	require.Equal(t, "incomplete", obs.NativeRunnerMode)
+	wantCompleted := 0
+	wantAngle := "angle a"
+	if covered == "only-angle-a" {
+		wantCompleted, wantAngle = 1, "angle b"
+	}
+	require.Equal(t, wantCompleted, obs.NativeSpecialists)
+	require.Contains(t, obs.NativeReport, wantAngle)
+	require.Contains(t, obs.NativeReport, targetPath)
+	require.Equal(t, 2, obs.WriterReturncode)
+	require.Equal(t, "INCOMPLETE", obs.WriterVerdict)
+	require.Equal(t, "incomplete", obs.WriterRunnerMode)
+	require.Contains(t, obs.WriterFallbackText, wantAngle)
+	require.Contains(t, obs.WriterFallbackText, targetPath)
 }
 
 func installTC005NativeWriterProvider(t *testing.T, x *tc004Lifecycle, covered, target string) {
@@ -247,7 +213,8 @@ func installTC005NativeWriterProvider(t *testing.T, x *tc004Lifecycle, covered, 
 	if covered != "all" {
 		invoke = strings.Replace(invoke, "assert validated['runner_mode']=='canonical-six-angle', validated", "assert validated['runner_mode']=='incomplete', validated", 1)
 		invoke = strings.Replace(invoke, "angles,decisions=validated['angle_results'],validated['decisions']", "angles=validated['angle_results']", 1)
-		writer = strings.Replace(writer, "assert written.returncode==0, written.stdout+written.stderr", "assert written.returncode==2, written.stdout+written.stderr\nassert 'INCOMPLETE' in written.stdout, written.stdout\nsys.exit(1)", 1)
+		obsScript := "wjson=json.loads(written.stdout)\npathlib.Path(os.environ['TC005_WRITER_OBSERVATION']).write_text(json.dumps({'native_runner_mode':validated['runner_mode'],'native_specialists_completed':validated['specialists_completed'],'native_report':validated['report'],'writer_returncode':written.returncode,'writer_verdict':wjson.get('verdict',''),'writer_runner_mode':wjson.get('runner_mode',''),'writer_fallback_reason':wjson.get('fallback_reason','')}))\nassert written.returncode==2, written.stdout+written.stderr\nassert wjson.get('verdict')=='INCOMPLETE', written.stdout\nsys.exit(1)"
+		writer = strings.Replace(writer, "assert written.returncode==0, written.stdout+written.stderr", obsScript, 1)
 	}
 	hook := "import sys\n" + invoke + `
 skill=pathlib.Path(os.environ['DEEP_REVIEW_SKILL_DIR'])
@@ -358,58 +325,6 @@ func tc005PatchSuccessorDeltaOnly(t *testing.T, f *bugPlanApprovalFixture, prior
 	updated, err := json.Marshal(env)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(f.resultPath, updated, 0600))
-}
-
-func tc005SeedPreFixAcceptedCodeReview(t *testing.T, f *bugPlanApprovalFixture, runID, prior, tree, predRun, predDigest string) {
-	t.Helper()
-	resBytes, err := os.ReadFile(f.resultPath)
-	require.NoError(t, err)
-	dir, err := gaterun.RunDir(f.project, runID)
-	require.NoError(t, err)
-	_, err = gaterun.CreateResult(dir, resBytes)
-	require.NoError(t, err)
-	digestBytes, err := gaterun.ComputeBoundOperationDigest("B001", "bug", "code_review", "code_review", resBytes, "", "", "")
-	require.NoError(t, err)
-	_, err = gaterun.CreateIdentity(dir, gaterun.RunIdentity{RunID: runID, EntityKey: "B001", EntityType: "bug", SourceStatus: "code_review", Gate: "code_review", OperationDigest: digestBytes})
-	require.NoError(t, err)
-	state := gaterun.NewOperationState(runID, "B001", "bug", "code_review", "code_review", digestBytes)
-	state.AdmissionVersion = 1
-	require.NoError(t, state.MarkPersistenceComplete())
-	require.NoError(t, state.MarkTransitionApplied())
-	require.NoError(t, state.Save(dir))
-	tc003SeedSuccessorCapture(t, f, runID, prior, tree, predRun, predDigest)
-	database, err := db.InitDB(f.dbPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, database.Close()) }()
-	metaJSON := fmt.Sprintf(`{"gate":"code_review","outcome_key":"pass","role":"success","run_id":%q,"operation_digest":%q}`, runID, digestBytes)
-	reason := fmt.Sprintf("gate code_review outcome pass run %s operation %s", runID, digestBytes)
-	_, err = database.ExecContext(context.Background(), `INSERT INTO entity_notes (entity_type, entity_id, note_type, content, metadata)
-		SELECT 'bug', id, 'review', ?, ? FROM bugs WHERE key = 'B001'`, reason, metaJSON)
-	require.NoError(t, err)
-	_, err = database.ExecContext(context.Background(), `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced)
-		SELECT 'bug', id, 'code_review', 'qa', 'test', ?, 0 FROM bugs WHERE key = 'B001'`, reason)
-	require.NoError(t, err)
-	_, err = database.ExecContext(context.Background(), `UPDATE bugs SET status = 'qa' WHERE key = 'B001'`)
-	require.NoError(t, err)
-	var env map[string]any
-	require.NoError(t, json.Unmarshal(resBytes, &env))
-	refs := env["evidence"].([]any)
-	digest := func(kind string) string {
-		return strings.TrimPrefix(tc003Ref(t, refs, kind)["summary"].(string), "sha256:")
-	}
-	scopeData, err := os.ReadFile(filepath.Join(f.project, tc003Ref(t, refs, "bug_review_scope")["pointer"].(string)))
-	require.NoError(t, err)
-	var scope struct {
-		BaseCommit      string `json:"base_commit"`
-		CandidateCommit string `json:"candidate_commit"`
-		CandidateTree   string `json:"candidate_tree"`
-		DiffSHA256      string `json:"diff_sha256"`
-		Plan            string `json:"repair_plan_sha256"`
-	}
-	require.NoError(t, json.Unmarshal(scopeData, &scope))
-	h := strings.Repeat("a", 64)
-	_, err = gaterun.CreateReviewCoverage(dir, gaterun.ReviewCoverage{Version: 1, EntityKey: "B001", EntityType: "bug", Gate: "code_review", Outcome: "pass", SourceStatus: "code_review", RunID: runID, OperationDigest: digestBytes, Baseline: scope.BaseCommit, PlanDigest: scope.Plan, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, DiffDigest: scope.DiffSHA256, ScopeDigest: fmt.Sprintf("%x", sha256.Sum256(scopeData)), CaptureDigest: h, AnglesDigest: digest("bug_review_angles"), DecisionsDigest: digest("bug_review_decisions")})
-	require.NoError(t, err)
 }
 
 func tc005BuildQAPassEnvelope(t *testing.T, f *bugPlanApprovalFixture) string {

@@ -99,6 +99,11 @@ func failedCoverageRecord(req gatepersist.Request, scope bugCandidateScope, scop
 	if err != nil {
 		return record, err
 	}
+	return failedCoverageRecordFromPackets(req, scope, scopeData, angles, decisions)
+}
+
+func failedCoverageRecordFromPackets(req gatepersist.Request, scope bugCandidateScope, scopeData, angles, decisions []byte) (gaterun.ReviewCoverage, error) {
+	var record gaterun.ReviewCoverage
 	var packet bugReviewDecisions
 	if err := decodeReviewJSON(decisions, &packet); err != nil || (packet.ReviewContractVersion != 2 && packet.ReviewContractVersion != 3) {
 		return record, fmt.Errorf("failed coverage requires current packet")
@@ -157,7 +162,7 @@ func verifyCoverageReceipt(ctx context.Context, req gatepersist.Request, success
 	// The immutable parent receipt attests that the complete predecessor was
 	// validated at its own gate. Re-read all bound artifacts here, but do not
 	// recursively re-admit unrelated units it carried in that earlier review.
-	current, err := coverageRecordFromEvidence(req)
+	current, err := coverageRecordFromEvidenceWithContext(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -168,6 +173,10 @@ func verifyCoverageReceipt(ctx context.Context, req gatepersist.Request, success
 }
 
 func coverageRecordFromEvidence(req gatepersist.Request) (gaterun.ReviewCoverage, error) {
+	return coverageRecordFromEvidenceWithContext(context.Background(), req)
+}
+
+func coverageRecordFromEvidenceWithContext(ctx context.Context, req gatepersist.Request) (gaterun.ReviewCoverage, error) {
 	var empty gaterun.ReviewCoverage
 	if _, _, err := readBugEvidence(req, "bug_review_report"); err != nil {
 		return empty, err
@@ -180,10 +189,14 @@ func coverageRecordFromEvidence(req gatepersist.Request) (gaterun.ReviewCoverage
 	if err := decodeReviewJSON(scopeData, &scope); err != nil {
 		return empty, err
 	}
-	if err := verifyReceiptSuccessorOnlyCoverage(req, scope); err != nil {
+	angles, decisions, err := readUnambiguousReviewPackets(req)
+	if err != nil {
 		return empty, err
 	}
-	return failedCoverageRecord(req, scope, scopeData)
+	if err := verifyReceiptSuccessorOnlyCoverageBytes(ctx, req, scope, angles); err != nil {
+		return empty, err
+	}
+	return failedCoverageRecordFromPackets(req, scope, scopeData, angles, decisions)
 }
 
 func (c *bugCredit) verifyFailedPredecessor(ctx context.Context, req gatepersist.Request, meta bugApprovalNote, entry *models.EntityHistory) error {

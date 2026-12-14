@@ -43,11 +43,9 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 		}
 	}
 	verify := credit.verifier(ctx, req, scope, proposed, capture)
+	effectiveChanged := successorChangedPaths(ctx, req, scope, delta)
 	manifest := pathSet(scope.ChangedFiles)
-	changed := map[string]bool{}
-	if delta != nil {
-		changed = pathSet(delta.ChangedFiles)
-	}
+	changed := pathSet(effectiveChanged)
 	reopened := make(map[string]bool)
 	for _, angle := range reviewAngleNames {
 		for _, path := range scope.ChangedFiles {
@@ -67,7 +65,7 @@ func evaluatePreview(ctx context.Context, req gatepersist.Request, scope bugCand
 	}
 	countPreviewPaths(result, scope.ChangedFiles)
 	result.ReopenedCount = len(reopened)
-	result.SuccessorOnlyPaths = successorOnlyPaths(scope.ChangedFiles, delta)
+	result.SuccessorOnlyPaths = successorOnlyPathsFromChanged(scope.ChangedFiles, effectiveChanged)
 	result.SuccessorOnlyCount = len(result.SuccessorOnlyPaths)
 }
 

@@ -1,10 +1,13 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 )
 
 func validateBugReviewAngles(data []byte, scope bugCandidateScope, decisions *bugReviewDecisionIndex, verdict string) error {
@@ -14,12 +17,16 @@ func validateBugReviewAngles(data []byte, scope bugCandidateScope, decisions *bu
 var reviewAngleNames = []string{"a", "b", "c", "d", "e", "f"}
 
 func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions *bugReviewDecisionIndex, verdict string, verify bugUnitVerifier) error {
+	return validateBugReviewAnglesWithContext(context.Background(), gatepersist.Request{}, data, scope, decisions, verdict, verify)
+}
+
+func validateBugReviewAnglesWithContext(ctx context.Context, req gatepersist.Request, data []byte, scope bugCandidateScope, decisions *bugReviewDecisionIndex, verdict string, verify bugUnitVerifier) error {
 	var angles map[string]bugAngle
 	listIssues, err := decodeReviewAnglesForGaps(data, &angles)
 	if err != nil {
 		return fmt.Errorf("six angle results are required: %w", err)
 	}
-	required, _, _ := requiredReviewPaths(scope)
+	required, _, _ := requiredReviewPathsForScope(ctx, req, scope)
 	matches := newBugAngleMatcher(angles, decisions)
 	issues := append(listIssues, missingAngleGaps(angles, required)...)
 	for _, name := range reviewAngleNames {
@@ -30,7 +37,7 @@ func validateBugReviewAnglesWith(data []byte, scope bugCandidateScope, decisions
 		if angle.ReviewContractVersion != decisions.version {
 			issues = appendAngleIssues(issues, name, fmt.Errorf("angle and decision review contract versions differ"))
 		}
-		if err := validateBugReviewAngle(name, angle, scope, matches, verdict, verify); err != nil {
+		if err := validateBugReviewAngleContext(ctx, req, name, angle, scope, matches, verdict, verify); err != nil {
 			issues = appendAngleIssues(issues, name, err)
 		}
 	}
@@ -182,12 +189,12 @@ func (m *bugAngleMatcher) checkRemaining() error {
 	return nil
 }
 
-func validateBugReviewAngle(name string, angle bugAngle, scope bugCandidateScope, matches *bugAngleMatcher, verdict string, verify bugUnitVerifier) error {
+func validateBugReviewAngleContext(ctx context.Context, req gatepersist.Request, name string, angle bugAngle, scope bugCandidateScope, matches *bugAngleMatcher, verdict string, verify bugUnitVerifier) error {
 	var identity error
 	if !angle.CandidateIdentity.matches(scope) {
 		identity = fmt.Errorf("candidate mismatch")
 	}
-	if err := errors.Join(identity, checkBugAngleCoverage(name, angle, scope, verify)); err != nil {
+	if err := errors.Join(identity, checkBugAngleCoverageWithContext(ctx, req, name, angle, scope, verify)); err != nil {
 		return err
 	}
 	if angle.Findings == nil {

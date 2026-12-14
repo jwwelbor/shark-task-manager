@@ -64,6 +64,14 @@ func (s *bugSourceSnapshot) UnmarshalJSON(data []byte) error {
 // verifyBugCandidate checks the reviewed tree against the current source, including
 // selected uncommitted files when the review used an isolated snapshot.
 func verifyBugCandidate(ctx context.Context, root string, data []byte) error {
+	return verifyBugCandidateScope(ctx, root, data, false)
+}
+
+func verifyRetainedBugCandidate(ctx context.Context, root string, data []byte) error {
+	return verifyBugCandidateScope(ctx, root, data, true)
+}
+
+func verifyBugCandidateScope(ctx context.Context, root string, data []byte, allowLegacyRenames bool) error {
 	gitProject, relativeProject, err := candidateRepository(ctx, root)
 	if err != nil {
 		return err
@@ -93,7 +101,7 @@ func verifyBugCandidate(ctx context.Context, root string, data []byte) error {
 		return err
 	}
 	if scope.SuccessorDelta != nil {
-		if err := validateSuccessorDelta(ctx, root, scope, run); err != nil {
+		if err := validateSuccessorDeltaMode(ctx, root, scope, allowLegacyRenames, run); err != nil {
 			return fmt.Errorf("invalid successor delta: %w", err)
 		}
 	}
@@ -106,6 +114,10 @@ func verifyBugCandidate(ctx context.Context, root string, data []byte) error {
 // The comparison is evidence about Git objects only. It does not identify a
 // parent receipt or establish eligibility to credit any previous inspection.
 func validateSuccessorDelta(ctx context.Context, root string, scope bugCandidateScope, run bugGitRunner) error {
+	return validateSuccessorDeltaMode(ctx, root, scope, false, run)
+}
+
+func validateSuccessorDeltaMode(ctx context.Context, root string, scope bugCandidateScope, allowLegacyRenames bool, run bugGitRunner) error {
 	var delta bugSuccessorDelta
 	if err := decodeStrict(scope.SuccessorDelta, &delta); err != nil {
 		return fmt.Errorf("decode predecessor comparison: %w", err)
@@ -141,7 +153,7 @@ func validateSuccessorDelta(ctx context.Context, root string, scope bugCandidate
 	if delta.ChangedFiles == nil {
 		return fmt.Errorf("missing predecessor comparison paths")
 	}
-	return matchBugChangedFiles(prior, scope.CandidateCommit, delta.ChangedFiles, run)
+	return matchBugSuccessorChangedFiles(prior, scope.CandidateCommit, delta.ChangedFiles, allowLegacyRenames, run)
 }
 
 func candidateRepository(ctx context.Context, root string) (string, string, error) {
@@ -219,8 +231,20 @@ func validateBugDiffManifest(scope bugCandidateScope, run bugGitRunner) error {
 	return nil
 }
 
+func matchBugSuccessorChangedFiles(start, end string, expected []string, allowLegacyRenames bool, run bugGitRunner) error {
+	err := matchBugChangedFilesWithFlags([]string{"diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", start, end}, expected, run)
+	if err == nil || !allowLegacyRenames {
+		return err
+	}
+	return matchBugChangedFiles(start, end, expected, run)
+}
+
 func matchBugChangedFiles(start, end string, expected []string, run bugGitRunner) error {
-	names, err := run("diff", "--name-only", "-z", start, end)
+	return matchBugChangedFilesWithFlags([]string{"diff", "--name-only", "-z", start, end}, expected, run)
+}
+
+func matchBugChangedFilesWithFlags(args []string, expected []string, run bugGitRunner) error {
+	names, err := run(args...)
 	if err != nil {
 		return err
 	}

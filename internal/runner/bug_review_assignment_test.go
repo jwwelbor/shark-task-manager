@@ -49,7 +49,7 @@ func TestTC004FrozenAssignmentsContainOnlyFreshPatchAndSuccessorDelta(t *testing
 	delta, err := json.Marshal(bugSuccessorDelta{PredecessorCommit: predecessor, ChangedFiles: reviewGitPaths{"fresh", "new-name"}})
 	require.NoError(t, err)
 	scope := bugCandidateScope{ProjectRoot: root, BaseCommit: base, CandidateCommit: candidate, ChangedFiles: reviewGitPaths{"carry", "fresh", "new-name"}, SuccessorDelta: delta}
-	preview := &ReviewPreview{RunID: "run", ScopeDigest: "digest", CandidateCommit: candidate, CarryUnits: map[string][]bugCarriedUnit{}}
+	preview := &ReviewPreview{RunID: "run", ScopeDigest: "digest", CandidateCommit: candidate, SuccessorOnlyPaths: []string{"old-name"}, SuccessorOnlyCount: 1, CarryUnits: map[string][]bugCarriedUnit{}}
 	for _, angle := range []string{"a", "b", "c", "d", "e", "f"} {
 		preview.Units = append(preview.Units, ReviewPreviewUnit{Path: "carry", Angle: angle, Disposition: "carried"}, ReviewPreviewUnit{Path: "fresh", Angle: angle, Disposition: "fresh"}, ReviewPreviewUnit{Path: "new-name", Angle: angle, Disposition: "fresh"})
 		preview.CarryUnits[angle] = []bugCarriedUnit{{Path: "carry"}}
@@ -58,6 +58,7 @@ func TestTC004FrozenAssignmentsContainOnlyFreshPatchAndSuccessorDelta(t *testing
 	require.NoError(t, err)
 	require.Equal(t, []string{"fresh", "new-name"}, assignments.Angles["a"].FreshPaths)
 	require.Equal(t, []string{"fresh", "new-name"}, assignments.Angles["a"].DeltaPaths)
+	require.Equal(t, []string{"old-name"}, assignments.Angles["a"].SuccessorOnlyPaths)
 	require.Equal(t, []string{"old-name"}, assignments.Angles["a"].DeltaContext)
 	countPreviewPaths(preview, scope.ChangedFiles)
 	require.Equal(t, 2, preview.FreshCount)

@@ -27,16 +27,18 @@ type reviewEvalTreesKey struct{}
 type reviewEvalRunKey struct{}
 
 type reviewEvalTreeCache struct {
-	mu    sync.Mutex
-	trees map[string]map[string]string
-	errs  map[string]error
+	mu      sync.Mutex
+	trees   map[string]map[string]string
+	errs    map[string]error
+	renames map[string]map[string]string
 }
 
 func newReviewEvaluation(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, reviewWorkEvaluationKey{}, uuid.NewString())
 	return context.WithValue(ctx, reviewEvalTreesKey{}, &reviewEvalTreeCache{
-		trees: map[string]map[string]string{},
-		errs:  map[string]error{},
+		trees:   map[string]map[string]string{},
+		errs:    map[string]error{},
+		renames: map[string]map[string]string{},
 	})
 }
 

@@ -331,6 +331,21 @@ class CaptureScopeTest(unittest.TestCase):
                 self.assertNotIn('successor_delta', full)
                 check_manifest(full, base, 'HEAD')
 
+            # Genuine R100 rename: baseline stays intact while successor_delta lists both endpoints.
+            (repo / 'pre_temp.go').write_text('package p\n// pred line 1\n// pred line 2\nfunc pred() {}\n')
+            git('add', 'pre_temp.go')
+            git('commit', '-m', 'add pre_temp')
+            pred = git('rev-parse', 'HEAD').decode().strip()
+            git('mv', 'pre_temp.go', 'moved_temp.go')
+            git('commit', '-m', 'rename pre_temp to moved_temp')
+            self.assertIn(b'R100\tpre_temp.go\tmoved_temp.go', git('diff', '--name-status', '-M', pred, 'HEAD'))
+            renamed_scope = capture(pred)
+            self.assertIn('moved_temp.go', renamed_scope['successor_delta']['changed_files'])
+            self.assertIn('pre_temp.go', renamed_scope['successor_delta']['changed_files'])
+            scope_file.write_text(json.dumps(renamed_scope))
+            result = subprocess.run(command, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_registered_runtime_worktree_is_excluded_but_other_files_are_not(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'repo'

@@ -2360,3 +2360,22 @@ class TC003PacketScopeTest(unittest.TestCase):
             bad_preview['review_assignments']['angles']['a']['successor_only_paths'] = []
             with self.assertRaisesRegex(ValueError, 'successor-only'):
                 review_assignments.verify_assignments(assign_scope, bad_preview, receipt, run_dir)
+
+            # Retained pre-fix R100 scope (omitting pre_temp.go from delta) still requires pre_temp.go.
+            (repo / 'pre_temp.go').write_text('package p\n// r100 pred line 1\n// r100 pred line 2\n')
+            git('add', 'pre_temp.go')
+            git('commit', '-m', 'pred rename source')
+            rpred = git('rev-parse', 'HEAD')
+            git('mv', 'pre_temp.go', 'moved_temp.go')
+            git('commit', '-m', 'r100 rename')
+            rcand = git('rev-parse', 'HEAD')
+            legacy_scope = {
+                'project_root': str(repo), 'base_commit': base, 'candidate_commit': rcand,
+                'candidate_tree': git('rev-parse', rcand + '^{tree}'), 'diff_sha256': 'd' * 64,
+                'changed_files': ['keep.go', 'moved_temp.go'],
+                'successor_delta': {'predecessor_commit': rpred, 'changed_files': ['moved_temp.go']},
+            }
+            self.assertEqual(adaptive_review._successor_only_paths(legacy_scope), ['pre_temp.go'])
+            with self.assertRaisesRegex(ValueError, 'pre_temp.go'):
+                adaptive_review._check_angle_coverage({'review_contract_version': 3, 'candidate_identity': {'commit': rcand, 'tree': legacy_scope['candidate_tree'], 'diff_sha256': 'd' * 64}, 'reviewed_files': ['keep.go', 'moved_temp.go'], 'findings': []}, legacy_scope)
+            adaptive_review._check_angle_coverage({'review_contract_version': 3, 'candidate_identity': {'commit': rcand, 'tree': legacy_scope['candidate_tree'], 'diff_sha256': 'd' * 64}, 'reviewed_files': ['keep.go', 'moved_temp.go', 'pre_temp.go'], 'findings': []}, legacy_scope)

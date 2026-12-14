@@ -1,12 +1,15 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 )
 
 var bugNegatedRefutation = regexp.MustCompile(`(?i)\bnot\s+refuted\b`)
@@ -199,11 +202,15 @@ func validBugDecisionShape(f bugReviewDecision) bool {
 }
 
 func (decisions *bugReviewDecisionIndex) validateCLI(scope bugCandidateScope) error {
+	return decisions.validateCLIContext(context.Background(), gatepersist.Request{}, scope)
+}
+
+func (decisions *bugReviewDecisionIndex) validateCLIContext(ctx context.Context, req gatepersist.Request, scope bugCandidateScope) error {
 	for key := range decisions.byFinding {
 		if key.Origin != "" && key.Origin != "single-reviewer" {
 			return fmt.Errorf("CLI review cannot supply angle or consolidator decision %q", key.Origin)
 		}
 	}
-	required, _, err := requiredReviewPaths(scope)
+	required, _, err := requiredReviewPathsForScope(ctx, req, scope)
 	return errors.Join(err, verifyDeclaredReviewPaths(decisions.reviewedFiles, required))
 }

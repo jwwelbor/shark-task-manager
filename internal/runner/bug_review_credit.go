@@ -80,8 +80,12 @@ func pathSet(paths []string) map[string]bool {
 // checkBugAngleCoverage keeps the legacy full-manifest rule for packets without
 // carried units and otherwise reconciles fresh and verified carried paths.
 func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope, verify bugUnitVerifier) error {
+	return checkBugAngleCoverageWithContext(context.Background(), gatepersist.Request{}, name, angle, scope, verify)
+}
+
+func checkBugAngleCoverageWithContext(ctx context.Context, req gatepersist.Request, name string, angle bugAngle, scope bugCandidateScope, verify bugUnitVerifier) error {
 	if len(angle.CarriedUnits) == 0 {
-		required, _, err := requiredReviewPaths(scope)
+		required, _, err := requiredReviewPathsForScope(ctx, req, scope)
 		return errors.Join(err, verifyDeclaredReviewPaths(angle.ReviewedFiles, required))
 	}
 	delta, err := decodeBugSuccessorDelta(scope)
@@ -96,7 +100,8 @@ func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope,
 	if err := verifyDeclaredReviewPaths(angle.ReviewedFiles, nil); err != nil {
 		issues = append(issues, err)
 	}
-	manifest, changed := pathSet(scope.ChangedFiles), pathSet(delta.ChangedFiles)
+	effectiveChanged := successorChangedPaths(ctx, req, scope, delta)
+	manifest, changed := pathSet(scope.ChangedFiles), pathSet(effectiveChanged)
 	fresh, carried := pathSet(angle.ReviewedFiles), make(map[string]bool, len(angle.CarriedUnits))
 	issues = append(issues, carriedCoverageIssues(name, angle.CarriedUnits, delta, manifest, changed, fresh, carried, verify)...)
 	for _, path := range scope.ChangedFiles {
@@ -104,7 +109,7 @@ func checkBugAngleCoverage(name string, angle bugAngle, scope bugCandidateScope,
 			issues = append(issues, reviewGap(path, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))))
 		}
 	}
-	for _, path := range successorOnlyPaths(scope.ChangedFiles, delta) {
+	for _, path := range successorOnlyPathsFromChanged(scope.ChangedFiles, effectiveChanged) {
 		if !fresh[path] {
 			issues = append(issues, reviewGap(path, fmt.Errorf("coverage incomplete: missing %s", quoteReviewGitPath(path))))
 		}

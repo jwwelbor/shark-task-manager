@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from review_diff import changed_paths, staging_commands, successor_delta
+from review_diff import changed_paths, rename_sources, staging_commands, successor_delta
 from source_inventory import source_inventory
 from safe_review_io import MAX_ARTIFACT_BYTES, read_review_file
 from review_status import filter_status, registered_worktrees, runtime_prefix, runtime_project, selection_overlaps_runtime, validate_index_flags
@@ -571,14 +571,32 @@ def _check_carried_unit(unit, delta, manifest, changed):
     return path
 
 
-def _successor_only_paths(scope):
+def _successor_changed_paths(scope):
     delta = scope.get("successor_delta")
     if not isinstance(delta, dict):
         return []
+    declared = [path for path in (delta.get("changed_files") or []) if isinstance(path, str)]
+    root = scope.get("project_root")
+    start_obj = delta.get("predecessor_tree") or delta.get("predecessor_commit")
+    end_obj = scope.get("candidate_tree") or scope.get("candidate_commit")
+    renames = {}
+    if (isinstance(root, str) and root and isinstance(start_obj, str) and _FINDING_OID_RE.fullmatch(start_obj)
+            and isinstance(end_obj, str) and _FINDING_OID_RE.fullmatch(end_obj) and Path(root).exists()):
+        renames = rename_sources(root, start_obj, end_obj)
+    seen, ordered = set(declared), list(declared)
+    for path in declared:
+        source = renames.get(path)
+        if source and source not in seen:
+            seen.add(source)
+            ordered.append(source)
+    return ordered
+
+
+def _successor_only_paths(scope):
     manifest = set(scope.get("changed_files") or [])
     seen, extra = set(), []
-    for path in delta.get("changed_files") or []:
-        if isinstance(path, str) and path not in manifest and path not in seen:
+    for path in _successor_changed_paths(scope):
+        if path not in manifest and path not in seen:
             seen.add(path)
             extra.append(path)
     return extra
@@ -600,7 +618,7 @@ def _check_angle_coverage(result, scope):
         raise ValueError("carried units require a captured successor delta")
     if result.get("cross_file_fresh") is not True:
         raise ValueError("carried units require a fresh cross-file inspection declaration")
-    manifest, changed, carried = set(scope["changed_files"]), set(delta.get("changed_files") or []), []
+    manifest, changed, carried = set(scope["changed_files"]), set(_successor_changed_paths(scope)), []
     for unit in units:
         carried.append(_check_carried_unit(unit, delta, manifest, changed))
     if len(set(carried)) != len(carried):

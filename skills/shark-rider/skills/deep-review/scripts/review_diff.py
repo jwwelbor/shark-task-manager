@@ -66,9 +66,36 @@ def _present_names(listed):
     return present
 
 
-def changed_paths(root, start, end):
-    names = _git(root, 'diff', '--name-only', '-z', start, end)
+def changed_paths(root, start, end, *, no_renames=False):
+    flags = ['--no-ext-diff', '--no-renames'] if no_renames else []
+    names = _git(root, 'diff', *flags, '--name-only', '-z', start, end)
     return [git_path_text(raw) for raw in names.split(b'\0') if raw]
+
+
+def rename_sources(root, start, end):
+    """Map detected rename destinations to original paths across frozen Git objects."""
+    try:
+        raw = _git(root, 'diff', '--no-ext-diff', '--name-status', '-z', '--find-renames', start, end)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, OutputLimitExceeded):
+        return {}
+    parts = raw.split(b'\0')[:-1] if raw.endswith(b'\0') else raw.split(b'\0')
+    result = {}
+    i = 0
+    while i < len(parts):
+        status = parts[i].decode('ascii', errors='replace')
+        i += 1
+        if i >= len(parts):
+            break
+        first = git_path_text(parts[i])
+        i += 1
+        if status.startswith(('R', 'C')):
+            if i >= len(parts):
+                break
+            destination = git_path_text(parts[i])
+            i += 1
+            if status.startswith('R'):
+                result[destination] = first
+    return result
 
 
 def successor_delta(root, base, predecessor, candidate, allow_siblings=False):
@@ -86,7 +113,7 @@ def successor_delta(root, base, predecessor, candidate, allow_siblings=False):
         return {
             'predecessor_commit': predecessor,
             'predecessor_tree': tree,
-            'changed_files': changed_paths(root, predecessor, candidate),
+            'changed_files': changed_paths(root, predecessor, candidate, no_renames=True),
             'diff_sha256': hashlib.sha256(patch).hexdigest(),
         }
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, OutputLimitExceeded):

@@ -121,7 +121,7 @@ func validateReviewRunnerEvidence(ctx context.Context, req gatepersist.Request, 
 		return nil, err
 	}
 	if !six {
-		if err := decisions.validateCLI(scope); err != nil {
+		if err := decisions.validateCLIContext(ctx, req, scope); err != nil {
 			return nil, err
 		}
 		return nil, resolveCurrentV3FindingPaths(ctx, req, scope, decisions, nil)
@@ -148,7 +148,7 @@ func verifyBugAngleArtifact(ctx context.Context, req gatepersist.Request, scope 
 	for _, angle := range angles {
 		units = append(units, angle.CarriedUnits...)
 	}
-	if err := validateBugReviewAnglesWith(data, scope, decisions, verdict, credit.verifier(ctx, req, scope, units)); err != nil {
+	if err := validateBugReviewAnglesWithContext(ctx, req, data, scope, decisions, verdict, credit.verifier(ctx, req, scope, units)); err != nil {
 		return err
 	}
 	if err := resolveCurrentV3FindingPaths(ctx, req, scope, decisions, angles); err != nil {

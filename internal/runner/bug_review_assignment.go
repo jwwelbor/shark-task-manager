@@ -83,7 +83,11 @@ func writeReviewAssignments(ctx context.Context, scope bugCandidateScope, previe
 	if err != nil {
 		return nil, err
 	}
-	extra := successorOnlyPaths(scope.ChangedFiles, delta)
+	var effectiveChanged []string
+	if delta != nil {
+		effectiveChanged = append(append([]string{}, delta.ChangedFiles...), renamedSourcePaths(delta.ChangedFiles, deltaRenames)...)
+	}
+	extra := successorOnlyPathsFromChanged(scope.ChangedFiles, effectiveChanged)
 	for _, angle := range reviewAngleNames {
 		fresh, changed, err := reviewAssignmentPaths(scope, preview, angle)
 		if err != nil {

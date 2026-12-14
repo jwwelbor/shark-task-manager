@@ -90,7 +90,7 @@ func verifyAcceptedCaptureSource(ctx context.Context, prior gatepersist.Request,
 		return fmt.Errorf("accepted capture binding unavailable")
 	}
 	sourceProject := filepath.Join(receipt.SourceRoot, scope.RuntimeProject)
-	if err := verifyBugCandidate(ctx, sourceProject, scopeData); err != nil {
+	if err := verifyRetainedBugCandidate(ctx, sourceProject, scopeData); err != nil {
 		return fmt.Errorf("accepted review source changed: %w", err)
 	}
 	return nil

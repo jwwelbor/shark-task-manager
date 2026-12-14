@@ -53,25 +53,116 @@ function validGitPath(path) {
     path.split('/').every(part => part !== '' && part !== '.' && part !== '..')
 }
 
+const FINDING_OID = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/
+
+function gitTimeoutMs() {
+  const raw = globalThis.process?.env?.SHARK_REVIEW_GIT_TIMEOUT
+  if (raw === undefined) return {seconds: 120, ms: 120000, error: ''}
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return {seconds: 0, ms: 0, error: 'SHARK_REVIEW_GIT_TIMEOUT must be a positive finite number'}
+  }
+  const seconds = Number(raw)
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return {seconds: 0, ms: 0, error: 'SHARK_REVIEW_GIT_TIMEOUT must be a positive finite number'}
+  }
+  return {seconds, ms: Math.max(1, Math.ceil(seconds * 1000)), error: ''}
+}
+
+async function loadGitRunner() {
+  if (input.git_runner_unavailable === true) return null
+  try {
+    return (await import('node:child_process')).spawnSync
+  } catch (error) {
+    if (error && ['ERR_MODULE_NOT_FOUND', 'ERR_UNKNOWN_BUILTIN_MODULE', 'MODULE_NOT_FOUND'].includes(error.code)) {
+      return null
+    }
+    throw error
+  }
+}
+
+function decodeWireGitPath(buf) {
+  const text = buf.toString('utf8')
+  if (Buffer.from(text, 'utf8').equals(buf)) return text
+  const parts = []
+  for (let i = 0; i < buf.length;) {
+    const b = buf[i]
+    if (b < 0x80) { parts.push(String.fromCodePoint(b)); i++; continue }
+    const len = (b & 0xE0) === 0xC0 ? 2 : (b & 0xF0) === 0xE0 ? 3 : (b & 0xF8) === 0xF0 ? 4 : 0
+    if (len && i + len <= buf.length) {
+      const slice = buf.subarray(i, i + len)
+      const decoded = slice.toString('utf8')
+      if (Buffer.from(decoded, 'utf8').equals(slice)) { parts.push(decoded); i += len; continue }
+    }
+    parts.push(String.fromCodePoint(0xDC00 + b))
+    i++
+  }
+  return parts.join('')
+}
+
 function listChangedFiles() {
   if (Array.isArray(changed_files) && changed_files.every(validGitPath)) return changed_files
   if (validGitPath(changed_files) && !changed_files.includes('\n')) return [changed_files]
   throw new Error('changed_files must be the captured JSON array of exact Git filenames')
 }
-function listSuccessorOnlyFiles(manifest) {
+
+async function successorRenameSources(delta) {
+  const startObj = delta && (delta.predecessor_tree || delta.predecessor_commit)
+  const endObj = candidate_tree || candidate_commit
+  if (!project_root || !FINDING_OID.test(String(startObj || '')) || !FINDING_OID.test(String(endObj || ''))) return new Map()
+  const deadline = gitTimeoutMs()
+  if (deadline.error) return new Map()
+  const spawnSync = await loadGitRunner()
+  if (!spawnSync) return new Map()
+  const args = ['-c', 'core.fsmonitor=false', '-C', project_root, 'diff', '--no-ext-diff', '--name-status', '-z', '--find-renames', startObj, endObj]
+  const res = spawnSync('git', args, {maxBuffer: 128 * 1024 * 1024, timeout: deadline.ms, killSignal: 'SIGKILL'})
+  if (res.error || res.status !== 0 || !res.stdout) return new Map()
+  const raw = res.stdout, tokens = []
+  for (let offset = 0; offset < raw.length;) {
+    const end = raw.indexOf(0, offset)
+    if (end < 0) break
+    tokens.push(raw.subarray(offset, end))
+    offset = end + 1
+  }
+  const renames = new Map()
+  for (let i = 0; i + 1 < tokens.length;) {
+    const status = tokens[i++].toString('ascii'), first = decodeWireGitPath(tokens[i++])
+    if ((status.startsWith('R') || status.startsWith('C')) && i < tokens.length) {
+      const destination = decodeWireGitPath(tokens[i++])
+      if (status.startsWith('R')) renames.set(destination, first)
+    }
+  }
+  return renames
+}
+
+async function resolveSuccessorChangedFiles() {
   const delta = input.successor_delta
   if (!delta) return []
   const raw = delta.changed_files === undefined ? [] : delta.changed_files
   if (!Array.isArray(raw) || !raw.every(validGitPath)) {
     throw new Error('successor_delta.changed_files must be an array of exact Git filenames')
   }
-  const inManifest = new Set(manifest)
-  return [...new Set(raw.filter(path => !inManifest.has(path)))]
+  const renames = await successorRenameSources(delta)
+  const seen = new Set(raw), ordered = [...raw]
+  for (const path of raw) {
+    const source = renames.get(path)
+    if (source && !seen.has(source)) {
+      seen.add(source)
+      ordered.push(source)
+    }
+  }
+  return ordered
 }
-let changedFiles, successorOnlyFiles
+
+function listSuccessorOnlyFiles(manifest, changed) {
+  if (!input.successor_delta) return []
+  const inManifest = new Set(manifest)
+  return [...new Set(changed.filter(path => !inManifest.has(path)))]
+}
+let changedFiles, effectiveSuccessorChangedFiles, successorOnlyFiles
 try {
   changedFiles = listChangedFiles()
-  successorOnlyFiles = listSuccessorOnlyFiles(changedFiles)
+  effectiveSuccessorChangedFiles = await resolveSuccessorChangedFiles()
+  successorOnlyFiles = listSuccessorOnlyFiles(changedFiles, effectiveSuccessorChangedFiles)
 } catch (error) {
   return {report: `INCOMPLETE: ${error.message}.`, runner_mode: 'incomplete', specialists_completed: 0,
     consolidator_completed: false, angle_results: null}
@@ -332,7 +423,7 @@ function angleCoverageError(result) {
   const delta = input.successor_delta
   if (!delta) return ['carried units require a captured successor delta', fileCoverageError(result.reviewed_files, successorOnlyFiles)].filter(Boolean).join('; ')
   const errors = result.cross_file_fresh === true ? [] : ['carried units require a fresh cross-file inspection declaration']
-  const manifest = new Set(changedFiles), changed = new Set(delta.changed_files || []), carried = new Set()
+  const manifest = new Set(changedFiles), changed = new Set(effectiveSuccessorChangedFiles), carried = new Set()
   for (const unit of units) {
     const error = carriedUnitError(unit, delta, manifest, changed) || (carried.has(unit.path) ? 'carried unit is duplicated' : '')
     if (error) errors.push(error)
@@ -360,8 +451,6 @@ function angleError(result) {
   return errors.concat(angleCoverageError(result) || []).join('; ')
 }
 
-const FINDING_OID = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/
-
 function wirePathHex(value) {
   const bytes = []
   for (const ch of value) {
@@ -370,19 +459,6 @@ function wirePathHex(value) {
     else bytes.push(...Buffer.from(ch, 'utf8'))
   }
   return Buffer.from(bytes).toString('hex')
-}
-
-function gitTimeoutMs() {
-  const raw = globalThis.process?.env?.SHARK_REVIEW_GIT_TIMEOUT
-  if (raw === undefined) return {seconds: 120, ms: 120000, error: ''}
-  if (typeof raw !== 'string' || !raw.trim()) {
-    return {seconds: 0, ms: 0, error: 'SHARK_REVIEW_GIT_TIMEOUT must be a positive finite number'}
-  }
-  const seconds = Number(raw)
-  if (!Number.isFinite(seconds) || seconds <= 0) {
-    return {seconds: 0, ms: 0, error: 'SHARK_REVIEW_GIT_TIMEOUT must be a positive finite number'}
-  }
-  return {seconds, ms: Math.max(1, Math.ceil(seconds * 1000)), error: ''}
 }
 
 function findingScopeTrees() {
@@ -398,18 +474,6 @@ function findingScopeTrees() {
     if (!trees.includes(pred)) trees.push(pred)
   }
   return trees
-}
-
-async function loadGitRunner() {
-  if (input.git_runner_unavailable === true) return null
-  try {
-    return (await import('node:child_process')).spawnSync
-  } catch (error) {
-    if (error && ['ERR_MODULE_NOT_FOUND', 'ERR_UNKNOWN_BUILTIN_MODULE', 'MODULE_NOT_FOUND'].includes(error.code)) {
-      return null
-    }
-    throw error
-  }
 }
 
 function gitSubprocessError(res, deadline, tree) {

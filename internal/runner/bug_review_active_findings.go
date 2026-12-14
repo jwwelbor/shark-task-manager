@@ -68,9 +68,9 @@ func (s *activeReviewFindings) requireUnaffected(unit bugCarriedUnit) error {
 	if s.unknown {
 		return s.unknownCause
 	}
-	targets := pathSet(append([]string{string(unit.Path)}, unit.Inputs...))
+	targets := uniqueOrderedPaths(append([]string{string(unit.Path)}, unit.Inputs...))
 	if s.bounded != nil {
-		for path := range targets {
+		for _, path := range targets {
 			if !s.bounded[path] {
 				return fmt.Errorf("review path %q is outside the bounded fresh scope", path)
 			}
@@ -84,12 +84,25 @@ func (s *activeReviewFindings) requireUnaffected(unit bugCarriedUnit) error {
 			}
 		}
 	}
-	for path := range targets {
+	for _, path := range targets {
 		if s.impactPaths[path] {
 			return fmt.Errorf("review finding affects %q", path)
 		}
 	}
 	return nil
+}
+
+func uniqueOrderedPaths(paths []string) []string {
+	seen := make(map[string]bool, len(paths))
+	ordered := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		ordered = append(ordered, path)
+	}
+	return ordered
 }
 
 func activeFindingAdditions(findings []bugReviewDecision) (map[activeFindingKey]bool, map[activeFindingKey]reviewGitPaths, error) {

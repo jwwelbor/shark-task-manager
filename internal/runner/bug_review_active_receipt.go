@@ -41,10 +41,10 @@ func activeReviewEventFromReceipt(ctx context.Context, req gatepersist.Request) 
 	if err := resolveV3PacketFindingPaths(ctx, req, pred.scope, packet.Findings, pred.angles); err != nil {
 		return event, err
 	}
-	return populateCompleteActiveReviewEvent(req, pred, packet.Findings)
+	return populateCompleteActiveReviewEvent(ctx, req, pred, packet.Findings)
 }
 
-func populateCompleteActiveReviewEvent(req gatepersist.Request, pred *bugPredecessor, findings []bugReviewDecision) (activeReviewEvent, error) {
+func populateCompleteActiveReviewEvent(ctx context.Context, req gatepersist.Request, pred *bugPredecessor, findings []bugReviewDecision) (activeReviewEvent, error) {
 	event := activeReviewEvent{
 		complete:      true,
 		findings:      findings,
@@ -55,7 +55,7 @@ func populateCompleteActiveReviewEvent(req gatepersist.Request, pred *bugPredece
 	for _, path := range pred.angles["a"].ReviewedFiles {
 		event.fresh[path] = allAnglesInspected(indexes, pred, path)
 	}
-	event.bounded = boundedFullFreshCoverage(req, pred, indexes)
+	event.bounded = boundedFullFreshCoverage(ctx, req, pred, indexes)
 	event.fullFresh = event.bounded != nil
 	if err := collectActiveAngleFindings(&event, pred); err != nil {
 		return activeReviewEvent{}, err
@@ -81,12 +81,12 @@ func collectActiveAngleFindings(event *activeReviewEvent, pred *bugPredecessor) 
 	return nil
 }
 
-func boundedFullFreshCoverage(req gatepersist.Request, pred *bugPredecessor, indexes map[*bugPredecessor]map[string]reviewInspectionIndex) map[string]bool {
+func boundedFullFreshCoverage(ctx context.Context, req gatepersist.Request, pred *bugPredecessor, indexes map[*bugPredecessor]map[string]reviewInspectionIndex) map[string]bool {
 	selected := boundedCaptureSelection(req, pred)
 	if selected == nil {
 		return nil
 	}
-	baseRequired, _, err := requiredReviewPaths(pred.scope)
+	baseRequired, _, err := requiredReviewPathsForScope(ctx, req, pred.scope)
 	if err != nil {
 		return nil
 	}

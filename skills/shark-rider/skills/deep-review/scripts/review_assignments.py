@@ -32,9 +32,10 @@ def _rename_sources(root, start, candidate):
     result = {}
     while parts:
         status, first, *parts = parts
-        if status.startswith('R'):
+        if status.startswith(('R', 'C')):
             destination, *parts = parts
-            result[destination] = first
+            if status.startswith('R'):
+                result[destination] = first
     return result
 
 
@@ -58,15 +59,16 @@ def verify_assignments(scope, preview, receipt, run_dir):
     manifest_set = set(manifest)
     delta = scope.get('successor_delta') or {}
     changed = delta.get('changed_files', [])
-    successor_only = list(dict.fromkeys(p for p in changed if p not in manifest_set))
-    if ('successor_only_paths' in preview and preview.get('successor_only_paths') != successor_only) or (
-        'successor_only_count' in preview and preview.get('successor_only_count') != len(successor_only)
-    ):
-        raise ValueError('preview successor-only paths differ')
     root, candidate = scope['project_root'], scope['candidate_commit']
     predecessor = delta.get('predecessor_commit', candidate)
     base_renames = _rename_sources(root, scope['base_commit'], candidate)
     delta_renames = _rename_sources(root, predecessor, candidate)
+    delta_context = _rename_context(changed, delta_renames)
+    successor_only = list(dict.fromkeys(p for p in [*changed, *delta_context] if p not in manifest_set))
+    if ('successor_only_paths' in preview and preview.get('successor_only_paths') != successor_only) or (
+        'successor_only_count' in preview and preview.get('successor_only_count') != len(successor_only)
+    ):
+        raise ValueError('preview successor-only paths differ')
     units, carries = preview['units'], preview['carry_units']
     angles = assignment['angles']
     if set(angles) != set('abcdef'):
@@ -85,7 +87,6 @@ def verify_assignments(scope, preview, receipt, run_dir):
         if item.get('successor_only_paths') != successor_only:
             raise ValueError('assignment successor-only paths differ')
         base_context = _rename_context(fresh, base_renames)
-        delta_context = _rename_context(changed, delta_renames)
         if item['base_context_paths'] != base_context or item['delta_context_paths'] != delta_context:
             raise ValueError('assignment rename context differs')
         base = _patch(root, scope['base_commit'], candidate, fresh + base_context)
