@@ -420,7 +420,6 @@ func finalizeNextAction(ctx context.Context, cache *nextAdapterCache, strategy e
 }
 
 func finishNextPrompt(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, resp NextResponse, vars map[string]string) (NextResponse, error) {
-	entityType, normalizedKey, currentStatus := resp.EntityType, resp.EntityKey, resp.Status
 	// Step 9: Auto-inline the agent body so the harness receives the agent
 	// persona / config alongside the action prompt. attachAgentBody runs
 	// the agent-body region through RenderAndLintAgentBody, which fails
@@ -432,7 +431,7 @@ func finishNextPrompt(ctx context.Context, cache *nextAdapterCache, strategy ent
 		return NextResponse{}, err
 	}
 	resp.Prompt = attached
-	resp.Prompt, err = enrichBugNextPrompt(ctx, cache, strategy, entityType, normalizedKey, currentStatus, resp.Prompt)
+	resp, err = enrichBugNextPrompt(ctx, cache, strategy, resp)
 	if err != nil {
 		return NextResponse{}, err
 	}
@@ -460,22 +459,25 @@ func validateBugNextWorkflow(cache *nextAdapterCache, strategy entityResolutionS
 	return nil
 }
 
-func enrichBugNextPrompt(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, entityType, key, status, prompt string) (string, error) {
+func enrichBugNextPrompt(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, resp NextResponse) (NextResponse, error) {
+	entityType, key, status, prompt := resp.EntityType, resp.EntityKey, resp.Status, resp.Prompt
 	if strategy.mode != nextResolutionMode || entityType != "bug" || cache.bugWorkflow == nil {
-		return prompt, nil
+		return resp, nil
 	}
 	prompt, err := bugParentProjectInstructions(ctx, prompt, cache.bugWorkingDir)
 	if err != nil {
-		return "", fmt.Errorf("resolve parent project for %s: %w", key, err)
+		return NextResponse{}, fmt.Errorf("resolve parent project for %s: %w", key, err)
 	}
+	resp.Prompt = prompt
 	if cache.bugWorkflow.GetResultContract("plan_review") != configworkflow.ResultContractGateResultV1 || cache.approvedBugPlan == nil || !runner.BugNeedsApprovedPlan(cache.bugWorkflow.ResolveAlias(status)) {
-		return prompt, nil
+		return resp, nil
 	}
 	plan, err := cache.approvedBugPlan(ctx, key, cache.bugWorkingDir)
 	if err != nil {
-		return "", fmt.Errorf("resolve approved plan for %s: %w", key, err)
+		return NextResponse{}, fmt.Errorf("resolve approved plan for %s: %w", key, err)
 	}
-	return runner.AppendApprovedBugPlan(prompt, plan), nil
+	resp.Prompt = runner.AppendApprovedBugPlan(prompt, plan)
+	return attachBugComparisonHandoff(ctx, cache, status, key, plan, resp)
 }
 
 // resolvedResultContract returns nextInfo's REQ-F-006 result_contract,

@@ -473,6 +473,9 @@ func reconstructSnapshotTree(scope bugCandidateScope, git bugGitWithEnv) (result
 func validateOrdinaryPredecessorAncestry(scope bugCandidateScope, prior string, run bugGitRunner) error {
 	if scope.Source == nil {
 		if _, err := run("merge-base", "--is-ancestor", prior, scope.CandidateCommit); err != nil {
+			if isSnapshotPredecessorAncestor(prior, scope.CandidateCommit, run) {
+				return nil
+			}
 			return fmt.Errorf("predecessor is not a candidate ancestor: %w", err)
 		}
 	}

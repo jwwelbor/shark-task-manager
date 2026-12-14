@@ -325,8 +325,13 @@ class CaptureScopeTest(unittest.TestCase):
             git('checkout', '-b', 'unrelated', base)
             git('commit', '--allow-empty', '-m', 'sibling')
             sibling = git('rev-parse', 'HEAD').decode().strip()
+            off_branch_snap = git('commit-tree', git('rev-parse', 'HEAD^{tree}').decode().strip(),
+                                  '-p', sibling, '-m', 'Shark isolated review snapshot v1').decode().strip()
             git('checkout', 'main')
-            for unavailable in [sibling, 'f' * 40]:
+            snap_parent = git('rev-parse', 'HEAD').decode().strip()
+            snap_predecessor = git('commit-tree', git('rev-parse', 'HEAD^{tree}').decode().strip(),
+                                   '-p', snap_parent, '-m', 'Shark isolated review snapshot v1').decode().strip()
+            for unavailable in [sibling, off_branch_snap, 'f' * 40]:
                 full = capture(unavailable)
                 self.assertNotIn('successor_delta', full)
                 check_manifest(full, base, 'HEAD')
@@ -345,6 +350,13 @@ class CaptureScopeTest(unittest.TestCase):
             scope_file.write_text(json.dumps(renamed_scope))
             result = subprocess.run(command, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            # Isolated review snapshot off an ancestor of HEAD is accepted without REVIEW_SOURCE_METADATA.
+            snap_scope = capture(snap_predecessor)
+            self.assertEqual(snap_scope['successor_delta']['predecessor_commit'], snap_predecessor)
+            scope_file.write_text(json.dumps(snap_scope))
+            snap_result = subprocess.run(command, capture_output=True)
+            self.assertEqual(snap_result.returncode, 0, snap_result.stdout + snap_result.stderr)
 
     def test_registered_runtime_worktree_is_excluded_but_other_files_are_not(self):
         with tempfile.TemporaryDirectory() as tmp:

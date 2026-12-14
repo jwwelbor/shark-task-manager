@@ -26,6 +26,37 @@ func approvedPlanForBug(ctx context.Context, key, workingDir string) (runner.App
 	return runner.ApprovedBugPlan(ctx, root, workingDir, key, notes, cli.GetEntityHistoryService(), wf.NormalizeStatus, runner.BugApprovalTargetResolver(wf))
 }
 
+func comparisonHandoffForBug(ctx context.Context, key, workingDir string, plan runner.ApprovedPlan) ([]string, error) {
+	root, err := cli.FindProjectRoot()
+	if err != nil {
+		return nil, fmt.Errorf("locate Shark project for comparison handoff: %w", err)
+	}
+	notes, err := cli.GetNoteService(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read comparison handoff notes: %w", err)
+	}
+	return runner.ResolveBugComparisonAnchors(ctx, root, workingDir, key, plan, notes, cli.GetEntityHistoryService(), cli.GetWorkflowService().ForLevel("bug"))
+}
+
+func attachBugComparisonHandoff(ctx context.Context, cache *nextAdapterCache, status, key string, plan runner.ApprovedPlan, resp NextResponse) (NextResponse, error) {
+	if cache.bugWorkflow.ResolveAlias(status) != "code_review" || cache.bugComparisonHandoff == nil {
+		return resp, nil
+	}
+	commits, err := cache.bugComparisonHandoff(ctx, key, cache.bugWorkingDir, plan)
+	if err != nil {
+		return NextResponse{}, fmt.Errorf("resolve comparison anchors for %s: %w", key, err)
+	}
+	if len(commits) == 0 {
+		return resp, nil
+	}
+	resp.ReviewPredecessorCommit = commits[0]
+	if len(commits) > 1 {
+		resp.ReviewAdditionalPredecessorCommits = commits[1:]
+	}
+	resp.Prompt = runner.AppendBugComparisonHandoff(resp.Prompt, commits)
+	return resp, nil
+}
+
 func bugParentProjectInstructions(ctx context.Context, prompt, workingDir string) (string, error) {
 	root, err := cli.FindProjectRoot()
 	if err != nil {

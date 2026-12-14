@@ -97,6 +97,20 @@ def rename_sources(root, start, end):
     return result
 
 
+def _verify_predecessor_ancestry(root, predecessor, candidate):
+    """Accept direct ancestors or isolated review snapshots branched off an ancestor."""
+    try:
+        _git(root, 'merge-base', '--is-ancestor', predecessor, candidate)
+        return
+    except subprocess.CalledProcessError:
+        subject = _git(root, 'log', '-1', '--format=%s', predecessor).decode('utf-8', 'replace').strip()
+        parents = _git(root, 'rev-list', '--parents', '-n', '1', predecessor).decode('ascii').split()
+        if subject == 'Shark isolated review snapshot v1' and len(parents) == 2:
+            _git(root, 'merge-base', '--is-ancestor', parents[1], candidate)
+            return
+        raise
+
+
 def _single_successor_delta(root, base, predecessor, candidate, allow_siblings=False):
     if not isinstance(predecessor, str) or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', predecessor):
         return None
@@ -105,7 +119,7 @@ def _single_successor_delta(root, base, predecessor, candidate, allow_siblings=F
             return None
         _git(root, 'merge-base', '--is-ancestor', base, predecessor)
         if not allow_siblings:
-            _git(root, 'merge-base', '--is-ancestor', predecessor, candidate)
+            _verify_predecessor_ancestry(root, predecessor, candidate)
         tree = _git(root, 'rev-parse', predecessor + '^{tree}').decode('ascii').strip()
         patch = _git(root, 'diff', '--no-ext-diff', '--binary', predecessor, candidate)
         return {

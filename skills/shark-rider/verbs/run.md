@@ -87,6 +87,16 @@ passes the verified preview to `write-report --carry-plan`, as the deep-review
 skill's Runner 2 describes. If preview validation fails, assign the full manifest fresh. If capture
 validation fails, stop that review without applying its evidence.
 
+When bug `code_review` dispatch omits `REVIEW_PARENT_CAPTURE_SCOPE` (full-fresh
+Rider host review without prelaunch parent capture or carry) and supplies
+`response.review_predecessor_commit` (and any `response.review_additional_predecessor_commits`,
+mirrored in the prompt), export `REVIEW_PREDECESSOR_COMMIT` (and comma-joined
+`REVIEW_ADDITIONAL_PREDECESSOR_COMMITS` when non-empty) alongside `REVIEW_BASE`
+and `REVIEW_PLAN_SHA256` before running `get_diff.sh` or `prepare_candidate.py`.
+Pass the resulting `successor_delta` (including `additional_predecessors`) into
+specialist/CLI dispatch and `write-report`, and inspect every `changed_files` and
+`successor_only_paths` entry fresh; carry remains disabled unless parent-owned.
+
 ## Roots vs collections
 
 - A specific key is worked by repeatedly calling `shark next <that-key> --json`.

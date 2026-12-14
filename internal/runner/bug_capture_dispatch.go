@@ -18,7 +18,7 @@ const maxCaptureManifestBytes = 2 * 1024 * 1024
 // source paths are guessed from Git or model-authored content.
 func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnStage, input DispatchInput) (spawnStage, DispatchInput, error) {
 	if !c.captureDispatchEnabled(stage) {
-		return stage, input, nil
+		return c.prepareComparisonOnlyDispatch(ctx, stage, input)
 	}
 	runID := gateStageRunID(stage.opts.RunID, stage.key, stage.stageN)
 	ctx = withReviewEvaluationRun(context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview"), runID)
@@ -208,4 +208,36 @@ func (c *RunController) previewOrFresh(ctx context.Context, stage spawnStage, ca
 		return fullFreshCapturePreview(ctx, stage, capture)
 	}
 	return preview, nil
+}
+
+func (c *RunController) prepareComparisonOnlyDispatch(ctx context.Context, stage spawnStage, input DispatchInput) (spawnStage, DispatchInput, error) {
+	if stage.opts.EntityType != "bug" || c.workflowSvc == nil || c.workflowSvc.ForLevel("bug").NormalizeStatus(stage.status) != "code_review" {
+		return stage, input, nil
+	}
+	credit := c.dispatchReviewCredit()
+	if c.approvedBugPlan == nil || credit == nil {
+		return stage, input, nil
+	}
+	source := stage.opts.WorkingDir
+	if source == "" {
+		source = stage.opts.ProjectRoot
+	}
+	plan, err := c.approvedBugPlan(ctx, stage.key, source)
+	if err != nil {
+		return stage, input, err
+	}
+	baseline, ok := acceptedBugReviewBaseline(plan.Evidence)
+	if !ok {
+		return stage, input, fmt.Errorf("capture requires approved review baseline")
+	}
+	runID := gateStageRunID(stage.opts.RunID, stage.key, stage.stageN)
+	ctx = withReviewEvaluationRun(context.WithValue(newReviewEvaluation(ctx), reviewWorkPhaseKey{}, "preview"), runID)
+	anchors, err := c.dispatchComparisonSeed(ctx, stage, baseline, source, nil, credit.beginEvaluation())
+	if err != nil {
+		return stage, input, err
+	}
+	commits := comparisonAnchorCommits(anchors)
+	input.Env = append(input.Env, ComparisonHandoffEnv(commits)...)
+	input.Instruction = AppendBugComparisonHandoff(input.Instruction, commits)
+	return stage, input, nil
 }

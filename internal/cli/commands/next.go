@@ -130,6 +130,12 @@ type NextResponse struct {
 	// other entity types and Questions without a pending responder.
 	CurrentResponder string `json:"current_responder,omitempty"`
 
+	// ReviewPredecessorCommit and ReviewAdditionalPredecessorCommits expose
+	// parent-verified comparison anchors for bug code_review when native
+	// parent capture is absent (Rider host full-fresh dispatch). Omitted otherwise.
+	ReviewPredecessorCommit            string   `json:"review_predecessor_commit,omitempty"`
+	ReviewAdditionalPredecessorCommits []string `json:"review_additional_predecessor_commits,omitempty"`
+
 	// selection is an unexported carrier used to return a hierarchy selection
 	// through the shared NextResponse type instead of the plain wire shape
 	// above: `shark plan` sets it for a one-level selection, and keyed

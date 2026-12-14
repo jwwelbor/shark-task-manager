@@ -37,16 +37,17 @@ type questionBlockChecker interface {
 // populated lazily on first use and reused for the remainder of the call.
 // Reset between top-level `shark next` calls (no cross-invocation caching).
 type nextAdapterCache struct {
-	entries          map[string]*nextAdapters
-	planOverlay      *planOverlay
-	previewValidator previewTransitionValidator
-	actionSvcRoot    action.ActionService
-	surfaceForks     bool
-	questionBlocker  questionBlockChecker
-	reworkStop       reworkStopChecker
-	bugWorkflow      *configworkflow.WorkflowConfig
-	approvedBugPlan  func(context.Context, string, string) (runner.ApprovedPlan, error)
-	bugWorkingDir    string
+	entries              map[string]*nextAdapters
+	planOverlay          *planOverlay
+	previewValidator     previewTransitionValidator
+	actionSvcRoot        action.ActionService
+	surfaceForks         bool
+	questionBlocker      questionBlockChecker
+	reworkStop           reworkStopChecker
+	bugWorkflow          *configworkflow.WorkflowConfig
+	approvedBugPlan      func(context.Context, string, string) (runner.ApprovedPlan, error)
+	bugComparisonHandoff func(context.Context, string, string, runner.ApprovedPlan) ([]string, error)
+	bugWorkingDir        string
 
 	// harnessResolver resolves harness identity per spec.md REQ-F-002's
 	// flag > claim > env > zero precedence (T-E34-F01-003/004). nil is a
@@ -76,14 +77,15 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 		return nil, fmt.Errorf("failed to initialize action service: %w", err)
 	}
 	return &nextAdapterCache{
-		entries:          make(map[string]*nextAdapters),
-		previewValidator: validatePlanTransition,
-		actionSvcRoot:    root,
-		questionBlocker:  cli.GetQuestionBlocker(),
-		reworkStop:       reworkStops,
-		bugWorkflow:      cli.GetWorkflowService().ForLevel("bug").GetWorkflow(),
-		approvedBugPlan:  approvedPlanForBug,
-		harnessResolver:  cli.GetHarnessResolver(),
+		entries:              make(map[string]*nextAdapters),
+		previewValidator:     validatePlanTransition,
+		actionSvcRoot:        root,
+		questionBlocker:      cli.GetQuestionBlocker(),
+		reworkStop:           reworkStops,
+		bugWorkflow:          cli.GetWorkflowService().ForLevel("bug").GetWorkflow(),
+		approvedBugPlan:      approvedPlanForBug,
+		bugComparisonHandoff: comparisonHandoffForBug,
+		harnessResolver:      cli.GetHarnessResolver(),
 	}, nil
 }
 
