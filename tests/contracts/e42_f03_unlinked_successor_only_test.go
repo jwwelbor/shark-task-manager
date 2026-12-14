@@ -31,7 +31,8 @@ func TestUnlinkedPredecessorStillEnforcesSuccessorOnlyRenameAndRestore(t *testin
 
 	rejectOmittedPreTempRound(t, x, x.unitManifest(t, first, coverage, "other.go"))
 	receipt, _ := x.run(t, "successor", "pass", x.unitManifest(t, first, coverage, "other.go"))
-	require.Equal(t, first.RunID, receipt.PredecessorRun)
+	require.Empty(t, receipt.PredecessorRun)
+	require.Equal(t, first.RunID, receipt.ComparisonRun)
 
 	preview := readSuccessorOnlyPreview(t, x.rounds["successor"].preview)
 	require.Zero(t, preview.CarriedCount)
@@ -62,7 +63,8 @@ func TestPlanChangeStillRequiresSuccessorOnlyRenameAndRestore(t *testing.T) {
 	prepareRenameAndRestoreCandidate(t, x, "plan-successor")
 
 	receipt, _ := x.run(t, "successor", "pass", x.unitManifest(t, first, coverage, "other.go"))
-	require.Equal(t, first.RunID, receipt.PredecessorRun)
+	require.Empty(t, receipt.PredecessorRun)
+	require.Equal(t, first.RunID, receipt.ComparisonRun)
 
 	preview := readSuccessorOnlyPreview(t, x.rounds["successor"].preview)
 	require.Zero(t, preview.CarriedCount)

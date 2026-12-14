@@ -103,7 +103,7 @@ func (c *RunController) dispatchPredecessorSeed(ctx context.Context, stage spawn
 		return nil
 	}
 	req := gatepersist.Request{RunDir: dir, RunID: gateStageRunID(stage.opts.RunID, stage.key, stage.stageN), Gate: "code_review", EntityKey: stage.key, EntityType: models.EntityTypeBug}
-	seed, err := credit.latestComparisonSeed(ctx, req, baseline)
+	seed, err := credit.latestReviewSeed(ctx, req, baseline, plan)
 	if err != nil || seed == nil || !seed.Snapshot {
 		return nil
 	}
@@ -111,6 +111,47 @@ func (c *RunController) dispatchPredecessorSeed(ctx context.Context, stage spawn
 		return nil
 	}
 	return seed
+}
+
+func (c *RunController) dispatchComparisonSeed(ctx context.Context, stage spawnStage, baseline, source string, credit *bugCredit) (*reviewPredecessorSeed, error) {
+	if credit == nil {
+		return nil, nil
+	}
+	runID := gateStageRunID(stage.opts.RunID, stage.key, stage.stageN)
+	dir, err := gaterun.RunDir(stage.opts.ProjectRoot, runID)
+	if err != nil {
+		return nil, err
+	}
+	req := gatepersist.Request{RunDir: dir, RunID: runID, Gate: "code_review", EntityKey: stage.key, EntityType: models.EntityTypeBug}
+	anchor, err := credit.latestComparisonAnchor(ctx, req, baseline)
+	if err != nil {
+		return nil, err
+	}
+	if !anchor.required || anchor.seed == nil {
+		return nil, nil
+	}
+	if err := verifyComparisonSource(ctx, source, anchor.seed); err != nil {
+		return nil, fmt.Errorf("%w: %w", errReviewComparisonUnverified, err)
+	}
+	return anchor.seed, nil
+}
+
+func verifyComparisonSource(ctx context.Context, source string, seed *reviewPredecessorSeed) error {
+	if seed.Snapshot {
+		return verifySeedSource(ctx, source, seed)
+	}
+	run := func(args ...string) ([]byte, error) {
+		return gitutil.Command(ctx, append([]string{"-c", "core.fsmonitor=false", "-C", source}, args...)...).Output()
+	}
+	if _, err := run("cat-file", "-e", seed.Commit+"^{commit}"); err != nil {
+		return err
+	}
+	head, err := run("rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	_, err = run("merge-base", "--is-ancestor", seed.Commit, strings.TrimSpace(string(head)))
+	return err
 }
 
 func verifySeedSource(ctx context.Context, source string, seed *reviewPredecessorSeed) error {

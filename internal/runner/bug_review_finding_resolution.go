@@ -161,7 +161,14 @@ func addReceiptPredecessorTree(req gatepersist.Request, seen map[string]bool, tr
 	if oid == "" {
 		oid = receipt.PredecessorCommit
 	}
-	return appendBoundTree(trees, seen, oid)
+	if err := appendBoundTree(trees, seen, oid); err != nil {
+		return err
+	}
+	compOID := receipt.ComparisonTree
+	if compOID == "" {
+		compOID = receipt.ComparisonCommit
+	}
+	return appendBoundTree(trees, seen, compOID)
 }
 
 func resolvePathsAgainstTrees(ctx context.Context, req gatepersist.Request, trees, unresolved []string) error {

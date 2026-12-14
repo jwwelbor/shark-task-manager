@@ -51,11 +51,14 @@ type bugCredit struct {
 	// historical QA replay; only earlier evidence is replayed. Zero means the
 	// interval runs to the latest history entry.
 	endID               int64
+	scoped              bool
 	historyIndex        *reviewHistoryIndex
 	historyIndexErr     error
 	activeHistory       *activeReviewFindings
 	activeHistoryErr    error
 	activeHistoryLoaded bool
+	comparisonState     *comparisonFoldState
+	comparisonErr       error
 }
 
 func decodeBugSuccessorDelta(scope bugCandidateScope) (*bugSuccessorDelta, error) {

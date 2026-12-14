@@ -37,15 +37,29 @@ func reuseParentCapture(ctx context.Context, req parentCaptureRequest, dir, sour
 	return result, true, nil
 }
 
-func retryPredecessorMatches(r *gaterun.CaptureReceipt, seed *reviewPredecessorSeed) bool {
-	if seed == nil {
-		return r.PredecessorRun == ""
+func retryPredecessorMatches(r *gaterun.CaptureReceipt, req parentCaptureRequest) bool {
+	if req.Predecessor == nil {
+		if r.PredecessorRun != "" {
+			return false
+		}
+	} else if !matchesCaptureSeed(r, req.Predecessor) {
+		return false
 	}
-	return matchesCaptureSeed(r, seed)
+	return retryComparisonMatches(r, effectiveCaptureComparison(req))
+}
+
+func retryComparisonMatches(r *gaterun.CaptureReceipt, comp *reviewPredecessorSeed) bool {
+	if comp == nil {
+		return r.ComparisonRun == "" && r.PredecessorRun == ""
+	}
+	if r.ComparisonRun != "" {
+		return r.ComparisonRun == comp.RunID && r.ComparisonOperation == comp.OperationDigest && r.ComparisonCommit == comp.Commit && r.ComparisonTree == comp.Tree && r.ComparisonSource == comp.SourceCommit
+	}
+	return matchesCaptureSeed(r, comp)
 }
 
 func retryCaptureIdentityMatches(r *gaterun.CaptureReceipt, req parentCaptureRequest, sourceRoot string) bool {
-	return r.SourceRoot == sourceRoot && r.RunID == req.RunID && r.EntityKey == req.EntityKey && r.SessionID == req.SessionID && r.Baseline == req.Baseline && r.PlanDigest == req.PlanDigest && r.SelectionExplicit == (req.PathsFile != "") && retryPredecessorMatches(r, req.Predecessor)
+	return r.SourceRoot == sourceRoot && r.RunID == req.RunID && r.EntityKey == req.EntityKey && r.SessionID == req.SessionID && r.Baseline == req.Baseline && r.PlanDigest == req.PlanDigest && r.SelectionExplicit == (req.PathsFile != "") && retryPredecessorMatches(r, req)
 }
 
 func loadRetryCaptureArtifacts(dir string) ([]byte, bugCandidateScope, error) {

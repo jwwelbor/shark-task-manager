@@ -77,6 +77,7 @@ func isFailedReview(req gatepersist.Request) bool {
 }
 
 func validateFailedCoverageReport(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, scopeData []byte, header, body string, credit *bugCredit) error {
+	credit = credit.beginEvaluation()
 	if err := validateBugReviewHeader(header, scope); err != nil {
 		return err
 	}
@@ -90,7 +91,10 @@ func validateFailedCoverageReport(ctx context.Context, req gatepersist.Request, 
 	if err != nil || !six {
 		return fmt.Errorf("failed coverage requires six complete angles")
 	}
-	return validateBugReviewArtifacts(ctx, req, scope, header, body, credit)
+	if err := validateBugReviewArtifacts(ctx, req, scope, header, body, credit); err != nil {
+		return err
+	}
+	return credit.requireExpectedComparison(ctx, req, scope)
 }
 
 func failedCoverageRecord(req gatepersist.Request, scope bugCandidateScope, scopeData []byte) (gaterun.ReviewCoverage, error) {
@@ -300,7 +304,11 @@ func prepareFailedReviewCoverage(ctx context.Context, req gatepersist.Request, n
 	if _, err := readBugReviewScope(ctx, req); err != nil {
 		return empty, err
 	}
-	credit := &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: bugOutcomeResolver(wf)}
+	var route bugOutcomeTarget
+	if wf != nil {
+		route = bugOutcomeResolver(wf)
+	}
+	credit := &bugCredit{notes: notes, history: history, normalize: normalize, resolve: resolve, route: route}
 	if isSuccessfulReview(req) {
 		return buildSuccessfulReviewCoverage(ctx, req, credit)
 	}

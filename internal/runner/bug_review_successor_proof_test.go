@@ -69,6 +69,15 @@ func TestSuccessorObligationsSingleLookupAndRenameReadPerValidation(t *testing.T
 	lines, err := os.ReadFile(countFile)
 	require.NoError(t, err)
 	require.Equal(t, 1, strings.Count(string(lines), "diff"))
+
+	assignCtx := newReviewEvaluation(context.Background())
+	assignPreview := &ReviewPreview{RunID: "assign-check", ScopeDigest: strings.Repeat("a", 64), Units: []ReviewPreviewUnit{}, Reviewers: []string{}, CarryUnits: map[string][]bugCarriedUnit{}}
+	require.NoError(t, evaluatePreview(assignCtx, req, scope, &bugCredit{}, nil, previewProposals{}, assignPreview, previewCapture{}, "fresh"))
+	_, err = writeReviewAssignments(assignCtx, scope, assignPreview, t.TempDir())
+	require.NoError(t, err)
+	assignCache := evalTreeCache(assignCtx)
+	require.NotNil(t, assignCache)
+	require.Equal(t, 2, assignCache.renameReads)
 }
 
 func TestLegacyRetainedFindRenamesCompatibleForRetryAndQA(t *testing.T) {

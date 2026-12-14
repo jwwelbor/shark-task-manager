@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"unicode/utf8"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
 )
@@ -69,30 +70,16 @@ func writeReviewAssignments(ctx context.Context, scope bugCandidateScope, previe
 	if err != nil {
 		return nil, err
 	}
-	baseRenames, err := reviewRenameSources(ctx, scope, scope.BaseCommit)
+	baseRenames, deltaRenames, start, extra, err := resolveAssignmentRenames(ctx, scope, delta)
 	if err != nil {
 		return nil, err
 	}
-	start := scope.CandidateCommit
-	if delta != nil {
-		start = delta.PredecessorCommit
-	}
-	deltaRenames, err := reviewRenameSources(ctx, scope, start)
-	if err != nil {
-		return nil, err
-	}
-	var effectiveChanged []string
-	if delta != nil {
-		effectiveChanged = append(append([]string{}, delta.ChangedFiles...), renamedSourcePaths(delta.ChangedFiles, deltaRenames)...)
-	}
-	extra := successorOnlyPathsFromChanged(scope.ChangedFiles, effectiveChanged)
 	for _, angle := range reviewAngleNames {
 		fresh, changed, err := reviewAssignmentPaths(scope, preview, angle)
 		if err != nil {
 			return nil, err
 		}
-		successorOnly := make([]string, len(extra))
-		copy(successorOnly, extra)
+		successorOnly := append([]string{}, extra...)
 		assignment := reviewAngleAssignment{FreshPaths: append([]string{}, fresh...), DeltaPaths: append([]string{}, changed...), SuccessorOnlyPaths: successorOnly, BaseContext: renamedSourcePaths(fresh, baseRenames), DeltaContext: renamedSourcePaths(changed, deltaRenames)}
 		assignment.BaseDiffPath, assignment.BaseDiffSHA256, err = writeAssignmentDiff(ctx, scope, dir, scope.BaseCommit, append(fresh, assignment.BaseContext...))
 		if err != nil {
@@ -107,13 +94,47 @@ func writeReviewAssignments(ctx context.Context, scope bugCandidateScope, previe
 	return result, nil
 }
 
-func reviewRenameSources(ctx context.Context, scope bugCandidateScope, start string) (map[string]string, error) {
-	args := []string{"-C", scope.ProjectRoot, "diff", "--no-ext-diff", "--name-status", "-z", "--find-renames", start, scope.CandidateCommit}
-	data, err := gitutil.Command(ctx, args...).Output()
+func resolveAssignmentRenames(ctx context.Context, scope bugCandidateScope, delta *bugSuccessorDelta) (map[string]string, map[string]string, string, []string, error) {
+	repo, err := resolveCachedRenameRepo(ctx, scope.ProjectRoot)
 	if err != nil {
-		return nil, fmt.Errorf("read frozen rename context: %w", err)
+		return nil, nil, "", nil, fmt.Errorf("read frozen rename context: %w", err)
 	}
-	return parseGitRenameStatus(data, true)
+	baseEnd := scope.CandidateCommit
+	if validGitHash(scope.CandidateTree) {
+		baseEnd = scope.CandidateTree
+	}
+	baseStart := scope.BaseCommit
+	baseRenames, err := cachedUTF8RenameSources(ctx, repo, baseStart, baseEnd)
+	if err != nil {
+		return nil, nil, "", nil, err
+	}
+	if delta == nil {
+		return baseRenames, map[string]string{}, scope.CandidateCommit, []string{}, nil
+	}
+	start := delta.PredecessorCommit
+	startObj, endObj := successorGitEndpoints(scope, delta)
+	if startObj == "" {
+		startObj, endObj = start, scope.CandidateCommit
+	}
+	deltaRenames, err := cachedUTF8RenameSources(ctx, repo, startObj, endObj)
+	if err != nil {
+		return nil, nil, "", nil, err
+	}
+	effectiveChanged := append(append([]string{}, delta.ChangedFiles...), renamedSourcePaths(delta.ChangedFiles, deltaRenames)...)
+	return baseRenames, deltaRenames, start, successorOnlyPathsFromChanged(scope.ChangedFiles, effectiveChanged), nil
+}
+
+func cachedUTF8RenameSources(ctx context.Context, repo, startObj, endObj string) (map[string]string, error) {
+	renames, err := readCachedRenameSources(ctx, repo, startObj, endObj)
+	if err != nil {
+		return nil, err
+	}
+	for dest, src := range renames {
+		if !utf8.ValidString(src) || !utf8.ValidString(dest) {
+			return nil, fmt.Errorf("rename source is not valid UTF-8")
+		}
+	}
+	return renames, nil
 }
 
 func renamedSourcePaths(paths []string, renames map[string]string) []string {

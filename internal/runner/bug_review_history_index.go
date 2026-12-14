@@ -28,13 +28,26 @@ type reviewIndexedSummary struct {
 	value bugIntervalSummary
 }
 
+func (c *bugCredit) beginEvaluation() *bugCredit {
+	if c == nil || c.scoped {
+		return c
+	}
+	local := *c
+	local.scoped = true
+	local.historyIndex, local.historyIndexErr = nil, nil
+	local.activeHistory, local.activeHistoryErr, local.activeHistoryLoaded = nil, nil, false
+	local.comparisonState, local.comparisonErr = nil, nil
+	return &local
+}
+
 func (c *bugCredit) evaluationCredit(preloaded bool) *bugCredit {
-	if preloaded {
+	if preloaded || c.scoped {
 		return c
 	}
 	local := *c
 	local.historyIndex, local.historyIndexErr = nil, nil
 	local.activeHistory, local.activeHistoryErr, local.activeHistoryLoaded = nil, nil, false
+	local.comparisonState, local.comparisonErr = nil, nil
 	return &local
 }
 

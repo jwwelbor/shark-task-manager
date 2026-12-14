@@ -22,16 +22,19 @@ type activeReviewEvent struct {
 }
 
 type activeReviewFindings struct {
-	impacts      map[activeFindingKey]reviewGitPaths
-	impactPaths  map[string]bool
-	unknown      bool
-	unknownCause error
-	bounded      map[string]bool
-	latest       *reviewPredecessorSeed
-	latestRun    string // run and operation of the latest applied review event
-	latestOp     string
-	latestAt     int64
-	forced       int64
+	impacts            map[activeFindingKey]reviewGitPaths
+	impactPaths        map[string]bool
+	unknown            bool
+	unknownCause       error
+	bounded            map[string]bool
+	latest             *reviewPredecessorSeed
+	latestRun          string // run and operation of the latest applied review event
+	latestOp           string
+	latestAt           int64
+	forced             int64
+	comparisonRequired bool
+	comparisonSeed     *reviewPredecessorSeed
+	comparisonErr      error
 }
 
 func newActiveReviewFindings() *activeReviewFindings {

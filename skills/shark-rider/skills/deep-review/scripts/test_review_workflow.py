@@ -608,11 +608,19 @@ run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>proc
 const fs = require('fs'), cp = require('child_process');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const run = new (Object.getPrototypeOf(async function(){}).constructor)('args','phase','parallel','agent','log',src.slice(src.indexOf('// ─── Args')));
-const repo = process.argv[2], pred = process.argv[3], plan = 'a'.repeat(64);
+const repo = process.argv[2], pred = process.argv[3], mode = process.argv[4], plan = 'a'.repeat(64);
 const git = (...a) => cp.execFileSync('git', ['-C',repo,...a], {encoding:'utf8'}).trim();
 const base=git('rev-parse','main'), commit=git('rev-parse','HEAD'), tree=git('rev-parse','HEAD^{tree}');
-const args={diff_path:'d',skill_dir:'s',project_root:repo,base_commit:base,candidate_commit:commit,candidate_tree:tree,diff_sha256:'d',repair_plan_sha256:plan,changed_files:['keep.go','moved_temp.go'],entity_type:'bug',git_runner_unavailable:process.argv[4]==='no-git',successor_delta:{predecessor_commit:pred,changed_files:['moved_temp.go']},repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]}};
-run(args,()=>{},()=>Promise.resolve([]),async()=>({}),()=>{}).then(x=>process.stdout.write(JSON.stringify(x)));
+const identity={commit,tree,diff_sha256:'d',repair_plan_sha256:plan};
+const files=mode==='cover'?['keep.go','moved_temp.go','pre_temp.go']:['keep.go','moved_temp.go'];
+let agentCalls = 0;
+const args={diff_path:'d',skill_dir:'s',project_root:repo,base_commit:base,candidate_commit:commit,candidate_tree:tree,diff_sha256:'d',repair_plan_sha256:plan,changed_files:['keep.go','moved_temp.go'],entity_type:'bug',git_runner_unavailable:mode==='no-git',successor_delta:{predecessor_commit:pred,changed_files:['moved_temp.go']},repair_context:{plan:'p',plan_revision:'sha256:'+plan,research:'r',coverage:'c',prior_findings:[]}};
+const agent=async (_,opt)=>{
+  agentCalls++;
+  if (opt.label==='consolidator') return {report:'Scope: all changed files and related callers were inspected. Findings: none after careful verification. VERDICT: PASS',decisions:{review_contract_version:3,candidate_identity:identity,findings:[]}};
+  return {review_contract_version:3,candidate_identity:identity,reviewed_files:files,findings:[]};
+};
+run(args,()=>{},tasks=>Promise.all(tasks.map(f=>f())),agent,()=>{}).then(x=>process.stdout.write(JSON.stringify({...x,agent_calls:agentCalls})));
 '''
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / 'repo'
@@ -623,11 +631,20 @@ run(args,()=>{},()=>Promise.resolve([]),async()=>({}),()=>{}).then(x=>process.st
             (repo / 'keep.go').write_text('package p\n')
             git('add', 'keep.go')
             git('commit', '-m', 'base')
-            git('mv', 'keep.go', 'moved_temp.go')
+            (repo / 'pre_temp.go').write_text('package p\n// pred line 1\n// pred line 2\nfunc pred() {}\n')
+            git('add', 'pre_temp.go')
+            git('commit', '-m', 'pred')
+            pred = git('rev-parse', 'HEAD')
+            git('mv', 'pre_temp.go', 'moved_temp.go')
             git('commit', '-m', 'rename')
+            control = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), pred, 'cover'], text=True))
+            self.assertEqual(control['runner_mode'], 'canonical-six-angle')
+            self.assertEqual(control['agent_calls'], 7)
             missing = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), 'deadbeef' * 5, 'git'], text=True))
             self.assertEqual(missing['runner_mode'], 'incomplete')
-            self.assertIn('INCOMPLETE:', missing['report'])
-            no_runner = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), git('rev-parse', 'HEAD^'), 'no-git'], text=True))
+            self.assertIn('unable to inspect successor rename history', missing['report'])
+            self.assertEqual(missing['agent_calls'], 0)
+            no_runner = json.loads(subprocess.check_output(['node', '-e', harness, str(SCRIPT), str(repo), pred, 'no-git'], text=True))
             self.assertEqual(no_runner['runner_mode'], 'incomplete')
-            self.assertIn('git runner unavailable', no_runner['report'])
+            self.assertIn('git runner unavailable for successor rename inspection', no_runner['report'])
+            self.assertEqual(no_runner['agent_calls'], 0)

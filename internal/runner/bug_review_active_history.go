@@ -28,6 +28,9 @@ func (c *bugCredit) activeFindingHistory(ctx context.Context, req gatepersist.Re
 	}
 	c.activeHistoryLoaded = true
 	c.activeHistory, c.activeHistoryErr = c.loadActiveFindingHistory(ctx, req)
+	if c.activeHistoryErr != nil && c.comparisonState == nil {
+		c.comparisonErr = c.activeHistoryErr
+	}
 	return c.activeHistory, c.activeHistoryErr
 }
 
@@ -79,33 +82,66 @@ func (c *bugCredit) foldActiveHistory(ctx context.Context, b activeHistoryContex
 	var events []orderedActiveReviewEvent
 	seenHistory := map[int64]bool{}
 	var lastHistory int64
+	comp := &comparisonFoldState{seen: map[int64]bool{}}
 	for _, note := range notes {
-		if !inNoteInterval(note, b.first) {
-			continue
-		}
-		summary, isSummary, err := parseActiveHistorySummary(note)
+		stop, err := c.foldActiveNote(ctx, b, note, &events, seenHistory, &lastHistory, comp)
 		if err != nil {
 			return nil, err
 		}
-		if !isSummary {
-			continue
+		if stop {
+			break
 		}
-		event, entry, applied, err := c.activeHistorySummary(ctx, b, note, summary)
-		if err != nil {
-			return nil, err
-		}
-		if !applied {
-			continue
-		}
-		lastHistory, err = updateActiveHistoryOrder(entry, lastHistory, seenHistory)
-		if err != nil {
-			return nil, err
-		}
-		// A review without its own transition keeps the last applied position.
-		event.position = lastHistory
-		events = append(events, orderedActiveReviewEvent{order: note.ID, run: summary.RunID, digest: summary.Digest, event: event})
 	}
-	forced, err := c.activeHistoryCompleteness(b, seenHistory)
+	return c.finishActiveHistory(b, seenHistory, events, comp)
+}
+
+func (c *bugCredit) foldActiveNote(ctx context.Context, b activeHistoryContext, note *models.EntityNote, events *[]orderedActiveReviewEvent, seen map[int64]bool, lastHistory *int64, comp *comparisonFoldState) (bool, error) {
+	if note == nil || note.Metadata == nil {
+		return false, nil
+	}
+	summary, isSummary, err := parseActiveHistorySummary(note)
+	if err != nil || !isSummary {
+		return false, err
+	}
+	if b.req.RunID != "" && summary.RunID == b.req.RunID {
+		markSelfTransitionSeen(b, summary, seen)
+		return true, nil
+	}
+	if !inNoteInterval(note, b.first) {
+		return false, c.stepPreResumeComparisonNote(ctx, b, note, summary, comp)
+	}
+	return false, c.foldIntervalSummary(ctx, b, note, summary, events, seen, lastHistory, comp)
+}
+
+func (c *bugCredit) foldIntervalSummary(ctx context.Context, b activeHistoryContext, note *models.EntityNote, summary bugIntervalSummary, events *[]orderedActiveReviewEvent, seen map[int64]bool, lastHistory *int64, comp *comparisonFoldState) error {
+	step, applied, err := c.activeHistorySummaryStep(ctx, b, note, summary)
+	if err != nil || !applied {
+		return err
+	}
+	*lastHistory, err = updateActiveHistoryOrder(step.entry, *lastHistory, seen)
+	if err != nil {
+		return err
+	}
+	comp.recordHistoryEntry(step.entry)
+	if summary.Gate == "code_review" {
+		c.recordComparisonFromAppliedReview(ctx, b.req, summary, step.entry, step.state, step.event, comp)
+	}
+	// A review without its own transition keeps the last applied position.
+	step.event.position = *lastHistory
+	*events = append(*events, orderedActiveReviewEvent{order: note.ID, run: summary.RunID, digest: summary.Digest, event: step.event})
+	return nil
+}
+
+type activeSummaryStep struct {
+	event activeReviewEvent
+	entry *models.EntityHistory
+	state *gaterun.OperationState
+}
+
+func (c *bugCredit) finishActiveHistory(b activeHistoryContext, seen map[int64]bool, events []orderedActiveReviewEvent, comp *comparisonFoldState) (*activeReviewFindings, error) {
+	c.comparisonState = comp
+	c.comparisonErr = c.comparisonHistoryCompleteness(b, seen, comp)
+	forced, err := c.activeHistoryCompleteness(b, seen)
 	if err != nil {
 		return nil, err
 	}
@@ -114,39 +150,49 @@ func (c *bugCredit) foldActiveHistory(ctx context.Context, b activeHistoryContex
 		return nil, err
 	}
 	state.forced = forced
+	state.comparisonRequired = comp.required
+	state.comparisonSeed = comp.seed
+	state.comparisonErr = comp.err
 	return state, nil
 }
 
-func (c *bugCredit) activeHistorySummary(ctx context.Context, b activeHistoryContext, note *models.EntityNote, summary bugIntervalSummary) (activeReviewEvent, *models.EntityHistory, bool, error) {
+func markSelfTransitionSeen(b activeHistoryContext, summary bugIntervalSummary, seen map[int64]bool) {
+	reason := gatepersist.BoundTransitionReason(summary.Gate, summary.Outcome, summary.RunID, summary.Digest)
+	if entry, err := activeHistoryTransition(b.index.byReason[reason], summary); err == nil && entry != nil {
+		seen[entry.ID] = true
+	}
+}
+
+func (c *bugCredit) activeHistorySummaryStep(ctx context.Context, b activeHistoryContext, note *models.EntityNote, summary bugIntervalSummary) (activeSummaryStep, bool, error) {
 	state, err := activeHistoryState(b.req, summary)
 	if err != nil {
-		return activeReviewEvent{}, nil, false, err
+		return activeSummaryStep{}, false, err
 	}
 	applied, err := activeHistoryApplied(state)
 	if err != nil || !applied {
-		return activeReviewEvent{}, nil, false, err
+		return activeSummaryStep{}, false, err
 	}
 	reason := gatepersist.BoundTransitionReason(summary.Gate, summary.Outcome, summary.RunID, summary.Digest)
 	match, err := activeHistoryTransition(b.index.byReason[reason], summary)
 	if err != nil {
-		return activeReviewEvent{}, nil, false, err
+		return activeSummaryStep{}, false, err
 	}
 	if match != nil {
 		// Applied at or after the accepted review: unapplied at admission.
 		if c.endID != 0 && match.ID >= c.endID {
-			return activeReviewEvent{}, nil, false, nil
+			return activeSummaryStep{}, false, nil
 		}
 		if match.ID <= b.lower {
-			return activeReviewEvent{}, nil, false, fmt.Errorf("gate summary outside review interval")
+			return activeSummaryStep{}, false, fmt.Errorf("gate summary outside review interval")
 		}
 		event, err := c.activeReviewBoundEvent(ctx, b.req, match, b.notes)
-		return event, match, true, err
+		return activeSummaryStep{event: event, entry: match, state: state}, true, err
 	}
 	if c.appliedAfterAccepted(reason) {
-		return activeReviewEvent{}, nil, false, nil
+		return activeSummaryStep{}, false, nil
 	}
 	event, err := c.activeReviewNoTransition(ctx, b.req, summary, note, state)
-	return event, nil, true, err
+	return activeSummaryStep{event: event, state: state}, true, err
 }
 
 // activeHistoryCompleteness returns the latest forced transition in the

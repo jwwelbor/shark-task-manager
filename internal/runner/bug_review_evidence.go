@@ -55,6 +55,7 @@ func (id bugReviewIdentity) matches(scope bugCandidateScope) bool {
 
 // verifyBugReviewEvidence validates retained review artifacts without judging their substantive quality.
 func verifyBugReviewEvidence(ctx context.Context, req gatepersist.Request, credit *bugCredit) error {
+	credit = credit.beginEvaluation()
 	_, scopeData, err := readBugEvidence(req, "bug_review_scope")
 	if err != nil {
 		return err
@@ -81,7 +82,10 @@ func verifyBugReviewEvidence(ctx context.Context, req gatepersist.Request, credi
 	if err := validateBugReviewBody(header, body); err != nil {
 		return err
 	}
-	return validateBugReviewArtifacts(ctx, req, scope, header, body, credit)
+	if err := validateBugReviewArtifacts(ctx, req, scope, header, body, credit); err != nil {
+		return err
+	}
+	return credit.requireExpectedComparison(ctx, req, scope)
 }
 
 func validateBugReviewArtifacts(ctx context.Context, req gatepersist.Request, scope bugCandidateScope, header, body string, credit *bugCredit) error {

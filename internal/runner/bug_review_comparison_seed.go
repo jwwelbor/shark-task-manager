@@ -1,10 +1,10 @@
 package runner
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"sort"
+	"path/filepath"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
@@ -12,66 +12,153 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
+var errReviewComparisonUnverified = errors.New("required predecessor comparison could not be verified")
+
+type comparisonAnchor struct {
+	required bool
+	seed     *reviewPredecessorSeed
+}
+
 type comparisonFoldState struct {
-	last     int64
-	seen     map[int64]bool
-	latest   *reviewPredecessorSeed
-	latestAt int64
+	last           int64
+	firstHistoryID int64
+	seen           map[int64]bool
+	required       bool
+	seed           *reviewPredecessorSeed
+	err            error
 }
 
-// latestComparisonSeed locates the latest applied code review predecessor
-// with verified coverage or capture evidence for successor-only scoping,
-// independent of carry eligibility (such as unlinked findings, plan changes on
-// the same baseline, or rework resume markers). Forced transitions still void
-// any predecessor they postdate.
-func (c *bugCredit) latestComparisonSeed(ctx context.Context, req gatepersist.Request, baseline string) (*reviewPredecessorSeed, error) {
-	index, err := c.reviewHistory(ctx, req)
-	if err != nil {
-		return nil, err
+func (s *comparisonFoldState) recordHistoryEntry(entry *models.EntityHistory) {
+	if entry == nil {
+		return
 	}
-	lower, err := c.activeReviewResumeBoundary(req, index.notes, index.history)
-	if err != nil {
-		return nil, err
+	s.last = entry.ID
+	if s.firstHistoryID == 0 || entry.ID < s.firstHistoryID {
+		s.firstHistoryID = entry.ID
 	}
-	if _, err := activeResumeNoteBoundary(req, index.notes, index, lower); err != nil {
-		return nil, err
-	}
-	return c.foldComparisonHistory(ctx, activeHistoryContext{req: req, notes: index.notes, entries: index.history, index: index}, baseline)
 }
 
-func (c *bugCredit) foldComparisonHistory(ctx context.Context, b activeHistoryContext, baseline string) (*reviewPredecessorSeed, error) {
-	notes := append([]*models.EntityNote(nil), b.notes...)
-	sort.SliceStable(notes, func(i, j int) bool { return noteID(notes[i]) < noteID(notes[j]) })
-	acc := &comparisonFoldState{seen: map[int64]bool{}}
-	for _, note := range notes {
-		if err := c.stepComparisonNote(ctx, b, note, acc); err != nil {
-			return nil, err
+func (s *comparisonFoldState) setSeed(seed *reviewPredecessorSeed) {
+	s.required = true
+	s.seed = seed
+	s.err = nil
+}
+
+func (s *comparisonFoldState) fail(err error) {
+	s.required = true
+	s.seed = nil
+	s.err = err
+}
+
+func (s *comparisonFoldState) clear() {
+	s.required = false
+	s.seed = nil
+	s.err = nil
+}
+
+// latestComparisonAnchor returns the verified comparison predecessor anchor from
+// the single active-history fold. Force transitions void carry eligibility in
+// latestReviewSeed, never comparison obligations.
+func (c *bugCredit) latestComparisonAnchor(ctx context.Context, req gatepersist.Request, baseline string) (comparisonAnchor, error) {
+	if !c.activeHistoryLoaded {
+		_, _ = c.activeFindingHistory(ctx, req)
+	}
+	if c.comparisonErr != nil {
+		return comparisonAnchor{}, c.comparisonErr
+	}
+	comp := c.comparisonState
+	if comp == nil {
+		return comparisonAnchor{}, errReviewComparisonUnverified
+	}
+	if comp.err != nil {
+		return comparisonAnchor{required: true}, comp.err
+	}
+	if !comp.required || comp.seed == nil || comp.seed.Baseline != baseline {
+		return comparisonAnchor{}, nil
+	}
+	return comparisonAnchor{required: true, seed: comp.seed}, nil
+}
+
+func (c *bugCredit) comparisonHistoryCompleteness(b activeHistoryContext, seen map[int64]bool, comp *comparisonFoldState) error {
+	for _, entry := range b.entries {
+		if entry == nil || comp.seen[entry.ID] || !missingActiveHistorySummary(entry, seen) {
+			continue
+		}
+		if comp.firstHistoryID != 0 && entry.ID > comp.firstHistoryID {
+			return fmt.Errorf("review transition has no ordered summary")
+		}
+		if !isPreV2UncapturedTransition(b.req, entry) {
+			return fmt.Errorf("review transition has no ordered summary")
 		}
 	}
-	forced, err := c.activeHistoryCompleteness(b, acc.seen)
-	if err != nil {
-		return nil, err
-	}
-	if forced > acc.latestAt {
-		return nil, errReviewForcedHistory
-	}
-	if acc.latest == nil {
-		return nil, fmt.Errorf("no uniquely validated comparison predecessor")
-	}
-	if acc.latest.Baseline != baseline {
-		return nil, errReviewPredecessorBaseline
-	}
-	return acc.latest, nil
+	return nil
 }
 
-func (c *bugCredit) stepComparisonNote(ctx context.Context, b activeHistoryContext, note *models.EntityNote, acc *comparisonFoldState) error {
-	if note == nil || note.Metadata == nil {
+func isPreV2UncapturedTransition(req gatepersist.Request, entry *models.EntityHistory) bool {
+	if entry == nil || entry.Notes == nil {
+		return false
+	}
+	match := bugBoundGateEvent.FindStringSubmatch(*entry.Notes)
+	if match == nil {
+		return false
+	}
+	root := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
+	dir, err := gaterun.ExistingRunDir(root, match[3])
+	if err != nil {
+		return false
+	}
+	if !isPreV2AppliedState(dir, req, match) {
+		return false
+	}
+	return runHasNoCaptureOrCoverage(dir)
+}
+
+func isPreV2AppliedState(dir string, req gatepersist.Request, match []string) bool {
+	state, exists, err := gaterun.LoadOperationState(dir)
+	if err != nil || !exists {
+		return false
+	}
+	if state.PersistenceState != gaterun.PersistenceStateTransitioned || state.AdmissionVersion != gatepersist.BoundAdmissionVersion {
+		return false
+	}
+	return state.RunID == match[3] && state.EntityKey == req.EntityKey && state.EntityType == string(req.EntityType) && state.Gate == match[1] && state.OperationDigest == match[4]
+}
+
+func runHasNoCaptureOrCoverage(dir string) bool {
+	_, hasCap, capErr := gaterun.ReadCaptureReceipt(dir)
+	if capErr != nil || hasCap {
+		return false
+	}
+	_, hasCov, covErr := gaterun.ReadReviewCoverage(dir)
+	return covErr == nil && !hasCov
+}
+
+func (c *bugCredit) requireExpectedComparison(ctx context.Context, req gatepersist.Request, scope bugCandidateScope) error {
+	if c == nil || !c.hasParentReaders() || c.route == nil {
 		return nil
 	}
-	summary, isSummary, err := parseActiveHistorySummary(note)
-	if err != nil || !isSummary {
+	anchor, err := c.latestComparisonAnchor(ctx, req, scope.BaseCommit)
+	if err != nil {
 		return err
 	}
+	if !anchor.required || anchor.seed == nil {
+		return nil
+	}
+	return matchExpectedComparisonDelta(anchor.seed, scope)
+}
+
+func matchExpectedComparisonDelta(seed *reviewPredecessorSeed, scope bugCandidateScope) error {
+	delta, err := decodeBugSuccessorDelta(scope)
+	if err != nil || delta == nil {
+		return fmt.Errorf("missing required predecessor comparison against %s", seed.RunID)
+	}
+	if delta.PredecessorCommit != seed.Commit || delta.PredecessorTree != seed.Tree {
+		return fmt.Errorf("predecessor comparison does not match latest applied review %s", seed.RunID)
+	}
+	return nil
+}
+
+func (c *bugCredit) stepPreResumeComparisonNote(ctx context.Context, b activeHistoryContext, note *models.EntityNote, summary bugIntervalSummary, comp *comparisonFoldState) error {
 	state, err := activeHistoryState(b.req, summary)
 	if err != nil {
 		return err
@@ -85,20 +172,21 @@ func (c *bugCredit) stepComparisonNote(ctx context.Context, b activeHistoryConte
 	if err != nil {
 		return err
 	}
-	return c.applyComparisonSummary(ctx, b, note, summary, match, state, reason, acc)
+	return c.applyPreResumeComparisonSummary(ctx, b, note, summary, match, state, reason, comp)
 }
 
-func (c *bugCredit) applyComparisonSummary(ctx context.Context, b activeHistoryContext, note *models.EntityNote, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState, reason string, acc *comparisonFoldState) error {
+func (c *bugCredit) applyPreResumeComparisonSummary(ctx context.Context, b activeHistoryContext, note *models.EntityNote, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState, reason string, comp *comparisonFoldState) error {
 	var event activeReviewEvent
 	var err error
 	if match != nil {
 		if c.endID != 0 && match.ID >= c.endID {
 			return nil
 		}
-		acc.last, err = updateActiveHistoryOrder(match, acc.last, acc.seen)
+		comp.last, err = updateActiveHistoryOrder(match, comp.last, comp.seen)
 		if err != nil {
 			return err
 		}
+		comp.recordHistoryEntry(match)
 		event, err = c.activeReviewBoundEvent(ctx, b.req, match, b.notes)
 	} else {
 		if c.appliedAfterAccepted(reason) {
@@ -110,33 +198,78 @@ func (c *bugCredit) applyComparisonSummary(ctx context.Context, b activeHistoryC
 		return err
 	}
 	if summary.Gate == "code_review" {
-		seed := event.seed
-		if seed == nil {
-			seed = c.trustedComparisonSeed(ctx, b.req, summary, match, state)
-		}
-		acc.latest, acc.latestAt = seed, acc.last
+		c.recordComparisonFromAppliedReview(ctx, b.req, summary, match, state, event, comp)
 	}
 	return nil
 }
 
-func (c *bugCredit) trustedComparisonSeed(ctx context.Context, req gatepersist.Request, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState) *reviewPredecessorSeed {
+func (c *bugCredit) recordComparisonFromAppliedReview(ctx context.Context, req gatepersist.Request, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState, event activeReviewEvent, comp *comparisonFoldState) {
+	prior, ok := comparisonPriorRequest(req, summary, match, state)
+	if !ok {
+		comp.fail(errReviewComparisonUnverified)
+		return
+	}
+	receipt, hasCapture, capErr := gaterun.ReadCaptureReceipt(prior.RunDir)
+	if capErr != nil {
+		comp.fail(errReviewComparisonUnverified)
+		return
+	}
+	if hasCapture {
+		seed := verifyParentCaptureSeed(prior, summary, receipt)
+		if seed == nil {
+			comp.fail(errReviewComparisonUnverified)
+			return
+		}
+		comp.setSeed(seed)
+		return
+	}
+	recordCoverageComparisonSeed(ctx, prior, summary, event, comp)
+}
+
+func recordCoverageComparisonSeed(ctx context.Context, prior gatepersist.Request, summary bugIntervalSummary, event activeReviewEvent, comp *comparisonFoldState) {
+	if event.seed != nil {
+		comp.setSeed(event.seed)
+		return
+	}
+	_, hasCoverage, covErr := gaterun.ReadReviewCoverage(prior.RunDir)
+	if covErr != nil {
+		comp.fail(errReviewComparisonUnverified)
+		return
+	}
+	if !hasCoverage {
+		comp.clear()
+		return
+	}
+	if verifyBugEvidenceRoot(ctx, prior) != nil || verifyCoverageReceipt(ctx, prior, prior.Role == gateresult.RoleSuccess) != nil {
+		comp.fail(errReviewComparisonUnverified)
+		return
+	}
+	seed := capturePredecessorSeed(prior, summary)
+	if seed == nil {
+		comp.fail(errReviewComparisonUnverified)
+		return
+	}
+	comp.setSeed(seed)
+}
+
+func comparisonPriorRequest(req gatepersist.Request, summary bugIntervalSummary, match *models.EntityHistory, state *gaterun.OperationState) (gatepersist.Request, bool) {
 	var source string
 	if match != nil {
 		var err error
 		source, err = activeHistorySource(req, summary)
 		if err != nil {
-			return nil
+			return gatepersist.Request{}, false
 		}
 	} else {
 		source = state.SourceStatus
 	}
 	dir, data, err := intervalEventArtifacts(req, summary, source)
 	if err != nil {
-		return nil
+		return gatepersist.Request{}, false
 	}
 	identity, exists, err := gaterun.ReadIdentity(dir)
 	if err != nil || !exists {
-		return nil
+		return gatepersist.Request{}, false
 	}
 	prior := req
 	prior.Session = gatepersist.Session{}
@@ -144,25 +277,22 @@ func (c *bugCredit) trustedComparisonSeed(ctx context.Context, req gatepersist.R
 	prior.RunID, prior.Gate, prior.SourceStatus = summary.RunID, summary.Gate, identity.SourceStatus
 	prior.OutcomeKey, prior.Role = summary.Outcome, gateresult.OutcomeRole(summary.Role)
 	prior.PlanRoot, prior.PlanCommit, prior.PlanBlob = identity.PlanRoot, identity.PlanCommit, identity.PlanBlob
-	if verifyBugEvidenceRoot(ctx, prior) != nil {
-		return nil
-	}
-	_, hasCoverage, err := gaterun.ReadReviewCoverage(prior.RunDir)
-	if err != nil {
-		return nil
-	}
-	if hasCoverage {
-		if verifyCoverageReceipt(ctx, prior, prior.Role == gateresult.RoleSuccess) != nil {
-			return nil
-		}
-		return capturePredecessorSeed(prior, summary)
-	}
-	return trustedCaptureComparisonSeed(prior, summary)
+	return prior, true
 }
 
-func trustedCaptureComparisonSeed(prior gatepersist.Request, summary bugIntervalSummary) *reviewPredecessorSeed {
-	receipt, scope, ok := loadVerifiedCaptureScope(prior)
-	if !ok {
+func verifyParentCaptureSeed(prior gatepersist.Request, summary bugIntervalSummary, receipt *gaterun.CaptureReceipt) *reviewPredecessorSeed {
+	if receipt == nil || !captureIdentityMatches(receipt, prior) {
+		return nil
+	}
+	scopeData, exists, err := gaterun.ReadCaptureScope(prior.RunDir)
+	if err != nil || !exists {
+		return nil
+	}
+	var scope bugCandidateScope
+	if decodeReviewJSON(scopeData, &scope) != nil || !captureScopeMatches(receipt, scope, scopeData) {
+		return nil
+	}
+	if verifyCapturePaths(prior, scope, receipt) != nil {
 		return nil
 	}
 	source := receipt.CandidateCommit
@@ -179,30 +309,4 @@ func trustedCaptureComparisonSeed(prior gatepersist.Request, summary bugInterval
 		Baseline:        receipt.Baseline,
 		Snapshot:        scope.Source != nil,
 	}
-}
-
-func loadVerifiedCaptureScope(prior gatepersist.Request) (*gaterun.CaptureReceipt, bugCandidateScope, bool) {
-	var scope bugCandidateScope
-	receipt, exists, err := gaterun.ReadCaptureReceipt(prior.RunDir)
-	if err != nil || !exists || !captureIdentityMatches(receipt, prior) {
-		return nil, scope, false
-	}
-	scopeData, exists, err := gaterun.ReadCaptureScope(prior.RunDir)
-	if err != nil || !exists {
-		return nil, scope, false
-	}
-	if decodeReviewJSON(scopeData, &scope) != nil || !captureScopeMatches(receipt, scope, scopeData) {
-		return nil, scope, false
-	}
-	return receipt, scope, verifyCaptureEvidenceScope(prior, receipt, scope, scopeData)
-}
-
-func verifyCaptureEvidenceScope(prior gatepersist.Request, receipt *gaterun.CaptureReceipt, scope bugCandidateScope, scopeData []byte) bool {
-	if verifyCapturePaths(prior, scope, receipt) != nil {
-		return false
-	}
-	if _, evData, err := readBugEvidence(prior, "bug_review_scope"); err == nil && !bytes.Equal(evData, scopeData) {
-		return false
-	}
-	return true
 }

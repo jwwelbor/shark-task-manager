@@ -15,8 +15,16 @@ import (
 type parentCaptureRequest struct {
 	ProjectRoot, WorkingDir, SkillDir, PathsFile, UnitsFile string
 	RunID, EntityKey, SessionID, Baseline, PlanDigest       string
-	Predecessor                                             *reviewPredecessorSeed
+	Predecessor, Comparison                                 *reviewPredecessorSeed
 }
+
+func effectiveCaptureComparison(req parentCaptureRequest) *reviewPredecessorSeed {
+	if req.Comparison != nil {
+		return req.Comparison
+	}
+	return req.Predecessor
+}
+
 type parentCaptureResult struct {
 	WorkingDir, RunDir, MetadataPath string
 	Scope                            []byte
@@ -95,16 +103,29 @@ func retainParentCapture(req parentCaptureRequest, sourceRoot string, result par
 		return err
 	}
 	receipt := gaterun.CaptureReceipt{Version: 1, RunID: req.RunID, EntityKey: req.EntityKey, EntityType: "bug", SessionID: req.SessionID, Gate: "code_review", SourceStatus: "code_review", SourceRoot: source.SourceRoot, CandidateRoot: scope.ProjectRoot, SourceCommit: source.SourceCommit, CandidateCommit: scope.CandidateCommit, CandidateTree: scope.CandidateTree, Baseline: scope.BaseCommit, PlanDigest: scope.RepairPlanSHA256, ScopeDigest: coverageDigest(result.Scope), PathsDigest: coverageDigest(paths), IndexDigest: source.SelectedIndexSHA256, InventoryDigest: source.SourceInventorySHA256, UnitsDigest: coverageDigest(units), SelectionExplicit: req.PathsFile != ""}
-	if req.Predecessor != nil {
-		p := req.Predecessor
-		receipt.PredecessorRun, receipt.PredecessorOperation, receipt.PredecessorCommit, receipt.PredecessorTree, receipt.PredecessorSource = p.RunID, p.OperationDigest, p.Commit, p.Tree, p.SourceCommit
-		previous := bugCandidateScope{CandidateCommit: p.Commit, Source: &bugSourceSnapshot{SourceCommit: p.SourceCommit}}
-		if err := verifySnapshotSourceAncestry(context.Background(), scope.ProjectRoot, previous, scope); err != nil {
-			return err
-		}
+	if err := attachCapturePredecessors(&receipt, req, scope); err != nil {
+		return err
 	}
 	_, err := gaterun.CreateCaptureReceipt(result.RunDir, receipt)
 	return err
+}
+
+func attachCapturePredecessors(receipt *gaterun.CaptureReceipt, req parentCaptureRequest, scope bugCandidateScope) error {
+	if p := req.Predecessor; p != nil {
+		receipt.PredecessorRun, receipt.PredecessorOperation = p.RunID, p.OperationDigest
+		receipt.PredecessorCommit, receipt.PredecessorTree, receipt.PredecessorSource = p.Commit, p.Tree, p.SourceCommit
+	}
+	comp := effectiveCaptureComparison(req)
+	if comp == nil {
+		return nil
+	}
+	receipt.ComparisonRun, receipt.ComparisonOperation = comp.RunID, comp.OperationDigest
+	receipt.ComparisonCommit, receipt.ComparisonTree, receipt.ComparisonSource = comp.Commit, comp.Tree, comp.SourceCommit
+	if comp.Snapshot {
+		previous := bugCandidateScope{CandidateCommit: comp.Commit, Source: &bugSourceSnapshot{SourceCommit: comp.SourceCommit}}
+		return verifySnapshotSourceAncestry(context.Background(), scope.ProjectRoot, previous, scope)
+	}
+	return nil
 }
 
 // With no explicit selection only an already-clean committed candidate may be
@@ -150,8 +171,8 @@ func reviewCaptureEnv(req parentCaptureRequest, working, metadata string) []stri
 		}
 	}
 	env = append(env, "REVIEW_BASE="+req.Baseline, "REVIEW_PLAN_SHA256="+req.PlanDigest, "REVIEW_SOURCE_METADATA="+metadata, "REVIEW_SHARK_PROJECT_ROOT="+working)
-	if req.Predecessor != nil {
-		env = append(env, "REVIEW_PREDECESSOR_COMMIT="+req.Predecessor.Commit)
+	if comp := effectiveCaptureComparison(req); comp != nil {
+		env = append(env, "REVIEW_PREDECESSOR_COMMIT="+comp.Commit)
 	}
 	return env
 }

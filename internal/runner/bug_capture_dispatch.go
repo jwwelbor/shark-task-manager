@@ -38,9 +38,13 @@ func (c *RunController) prepareCaptureDispatch(ctx context.Context, stage spawnS
 		return stage, input, fmt.Errorf("capture requires approved review baseline")
 	}
 	hash := sha256.Sum256(plan.Bytes)
-	credit := c.dispatchReviewCredit()
+	credit := c.dispatchReviewCredit().beginEvaluation()
 	seed := c.dispatchPredecessorSeed(ctx, stage, baseline, fmt.Sprintf("%x", hash), source, credit)
-	capture, err := prepareParentReviewCapture(ctx, parentCaptureRequest{ProjectRoot: stage.opts.ProjectRoot, WorkingDir: source, SkillDir: os.Getenv("DEEP_REVIEW_SKILL_DIR"), PathsFile: stage.opts.CandidatePathsFile, UnitsFile: stage.opts.ReviewUnitsFile, RunID: runID, EntityKey: stage.key, SessionID: stage.opts.SessionID, Baseline: baseline, PlanDigest: fmt.Sprintf("%x", hash), Predecessor: seed})
+	comparison, err := c.dispatchComparisonSeed(ctx, stage, baseline, source, credit)
+	if err != nil {
+		return stage, input, err
+	}
+	capture, err := prepareParentReviewCapture(ctx, parentCaptureRequest{ProjectRoot: stage.opts.ProjectRoot, WorkingDir: source, SkillDir: os.Getenv("DEEP_REVIEW_SKILL_DIR"), PathsFile: stage.opts.CandidatePathsFile, UnitsFile: stage.opts.ReviewUnitsFile, RunID: runID, EntityKey: stage.key, SessionID: stage.opts.SessionID, Baseline: baseline, PlanDigest: fmt.Sprintf("%x", hash), Predecessor: seed, Comparison: comparison})
 	if err != nil {
 		return stage, input, err
 	}

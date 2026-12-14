@@ -35,6 +35,11 @@ type CaptureReceipt struct {
 	PredecessorCommit    string `json:"predecessor_commit,omitempty"`
 	PredecessorTree      string `json:"predecessor_tree,omitempty"`
 	PredecessorSource    string `json:"predecessor_source,omitempty"`
+	ComparisonRun        string `json:"comparison_run,omitempty"`
+	ComparisonOperation  string `json:"comparison_operation,omitempty"`
+	ComparisonCommit     string `json:"comparison_commit,omitempty"`
+	ComparisonTree       string `json:"comparison_tree,omitempty"`
+	ComparisonSource     string `json:"comparison_source,omitempty"`
 }
 
 func (c CaptureReceipt) validate() error {
@@ -44,9 +49,16 @@ func (c CaptureReceipt) validate() error {
 	if !c.validPredecessor() {
 		return fmt.Errorf("gaterun: invalid capture predecessor")
 	}
+	if !c.validComparison() {
+		return fmt.Errorf("gaterun: invalid capture comparison")
+	}
 	if !c.validCaptureIdentity() {
 		return fmt.Errorf("gaterun: invalid capture identity")
 	}
+	return c.validateIdentityHashes()
+}
+
+func (c CaptureReceipt) validateIdentityHashes() error {
 	for _, h := range []string{c.SourceCommit, c.CandidateCommit, c.CandidateTree, c.Baseline} {
 		if !coverageHash(h, 40) && !coverageHash(h, 64) {
 			return fmt.Errorf("gaterun: invalid capture Git identity")
@@ -126,11 +138,25 @@ func ReadCaptureScope(dir string) ([]byte, bool, error) {
 }
 
 func (c CaptureReceipt) validPredecessor() bool {
-	if c.PredecessorRun == "" {
-		return c.PredecessorOperation == "" && c.PredecessorCommit == "" && c.PredecessorTree == "" && c.PredecessorSource == ""
+	return validReceiptChainRef(c.PredecessorRun, c.PredecessorOperation, c.PredecessorCommit, c.PredecessorTree, c.PredecessorSource)
+}
+
+func (c CaptureReceipt) validComparison() bool {
+	if !validReceiptChainRef(c.ComparisonRun, c.ComparisonOperation, c.ComparisonCommit, c.ComparisonTree, c.ComparisonSource) {
+		return false
+	}
+	if c.ComparisonRun != "" && c.PredecessorRun != "" {
+		return c.ComparisonCommit == c.PredecessorCommit && c.ComparisonTree == c.PredecessorTree
+	}
+	return true
+}
+
+func validReceiptChainRef(run, op, commit, tree, src string) bool {
+	if run == "" {
+		return op == "" && commit == "" && tree == "" && src == ""
 	}
 	object := func(value string) bool { return coverageHash(value, 40) || coverageHash(value, 64) }
-	return coverageHash(c.PredecessorOperation, 64) && object(c.PredecessorCommit) && object(c.PredecessorTree) && object(c.PredecessorSource)
+	return coverageHash(op, 64) && object(commit) && object(tree) && object(src)
 }
 
 func CreateCaptureUnits(dir string, data []byte) (bool, error) {

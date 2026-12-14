@@ -76,16 +76,27 @@ func validateCapturePredecessor(receipt *gaterun.CaptureReceipt, scope bugCandid
 	if err != nil {
 		return err
 	}
-	if receipt.PredecessorRun == "" {
+	commit, tree := expectedComparisonObject(receipt)
+	if commit == "" {
 		if delta != nil {
 			return fmt.Errorf("capture successor has no parent predecessor")
 		}
 		return nil
 	}
-	if delta == nil || delta.PredecessorCommit != receipt.PredecessorCommit || delta.PredecessorTree != receipt.PredecessorTree {
+	if delta == nil || delta.PredecessorCommit != commit || delta.PredecessorTree != tree {
 		return fmt.Errorf("capture predecessor does not match successor comparison")
 	}
 	return nil
+}
+
+func expectedComparisonObject(receipt *gaterun.CaptureReceipt) (string, string) {
+	if receipt.ComparisonRun != "" {
+		return receipt.ComparisonCommit, receipt.ComparisonTree
+	}
+	if receipt.PredecessorRun != "" {
+		return receipt.PredecessorCommit, receipt.PredecessorTree
+	}
+	return "", ""
 }
 
 func verifyCaptureUnits(dir string, receipt *gaterun.CaptureReceipt) error {
