@@ -71,6 +71,8 @@ If `doc_only_mode=true`, stop here and return.
 
 **Claude's role is evidence collection only.** Do not assess, judge, or rate scenarios. Claude reviewing Claude's work adds no value (monoculture blind spot). Just gather raw materials for Codex.
 
+**Direct Codex dispatch:** When this agent is already running directly inside Codex (`provider: openai` / `codex exec`), **you ARE the independent Codex assessor** — skip nested subprocess delegation in Step 3, inspect the source artifacts, implementation, tests, and diff directly, and perform the full red-team assessment yourself in this turn.
+
 For each test scenario in the UAT document, collect:
 
 1. **Spec quotes** — the exact PRD/AC language being verified (the actual text, not a summary).
@@ -84,6 +86,8 @@ Write all collected evidence to `evidence_path` so Codex can read it alongside t
 ### Step 3 — Codex red-team review (sole assessor, MANDATORY)
 
 Codex is the **sole assessor**. Run `codex_command` and pass it the evidence file alongside the source artifact paths. The reviewer follows the assessment rubric in `references/redteam-rubric.md` — the enumeration discipline ("enumerate, don't iterate"), the five verification-check categories (wiring/reachability, contract consistency, AC enumeration, coverage gaps, standards), and the required output format (AC-assessment and E2E-wiring tables, verdict).
+
+**Direct Codex dispatch (B122 guard):** Only invoke a nested `codex exec` subprocess (`codex_command`) when the outer UAT orchestrator is running on Claude/Anthropic. If you are already running directly inside Codex, do **NOT** launch a nested `codex exec` subprocess (it fails with `Read-only file system` inside Codex's own sandbox and is redundant) — assess all evidence directly against `references/redteam-rubric.md` and write the UAT verdict yourself.
 
 Whoever assembles `codex_command` MUST follow the **Codex invocation contract** below — the flags, timeout, standing guardrails, and re-verification scoping rules are load-bearing; each was learned from a real multi-round rejection spiral.
 
