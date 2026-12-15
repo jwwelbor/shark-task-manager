@@ -16,6 +16,7 @@ the evidence, find gaps, and decide whether the increment should be accepted.
 - Distinguish blocking issues from observations. Trace every conclusion to a specific requirement
   **and** specific evidence.
 - Do not fail work for trivial implementation differences when business intent is satisfied.
+- Apply **ordinary-use reachability and severity proportionality**: distinguish hot-path/ordinary workflow defects from contrived, self-inflicted, or rare misuse outside normal operator workflows. Unless an edge case breaks wiring, security, or ordinary-workflow integrity (or causes silent state corruption or false gate passes), record it as a `MEDIUM` or `LOW` non-blocking item rather than rejecting delivery.
 
 ## ENUMERATE — DO NOT ITERATE
 
@@ -139,6 +140,8 @@ conditions"); MEDIUM-only ⇒ Accept with Conditions; LOW-only ⇒ Accept with n
 
 Wiring failures (no call sites, unregistered components, unmounted routes) are **always** blockers
 — never downgrade them to non-blocking conditions.
+
+Wiring, security, and ordinary-workflow failures remain blockers; contrived non-ordinary edge cases without ordinary-path corruption or false-pass risk belong in `MEDIUM`/`LOW` non-blocking findings routed through the triage skill's decision tree.
 
 **Always end the assessment with a final delimited line, no matter how much investigation time
 remains:**
