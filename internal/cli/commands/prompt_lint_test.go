@@ -28,8 +28,6 @@ var (
 		"repair_plan": {"bug_repair_plan", "bug_review_baseline"},
 		"development": {"bug_repair_plan", "bug_review_baseline"},
 		"plan_review": {"bug_repair_plan", "bug_review_baseline", "plan_review_report"},
-		"code_review": {"bug_repair_plan", "bug_review_baseline", "bug_review_scope", "bug_review_report", "bug_review_decisions", "bug_review_angles"},
-		"qa":          {"bug_repair_plan", "bug_review_baseline", "bug_review_scope"},
 	}
 )
 

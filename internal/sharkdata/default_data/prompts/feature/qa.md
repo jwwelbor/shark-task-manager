@@ -7,12 +7,10 @@ READ:
 (2) Feature test-plan.md for all test cases and expected coverage
 (3) Code review report from {{.review_base}}code-review-*-{{.id}}.md for scope of changes
 (4) All task specs: `{{template "list_json" .}}` → collect every task's Scope file list
-(5) The deep-review report and retained scope referenced by the code-review report.
-    Independently establish the reviewed project, original source and, when
-    nested, Shark project roots. Run the host deep-review scope validator using
-    those roots and the retained scope. A missing, stale or invalid scope cannot
-    satisfy QA; use its complete manifest
-    and retained base-to-candidate diff to derive all touched paths.
+(5) The deep-review report referenced by the code-review report and the changed scope
+    it covered. Inspect the scope directly from Git: `git status --short`, `git diff`
+    (working tree) and `git diff <merge-base>..HEAD` using the merge base the report
+    records, and derive all touched paths from that output.
 (6) Parent interaction map and spec.md "Cross-feature interactions" section if present
 (7) Parent {{.epic_id}}-cross-epic-map.md,
     docs/product/cross-epic-integration-map.md, and spec.md
@@ -27,7 +25,7 @@ SCOPED TEST RUN (single pass across the full feature — do NOT run per-task):
 1. **Quality gates (always run, fast):** run the project's format + lint as documented in the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/tech-stack.md` (**Quality Gate** section), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets.
 
 2. **Targeted unit tests:**
-   - Union all changed source files from the retained review manifest AND from all task Scope sections
+   - Union all changed source files from the Git scope above AND from all task Scope sections
    - Map each to its test counterpart(s) using the project's test layout (see `docs/architecture/file-system.md` / `tech-stack.md`)
    - Add any tests explicitly named in the feature test-plan ACs
    - Run only those with the project's test runner

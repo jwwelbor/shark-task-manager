@@ -4,7 +4,6 @@ package runner
 // candidate identity; every other path under the worktree base does.
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -114,11 +113,6 @@ func registerBeforeListing(t *testing.T, repo, dir string) {
 
 var untrackedInventories = map[string]func(t *testing.T, root string) string{
 	"candidate": func(t *testing.T, root string) string { return projectDigest(t, root, root) },
-	"bug inventory": func(t *testing.T, root string) string {
-		digest, err := ReviewSourceInventory(context.Background(), root)
-		require.NoError(t, err)
-		return digest
-	},
 }
 
 func TestB092_C24_WorktreeRegisteredBeforeListingIsExcluded(t *testing.T) {
@@ -148,16 +142,6 @@ func TestB092_C24_BothInventoriesExcludeTheSibling(t *testing.T) {
 			assert.Equal(t, base, inventory(t, root))
 		})
 	}
-}
-
-func TestB092_C24_BugInventoryStillRejectsDirectoryEntries(t *testing.T) {
-	isolateGit(t)
-	root := reworkRepo(t)
-	nestedRepo(t, root, "nested")
-
-	_, err := ReviewSourceInventory(context.Background(), root)
-
-	assert.ErrorContains(t, err, "unsupported untracked file type")
 }
 
 func TestB092_C24_NestedProjectExclusions(t *testing.T) {

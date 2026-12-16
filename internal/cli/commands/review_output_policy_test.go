@@ -10,83 +10,83 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var compactPassPolicyCases = []struct {
+	name string
+	tmpl string
+	want []string
+}{
+	{
+		name: "epic feature review compact pass contract",
+		tmpl: "epic/feature_review.md",
+		want: []string{
+			"If zero findings: compact PASS artifact only",
+			"`0 defects found`",
+			"If any gap, overlap, ordering issue, closure issue, or other finding exists: full detailed report",
+		},
+	},
+	{
+		name: "feature task review compact pass contract",
+		tmpl: "feature/task_review.md",
+		want: []string{
+			"If zero findings: compact PASS artifact only",
+			"`0 defects found`",
+			"If any requirement gap, ordering issue, task quality issue, integration mismatch, or other finding exists: full detailed report",
+		},
+	},
+	{
+		name: "feature code review compact pass contract",
+		tmpl: "feature/code_review.md",
+		want: []string{
+			"If zero findings: compact PASS artifact only",
+			"`0 defects found`",
+			"If any blocker, failed command/test, missing AC or wiring proof, spec drift, or non-blocking observation exists: full detailed report",
+		},
+	},
+	{
+		name: "feature qa compact pass contract",
+		tmpl: "feature/qa.md",
+		want: []string{
+			"If zero findings: compact PASS artifact only",
+			"`0 defects found`",
+			"If any failed command/test, missing coverage, regression, pre-existing failure in scope, or non-blocking observation exists: full detailed report",
+		},
+	},
+	{
+		name: "feature approval compact pass contract",
+		tmpl: "feature/approval.md",
+		want: []string{
+			"If zero findings: compact APPROVED artifact only",
+			"`0 defects found`",
+			"If any finding, rejection, failed verification step, or non-blocking observation exists: full detailed report",
+		},
+	},
+	{
+		name: "shared code review compact pass contract",
+		tmpl: "_shared/code_review.md",
+		want: []string{
+			"If zero findings: compact PASS artifact only",
+			"`0 defects found`",
+			"If any blocker or non-blocking observation exists: full detailed report",
+		},
+	},
+	{
+		name: "shared qa compact pass contract",
+		tmpl: "_shared/qa.md",
+		want: []string{
+			"If zero findings: compact PASS artifact only",
+			"`0 defects found`",
+			"If any failed command/test, missing AC proof, regression, pre-existing failure in scope, or non-blocking observation exists: full detailed report",
+		},
+	},
+}
+
 func TestReviewPromptsUseCompactSuccessAndDetailedFindingsPolicy(t *testing.T) {
 	promptsDir := findRepoPromptsDir(t)
 	renderer, err := templates.NewOrchestratorRenderer(promptsDir)
 	require.NoError(t, err, "shipped prompts must parse with includes resolved")
 
 	vars := goldenVars()
-	cases := []struct {
-		name string
-		tmpl string
-		want []string
-	}{
-		{
-			name: "epic feature review compact pass contract",
-			tmpl: "epic/feature_review.md",
-			want: []string{
-				"If zero findings: compact PASS artifact only",
-				"`0 defects found`",
-				"If any gap, overlap, ordering issue, closure issue, or other finding exists: full detailed report",
-			},
-		},
-		{
-			name: "feature task review compact pass contract",
-			tmpl: "feature/task_review.md",
-			want: []string{
-				"If zero findings: compact PASS artifact only",
-				"`0 defects found`",
-				"If any requirement gap, ordering issue, task quality issue, integration mismatch, or other finding exists: full detailed report",
-			},
-		},
-		{
-			name: "feature code review compact pass contract",
-			tmpl: "feature/code_review.md",
-			want: []string{
-				"If zero findings: compact PASS artifact only",
-				"`0 defects found`",
-				"If any blocker, failed command/test, missing AC or wiring proof, spec drift, or non-blocking observation exists: full detailed report",
-			},
-		},
-		{
-			name: "feature qa compact pass contract",
-			tmpl: "feature/qa.md",
-			want: []string{
-				"If zero findings: compact PASS artifact only",
-				"`0 defects found`",
-				"If any failed command/test, missing coverage, regression, pre-existing failure in scope, or non-blocking observation exists: full detailed report",
-			},
-		},
-		{
-			name: "feature approval compact pass contract",
-			tmpl: "feature/approval.md",
-			want: []string{
-				"If zero findings: compact APPROVED artifact only",
-				"`0 defects found`",
-				"If any finding, rejection, failed verification step, or non-blocking observation exists: full detailed report",
-			},
-		},
-		{
-			name: "shared code review compact pass contract",
-			tmpl: "_shared/code_review.md",
-			want: []string{
-				"If zero findings: compact PASS artifact only",
-				"`0 defects found`",
-				"If any blocker or non-blocking observation exists: full detailed report",
-			},
-		},
-		{
-			name: "shared qa compact pass contract",
-			tmpl: "_shared/qa.md",
-			want: []string{
-				"If zero findings: compact PASS artifact only",
-				"`0 defects found`",
-				"If any failed command/test, missing AC proof, regression, pre-existing failure in scope, or non-blocking observation exists: full detailed report",
-			},
-		},
-	}
-
-	for _, tc := range cases {
+	for _, tc := range compactPassPolicyCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rendered, err := renderer.Render(tc.tmpl, vars)
 			require.NoError(t, err, "render %s", tc.tmpl)
@@ -155,14 +155,6 @@ func TestDeepReviewUsesCompactPassAndDetailedFindingsPolicy(t *testing.T) {
 				"compact on a clean PASS",
 				"Tell the user only a short verdict summary plus `review_output_path`.",
 				"Save it first; do not dump the full report inline on a clean PASS.",
-			},
-		},
-		{
-			name: "workflow prompt asks for compact-or-detailed report",
-			path: filepath.Join(repoRoot, "skills", "shark-rider", "skills", "deep-review", "scripts", "review_workflow.js"),
-			want: []string{
-				"compact PASS report or a detailed PASS-with-triage/FAIL report",
-				"produce the compact-or-detailed markdown report it specifies",
 			},
 		},
 	}

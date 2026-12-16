@@ -28,7 +28,7 @@ Your context preamble includes `CODING_STANDARDS_PATH`. Use it:
 - If `CODING_STANDARDS_PATH` is set: **read that file now**. Every claimed standards violation must cite a specific section from it. Format: `{file:line} — {rule} — {§X.Y "quoted clause"}`. No citation means no standards violation claim; assess independent risk under the canonical rubric.
 - If `CODING_STANDARDS_PATH` is not set (null / "not found"): do not claim a standards violation; assess independent risk under the canonical rubric. Note this at the top of your findings. Do not fabricate a path or invent sections.
 
-Do not re-search for the standards file — it was already located by `get_diff.sh`. Trust the value in your context.
+Do not re-search for the standards file — it was already located by the parent. Trust the value in your context.
 
 ## Step 2: Standards crosswalk
 

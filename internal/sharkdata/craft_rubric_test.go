@@ -283,15 +283,12 @@ func TestE31F01_TC006_ReviewCodeDefersToCraftRubric(t *testing.T) {
 
 func TestE31F01_TC013_DeepReviewWorkersLoadCraftRubric(t *testing.T) {
 	skill := deepReviewText(t, "SKILL.md")
-	_, runner, found := strings.Cut(skill, "## Runner 2")
+	_, runner, found := strings.Cut(skill, "## Runner 1")
 	require.True(t, found)
-	runner, _, found = strings.Cut(runner, "## Runner 3")
+	runner, _, found = strings.Cut(runner, "## Runner 2")
 	require.True(t, found)
 	// Both load forms: the skill read and the extracted file.
 	assert.Contains(t, runner, "shark skill get quality context/craft-rubric.md`, or each extracted file")
-	// The native Workflow runner builds its own worker load instruction.
-	assert.Contains(t, deepReviewText(t, "scripts/review_workflow.js"),
-		"shark skill get quality context/craft-rubric.md (or the corresponding extracted bundle files)")
 }
 
 func TestE31F01_TC013_DeepReviewDefersToCraftRubric(t *testing.T) {

@@ -121,11 +121,7 @@ func IngestGateResult(ctx context.Context, req GateIngestRequest) (*GateIngestRe
 	if err != nil {
 		return nil, err
 	}
-	req, env, result, role, target, err = enforceBugDevelopmentFileCheck(ctx, req, env, result, role, target)
-	if err != nil {
-		return nil, err
-	}
-	roots, err := resolveGateRoots(ctx, req, role)
+	roots, err := resolveGateRoots(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -161,26 +157,9 @@ func marshalEvidence(evidence []workercontrol.EvidenceRef) ([]byte, error) {
 	return json.Marshal(evidence)
 }
 
-// The worker can cite an observation at QA only as a reference to an
-// independently verified applied review. It cannot create a new observation.
-func validateWorkerHandoff(req GateIngestRequest, role gateresult.OutcomeRole, result *gateresult.GateResult, refs []workercontrol.EvidenceRef) error {
+func validateWorkerHandoff(req GateIngestRequest, role gateresult.OutcomeRole, result *gateresult.GateResult) error {
 	if err := gateresult.ValidateRole(role, result, req.EntityKey); err != nil {
 		return fmt.Errorf("gate ingestion: validate gate_result against outcome role %q: %w", role, err)
 	}
-	if !hasBugEvidence(refs, "bug_parent_triage_observation") {
-		return nil
-	}
-	if req.EntityType == models.EntityTypeBug {
-		switch req.Gate {
-		case "code_review":
-			if req.ParentObservationInjected {
-				return nil
-			}
-		case "qa":
-			if !req.ParentObservationInjected && req.Coordinator.Admission != nil {
-				return nil
-			}
-		}
-	}
-	return fmt.Errorf("worker envelope cannot supply parent triage observation outside verified QA replay")
+	return nil
 }

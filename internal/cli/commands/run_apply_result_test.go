@@ -2,11 +2,7 @@ package commands
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,66 +14,8 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
-	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
-
-func TestAttachParentTriageObservationIsRunScopedAndParentInjected(t *testing.T) {
-	root := t.TempDir()
-	runDir := filepath.Join(root, ".shark", "runs", "run-1")
-	require.NoError(t, os.MkdirAll(runDir, 0o700))
-	observation := []byte(`{"candidate_identity":{"commit":"c","tree":"t","diff_sha256":"d","repair_plan_sha256":"p"},"observed_by":"parent","actions":[]}`)
-	path := filepath.Join(runDir, "parent-triage-observation.json")
-	require.NoError(t, os.WriteFile(path, observation, 0o600))
-	envelope := []byte(`{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`)
-	got, err := runner.AttachParentTriageObservation(root, "run-1", path, envelope)
-	require.NoError(t, err)
-	decoded, err := workercontrol.Decode(got)
-	require.NoError(t, err)
-	require.Len(t, decoded.Evidence, 1)
-	require.Equal(t, "bug_parent_triage_observation", decoded.Evidence[0].Kind)
-	require.Equal(t, ".shark/runs/run-1/parent-triage-observation.json", decoded.Evidence[0].Pointer)
-	require.Contains(t, decoded.Evidence[0].Summary, "sha256:")
-	_, err = runner.AttachParentTriageObservation(root, "run-1", filepath.Join(root, "worker.json"), envelope)
-	require.ErrorContains(t, err, "run-scoped")
-	workerEnvelope := []byte(`{"kind":"final","recommended_outcome":"pass","evidence":[{"kind":"bug_parent_triage_observation","pointer":"fake.json"}],"gate_result":{"schema_version":1,"summary":"ok"}}`)
-	_, err = runner.AttachParentTriageObservation(root, "run-1", path, workerEnvelope)
-	require.ErrorContains(t, err, "cannot supply parent")
-}
-
-// QA forwards the exact accepted review reference as ordinary replay input.
-func TestApplyResultQAForwardsOriginalReviewObservationToAdmission(t *testing.T) {
-	root := t.TempDir()
-	key := "B001"
-	pointer := ".shark/runs/original-review/parent-triage-observation.json"
-	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("original observation")))
-	ref := workercontrol.EvidenceRef{Kind: "bug_parent_triage_observation", Pointer: pointer, Summary: digest}
-	raw, err := json.Marshal(ref)
-	require.NoError(t, err)
-	result := []byte(fmt.Sprintf(`{"kind":"final","recommended_outcome":"pass","evidence":[%s],"gate_result":{"schema_version":1,"summary":"checked"}}`, raw))
-	status := &fakeParityTransition{status: map[string]string{key: "qa"}}
-	coord := gatepersist.NewCoordinator(&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{}, fakeParityStatusValidator{}, status, status, fakeParityLeaseReleaser{}, status)
-	coord.Admission = func(_ context.Context, req gatepersist.Request) error {
-		require.Equal(t, "successor-qa", req.RunID)
-		require.False(t, req.ParentObservationInjected)
-		env, err := workercontrol.Decode(req.EnvelopeJSON)
-		require.NoError(t, err)
-		require.Equal(t, []workercontrol.EvidenceRef{ref}, env.Evidence)
-		return nil
-	}
-	transitioner := &fakeParityTransitioner{
-		status:       status.status,
-		outcomes:     map[string]string{"pass": "resolved"},
-		outcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	got, err := applyResultIngest(context.Background(), applyResultDeps{
-		ProjectRoot: root, RunID: "successor-qa", EntityKey: key, EntityType: "bug", SessionID: "parent",
-		Coordinator: coord, Transitioner: transitioner, WorkflowSvc: fakeTerminalStatusChecker{},
-	}, result)
-	require.NoError(t, err)
-	require.True(t, got.Transitioned)
-	require.Equal(t, "resolved", status.status[key])
-}
 
 // The fakes below are local, minimal implementations of
 // runner.EntityTransitioner and gatepersist's injected interfaces, built for
@@ -210,13 +148,7 @@ func TestApplyResultIngest_ParityWithDirectCoreIngestion(t *testing.T) {
 	outcomeRoles := map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess}
 	outcomes := map[string]string{"pass": "in_review"}
 
-	newCoordinator := func() *gatepersist.Coordinator {
-		transition := &fakeParityTransition{status: map[string]string{entityKey: "todo"}}
-		return gatepersist.NewCoordinator(
-			&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-			fakeParityStatusValidator{}, transition, transition, fakeParityLeaseReleaser{}, transition,
-		)
-	}
+	newCoordinator := func() *gatepersist.Coordinator { return newParityCoordinator(entityKey) }
 
 	// Core path: called the same way controller.go's gate_result_v1 branch
 	// calls it, with the same run/entity/route context.
@@ -252,21 +184,7 @@ func TestApplyResultIngest_ParityWithDirectCoreIngestion(t *testing.T) {
 	if coreErr != nil || riderErr != nil {
 		t.Fatalf("expected both paths to succeed, core err=%v rider err=%v", coreErr, riderErr)
 	}
-	if coreResult.OutcomeKey != riderResult.OutcomeKey {
-		t.Errorf("outcome key mismatch: core=%q rider=%q", coreResult.OutcomeKey, riderResult.OutcomeKey)
-	}
-	if coreResult.Role != riderResult.Role {
-		t.Errorf("role mismatch: core=%q rider=%q", coreResult.Role, riderResult.Role)
-	}
-	if coreResult.ToStatus != riderResult.ToStatus {
-		t.Errorf("to_status mismatch: core=%q rider=%q", coreResult.ToStatus, riderResult.ToStatus)
-	}
-	if coreResult.Transitioned != riderResult.Transitioned {
-		t.Errorf("transitioned mismatch: core=%v rider=%v", coreResult.Transitioned, riderResult.Transitioned)
-	}
-	if coreResult.OperationDigest != riderResult.OperationDigest {
-		t.Errorf("operation digest mismatch: core=%q rider=%q", coreResult.OperationDigest, riderResult.OperationDigest)
-	}
+	assertParityResults(t, coreResult, riderResult)
 }
 
 // TestApplyResultIngest_MalformedEnvelopeFailsClosedSameAsCore asserts both
@@ -327,51 +245,76 @@ func TestApplyResultIngest_ConflictingReplayFailsClosedSameAsCore(t *testing.T) 
 		"gate_result": {"schema_version": 1, "summary": "a DIFFERENT summary than the first call"}
 	}`)
 
-	newCoordinator := func() *gatepersist.Coordinator {
-		transition := &fakeParityTransition{status: map[string]string{entityKey: "todo"}}
-		return gatepersist.NewCoordinator(
-			&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-			fakeParityStatusValidator{}, transition, transition, fakeParityLeaseReleaser{}, transition,
-		)
-	}
+	newCoordinator := func() *gatepersist.Coordinator { return newParityCoordinator(entityKey) }
 
-	coreCoordinator := newCoordinator()
-	coreProjectRoot := t.TempDir()
-	if _, err := runner.IngestGateResult(context.Background(), runner.GateIngestRequest{
-		EnvelopeBytes: []byte(parityEnvelope), Coordinator: coreCoordinator, ProjectRoot: coreProjectRoot,
-		RunID: runID, EntityKey: entityKey, EntityType: models.EntityTypeTask,
-		SourceStatus: "todo", Gate: "todo", Session: gatepersist.Session{ID: "sess-core"},
-		OutcomeRoles: outcomeRoles, Outcomes: outcomes,
-	}); err != nil {
+	coreCoordinator, coreProjectRoot := newCoordinator(), t.TempDir()
+	if err := parityCoreIngest(coreCoordinator, coreProjectRoot, runID, entityKey, []byte(parityEnvelope), outcomeRoles, outcomes); err != nil {
 		t.Fatalf("expected core path's first ingestion to succeed: %v", err)
 	}
-	if _, err := runner.IngestGateResult(context.Background(), runner.GateIngestRequest{
-		EnvelopeBytes: conflicting, Coordinator: coreCoordinator, ProjectRoot: coreProjectRoot,
-		RunID: runID, EntityKey: entityKey, EntityType: models.EntityTypeTask,
-		SourceStatus: "todo", Gate: "todo", Session: gatepersist.Session{ID: "sess-core"},
-		OutcomeRoles: outcomeRoles, Outcomes: outcomes,
-	}); err == nil {
+	if err := parityCoreIngest(coreCoordinator, coreProjectRoot, runID, entityKey, conflicting, outcomeRoles, outcomes); err == nil {
 		t.Fatal("expected core path's conflicting replay to fail closed")
 	}
 
-	riderCoordinator := newCoordinator()
-	riderProjectRoot := t.TempDir()
-	if _, err := applyResultIngest(context.Background(), applyResultDeps{
-		Transitioner: &fakeParityTransitioner{status: map[string]string{entityKey: "todo"}, outcomes: outcomes},
-		Coordinator:  riderCoordinator, ProjectRoot: riderProjectRoot, RunID: runID,
-		EntityType: "task", EntityKey: entityKey, SessionID: "sess-rider", OutcomeRoles: outcomeRoles,
-		WorkflowSvc: fakeTerminalStatusChecker{},
-	}, []byte(parityEnvelope)); err != nil {
+	riderCoordinator, riderProjectRoot := newCoordinator(), t.TempDir()
+	if err := parityRiderIngest(riderCoordinator, riderProjectRoot, runID, entityKey, "todo", []byte(parityEnvelope), outcomeRoles, outcomes); err != nil {
 		t.Fatalf("expected rider path's first ingestion to succeed: %v", err)
 	}
-	if _, err := applyResultIngest(context.Background(), applyResultDeps{
-		Transitioner: &fakeParityTransitioner{status: map[string]string{entityKey: "in_review"}, outcomes: outcomes},
-		Coordinator:  riderCoordinator, ProjectRoot: riderProjectRoot, RunID: runID,
-		EntityType: "task", EntityKey: entityKey, SessionID: "sess-rider", OutcomeRoles: outcomeRoles,
-		WorkflowSvc: fakeTerminalStatusChecker{},
-	}, conflicting); err == nil {
+	if err := parityRiderIngest(riderCoordinator, riderProjectRoot, runID, entityKey, "in_review", conflicting, outcomeRoles, outcomes); err == nil {
 		t.Fatal("expected rider path's conflicting replay to fail closed, same as core")
 	}
+}
+
+// newParityCoordinator builds a coordinator over fresh fakes seeded with the
+// entity at todo.
+func newParityCoordinator(entityKey string) *gatepersist.Coordinator {
+	transition := &fakeParityTransition{status: map[string]string{entityKey: "todo"}}
+	return gatepersist.NewCoordinator(
+		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
+		fakeParityStatusValidator{}, transition, transition, fakeParityLeaseReleaser{}, transition,
+	)
+}
+
+// assertParityResults compares the normalized results of the core and Rider
+// ingestion paths.
+func assertParityResults(t *testing.T, core, rider *runner.GateIngestResult) {
+	t.Helper()
+	if core.OutcomeKey != rider.OutcomeKey {
+		t.Errorf("outcome key mismatch: core=%q rider=%q", core.OutcomeKey, rider.OutcomeKey)
+	}
+	if core.Role != rider.Role {
+		t.Errorf("role mismatch: core=%q rider=%q", core.Role, rider.Role)
+	}
+	if core.ToStatus != rider.ToStatus {
+		t.Errorf("to_status mismatch: core=%q rider=%q", core.ToStatus, rider.ToStatus)
+	}
+	if core.Transitioned != rider.Transitioned {
+		t.Errorf("transitioned mismatch: core=%v rider=%v", core.Transitioned, rider.Transitioned)
+	}
+	if core.OperationDigest != rider.OperationDigest {
+		t.Errorf("operation digest mismatch: core=%q rider=%q", core.OperationDigest, rider.OperationDigest)
+	}
+}
+
+// parityCoreIngest calls the core ingestion the way the controller does.
+func parityCoreIngest(coordinator *gatepersist.Coordinator, projectRoot, runID, entityKey string, envelope []byte, roles map[string]gateresult.OutcomeRole, outcomes map[string]string) error {
+	_, err := runner.IngestGateResult(context.Background(), runner.GateIngestRequest{
+		EnvelopeBytes: envelope, Coordinator: coordinator, ProjectRoot: projectRoot,
+		RunID: runID, EntityKey: entityKey, EntityType: models.EntityTypeTask,
+		SourceStatus: "todo", Gate: "todo", Session: gatepersist.Session{ID: "sess-core"},
+		OutcomeRoles: roles, Outcomes: outcomes,
+	})
+	return err
+}
+
+// parityRiderIngest calls the --apply-result ingestion with the entity at status.
+func parityRiderIngest(coordinator *gatepersist.Coordinator, projectRoot, runID, entityKey, status string, envelope []byte, roles map[string]gateresult.OutcomeRole, outcomes map[string]string) error {
+	_, err := applyResultIngest(context.Background(), applyResultDeps{
+		Transitioner: &fakeParityTransitioner{status: map[string]string{entityKey: status}, outcomes: outcomes},
+		Coordinator:  coordinator, ProjectRoot: projectRoot, RunID: runID,
+		EntityType: "task", EntityKey: entityKey, SessionID: "sess-rider", OutcomeRoles: roles,
+		WorkflowSvc: fakeTerminalStatusChecker{},
+	}, envelope)
+	return err
 }
 
 // TestApplyResultIngest_ReleasesLeaseOnTerminalOutcome is the code-review

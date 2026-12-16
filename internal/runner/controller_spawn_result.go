@@ -174,7 +174,7 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 		return c.applyLegacyResult(ctx, stage, stepInfo, postInfo, run.result)
 	}
 
-	ingested, err := c.ingestGateStage(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN, run.triageNotesBefore)
+	ingested, err := c.ingestGateStage(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN)
 	if err != nil {
 		stage.result.Outstanding = outstandingFor(stage)
 		stage.result.StagesCompleted--

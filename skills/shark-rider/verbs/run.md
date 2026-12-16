@@ -59,22 +59,6 @@ The parent loop owns the lease and every status transition. Per spawned step:
    never prevents release.
 5. Parent releases the lease on every success, failure, or exception path.
 
-For bug code review, inspect any candidate-bound `bug_review_material_dispositions`
-packet before accepting PASS-WITH-TRIAGE. When it records a report-only Nit,
-the parent itself must verify the original concern, evidence refuting its
-blocker rationale, and zero-edit/zero-tracker-write host disposition. Write
-that observation to the run-scoped
-`.shark/runs/<run-id>/parent-triage-observation.json`, bound to the frozen
-candidate and finding IDs, then pass it through the run result-application
-adapter with the parent-observation option. Never accept a
-worker-supplied `bug_parent_triage_observation` reference. The apply-result
-adapter completes the observation from the run's tracker attempt ledger
-(create it before dispatch with `--tracker-ledger-env`, see the host-adapter
-contract) and injects the parent file into the accepted envelope; without it,
-admission rejects the downgraded-Nit result. At bug QA, forward the observation
-reference from the accepted code review. Omit the parent-observation option
-on this call. QA verifies the original review run, pointer and digest.
-
 The child never claims, advances, releases, or heartbeats.
 
 ## Roots vs collections
@@ -714,31 +698,6 @@ already validates and persists for the core runner. Instead:
    `--workdir "$WORKDIR"` in the `shark run --apply-result` call so evidence
    is resolved in the selected checkout. With the durable run ID already
    assigned and the admitted envelope at its private path, apply the result:
-
-   For a bug result from `development` whose configured outcome role is
-   `success` and target is `code_review`, prepare the result before the single apply call below.
-   Resolve `RIDER_ROOT` as the absolute directory containing the loaded Rider
-   `SKILL.md` for this host. Resolve `BASELINE` from the accepted repair plan,
-   allocate a private `ADMISSION_FILE` distinct from `RESULT_FILE`, and run
-   the shipped helper:
-
-   ```bash
-   sh "$RIDER_ROOT/scripts/bug-file-preapply.sh" \
-     "$RESULT_FILE" "$ADMISSION_FILE" "$BASELINE" "$WORKDIR" \
-     "$RUN_ID" "$ENTITY_KEY" "$SID" || exit 1
-   RESULT_FILE=$ADMISSION_FILE
-   ```
-
-   The helper first validates the untouched proposal with Shark's read-only
-   `--validate-result` path and binds that validated SHA-256 to the helper’s
-   read. It then verifies the envelope baseline before running the worktree
-   precheck. It forwards the original bytes on pass; on mismatch, failure or
-   unavailability it writes the configured `fail` envelope with bounded
-   candidate-bound evidence. Apply that result once below. The native boundary
-   independently repeats a passing check. Do not start a full suite or reviewer
-   after a failed or unavailable check, and never substitute a baseline. If
-   the helper cannot parse the envelope or write its output, stop before apply
-   or review; report the error and release the matching lease.
 
    ```bash
    shark run "$ENTITY_KEY" --apply-result "$RESULT_FILE" --run-id "$RUN_ID" \

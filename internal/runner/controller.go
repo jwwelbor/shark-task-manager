@@ -55,10 +55,6 @@ type RunOptions struct {
 	// WorkingDir is an optional working directory override for agent processes.
 	WorkingDir string
 
-	// CandidatePathsFile is the parent-selected source path list for review capture.
-	CandidatePathsFile string
-	ReviewUnitsFile    string
-
 	// CreatedWorktree is the verified Git registration Shark created for
 	// this invocation. The controller maps it to the worker project root.
 	CreatedWorktree *checkout.Binding
@@ -334,10 +330,6 @@ type RunControllerDeps struct {
 	// host-facing prompt. Optional; nil preserves the legacy instruction passthrough.
 	PromptAssembler PromptAssembler
 
-	// ApprovedBugPlan supplies the authoritative reviewed plan for downstream
-	// bug workers. Production wires it to the parent-owned approval records.
-	ApprovedBugPlan func(context.Context, string, string) (ApprovedPlan, error)
-
 	// ChildrenSvc lists dispatchable cascade children. Required when ActionCascade
 	// is reachable from this controller.
 	ChildrenSvc CascadeChildrenService
@@ -379,7 +371,6 @@ type RunController struct {
 	workflowSvc       *workflow.Service
 	dispatchers       map[string]AgentDispatcher
 	assembler         PromptAssembler
-	approvedBugPlan   func(context.Context, string, string) (ApprovedPlan, error)
 	childrenSvc       CascadeChildrenService
 	runChild          CascadeChildRunner
 	questionResponses QuestionResponsePersister
@@ -422,7 +413,6 @@ func NewRunController(deps RunControllerDeps) (*RunController, error) {
 		workflowSvc:       deps.WorkflowSvc,
 		dispatchers:       deps.Dispatchers,
 		assembler:         assembler,
-		approvedBugPlan:   deps.ApprovedBugPlan,
 		childrenSvc:       deps.ChildrenSvc,
 		runChild:          deps.RunChild,
 		questionResponses: deps.QuestionResponses,

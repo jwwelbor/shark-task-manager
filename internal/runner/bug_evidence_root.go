@@ -3,81 +3,14 @@ package runner
 import (
 	"context"
 	"fmt"
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"os"
 	"path/filepath"
+	"strings"
 
-	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
-	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
-	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
-// gateEvidenceRoot keeps run sidecars in the parent while resolving bug
-// evidence in the parent-selected worktree. A stored identity owns replay.
-func gateEvidenceRoot(ctx context.Context, req GateIngestRequest, runDir string, role gateresult.OutcomeRole) (string, error) {
-	if req.EntityType != models.EntityTypeBug {
-		// A selected non-bug checkout is the run identity's evidence root.
-		if binding := checkout.FromContext(ctx); binding != nil {
-			return binding.Encode()
-		}
-		return "", nil
-	}
-	if !bugEvidenceGate(req.Gate) || (role != gateresult.RoleSuccess && !(req.Gate == "code_review" && role == gateresult.RoleRouteRework)) {
-		return "", nil
-	}
-	identity, exists, err := gaterun.ReadIdentity(runDir)
-	if err != nil {
-		return "", err
-	}
-	return selectedEvidenceRoot(ctx, req, identity, exists)
-}
-
-func selectedEvidenceRoot(ctx context.Context, req GateIngestRequest, identity *gaterun.RunIdentity, exists bool) (string, error) {
-	if exists {
-		if err := verifyEvidenceRootIdentity(req, identity); err != nil {
-			return "", err
-		}
-		if req.WorkingDir == "" {
-			// A completed transition can retire even after worktree removal.
-			// Pending admission revalidates the root before reading it.
-			return identity.EvidenceRoot, nil
-		}
-	}
-	if req.WorkingDir == "" {
-		return "", nil
-	}
-	root, err := resolveBugEvidenceRoot(ctx, req.ProjectRoot, req.WorkingDir)
-	if err != nil {
-		return "", err
-	}
-	if exists && root != identity.EvidenceRoot {
-		return "", fmt.Errorf("worker evidence root conflicts with run identity")
-	}
-	return root, nil
-}
-
-func verifyEvidenceRootIdentity(req GateIngestRequest, identity *gaterun.RunIdentity) error {
-	digest, err := gaterun.ComputeBoundOperationDigest(req.EntityKey, string(req.EntityType), req.SourceStatus, req.Gate, req.EnvelopeBytes, identity.PlanRoot, identity.PlanCommit, identity.PlanBlob)
-	if err != nil {
-		return err
-	}
-	want := gaterun.RunIdentity{EntityKey: req.EntityKey, EntityType: string(req.EntityType), SourceStatus: req.SourceStatus, Gate: req.Gate, OperationDigest: digest, EvidenceRoot: identity.EvidenceRoot, PlanRoot: identity.PlanRoot, PlanCommit: identity.PlanCommit, PlanBlob: identity.PlanBlob}
-	if identity.RunID != req.RunID {
-		return fmt.Errorf("worker evidence run identity mismatch")
-	}
-	return gaterun.VerifyRunIdentity(identity, want)
-}
-
-func bugEvidenceGate(gate string) bool {
-	switch gate {
-	case "repair_plan", "plan_review", "development", "code_review", "qa":
-		return true
-	default:
-		return false
-	}
-}
+type snapshotGitRunner func(string, ...string) ([]byte, error)
 
 // BugWorktreeProjectRoot maps the parent Shark project into its linked worktree.
 // Workers and evidence admission must use the same project-relative paths.
@@ -161,16 +94,51 @@ func canonicalBugProject(project string) (string, error) {
 	return filepath.EvalSymlinks(absolute)
 }
 
-// verifyBugEvidenceRoot rechecks the parent-owned root before a pending
-// admission reads files; completed transitions may resume without this read.
-func verifyBugEvidenceRoot(ctx context.Context, req gatepersist.Request) error {
-	if req.EvidenceRoot == "" {
-		return nil
+func candidateRepository(ctx context.Context, root string) (string, string, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve repository path: %w", err)
 	}
-	parent := filepath.Dir(filepath.Dir(filepath.Dir(req.RunDir)))
-	verified, err := resolveBugEvidenceRoot(ctx, parent, req.EvidenceRoot)
-	if err != nil || verified != req.EvidenceRoot {
-		return fmt.Errorf("bug evidence root is unavailable or invalid")
+	gitRoot, err := gitutil.Command(ctx, "-c", "core.fsmonitor=false", "-C", root, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return "", "", fmt.Errorf("find candidate repository: %w", err)
+	}
+	gitProject, err := filepath.EvalSymlinks(strings.TrimSpace(string(gitRoot)))
+	if err != nil {
+		return "", "", fmt.Errorf("resolve candidate repository: %w", err)
+	}
+	sharkProject, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve Shark project: %w", err)
+	}
+	relativeProject, err := filepath.Rel(gitProject, sharkProject)
+	if err != nil {
+		return "", "", fmt.Errorf("find Shark project within repository: %w", err)
+	}
+	return gitProject, relativeProject, nil
+}
+
+// validateSnapshotRepository requires both checkouts to share one git common
+// directory.
+func validateSnapshotRepository(source, snapshot string, run snapshotGitRunner) error {
+	common := func(root string) (string, error) {
+		path, err := run(root, "rev-parse", "--git-common-dir")
+		if err != nil {
+			return "", err
+		}
+		value := strings.TrimSpace(string(path))
+		if !filepath.IsAbs(value) {
+			value = filepath.Join(root, value)
+		}
+		return filepath.EvalSymlinks(value)
+	}
+	original, err := common(source)
+	if err != nil {
+		return err
+	}
+	retained, err := common(snapshot)
+	if err != nil || original != retained {
+		return fmt.Errorf("snapshot repository mismatch")
 	}
 	return nil
 }

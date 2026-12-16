@@ -406,14 +406,7 @@ func enrichBugNextPrompt(ctx context.Context, cache *nextAdapterCache, strategy 
 	if err != nil {
 		return "", fmt.Errorf("resolve parent project for %s: %w", key, err)
 	}
-	if cache.bugWorkflow.GetResultContract("plan_review") != configworkflow.ResultContractGateResultV1 || cache.approvedBugPlan == nil || !runner.BugNeedsApprovedPlan(cache.bugWorkflow.ResolveAlias(status)) {
-		return prompt, nil
-	}
-	plan, err := cache.approvedBugPlan(ctx, key, cache.bugWorkingDir)
-	if err != nil {
-		return "", fmt.Errorf("resolve approved plan for %s: %w", key, err)
-	}
-	return runner.AppendApprovedBugPlan(prompt, plan), nil
+	return prompt, nil
 }
 
 // resolvedResultContract returns nextInfo's REQ-F-006 result_contract,

@@ -28,17 +28,13 @@ import (
 )
 
 var (
-	runApplyResultPath             string
-	runApplyRunID                  string
-	runParentTriageObservationPath string
-	runTrackerLedgerEnv            bool
+	runApplyResultPath string
+	runApplyRunID      string
 )
 
 func init() {
 	runCmd.Flags().StringVar(&runApplyResultPath, "apply-result", "", "Path to a worker-control envelope file to ingest for this entity (T-E34-F05-004); requires --run-id and --session")
-	runCmd.Flags().BoolVar(&runTrackerLedgerEnv, "tracker-ledger-env", false, "Create the run's tracker attempt ledger and print the environment assignments the host must give the review worker; requires --run-id")
 	runCmd.Flags().StringVar(&runApplyRunID, "run-id", "", "Durable run_id for --apply-result")
-	runCmd.Flags().StringVar(&runParentTriageObservationPath, "parent-triage-observation", "", "Parent-created triage observation sidecar under this run's .shark/runs directory; never worker evidence")
 }
 
 // resolveApplyResultWorkflowService is the production wiring runApplyResult
@@ -108,27 +104,6 @@ func readBoundedEnvelopeFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// runTrackerLedgerSetup creates the run's ledger and prints the environment the
-// host exports before dispatching the review worker, so the worker's shark
-// invocations are recorded for BindTrackerLedger to read at apply-result.
-func runTrackerLedgerSetup() error {
-	if runApplyRunID == "" {
-		return fmt.Errorf("--tracker-ledger-env requires --run-id=<run_id>")
-	}
-	projectRoot, err := cli.FindProjectRoot()
-	if err != nil {
-		return fmt.Errorf("resolve project root for --tracker-ledger-env: %w", err)
-	}
-	env, err := runner.PrepareTrackerAttemptEnv(projectRoot, runApplyRunID)
-	if err != nil {
-		return err
-	}
-	for _, assignment := range env {
-		fmt.Println(assignment)
-	}
-	return nil
-}
-
 func runApplyResult(cmd *cobra.Command, entityType, entityKey string) error {
 	if runApplyRunID == "" {
 		return fmt.Errorf("--apply-result requires --run-id=<run_id>")
@@ -195,17 +170,16 @@ func applyResultFromCLI(ctx context.Context, entityType, entityKey, projectRoot 
 	}
 
 	result, err := applyResultIngest(ctx, applyResultDeps{
-		Transitioner:          transitioner,
-		Coordinator:           coordinator,
-		ProjectRoot:           projectRoot,
-		WorkingDir:            runWorkDir,
-		RunID:                 runApplyRunID,
-		EntityType:            entityType,
-		EntityKey:             entityKey,
-		SessionID:             runSession,
-		ParentObservationPath: runParentTriageObservationPath,
-		OutcomeRoles:          applyResultOutcomeRolesOverride,
-		WorkflowSvc:           resolveApplyResultWorkflowService(entityType),
+		Transitioner: transitioner,
+		Coordinator:  coordinator,
+		ProjectRoot:  projectRoot,
+		WorkingDir:   runWorkDir,
+		RunID:        runApplyRunID,
+		EntityType:   entityType,
+		EntityKey:    entityKey,
+		SessionID:    runSession,
+		OutcomeRoles: applyResultOutcomeRolesOverride,
+		WorkflowSvc:  resolveApplyResultWorkflowService(entityType),
 	}, envelopeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("apply-result ingestion failed: %w", err)
@@ -219,16 +193,15 @@ func applyResultFromCLI(ctx context.Context, entityType, entityKey, projectRoot 
 // test). runApplyResult builds real ones from cli's global service
 // accessors and buildTransitioner.
 type applyResultDeps struct {
-	Transitioner          runner.EntityTransitioner
-	Coordinator           *gatepersist.Coordinator
-	ProjectRoot           string
-	WorkingDir            string
-	RunID                 string
-	EntityType            string
-	EntityKey             string
-	SessionID             string
-	ParentObservationPath string
-	OutcomeRoles          map[string]gateresult.OutcomeRole
+	Transitioner runner.EntityTransitioner
+	Coordinator  *gatepersist.Coordinator
+	ProjectRoot  string
+	WorkingDir   string
+	RunID        string
+	EntityType   string
+	EntityKey    string
+	SessionID    string
+	OutcomeRoles map[string]gateresult.OutcomeRole
 
 	// WorkflowSvc resolves whether the ingested gate result's target status
 	// is terminal, mirroring internal/runner/controller.go's
@@ -244,25 +217,6 @@ type applyResultDeps struct {
 // (.claude/rules/go/patterns.md); *workflow.Service satisfies it.
 type terminalStatusChecker interface {
 	IsTerminalStatus(status string) bool
-}
-
-// attachApplyObservation binds the run's tracker ledger and attaches the
-// host-written parent triage observation, when one was supplied.
-func attachApplyObservation(deps applyResultDeps, envelopeBytes []byte) ([]byte, error) {
-	if deps.ParentObservationPath == "" {
-		return envelopeBytes, nil
-	}
-	// The host-written observation is completed from the run's ledger, so a
-	// withdrawal on this route is admitted against the same record as the
-	// controller's. A run without a ledger fails here, closed.
-	if err := runner.BindTrackerLedger(deps.ProjectRoot, deps.WorkingDir, deps.RunID, deps.ParentObservationPath, envelopeBytes); err != nil {
-		return nil, fmt.Errorf("bind tracker attempt ledger: %w", err)
-	}
-	attached, err := runner.AttachParentTriageObservation(deps.ProjectRoot, deps.RunID, deps.ParentObservationPath, envelopeBytes)
-	if err != nil {
-		return nil, fmt.Errorf("attach parent triage observation: %w", err)
-	}
-	return attached, nil
 }
 
 // applyResultResearchGated reports whether the entity's step can consume a
@@ -298,36 +252,27 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 	}
 
 	baseReq := runner.GateIngestRequest{
-		EnvelopeBytes:             envelopeBytes,
-		Coordinator:               deps.Coordinator,
-		ProjectRoot:               deps.ProjectRoot,
-		WorkingDir:                workingDir,
-		RunID:                     deps.RunID,
-		EntityKey:                 deps.EntityKey,
-		EntityType:                models.EntityType(deps.EntityType),
-		SourceStatus:              nextInfo.CurrentStatus,
-		Gate:                      gate,
-		Session:                   gatepersist.Session{ID: deps.SessionID},
-		OutcomeRoles:              outcomeRoles,
-		Outcomes:                  nextInfo.Outcomes,
-		ParentObservationInjected: deps.ParentObservationPath != "",
+		EnvelopeBytes: envelopeBytes,
+		Coordinator:   deps.Coordinator,
+		ProjectRoot:   deps.ProjectRoot,
+		WorkingDir:    workingDir,
+		RunID:         deps.RunID,
+		EntityKey:     deps.EntityKey,
+		EntityType:    models.EntityType(deps.EntityType),
+		SourceStatus:  nextInfo.CurrentStatus,
+		Gate:          gate,
+		Session:       gatepersist.Session{ID: deps.SessionID},
+		OutcomeRoles:  outcomeRoles,
+		Outcomes:      nextInfo.Outcomes,
 	}
 
 	sel := runner.ResearchSelection{Gated: applyResultResearchGated(deps.WorkflowSvc, nextInfo.CurrentStatus)}
 	req := baseReq
 	req.RetirementConfirmed = false
-	preparedEnvelope := envelopeBytes
-	result, err := runner.IngestSelectedGateResultWithPreparation(ctx, req, sel, func() ([]byte, error) {
-		prepared, prepareErr := attachApplyObservation(deps, envelopeBytes)
-		if prepareErr == nil {
-			preparedEnvelope = prepared
-		}
-		return prepared, prepareErr
-	})
+	result, err := runner.IngestSelectedGateResult(ctx, req, sel)
 	if err != nil {
 		return nil, err
 	}
-	baseReq.EnvelopeBytes = preparedEnvelope
 
 	return retireIfTerminal(ctx, deps, baseReq, sel, result)
 }
@@ -458,28 +403,5 @@ func buildGateCoordinator(ctx context.Context) (*gatepersist.Coordinator, error)
 	// even built) and Persist's actual writes. See
 	// gatepersist.ClaimVerifier's doc comment.
 	coordinator.ClaimVerifier = claimSvc
-	admit := runner.NewBugGateAdmissionForWorkflow(noteSvc, history, workflowSvc.ForLevel("bug"), func(ctx context.Context, key string) (models.Entity, error) {
-		repo, err := registry.GetRepository(models.EntityType(DetectEntityType(key)))
-		if err != nil {
-			return nil, err
-		}
-		return repo.GetByKey(ctx, NormalizeKey(key))
-	})
-	coordinator.Admission = func(ctx context.Context, req gatepersist.Request) error {
-		if err := admit(ctx, req); err != nil {
-			return err
-		}
-		if req.EntityType != models.EntityTypeBug || req.Gate != "plan_review" || req.Role != gateresult.RoleSuccess {
-			return nil
-		}
-		return runner.ValidateBugPlanReviewReport(ctx, req, cli.GetBugService())
-	}
-	coordinator.BeforeTransition = func(ctx context.Context, req gatepersist.Request) error {
-		if req.EntityType != models.EntityTypeBug || req.Gate != "plan_review" || req.Role != gateresult.RoleSuccess {
-			return nil
-		}
-		return runner.PrepareBugPlanApproval(ctx, req, cli.GetBugService())
-	}
-	coordinator.BeforeTransition = withBugReviewCoverage(coordinator.BeforeTransition, noteSvc, history, workflowSvc.ForLevel("bug"))
 	return coordinator, nil
 }

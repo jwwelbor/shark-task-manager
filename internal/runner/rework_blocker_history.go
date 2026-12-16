@@ -81,6 +81,13 @@ func readGateBlockerSet(projectRoot, runID string) (map[string]struct{}, error) 
 	return set, nil
 }
 
+func gateFindingBlockerIdentity(finding gateresult.Finding) string {
+	if finding.Fingerprint != "" {
+		return finding.Fingerprint
+	}
+	return finding.ClassKey
+}
+
 func openGateBlockerSet(result *gateresult.GateResult) (map[string]struct{}, error) {
 	set := make(map[string]struct{})
 	if result == nil {

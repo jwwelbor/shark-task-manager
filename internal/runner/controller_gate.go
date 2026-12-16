@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
@@ -143,9 +142,9 @@ func gateStageRunID(runID, entityKey string, stageN int) string {
 func (c *RunController) ingestGateResultForDispatch(
 	ctx context.Context, key, currentStatus string,
 	nextInfo *services.NextStatusInfo, action *config.PopulatedAction, opts RunOptions,
-	dispatchResult *DispatchResult, transcriptDisabled *bool, stageN int, triageNotesBefore int,
+	dispatchResult *DispatchResult, transcriptDisabled *bool, stageN int,
 ) (string, *gaterun.StatusProjection, error) {
-	ingestResult, err := c.ingestGateStage(ctx, key, currentStatus, nextInfo, action, opts, dispatchResult, transcriptDisabled, stageN, triageNotesBefore)
+	ingestResult, err := c.ingestGateStage(ctx, key, currentStatus, nextInfo, action, opts, dispatchResult, transcriptDisabled, stageN)
 	if err != nil {
 		return "", nil, err
 	}
@@ -157,19 +156,13 @@ func (c *RunController) ingestGateResultForDispatch(
 func (c *RunController) ingestGateStage(
 	ctx context.Context, key, currentStatus string,
 	nextInfo *services.NextStatusInfo, action *config.PopulatedAction, opts RunOptions,
-	dispatchResult *DispatchResult, transcriptDisabled *bool, stageN int, triageNotesBefore int,
+	dispatchResult *DispatchResult, transcriptDisabled *bool, stageN int,
 ) (*GateIngestResult, error) {
 	if c.gateIngest == nil || c.gateIngest.Coordinator == nil {
 		return nil, fmt.Errorf("gate_result_v1 step %s requires a configured GateResult persistence coordinator", key)
 	}
 
 	baseReq := c.gateRequest(key, currentStatus, nextInfo, opts, dispatchResult, stageN)
-	observed, injected, err := c.observeBugTriage(ctx, opts, key, currentStatus, baseReq, triageNotesBefore, dispatchResult.Started)
-	if err != nil {
-		return nil, fmt.Errorf("parent triage observation: %w", err)
-	}
-	baseReq.EnvelopeBytes, baseReq.ParentObservationInjected = observed, injected
-
 	halts := c.gateReworkObserver(ctx, stageRun{key: key, status: currentStatus, opts: opts}, action, baseReq)
 	ingestResult, err := c.ingestAndRetire(ctx, baseReq, ResearchSelection{Binding: opts.ResearchCheckout}, halts)
 	if err != nil {
@@ -292,45 +285,10 @@ func (c *RunController) stopsRun(entityType, fromStatus, toStatus string, hold b
 }
 
 // bugReviewGate reports whether the dispatch is a bug code-review gate that
-// reads parent-measured triage observations.
+// records tracker attempts in the parent-owned run ledger.
 func (c *RunController) bugReviewGate(opts RunOptions, currentStatus string) bool {
 	if opts.EntityType != "bug" || c.gateIngest == nil || c.gateIngest.Coordinator == nil {
 		return false
 	}
 	return strings.EqualFold(c.workflowSvc.ForLevel("bug").NormalizeStatus(currentStatus), "code_review")
-}
-
-// countTriageNotes snapshots the entity's tracker notes before dispatch. A
-// negative result means no parent measurement is available.
-func (c *RunController) countTriageNotes(ctx context.Context, opts RunOptions, key, currentStatus string) int {
-	if !c.bugReviewGate(opts, currentStatus) {
-		return -1
-	}
-	count, err := countBugEntityNotes(ctx, c.gateIngest.Coordinator.NoteReader, models.EntityType(opts.EntityType), key)
-	if err != nil {
-		return -1
-	}
-	return count
-}
-
-// observeBugTriage lets the controller, as the parent, measure the host actions
-// of a bug code review and inject the resulting observation. It never accepts a
-// file the worker could have planted.
-func (c *RunController) observeBugTriage(ctx context.Context, opts RunOptions, key, currentStatus string, req GateIngestRequest, before int, started time.Time) ([]byte, bool, error) {
-	if before < 0 || !c.bugReviewGate(opts, currentStatus) {
-		return req.EnvelopeBytes, false, nil
-	}
-	after, err := countBugEntityNotes(ctx, c.gateIngest.Coordinator.NoteReader, models.EntityType(opts.EntityType), key)
-	if err != nil {
-		return req.EnvelopeBytes, false, nil
-	}
-	writes := after - before
-	if writes < 0 {
-		writes = -writes
-	}
-	workingDir := req.WorkingDir
-	if workingDir == "" {
-		workingDir = req.ProjectRoot
-	}
-	return ObserveBugReportOnlyTriage(ctx, BugTriageWindow{ProjectRoot: req.ProjectRoot, WorkingDir: workingDir, RunID: req.RunID, TrackerWrites: writes, Started: started, RequireLedger: true}, req.EnvelopeBytes)
 }

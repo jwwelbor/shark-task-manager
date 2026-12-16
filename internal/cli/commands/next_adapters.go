@@ -45,7 +45,6 @@ type nextAdapterCache struct {
 	questionBlocker  questionBlockChecker
 	reworkStop       reworkStopChecker
 	bugWorkflow      *configworkflow.WorkflowConfig
-	approvedBugPlan  func(context.Context, string, string) (runner.ApprovedPlan, error)
 	bugWorkingDir    string
 
 	// harnessResolver resolves harness identity per spec.md REQ-F-002's
@@ -82,7 +81,6 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 		questionBlocker:  cli.GetQuestionBlocker(),
 		reworkStop:       reworkStops,
 		bugWorkflow:      cli.GetWorkflowService().ForLevel("bug").GetWorkflow(),
-		approvedBugPlan:  approvedPlanForBug,
 		harnessResolver:  cli.GetHarnessResolver(),
 	}, nil
 }

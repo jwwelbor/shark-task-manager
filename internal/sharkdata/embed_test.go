@@ -1230,6 +1230,9 @@ var defectClassSweepUnrelatedPersistence = map[string]bool{
 	// persist nothing and add no table, repository or stored shape.
 	"internal/runner/bug_recurrence.go":  true,
 	"internal/runner/bug_sweep_guard.go": true,
+	// The rework blocker history only reads a finding's fingerprint or class
+	// key to identify a blocker across runs; it persists nothing.
+	"internal/runner/rework_blocker_history.go": true,
 }
 
 // TestDefectClassSweepNoGoPersistenceIntroduced is test-plan.md TC-010

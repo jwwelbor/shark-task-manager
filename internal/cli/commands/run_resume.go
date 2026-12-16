@@ -197,18 +197,17 @@ func resumeGateIngestIfConfiguredWithDeps(ctx context.Context, projectRoot, enti
 	}
 
 	return finishGateIngestWithDeps(ctx, out, deps.coordinator, runner.GateIngestRequest{
-		EnvelopeBytes:             decision.Result,
-		ProjectRoot:               projectRoot,
-		RunID:                     deps.runID,
-		EntityKey:                 entityKey,
-		EntityType:                models.EntityType(entityType),
-		SourceStatus:              decision.State.SourceStatus,
-		Gate:                      decision.State.Gate,
-		Session:                   gatepersist.Session{ID: deps.session},
-		OutcomeRoles:              resolver.GetOutcomeRoles(decision.State.Gate),
-		Outcomes:                  resolver.GetOutcomes(decision.State.Gate),
-		RetirementConfirmed:       true,
-		ParentObservationInjected: runner.RunOwnParentObservationInjected(projectRoot, deps.runID, decision.Result),
+		EnvelopeBytes:       decision.Result,
+		ProjectRoot:         projectRoot,
+		RunID:               deps.runID,
+		EntityKey:           entityKey,
+		EntityType:          models.EntityType(entityType),
+		SourceStatus:        decision.State.SourceStatus,
+		Gate:                decision.State.Gate,
+		Session:             gatepersist.Session{ID: deps.session},
+		OutcomeRoles:        resolver.GetOutcomeRoles(decision.State.Gate),
+		Outcomes:            resolver.GetOutcomes(decision.State.Gate),
+		RetirementConfirmed: true,
 		// RunConcluded: true — --resume-run acquires no claim and dispatches
 		// no agent itself (see this file's package doc comment); this call
 		// is the parent's one and only action for this entity/session, so it
@@ -337,18 +336,17 @@ func resumeGateIngestForUninitializedStateWithDeps(ctx context.Context, projectR
 	}
 
 	return finishGateIngestWithDeps(ctx, out, deps.coordinator, runner.GateIngestRequest{
-		EnvelopeBytes:             decision.Result,
-		ProjectRoot:               projectRoot,
-		RunID:                     deps.runID,
-		EntityKey:                 entityKey,
-		EntityType:                models.EntityType(entityType),
-		SourceStatus:              nextInfo.CurrentStatus,
-		Gate:                      nextInfo.CurrentStatus,
-		Session:                   gatepersist.Session{ID: deps.session},
-		OutcomeRoles:              nextInfo.OutcomeRoles,
-		Outcomes:                  nextInfo.Outcomes,
-		RetirementConfirmed:       true,
-		ParentObservationInjected: runner.RunOwnParentObservationInjected(projectRoot, deps.runID, decision.Result),
+		EnvelopeBytes:       decision.Result,
+		ProjectRoot:         projectRoot,
+		RunID:               deps.runID,
+		EntityKey:           entityKey,
+		EntityType:          models.EntityType(entityType),
+		SourceStatus:        nextInfo.CurrentStatus,
+		Gate:                nextInfo.CurrentStatus,
+		Session:             gatepersist.Session{ID: deps.session},
+		OutcomeRoles:        nextInfo.OutcomeRoles,
+		Outcomes:            nextInfo.Outcomes,
+		RetirementConfirmed: true,
 		// RunConcluded: true — --resume-run acquires no claim and dispatches
 		// no agent itself (see this file's package doc comment); this call
 		// is the parent's one and only action for this entity/session, so it

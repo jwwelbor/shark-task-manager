@@ -181,25 +181,24 @@ For each: severity, evidence, and a concrete mitigation.
 
 ### Step 10: Independent multi-angle review
 
-Use the host's independent multi-angle review procedure and its capability ladder. The host
-runs native Workflow, or six dispatched angle reviewers and a consolidator,
-or a validated comparable CLI only when dispatch is unavailable. A failed or
-partial six-angle run is INCOMPLETE and cannot be replaced by a single CLI
-pass. Manual diagnostics are not an unattended pass. Do not launch a separate
+Use the host's independent multi-angle review procedure and its capability ladder.
+The host runs six dispatched angle reviewers and a consolidator, or a comparable
+read-only CLI (`codex exec --sandbox read-only`) only when dispatch is unavailable.
+A failed or partial six-angle run is INCOMPLETE and cannot be replaced by a single
+CLI pass. Manual diagnostics are not an unattended pass. Do not launch a separate
 nested Codex craft review. Angle reviewers produce evidence only; the parent
 retains the lease, heartbeats, transitions and result ingestion.
 
-Freeze the complete scope, including unaccepted predecessor changes. Bind the
-review to the candidate tree, diff hash and manifest. Bind the accepted plan
-revision when applicable; bug repair reviews require it. The comparable CLI
-decisions artifact must declare `reviewed_files` from files the reviewer
-actually inspected, and must cover every path in the frozen manifest. The
-writer and QA verifier reject a missing declaration or any omitted manifest
-path; never infer inspected files from the manifest or report.
+Review the complete scope directly from Git: `git status --short`, `git diff`
+(working tree, staged and unstaged) and `git diff <merge-base>..HEAD`, including
+unaccepted predecessor changes and uncommitted worker edits. Give every reviewer
+the same command output and base commit, and cite the accepted plan revision
+when one applies (bug repair reviews). Each reviewer lists the files it actually
+inspected; never infer inspected files from the changed-file list or the report.
 Record runner mode, completed specialists, consolidation, actual reviewer model,
-fallback reason, base commit and diff path. Record requested and verified
-effective execution identity separately; explicitly mark unknown identity.
-If scope or candidate changes, obtain fresh evidence. Preserve disagreements;
+fallback reason and base commit. Record requested and verified effective
+execution identity separately; explicitly mark unknown identity.
+If the scope changes, obtain fresh evidence. Preserve disagreements;
 justify any downgraded blocker with evidence that it does not mask a test bug,
 wiring gap or regressed obligation. When that evidence refutes the blocking
 concern and leaves only a stylistic preference, preserve the original concern,

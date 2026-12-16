@@ -74,40 +74,14 @@ func b099Capture(input *DispatchInput) map[string]AgentDispatcher {
 // P6: prompt assembly failures stop before dispatch.
 func TestB099_P6_PromptFailures(t *testing.T) {
 	failingAssembler := PromptAssemblerFunc(func(context.Context, PromptAssemblyInput) (string, error) { return "", errB099 })
-	failingPlan := func(context.Context, string, string) (ApprovedPlan, error) { return ApprovedPlan{}, errB099 }
-	for _, tc := range []struct {
-		phase, entityType string
-		assembler         PromptAssembler
-		plan              func(context.Context, string, string) (ApprovedPlan, error)
-	}{
-		{phase: "prompt_assembly", entityType: "task", assembler: failingAssembler},
-		{phase: "approved_plan", entityType: "bug", plan: failingPlan},
-	} {
-		t.Run(tc.phase, func(t *testing.T) {
-			var input DispatchInput
-			transitioner := &b099Transitioner{reads: []b099Read{b099Status("development", "code_review")}}
-			deps := b099Deps(transitioner, b099Actions(map[string]string{"development": config.ActionSpawnAgent}))
-			deps.PromptAssembler, deps.ApprovedBugPlan, deps.Dispatchers = tc.assembler, tc.plan, b099Capture(&input)
-			b099Run(t, deps, RunOptions{EntityType: tc.entityType}, b099Want{
-				outcome: "failed", final: "development", phase: tc.phase, errText: errB099.Error(),
-			})
-			assert.Empty(t, input.Instruction, "nothing may be dispatched")
-		})
-	}
-}
-
-// P6: a bug step after plan review receives the approved plan.
-func TestB099_P6_ApprovedPlanAppended(t *testing.T) {
 	var input DispatchInput
-	transitioner := &b099Transitioner{reads: []b099Read{b099Status("development", "code_review"), b099Status("development")}}
+	transitioner := &b099Transitioner{reads: []b099Read{b099Status("development", "code_review")}}
 	deps := b099Deps(transitioner, b099Actions(map[string]string{"development": config.ActionSpawnAgent}))
-	plan := ApprovedPlan{Pointer: "docs/plan.md", Bytes: []byte("approved body")}
-	deps.ApprovedBugPlan = func(context.Context, string, string) (ApprovedPlan, error) { return plan, nil }
-	deps.Dispatchers = b099Capture(&input)
-
-	b099Run(t, deps, RunOptions{EntityType: "bug"}, b099Want{outcome: "completed", final: "development", completed: 1, stages: 1})
-
-	assert.Equal(t, AppendApprovedBugPlan("do work", plan), input.Instruction)
+	deps.PromptAssembler, deps.Dispatchers = failingAssembler, b099Capture(&input)
+	b099Run(t, deps, RunOptions{EntityType: "task"}, b099Want{
+		outcome: "failed", final: "development", phase: "prompt_assembly", errText: errB099.Error(),
+	})
+	assert.Empty(t, input.Instruction, "nothing may be dispatched")
 }
 
 // P6: a measured bug code review hands the worker the tracker attempt ledger,

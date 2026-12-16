@@ -90,7 +90,6 @@ func (s *runInvocation) controllerDeps(entityType string, t runner.EntityTransit
 		ActionSvc:         a,
 		WorkflowSvc:       w.workflowSvc,
 		Dispatchers:       w.dispatchers,
-		ApprovedBugPlan:   approvedPlanForBug,
 		PromptAssembler:   dispatchPromptAssembler(entityType),
 		ChildrenSvc:       w.childrenSvc,
 		RunChild:          s.runChild,

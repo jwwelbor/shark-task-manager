@@ -74,3 +74,11 @@ func dropGateSummaryFailureTrigger(t *testing.T, databasePath string) {
 	_, err = db.Exec(`DROP TRIGGER fail_e42_gate_summary`)
 	require.NoError(t, err)
 }
+
+func tc009BlockerSets(window []runner.GateReworkEntry) []map[string]struct{} {
+	sets := make([]map[string]struct{}, 0, len(window))
+	for _, entry := range window {
+		sets = append(sets, entry.Blockers)
+	}
+	return sets
+}

@@ -2,8 +2,6 @@ package commands
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,45 +161,16 @@ func TestRunResumeRun_RequiresSession(t *testing.T) {
 // --apply-result surface call, applying the transition — not merely report
 // status.
 func TestRunResumeRun_GateResultV1ResumeTransitionReIngestsStoredEnvelope(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	origResolver, origCoordinator := runResumeWorkflowServiceOverride, runResumeCoordinatorOverride
-	defer func() {
-		runResumeID, runSession = origResumeID, origSession
-		runResumeWorkflowServiceOverride, runResumeCoordinatorOverride = origResolver, origCoordinator
-	}()
+	saveResumeGlobals(t)
 
 	entityKey := "E01-F01-001"
 	runID := "run-resumegate1234567890abcdef123456"
 	root := t.TempDir()
-	dir, err := gaterun.RunDir(root, runID)
-	if err != nil {
-		t.Fatalf("RunDir: %v", err)
-	}
-	if _, err := gaterun.CreateResult(dir, []byte(parityEnvelope)); err != nil {
-		t.Fatalf("CreateResult: %v", err)
-	}
-	digest, err := gaterun.ComputeOperationDigest(entityKey, "task", "todo", "todo", []byte(parityEnvelope))
-	if err != nil {
-		t.Fatalf("ComputeOperationDigest: %v", err)
-	}
-	s := gaterun.NewOperationState(runID, entityKey, "task", "todo", "todo", digest)
-	if err := s.MarkPersistenceComplete(); err != nil {
-		t.Fatalf("mark persistence complete: %v", err)
-	}
-	if err := s.Save(dir); err != nil {
-		t.Fatalf("save operation state: %v", err)
-	}
+	seedResumeRun(t, root, runID, entityKey, (*gaterun.OperationState).MarkPersistenceComplete)
 
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "todo"}}
-	runResumeWorkflowServiceOverride = &fakeGateStepResolver{
-		resultContract: "gate_result_v1",
-		outcomes:       map[string]string{"pass": "in_review"},
-		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, fakeParityLeaseReleaser{}, transition,
-	)
+	runResumeWorkflowServiceOverride = passGateResolver()
+	runResumeCoordinatorOverride = newResumeCoordinator(transition, fakeParityLeaseReleaser{})
 
 	runResumeID = runID
 	runSession = "sess-resume"
@@ -236,44 +205,18 @@ func TestRunResumeRun_GateResultV1ResumeTransitionReIngestsStoredEnvelope(t *tes
 // the ingestion via the stored envelope, producing the same final result as
 // a fresh ingestion of that same envelope would.
 func TestRunResumeRun_PartialPersistenceResumeCompletesTransition(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	origResolver, origCoordinator := runResumeWorkflowServiceOverride, runResumeCoordinatorOverride
-	defer func() {
-		runResumeID, runSession = origResumeID, origSession
-		runResumeWorkflowServiceOverride, runResumeCoordinatorOverride = origResolver, origCoordinator
-	}()
+	saveResumeGlobals(t)
 
 	entityKey := "E01-F01-001"
 	runID := "run-partial1234567890abcdef1234567890"
 	root := t.TempDir()
-	dir, err := gaterun.RunDir(root, runID)
-	if err != nil {
-		t.Fatalf("RunDir: %v", err)
-	}
-	if _, err := gaterun.CreateResult(dir, []byte(parityEnvelope)); err != nil {
-		t.Fatalf("CreateResult: %v", err)
-	}
-	digest, err := gaterun.ComputeOperationDigest(entityKey, "task", "todo", "todo", []byte(parityEnvelope))
-	if err != nil {
-		t.Fatalf("ComputeOperationDigest: %v", err)
-	}
 	// PersistenceStatePending (the NewOperationState default) is the
-	// resume_next_operation case — no MarkPersistenceComplete call.
-	s := gaterun.NewOperationState(runID, entityKey, "task", "todo", "todo", digest)
-	if err := s.Save(dir); err != nil {
-		t.Fatalf("save operation state: %v", err)
-	}
+	// resume_next_operation case — no mark call.
+	seedResumeRun(t, root, runID, entityKey)
 
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "todo"}}
-	runResumeWorkflowServiceOverride = &fakeGateStepResolver{
-		resultContract: "gate_result_v1",
-		outcomes:       map[string]string{"pass": "in_review"},
-		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, fakeParityLeaseReleaser{}, transition,
-	)
+	runResumeWorkflowServiceOverride = passGateResolver()
+	runResumeCoordinatorOverride = newResumeCoordinator(transition, fakeParityLeaseReleaser{})
 
 	runResumeID = runID
 	runSession = "sess-resume"
@@ -312,27 +255,7 @@ func (f *fakeCountingLeaseReleaser) Release(_ context.Context, entityType, entit
 
 func setUpAlreadyTransitionedFixture(t *testing.T, entityKey, runID, root string) *gaterun.ResumeDecision {
 	t.Helper()
-	dir, err := gaterun.RunDir(root, runID)
-	if err != nil {
-		t.Fatalf("RunDir: %v", err)
-	}
-	if _, err := gaterun.CreateResult(dir, []byte(parityEnvelope)); err != nil {
-		t.Fatalf("CreateResult: %v", err)
-	}
-	digest, err := gaterun.ComputeOperationDigest(entityKey, "task", "todo", "todo", []byte(parityEnvelope))
-	if err != nil {
-		t.Fatalf("ComputeOperationDigest: %v", err)
-	}
-	s := gaterun.NewOperationState(runID, entityKey, "task", "todo", "todo", digest)
-	if err := s.MarkPersistenceComplete(); err != nil {
-		t.Fatalf("mark persistence complete: %v", err)
-	}
-	if err := s.MarkTransitionApplied(); err != nil {
-		t.Fatalf("mark transition applied: %v", err)
-	}
-	if err := s.Save(dir); err != nil {
-		t.Fatalf("save operation state: %v", err)
-	}
+	seedResumeRun(t, root, runID, entityKey, (*gaterun.OperationState).MarkPersistenceComplete, (*gaterun.OperationState).MarkTransitionApplied)
 
 	out, decision, err := resolveResumeStatusAndDecision(root, runID, "task", entityKey, time.Now())
 	if err != nil {
@@ -356,12 +279,7 @@ func setUpAlreadyTransitionedFixture(t *testing.T, entityKey, runID, root string
 // crash window feature.md's "Replay a committed result" acceptance scenario
 // names.
 func TestRunResumeRun_AlreadyTransitionedVerifiesAndReleasesLease(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	origResolver, origCoordinator := runResumeWorkflowServiceOverride, runResumeCoordinatorOverride
-	defer func() {
-		runResumeID, runSession = origResumeID, origSession
-		runResumeWorkflowServiceOverride, runResumeCoordinatorOverride = origResolver, origCoordinator
-	}()
+	saveResumeGlobals(t)
 
 	entityKey := "E01-F01-001"
 	runID := "run-alreadydone1234567890abcdef123456"
@@ -374,15 +292,8 @@ func TestRunResumeRun_AlreadyTransitionedVerifiesAndReleasesLease(t *testing.T) 
 	// was released.
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "in_review"}}
 	releaser := &fakeCountingLeaseReleaser{}
-	runResumeWorkflowServiceOverride = &fakeGateStepResolver{
-		resultContract: "gate_result_v1",
-		outcomes:       map[string]string{"pass": "in_review"},
-		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	runResumeWorkflowServiceOverride = passGateResolver()
+	runResumeCoordinatorOverride = newResumeCoordinator(transition, releaser)
 
 	runResumeID = runID
 	runSession = "sess-resume"
@@ -413,12 +324,7 @@ func TestRunResumeRun_AlreadyTransitionedVerifiesAndReleasesLease(t *testing.T) 
 // resume, the lease must NOT be released, mirroring
 // gatepersist.Coordinator's own divergence check.
 func TestRunResumeRun_AlreadyTransitionedFailsClosedOnDivergedStatus(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	origResolver, origCoordinator := runResumeWorkflowServiceOverride, runResumeCoordinatorOverride
-	defer func() {
-		runResumeID, runSession = origResumeID, origSession
-		runResumeWorkflowServiceOverride, runResumeCoordinatorOverride = origResolver, origCoordinator
-	}()
+	saveResumeGlobals(t)
 
 	entityKey := "E01-F01-001"
 	runID := "run-alreadydiverged1234567890abcdef12"
@@ -429,15 +335,8 @@ func TestRunResumeRun_AlreadyTransitionedFailsClosedOnDivergedStatus(t *testing.
 	// "blocked" (e.g. a human `status set --force`).
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "blocked"}}
 	releaser := &fakeCountingLeaseReleaser{}
-	runResumeWorkflowServiceOverride = &fakeGateStepResolver{
-		resultContract: "gate_result_v1",
-		outcomes:       map[string]string{"pass": "in_review"},
-		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	runResumeWorkflowServiceOverride = passGateResolver()
+	runResumeCoordinatorOverride = newResumeCoordinator(transition, releaser)
 
 	runResumeID = runID
 	runSession = "sess-resume"
@@ -461,20 +360,11 @@ func TestRunResumeRun_AlreadyTransitionedFailsClosedOnDivergedStatus(t *testing.
 // transitioned here, so its live current status is the correct source
 // status/gate to key off of.
 func TestRunResumeRun_UninitializedStateReIngestsUsingLiveStatus(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	origTransitioner, origCoordinator := runResumeTransitionerOverride, runResumeCoordinatorOverride
-	defer func() {
-		runResumeID, runSession = origResumeID, origSession
-		runResumeTransitionerOverride, runResumeCoordinatorOverride = origTransitioner, origCoordinator
-	}()
+	saveResumeGlobals(t)
 
 	entityKey := "E01-F01-001"
 	runID := "run-uninit1234567890abcdef1234567890"
 	root := t.TempDir()
-	dir, err := gaterun.RunDir(root, runID)
-	if err != nil {
-		t.Fatalf("RunDir: %v", err)
-	}
 	// identity.json + result.json only — operation-state.json is never
 	// written, matching the create-once-result/before-state-init crash
 	// window (UAT-3-1 fix: identity.json is durably bound before
@@ -490,33 +380,14 @@ func TestRunResumeRun_UninitializedStateReIngestsUsingLiveStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ComputeOperationDigest: %v", err)
 	}
-	if _, err := gaterun.CreateIdentity(dir, gaterun.RunIdentity{RunID: runID, EntityKey: entityKey, EntityType: "task", SourceStatus: "todo", Gate: "todo", OperationDigest: resumeDigest}); err != nil {
-		t.Fatalf("CreateIdentity: %v", err)
-	}
-	if _, err := gaterun.CreateResult(dir, []byte(parityEnvelope)); err != nil {
-		t.Fatalf("CreateResult: %v", err)
-	}
+	seedUninitializedRun(t, root, runID, gaterun.RunIdentity{RunID: runID, EntityKey: entityKey, EntityType: "task", SourceStatus: "todo", Gate: "todo", OperationDigest: resumeDigest})
 
-	out, decision, err := resolveResumeStatusAndDecision(root, runID, "task", entityKey, time.Now())
-	if err != nil {
-		t.Fatalf("resolveResumeStatusAndDecision: %v", err)
-	}
-	if decision.Action != gaterun.ResumeActionResumeNextOperation || decision.State != nil {
-		t.Fatalf("expected resume_next_operation with nil State, got action=%s state=%+v", decision.Action, decision.State)
-	}
+	out, decision := resolveUninitializedResume(t, root, runID, entityKey)
 
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "todo"}}
 	releaser := &fakeCountingLeaseReleaser{}
-	runResumeTransitionerOverride = &fakeParityTransitioner{
-		status:         map[string]string{entityKey: "todo"},
-		outcomes:       map[string]string{"pass": "in_review"},
-		resultContract: "gate_result_v1",
-		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	runResumeTransitionerOverride = passParityTransitioner(entityKey)
+	runResumeCoordinatorOverride = newResumeCoordinator(transition, releaser)
 
 	runResumeID = runID
 	runSession = "sess-resume"
@@ -550,55 +421,27 @@ func TestRunResumeRun_UninitializedStateReIngestsUsingLiveStatus(t *testing.T) {
 // reaches the coordinator at all — zero notes, kickbacks, or transitions on
 // Y, per UAT-3-1's fix guidance.
 func TestRunResumeRun_UninitializedStateRejectsForeignEntityResume(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	origTransitioner, origCoordinator := runResumeTransitionerOverride, runResumeCoordinatorOverride
-	defer func() {
-		runResumeID, runSession = origResumeID, origSession
-		runResumeTransitionerOverride, runResumeCoordinatorOverride = origTransitioner, origCoordinator
-	}()
+	saveResumeGlobals(t)
 
 	originalEntityKey := "E01-F01-001"
 	foreignEntityKey := "E01-F01-999"
 	runID := "run-uninit-foreign1234567890abcdef"
 	root := t.TempDir()
-	dir, err := gaterun.RunDir(root, runID)
-	if err != nil {
-		t.Fatalf("RunDir: %v", err)
-	}
 	// identity.json bound to the ORIGINAL entity, result.json committed —
 	// operation-state.json never written, matching the crash window.
-	if _, err := gaterun.CreateIdentity(dir, gaterun.RunIdentity{RunID: runID, EntityKey: originalEntityKey, EntityType: "task", SourceStatus: "todo", Gate: "code_review", OperationDigest: "digest-parity"}); err != nil {
-		t.Fatalf("CreateIdentity: %v", err)
-	}
-	if _, err := gaterun.CreateResult(dir, []byte(parityEnvelope)); err != nil {
-		t.Fatalf("CreateResult: %v", err)
-	}
+	seedUninitializedRun(t, root, runID, gaterun.RunIdentity{RunID: runID, EntityKey: originalEntityKey, EntityType: "task", SourceStatus: "todo", Gate: "code_review", OperationDigest: "digest-parity"})
 
-	out, decision, err := resolveResumeStatusAndDecision(root, runID, "task", foreignEntityKey, time.Now())
-	if err != nil {
-		t.Fatalf("resolveResumeStatusAndDecision: %v", err)
-	}
-	if decision.Action != gaterun.ResumeActionResumeNextOperation || decision.State != nil {
-		t.Fatalf("expected resume_next_operation with nil State, got action=%s state=%+v", decision.Action, decision.State)
-	}
+	out, decision := resolveUninitializedResume(t, root, runID, foreignEntityKey)
 
 	transition := &fakeParityTransition{status: map[string]string{foreignEntityKey: "todo"}}
 	releaser := &fakeCountingLeaseReleaser{}
-	runResumeTransitionerOverride = &fakeParityTransitioner{
-		status:         map[string]string{foreignEntityKey: "todo"},
-		outcomes:       map[string]string{"pass": "in_review"},
-		resultContract: "gate_result_v1",
-		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	runResumeTransitionerOverride = passParityTransitioner(foreignEntityKey)
+	runResumeCoordinatorOverride = newResumeCoordinator(transition, releaser)
 
 	runResumeID = runID
 	runSession = "sess-resume-foreign"
 
-	err = resumeGateIngestForUninitializedState(context.Background(), root, "task", foreignEntityKey, decision, out)
+	err := resumeGateIngestForUninitializedState(context.Background(), root, "task", foreignEntityKey, decision, out)
 	if err == nil {
 		t.Fatal("expected resumeGateIngestForUninitializedState to reject a foreign-entity resume, got nil error")
 	}
@@ -625,61 +468,33 @@ func TestRunResumeRun_UninitializedStateRejectsForeignEntityResume(t *testing.T)
 // or calls the coordinator, per the kickback's "source status, route, and
 // digest drift are not rejected before coordinator writes" finding.
 func TestRunResumeRun_UninitializedStateRejectsDivergedReplayContext(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	origTransitioner, origCoordinator := runResumeTransitionerOverride, runResumeCoordinatorOverride
-	defer func() {
-		runResumeID, runSession = origResumeID, origSession
-		runResumeTransitionerOverride, runResumeCoordinatorOverride = origTransitioner, origCoordinator
-	}()
+	saveResumeGlobals(t)
 
 	entityKey := "E01-F01-001"
 	runID := "run-uninit-diverged1234567890abc"
 	root := t.TempDir()
-	dir, err := gaterun.RunDir(root, runID)
-	if err != nil {
-		t.Fatalf("RunDir: %v", err)
-	}
 	// identity.json bound to the ORIGINAL replay context (source_status/gate
 	// = "code_review", a fixed digest) — result.json committed,
 	// operation-state.json never written, matching the crash window. This
 	// resume attempt's live status (below) has since moved to "todo", which
 	// must NOT be silently accepted as a fresh replay context for the same
 	// run_id.
-	if _, err := gaterun.CreateIdentity(dir, gaterun.RunIdentity{
+	seedUninitializedRun(t, root, runID, gaterun.RunIdentity{
 		RunID: runID, EntityKey: entityKey, EntityType: "task",
 		SourceStatus: "code_review", Gate: "code_review", OperationDigest: "digest-original",
-	}); err != nil {
-		t.Fatalf("CreateIdentity: %v", err)
-	}
-	if _, err := gaterun.CreateResult(dir, []byte(parityEnvelope)); err != nil {
-		t.Fatalf("CreateResult: %v", err)
-	}
+	})
 
-	out, decision, err := resolveResumeStatusAndDecision(root, runID, "task", entityKey, time.Now())
-	if err != nil {
-		t.Fatalf("resolveResumeStatusAndDecision: %v", err)
-	}
-	if decision.Action != gaterun.ResumeActionResumeNextOperation || decision.State != nil {
-		t.Fatalf("expected resume_next_operation with nil State, got action=%s state=%+v", decision.Action, decision.State)
-	}
+	out, decision := resolveUninitializedResume(t, root, runID, entityKey)
 
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "todo"}}
 	releaser := &fakeCountingLeaseReleaser{}
-	runResumeTransitionerOverride = &fakeParityTransitioner{
-		status:         map[string]string{entityKey: "todo"},
-		outcomes:       map[string]string{"pass": "in_review"},
-		resultContract: "gate_result_v1",
-		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	runResumeTransitionerOverride = passParityTransitioner(entityKey)
+	runResumeCoordinatorOverride = newResumeCoordinator(transition, releaser)
 
 	runResumeID = runID
 	runSession = "sess-resume-diverged"
 
-	err = resumeGateIngestForUninitializedState(context.Background(), root, "task", entityKey, decision, out)
+	err := resumeGateIngestForUninitializedState(context.Background(), root, "task", entityKey, decision, out)
 	if err == nil {
 		t.Fatal("expected resumeGateIngestForUninitializedState to reject diverged replay context, got nil error")
 	}
@@ -722,12 +537,7 @@ func TestRunResumeRun_UninitializedStateRejectsDivergedReplayContext(t *testing.
 // lease release actually happen proves the wiring, mirroring
 // TestRunRunRunControllerDepsAlwaysSetsGateIngest's rationale for run.go.
 func TestRunResumeRun_AlreadyTransitionedWiringReachesCoordinator(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	origResolver, origCoordinator := runResumeWorkflowServiceOverride, runResumeCoordinatorOverride
-	defer func() {
-		runResumeID, runSession = origResumeID, origSession
-		runResumeWorkflowServiceOverride, runResumeCoordinatorOverride = origResolver, origCoordinator
-	}()
+	saveResumeGlobals(t)
 
 	entityKey := "E01-F01-001"
 	runID := "run-wiring1234567890abcdef1234567890"
@@ -754,15 +564,8 @@ func TestRunResumeRun_AlreadyTransitionedWiringReachesCoordinator(t *testing.T) 
 
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "in_review"}}
 	releaser := &fakeCountingLeaseReleaser{}
-	runResumeWorkflowServiceOverride = &fakeGateStepResolver{
-		resultContract: "gate_result_v1",
-		outcomes:       map[string]string{"pass": "in_review"},
-		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-	}
-	runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	runResumeWorkflowServiceOverride = passGateResolver()
+	runResumeCoordinatorOverride = newResumeCoordinator(transition, releaser)
 
 	runResumeID = runID
 	runSession = "sess-resume"
@@ -790,76 +593,98 @@ func TestRunResumeRun_AlreadyTransitionedWiringReachesCoordinator(t *testing.T) 
 	}
 }
 
-// TestRunResumeRun_BugCodeReviewReplayAcceptsRunOwnParentObservation guards
-// crash recovery of a committed bug code_review result: the controller
-// injected bug_parent_triage_observation into the stored envelope, so resume
-// must recognize that run's own observation (pointer and digest) and accept
-// it, while an observation it did not inject must still be rejected.
-func TestRunResumeRun_BugCodeReviewReplayAcceptsRunOwnParentObservation(t *testing.T) {
+// saveResumeGlobals restores the resume flags and overrides after the test.
+func saveResumeGlobals(t *testing.T) {
+	t.Helper()
 	origResumeID, origSession := runResumeID, runSession
-	origResolver, origCoordinator := runResumeWorkflowServiceOverride, runResumeCoordinatorOverride
-	defer func() {
+	origResolver, origTransitioner, origCoordinator := runResumeWorkflowServiceOverride, runResumeTransitionerOverride, runResumeCoordinatorOverride
+	t.Cleanup(func() {
 		runResumeID, runSession = origResumeID, origSession
-		runResumeWorkflowServiceOverride, runResumeCoordinatorOverride = origResolver, origCoordinator
-	}()
+		runResumeWorkflowServiceOverride, runResumeTransitionerOverride, runResumeCoordinatorOverride = origResolver, origTransitioner, origCoordinator
+	})
+}
 
-	entityKey := "B087"
-	run := func(t *testing.T, pointerFor func(root, runDir string) string) error {
-		runID := "run-bugobs1234567890abcdef123456"
-		root := t.TempDir()
-		dir, err := gaterun.RunDir(root, runID)
-		if err != nil {
-			t.Fatalf("RunDir: %v", err)
-		}
-		obs := []byte(`{"observed_by":"parent"}`)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "parent-triage-observation.json"), obs, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(obs)
-		envelope := `{"kind":"final","recommended_outcome":"pass","evidence":[{"kind":"bug_parent_triage_observation","pointer":"` +
-			pointerFor(root, dir) + `","summary":"sha256:` + hex.EncodeToString(sum[:]) + `"}],"gate_result":{"schema_version":1,"summary":"ok"}}`
-		if _, err := gaterun.CreateResult(dir, []byte(envelope)); err != nil {
-			t.Fatalf("CreateResult: %v", err)
-		}
-		digest, err := gaterun.ComputeOperationDigest(entityKey, "bug", "code_review", "code_review", []byte(envelope))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := gaterun.NewOperationState(runID, entityKey, "bug", "code_review", "code_review", digest)
-		if err := s.Save(dir); err != nil {
-			t.Fatal(err)
-		}
-		transition := &fakeParityTransition{status: map[string]string{entityKey: "code_review"}}
-		runResumeWorkflowServiceOverride = &fakeGateStepResolver{
-			resultContract: "gate_result_v1",
-			outcomes:       map[string]string{"pass": "qa"},
-			outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-		}
-		runResumeCoordinatorOverride = gatepersist.NewCoordinator(
-			&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-			fakeParityStatusValidator{}, transition, transition, fakeParityLeaseReleaser{}, transition,
-		)
-		runResumeID, runSession = runID, "sess-resume"
-		out, decision, err := resolveResumeStatusAndDecision(root, runID, "bug", entityKey, time.Now())
-		if err != nil {
-			t.Fatalf("resolveResumeStatusAndDecision: %v", err)
-		}
-		return resumeGateIngestIfConfigured(context.Background(), root, "bug", entityKey, decision, out)
+// passGateResolver resolves every step as a gate_result_v1 step whose "pass"
+// outcome succeeds into in_review.
+func passGateResolver() *fakeGateStepResolver {
+	return &fakeGateStepResolver{
+		resultContract: "gate_result_v1",
+		outcomes:       map[string]string{"pass": "in_review"},
+		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
 	}
+}
 
-	own := func(root, dir string) string {
-		rel, _ := filepath.Rel(root, filepath.Join(dir, "parent-triage-observation.json"))
-		return filepath.ToSlash(rel)
+// passParityTransitioner holds entityKey at todo with the same pass route.
+func passParityTransitioner(entityKey string) *fakeParityTransitioner {
+	return &fakeParityTransitioner{
+		status:         map[string]string{entityKey: "todo"},
+		outcomes:       map[string]string{"pass": "in_review"},
+		resultContract: "gate_result_v1",
+		outcomeRoles:   map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
 	}
-	if err := run(t, own); err != nil {
-		t.Fatalf("run-own observation replay must succeed: %v", err)
+}
+
+// newResumeCoordinator builds a coordinator over fake stores that transitions
+// through transition and releases leases through lease.
+func newResumeCoordinator(transition *fakeParityTransition, lease gatepersist.LeaseReleaser) *gatepersist.Coordinator {
+	return gatepersist.NewCoordinator(
+		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
+		fakeParityStatusValidator{}, transition, transition, lease, transition,
+	)
+}
+
+// seedUninitializedRun commits identity.json and result.json for the run but
+// never writes operation-state.json, matching the before-state-init crash window.
+func seedUninitializedRun(t *testing.T, root, runID string, identity gaterun.RunIdentity) {
+	t.Helper()
+	dir, err := gaterun.RunDir(root, runID)
+	if err != nil {
+		t.Fatalf("RunDir: %v", err)
 	}
-	foreign := func(root, dir string) string { return "elsewhere/parent-triage-observation.json" }
-	err := run(t, foreign)
-	if err == nil || !strings.Contains(err.Error(), "cannot supply parent triage observation") {
-		t.Fatalf("foreign observation must be rejected, got %v", err)
+	if _, err := gaterun.CreateIdentity(dir, identity); err != nil {
+		t.Fatalf("CreateIdentity: %v", err)
+	}
+	if _, err := gaterun.CreateResult(dir, []byte(parityEnvelope)); err != nil {
+		t.Fatalf("CreateResult: %v", err)
+	}
+}
+
+// resolveUninitializedResume resolves the resume decision for a run without
+// operation-state.json and requires resume_next_operation with a nil State.
+func resolveUninitializedResume(t *testing.T, root, runID, entityKey string) (*resumeRunOutput, *gaterun.ResumeDecision) {
+	t.Helper()
+	out, decision, err := resolveResumeStatusAndDecision(root, runID, "task", entityKey, time.Now())
+	if err != nil {
+		t.Fatalf("resolveResumeStatusAndDecision: %v", err)
+	}
+	if decision.Action != gaterun.ResumeActionResumeNextOperation || decision.State != nil {
+		t.Fatalf("expected resume_next_operation with nil State, got action=%s state=%+v", decision.Action, decision.State)
+	}
+	return out, decision
+}
+
+// seedResumeRun commits the parity envelope as the run's result and saves an
+// operation state advanced by each mark in order.
+func seedResumeRun(t *testing.T, root, runID, entityKey string, marks ...func(*gaterun.OperationState) error) {
+	t.Helper()
+	dir, err := gaterun.RunDir(root, runID)
+	if err != nil {
+		t.Fatalf("RunDir: %v", err)
+	}
+	if _, err := gaterun.CreateResult(dir, []byte(parityEnvelope)); err != nil {
+		t.Fatalf("CreateResult: %v", err)
+	}
+	digest, err := gaterun.ComputeOperationDigest(entityKey, "task", "todo", "todo", []byte(parityEnvelope))
+	if err != nil {
+		t.Fatalf("ComputeOperationDigest: %v", err)
+	}
+	state := gaterun.NewOperationState(runID, entityKey, "task", "todo", "todo", digest)
+	for _, mark := range marks {
+		if err := mark(state); err != nil {
+			t.Fatalf("mark operation state: %v", err)
+		}
+	}
+	if err := state.Save(dir); err != nil {
+		t.Fatalf("save operation state: %v", err)
 	}
 }
