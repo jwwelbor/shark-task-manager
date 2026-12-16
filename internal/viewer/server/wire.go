@@ -6,7 +6,6 @@ import (
 	"time"
 
 	viewerapi "github.com/jwwelbor/shark-task-manager/internal/api/viewer"
-	"github.com/jwwelbor/shark-task-manager/internal/auth/maintainer"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
@@ -69,21 +68,6 @@ func loadClaimTTL(projectRoot string) *time.Duration {
 	}
 	ttl := time.Duration(*cfg.ClaimTTLSeconds) * time.Second
 	return &ttl
-}
-
-// loadMaintainerGate builds a maintainer.Gate from the project's
-// .sharkconfig.json. When no config is present, NewFileGate receives nil
-// and returns a gate that always denies — safe default for HTTP wiring
-// since attach/detach paths never consume the gate.
-func loadMaintainerGate(projectRoot string) maintainer.Gate {
-	configPath := filepath.Join(projectRoot, ".sharkconfig.json")
-	mgr := config.NewManager(configPath)
-	cfg, _ := mgr.Load()
-	var mc *config.MaintainerConfig
-	if cfg != nil {
-		mc = cfg.Maintainer
-	}
-	return maintainer.NewFileGate(projectRoot, mc, mc.CacheWindow())
 }
 
 // Compile-time interface satisfaction checks for adapters.

@@ -18,11 +18,9 @@ import (
 
 const mainEntityKey = "T-E34-F05-999"
 
-// fixtureResult builds a structurally-valid GateResult with one finding, one
-// remediation sweep, one change impact, and one kickback targeting a
-// different task entity — exercising all four persisted note kinds plus the
-// kickback step in one fixture, per feature.md's "fixture GateResult with
-// findings, kickbacks, sweeps, and impacts" verification requirement.
+// fixtureResult builds a structurally-valid GateResult with one finding and
+// one kickback targeting a different task entity — exercising the persisted
+// note kinds plus the kickback step in one fixture.
 func fixtureResult() *gateresult.GateResult {
 	return &gateresult.GateResult{
 		SchemaVersion: gateresult.SchemaVersion1,
@@ -39,36 +37,6 @@ func fixtureResult() *gateresult.GateResult {
 		},
 		Kickbacks: []gateresult.Kickback{
 			{EntityKey: "T-E34-F05-100", TargetStatus: "blocked", Reason: "needs rework on the caller"},
-		},
-		RemediationSweeps: []gateresult.DefectClassSweep{
-			{
-				ClassKey:           "missing-error-wrap",
-				ClassStatement:     "errors are dropped instead of wrapped",
-				SearchedCount:      3,
-				MatchingCount:      1,
-				FixedCount:         1,
-				DispositionedCount: 0,
-				OpenCount:          0,
-				Instances: []gateresult.SweepInstance{
-					{Fingerprint: "fp-001", SitePointer: "internal/foo.go:12", Disposition: "fixed"},
-				},
-				Guard: gateresult.SweepGuard{
-					Kind:                  "test",
-					ImplementationPointer: "internal/foo_test.go:5",
-					CounterfactualPointer: "internal/foo_test.go:20",
-					Status:                "verified",
-				},
-				Status: "complete",
-			},
-		},
-		ChangeImpacts: []gateresult.ChangeImpactSet{
-			{
-				SourceKind:    "tech_debt",
-				SourceKey:     "TD-042",
-				SourcePointer: "docs/plan/td/TD-042.md",
-				ChangeSummary: "error wrapping helper introduced",
-				Status:        "accounted",
-			},
 		},
 	}
 }
@@ -123,6 +91,9 @@ func newTestRunDir(t *testing.T) string {
 func newTestCoordinator(w *fakeWorld, v StatusValidator) *Coordinator {
 	coordinator := NewCoordinator(w, w, w, v, w, w, w, newFakeIdentityResolver())
 	coordinator.QuestionBlocker = newFakeQuestionBlocker()
+	if routes, ok := v.(ReworkRouteResolver); ok {
+		w.reworkRoutes = routes
+	}
 	return coordinator
 }
 
@@ -143,80 +114,36 @@ func TestPersist_OrderingAndContent(t *testing.T) {
 	req.RunConcluded = true
 
 	res, err := coord.Persist(context.Background(), req)
-	if err != nil {
-		t.Fatalf("Persist: %v", err)
-	}
-	if !res.PersistenceComplete || !res.TransitionApplied {
-		t.Fatalf("expected persistence complete and transition applied, got %+v", res)
-	}
-	if !res.Transitioned || res.ToStatus != "ready_for_qa" {
-		t.Fatalf("expected main transition to ready_for_qa, got %+v", res)
-	}
-	if !res.LeaseReleased {
-		t.Fatalf("expected lease released")
-	}
-	if len(res.CompletedSuboperations) != 5 {
-		t.Fatalf("expected 5 completed suboperations (summary+finding+sweep+impact+kickback), got %d: %v",
-			len(res.CompletedSuboperations), res.CompletedSuboperations)
-	}
+	require.NoError(t, err)
+	require.True(t, res.PersistenceComplete)
+	require.True(t, res.TransitionApplied)
+	require.True(t, res.Transitioned)
+	require.Equal(t, "ready_for_qa", res.ToStatus)
+	require.True(t, res.LeaseReleased)
+	require.Len(t, res.CompletedSuboperations, 3)
 
-	// Ordering: gate-summary note, then finding note, then sweep note, then
-	// impact note, then the kickback transition, then the main transition.
+	assertOrderingNotesAndTransitions(t, world)
+}
+
+func assertOrderingNotesAndTransitions(t *testing.T, world *fakeWorld) {
+	t.Helper()
 	notes := world.notes
-	if len(notes) != 4 {
-		t.Fatalf("expected 4 notes (summary, finding, sweep, impact), got %d", len(notes))
-	}
-	wantOrder := []models.NoteType{models.NoteType(noteTypeReview), models.NoteType(noteTypeReviewFinding), models.NoteType(noteTypeReference), models.NoteType(noteTypeReference)}
-	for i, want := range wantOrder {
-		if notes[i].NoteType != want {
-			t.Errorf("note[%d] type = %q, want %q", i, notes[i].NoteType, want)
-		}
-	}
-	// The two "reference" notes are distinguished by record_kind metadata.
-	sweepMeta, _ := decodeMetadata(*notes[2].Metadata)
-	if sweepMeta[metaRecordKind] != recordKindSweep {
-		t.Errorf("notes[2] record_kind = %v, want %s", sweepMeta[metaRecordKind], recordKindSweep)
-	}
-	impactMeta, _ := decodeMetadata(*notes[3].Metadata)
-	if impactMeta[metaRecordKind] != recordKindImpact {
-		t.Errorf("notes[3] record_kind = %v, want %s", impactMeta[metaRecordKind], recordKindImpact)
-	}
-	if impactMeta[metaSourceKey] != "TD-042" {
-		t.Errorf("impact note missing source_key metadata: %v", impactMeta)
-	}
+	require.Len(t, notes, 2)
+	require.Equal(t, models.NoteType(noteTypeReview), notes[0].NoteType)
+	require.Equal(t, models.NoteType(noteTypeReviewFinding), notes[1].NoteType)
 
 	findingMeta, _ := decodeMetadata(*notes[1].Metadata)
 	for _, want := range []string{metaSeverity, metaClassKey, metaClassStatement, metaFingerprint, metaDisposition, metaParentSession} {
-		if _, ok := findingMeta[want]; !ok {
-			t.Errorf("finding note metadata missing %q: %v", want, findingMeta)
-		}
+		require.Contains(t, findingMeta, want)
 	}
-	if findingMeta[metaParentSession] != "sess-1" {
-		t.Errorf("finding note parent_session = %v, want sess-1", findingMeta[metaParentSession])
-	}
+	require.Equal(t, "sess-1", findingMeta[metaParentSession])
 
-	// Kickback happened before the main transition: only one transition call
-	// recorded main entity's target status, and the kickback entity's target
-	// status differs.
-	if got := world.statuses[historyKey(models.EntityTypeTask, "T-E34-F05-100")]; got != "blocked" {
-		t.Errorf("kickback target status = %q, want blocked", got)
-	}
-	if got := world.statuses[historyKey(models.EntityTypeTask, mainEntityKey)]; got != "ready_for_qa" {
-		t.Errorf("main entity status = %q, want ready_for_qa", got)
-	}
-	if len(world.transitionCalls) != 2 {
-		t.Fatalf("expected 2 transition calls (kickback + main), got %d: %+v", len(world.transitionCalls), world.transitionCalls)
-	}
-	if world.transitionCalls[0].entityKey != "T-E34-F05-100" {
-		t.Errorf("expected kickback transition before main transition, got %+v", world.transitionCalls[0])
-	}
-	if world.transitionCalls[1].entityKey != mainEntityKey {
-		t.Errorf("expected main transition last, got %+v", world.transitionCalls[1])
-	}
-
-	if len(world.releaseCalls) != 1 {
-		t.Fatalf("expected exactly 1 release call, got %d", len(world.releaseCalls))
-	}
+	require.Equal(t, "blocked", world.statuses[historyKey(models.EntityTypeTask, "T-E34-F05-100")])
+	require.Equal(t, "ready_for_qa", world.statuses[historyKey(models.EntityTypeTask, mainEntityKey)])
+	require.Len(t, world.transitionCalls, 2)
+	require.Equal(t, "T-E34-F05-100", world.transitionCalls[0].entityKey)
+	require.Equal(t, mainEntityKey, world.transitionCalls[1].entityKey)
+	require.Len(t, world.releaseCalls, 1)
 }
 
 func TestPersist_KickbackRoutesTerminalChildWithoutForce(t *testing.T) {
@@ -246,6 +173,22 @@ func TestPersist_KickbackRoutesNonterminalChildFromConfiguredOutcome(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, "blocked", world.statuses[historyKey(models.EntityTypeTask, "T-E34-F05-100")])
 	require.Equal(t, "fail", world.transitionCalls[0].guard.Outcome)
+}
+
+func TestPersist_KickbackDerivesTargetStatusWhenOmitted(t *testing.T) {
+	runDir := newTestRunDir(t)
+	world := newFakeWorld()
+	world.setStatus(models.EntityTypeTask, mainEntityKey, "in_review")
+	world.setStatus(models.EntityTypeTask, "T-E34-F05-100", "todo")
+	coord := newTestCoordinator(world, defaultValidator())
+	req := baseRequest(t, runDir)
+	req.Result.Kickbacks[0].TargetStatus = ""
+	req.EnvelopeJSON = envelopeFor(req.Result)
+
+	res, err := coord.Persist(context.Background(), req)
+	require.NoError(t, err)
+	require.True(t, res.TransitionApplied)
+	require.Equal(t, "blocked", world.statuses[historyKey(models.EntityTypeTask, "T-E34-F05-100")])
 }
 
 func TestPersist_KickbackTargetAssertionMismatchHasNoEffects(t *testing.T) {
@@ -460,8 +403,8 @@ func TestPersist_FailureInjectionResumesWithoutDuplicates(t *testing.T) {
 	if !res.TransitionApplied || !res.LeaseReleased {
 		t.Fatalf("expected resume to complete transition and release, got %+v", res)
 	}
-	if len(world.notes) != 4 {
-		t.Fatalf("expected exactly 4 notes total after resume (no duplicates), got %d", len(world.notes))
+	if len(world.notes) != 2 {
+		t.Fatalf("expected exactly 2 notes total after resume (no duplicates), got %d", len(world.notes))
 	}
 	if len(world.transitionCalls) != 2 {
 		t.Fatalf("expected exactly 2 transition calls total (kickback + main), got %d", len(world.transitionCalls))
@@ -526,7 +469,7 @@ func TestPersist_ConflictingReplayRejected(t *testing.T) {
 	if !gaterun.IsConflict(err) {
 		t.Fatalf("expected a gaterun.ConflictError, got %v", err)
 	}
-	if len(world.notes) != 4 {
+	if len(world.notes) != 2 {
 		t.Fatalf("conflicting replay must not add or change any note, got %d notes", len(world.notes))
 	}
 }
@@ -622,38 +565,33 @@ func TestPersist_IdentityBindsFullReplayContextMatchingOperationState(t *testing
 
 	req := baseRequest(t, runDir)
 	req.RetirementConfirmed = true
-	if _, err := coord.Persist(context.Background(), req); err != nil {
-		t.Fatalf("Persist: %v", err)
-	}
+	_, err := coord.Persist(context.Background(), req)
+	require.NoError(t, err)
 
 	identity, exists, err := gaterun.ReadIdentity(runDir)
-	if err != nil {
-		t.Fatalf("ReadIdentity: %v", err)
-	}
-	if !exists {
-		t.Fatal("ReadIdentity: exists = false, want true")
-	}
+	require.NoError(t, err)
+	require.True(t, exists)
 
 	state, exists, err := gaterun.LoadOperationState(runDir)
-	if err != nil {
-		t.Fatalf("LoadOperationState: %v", err)
-	}
-	if !exists {
-		t.Fatal("LoadOperationState: exists = false, want true")
-	}
+	require.NoError(t, err)
+	require.True(t, exists)
 
-	if identity.EntityKey != state.EntityKey || identity.EntityType != state.EntityType {
-		t.Errorf("identity entity = %s/%s, operation state entity = %s/%s, want equal", identity.EntityKey, identity.EntityType, state.EntityKey, state.EntityType)
+	require.Equal(t, state.EntityKey, identity.EntityKey)
+	require.Equal(t, state.EntityType, identity.EntityType)
+	require.Equal(t, state.SourceStatus, identity.SourceStatus)
+	require.Equal(t, state.Gate, identity.Gate)
+	require.NotEmpty(t, identity.OperationDigest)
+	require.Equal(t, state.OperationDigest, identity.OperationDigest)
+}
+
+func countMainTransitions(calls []transitionCall) int {
+	n := 0
+	for _, c := range calls {
+		if c.entityKey == mainEntityKey {
+			n++
+		}
 	}
-	if identity.SourceStatus != state.SourceStatus {
-		t.Errorf("identity.SourceStatus = %q, operation state SourceStatus = %q, want equal", identity.SourceStatus, state.SourceStatus)
-	}
-	if identity.Gate != state.Gate {
-		t.Errorf("identity.Gate = %q, operation state Gate = %q, want equal", identity.Gate, state.Gate)
-	}
-	if identity.OperationDigest == "" || identity.OperationDigest != state.OperationDigest {
-		t.Errorf("identity.OperationDigest = %q, operation state OperationDigest = %q, want equal and non-empty", identity.OperationDigest, state.OperationDigest)
-	}
+	return n
 }
 
 func TestPersist_TransitionAppliedThenReleaseGatedOnRetirement(t *testing.T) {
@@ -665,51 +603,20 @@ func TestPersist_TransitionAppliedThenReleaseGatedOnRetirement(t *testing.T) {
 	req := baseRequest(t, runDir)
 	req.RetirementConfirmed = false
 	res, err := coord.Persist(context.Background(), req)
-	if err != nil {
-		t.Fatalf("Persist: %v", err)
-	}
-	if !res.TransitionApplied {
-		t.Fatalf("expected transition applied even without retirement evidence")
-	}
-	if res.LeaseReleased || len(world.releaseCalls) != 0 {
-		t.Fatalf("expected lease NOT released before retirement evidence, got %+v", res)
-	}
+	require.NoError(t, err)
+	require.True(t, res.TransitionApplied)
+	require.False(t, res.LeaseReleased)
+	require.Empty(t, world.releaseCalls)
+	require.Equal(t, 1, countMainTransitions(world.transitionCalls))
 
-	mainTransitions := 0
-	for _, c := range world.transitionCalls {
-		if c.entityKey == mainEntityKey {
-			mainTransitions++
-		}
-	}
-	if mainTransitions != 1 {
-		t.Fatalf("expected exactly 1 main transition call, got %d", mainTransitions)
-	}
-
-	// A second call (retirement now confirmed AND the run itself concluding)
-	// must release without repeating the transition.
 	req2 := baseRequest(t, runDir)
 	req2.RetirementConfirmed = true
 	req2.RunConcluded = true
 	res2, err := coord.Persist(context.Background(), req2)
-	if err != nil {
-		t.Fatalf("second Persist: %v", err)
-	}
-	if !res2.LeaseReleased {
-		t.Fatalf("expected lease released on second call")
-	}
-
-	mainTransitions = 0
-	for _, c := range world.transitionCalls {
-		if c.entityKey == mainEntityKey {
-			mainTransitions++
-		}
-	}
-	if mainTransitions != 1 {
-		t.Fatalf("expected the second call to VERIFY (not repeat) the already-applied transition: still exactly 1 transition call total, got %d", mainTransitions)
-	}
-	if world.statuses[historyKey(models.EntityTypeTask, mainEntityKey)] != "ready_for_qa" {
-		t.Fatalf("expected main entity to remain at ready_for_qa, not re-transitioned elsewhere")
-	}
+	require.NoError(t, err)
+	require.True(t, res2.LeaseReleased)
+	require.Equal(t, 1, countMainTransitions(world.transitionCalls))
+	require.Equal(t, "ready_for_qa", world.statuses[historyKey(models.EntityTypeTask, mainEntityKey)])
 }
 
 // TestPersist_LeaseHeldAcrossSequentialGateStagesUntilRunConcludes is the

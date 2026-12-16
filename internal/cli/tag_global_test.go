@@ -22,7 +22,7 @@ import (
 func TestGetTagService_Smoke(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Write a minimal .sharkconfig.json (no maintainer block required for ListTags).
+	// Write a minimal .sharkconfig.json.
 	writeTagGlobalSharkConfig(t, tmpDir, map[string]interface{}{
 		"workflow_config": "shark-data/workflow/",
 	})
@@ -99,8 +99,6 @@ func TestGetTagService_ReturnsNewInstanceEachCall(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // writeTagGlobalSharkConfig writes a minimal .sharkconfig.json to projectRoot.
-// Uses a distinct name to avoid collisions with writeSharkConfig in
-// maintainer_global_test.go (both are in package cli_test).
 func writeTagGlobalSharkConfig(t *testing.T, projectRoot string, cfg map[string]interface{}) {
 	t.Helper()
 	data, err := json.Marshal(cfg)

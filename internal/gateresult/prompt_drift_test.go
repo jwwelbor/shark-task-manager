@@ -13,6 +13,13 @@ import (
 
 // Workers cannot read this package, so prompt and skill text is their only
 // schema. Adding a field here without documenting it there breaks dispatches.
+// RemediationSweeps and ChangeImpacts are deprecated ignored compatibility
+// fields and intentionally omitted from the worker prompt directive.
+var deprecatedIgnoredGateResultFields = map[string]bool{
+	"remediation_sweeps": true,
+	"change_impacts":     true,
+}
+
 func TestBundleDocumentsGateResultFields(t *testing.T) {
 	bundle := filepath.Join("..", "sharkdata", "default_data")
 	cases := []struct {
@@ -20,8 +27,6 @@ func TestBundleDocumentsGateResultFields(t *testing.T) {
 		types []any
 	}{
 		{"prompts/_partials/_gate_result_directive.md", []any{GateResult{}, Finding{}, Kickback{}}},
-		{"skills/quality/workflows/defect-class-sweep.md", []any{DefectClassSweep{}, SweepInstance{}, SweepGuard{}}},
-		{"skills/quality/workflows/state-space-coverage.md", []any{ChangeImpactSet{}, AffectedArtifact{}, AffectedConsumer{}, SharedName{}}},
 	}
 	for _, c := range cases {
 		body, err := os.ReadFile(filepath.Join(bundle, c.doc))
@@ -30,15 +35,6 @@ func TestBundleDocumentsGateResultFields(t *testing.T) {
 		for _, value := range c.types {
 			assert.Empty(t, undocumentedFields(visible, value), "%s omits %T fields", c.doc, value)
 		}
-	}
-	for _, doc := range []string{
-		"skills/quality/workflows/defect-class-sweep.md",
-		"skills/quality/SKILL.md",
-	} {
-		body, err := os.ReadFile(filepath.Join(bundle, doc))
-		require.NoError(t, err)
-		assert.NotContains(t, string(body), "disposition, evidence}", "%s uses stale SweepInstance evidence field", doc)
-		assert.NotContains(t, string(body), "`disposition`, `evidence`", "%s uses stale SweepInstance evidence field", doc)
 	}
 }
 
@@ -57,6 +53,9 @@ func undocumentedFields(doc string, value any) []string {
 	typ := reflect.TypeOf(value)
 	for i := 0; i < typ.NumField(); i++ {
 		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		if deprecatedIgnoredGateResultFields[name] {
+			continue
+		}
 		if !strings.Contains(doc, "`"+name+"`") && !strings.Contains(doc, "`"+name+"[]`") {
 			missing = append(missing, name)
 		}

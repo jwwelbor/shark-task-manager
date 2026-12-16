@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/api"
-	"github.com/jwwelbor/shark-task-manager/internal/auth/maintainer"
 	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
@@ -215,7 +214,7 @@ func tc007Tags(t *testing.T, f *tc007Fixture) {
 	if _, err := tags.Create(ctx, "platform"); err != nil {
 		t.Fatalf("create tag vocabulary: %v", err)
 	}
-	tagSvc := services.NewTagService(tagrepo.NewTagRepository(f.repoDB), tagrepo.NewEntityTagRepository(f.repoDB), maintainer.NewFileGate(t.TempDir(), nil, time.Minute), services.EmptyTagEnforcementConfig{})
+	tagSvc := services.NewTagService(tagrepo.NewTagRepository(f.repoDB), tagrepo.NewEntityTagRepository(f.repoDB), services.EmptyTagEnforcementConfig{})
 	if err := tagSvc.AttachMany(ctx, models.EntityTypeQuestion, f.q1.ID, []string{"platform"}); err != nil {
 		t.Fatalf("AttachMany(question) error = %v", err)
 	}

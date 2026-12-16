@@ -20,7 +20,7 @@ var ErrSizeLimitExceeded = errors.New("gaterun: file exceeds size limit")
 // already-open, no-follow-verified run-directory handle, which requires a
 // directory descriptor this package's other callers don't have. Callers that
 // only hold a bare path from a CLI flag (run_apply_result.go's
-// --apply-result, impact.go's --impact-file) use this instead, sharing the
+// --apply-result) use this instead, sharing the
 // exact same no-follow-open + fstat-regular-file-check safety property
 // without duplicating it.
 func ReadBoundedRegularFile(path string, maxBytes int) ([]byte, error) {

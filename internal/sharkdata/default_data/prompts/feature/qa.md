@@ -16,8 +16,6 @@ READ:
     docs/product/cross-epic-integration-map.md, and spec.md
     "Cross-epic integrations" section if present
 
-I-03/I-04 EVIDENCE: consume E34-F06's I-03 DefectClassSweep (`skills/quality/workflows/defect-class-sweep.md`) and E34-F07's I-04 ChangeImpactSet (`skills/quality/workflows/state-space-coverage.md`) evidence for prior blocking defect classes and material decisions in scope — read their existing records rather than re-deriving this feature's own.
-
 RE-REVIEW ROUND (a prior QA report matching {{.review_base}}qa-*-{{.id}}.md exists)? Run the full three-part procedure from `skills/quality/workflows/defect-class-sweep.md`'s "Full-class re-verification" section — verify the named fixes, re-run the full enumeration over the declared search scope, and re-run this gate's full checks (below) over the feature surface, not only the previously-flagged area.
 
 SCOPED TEST RUN (single pass across the full feature — do NOT run per-task):
@@ -98,9 +96,8 @@ ON PASS: recommended_outcome: pass.
 - Do NOT run Shark status commands yourself; the parent loop will advance the feature.
 ON FAIL: recommended_outcome: fail. This outcome's role is `kickback_rework` —
 `gate_result.kickbacks` must contain one entry per task that needs to reopen
-(`entity_key`: the task key, `target_status`: the configured
-`rework_outcomes[fail]` destination for the task's current status (development
-in the shipped workflow), `reason`:
+(`entity_key`: the task key; `target_status` is optional and derived
+server-side from the task's workflow rework route; `reason`:
 "<specific failures>"):
 - For a missing or broken I-## contract test: reopen the producer task in this
   feature; the kickback's `reason` names each consuming feature that needs a

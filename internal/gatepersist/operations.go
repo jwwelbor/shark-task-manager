@@ -16,8 +16,6 @@ const (
 	kindGateSummary      = "gate_summary"
 	kindNoKickbackReason = "no_kickback_reason"
 	kindFinding          = "finding"
-	kindSweep            = "sweep"
-	kindImpact           = "impact"
 	kindKickback         = "kickback"
 )
 
@@ -29,19 +27,10 @@ const gateSummaryIdentity = "gate_summary"
 // optional no_kickback_reason note.
 const noKickbackReasonIdentity = "no_kickback_reason"
 
-// Note types this package writes. Sweep and impact notes intentionally reuse
-// the "reference" type with bounded record_kind metadata (REQ-F-002); no new
-// note enum is introduced.
+// Note types this package writes.
 const (
 	noteTypeReview        = "review"
 	noteTypeReviewFinding = "review-finding"
-	noteTypeReference     = "reference"
-)
-
-// record_kind values distinguishing "reference" notes without a new note type.
-const (
-	recordKindSweep  = "remediation_sweep"
-	recordKindImpact = "change_impact"
 )
 
 // Metadata field names shared by every note this package writes. These are
@@ -70,8 +59,6 @@ const (
 	metaAffectedIDs        = "affected_ids"
 	metaDisposition        = "disposition"
 	metaDispositionPointer = "disposition_pointer"
-	metaSourceKind         = "source_kind"
-	metaSourceKey          = "source_key"
 )
 
 // operation is one target write in the REQ-F-002 persistence order: either a
@@ -128,11 +115,10 @@ func (op operation) contentDigest() string {
 
 // buildOperations derives the full REQ-F-002 ordered operation list from a
 // validated GateResult: gate-summary, the no-kickback reason when present,
-// findings, sweeps, impacts, then kickbacks. The order and item identities are
-// exactly architecture.md step 7's contract.
+// findings, then kickbacks.
 func buildOperations(result *gateresult.GateResult, summary string) []operation {
 	// Capacity includes the gate summary and the optional reason note.
-	ops := make([]operation, 0, 2+len(result.Findings)+len(result.RemediationSweeps)+len(result.ChangeImpacts)+len(result.Kickbacks))
+	ops := make([]operation, 0, 2+len(result.Findings)+len(result.Kickbacks))
 
 	ops = append(ops, gateSummaryOperation(summary))
 	if result.NoKickbackReason != "" {
@@ -140,12 +126,6 @@ func buildOperations(result *gateresult.GateResult, summary string) []operation 
 	}
 	for _, f := range result.Findings {
 		ops = append(ops, findingOperation(f))
-	}
-	for _, s := range result.RemediationSweeps {
-		ops = append(ops, sweepOperation(s))
-	}
-	for _, c := range result.ChangeImpacts {
-		ops = append(ops, impactOperation(c))
 	}
 	for _, k := range result.Kickbacks {
 		ops = append(ops, kickbackOperation(k))
@@ -191,37 +171,6 @@ func findingOperation(f gateresult.Finding) operation {
 	}
 }
 
-func sweepOperation(s gateresult.DefectClassSweep) operation {
-	return operation{
-		kind:         kindSweep,
-		itemIdentity: s.ClassKey,
-		noteType:     noteTypeReference,
-		content:      sweepContent(s),
-		metadata: map[string]interface{}{
-			metaRecordKind:   recordKindSweep,
-			metaClassKey:     s.ClassKey,
-			"status":         s.Status,
-			"matching_count": s.MatchingCount,
-			"open_count":     s.OpenCount,
-		},
-	}
-}
-
-func impactOperation(c gateresult.ChangeImpactSet) operation {
-	return operation{
-		kind:         kindImpact,
-		itemIdentity: impactIdentity(c.SourceKind, c.SourceKey),
-		noteType:     noteTypeReference,
-		content:      impactContent(c),
-		metadata: map[string]interface{}{
-			metaRecordKind: recordKindImpact,
-			metaSourceKind: c.SourceKind,
-			metaSourceKey:  c.SourceKey,
-			"status":       c.Status,
-		},
-	}
-}
-
 // kickbackOperation takes the kickback by value so the operation does not
 // alias the result's slice.
 func kickbackOperation(k gateresult.Kickback) operation {
@@ -230,14 +179,6 @@ func kickbackOperation(k gateresult.Kickback) operation {
 		itemIdentity: k.EntityKey,
 		kickback:     &k,
 	}
-}
-
-// impactIdentity combines source_kind and source_key into one stable item
-// identity. A NUL separator (never valid in either bounded text field, both
-// of which are validated non-empty printable identity text) prevents
-// ("a","bc") and ("ab","c") from colliding.
-func impactIdentity(sourceKind, sourceKey string) string {
-	return sourceKind + "\x00" + sourceKey
 }
 
 func findingContent(f gateresult.Finding) string {
@@ -260,15 +201,6 @@ func findingMetadata(f gateresult.Finding) map[string]interface{} {
 		m[metaDispositionPointer] = f.DispositionPointer
 	}
 	return m
-}
-
-func sweepContent(s gateresult.DefectClassSweep) string {
-	return fmt.Sprintf("[%s] %s (matching=%d fixed=%d dispositioned=%d open=%d)",
-		s.Status, s.ClassStatement, s.MatchingCount, s.FixedCount, s.DispositionedCount, s.OpenCount)
-}
-
-func impactContent(c gateresult.ChangeImpactSet) string {
-	return fmt.Sprintf("[%s/%s] %s (%s)", c.SourceKind, c.SourceKey, c.ChangeSummary, c.Status)
 }
 
 // summaryFrom builds the gate-summary note content from the GateResult's

@@ -434,13 +434,13 @@ type mockTagSvcForListTest struct {
 func (m *mockTagSvcForListTest) ListTags(ctx context.Context) ([]*models.Tag, error) {
 	return m.vocab, nil
 }
-func (m *mockTagSvcForListTest) AddTag(ctx context.Context, name, providedPass string) (*models.Tag, error) {
+func (m *mockTagSvcForListTest) AddTag(ctx context.Context, name string) (*models.Tag, error) {
 	return nil, nil
 }
-func (m *mockTagSvcForListTest) RemoveTag(ctx context.Context, name string, force bool, providedPass string) error {
+func (m *mockTagSvcForListTest) RemoveTag(ctx context.Context, name string, force bool) error {
 	return nil
 }
-func (m *mockTagSvcForListTest) RenameTag(ctx context.Context, oldName, newName, providedPass string) (*models.Tag, error) {
+func (m *mockTagSvcForListTest) RenameTag(ctx context.Context, oldName, newName string) (*models.Tag, error) {
 	return nil, nil
 }
 

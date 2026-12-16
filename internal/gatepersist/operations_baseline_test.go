@@ -23,11 +23,9 @@ const (
 // and two of every repeated item kind.
 func baselineResult() *gateresult.GateResult {
 	return &gateresult.GateResult{
-		SchemaVersion:     gateresult.SchemaVersion1,
-		Summary:           "baseline pinning summary",
-		Findings:          baselineFindings(),
-		RemediationSweeps: baselineSweeps(),
-		ChangeImpacts:     baselineImpacts(),
+		SchemaVersion: gateresult.SchemaVersion1,
+		Summary:       "baseline pinning summary",
+		Findings:      baselineFindings(),
 		Kickbacks: []gateresult.Kickback{
 			{EntityKey: "T-E34-F05-101", TargetStatus: "blocked", Reason: "first child needs rework"},
 			{EntityKey: "T-E34-F05-102", TargetStatus: "development", Reason: "second child needs rework"},
@@ -46,26 +44,6 @@ func baselineFindings() []gateresult.Finding {
 			Severity: "low", ClassKey: "stale-comment", ClassStatement: "comment describes removed behavior",
 			Fingerprint: "fp-002", Disposition: gateresult.DispositionFixed,
 		},
-	}
-}
-
-func baselineSweeps() []gateresult.DefectClassSweep {
-	return []gateresult.DefectClassSweep{
-		{
-			ClassKey: "missing-error-wrap", ClassStatement: "errors are dropped instead of wrapped",
-			SearchedCount: 9, MatchingCount: 4, FixedCount: 2, DispositionedCount: 1, OpenCount: 1, Status: "open",
-		},
-		{
-			ClassKey: "stale-comment", ClassStatement: "comment describes removed behavior",
-			SearchedCount: 8, MatchingCount: 3, FixedCount: 3, Status: "complete",
-		},
-	}
-}
-
-func baselineImpacts() []gateresult.ChangeImpactSet {
-	return []gateresult.ChangeImpactSet{
-		{SourceKind: "tech_debt", SourceKey: "TD-042", ChangeSummary: "error wrapping helper introduced", Status: "accounted"},
-		{SourceKind: "bug", SourceKey: "B042", ChangeSummary: "comment contract changed", Status: "pending"},
 	}
 }
 
@@ -114,39 +92,6 @@ func pinnedNotes() []pinnedOperation {
 	}
 }
 
-func pinnedReferences() []pinnedOperation {
-	return []pinnedOperation{
-		{
-			kind: "sweep", itemIdentity: "missing-error-wrap",
-			noteType: "reference", content: "[open] errors are dropped instead of wrapped (matching=4 fixed=2 dispositioned=1 open=1)",
-			metadata:       map[string]interface{}{"class_key": "missing-error-wrap", "matching_count": 4, "open_count": 1, "record_kind": "remediation_sweep", "status": "open"},
-			contentDigest:  "53195334bf5eba280c04ce04aba6848063f4c16c74cc55b62919a412e1c82e3c",
-			suboperationID: "61b747aa1d5f321bedd601cabe53d6673ba73db16970eac1be9f0b2960c9fde8",
-		},
-		{
-			kind: "sweep", itemIdentity: "stale-comment",
-			noteType: "reference", content: "[complete] comment describes removed behavior (matching=3 fixed=3 dispositioned=0 open=0)",
-			metadata:       map[string]interface{}{"class_key": "stale-comment", "matching_count": 3, "open_count": 0, "record_kind": "remediation_sweep", "status": "complete"},
-			contentDigest:  "4ae8fdff519b1362399ad3d5fe1f40364535f7ef6238f631f786321f8a33a450",
-			suboperationID: "10d6fc33aca3d4d1cf626e7fa634e611bdbc15f48f51239489c2a5cf9882a03e",
-		},
-		{
-			kind: "impact", itemIdentity: "tech_debt\x00TD-042",
-			noteType: "reference", content: "[tech_debt/TD-042] error wrapping helper introduced (accounted)",
-			metadata:       map[string]interface{}{"record_kind": "change_impact", "source_key": "TD-042", "source_kind": "tech_debt", "status": "accounted"},
-			contentDigest:  "57741fce174ddb93ac4cee5d67832f43a50f8d59bb8921a98bef1a3b6677ca1c",
-			suboperationID: "9879ca4284279d92e8b5c42d4b1b6aca8c1ff05803b131ac530262aa4f1cbf0d",
-		},
-		{
-			kind: "impact", itemIdentity: "bug\x00B042",
-			noteType: "reference", content: "[bug/B042] comment contract changed (pending)",
-			metadata:       map[string]interface{}{"record_kind": "change_impact", "source_key": "B042", "source_kind": "bug", "status": "pending"},
-			contentDigest:  "b022cd4b51cd66a9cec71c4f263292a9bd0daa4ea8dc4b3a83bda802cc57478e",
-			suboperationID: "34d432e7fa47bbc4b264d3535b163d73105f5130d6816260b0cb8f9d8210c428",
-		},
-	}
-}
-
 func pinnedKickbacks() []pinnedOperation {
 	return []pinnedOperation{
 		{
@@ -167,7 +112,6 @@ func pinnedKickbacks() []pinnedOperation {
 func TestBuildOperations_MatchesBaselineLiterals(t *testing.T) {
 	var want []pinnedOperation
 	want = append(want, pinnedNotes()...)
-	want = append(want, pinnedReferences()...)
 	want = append(want, pinnedKickbacks()...)
 
 	for _, tc := range []struct{ name, noKickbackReason string }{

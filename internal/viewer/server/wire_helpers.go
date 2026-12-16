@@ -109,11 +109,9 @@ func (d *wireDeps) initHistoryTagsSearch() {
 	d.entitySvc.SetAdvanceGuard(loadAdvanceGuardConfig(d.projectRoot), repository.NewAdvanceGuardRepository(d.db))
 
 	tagEnforcementCfg := loadTagEnforcementConfig(d.projectRoot)
-	tagGate := loadMaintainerGate(d.projectRoot)
 	d.tagSvc = services.NewTagService(
 		tagrepo.NewTagRepository(d.db),
 		tagrepo.NewEntityTagRepository(d.db),
-		tagGate,
 		tagEnforcementCfg,
 	)
 	d.searchRepo = repository.NewSearchRepository(d.db)
@@ -290,7 +288,6 @@ func (d *wireDeps) newViewerService(sprintSvc *services.SprintService, sprintAna
 	viewerService.WithSprintAnalyticsService(sprintAnalyticsSvc)
 	viewerService.WithBrowsableFolders(loadBrowsableFoldersConfig(d.projectRoot))
 	// Wire tag service for decoration and filtering (REQ-F-015, T-E28-F06-002).
-	// REQ-F-014: MaintainerGate is NOT passed to ViewerService (defense-in-depth).
 	viewerService.WithTagService(d.tagSvc)
 	return viewerService
 }

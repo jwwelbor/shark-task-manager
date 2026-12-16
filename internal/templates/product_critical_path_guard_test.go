@@ -166,7 +166,7 @@ var productCriticalPathGuardBaselineSHA256 = map[string]string{
 	"feature/test_planning.md":   "2cf2ba57af7d65bb392f3af6ceb2e887134486851cd430860182a863256615c7",
 	"feature/task_generation.md": "289b32b6b0920303830adc08cbf0366c5166caad3a423c47949efc8022d6b023",
 	"feature/task_review.md":     "0360562975bb8a1dbb908e3be0a49dace76b4434b3deba973c8101d7ac009c16",
-	"feature/approval.md":        "b555814fcb69df48ce3d1b777c1ffafe37bf3eaaa770b9f8157f11b8e873f41a",
+	"feature/approval.md":        "73cc27488443f174daa25f39e33b62aefe52a2829507fdef90b36caa560f033f",
 	"task/development.md":        "732761b9e5217fc0b0f9cc04d8578417194c272969b92063cbfd18740595aa84",
 }
 

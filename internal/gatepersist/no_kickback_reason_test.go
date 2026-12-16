@@ -69,8 +69,6 @@ func orderedNotes(sentinel string) []string {
 		summaryNote,
 		reasonPrefix + sentinel,
 		"[high] errors are dropped instead of wrapped",
-		"[complete] errors are dropped instead of wrapped (matching=1 fixed=1 dispositioned=0 open=0)",
-		"[tech_debt/TD-042] error wrapping helper introduced (accounted)",
 	}
 }
 
@@ -85,7 +83,7 @@ func TestPersist_NoKickbackReasonOrderAndTransitionReason(t *testing.T) {
 
 	require.Equal(t, orderedNotes(sentinel), run.noteContents())
 	ops := buildOperations(run.req.Result, summaryNote)
-	wantKinds := []string{"gate_summary", reasonRecordKind, "finding", "sweep", "impact", "kickback"}
+	wantKinds := []string{"gate_summary", reasonRecordKind, "finding", "kickback"}
 	require.Len(t, ops, len(wantKinds))
 	wantIDs := make([]string, 0, len(ops))
 	for i, op := range ops {

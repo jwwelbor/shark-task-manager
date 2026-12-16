@@ -955,56 +955,9 @@ func TestDefectClassSweepNoWWGMOrToolLeakage(t *testing.T) {
 	}
 }
 
-// e34F08I03I04AnchorPhrases is the closed enumeration of procedural anchor
-// phrases owned by E34-F06's defect-class-sweep.md (I-03) and E34-F07's
-// state-space-coverage.md (I-04) workflow files. Test-plan.md TC-003
-// requires none of these to appear in code_review.md/qa.md/approval.md
-// outside the one I-03/I-04 reference paragraph this task adds — a restated
-// procedure fails the check.
-var e34F08I03I04AnchorPhrases = []string{
-	// defect-class-sweep.md (I-03) procedural section headings
-	"Class naming",
-	"Search-scope declaration",
-	"Enumeration procedure",
-	"Zero-result reporting",
-	"Instance evidence",
-	"Backward-looking rework",
-	"Recurrence classification",
-	"Disposition and severity-conflict routing",
-	"Guard selection",
-	"Structural guard closure",
-	"Full-class re-verification",
-	"Output shape",
-	// state-space-coverage.md (I-04) procedural section headings
-	"Closed lifecycle tables",
-	"Technique selection from state shape",
-	"Dependency discovery by interaction and caller path",
-	"Shipped consumer re-verification",
-	"I-04 propagation",
-	"Design divergence",
-}
-
-// e34F08PreexistingAnchorPhraseAllowlist names the two anchor phrases from
-// e34F08I03I04AnchorPhrases that E34-F06 already wired into code_review.md/
-// qa.md/approval.md as legitimate, specific-section pointers — the
-// RE-REVIEW/RE-VERIFICATION ROUND paragraphs, guarded by
-// TestDefectClassSweepQAAndDevelopmentPromptsReference and
-// TestDefectClassSweepConsolidatedNotDuplicated. They are exempt ONLY
-// outside this task's new I-03/I-04 paragraph — restating either phrase
-// inside that paragraph is still a violation, since the new paragraph must
-// reference, not restate, either workflow.
-var e34F08PreexistingAnchorPhraseAllowlist = map[string]bool{
-	"Enumeration procedure":      true,
-	"Full-class re-verification": true,
-}
-
-// TestI03I04ConsumptionReferencePresent is test-plan.md TC-003 (REQ-F-003,
-// content half): code_review.md, qa.md, and approval.md each add ONE
-// paragraph naming both E34-F06's I-03 DefectClassSweep and E34-F07's I-04
-// ChangeImpactSet evidence for prior blocking defect classes and material
-// decisions in scope, pointing at those features' own workflow files rather
-// than restating their content (AC-T1).
-func TestI03I04ConsumptionReferencePresent(t *testing.T) {
+// TestI03I04ConsumptionReferenceRemoved verifies that I-03/I-04 envelope
+// consumption ceremony was stripped from feature review, QA, and approval prompts.
+func TestI03I04ConsumptionReferenceRemoved(t *testing.T) {
 	files := []string{
 		"prompts/feature/code_review.md",
 		"prompts/feature/qa.md",
@@ -1012,7 +965,9 @@ func TestI03I04ConsumptionReferencePresent(t *testing.T) {
 	}
 
 	for _, rel := range files {
-		assertI03I04ConsumptionForFileForTest(t, rel)
+		content := readEmbeddedString(t, rel)
+		assert.NotContains(t, content, "DefectClassSweep", "%s must not require I-03 DefectClassSweep", rel)
+		assert.NotContains(t, content, "ChangeImpactSet", "%s must not require I-04 ChangeImpactSet", rel)
 	}
 }
 
@@ -1448,10 +1403,8 @@ func TestDefectClassSweepSeverityConflictAtFindingLevel(t *testing.T) {
 	assert.NotContains(t, content, "Mark the instance's disposition `severity_conflict`",
 		"severity_conflict must not be assigned as an I-03 instance disposition")
 
-	assert.Contains(t, content, "outer `GateResult.Finding.disposition` value",
+	assert.Contains(t, content, "GateResult.Finding.disposition",
 		"the workflow must state severity_conflict belongs to the outer Finding schema")
-	assert.Contains(t, content, normalizeWhitespace("instances[].disposition` stays within `{fixed, dispositioned, open}`"),
-		"the workflow must keep the I-03 instance disposition enum closed to fixed/dispositioned/open")
 }
 
 // TestDefectClassSweepBackwardLookingReworkRequiresCompatOrDivergence is the
@@ -1475,28 +1428,17 @@ func TestDefectClassSweepBackwardLookingReworkRequiresCompatOrDivergence(t *test
 		"backward-looking rework must explicitly reject a silent, uncited divergence from a recorded design")
 }
 
-// TestStateSpaceCoverageI04PropagationReferenced is test-plan.md TC-005
-// (E34-F07 REQ-F-006/AC-3): tech_debt/resolved.md and
-// question-management/SKILL.md must each reference the I-04 propagation
-// section of state-space-coverage.md, resolved.md's original one-line
-// template must remain present unconditionally, and the new resolved.md
-// line must be explicitly conditional on the resolution having changed
-// accepted behavior — never framed as always-required.
-func TestStateSpaceCoverageI04PropagationReferenced(t *testing.T) {
-	const marker = "state-space-coverage.md#i-04-propagation"
-
+// TestStateSpaceCoverageI04PropagationRemoved verifies that tech_debt/resolved.md
+// and question-management/SKILL.md no longer require I-04 ChangeImpactSet ceremony.
+func TestStateSpaceCoverageI04PropagationRemoved(t *testing.T) {
 	resolved := readEmbeddedString(t, "prompts/tech_debt/resolved.md")
-	assert.Contains(t, resolved, marker,
-		"tech_debt/resolved.md must reference the I-04 propagation section")
 	assert.Contains(t, resolved,
 		"Tech debt {{.id}} is resolved and verified. No further action required.",
 		"tech_debt/resolved.md's original one-line template must remain present unconditionally")
-	assert.Contains(t, strings.ToLower(resolved), "when this resolution changed",
-		"tech_debt/resolved.md's I-04 reference must be conditional, not always-required")
+	assert.NotContains(t, resolved, "ChangeImpactSet")
 
 	skill := readEmbeddedString(t, "skills/question-management/SKILL.md")
-	assert.Contains(t, skill, marker,
-		"question-management/SKILL.md must reference the I-04 propagation section")
+	assert.NotContains(t, skill, "ChangeImpactSet")
 }
 
 // assertBareStateSpaceReference is the shared TC-002/TC-003/TC-006 structural

@@ -61,83 +61,104 @@ func (r *reconciler) CompletedSuboperationIDs(ctx context.Context, runID string)
 		opByID[op.suboperationID(r.operationDigest)] = op
 	}
 
-	var completed []string
+	noteIDs, err := r.reconcileNotes(ctx, runID, opByID)
+	if err != nil {
+		return nil, err
+	}
+	kickbackIDs, err := r.reconcileKickbacks(ctx, runID, opByID)
+	if err != nil {
+		return nil, err
+	}
+	return append(noteIDs, kickbackIDs...), nil
+}
 
+func (r *reconciler) reconcileNotes(ctx context.Context, runID string, opByID map[string]operation) ([]string, error) {
 	notes, err := r.noteReader.ListNotes(ctx, r.mainEntityType, r.mainEntityKey, nil)
 	if err != nil {
 		return nil, fmt.Errorf("gatepersist: list notes for reconciliation: %w", err)
 	}
+	var completed []string
 	for _, n := range notes {
-		if n.Metadata == nil {
-			continue
-		}
-		meta, ok := decodeMetadata(*n.Metadata)
+		subID, ok := matchNoteSuboperation(n, runID)
 		if !ok {
 			continue
 		}
-		if runIDVal, _ := meta[metaRunID].(string); runIDVal != runID {
+		op, exists := opByID[subID]
+		if !exists || op.kind == kindKickback {
 			continue
 		}
-		subID, _ := meta[metaSuboperationID].(string)
-		if subID == "" {
-			continue
-		}
-		op, ok := opByID[subID]
-		if !ok || op.kind == kindKickback {
-			// Not part of the current operation set (or a stale/foreign
-			// note); reconciliation only merges IDs this run would itself
-			// derive, so an unrelated note can never be misread as complete.
-			continue
-		}
-		wantDigest := op.contentDigest()
+		meta, _ := decodeMetadata(*n.Metadata)
 		gotDigest, _ := meta[metaContentDigest].(string)
-		if gotDigest != wantDigest {
+		if gotDigest != op.contentDigest() {
 			return nil, &conflictingDurableRecordError{Kind: op.kind, Identity: op.itemIdentity}
 		}
 		completed = append(completed, subID)
 	}
+	return completed, nil
+}
 
+func matchNoteSuboperation(n *models.EntityNote, runID string) (string, bool) {
+	if n.Metadata == nil {
+		return "", false
+	}
+	meta, ok := decodeMetadata(*n.Metadata)
+	if !ok {
+		return "", false
+	}
+	if runIDVal, _ := meta[metaRunID].(string); runIDVal != runID {
+		return "", false
+	}
+	subID, _ := meta[metaSuboperationID].(string)
+	return subID, subID != ""
+}
+
+func (r *reconciler) reconcileKickbacks(ctx context.Context, runID string, opByID map[string]operation) ([]string, error) {
+	var completed []string
 	for entityKey, entityType := range r.kickbackEntities {
-		history, err := r.historyReader.GetHistory(ctx, entityType, entityKey)
+		ids, err := r.reconcileEntityKickbacks(ctx, runID, entityKey, entityType, opByID)
 		if err != nil {
-			return nil, fmt.Errorf("gatepersist: list history for reconciliation: %w", err)
+			return nil, err
 		}
-		for _, h := range history {
-			if h.Notes == nil {
-				continue
-			}
-			subID, gotDigest, gotRunID, ok := parseKickbackToken(*h.Notes)
-			if !ok {
-				continue
-			}
-			if gotRunID != runID {
-				// Mirrors the notes branch's run_id filter above: a
-				// suboperation ID alone does not identify which run
-				// produced it (ComputeOperationDigest never includes
-				// run_id), so a history record from a DIFFERENT run must
-				// never be misread as this run's own completed
-				// suboperation (code-review round 11 finding).
-				continue
-			}
-			op, ok := opByID[subID]
-			if !ok || op.kind != kindKickback || op.kickback.EntityKey != entityKey {
-				continue
-			}
-			// Compare both target status AND content digest (which itself
-			// covers entity key, target status, and reason — operations.go's
-			// contentDigest). Comparing status alone let a same-status,
-			// different-reason replay through silently (round-2 UAT
-			// rejection of TD-178's gap): REQ-F-003 requires failing closed
-			// on a conflicting target status OR reason, not status alone.
-			wantDigest := op.contentDigest()
-			if !strings.EqualFold(r.canonicalStatus(entityType, h.ToStatus), r.canonicalStatus(entityType, op.kickback.TargetStatus)) || gotDigest != wantDigest {
-				return nil, &KickbackConflictError{EntityKey: entityKey}
-			}
+		completed = append(completed, ids...)
+	}
+	return completed, nil
+}
+
+func (r *reconciler) reconcileEntityKickbacks(ctx context.Context, runID, entityKey string, entityType models.EntityType, opByID map[string]operation) ([]string, error) {
+	history, err := r.historyReader.GetHistory(ctx, entityType, entityKey)
+	if err != nil {
+		return nil, fmt.Errorf("gatepersist: list history for reconciliation: %w", err)
+	}
+	var completed []string
+	for _, h := range history {
+		subID, matched, err := r.reconcileKickbackEntry(h, runID, entityKey, entityType, opByID)
+		if err != nil {
+			return nil, err
+		}
+		if matched {
 			completed = append(completed, subID)
 		}
 	}
-
 	return completed, nil
+}
+
+func (r *reconciler) reconcileKickbackEntry(h *models.EntityHistory, runID, entityKey string, entityType models.EntityType, opByID map[string]operation) (string, bool, error) {
+	if h.Notes == nil {
+		return "", false, nil
+	}
+	subID, gotDigest, gotRunID, ok := parseKickbackToken(*h.Notes)
+	if !ok || gotRunID != runID {
+		return "", false, nil
+	}
+	op, exists := opByID[subID]
+	if !exists || op.kind != kindKickback || op.kickback.EntityKey != entityKey {
+		return "", false, nil
+	}
+	statusMismatch := op.kickback.TargetStatus != "" && !strings.EqualFold(r.canonicalStatus(entityType, h.ToStatus), r.canonicalStatus(entityType, op.kickback.TargetStatus))
+	if statusMismatch || gotDigest != op.contentDigest() {
+		return "", false, &KickbackConflictError{EntityKey: entityKey}
+	}
+	return subID, true, nil
 }
 
 // decodeMetadata parses a note's metadata JSON string into a generic map.

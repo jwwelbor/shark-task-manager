@@ -91,6 +91,11 @@ func kickbackEntityType(entityKey string) (models.EntityType, error) {
 // same reason ValidateRole's main-entity check is (code-review round 12
 // finding: two aliases of one real entity must not each get an
 // independently-applied kickback transition).
+type resolvedIdentity struct {
+	entityType models.EntityType
+	id         int64
+}
+
 func validateKickbacks(ctx context.Context, kickbacks []gateresult.Kickback, mainEntityType models.EntityType, mainEntityKey string, validator StatusValidator, resolver IdentityResolver) (map[string]models.EntityType, error) {
 	ks := keys.NewKeyService()
 	canonicalMain := ks.Normalize(mainEntityKey)
@@ -100,68 +105,53 @@ func validateKickbacks(ctx context.Context, kickbacks []gateresult.Kickback, mai
 		return nil, fmt.Errorf("gatepersist: resolve bound main entity %s %s: %w", mainEntityType, mainEntityKey, err)
 	}
 
-	// seenKickbackIdentities tracks the resolved (entityType, id) tuple of
-	// every kickback processed so far, for the cross-kickback dedup check
-	// below. This is the AUTHORITATIVE version of the raw-string dedup
-	// gateresult.Validate() performs on entity_key (upgraded to a
-	// Normalize-based comparison as a syntactic first pass, code-review
-	// round 12): two kickbacks whose entity_key values are different
-	// textual aliases of the SAME real entity (e.g. a feature's bare suffix
-	// "F05" vs. its full form "E34-F05", which Normalize alone cannot fold
-	// for the same reason it cannot fold that alias against the main
-	// entity, see IdentityResolver's doc comment) would otherwise both pass
-	// every check above and get applied as two sequential, independently
-	// workflow-legal transitions to one real entity within a single gate
-	// result -- defeating the one-kickback-per-entity design intent.
-	type resolvedIdentity struct {
-		entityType models.EntityType
-		id         int64
-	}
-	seenKickbackIdentities := make(map[resolvedIdentity]string, len(kickbacks))
-
+	seen := make(map[resolvedIdentity]string, len(kickbacks))
 	entityTypes := make(map[string]models.EntityType, len(kickbacks))
 	for _, k := range kickbacks {
-		// Layer 1: syntactic. See internal/gateresult.ValidateRole's
-		// matching check for why a slugged/short-form alias of
-		// mainEntityKey must be rejected here too
-		// (authorization-bypass-via-key-aliasing, code-review round 11).
-		if ks.Normalize(k.EntityKey) == canonicalMain {
-			return nil, fmt.Errorf("gatepersist: kickback entity_key %q must differ from the bound main entity", k.EntityKey)
-		}
-		entityType, err := kickbackEntityType(k.EntityKey)
+		et, err := validateSingleKickback(ctx, k, ks, canonicalMain, mainEntityType, mainEntityKey, mainID, validator, resolver, seen)
 		if err != nil {
 			return nil, err
 		}
-
-		// Layer 2: authoritative, repository-backed. Resolved for every
-		// kickback regardless of whether entityType matches
-		// mainEntityType, so a kickback naming a nonexistent entity also
-		// fails closed here rather than surfacing later at Transition time
-		// after other writes have already landed.
-		kickbackID, err := resolver.ResolveEntityID(ctx, entityType, k.EntityKey)
-		if err != nil {
-			return nil, fmt.Errorf("gatepersist: resolve kickback entity_key %q: %w", k.EntityKey, err)
-		}
-		if entityType == mainEntityType && kickbackID == mainID {
-			return nil, fmt.Errorf("gatepersist: kickback entity_key %q resolves to the bound main entity %q via repository-backed key resolution; a kickback must target a different entity", k.EntityKey, mainEntityKey)
-		}
-
-		// Layer 3: cross-kickback authoritative dedup. Every kickback is
-		// checked against every OTHER kickback already processed, resolved
-		// through the same repository-backed lookup, so two aliases of one
-		// real entity fail closed here before any write.
-		identity := resolvedIdentity{entityType: entityType, id: kickbackID}
-		if priorKey, exists := seenKickbackIdentities[identity]; exists {
-			return nil, fmt.Errorf("gatepersist: kickback entity_key %q resolves to the same real entity as kickback entity_key %q via repository-backed key resolution; each kickback must target a distinct entity", k.EntityKey, priorKey)
-		}
-		seenKickbackIdentities[identity] = k.EntityKey
-
-		if !validator.IsValidStatus(entityType, k.TargetStatus) {
-			return nil, &KickbackValidationError{EntityKey: k.EntityKey, TargetStatus: k.TargetStatus}
-		}
-		entityTypes[k.EntityKey] = entityType
+		entityTypes[k.EntityKey] = et
 	}
 	return entityTypes, nil
+}
+
+func validateSingleKickback(
+	ctx context.Context,
+	k gateresult.Kickback,
+	ks *keys.KeyService,
+	canonicalMain string,
+	mainEntityType models.EntityType,
+	mainEntityKey string,
+	mainID int64,
+	validator StatusValidator,
+	resolver IdentityResolver,
+	seen map[resolvedIdentity]string,
+) (models.EntityType, error) {
+	if ks.Normalize(k.EntityKey) == canonicalMain {
+		return "", fmt.Errorf("gatepersist: kickback entity_key %q must differ from the bound main entity", k.EntityKey)
+	}
+	entityType, err := kickbackEntityType(k.EntityKey)
+	if err != nil {
+		return "", err
+	}
+	kickbackID, err := resolver.ResolveEntityID(ctx, entityType, k.EntityKey)
+	if err != nil {
+		return "", fmt.Errorf("gatepersist: resolve kickback entity_key %q: %w", k.EntityKey, err)
+	}
+	if entityType == mainEntityType && kickbackID == mainID {
+		return "", fmt.Errorf("gatepersist: kickback entity_key %q resolves to the bound main entity %q via repository-backed key resolution; a kickback must target a different entity", k.EntityKey, mainEntityKey)
+	}
+	identity := resolvedIdentity{entityType: entityType, id: kickbackID}
+	if priorKey, exists := seen[identity]; exists {
+		return "", fmt.Errorf("gatepersist: kickback entity_key %q resolves to the same real entity as kickback entity_key %q via repository-backed key resolution; each kickback must target a distinct entity", k.EntityKey, priorKey)
+	}
+	seen[identity] = k.EntityKey
+	if k.TargetStatus != "" && !validator.IsValidStatus(entityType, k.TargetStatus) {
+		return "", &KickbackValidationError{EntityKey: k.EntityKey, TargetStatus: k.TargetStatus}
+	}
+	return entityType, nil
 }
 
 // kickbackTokenPrefix marks the bounded machine-readable suboperation token

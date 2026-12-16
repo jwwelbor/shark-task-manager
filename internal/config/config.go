@@ -89,10 +89,6 @@ type Config struct {
 	// A nil or absent SprintDefaults means "no defaults configured."
 	SprintDefaults *SprintDefaultsConfig `json:"sprint_defaults,omitempty"`
 
-	// Maintainer holds the optional maintainer authorization gate configuration.
-	// A nil or absent Maintainer is equivalent to "no password configured."
-	Maintainer *MaintainerConfig `json:"maintainer,omitempty"`
-
 	// AdvanceGuard controls optional replay protection for status advances.
 	// A nil or absent AdvanceGuard means "disabled" for backward compatibility.
 	AdvanceGuard *AdvanceGuardConfig `json:"advance_guard,omitempty"`

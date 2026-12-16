@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 
@@ -12,7 +11,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/jwwelbor/shark-task-manager/internal/auth/maintainer"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	tagrepo "github.com/jwwelbor/shark-task-manager/internal/repository/tag"
 )
@@ -38,27 +36,23 @@ func (EmptyTagEnforcementConfig) TagRequiredFor() []string { return nil }
 type TagService struct {
 	tagRepo       tagrepo.TagRepositoryInterface
 	entityTagRepo tagrepo.EntityTagRepositoryInterface
-	gate          maintainer.Gate
 	cfg           TagEnforcementConfig
 	tracer        trace.Tracer // optional; nil falls back to global tracer
 }
 
-// NewTagService constructs a TagService. All four dependencies are required;
+// NewTagService constructs a TagService. All three dependencies are required;
 // the constructor panics on nil.
 func NewTagService(
 	tagRepo tagrepo.TagRepositoryInterface,
 	entityTagRepo tagrepo.EntityTagRepositoryInterface,
-	gate maintainer.Gate,
 	cfg TagEnforcementConfig,
 ) *TagService {
 	requireNonNil(tagRepo, "TagService requires a non-nil TagRepositoryInterface")
 	requireNonNil(entityTagRepo, "TagService requires a non-nil EntityTagRepositoryInterface")
-	requireNonNil(gate, "TagService requires a non-nil Gate")
 	requireNonNil(cfg, "TagService requires a non-nil TagEnforcementConfig")
 	return &TagService{
 		tagRepo:       tagRepo,
 		entityTagRepo: entityTagRepo,
-		gate:          gate,
 		cfg:           cfg,
 	}
 }
@@ -94,8 +88,7 @@ func (s *TagService) validateName(raw, field string) (string, error) {
 	return normalized, nil
 }
 
-// ListTags returns the full vocabulary ordered by name ascending. Open to all
-// users — no gate invocation.
+// ListTags returns the full vocabulary ordered by name ascending.
 func (s *TagService) ListTags(ctx context.Context) ([]*models.Tag, error) {
 	ctx, span := s.getTracer().Start(ctx, "tag_service.list_tags")
 	defer span.End()
@@ -107,16 +100,10 @@ func (s *TagService) ListTags(ctx context.Context) ([]*models.Tag, error) {
 	return tags, nil
 }
 
-// AddTag authorizes first, normalizes the name, creates the tag, and records
-// a success on the gate. Authorize precedes ValidateName so an unauthenticated
-// caller cannot probe the validator.
-func (s *TagService) AddTag(ctx context.Context, name, providedPass string) (*models.Tag, error) {
+// AddTag normalizes the name and creates the tag in the vocabulary.
+func (s *TagService) AddTag(ctx context.Context, name string) (*models.Tag, error) {
 	ctx, span := s.getTracer().Start(ctx, "tag_service.add_tag")
 	defer span.End()
-
-	if err := s.gate.Authorize(ctx, providedPass); err != nil {
-		return nil, recordSpanError(span, err)
-	}
 
 	normalized, err := s.ValidateName(name)
 	if err != nil {
@@ -133,23 +120,15 @@ func (s *TagService) AddTag(ctx context.Context, name, providedPass string) (*mo
 		return nil, recordSpanError(span, fmt.Errorf("tag service: add tag %q: %w", normalized, err))
 	}
 
-	if err := s.gate.RecordSuccess(ctx); err != nil {
-		log.Printf("tag service: AddTag: RecordSuccess error (swallowed): %v", err)
-	}
-
 	return created, nil
 }
 
-// RemoveTag authorizes, normalizes the name, looks up the tag, and deletes
-// it. When the tag is attached to any entity and force=false, returns
+// RemoveTag normalizes the name, looks up the tag, and deletes it.
+// When the tag is attached to any entity and force=false, returns
 // *TagInUseError; force=true removes associations first.
-func (s *TagService) RemoveTag(ctx context.Context, name string, force bool, providedPass string) error {
+func (s *TagService) RemoveTag(ctx context.Context, name string, force bool) error {
 	ctx, span := s.getTracer().Start(ctx, "tag_service.remove_tag")
 	defer span.End()
-
-	if err := s.gate.Authorize(ctx, providedPass); err != nil {
-		return recordSpanError(span, err)
-	}
 
 	normalized, err := s.ValidateName(name)
 	if err != nil {
@@ -182,56 +161,25 @@ func (s *TagService) RemoveTag(ctx context.Context, name string, force bool, pro
 		return recordSpanError(span, fmt.Errorf("tag service: remove tag %q: delete: %w", normalized, err))
 	}
 
-	if err := s.gate.RecordSuccess(ctx); err != nil {
-		log.Printf("tag service: RemoveTag: RecordSuccess error (swallowed): %v", err)
-	}
-
 	return nil
 }
 
-// RenameTag authorizes, normalizes both names, and renames the tag. Entity
-// associations are preserved (the repository updates the tag row in place).
+// RenameTag normalizes both names and renames the tag. Entity associations
+// are preserved (the repository updates the tag row in place).
 // Returns *ConflictError if the new name is already registered.
-func (s *TagService) RenameTag(ctx context.Context, oldName, newName, providedPass string) (*models.Tag, error) {
+func (s *TagService) RenameTag(ctx context.Context, oldName, newName string) (*models.Tag, error) {
 	ctx, span := s.getTracer().Start(ctx, "tag_service.rename_tag")
 	defer span.End()
 
-	if err := s.gate.Authorize(ctx, providedPass); err != nil {
-		return nil, recordSpanError(span, err)
-	}
-
-	normalizedOld, err := s.validateName(oldName, "old name")
+	normalizedOld, normalizedNew, err := s.validateRenameNames(oldName, newName)
 	if err != nil {
 		return nil, recordSpanError(span, err)
 	}
-	normalizedNew, err := s.validateName(newName, "new name")
-	if err != nil {
-		return nil, recordSpanError(span, err)
-	}
-
-	if normalizedOld == normalizedNew {
-		return nil, recordSpanError(span, &ValidationError{
-			Field:   "new name",
-			Message: fmt.Sprintf("must differ from old name %q", normalizedOld),
-		})
-	}
-
 	span.SetAttributes(attribute.String("tag.name", normalizedNew))
 
-	src, err := s.tagRepo.GetByName(ctx, normalizedOld)
+	src, err := s.lookupRenameTargets(ctx, normalizedOld, normalizedNew)
 	if err != nil {
-		if errors.Is(err, tagrepo.ErrTagNotFound) {
-			return nil, recordSpanError(span, &NotFoundError{Name: normalizedOld})
-		}
-		return nil, recordSpanError(span, fmt.Errorf("tag service: rename tag: lookup %q: %w", normalizedOld, err))
-	}
-
-	existing, err := s.tagRepo.GetByName(ctx, normalizedNew)
-	if err != nil && !errors.Is(err, tagrepo.ErrTagNotFound) {
-		return nil, recordSpanError(span, fmt.Errorf("tag service: rename tag: collision check for %q: %w", normalizedNew, err))
-	}
-	if existing != nil {
-		return nil, recordSpanError(span, &ConflictError{Name: normalizedNew})
+		return nil, recordSpanError(span, err)
 	}
 
 	updated, err := s.tagRepo.Rename(ctx, src.ID, normalizedNew)
@@ -241,12 +189,43 @@ func (s *TagService) RenameTag(ctx context.Context, oldName, newName, providedPa
 		}
 		return nil, recordSpanError(span, fmt.Errorf("tag service: rename tag %q to %q: %w", normalizedOld, normalizedNew, err))
 	}
-
-	if err := s.gate.RecordSuccess(ctx); err != nil {
-		log.Printf("tag service: RenameTag: RecordSuccess error (swallowed): %v", err)
-	}
-
 	return updated, nil
+}
+
+func (s *TagService) validateRenameNames(oldName, newName string) (string, string, error) {
+	normalizedOld, err := s.validateName(oldName, "old name")
+	if err != nil {
+		return "", "", err
+	}
+	normalizedNew, err := s.validateName(newName, "new name")
+	if err != nil {
+		return "", "", err
+	}
+	if normalizedOld == normalizedNew {
+		return "", "", &ValidationError{
+			Field:   "new name",
+			Message: fmt.Sprintf("must differ from old name %q", normalizedOld),
+		}
+	}
+	return normalizedOld, normalizedNew, nil
+}
+
+func (s *TagService) lookupRenameTargets(ctx context.Context, normalizedOld, normalizedNew string) (*models.Tag, error) {
+	src, err := s.tagRepo.GetByName(ctx, normalizedOld)
+	if err != nil {
+		if errors.Is(err, tagrepo.ErrTagNotFound) {
+			return nil, &NotFoundError{Name: normalizedOld}
+		}
+		return nil, fmt.Errorf("tag service: rename tag: lookup %q: %w", normalizedOld, err)
+	}
+	existing, err := s.tagRepo.GetByName(ctx, normalizedNew)
+	if err != nil && !errors.Is(err, tagrepo.ErrTagNotFound) {
+		return nil, fmt.Errorf("tag service: rename tag: collision check for %q: %w", normalizedNew, err)
+	}
+	if existing != nil {
+		return nil, &ConflictError{Name: normalizedNew}
+	}
+	return src, nil
 }
 
 // AttachMany attaches the named tags to (entityType, entityID). All names
@@ -310,7 +289,7 @@ func (s *TagService) AttachMany(
 // exist in the vocabulary — a name absent from the vocabulary returns
 // *NotFoundError (distinct from the attach-path *UnregisteredTagError).
 // If no attachment row exists, the underlying Detach is a no-op and this
-// returns nil. Does not consume the maintainer gate.
+// returns nil.
 func (s *TagService) DetachOne(
 	ctx context.Context,
 	entityType models.EntityType,

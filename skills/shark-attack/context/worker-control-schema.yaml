@@ -28,7 +28,7 @@ example_final:
 # omitting result_contract, or set to legacy, never expects this field). It
 # is the I-02 GateResult v1 nested payload — the single canonical shape,
 # validated by Shark (schema_version, summary, findings[], kickbacks[],
-# remediation_sweeps[], change_impacts[], no_kickback_reason). This file does
+# no_kickback_reason). This file does
 # not restate the field list; the dispatched step prompt's final-response
 # section and the skills it names carry it. A worker
 # dispatched to a gate_result_v1 step emits this envelope on stdout (the

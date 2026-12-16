@@ -8,7 +8,6 @@ outputs:
   - technique_selection: the chosen ISTQB technique for this field's test cases (see Technique selection from state shape)
   - dependency_discovery_log: per-axis inclusion/exclusion rationale (see Dependency discovery by interaction and caller path)
   - shipped_consumer_handoffs: list of {caller_path, owning_feature_key, affected_ac_ids, regression_test_pointer} entries, if any shipped consumer is affected
-  - change_impact_set: one I-04 `ChangeImpactSet` record, when a decision changes already-implemented or already-specified behavior (see I-04 propagation)
   - divergence_citation: pointer to prior decision plus new evidence, when rework diverges from it (see Design divergence)
 ---
 
@@ -126,36 +125,16 @@ staged handoff, never presented as already-verified. A specification that
 widens a state space consumed elsewhere and says nothing about the consumer
 has not satisfied this section, even if its own local tests pass.
 
-## I-04 propagation
+## Change propagation
 
 Resolving a Question, tech-debt item, change card, or ADR that changes
-already-implemented or already-specified behavior must produce one I-04
-`ChangeImpactSet`. Its fields, which allow no others, are:
-
-- `source_kind`, `source_key`, `source_pointer`, `change_summary`, `status`
-- `affected_artifacts[]`: `path`, `artifact_kind`, `invalidated_text`,
-  `disposition`, optional `follow_up_key`
-- `affected_consumers[]`: `entity_key`, `production_caller_path`, optional
-  `affected_ids`, `regression_test_pointer`
-- `shared_names[]`: `name`, optional `usages`
-- optional `verification`
-
-The set names:
+already-implemented or already-specified behavior must account for:
 
 - every invalidated spec, test-plan, task, interaction-map, or standards
   artifact; and
 - every affected shipped consumer AC.
 
-Each named artifact or AC must be either amended in the same change or
-linked to explicit follow-up work — never a completion record that omits an affected artifact without a stated disposition. A resolution that lists
-three invalidated artifacts and silently drops a fourth has not satisfied
-this section; omission of one item is exactly the failure mode this section
-exists to catch, and it is not cured by the other three being handled
-correctly.
-
-`prompts/tech_debt/resolved.md` and `skills/question-management/SKILL.md`
-reference this section from their own resolution steps rather than
-restating its procedure.
+Each named artifact or AC must be either amended in the same change or linked to explicit follow-up work — never a completion record that omits an affected artifact without a stated disposition.
 
 ## Design divergence
 
@@ -196,8 +175,8 @@ apply it here unchanged.
       recorded caller path, owning feature key, affected AC IDs, and a
       regression-test pointer, or a linked staged-handoff task/tech-debt
       record.
-- [ ] Every I-04 `ChangeImpactSet` names every invalidated artifact and
-      affected consumer AC with a stated disposition — no silent omission.
+- [ ] Every invalidated artifact and affected consumer AC is amended or linked
+      to explicit follow-up work — no silent omission.
 - [ ] Any rework diverging from a recorded design cites the original
       decision pointer, new evidence, affected consumers, and resulting
       amendments — absence of a citation means the recorded design still

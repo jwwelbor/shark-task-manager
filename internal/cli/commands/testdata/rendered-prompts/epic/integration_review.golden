@@ -16,7 +16,7 @@ RESOLVE THE REVIEW BASE:
 
 READ:
 (1) Epic PRD at docs/plan/E07/E07-F01/E07-F01.md for goals and scope
-(2) All features: shark list E07-F01 --json, then for each feature read its file_path, current status, and — under its own review directory (the same `docs/plan/` -> `docs/review/` rewrite this epic's own docs/review/E07/E07-F01/ was derived from, applied to that feature's file_path) — its code-review/qa/UAT reports for prior `gate_result` envelopes and any `remediation_sweeps`/`change_impacts` they carry
+(2) All features: shark list E07-F01 --json, then for each feature read its file_path, current status, and — under its own review directory (the same `docs/plan/` -> `docs/review/` rewrite this epic's own docs/review/E07/E07-F01/ was derived from, applied to that feature's file_path) — its code-review/qa/UAT reports for prior findings and review verdicts
 (3) E07-F01-interaction-map.md's Interaction Contracts table for I-## rows; E07-F01-cross-epic-map.md and docs/product/cross-epic-integration-map.md for X-## rows
 (4) architecture.md in the epic directory, if present, for shape sources and ADR context
 (5) Open `review-finding` notes across every feature in this epic, ADRs under docs/architecture/adr/ naming a changed path, project standards docs, and tech-debt entries (`shark list tech-debt`) naming a changed path
@@ -26,10 +26,6 @@ CLOSURE CHECKS:
 ## I-##/X-## interaction closure
 
 For every I-## row in E07-F01-interaction-map.md and every X-## row in the cross-epic maps whose producer OR consumer feature belongs to this epic: verify the row's own contract-test pointer resolves and its test passes, the live caller path exists in the current diff, and — for any `contract-only` staged edge — the counterpart identity, current status read live from Shark, shared-contract evidence, activation owner, and closure key are all present. A row whose producer and consumer are BOTH outside this epic is excluded entirely — never treated as closed, never reported at all. An unresolved pointer, a missing live caller path, or an incomplete staged-edge declaration is not-accounted; report it by row ID.
-
-## I-03 defect-class sweep closure
-
-For every E34-F06 `DefectClassSweep` referenced by an in-scope finding (from any feature's code-review/qa/approval report in this epic): verify `status: complete`. A sweep still `status: open` is not-closed — report its `class_key` and owning feature.
 
 ## Open findings, ADRs, standards, and predicted debt
 
@@ -53,19 +49,19 @@ REVIEW OUTPUT POLICY (applies to the report below):
   - any finding -> one-line fail/triage summary plus report path
 
 
-PRODUCE the integration review report to docs/review/E07/E07-F01/E07-F01-integration-review.md as a `gate_result` object (I-02 GateResult v1; the entry shape for `remediation_sweeps` is defined in `skills/quality/workflows/defect-class-sweep.md`) nested inside the outer worker-control envelope — the outer envelope owns `recommended_outcome` and `evidence` only; `gate_result` carries everything below:
-- `schema_version`, `summary`, `findings` (one per not-accounted/not-closed item above), `remediation_sweeps` (in-scope I-03 sweeps reviewed)
+PRODUCE the integration review report to docs/review/E07/E07-F01/E07-F01-integration-review.md as a `gate_result` object (I-02 GateResult v1) nested inside the outer worker-control envelope — the outer envelope owns `recommended_outcome` and `evidence` only; `gate_result` carries everything below:
+- `schema_version`, `summary`, `findings` (one per not-accounted/not-closed item above)
 - `no_kickback_reason` — required whenever this gate carries no kickback and its outcome is `blocked`, `on_hold`, or `cancelled` (I-02 GateResult v1's own invariant); state the concrete reason (e.g. "no recorded integration base — see RESOLVE THE REVIEW BASE"). Omit on `pass`/`fail`.
 
 Report body:
-- If zero findings and every in-scope feature holds a terminal, passing status: compact PASS artifact only (verdict; scope reviewed — base/head commits, interaction rows/sweeps reviewed counts; `0 defects found`)
-- Otherwise: full detailed report — interaction closure table (one row per in-scope I-##/X-##), sweep closure table, open-reference disposition table, and, if any in-scope feature is not terminal/passing, the explicit blocking-feature statement required above
+- If zero findings and every in-scope feature holds a terminal, passing status: compact PASS artifact only (verdict; scope reviewed — base/head commits, interaction rows reviewed count; `0 defects found`)
+- Otherwise: full detailed report — interaction closure table (one row per in-scope I-##/X-##), open-reference disposition table, and, if any in-scope feature is not terminal/passing, the explicit blocking-feature statement required above
 
 REVIEW-FINDING LOG (structured, queryable — only when findings exist):
-- One note per finding: shark create note E07-F01 "<one-line finding summary>" --type=review-finding --created-by="<reviewer model>" --metadata='{"gate":"integration_review","severity":"<critical|high|medium|low>","closure_category":"<interaction|sweep|reference>","disposition":"open"}'
+- One note per finding: shark create note E07-F01 "<one-line finding summary>" --type=review-finding --created-by="<reviewer model>" --metadata='{"gate":"integration_review","severity":"<critical|high|medium|low>","closure_category":"<interaction|reference>","disposition":"open"}'
 
 DECISION:
-- Every I-##/X-## row and sweep accounted for, no undispositioned open reference, AND every in-scope feature terminal/passing -> recommended_outcome: pass
+- Every I-##/X-## row accounted for, no undispositioned open reference, AND every in-scope feature terminal/passing -> recommended_outcome: pass
 - Any not-accounted/not-closed item, undispositioned reference, or non-terminal in-scope feature -> recommended_outcome: fail. This outcome's role is `route_rework` — `gate_result.kickbacks` must stay empty; name the specific blocking rows/features in `gate_result.summary`. The parent loop returns the epic to `active` without altering any feature's own status.
 - No recorded integration base (`418c25fd34394f60f31b0a652c3a7ed74812bfa9` blank; see RESOLVE THE REVIEW BASE above) -> recommended_outcome: blocked
 - Do NOT run Shark status commands yourself; the parent loop applies the outcome and routes the epic.
@@ -108,26 +104,14 @@ The empty arrays above are illustrative. If this prompt requires outer
 | `findings[]` | `affected_ids` | optional strings, 256 B max each |
 | `findings[]` | `evidence_pointers` | optional strings, 2048 B max each |
 | `kickbacks[]` | `entity_key` | required, 256 B max |
-| `kickbacks[]` | `target_status` | required, 256 B max |
+| `kickbacks[]` | `target_status` | optional, 256 B max (server-derived from workflow rework route when omitted) |
 | `kickbacks[]` | `reason` | required, 1000 B max |
 
-Every array holds at most 100 items and the whole `gate_result` at most
-256 KiB. Omit `remediation_sweeps` and `change_impacts` unless this prompt or
-a skill it names defines their contents for this step. A `remediation_sweeps[]`
-entry that is `open` with `open_count: 0` (no feasible guard) must point
-`guard.counterfactual_pointer` at a project-local `{"kind": "open_sweep_link",
-"class_key", "work_item_key", "reason"}` record; `work_item_key` must resolve
-to an existing task, feature, epic, bug, change-card, or tech-debt entity
-naming the class (note keys do not resolve).
+Every array holds at most 100 items and the whole `gate_result` at most 256 KiB.
 
 Rules this step's outcomes commonly need:
 
-For each `kickbacks[]` entry, `target_status` is required by GateResult v1
-but is only a compatibility assertion. Read the target entity's current
-status and its workflow step, then set `target_status` to that step's
-`rework_outcomes[recommended_outcome]`. Do not choose or infer a destination
-independently. If the route is missing or cannot be read, do not guess or
-submit that kickback; report the missing route and return a blocked result.
+For each `kickbacks[]` entry, `target_status` is optional and derived server-side from the target entity's workflow rework route when omitted. Only supply `target_status` if overriding or asserting an explicit configured rework destination.
 
 - Whether `kickbacks` must be empty or non-empty for a given outcome depends
   on that outcome's configured semantic role (`outcome_roles`, visible via
@@ -136,7 +120,7 @@ submit that kickback; report the missing route and return a blocked result.
   - role `success` (typically `pass`): zero `kickbacks`, and no `findings`
     left with `disposition: open` or `severity_conflict`.
   - role `kickback_rework` (a per-item rework outcome): at least one
-    `kickbacks` entry (`entity_key`, `target_status`, `reason`) — one per
+    `kickbacks` entry (`entity_key`, `reason`, optional `target_status`) — one per
     item that must reopen, replacing the legacy
     `<entity-id> -> <status> --reason "<why>"` line format.
   - role `route_rework` (this step's own main entity re-routes as a whole):

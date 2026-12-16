@@ -63,9 +63,10 @@ func (s *EntityService) TransitionStatusWithTx(
 
 // TransitionReviewReworkWithTx applies a configured child rework route and
 // verifies its parent lease in the same transaction as status/history writes.
-// targetAssertion is GateResult v1's required target_status compatibility
-// field; it must equal the configured route for outcomeKey and the child's
-// current step.
+// targetAssertion is GateResult v1's optional target_status compatibility
+// field; when non-empty, it must equal the configured route for outcomeKey
+// and the child's current step. When empty, the target status is derived from
+// the configured route.
 func (s *EntityService) TransitionReviewReworkWithTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -265,8 +266,10 @@ func (s *EntityService) resolveReworkTarget(t *transition, rework *reviewReworkR
 	if !s.workflowSvc.IsValidStatus(resolved) {
 		return "", fmt.Errorf("%w: configured target %q is not a status in the %s workflow", ErrReviewReworkRouteMissing, routeTarget, t.entityType)
 	}
-	if !strings.EqualFold(t.target, resolved) || !strings.EqualFold(s.workflowSvc.NormalizeStatus(rework.targetAssertion), resolved) {
-		return "", fmt.Errorf("%w: outcome %q from %q resolves to %q, assertion is %q", ErrReviewReworkTargetMismatch, rework.outcomeKey, t.source, resolved, rework.targetAssertion)
+	if rework.targetAssertion != "" {
+		if !strings.EqualFold(t.target, resolved) || !strings.EqualFold(s.workflowSvc.NormalizeStatus(rework.targetAssertion), resolved) {
+			return "", fmt.Errorf("%w: outcome %q from %q resolves to %q, assertion is %q", ErrReviewReworkTargetMismatch, rework.outcomeKey, t.source, resolved, rework.targetAssertion)
+		}
 	}
 	return resolved, nil
 }

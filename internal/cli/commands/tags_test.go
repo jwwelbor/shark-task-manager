@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/auth/maintainer"
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -27,9 +26,9 @@ import (
 // fields. Tests provide inline functions to control each method's behavior.
 type mockTagService struct {
 	listTagsFn  func(ctx context.Context) ([]*models.Tag, error)
-	addTagFn    func(ctx context.Context, name, pass string) (*models.Tag, error)
-	removeTagFn func(ctx context.Context, name string, force bool, pass string) error
-	renameTagFn func(ctx context.Context, old, newName, pass string) (*models.Tag, error)
+	addTagFn    func(ctx context.Context, name string) (*models.Tag, error)
+	removeTagFn func(ctx context.Context, name string, force bool) error
+	renameTagFn func(ctx context.Context, old, newName string) (*models.Tag, error)
 }
 
 func (m *mockTagService) ListTags(ctx context.Context) ([]*models.Tag, error) {
@@ -39,23 +38,23 @@ func (m *mockTagService) ListTags(ctx context.Context) ([]*models.Tag, error) {
 	return []*models.Tag{}, nil
 }
 
-func (m *mockTagService) AddTag(ctx context.Context, name, pass string) (*models.Tag, error) {
+func (m *mockTagService) AddTag(ctx context.Context, name string) (*models.Tag, error) {
 	if m.addTagFn != nil {
-		return m.addTagFn(ctx, name, pass)
+		return m.addTagFn(ctx, name)
 	}
 	return nil, fmt.Errorf("AddTag not implemented in mock")
 }
 
-func (m *mockTagService) RemoveTag(ctx context.Context, name string, force bool, pass string) error {
+func (m *mockTagService) RemoveTag(ctx context.Context, name string, force bool) error {
 	if m.removeTagFn != nil {
-		return m.removeTagFn(ctx, name, force, pass)
+		return m.removeTagFn(ctx, name, force)
 	}
 	return nil
 }
 
-func (m *mockTagService) RenameTag(ctx context.Context, old, newName, pass string) (*models.Tag, error) {
+func (m *mockTagService) RenameTag(ctx context.Context, old, newName string) (*models.Tag, error) {
 	if m.renameTagFn != nil {
-		return m.renameTagFn(ctx, old, newName, pass)
+		return m.renameTagFn(ctx, old, newName)
 	}
 	return nil, fmt.Errorf("RenameTag not implemented in mock")
 }
@@ -88,6 +87,7 @@ func executeTagsCmd(svc tagServiceIface, args []string, jsonMode bool) (stdout, 
 	root.SilenceUsage = true
 
 	var outBuf, errBuf bytes.Buffer
+	root.SetIn(strings.NewReader(""))
 	root.SetOut(&outBuf)
 	root.SetErr(&errBuf)
 
@@ -151,14 +151,10 @@ func TestTagsList_NonEmpty_JSON(t *testing.T) {
 	}
 	// Verify no ID or timestamps in output
 	for _, item := range items {
-		if _, has := item["id"]; has {
-			t.Errorf("JSON output must not include 'id' field")
-		}
-		if _, has := item["created_at"]; has {
-			t.Errorf("JSON output must not include 'created_at' field")
-		}
-		if _, has := item["updated_at"]; has {
-			t.Errorf("JSON output must not include 'updated_at' field")
+		for _, forbidden := range []string{"id", "created_at", "updated_at"} {
+			if _, has := item[forbidden]; has {
+				t.Errorf("JSON output must not include %q field", forbidden)
+			}
 		}
 		if _, has := item["name"]; !has {
 			t.Errorf("JSON output must include 'name' field")
@@ -205,79 +201,89 @@ func TestTagsList_ServiceError(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// AC-14: shark tags add with wrong password
+// Confirmation gate for destructive shark tags rm / rename
 // ---------------------------------------------------------------------------
 
-func TestTagsAdd_WrongPassword_Exit3(t *testing.T) {
-	// AC-14.1: wrong password → exit 3, stderr contains gate error message
+func TestTagsRm_RequiresConfirmationNonInteractive(t *testing.T) {
+	called := false
 	svc := &mockTagService{
-		addTagFn: func(ctx context.Context, name, pass string) (*models.Tag, error) {
-			return nil, &maintainer.UnauthorizedError{Reason: "wrong_password"}
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
+			called = true
+			return nil
 		},
 	}
-	_, stderr, err := executeTagsCmd(svc, []string{"tags", "add", "voice", "--pass", "wrong"}, false)
+	_, stderr, err := executeTagsCmd(svc, []string{"tags", "rm", "voice"}, false)
 	if err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected confirmation error without --yes or --force")
 	}
-	var exitErr *tagsCLIExitError
-	if !isExitError(err, &exitErr) || exitErr.code != 3 {
-		// Check that error wrapping contains exit code 3
-		if !strings.Contains(err.Error(), "exit code 3") {
-			// Also accept errors.As pattern
-			t.Logf("stderr: %s, err: %v", stderr, err)
-		}
+	if called {
+		t.Fatal("RemoveTag must not be called without confirmation")
 	}
-	if !strings.Contains(stderr, "incorrect maintainer password") {
-		t.Errorf("expected 'incorrect maintainer password' in stderr, got: %q", stderr)
+	if !strings.Contains(stderr, "--yes") || !strings.Contains(stderr, "--force") {
+		t.Errorf("expected stderr to instruct caller to pass --yes or --force, got: %q", stderr)
 	}
 }
 
-func TestTagsAdd_WrongPassword_JSONError(t *testing.T) {
-	// AC-14.2: JSON error format
+func TestTagsRename_RequiresConfirmationNonInteractive(t *testing.T) {
+	called := false
 	svc := &mockTagService{
-		addTagFn: func(ctx context.Context, name, pass string) (*models.Tag, error) {
-			return nil, &maintainer.UnauthorizedError{Reason: "wrong_password"}
+		renameTagFn: func(ctx context.Context, old, newName string) (*models.Tag, error) {
+			called = true
+			return &models.Tag{Name: newName}, nil
 		},
 	}
-	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "add", "voice", "--pass", "wrong"}, true)
-	var errObj map[string]string
-	if jsonErr := json.Unmarshal([]byte(strings.TrimSpace(stderr)), &errObj); jsonErr != nil {
-		t.Fatalf("expected JSON error on stderr, got: %q (err: %v)", stderr, jsonErr)
+	_, stderr, err := executeTagsCmd(svc, []string{"tags", "rename", "voice", "audio"}, false)
+	if err == nil {
+		t.Fatal("expected confirmation error without --yes or --force")
 	}
-	if errObj["error"] != "unauthorized" {
-		t.Errorf("expected error code 'unauthorized', got %q", errObj["error"])
+	if called {
+		t.Fatal("RenameTag must not be called without confirmation")
+	}
+	if !strings.Contains(stderr, "--yes") || !strings.Contains(stderr, "--force") {
+		t.Errorf("expected stderr to instruct caller to pass --yes or --force, got: %q", stderr)
 	}
 }
 
-// ---------------------------------------------------------------------------
-// AC-15: shark tags add with no password → UserHint surfaced
-// ---------------------------------------------------------------------------
+func TestTagsRm_InteractiveConfirmationPrompt(t *testing.T) {
+	orig := tagInteractiveModeFn
+	tagInteractiveModeFn = func(cmd *cobra.Command) bool { return true }
+	defer func() { tagInteractiveModeFn = orig }()
 
-func TestTagsAdd_MissingConfig_UserHint(t *testing.T) {
-	// AC-15.1 / 15.2: missing_config → hint on second line
-	svc := &mockTagService{
-		addTagFn: func(ctx context.Context, name, pass string) (*models.Tag, error) {
-			return nil, &maintainer.UnauthorizedError{Reason: "missing_config"}
-		},
-	}
-	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "add", "voice"}, false)
-	if !strings.Contains(stderr, "shark admin maintainer set-password") {
-		t.Errorf("expected 'shark admin maintainer set-password' hint in stderr, got: %q", stderr)
-	}
+	origJSON := cli.GlobalConfig.JSON
+	cli.GlobalConfig.JSON = false
+	defer func() { cli.GlobalConfig.JSON = origJSON }()
+
+	t.Run("yes confirms removal", func(t *testing.T) {
+		runRmConfirmSubtest(t, "y\n", false, true)
+	})
+	t.Run("no cancels removal", func(t *testing.T) {
+		runRmConfirmSubtest(t, "n\n", true, false)
+	})
 }
 
-func TestTagsAdd_ExpiredCache_NoHintLine(t *testing.T) {
-	// AC-15.3: expired_cache → UserHint() is empty → no second hint line
+func runRmConfirmSubtest(t *testing.T, stdin string, wantErr, wantCalled bool) {
+	t.Helper()
+	called := false
 	svc := &mockTagService{
-		addTagFn: func(ctx context.Context, name, pass string) (*models.Tag, error) {
-			return nil, &maintainer.UnauthorizedError{Reason: "expired_cache"}
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
+			called = true
+			return nil
 		},
 	}
-	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "add", "voice"}, false)
-	// expired_cache UserHint() returns "" — the hint line should be absent
-	// The gate error message itself is present.
-	if strings.Contains(stderr, "shark admin maintainer set-password") {
-		t.Errorf("expired_cache should not emit set-password hint, but stderr contains it: %q", stderr)
+	root := buildTagsCmdWithMock(svc)
+	root.SilenceErrors = true
+	root.SilenceUsage = true
+	var outBuf, errBuf bytes.Buffer
+	root.SetIn(strings.NewReader(stdin))
+	root.SetOut(&outBuf)
+	root.SetErr(&errBuf)
+	root.SetArgs([]string{"tags", "rm", "voice"})
+	err := root.Execute()
+	if (err != nil) != wantErr {
+		t.Fatalf("Execute() err = %v, wantErr=%v", err, wantErr)
+	}
+	if called != wantCalled {
+		t.Fatalf("called = %v, want %v", called, wantCalled)
 	}
 }
 
@@ -288,11 +294,11 @@ func TestTagsAdd_ExpiredCache_NoHintLine(t *testing.T) {
 func TestTagsRm_InUse_Exit3(t *testing.T) {
 	// AC-16.1: in-use tag → exit 3, stderr describes usage and --force
 	svc := &mockTagService{
-		removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
 			return &services.TagInUseError{Name: "voice", Count: 7}
 		},
 	}
-	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "voice"}, false)
+	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "voice", "--yes"}, false)
 	if !strings.Contains(stderr, "is in use by 7 entities") {
 		t.Errorf("expected 'is in use by 7 entities' in stderr, got: %q", stderr)
 	}
@@ -304,11 +310,11 @@ func TestTagsRm_InUse_Exit3(t *testing.T) {
 func TestTagsRm_InUse_JSONError(t *testing.T) {
 	// AC-16.2: JSON error format
 	svc := &mockTagService{
-		removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
 			return &services.TagInUseError{Name: "voice", Count: 7}
 		},
 	}
-	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "voice"}, true)
+	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "voice", "--yes"}, true)
 	var errObj map[string]string
 	if jsonErr := json.Unmarshal([]byte(strings.TrimSpace(stderr)), &errObj); jsonErr != nil {
 		t.Fatalf("expected JSON error on stderr, got: %q (err: %v)", stderr, jsonErr)
@@ -326,7 +332,7 @@ func TestTagsRm_NotFound_VocabularySnippet(t *testing.T) {
 	// AC-17.1: not-found → exit 1, stderr contains error + vocabulary + add hint
 	callCount := 0
 	svc := &mockTagService{
-		removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
 			return &services.NotFoundError{Name: "nonexistent"}
 		},
 		listTagsFn: func(ctx context.Context) ([]*models.Tag, error) {
@@ -337,7 +343,7 @@ func TestTagsRm_NotFound_VocabularySnippet(t *testing.T) {
 			}, nil
 		},
 	}
-	_, stderr, err := executeTagsCmd(svc, []string{"tags", "rm", "nonexistent", "--pass", "pw"}, false)
+	_, stderr, err := executeTagsCmd(svc, []string{"tags", "rm", "nonexistent", "--yes"}, false)
 	// Should exit with non-zero (exit code 1)
 	if err == nil {
 		t.Error("expected error from rm when tag not found")
@@ -367,14 +373,14 @@ func TestTagsRm_NotFound_MoreThan10Tags(t *testing.T) {
 	}
 
 	svc := &mockTagService{
-		removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
 			return &services.NotFoundError{Name: "missing"}
 		},
 		listTagsFn: func(ctx context.Context) ([]*models.Tag, error) {
 			return tags, nil
 		},
 	}
-	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "missing"}, false)
+	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "missing", "--yes"}, false)
 	if !strings.Contains(stderr, "and 5 more") {
 		t.Errorf("expected '...and 5 more' in stderr, got: %q", stderr)
 	}
@@ -384,7 +390,7 @@ func TestTagsRename_NotFound_VocabularySnippet(t *testing.T) {
 	// AC-17.3: rename not-found → same vocabulary snippet pattern
 	callCount := 0
 	svc := &mockTagService{
-		renameTagFn: func(ctx context.Context, old, newName, pass string) (*models.Tag, error) {
+		renameTagFn: func(ctx context.Context, old, newName string) (*models.Tag, error) {
 			return nil, &services.NotFoundError{Name: "oldname"}
 		},
 		listTagsFn: func(ctx context.Context) ([]*models.Tag, error) {
@@ -394,7 +400,7 @@ func TestTagsRename_NotFound_VocabularySnippet(t *testing.T) {
 			}, nil
 		},
 	}
-	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rename", "oldname", "newname"}, false)
+	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rename", "oldname", "newname", "--yes"}, false)
 	if !strings.Contains(stderr, "tag not found: oldname") {
 		t.Errorf("expected 'tag not found' in stderr, got: %q", stderr)
 	}
@@ -409,14 +415,14 @@ func TestTagsRename_NotFound_VocabularySnippet(t *testing.T) {
 func TestTagsRm_NotFound_JSONError(t *testing.T) {
 	// AC-17.4: JSON error format for not-found
 	svc := &mockTagService{
-		removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
 			return &services.NotFoundError{Name: "nonexistent"}
 		},
 		listTagsFn: func(ctx context.Context) ([]*models.Tag, error) {
 			return []*models.Tag{}, nil
 		},
 	}
-	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "nonexistent"}, true)
+	_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "nonexistent", "--yes"}, true)
 	var errObj map[string]string
 	if jsonErr := json.Unmarshal([]byte(strings.TrimSpace(stderr)), &errObj); jsonErr != nil {
 		t.Fatalf("expected JSON error on stderr, got: %q (err: %v)", stderr, jsonErr)
@@ -433,11 +439,11 @@ func TestTagsRm_NotFound_JSONError(t *testing.T) {
 func TestTagsRename_Success_PlainText(t *testing.T) {
 	// AC-18.1: plain text
 	svc := &mockTagService{
-		renameTagFn: func(ctx context.Context, old, newName, pass string) (*models.Tag, error) {
+		renameTagFn: func(ctx context.Context, old, newName string) (*models.Tag, error) {
 			return &models.Tag{Name: "audio"}, nil
 		},
 	}
-	out, _, err := executeTagsCmd(svc, []string{"tags", "rename", "voice", "audio", "--pass", "pw"}, false)
+	out, _, err := executeTagsCmd(svc, []string{"tags", "rename", "voice", "audio", "--yes"}, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -449,11 +455,11 @@ func TestTagsRename_Success_PlainText(t *testing.T) {
 func TestTagsRename_Success_JSON(t *testing.T) {
 	// AC-18.2: JSON output for rename
 	svc := &mockTagService{
-		renameTagFn: func(ctx context.Context, old, newName, pass string) (*models.Tag, error) {
+		renameTagFn: func(ctx context.Context, old, newName string) (*models.Tag, error) {
 			return &models.Tag{Name: "audio"}, nil
 		},
 	}
-	out, _, err := executeTagsCmd(svc, []string{"tags", "rename", "voice", "audio", "--pass", "pw"}, true)
+	out, _, err := executeTagsCmd(svc, []string{"tags", "rename", "voice", "audio", "--force"}, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -470,13 +476,13 @@ func TestTagsRename_Success_JSON(t *testing.T) {
 }
 
 func TestTagsAdd_Success_PlainText(t *testing.T) {
-	// AC-18.3: add success plain text
+	// AC-18.3: add success plain text (no password or confirmation required)
 	svc := &mockTagService{
-		addTagFn: func(ctx context.Context, name, pass string) (*models.Tag, error) {
+		addTagFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{Name: "voice"}, nil
 		},
 	}
-	out, _, err := executeTagsCmd(svc, []string{"tags", "add", "voice", "--pass", "pw"}, false)
+	out, _, err := executeTagsCmd(svc, []string{"tags", "add", "voice"}, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -488,11 +494,11 @@ func TestTagsAdd_Success_PlainText(t *testing.T) {
 func TestTagsAdd_Success_JSON(t *testing.T) {
 	// AC-18.4: add success JSON
 	svc := &mockTagService{
-		addTagFn: func(ctx context.Context, name, pass string) (*models.Tag, error) {
+		addTagFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{Name: "voice"}, nil
 		},
 	}
-	out, _, err := executeTagsCmd(svc, []string{"tags", "add", "voice", "--pass", "pw"}, true)
+	out, _, err := executeTagsCmd(svc, []string{"tags", "add", "voice"}, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -508,11 +514,11 @@ func TestTagsAdd_Success_JSON(t *testing.T) {
 func TestTagsRm_Success_PlainText(t *testing.T) {
 	// AC-18.5: rm success plain text
 	svc := &mockTagService{
-		removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
 			return nil
 		},
 	}
-	out, _, err := executeTagsCmd(svc, []string{"tags", "rm", "voice", "--pass", "pw"}, false)
+	out, _, err := executeTagsCmd(svc, []string{"tags", "rm", "voice", "--yes"}, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -524,11 +530,11 @@ func TestTagsRm_Success_PlainText(t *testing.T) {
 func TestTagsRm_Success_JSON(t *testing.T) {
 	// AC-18.6: rm success JSON
 	svc := &mockTagService{
-		removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
 			return nil
 		},
 	}
-	out, _, err := executeTagsCmd(svc, []string{"tags", "rm", "voice", "--pass", "pw"}, true)
+	out, _, err := executeTagsCmd(svc, []string{"tags", "rm", "voice", "--yes"}, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -546,39 +552,18 @@ func TestTagsRm_Success_JSON(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// INT-2: pass flag is forwarded to service
-// ---------------------------------------------------------------------------
-
-func TestTagsAdd_PassFlagForwarded(t *testing.T) {
-	var capturedPass string
-	svc := &mockTagService{
-		addTagFn: func(ctx context.Context, name, pass string) (*models.Tag, error) {
-			capturedPass = pass
-			return &models.Tag{Name: name}, nil
-		},
-	}
-	_, _, err := executeTagsCmd(svc, []string{"tags", "add", "voice", "--pass", "mysecret"}, false)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if capturedPass != "mysecret" {
-		t.Errorf("expected pass='mysecret' forwarded to service, got %q", capturedPass)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // AC-T3: --force flag is forwarded to RemoveTag
 // ---------------------------------------------------------------------------
 
 func TestTagsRm_ForceFlag(t *testing.T) {
 	var capturedForce bool
 	svc := &mockTagService{
-		removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
+		removeTagFn: func(ctx context.Context, name string, force bool) error {
 			capturedForce = force
 			return nil
 		},
 	}
-	_, _, err := executeTagsCmd(svc, []string{"tags", "rm", "voice", "--force", "--pass", "pw"}, false)
+	_, _, err := executeTagsCmd(svc, []string{"tags", "rm", "voice", "--force"}, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -591,118 +576,67 @@ func TestTagsRm_ForceFlag(t *testing.T) {
 // INT-3: Error-to-exit-code table-driven test (AC-T13)
 // ---------------------------------------------------------------------------
 
-func TestTagsCmd_ErrorToExitCode(t *testing.T) {
-	tests := []struct {
-		name          string
-		serviceErr    error
-		wantStderrHas string
-		wantJSONCode  string
-	}{
-		{
-			name:          "NotFoundError → stderr contains tag not found",
-			serviceErr:    &services.NotFoundError{Name: "x"},
-			wantStderrHas: "tag not found",
-			wantJSONCode:  "not_found",
-		},
-		{
-			name:          "UnauthorizedError wrong_password → stderr contains incorrect",
-			serviceErr:    &maintainer.UnauthorizedError{Reason: "wrong_password"},
-			wantStderrHas: "incorrect maintainer password",
-			wantJSONCode:  "unauthorized",
-		},
-		{
-			name:          "ConflictError → stderr contains tag already exists",
-			serviceErr:    &services.ConflictError{Name: "x"},
-			wantStderrHas: "tag already exists",
-			wantJSONCode:  "conflict",
-		},
-		{
-			name:          "TagInUseError → stderr contains is in use",
-			serviceErr:    &services.TagInUseError{Name: "x", Count: 3},
-			wantStderrHas: "is in use by 3 entities",
-			wantJSONCode:  "in_use",
-		},
-		{
-			name:          "ValidationError → stderr contains invalid",
-			serviceErr:    &services.ValidationError{Field: "tag name", Message: "bad format"},
-			wantStderrHas: "invalid",
-			wantJSONCode:  "validation",
-		},
-		{
-			name:          "generic error → stderr contains error text",
-			serviceErr:    fmt.Errorf("some db error"),
-			wantStderrHas: "some db error",
-			wantJSONCode:  "db_error",
-		},
-	}
+type tagsExitCodeErrorCase struct {
+	name          string
+	serviceErr    error
+	wantStderrHas string
+	wantJSONCode  string
+}
 
-	for _, tt := range tests {
+func tagsExitCodeErrorCases() []tagsExitCodeErrorCase {
+	return []tagsExitCodeErrorCase{
+		{"NotFoundError → stderr contains tag not found", &services.NotFoundError{Name: "x"}, "tag not found", "not_found"},
+		{"ConflictError → stderr contains tag already exists", &services.ConflictError{Name: "x"}, "tag already exists", "conflict"},
+		{"TagInUseError → stderr contains is in use", &services.TagInUseError{Name: "x", Count: 3}, "is in use by 3 entities", "in_use"},
+		{"ValidationError → stderr contains invalid", &services.ValidationError{Field: "tag name", Message: "bad format"}, "invalid", "validation"},
+		{"generic error → stderr contains error text", fmt.Errorf("some db error"), "some db error", "db_error"},
+	}
+}
+
+func assertTagsErrorOutput(t *testing.T, svc tagServiceIface, args []string, wantStderrHas, wantJSONCode string) {
+	t.Helper()
+	_, stderr, _ := executeTagsCmd(svc, args, false)
+	if !strings.Contains(stderr, wantStderrHas) {
+		t.Errorf("stderr = %q, want %q", stderr, wantStderrHas)
+	}
+	_, stderrJSON, _ := executeTagsCmd(svc, args, true)
+	var errObj map[string]string
+	if jsonErr := json.Unmarshal([]byte(strings.TrimSpace(stderrJSON)), &errObj); jsonErr == nil {
+		if errObj["error"] != wantJSONCode {
+			t.Errorf("JSON error code = %q, want %q", errObj["error"], wantJSONCode)
+		}
+	}
+}
+
+func TestTagsCmd_ErrorToExitCode(t *testing.T) {
+	for _, tt := range tagsExitCodeErrorCases() {
 		t.Run(tt.name, func(t *testing.T) {
-			// Use "add" as the test command for all error types
-			// (except NotFoundError which is only from rm/rename, but we can still test
-			//  the mapping in rm)
-			var svc tagServiceIface
 			if _, isNotFound := tt.serviceErr.(*services.NotFoundError); isNotFound {
-				svc = &mockTagService{
-					removeTagFn: func(ctx context.Context, name string, force bool, pass string) error {
-						return tt.serviceErr
-					},
-					listTagsFn: func(ctx context.Context) ([]*models.Tag, error) {
-						return []*models.Tag{}, nil
-					},
+				svc := &mockTagService{
+					removeTagFn: func(ctx context.Context, name string, force bool) error { return tt.serviceErr },
+					listTagsFn:  func(ctx context.Context) ([]*models.Tag, error) { return []*models.Tag{}, nil },
 				}
-				_, stderr, _ := executeTagsCmd(svc, []string{"tags", "rm", "x"}, false)
-				if !strings.Contains(stderr, tt.wantStderrHas) {
-					t.Errorf("stderr = %q, want %q", stderr, tt.wantStderrHas)
-				}
-				// JSON error format
-				_, stderrJSON, _ := executeTagsCmd(svc, []string{"tags", "rm", "x"}, true)
-				var errObj map[string]string
-				if jsonErr := json.Unmarshal([]byte(strings.TrimSpace(stderrJSON)), &errObj); jsonErr == nil {
-					if errObj["error"] != tt.wantJSONCode {
-						t.Errorf("JSON error code = %q, want %q", errObj["error"], tt.wantJSONCode)
-					}
-				}
-			} else {
-				svc = &mockTagService{
-					addTagFn: func(ctx context.Context, name, pass string) (*models.Tag, error) {
-						return nil, tt.serviceErr
-					},
-				}
-				_, stderr, _ := executeTagsCmd(svc, []string{"tags", "add", "x"}, false)
-				if !strings.Contains(stderr, tt.wantStderrHas) {
-					t.Errorf("stderr = %q, want %q", stderr, tt.wantStderrHas)
-				}
-				// JSON error format
-				_, stderrJSON, _ := executeTagsCmd(svc, []string{"tags", "add", "x"}, true)
-				var errObj map[string]string
-				if jsonErr := json.Unmarshal([]byte(strings.TrimSpace(stderrJSON)), &errObj); jsonErr == nil {
-					if errObj["error"] != tt.wantJSONCode {
-						t.Errorf("JSON error code = %q, want %q", errObj["error"], tt.wantJSONCode)
-					}
-				}
+				assertTagsErrorOutput(t, svc, []string{"tags", "rm", "x", "--yes"}, tt.wantStderrHas, tt.wantJSONCode)
+				return
 			}
+			svc := &mockTagService{
+				addTagFn: func(ctx context.Context, name string) (*models.Tag, error) { return nil, tt.serviceErr },
+			}
+			assertTagsErrorOutput(t, svc, []string{"tags", "add", "x"}, tt.wantStderrHas, tt.wantJSONCode)
 		})
 	}
 }
 
 // ---------------------------------------------------------------------------
 // AC-19: static check — services package imports
-// AC-T15: TagService package imports include tag repo and auth/maintainer
-//         and exclude internal/cli and cobra
 // ---------------------------------------------------------------------------
 
-func TestTagService_StaticImports_ServicesPackage(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping static import check in short mode")
-	}
-
-	// Find the module root
+func listPackageImports(t *testing.T, pkg string) string {
+	t.Helper()
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("could not determine current file path")
 	}
-	// Walk up to find go.mod
 	dir := filepath.Dir(thisFile)
 	for i := 0; i < 10; i++ {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
@@ -710,36 +644,35 @@ func TestTagService_StaticImports_ServicesPackage(t *testing.T) {
 		}
 		dir = filepath.Dir(dir)
 	}
-
-	cmd := exec.Command("go", "list", "-f", "{{.Imports}}", "./internal/services/")
+	cmd := exec.Command("go", "list", "-f", "{{.Imports}}", pkg)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list failed: %v", err)
 	}
-	imports := string(out)
+	return string(out)
+}
+
+func TestTagService_StaticImports_ServicesPackage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping static import check in short mode")
+	}
+	imports := listPackageImports(t, "./internal/services/")
 
 	// AC-19.1: includes tag repository
 	if !strings.Contains(imports, "internal/repository/tag") {
 		t.Errorf("services package should import internal/repository/tag, imports: %s", imports)
 	}
-	// AC-19.2: includes auth/maintainer
-	if !strings.Contains(imports, "internal/auth/maintainer") {
-		t.Errorf("services package should import internal/auth/maintainer, imports: %s", imports)
+	// Excludes removed internal/auth/maintainer package
+	if strings.Contains(imports, "internal/auth/maintainer") {
+		t.Errorf("services package must NOT import internal/auth/maintainer, imports: %s", imports)
 	}
-	// AC-19.3: excludes internal/cli (the root CLI package, not sub-packages like cli/scope)
-	// Check that none of the individual imports is exactly "internal/cli" or ends with "/cli"
-	// as the terminal package name.
+	// AC-19.3/19.4: excludes internal/cli root package and cobra
 	for _, imp := range strings.Fields(strings.Trim(imports, "[]")) {
 		imp = strings.Trim(imp, " []")
-		// Match the CLI root package (ends with "/cli" or equals "internal/cli")
 		if strings.HasSuffix(imp, "/internal/cli") || imp == "internal/cli" {
 			t.Errorf("services package must NOT import internal/cli (root CLI package), found: %s", imp)
 		}
-	}
-	// AC-19.4: excludes cobra
-	for _, imp := range strings.Fields(strings.Trim(imports, "[]")) {
-		imp = strings.Trim(imp, " []")
 		if strings.Contains(imp, "spf13/cobra") {
 			t.Errorf("services package must NOT import cobra, found: %s", imp)
 		}
@@ -784,31 +717,4 @@ func TestTagsCLI_StaticImports_CommandsPackage(t *testing.T) {
 	if strings.Contains(imports, "database/sql") {
 		t.Errorf("cli/commands package must NOT import database/sql, imports: %s", imports)
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Helpers for exit code checking
-// ---------------------------------------------------------------------------
-
-// tagsCLIExitError carries an exit code from the CLI translation layer.
-type tagsCLIExitError struct {
-	code int
-	msg  string
-}
-
-func (e *tagsCLIExitError) Error() string { return fmt.Sprintf("exit code %d: %s", e.code, e.msg) }
-
-// isExitError checks whether err is a *tagsCLIExitError.
-func isExitError(err error, out **tagsCLIExitError) bool {
-	if err == nil {
-		return false
-	}
-	s := err.Error()
-	if strings.HasPrefix(s, "exit code ") {
-		// Parse exit code from message
-		*out = &tagsCLIExitError{}
-		fmt.Sscanf(s, "exit code %d", &(*out).code)
-		return true
-	}
-	return false
 }

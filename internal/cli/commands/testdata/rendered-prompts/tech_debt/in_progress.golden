@@ -305,26 +305,14 @@ The empty arrays above are illustrative. If this prompt requires outer
 | `findings[]` | `affected_ids` | optional strings, 256 B max each |
 | `findings[]` | `evidence_pointers` | optional strings, 2048 B max each |
 | `kickbacks[]` | `entity_key` | required, 256 B max |
-| `kickbacks[]` | `target_status` | required, 256 B max |
+| `kickbacks[]` | `target_status` | optional, 256 B max (server-derived from workflow rework route when omitted) |
 | `kickbacks[]` | `reason` | required, 1000 B max |
 
-Every array holds at most 100 items and the whole `gate_result` at most
-256 KiB. Omit `remediation_sweeps` and `change_impacts` unless this prompt or
-a skill it names defines their contents for this step. A `remediation_sweeps[]`
-entry that is `open` with `open_count: 0` (no feasible guard) must point
-`guard.counterfactual_pointer` at a project-local `{"kind": "open_sweep_link",
-"class_key", "work_item_key", "reason"}` record; `work_item_key` must resolve
-to an existing task, feature, epic, bug, change-card, or tech-debt entity
-naming the class (note keys do not resolve).
+Every array holds at most 100 items and the whole `gate_result` at most 256 KiB.
 
 Rules this step's outcomes commonly need:
 
-For each `kickbacks[]` entry, `target_status` is required by GateResult v1
-but is only a compatibility assertion. Read the target entity's current
-status and its workflow step, then set `target_status` to that step's
-`rework_outcomes[recommended_outcome]`. Do not choose or infer a destination
-independently. If the route is missing or cannot be read, do not guess or
-submit that kickback; report the missing route and return a blocked result.
+For each `kickbacks[]` entry, `target_status` is optional and derived server-side from the target entity's workflow rework route when omitted. Only supply `target_status` if overriding or asserting an explicit configured rework destination.
 
 - Whether `kickbacks` must be empty or non-empty for a given outcome depends
   on that outcome's configured semantic role (`outcome_roles`, visible via
@@ -333,7 +321,7 @@ submit that kickback; report the missing route and return a blocked result.
   - role `success` (typically `pass`): zero `kickbacks`, and no `findings`
     left with `disposition: open` or `severity_conflict`.
   - role `kickback_rework` (a per-item rework outcome): at least one
-    `kickbacks` entry (`entity_key`, `target_status`, `reason`) — one per
+    `kickbacks` entry (`entity_key`, `reason`, optional `target_status`) — one per
     item that must reopen, replacing the legacy
     `<entity-id> -> <status> --reason "<why>"` line format.
   - role `route_rework` (this step's own main entity re-routes as a whole):

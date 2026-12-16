@@ -29,254 +29,205 @@ func NewManager(configPath string) *Manager {
 
 // Load reads and parses the config file
 func (m *Manager) Load() (*Config, error) {
-	// Read config file
 	data, err := os.ReadFile(m.configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// Config doesn't exist, return empty config
-			m.config = &Config{
-				RawData: make(map[string]interface{}),
-			}
+			m.config = &Config{RawData: make(map[string]interface{})}
 			return m.config, nil
 		}
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	// Parse JSON into raw map first to preserve all fields
 	var rawData map[string]interface{}
 	if err := json.Unmarshal(data, &rawData); err != nil {
 		return nil, fmt.Errorf("failed to parse config JSON: %w", err)
 	}
 
-	// Create config
-	config := &Config{
-		RawData: rawData,
-	}
+	config := &Config{RawData: rawData}
+	populateTopLevelFields(config, rawData)
+	config.Web = parseWebConfig(rawData)
+	config.Observability = parseObservabilityConfig(rawData)
+	config.AdvanceGuard = parseAdvanceGuardConfig(rawData)
+	config.SprintDefaults = parseSprintDefaultsConfig(rawData)
+	config.Recent = parseRecentConfig(rawData)
 
-	// Parse last_sync_time if present
-	if lastSyncStr, ok := rawData["last_sync_time"].(string); ok && lastSyncStr != "" {
-		parsedTime, err := time.Parse(time.RFC3339, lastSyncStr)
-		if err != nil {
-			// Invalid timestamp - log error and treat as nil
-			slog.Warn("Invalid last_sync_time format in config", "error", err)
-			config.LastSyncTime = nil
-		} else {
-			config.LastSyncTime = &parsedTime
-		}
-	}
+	m.config = config
+	return config, nil
+}
 
-	// Parse other known fields
-	if colorEnabled, ok := rawData["color_enabled"].(bool); ok {
-		config.ColorEnabled = &colorEnabled
-	}
-
-	if jsonOutput, ok := rawData["json_output"].(bool); ok {
-		config.JSONOutput = &jsonOutput
-	}
-
-	if requireRejection, ok := rawData["require_rejection_reason"].(bool); ok {
-		config.RequireRejectionReason = requireRejection
-	}
-	if backups, ok := rawData["backups"].(bool); ok {
-		config.Backups = &backups
-	}
-	if backupFiles, ok := rawData["backup_files"].(float64); ok {
-		config.BackupFiles = int(backupFiles)
-	}
-
-	if templateDir, ok := rawData["template_directory"].(string); ok && templateDir != "" {
-		config.TemplateDirectory = &templateDir
-	}
-
-	if workflowConfig, ok := rawData["workflow_config"].(string); ok && workflowConfig != "" {
-		config.WorkflowConfig = &workflowConfig
-	}
-
-	if sharkDataPath, ok := rawData["shark_data_path"].(string); ok && sharkDataPath != "" {
-		config.SharkDataPath = &sharkDataPath
-	}
-
-	if claimTTLSeconds, ok := rawData["claim_ttl_seconds"].(float64); ok {
-		ttl := int(claimTTLSeconds)
-		config.ClaimTTLSeconds = &ttl
-	}
-	if maxParallelItems, ok := rawData["max_parallel_items"].(float64); ok {
-		config.MaxParallelItems = int(maxParallelItems)
-	}
-	if sequentialDispatch, ok := rawData["sequential_dispatch"].(bool); ok {
-		config.SequentialDispatch = sequentialDispatch
-	}
-
-	// Parse web configuration if present. Validation of browsable folder paths
-	// belongs to ViewerService because it alone has the project root needed for
-	// canonical containment checks.
-	if webRaw, ok := rawData["web"]; ok {
-		webData, err := json.Marshal(webRaw)
-		if err == nil {
-			var web WebConfig
-			if err := json.Unmarshal(webData, &web); err == nil {
-				config.Web = &web
-			}
-		}
-	}
-
-	// Parse console_width if present (CC-036). JSON numbers decode as float64.
-	// A zero or negative value means "auto-detect" (handled in GetConsoleWidth).
-	if consoleWidth, ok := rawData["console_width"].(float64); ok {
-		config.ConsoleWidth = int(consoleWidth)
-	}
-
-	// Parse observability config if present
-	if obsRaw, ok := rawData["observability"].(map[string]interface{}); ok {
-		var obs ObservabilityConfig
-		if enabled, ok := obsRaw["enabled"].(bool); ok {
-			obs.Enabled = enabled
-		}
-		if tracingEnabled, ok := obsRaw["tracing_enabled"].(bool); ok {
-			obs.TracingEnabled = tracingEnabled
-		}
-		if metricsEnabled, ok := obsRaw["metrics_enabled"].(bool); ok {
-			obs.MetricsEnabled = metricsEnabled
-		}
-		if logLevel, ok := obsRaw["log_level"].(string); ok {
-			obs.LogLevel = logLevel
-		}
-		if logFormat, ok := obsRaw["log_format"].(string); ok {
-			obs.LogFormat = logFormat
-		}
-		if logFile, ok := obsRaw["log_file"].(string); ok {
-			obs.LogFile = logFile
-		}
-		if exporter, ok := obsRaw["exporter"].(string); ok {
-			obs.Exporter = exporter
-		}
-		if otlpEndpoint, ok := obsRaw["otlp_endpoint"].(string); ok {
-			obs.OTLPEndpoint = otlpEndpoint
-		}
-		if otlpProtocol, ok := obsRaw["otlp_protocol"].(string); ok {
-			obs.OTLPProtocol = otlpProtocol
-		}
-		if serviceName, ok := obsRaw["service_name"].(string); ok {
-			obs.ServiceName = serviceName
-		}
-		if sampleRate, ok := obsRaw["sample_rate"].(float64); ok {
-			obs.SampleRate = sampleRate
-		}
-		if captureTranscripts, ok := obsRaw["capture_agent_transcripts"].(bool); ok {
-			obs.CaptureAgentTranscripts = captureTranscripts
-		}
-		if logTruncateBytes, ok := obsRaw["log_truncate_bytes"].(float64); ok {
-			obs.LogTruncateBytes = int(logTruncateBytes)
-		}
-		config.Observability = &obs
-	}
-
-	// Parse maintainer config if present
-	if maintainerRaw, ok := rawData["maintainer"].(map[string]interface{}); ok {
-		mc := &MaintainerConfig{}
-		if hash, ok := maintainerRaw["password_hash"].(string); ok {
-			mc.PasswordHash = hash
-		}
-		if window, ok := maintainerRaw["cache_window_seconds"].(float64); ok {
-			mc.CacheWindowSeconds = int(window)
-		}
-		config.Maintainer = mc
-	}
-
-	// Parse advance_guard config if present. A nil pointer means "disabled /
-	// not configured" to preserve backward compatibility.
-	if advanceGuardRaw, ok := rawData["advance_guard"].(map[string]interface{}); ok {
-		ag := &AdvanceGuardConfig{}
-		if enabled, ok := advanceGuardRaw["enabled"].(bool); ok {
-			ag.Enabled = enabled
-		}
-		if mode, ok := advanceGuardRaw["mode"].(string); ok {
-			ag.Mode = mode
-		}
-		if allowRepeat, ok := advanceGuardRaw["allow_repeat_with_force"].(bool); ok {
-			ag.AllowRepeatWithForce = allowRepeat
-		}
-		config.AdvanceGuard = ag
-	}
-
-	// Parse require_owner_approval if present. The workflow loader is the
-	// enforcement point (it fails loudly on invalid values); here we parse
-	// best-effort so `config show` reflects the setting.
+func populateTopLevelFields(config *Config, rawData map[string]interface{}) {
+	config.LastSyncTime = parseLastSyncTime(rawData)
+	config.ColorEnabled = rawBoolPtr(rawData, "color_enabled")
+	config.JSONOutput = rawBoolPtr(rawData, "json_output")
+	rawBoolInto(rawData, "require_rejection_reason", &config.RequireRejectionReason)
+	config.Backups = rawBoolPtr(rawData, "backups")
+	rawIntInto(rawData, "backup_files", &config.BackupFiles)
+	config.TemplateDirectory = rawNonEmptyStringPtr(rawData, "template_directory")
+	config.WorkflowConfig = rawNonEmptyStringPtr(rawData, "workflow_config")
+	config.SharkDataPath = rawNonEmptyStringPtr(rawData, "shark_data_path")
+	config.ClaimTTLSeconds = rawIntPtr(rawData, "claim_ttl_seconds")
+	rawIntInto(rawData, "max_parallel_items", &config.MaxParallelItems)
+	rawBoolInto(rawData, "sequential_dispatch", &config.SequentialDispatch)
+	rawIntInto(rawData, "console_width", &config.ConsoleWidth)
 	if raw, ok := rawData["require_owner_approval"]; ok {
 		if levels, err := workflow.NormalizeOwnerApprovalLevels(raw); err == nil {
 			config.RequireOwnerApproval = levels
 		}
 	}
+	config.TagRequiredForTypes = rawStringSlice(rawData, "tag_required_for")
+	config.SizeRequiredForTypes = rawStringSlice(rawData, "size_required_for")
+}
 
-	// Parse tag_required_for list if present. This mirrors the maintainer
-	// parse block above and closes the wiring gap identified in the UAT for
-	// T-E28-F04-001: without this block, Manager.Load() (the production path
-	// via cli.GetConfig()) would never populate Config.TagRequiredForTypes
-	// even when the user had set "tag_required_for" in .sharkconfig.json,
-	// silently disabling services.TagService.EnforceRequired.
-	// See spec.md REQ-F-007, REQ-F-017, §2.3.
-	if raw, ok := rawData["tag_required_for"].([]interface{}); ok {
-		types := make([]string, 0, len(raw))
-		for _, v := range raw {
-			if s, ok := v.(string); ok {
-				types = append(types, s)
+func parseLastSyncTime(rawData map[string]interface{}) *time.Time {
+	lastSyncStr, ok := rawData["last_sync_time"].(string)
+	if !ok || lastSyncStr == "" {
+		return nil
+	}
+	parsedTime, err := time.Parse(time.RFC3339, lastSyncStr)
+	if err != nil {
+		slog.Warn("Invalid last_sync_time format in config", "error", err)
+		return nil
+	}
+	return &parsedTime
+}
+
+func parseWebConfig(rawData map[string]interface{}) *WebConfig {
+	webRaw, ok := rawData["web"]
+	if !ok {
+		return nil
+	}
+	webData, err := json.Marshal(webRaw)
+	if err != nil {
+		return nil
+	}
+	var web WebConfig
+	if err := json.Unmarshal(webData, &web); err != nil {
+		return nil
+	}
+	return &web
+}
+
+func parseObservabilityConfig(rawData map[string]interface{}) *ObservabilityConfig {
+	obsRaw, ok := rawData["observability"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	var obs ObservabilityConfig
+	rawBoolInto(obsRaw, "enabled", &obs.Enabled)
+	rawBoolInto(obsRaw, "tracing_enabled", &obs.TracingEnabled)
+	rawBoolInto(obsRaw, "metrics_enabled", &obs.MetricsEnabled)
+	rawStringInto(obsRaw, "log_level", &obs.LogLevel)
+	rawStringInto(obsRaw, "log_format", &obs.LogFormat)
+	rawStringInto(obsRaw, "log_file", &obs.LogFile)
+	rawStringInto(obsRaw, "exporter", &obs.Exporter)
+	rawStringInto(obsRaw, "otlp_endpoint", &obs.OTLPEndpoint)
+	rawStringInto(obsRaw, "otlp_protocol", &obs.OTLPProtocol)
+	rawStringInto(obsRaw, "service_name", &obs.ServiceName)
+	rawFloatInto(obsRaw, "sample_rate", &obs.SampleRate)
+	rawBoolInto(obsRaw, "capture_agent_transcripts", &obs.CaptureAgentTranscripts)
+	rawIntInto(obsRaw, "log_truncate_bytes", &obs.LogTruncateBytes)
+	return &obs
+}
+
+func parseAdvanceGuardConfig(rawData map[string]interface{}) *AdvanceGuardConfig {
+	advanceGuardRaw, ok := rawData["advance_guard"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	ag := &AdvanceGuardConfig{}
+	rawBoolInto(advanceGuardRaw, "enabled", &ag.Enabled)
+	rawStringInto(advanceGuardRaw, "mode", &ag.Mode)
+	rawBoolInto(advanceGuardRaw, "allow_repeat_with_force", &ag.AllowRepeatWithForce)
+	return ag
+}
+
+func parseSprintDefaultsConfig(rawData map[string]interface{}) *SprintDefaultsConfig {
+	sprintDefaultsRaw, ok := rawData["sprint_defaults"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	sd := &SprintDefaultsConfig{}
+	rawStringInto(sprintDefaultsRaw, "carryover_behavior", &sd.CarryoverBehavior)
+	rawBoolInto(sprintDefaultsRaw, "auto_create", &sd.AutoCreate)
+	if capacityRaw, ok := sprintDefaultsRaw["capacity"].(map[string]interface{}); ok {
+		sd.Capacity = make(map[string]float64, len(capacityRaw))
+		for agentType, points := range capacityRaw {
+			if p, ok := points.(float64); ok {
+				sd.Capacity[agentType] = p
 			}
 		}
-		config.TagRequiredForTypes = types
 	}
+	return sd
+}
 
-	// Parse size_required_for list if present. Mirrors tag_required_for above.
-	// Without this block Manager.Load() would never populate
-	// Config.SizeRequiredForTypes even when the user had set
-	// "size_required_for" in .sharkconfig.json, silently disabling
-	// services.enforceSizeRequired.
-	if raw, ok := rawData["size_required_for"].([]interface{}); ok {
-		types := make([]string, 0, len(raw))
-		for _, v := range raw {
-			if s, ok := v.(string); ok {
-				types = append(types, s)
-			}
-		}
-		config.SizeRequiredForTypes = types
+func parseRecentConfig(rawData map[string]interface{}) *RecentConfig {
+	recentRaw, ok := rawData["recent"].(map[string]interface{})
+	if !ok {
+		return nil
 	}
+	rc := &RecentConfig{}
+	rawIntInto(recentRaw, "default_limit", &rc.DefaultLimit)
+	return rc
+}
 
-	// Parse sprint_defaults config if present (T-E19-F03-008, E19-F05, REQ-F-006,
-	// REQ-F-012, REQ-F-015). A nil SprintDefaults pointer means "not configured"
-	// — callers must nil-check before accessing fields (SprintDefaults.Capacity,
-	// etc.). Absence of the key is not an error; new sprints simply get no
-	// default capacity rows.
-	if sprintDefaultsRaw, ok := rawData["sprint_defaults"].(map[string]interface{}); ok {
-		sd := &SprintDefaultsConfig{}
-		if carryover, ok := sprintDefaultsRaw["carryover_behavior"].(string); ok {
-			sd.CarryoverBehavior = carryover
-		}
-		if autoCreate, ok := sprintDefaultsRaw["auto_create"].(bool); ok {
-			sd.AutoCreate = autoCreate
-		}
-		if capacityRaw, ok := sprintDefaultsRaw["capacity"].(map[string]interface{}); ok {
-			sd.Capacity = make(map[string]float64, len(capacityRaw))
-			for agentType, points := range capacityRaw {
-				if p, ok := points.(float64); ok {
-					sd.Capacity[agentType] = p
-				}
-			}
-		}
-		config.SprintDefaults = sd
+func rawBoolPtr(m map[string]interface{}, key string) *bool {
+	if v, ok := m[key].(bool); ok {
+		return &v
 	}
+	return nil
+}
 
-	// Parse recent config if present (E07-F17).
-	// A nil Recent pointer means "not configured — use built-in defaults."
-	// See spec.md §5.2 and REQ-F-010, REQ-F-011.
-	if recentRaw, ok := rawData["recent"].(map[string]interface{}); ok {
-		rc := &RecentConfig{}
-		if defaultLimit, ok := recentRaw["default_limit"].(float64); ok {
-			rc.DefaultLimit = int(defaultLimit)
-		}
-		config.Recent = rc
+func rawIntPtr(m map[string]interface{}, key string) *int {
+	if v, ok := m[key].(float64); ok {
+		n := int(v)
+		return &n
 	}
+	return nil
+}
 
-	m.config = config
-	return config, nil
+func rawNonEmptyStringPtr(m map[string]interface{}, key string) *string {
+	if v, ok := m[key].(string); ok && v != "" {
+		return &v
+	}
+	return nil
+}
+
+func rawBoolInto(m map[string]interface{}, key string, dst *bool) {
+	if v, ok := m[key].(bool); ok {
+		*dst = v
+	}
+}
+
+func rawIntInto(m map[string]interface{}, key string, dst *int) {
+	if v, ok := m[key].(float64); ok {
+		*dst = int(v)
+	}
+}
+
+func rawFloatInto(m map[string]interface{}, key string, dst *float64) {
+	if v, ok := m[key].(float64); ok {
+		*dst = v
+	}
+}
+
+func rawStringInto(m map[string]interface{}, key string, dst *string) {
+	if v, ok := m[key].(string); ok {
+		*dst = v
+	}
+}
+
+func rawStringSlice(m map[string]interface{}, key string) []string {
+	raw, ok := m[key].([]interface{})
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, v := range raw {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // GetLastSyncTime returns the last sync timestamp or nil if not set

@@ -78,7 +78,7 @@ func (c *Coordinator) validateKickbackRoute(ctx context.Context, req Request, ki
 	if !c.Validator.IsValidStatus(entityType, target) {
 		return fmt.Errorf("gatepersist: configured kickback route for %s targets unknown %s status %q", kickback.EntityKey, entityType, target)
 	}
-	if !c.sameStatus(entityType, target, kickback.TargetStatus) {
+	if kickback.TargetStatus != "" && !c.sameStatus(entityType, target, kickback.TargetStatus) {
 		return fmt.Errorf("gatepersist: GateResult v1 target_status %q for %s does not match configured route %q from %s on outcome %q", kickback.TargetStatus, kickback.EntityKey, target, fromStatus, req.OutcomeKey)
 	}
 	return nil

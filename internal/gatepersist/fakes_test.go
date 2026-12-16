@@ -40,6 +40,7 @@ type fakeWorld struct {
 	transitionCalls []transitionCall
 	reworkAttempts  int
 	failReworkAt    int
+	reworkRoutes    ReworkRouteResolver
 }
 
 type releaseCall struct {
@@ -174,7 +175,15 @@ func (w *fakeWorld) TransitionReviewRework(ctx context.Context, entityType model
 	if err != nil {
 		return "", false, err
 	}
-	return w.Transition(ctx, entityType, entityKey, targetAssertion, reason, agent, TransitionGuard{
+	target := targetAssertion
+	if target == "" && w.reworkRoutes != nil {
+		resolved, routeErr := w.reworkRoutes.ResolveReworkOutcome(entityType, from, outcomeKey)
+		if routeErr != nil {
+			return "", false, routeErr
+		}
+		target = resolved
+	}
+	return w.Transition(ctx, entityType, entityKey, target, reason, agent, TransitionGuard{
 		SessionID:  parent.SessionID,
 		FromStatus: from,
 		Outcome:    outcomeKey,

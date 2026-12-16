@@ -26,7 +26,7 @@ func TestIncludeResolverWithEmbed_StateSpaceCoverageRenders(t *testing.T) {
 		"## Technique selection from state shape",
 		"## Dependency discovery by interaction and caller path",
 		"## Shipped consumer re-verification",
-		"## I-04 propagation",
+		"## Change propagation",
 		"## Design divergence",
 	} {
 		assert.Contains(t, out, section, "state-space-coverage.md must contain section %q", section)
@@ -60,9 +60,7 @@ func TestIncludeResolverWithEmbed_StateSpaceCoverageRenders(t *testing.T) {
 		assert.Contains(t, out, field, "shipped-consumer section must name field %q", field)
 	}
 
-	// I-04 propagation: shape reference and the no-silent-omission language
-	// (TC-001 clause 5).
-	assert.Contains(t, out, "ChangeImpactSet", "must reference the ChangeImpactSet shape")
+	// Change propagation: no-silent-omission language (TC-001 clause 5).
 	assert.Contains(t, out, "never a completion record that omits an affected artifact without a stated disposition",
 		"must carry the exact no-silent-omission language")
 

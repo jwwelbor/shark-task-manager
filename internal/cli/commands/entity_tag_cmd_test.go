@@ -70,13 +70,13 @@ func (m *mockEntityTagService) ListTags(ctx context.Context) ([]*models.Tag, err
 
 // Satisfy the embedded tagServiceIface surface — these methods are not
 // invoked by the entity_tag_cmd factory but are required at compile time.
-func (m *mockEntityTagService) AddTag(ctx context.Context, name, pass string) (*models.Tag, error) {
+func (m *mockEntityTagService) AddTag(ctx context.Context, name string) (*models.Tag, error) {
 	return nil, fmt.Errorf("AddTag not implemented in mockEntityTagService")
 }
-func (m *mockEntityTagService) RemoveTag(ctx context.Context, name string, force bool, pass string) error {
+func (m *mockEntityTagService) RemoveTag(ctx context.Context, name string, force bool) error {
 	return fmt.Errorf("RemoveTag not implemented in mockEntityTagService")
 }
-func (m *mockEntityTagService) RenameTag(ctx context.Context, oldName, newName, pass string) (*models.Tag, error) {
+func (m *mockEntityTagService) RenameTag(ctx context.Context, oldName, newName string) (*models.Tag, error) {
 	return nil, fmt.Errorf("RenameTag not implemented in mockEntityTagService")
 }
 
@@ -281,64 +281,67 @@ func TestEntityTagCmd_AllEntityTypes_Table(t *testing.T) {
 
 	for _, et := range entityTypes {
 		for _, verb := range []string{"add", "rm"} {
-			name := fmt.Sprintf("%s/%s/happy", et, verb)
-			t.Run(name, func(t *testing.T) {
-				withPlainTextJSONGlobal(t)
-				root, svc, _, _ := buildEntityTagFixture(et)
-				root.SetArgs([]string{string(et), "tag", verb, "key-1", "voice"})
-				if err := root.Execute(); err != nil {
-					t.Fatalf("happy path %s error = %v", verb, err)
-				}
-				if verb == "add" && svc.attachManyCalls != 1 {
-					t.Errorf("attachManyCalls = %d, want 1", svc.attachManyCalls)
-				}
-				if verb == "rm" && svc.detachOneCalls != 1 {
-					t.Errorf("detachOneCalls = %d, want 1", svc.detachOneCalls)
-				}
+			t.Run(fmt.Sprintf("%s/%s/happy", et, verb), func(t *testing.T) {
+				runEntityTagHappyCase(t, et, verb)
 			})
-
-			unregisteredName := fmt.Sprintf("%s/%s/unregistered", et, verb)
-			t.Run(unregisteredName, func(t *testing.T) {
-				withPlainTextJSONGlobal(t)
-				root, svc, _, _ := buildEntityTagFixture(et)
-
-				// Populate the vocabulary for the snippet helper.
-				svc.listTagsFn = func(ctx context.Context) ([]*models.Tag, error) {
-					return []*models.Tag{{ID: 1, Name: "voice"}}, nil
-				}
-				// Make the service path fail with the typed error that
-				// matches each verb (attach → UnregisteredTagError,
-				// rm → NotFoundError).
-				if verb == "add" {
-					svc.attachManyFn = func(ctx context.Context, entityType models.EntityType, entityID int64, names []string) error {
-						return &services.UnregisteredTagError{Name: names[0]}
-					}
-				} else {
-					svc.detachOneFn = func(ctx context.Context, entityType models.EntityType, entityID int64, n string) error {
-						return &services.NotFoundError{Name: n}
-					}
-				}
-
-				root.SetArgs([]string{string(et), "tag", verb, "key-1", "ghost"})
-				err := root.Execute()
-				if err == nil {
-					t.Fatal("expected error for unregistered tag, got nil")
-				}
-				// Spot check: the wrapped error carries the typed inner
-				// error so exit-code mapping works.
-				if verb == "add" {
-					var inner *services.UnregisteredTagError
-					if !errors.As(err, &inner) {
-						t.Errorf("expected *UnregisteredTagError, got %T: %v", err, err)
-					}
-				} else {
-					var inner *services.NotFoundError
-					if !errors.As(err, &inner) {
-						t.Errorf("expected *NotFoundError, got %T: %v", err, err)
-					}
-				}
+			t.Run(fmt.Sprintf("%s/%s/unregistered", et, verb), func(t *testing.T) {
+				runEntityTagUnregisteredCase(t, et, verb)
 			})
 		}
+	}
+}
+
+func runEntityTagHappyCase(t *testing.T, et models.EntityType, verb string) {
+	t.Helper()
+	withPlainTextJSONGlobal(t)
+	root, svc, _, _ := buildEntityTagFixture(et)
+	root.SetArgs([]string{string(et), "tag", verb, "key-1", "voice"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("happy path %s error = %v", verb, err)
+	}
+	if verb == "add" && svc.attachManyCalls != 1 {
+		t.Errorf("attachManyCalls = %d, want 1", svc.attachManyCalls)
+	}
+	if verb == "rm" && svc.detachOneCalls != 1 {
+		t.Errorf("detachOneCalls = %d, want 1", svc.detachOneCalls)
+	}
+}
+
+func runEntityTagUnregisteredCase(t *testing.T, et models.EntityType, verb string) {
+	t.Helper()
+	withPlainTextJSONGlobal(t)
+	root, svc, _, _ := buildEntityTagFixture(et)
+
+	// Populate the vocabulary for the snippet helper.
+	svc.listTagsFn = func(ctx context.Context) ([]*models.Tag, error) {
+		return []*models.Tag{{ID: 1, Name: "voice"}}, nil
+	}
+	// Make the service path fail with the typed error that matches each verb.
+	if verb == "add" {
+		svc.attachManyFn = func(ctx context.Context, entityType models.EntityType, entityID int64, names []string) error {
+			return &services.UnregisteredTagError{Name: names[0]}
+		}
+	} else {
+		svc.detachOneFn = func(ctx context.Context, entityType models.EntityType, entityID int64, n string) error {
+			return &services.NotFoundError{Name: n}
+		}
+	}
+
+	root.SetArgs([]string{string(et), "tag", verb, "key-1", "ghost"})
+	err := root.Execute()
+	if err == nil {
+		t.Fatal("expected error for unregistered tag, got nil")
+	}
+	if verb == "add" {
+		var inner *services.UnregisteredTagError
+		if !errors.As(err, &inner) {
+			t.Errorf("expected *UnregisteredTagError, got %T: %v", err, err)
+		}
+		return
+	}
+	var inner *services.NotFoundError
+	if !errors.As(err, &inner) {
+		t.Errorf("expected *NotFoundError, got %T: %v", err, err)
 	}
 }
 

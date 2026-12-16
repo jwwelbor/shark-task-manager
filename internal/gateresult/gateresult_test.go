@@ -229,40 +229,85 @@ func TestDecode_AliasedDuplicateKickbackEntityKeyRejected(t *testing.T) {
 	}
 }
 
-func TestDecode_DuplicateSweepClassKeyRejected(t *testing.T) {
-	payload := validPayload()
-	sweep := map[string]interface{}{
-		"class_key":       "dup-class",
-		"class_statement": "statement",
-		"searched_count":  1,
-		"matching_count":  0,
-		"guard": map[string]interface{}{
-			"kind":                   "test",
-			"implementation_pointer": "docs/g.md",
-			"counterfactual_pointer": "docs/cf.md",
-			"status":                 "verified",
-		},
-		"status": "open",
-	}
-	payload["remediation_sweeps"] = []interface{}{sweep, sweep}
-	if _, err := Decode(encode(t, payload)); err == nil {
-		t.Fatalf("expected duplicate remediation_sweeps class_key to be rejected")
-	}
+func TestDecode_OptionalRemediationSweepsAndChangeImpactsIgnored(t *testing.T) {
+	t.Run("arbitrary legacy sweep and impact payloads accepted without mandatory validation", func(t *testing.T) {
+		payload := validPayload()
+		payload["remediation_sweeps"] = []interface{}{
+			map[string]interface{}{"class_key": "legacy-sweep", "status": "open"},
+			map[string]interface{}{"arbitrary": 123},
+		}
+		payload["change_impacts"] = []interface{}{
+			map[string]interface{}{"source_kind": "adr", "partial": true},
+		}
+		result, err := Decode(encode(t, payload))
+		if err != nil {
+			t.Fatalf("expected deprecated remediation_sweeps/change_impacts to be accepted and ignored, got: %v", err)
+		}
+		if len(result.RemediationSweeps) != 2 || len(result.ChangeImpacts) != 1 {
+			t.Fatalf("expected raw slices preserved on struct, got sweeps=%d impacts=%d", len(result.RemediationSweeps), len(result.ChangeImpacts))
+		}
+	})
+
+	t.Run("omitted or empty slices accepted", func(t *testing.T) {
+		payload := validPayload()
+		delete(payload, "remediation_sweeps")
+		delete(payload, "change_impacts")
+		if _, err := Decode(encode(t, payload)); err != nil {
+			t.Fatalf("expected omitted sweeps/impacts to be accepted, got: %v", err)
+		}
+		payload["remediation_sweeps"] = []interface{}{}
+		payload["change_impacts"] = []interface{}{}
+		if _, err := Decode(encode(t, payload)); err != nil {
+			t.Fatalf("expected empty sweeps/impacts to be accepted, got: %v", err)
+		}
+	})
 }
 
-func TestDecode_DuplicateChangeImpactSourceRejected(t *testing.T) {
-	payload := validPayload()
-	impact := map[string]interface{}{
-		"source_kind":    "question",
-		"source_key":     "Q001",
-		"source_pointer": "docs/q001.md",
-		"change_summary": "summary",
-		"status":         "accounted",
-	}
-	payload["change_impacts"] = []interface{}{impact, impact}
-	if _, err := Decode(encode(t, payload)); err == nil {
-		t.Fatalf("expected duplicate change_impacts source_kind+source_key to be rejected")
-	}
+func TestDecode_KickbackTargetStatusOptional(t *testing.T) {
+	t.Run("omitted target_status accepted", func(t *testing.T) {
+		payload := validPayload()
+		payload["kickbacks"] = []interface{}{
+			map[string]interface{}{
+				"entity_key": "T-E34-F05-002",
+				"reason":     "server-derived target",
+			},
+		}
+		result, err := Decode(encode(t, payload))
+		if err != nil {
+			t.Fatalf("expected omitted kickback target_status to be accepted, got: %v", err)
+		}
+		if result.Kickbacks[0].TargetStatus != "" {
+			t.Fatalf("expected empty TargetStatus, got %q", result.Kickbacks[0].TargetStatus)
+		}
+	})
+
+	t.Run("empty target_status accepted", func(t *testing.T) {
+		payload := validPayload()
+		payload["kickbacks"] = []interface{}{
+			map[string]interface{}{
+				"entity_key":    "T-E34-F05-002",
+				"target_status": "",
+				"reason":        "server-derived target",
+			},
+		}
+		if _, err := Decode(encode(t, payload)); err != nil {
+			t.Fatalf("expected empty kickback target_status to be accepted, got: %v", err)
+		}
+	})
+
+	t.Run("explicit oversized target_status rejected", func(t *testing.T) {
+		payload := validPayload()
+		payload["kickbacks"] = []interface{}{
+			map[string]interface{}{
+				"entity_key":    "T-E34-F05-002",
+				"target_status": strings.Repeat("s", IdentityMaxBytes+1),
+				"reason":        "oversized target",
+			},
+		}
+		if _, err := Decode(encode(t, payload)); err == nil {
+			t.Fatalf("expected oversized explicit target_status to be rejected")
+		}
+	})
 }
 
 func TestDecode_DuplicateJSONKeyRejected(t *testing.T) {
@@ -373,117 +418,6 @@ func TestDecode_DispositionPointerRequiredForCitedDecisions(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestDecode_RemediationSweepCompleteInvariant(t *testing.T) {
-	baseSweep := func() map[string]interface{} {
-		return map[string]interface{}{
-			"class_key":       "class",
-			"class_statement": "statement",
-			"searched_count":  3,
-			"matching_count":  2,
-			"instances": []interface{}{
-				map[string]interface{}{"fingerprint": "i1", "site_pointer": "docs/a.md", "disposition": "fixed"},
-				map[string]interface{}{"fingerprint": "i2", "site_pointer": "docs/b.md", "disposition": "already_dispositioned"},
-			},
-			"fixed_count":         1,
-			"dispositioned_count": 1,
-			"open_count":          0,
-			"guard": map[string]interface{}{
-				"kind":                   "test",
-				"implementation_pointer": "docs/g.md",
-				"counterfactual_pointer": "docs/cf.md",
-				"status":                 "verified",
-			},
-			"status": "complete",
-		}
-	}
-
-	t.Run("valid complete sweep accepted", func(t *testing.T) {
-		payload := validPayload()
-		payload["remediation_sweeps"] = []interface{}{baseSweep()}
-		if _, err := Decode(encode(t, payload)); err != nil {
-			t.Fatalf("expected valid complete sweep to be accepted, got %v", err)
-		}
-	})
-
-	t.Run("complete sweep with open_count nonzero rejected", func(t *testing.T) {
-		payload := validPayload()
-		sweep := baseSweep()
-		sweep["open_count"] = 1
-		sweep["matching_count"] = 3
-		payload["remediation_sweeps"] = []interface{}{sweep}
-		if _, err := Decode(encode(t, payload)); err == nil {
-			t.Fatalf("expected complete sweep with open_count > 0 to be rejected")
-		}
-	})
-
-	t.Run("counts not summing to matching_count rejected", func(t *testing.T) {
-		payload := validPayload()
-		sweep := baseSweep()
-		sweep["matching_count"] = 5
-		payload["remediation_sweeps"] = []interface{}{sweep}
-		if _, err := Decode(encode(t, payload)); err == nil {
-			t.Fatalf("expected mismatched counts to be rejected")
-		}
-	})
-
-	t.Run("complete sweep with unverified guard rejected", func(t *testing.T) {
-		payload := validPayload()
-		sweep := baseSweep()
-		sweep["guard"].(map[string]interface{})["status"] = "pending"
-		payload["remediation_sweeps"] = []interface{}{sweep}
-		if _, err := Decode(encode(t, payload)); err == nil {
-			t.Fatalf("expected complete sweep with unverified guard to be rejected")
-		}
-	})
-
-	t.Run("complete sweep with mismatched instance count rejected", func(t *testing.T) {
-		payload := validPayload()
-		sweep := baseSweep()
-		sweep["instances"] = []interface{}{
-			map[string]interface{}{"fingerprint": "i1", "site_pointer": "docs/a.md", "disposition": "fixed"},
-		}
-		payload["remediation_sweeps"] = []interface{}{sweep}
-		if _, err := Decode(encode(t, payload)); err == nil {
-			t.Fatalf("expected complete sweep with fewer instances than matching_count to be rejected")
-		}
-	})
-}
-
-func TestDecode_ChangeImpactStatusEnum(t *testing.T) {
-	for _, status := range []string{"accounted", "incomplete"} {
-		t.Run(status, func(t *testing.T) {
-			payload := validPayload()
-			payload["change_impacts"] = []interface{}{
-				map[string]interface{}{
-					"source_kind":    "question",
-					"source_key":     "Q001",
-					"source_pointer": "docs/q001.md",
-					"change_summary": "summary",
-					"status":         status,
-				},
-			}
-			if _, err := Decode(encode(t, payload)); err != nil {
-				t.Fatalf("expected status %q to be accepted, got %v", status, err)
-			}
-		})
-	}
-	t.Run("unknown_rejected", func(t *testing.T) {
-		payload := validPayload()
-		payload["change_impacts"] = []interface{}{
-			map[string]interface{}{
-				"source_kind":    "question",
-				"source_key":     "Q001",
-				"source_pointer": "docs/q001.md",
-				"change_summary": "summary",
-				"status":         "maybe",
-			},
-		}
-		if _, err := Decode(encode(t, payload)); err == nil {
-			t.Fatalf("expected unknown change_impacts status to be rejected")
-		}
-	})
 }
 
 func TestDecode_NoKickbackReasonBoundedWhenPresent(t *testing.T) {

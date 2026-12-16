@@ -29,8 +29,6 @@ READ:
 (7) Parent interaction map and cross-epic maps if the feature spec declares
     I-## or X-## rows
 
-I-03/I-04 EVIDENCE: consume E34-F06's I-03 DefectClassSweep (`skills/quality/workflows/defect-class-sweep.md`) and E34-F07's I-04 ChangeImpactSet (`skills/quality/workflows/state-space-coverage.md`) evidence for prior blocking defect classes and material decisions in scope — read their existing records rather than re-deriving this feature's own.
-
 PART 1 — CRAFT REVIEW (all tiers; treat as a single PR review, not per-task):
 - Code quality, security, and adherence to CLAUDE.md across the full changeset
 - Architecture aligns with feature spec decisions (naming, layers, patterns)
@@ -87,9 +85,8 @@ ON FAIL (blockers, spec drift, missing ACs, contract violations): recommended_ou
   - Per-task findings: task ID, specific issues, required changes, and a one-line defect-class statement per blocking finding (the general class, not the point instance)
 - This outcome's role is `kickback_rework` — `gate_result.kickbacks` must
   contain one entry per task that needs to reopen (`entity_key`: the task
-  key, `target_status`: the configured `rework_outcomes[fail]` destination
-  for the task's current status (development in the shipped workflow),
-  `reason`: "<defect-class statement> —
+  key; `target_status` is optional and derived server-side from the task's
+  workflow rework route; `reason`: "<defect-class statement> —
   <specific findings>. Before fixing the cited instance, sweep the touched
   module(s) for every other instance of this defect class; fix all; list
   swept sites in the completion note.")
