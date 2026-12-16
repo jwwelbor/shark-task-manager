@@ -333,7 +333,7 @@ func (s *EntityService) persistTransition(ctx context.Context, t *transition, fe
 		return err
 	}
 	// Step 8: Create rejection note (opt-in, if backward/forced with reason)
-	if !features.CreateRejectionNotes || s.noteRepo == nil || !(t.isBackward || t.opts.Force) || t.opts.Reason == "" {
+	if !features.CreateRejectionNotes || t.opts.SuppressRejectionNote || s.noteRepo == nil || !(t.isBackward || t.opts.Force) || t.opts.Reason == "" {
 		return nil
 	}
 	return s.createTransitionNote(ctx, t)

@@ -100,6 +100,10 @@ type TransitionOptions struct {
 	Outcome                  string `json:"outcome,omitempty"`
 	ForceRepeat              bool   `json:"force_repeat,omitempty"`
 	GuardAdvance             bool   `json:"guard_advance,omitempty"`
+	// SuppressRejectionNote keeps Reason in entity_history but skips the legacy
+	// `rejection` note a backward or forced transition would otherwise write. The
+	// gate coordinator sets it because it persists its own structured notes.
+	SuppressRejectionNote bool `json:"-"`
 	// ExpectedSource binds an automatic transition to the status used to select its target.
 	ExpectedSource string `json:"-"`
 	// reviewRework marks a configured review-rework route. Only the transition

@@ -23,6 +23,9 @@ type statusTransitionOpts struct {
 	reason *string
 	// documentPath is optional path to a related document.
 	documentPath *string
+	// suppressRejection keeps a reason out of rejection_reason, so the
+	// repository writes no legacy rejection note for it.
+	suppressRejection bool
 	// force is passed through to StatusUpdateRaw for repository-level handling.
 	force bool
 }
@@ -217,12 +220,17 @@ func (a *taskEntityRepoAdapter) UpdateContextData(ctx context.Context, id int64,
 // makeTaskEntityAdapter creates a taskEntityRepoAdapter configured with the
 // given TransitionOptions for routing through StatusUpdateRaw.
 func (s *TaskService) makeTaskEntityAdapter(opts TransitionOptions) *taskEntityRepoAdapter {
-	var agentPtr, reasonPtr, docPathPtr *string
+	var agentPtr, reasonPtr, notesPtr, docPathPtr *string
 	if opts.Agent != "" {
 		agentPtr = &opts.Agent
 	}
 	if opts.Reason != "" {
 		reasonPtr = &opts.Reason
+	}
+	if opts.SuppressRejectionNote {
+		// A RejectionReason makes the repository insert a legacy rejection
+		// note; keep the reason as a plain history note instead.
+		notesPtr, reasonPtr = reasonPtr, nil
 	}
 	if opts.DocumentPath != "" {
 		docPathPtr = &opts.DocumentPath
@@ -231,10 +239,12 @@ func (s *TaskService) makeTaskEntityAdapter(opts TransitionOptions) *taskEntityR
 	return &taskEntityRepoAdapter{
 		repo: s.repo,
 		opts: &statusTransitionOpts{
-			agent:        agentPtr,
-			reason:       reasonPtr,
-			documentPath: docPathPtr,
-			force:        opts.Force,
+			agent:             agentPtr,
+			notes:             notesPtr,
+			suppressRejection: opts.SuppressRejectionNote,
+			reason:            reasonPtr,
+			documentPath:      docPathPtr,
+			force:             opts.Force,
 		},
 		executionStatuses: s.taskExecutionStatuses(),
 		dependencyPolicy:  resolveTaskDependencyPolicy(s.entitySvc.GetWorkflowService()),

@@ -410,6 +410,17 @@ type applyResultOutput struct {
 	ReworkStop *runner.ReworkStop `json:"rework_stop"`
 }
 
+// typedGateTransitioner resolves the typed service owning entityType, the same
+// one `shark run` transitions through, so gate_result_v1 transitions keep its
+// hooks. It returns nil for entity types without one (ideas).
+func typedGateTransitioner(entityType models.EntityType) gatepersist.StatusTransitioner {
+	svc, err := buildTransitioner(context.Background(), string(entityType))
+	if err != nil {
+		return nil
+	}
+	return svc
+}
+
 // buildGateCoordinator wires a real gatepersist.Coordinator from the CLI's
 // global service accessors, via the same adapters (gatepersist.adapters.go)
 // used everywhere else a coordinator is constructed. It is the CLI-side
@@ -424,6 +435,7 @@ func buildGateCoordinator(ctx context.Context) (*gatepersist.Coordinator, error)
 	registry := cli.GetEntityRegistry()
 	workflowSvc := cli.GetWorkflowService()
 	transitioner := gatepersist.NewEntityServiceTransitioner(entitySvc, registry, workflowSvc)
+	transitioner.SetTypedTransitioners(typedGateTransitioner)
 	validator := gatepersist.NewWorkflowStatusValidator(workflowSvc)
 	history := cli.GetEntityHistoryService()
 	// getRunClaimService() (not cli.GetClaimService() directly) so tests can

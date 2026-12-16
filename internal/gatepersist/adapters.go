@@ -57,12 +57,26 @@ func (v *WorkflowStatusValidator) ResolveReworkOutcome(entityType models.EntityT
 	return v.workflowSvc.ForLevel(string(entityType)).ResolveReworkOutcome(fromStatus, outcomeKey)
 }
 
-// EntityServiceTransitioner adapts *services.EntityService plus a
-// *services.EntityRegistry (for per-entity-type repository lookup) into
-// Transitioner. It always applies the transition with
-// services.SimpleTransitionFeatures() (no backward-transition detection, no
-// rejection-note side effect) because this coordinator writes its own
-// bounded notes and encodes its own machine-readable kickback token in the
+// StatusTransitioner is the transition method every typed entity service
+// (TaskService, FeatureService, EpicService, BugService, ChangeCardService,
+// TechDebtService, QuestionService, SprintService) exposes.
+type StatusTransitioner interface {
+	TransitionStatus(ctx context.Context, key, targetStatus string, opts services.TransitionOptions) (*services.TransitionResult, error)
+}
+
+// TypedTransitionerResolver returns the typed service that owns entityType, or
+// nil when the type has none (e.g. ideas).
+type TypedTransitionerResolver func(entityType models.EntityType) StatusTransitioner
+
+// EntityServiceTransitioner applies the coordinator's transitions. When a
+// TypedTransitionerResolver is set (SetTypedTransitioners), every entity type
+// with a typed service transitions through it, so that service's hooks run:
+// task dependent auto-unblock and aggregate rollups, feature/epic rollups and
+// reopen cascades, the Question target guard, and search indexing. Types
+// without a typed service, and instances built without a resolver, fall back
+// to the raw *services.EntityService with services.SimpleTransitionFeatures().
+// Either way SuppressRejectionNote is set, because this coordinator writes its
+// own bounded notes and encodes its own machine-readable kickback token in the
 // transition reason — a second, differently-shaped rejection note would
 // duplicate that record under a different identity.
 type EntityServiceTransitioner struct {
@@ -72,6 +86,7 @@ type EntityServiceTransitioner struct {
 	taskSvc     *services.TaskService
 	featureSvc  *services.FeatureService
 	leaseCheck  services.ParentLeaseTxVerifier
+	typed       TypedTransitionerResolver
 }
 
 // NewEntityServiceTransitioner constructs an EntityServiceTransitioner.
@@ -86,6 +101,12 @@ func NewEntityServiceTransitioner(entitySvc *services.EntityService, registry *s
 		panic("gatepersist: NewEntityServiceTransitioner requires a non-nil workflow.Service")
 	}
 	return &EntityServiceTransitioner{entitySvc: entitySvc, registry: registry, workflowSvc: workflowSvc}
+}
+
+// SetTypedTransitioners routes Transition through the typed entity services
+// resolve returns instead of the raw EntityService.
+func (t *EntityServiceTransitioner) SetTypedTransitioners(resolve TypedTransitionerResolver) {
+	t.typed = resolve
 }
 
 // SetReviewReworkDependencies enables transaction-bound child kickbacks. The
@@ -192,30 +213,38 @@ func (t *EntityServiceTransitioner) ResolveEntityID(ctx context.Context, entityT
 // rework_outcomes route and verifies parent authority in the child transaction.
 // This ordinary transition path cannot reopen a terminal target.
 func (t *EntityServiceTransitioner) Transition(ctx context.Context, entityType models.EntityType, entityKey, targetStatus, reason, agent string, guard TransitionGuard) (string, bool, error) {
-	repo, err := t.registry.GetRepository(entityType)
-	if err != nil {
-		return "", false, fmt.Errorf("gatepersist: resolve repository for %s: %w", entityType, err)
+	opts := services.TransitionOptions{
+		GateAdmissionVerified: guard.AdmissionVerified,
+		Reason:                reason,
+		Agent:                 agent,
+		SessionID:             guard.SessionID,
+		FromStatus:            guard.FromStatus,
+		Outcome:               guard.Outcome,
+		GuardAdvance:          true,
+		// The runner carries a persisted checkout binding for a selected
+		// non-bug run; the service opens it only if a research report is read.
+		ResearchCheckout:      checkout.FromContext(ctx),
+		VerifyResearchSource:  true,
+		SuppressRejectionNote: true,
 	}
-	scoped := t.entitySvc.ForLevel(string(entityType))
-	result, err := scoped.TransitionStatus(ctx, repo, entityType, entityKey, targetStatus,
-		services.TransitionOptions{
-			GateAdmissionVerified: guard.AdmissionVerified,
-			Reason:                reason,
-			Agent:                 agent,
-			SessionID:             guard.SessionID,
-			FromStatus:            guard.FromStatus,
-			Outcome:               guard.Outcome,
-			GuardAdvance:          true,
-			// The runner carries a persisted checkout binding for a selected
-			// non-bug run; the service opens it only if a research report is read.
-			ResearchCheckout:     checkout.FromContext(ctx),
-			VerifyResearchSource: true,
-		},
-		services.SimpleTransitionFeatures(),
-		nil,
-	)
+	result, err := t.applyTransition(ctx, entityType, entityKey, targetStatus, opts)
 	if err != nil {
 		return "", false, err
 	}
 	return result.FromStatus, result.Transitioned, nil
+}
+
+// applyTransition dispatches to the entity's typed service when one is
+// resolvable and to the raw EntityService otherwise.
+func (t *EntityServiceTransitioner) applyTransition(ctx context.Context, entityType models.EntityType, entityKey, targetStatus string, opts services.TransitionOptions) (*services.TransitionResult, error) {
+	if t.typed != nil {
+		if svc := t.typed(entityType); svc != nil {
+			return svc.TransitionStatus(ctx, entityKey, targetStatus, opts)
+		}
+	}
+	repo, err := t.registry.GetRepository(entityType)
+	if err != nil {
+		return nil, fmt.Errorf("gatepersist: resolve repository for %s: %w", entityType, err)
+	}
+	return t.entitySvc.ForLevel(string(entityType)).TransitionStatus(ctx, repo, entityType, entityKey, targetStatus, opts, services.SimpleTransitionFeatures(), nil)
 }
