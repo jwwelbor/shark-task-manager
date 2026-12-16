@@ -1,4 +1,4 @@
-.PHONY: help build run test clean install dev lint fmt vet demo test-db test-e2e shark install-shark sync-shark-attack-skill check-file-length
+.PHONY: help build run test clean install dev lint fmt vet test-e2e shark install-shark sync-shark-attack-skill check-file-length
 
 # Default target
 help:
@@ -9,8 +9,6 @@ help:
 	@echo "  make install-shark - Install Shark CLI (detects existing location or ~/go/bin)"
 	@echo "  make run        - Run the application"
 	@echo "  make dev        - Run in development mode with auto-reload"
-	@echo "  make demo       - Run interactive demo (creates sample data)"
-	@echo "  make test-db    - Run database integration tests"
 	@echo "  make test       - Run tests"
 	@echo "  make lint       - Run linter"
 	@echo "  make check-file-length BASELINE=<commit> - Check changed files against the 500-line limit"
@@ -34,8 +32,6 @@ LDFLAGS := -X main.BuildDate=$(BUILD_DATE) -X main.GitCommit=$(GIT_COMMIT)
 build:
 	@echo "Building application..."
 	@export PATH=$$PATH:$$HOME/go/bin && go build -o bin/shark-task-manager ./cmd/server/
-	@export PATH=$$PATH:$$HOME/go/bin && go build -o bin/demo cmd/demo/main.go
-	@export PATH=$$PATH:$$HOME/go/bin && go build -o bin/test-db cmd/test-db/main.go
 	@export PATH=$$PATH:$$HOME/go/bin && go build -ldflags "$(LDFLAGS)" -o bin/shark cmd/shark/main.go
 
 # Build Shark CLI tool
@@ -125,16 +121,6 @@ check-file-length:
 vet:
 	@echo "Running go vet..."
 	@export PATH=$$PATH:$$HOME/go/bin && go vet ./...
-
-# Run demo (creates sample data)
-demo: build
-	@echo "Running database demo..."
-	@./bin/demo
-
-# Run database integration tests
-test-db: build
-	@echo "Running database integration tests..."
-	@./bin/test-db
 
 # Run E2E shell tests
 test-e2e: shark

@@ -101,8 +101,6 @@ The commands an agent must run before advancing work. All are mandatory.
 |--------|--------|---------|
 | `bin/shark` | `cmd/shark/` | Main CLI tool |
 | `bin/shark-task-manager` | `cmd/server/` | HTTP API server |
-| `bin/demo` | `cmd/demo/` | Interactive demo |
-| `bin/test-db` | `cmd/test-db/` | Database integration tests |
 
 ## Configuration
 
