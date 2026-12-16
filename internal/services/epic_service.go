@@ -9,10 +9,8 @@ import (
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
-	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
-	"github.com/jwwelbor/shark-task-manager/internal/utils"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -94,6 +92,7 @@ type EpicService struct {
 	searchIndexer        SearchIndexer
 	aggregateCoordinator *AggregateMutationCoordinator
 	blockedTaskStatuses  []string
+	baseCommit           *epicBaseCommit // optional; nil disables base_commit stamping/fallback
 
 	// tagSvc is optional — nil disables tag integration.
 	// TagQuerier extends TagAttacher with EntityIDsByTags for list filtering (F05).
@@ -270,6 +269,8 @@ func (s *EpicService) TransitionStatus(ctx context.Context, epicKey string, targ
 		return nil, recordSpanError(span, err)
 	}
 
+	s.stampBaseCommitIfActive(ctx, result)
+
 	// Post-hook: count child features
 	if s.featureRepo != nil {
 		features, listErr := s.featureRepo.ListByEpic(ctx, result.EntityID)
@@ -323,6 +324,7 @@ func (s *EpicService) makeResolveActionFn(ctx context.Context) ResolveActionFn {
 			placeholders = config.EpicPlaceholders(epic)
 			config.ApplyEnrichmentData(enrichment, placeholders)
 		}
+		s.ApplyBaseCommitPlaceholder(ctx, epic, placeholders)
 
 		// Fresh transition context: suppress RESUME CONTEXT preamble in templates.
 		// is_resume="true" is reserved for shark get (display_service.go).
@@ -504,86 +506,21 @@ func (s *EpicService) ListRelatedDocumentsByKey(ctx context.Context, epicKey str
 //
 // Returns the created epic.
 func (s *EpicService) CreateEpic(ctx context.Context, input CreateEpicInput) (*models.Epic, error) {
-	if strings.TrimSpace(input.Title) == "" {
-		return nil, fmt.Errorf("epic title cannot be empty")
-	}
-
-	if err := enforceSizeRequired(s.sizeCfg, models.EntityTypeEpic, input.Size); err != nil {
-		return nil, err
-	}
-	if err := enforceTagsRequired(ctx, s.tagSvc, models.EntityTypeEpic, input.Tags); err != nil {
+	if err := s.validateCreateEpicInput(ctx, input); err != nil {
 		return nil, err
 	}
 
-	// Determine epic key
-	epicKey := resolveEpicCustomKey(input.CustomKey)
-	if input.CustomKey != "" && epicKey == "" {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidEpicCustomKey, input.CustomKey)
-	}
-	if epicKey != "" {
-		// Validate key doesn't already exist
-		existing, err := s.repo.GetByKey(ctx, epicKey)
-		if err == nil && existing != nil {
-			return nil, keys.DuplicateKeyError("epic", epicKey, s.suggestNextEpicKey(ctx))
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("failed to check existing epic key %s: %w", epicKey, err)
-		}
-	} else {
-		// Auto-generate next epic key
-		var err error
-		epicKey, err = s.nextEpicKey(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate epic key: %w", err)
-		}
+	epicKey, err := s.resolveNewEpicKey(ctx, input.CustomKey)
+	if err != nil {
+		return nil, err
 	}
 
-	// Set default status
-	statusStr := input.Status
-	if statusStr == "" {
-		statusStr = "draft"
+	filePath, err := s.resolveNewEpicFilePath(ctx, input, epicKey)
+	if err != nil {
+		return nil, err
 	}
 
-	// Set default priority
-	priorityStr := input.Priority
-	if priorityStr == "" {
-		priorityStr = "medium"
-	}
-
-	// Build slug for default file path generation (if no custom file path)
-	var filePath *string
-	if input.FilePath != nil {
-		// Handle custom file path - check for collision
-		if err := s.resolveEpicFilePath(ctx, input.FilePath, nil, input.Force); err != nil {
-			return nil, err
-		}
-		filePath = input.FilePath
-	} else {
-		// Default path: docs/plan/{key}-{slug}/epic.md
-		slug := utils.GenerateSlug(input.Title)
-		defaultPath := fmt.Sprintf("docs/plan/%s-%s/epic.md", epicKey, slug)
-		filePath = &defaultPath
-	}
-
-	var businessValue *models.Priority
-	if input.BusinessValue != nil {
-		bv := models.Priority(*input.BusinessValue)
-		businessValue = &bv
-	}
-
-	epic := &models.Epic{
-		BaseEntity: models.BaseEntity{
-			Key:         epicKey,
-			Title:       strings.TrimSpace(input.Title),
-			Description: input.Description,
-			FilePath:    filePath,
-			Size:        input.Size,
-		},
-		Status:        models.EpicStatus(statusStr),
-		Priority:      models.Priority(priorityStr),
-		BusinessValue: businessValue,
-	}
-
+	epic := buildNewEpic(input, epicKey, filePath)
 	if err := epic.Validate(); err != nil {
 		return nil, fmt.Errorf("epic validation failed: %w", err)
 	}
@@ -626,33 +563,9 @@ func (s *EpicService) UpdateEpic(ctx context.Context, key string, updates EpicUp
 		return nil, fmt.Errorf("epic not found: %s", key)
 	}
 
-	// Apply non-nil updates
-	if updates.Title != nil {
-		if strings.TrimSpace(*updates.Title) == "" {
-			return nil, fmt.Errorf("epic title cannot be empty")
-		}
-		epic.Title = strings.TrimSpace(*updates.Title)
+	if err := applyEpicUpdates(epic, updates); err != nil {
+		return nil, err
 	}
-	if updates.Description != nil {
-		epic.Description = updates.Description
-	}
-	if updates.Status != nil {
-		epic.Status = *updates.Status
-	}
-	if updates.Priority != nil {
-		epic.Priority = *updates.Priority
-	}
-	if updates.BusinessValue != nil {
-		epic.BusinessValue = updates.BusinessValue
-	}
-
-	// Three-branch Size update logic (E07-F42 AC-T1).
-	if updates.ClearSize {
-		epic.Size = nil
-	} else if updates.Size != nil {
-		epic.Size = updates.Size
-	}
-	// else: leave epic.Size unchanged (no-op)
 
 	if err := epic.Validate(); err != nil {
 		return nil, fmt.Errorf("epic validation failed: %w", err)
@@ -724,155 +637,45 @@ func (s *EpicService) CompleteEpic(ctx context.Context, epicKey string, force bo
 	)
 	defer span.End()
 
-	epic, err := s.repo.GetByKey(ctx, strings.ToUpper(epicKey))
+	epic, features, err := s.loadEpicWithFeatures(ctx, epicKey)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get epic %s: %w", epicKey, err)
+		return nil, err
 	}
-	if epic == nil {
-		return nil, fmt.Errorf("epic not found: %s", epicKey)
-	}
-
-	features, err := s.featureRepo.ListByEpic(ctx, epic.ID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list features for epic %s: %w", epicKey, err)
-	}
-
 	if len(features) == 0 {
 		// No features — nothing to do, return early result
-		return &EpicCompleteResult{
-			EpicKey:         epic.Key,
-			FeatureCount:    0,
-			TotalCount:      0,
-			CompletedCount:  0,
-			AffectedTasks:   []string{},
-			StatusBreakdown: map[string]int{},
-		}, nil
+		return emptyEpicCompleteResult(epic.Key, 0), nil
 	}
 
-	var allTasks []*models.Task
-	totalStatusBreakdown := make(map[models.TaskStatus]int)
-	featureTaskBreakdown := make(map[string]map[models.TaskStatus]int)
-	featureTaskCounts := make(map[string]int)
-
-	for _, feature := range features {
-		tasks, err := s.taskRepo.ListByFeature(ctx, feature.ID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list tasks for feature %s: %w", feature.Key, err)
-		}
-		allTasks = append(allTasks, tasks...)
-		featureTaskCounts[feature.Key] = len(tasks)
-
-		statusBreakdown, err := s.featureRepo.GetTaskStatusBreakdown(ctx, feature.ID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get task status breakdown for feature %s: %w", feature.Key, err)
-		}
-		featureTaskBreakdown[feature.Key] = statusBreakdown
-		for st, count := range statusBreakdown {
-			totalStatusBreakdown[st] += count
-		}
+	stats, err := s.collectEpicTaskStats(ctx, features)
+	if err != nil {
+		return nil, err
 	}
-
-	if len(allTasks) == 0 {
+	if len(stats.allTasks) == 0 {
 		// Features exist but no tasks — still return result
-		return &EpicCompleteResult{
-			EpicKey:         epic.Key,
-			FeatureCount:    len(features),
-			TotalCount:      0,
-			CompletedCount:  0,
-			AffectedTasks:   []string{},
-			StatusBreakdown: map[string]int{},
-		}, nil
+		return emptyEpicCompleteResult(epic.Key, len(features)), nil
 	}
 
-	completedCount := totalStatusBreakdown[models.TaskStatus("completed")]
-	reviewedCount := totalStatusBreakdown[models.TaskStatus("ready_for_review")]
-	allDoneCount := completedCount + reviewedCount
-	hasIncomplete := allDoneCount < len(allTasks)
+	completedCount := stats.totalBreakdown[models.TaskStatus("completed")]
+	allDoneCount := completedCount + stats.totalBreakdown[models.TaskStatus("ready_for_review")]
+	hasIncomplete := allDoneCount < len(stats.allTasks)
 
 	if hasIncomplete && !force {
-		// Build incomplete details per feature
-		incompleteDetails := make(map[string]FeatureIncompleteDetails)
-		for _, feature := range features {
-			breakdown := featureTaskBreakdown[feature.Key]
-			total := featureTaskCounts[feature.Key]
-			completed := breakdown[models.TaskStatus("completed")] + breakdown[models.TaskStatus("ready_for_review")]
-			incomplete := total - completed
-			if incomplete > 0 {
-				breakdownStr := make(map[string]int)
-				for st, count := range breakdown {
-					if st != models.TaskStatus("completed") && st != models.TaskStatus("ready_for_review") {
-						breakdownStr[string(st)] = count
-					}
-				}
-				incompleteDetails[feature.Key] = FeatureIncompleteDetails{
-					TotalTasks:      total,
-					CompletedTasks:  completed,
-					IncompleteCount: incomplete,
-					StatusBreakdown: breakdownStr,
-				}
-			}
-		}
-
-		statusBreakdownMap := make(map[string]int)
-		for st, count := range totalStatusBreakdown {
-			statusBreakdownMap[string(st)] = count
-		}
-
-		return &EpicCompleteResult{
-			EpicKey:           epic.Key,
-			FeatureCount:      len(features),
-			TotalCount:        len(allTasks),
-			CompletedCount:    completedCount,
-			AffectedTasks:     []string{},
-			StatusBreakdown:   statusBreakdownMap,
-			RequiresForce:     true,
-			IncompleteDetails: incompleteDetails,
-		}, nil
+		return incompleteEpicCompleteResult(epic, features, stats, completedCount), nil
 	}
 
 	// Force-complete child features and tasks in one repository-owned transaction.
-	var affectedTaskKeys []string
-	newCompletedCount := completedCount
-
-	for _, task := range allTasks {
-		if task.Status == models.TaskStatus("completed") {
-			continue
-		}
-		newCompletedCount++
-		affectedTaskKeys = append(affectedTaskKeys, task.Key)
-	}
-	if s.aggregateCoordinator != nil {
-		if err := s.completeEpicWithAggregateTx(ctx, epic, features); err != nil {
-			return nil, err
-		}
-	} else {
-		if len(affectedTaskKeys) > 0 || len(features) > 0 {
-			if err := s.repo.CascadeStatusToFeaturesAndTasks(ctx, epic.ID, models.FeatureStatusCompleted, models.TaskStatus("completed")); err != nil {
-				return nil, fmt.Errorf("failed to complete child features and tasks for epic %s: %w", epicKey, err)
-			}
-		}
-
-		// Mark epic as completed
-		epic.Status = models.EpicStatusCompleted
-		if err := s.repo.Update(ctx, epic); err != nil {
-			return nil, fmt.Errorf("failed to complete epic %s: %w", epicKey, err)
-		}
+	affectedTaskKeys, newCompletedCount := affectedEpicTasks(stats.allTasks, completedCount)
+	if err := s.persistEpicCompletion(ctx, epic, features, epicKey, len(affectedTaskKeys) > 0); err != nil {
+		return nil, err
 	}
 
-	statusBreakdownMap := make(map[string]int)
-	for st, count := range totalStatusBreakdown {
-		statusBreakdownMap[string(st)] = count
-	}
+	statusBreakdownMap := taskBreakdownToStrings(stats.totalBreakdown)
 	statusBreakdownMap["completed"] = newCompletedCount
-
-	if affectedTaskKeys == nil {
-		affectedTaskKeys = []string{}
-	}
 
 	return &EpicCompleteResult{
 		EpicKey:         epic.Key,
 		FeatureCount:    len(features),
-		TotalCount:      len(allTasks),
+		TotalCount:      len(stats.allTasks),
 		CompletedCount:  newCompletedCount,
 		AffectedTasks:   affectedTaskKeys,
 		StatusBreakdown: statusBreakdownMap,

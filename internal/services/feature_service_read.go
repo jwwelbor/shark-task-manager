@@ -2,103 +2,14 @@ package services
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
-	"github.com/jwwelbor/shark-task-manager/internal/integration"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
-
-// updateIntegrationCandidateWithRetry calls integration.UpdateCandidate,
-// retrying up to maxTerminalCandidateFoldAttempts total attempts while the
-// error is a *integration.CandidateConflictError (see
-// maxTerminalCandidateFoldAttempts's doc comment for why this bound is
-// separate from candidate.go's own internal retry). Any non-conflict error
-// is returned immediately.
-func (s *FeatureService) updateIntegrationCandidateWithRetry(ctx context.Context, epicRunID string, event *integration.IntegrationEvent) (*integration.IntegrationCandidate, error) {
-	var lastErr error
-	for attempt := 0; attempt < maxTerminalCandidateFoldAttempts; attempt++ {
-		candidate, err := integration.UpdateCandidate(ctx, epicRunID, event)
-		if err == nil {
-			return candidate, nil
-		}
-		var conflict *integration.CandidateConflictError
-		if !errors.As(err, &conflict) {
-			return nil, err
-		}
-		lastErr = err
-		timer := time.NewTimer(terminalCandidateFoldRetryDelay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-	}
-	return nil, lastErr
-}
-
-// recordIntegrationFailureNote durably records a `review-finding` note on
-// the epic when RecordEvent, UpdateCandidate, or RegisterRun genuinely
-// fails from recordIntegrationEventForTerminalTransition — UAT Finding 2's
-// fix: a persistence failure here previously left only a slog warning (a
-// non-durable, non-queryable signal) while the feature's own transition
-// still succeeded. This note makes the gap durably visible via `shark epic
-// notes`/`shark search`.
-//
-// Named, flagged limitation (not closed by this note): integration_review.md's
-// existing "Open findings" closure check (T-E34-F08-010, out of this task's
-// file scope) only cross-checks review-finding notes that name a path
-// present in the epic's accumulated diff, and this call site has no
-// per-feature changed-path list to name (T-E34-F08-016's scope, not this
-// one's — see the doc comment on this file's RecordEvent call above). A
-// human or operator auditing `shark epic notes <epic-key>` will see this
-// note; the automated integration_review gate is not guaranteed to key off
-// it as written today. Closing that gap — e.g. by having integration_review
-// also cross-check open review-finding notes with
-// metadata.gate=="integration_capture" regardless of path, or by having
-// this call site cross-reference every completed feature's own changed
-// paths — is a follow-up recommendation, not something this call site
-// invents on its own authority.
-//
-// Best-effort: a failure to write this note is logged and never raises —
-// the whole point of this call site is that a side-channel failure must
-// never fail the feature's own business transition.
-func (s *FeatureService) recordIntegrationFailureNote(ctx context.Context, epicKey, featureKey, epicRunID, stage string, cause error) {
-	if s.integrationNoteRecorder == nil {
-		return
-	}
-	content := fmt.Sprintf(
-		"integration capture failed for feature %s (epic run %s) at stage %q: %v — the integration candidate/registration for this epic run may be incomplete; verify with `shark integration backfill` before trusting integration_review.",
-		featureKey, epicRunID, stage, cause,
-	)
-	metadata, err := json.Marshal(map[string]string{
-		"gate":             "integration_capture",
-		"severity":         "critical",
-		"closure_category": "reference",
-		"disposition":      "open",
-		"feature_key":      featureKey,
-		"epic_run_id":      epicRunID,
-		"stage":            stage,
-	})
-	if err != nil {
-		slog.WarnContext(ctx, "integration failure note metadata encoding failed",
-			"feature_key", featureKey, "epic_key", epicKey, "epic_run_id", epicRunID, "stage", stage, "error", err)
-		return
-	}
-	if _, err := s.integrationNoteRecorder.AddNoteWithMetadata(
-		ctx, models.EntityTypeEpic, epicKey, "review-finding", content, integration.CaptureCreatedBy, string(metadata),
-	); err != nil {
-		slog.WarnContext(ctx, "integration failure note recording failed",
-			"feature_key", featureKey, "epic_key", epicKey, "epic_run_id", epicRunID, "stage", stage, "error", err)
-	}
-}
 
 // GetNextStatus returns the available transitions for the current status of a feature.
 func (s *FeatureService) GetNextStatus(ctx context.Context, featureKey string) (*NextStatusInfo, error) {

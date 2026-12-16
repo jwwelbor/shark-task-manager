@@ -96,7 +96,6 @@ func (s *runInvocation) controllerDeps(entityType string, t runner.EntityTransit
 		RunChild:          s.runChild,
 		QuestionResponses: buildQuestionResponsePersister(entityType),
 		QuestionBlocker:   w.blocker,
-		IntegrationGuard:  cascadeIntegrationGuard{commandLabel: "run"},
 		HarnessResolver:   cli.GetHarnessResolver(),
 		GateIngest:        w.gateIngest,
 	}

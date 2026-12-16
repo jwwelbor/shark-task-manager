@@ -3,8 +3,6 @@ package contracts
 import (
 	"database/sql"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,7 +18,7 @@ steps:
   completed: {phase: done, action: archive, terminal: true, primary: true}
 `
 
-func TestB100ParkingEpicDryRunDoesNotCapture(t *testing.T) {
+func TestB100ParkingEpicDryRunDoesNotMutate(t *testing.T) {
 	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
 	b119Write(t, c.dir, "shark-data/workflow/epic.yaml", b100ParkingEpicWorkflow)
 	c.success(t, "status", "set", "E01", "on_hold", "--force", "--reason=fixture")
@@ -48,11 +46,9 @@ func TestB100ParkingEpicDryRunDoesNotCapture(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&guard))
 	require.Equal(t, beforeNotes, notes)
 	require.Equal(t, beforeGuard, guard)
-	_, err = os.Stat(filepath.Join(c.dir, ".shark", "integration", "E01", "run.json"))
-	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestB100ParkingEpicQuestionPreflightSkipsCapture(t *testing.T) {
+func TestB100ParkingEpicQuestionPreflightDoesNotMutate(t *testing.T) {
 	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
 	b119Write(t, c.dir, "shark-data/workflow/epic.yaml", b100ParkingEpicWorkflow)
 	c.success(t, "status", "set", "E01", "on_hold", "--force", "--reason=fixture")
@@ -80,11 +76,9 @@ func TestB100ParkingEpicQuestionPreflightSkipsCapture(t *testing.T) {
 	var after int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&after))
 	require.Equal(t, notes, after)
-	_, err = os.Stat(filepath.Join(c.dir, ".shark", "integration", "E01", "run.json"))
-	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestB100ParkingEpicChildLookupFailureSkipsCapture(t *testing.T) {
+func TestB100ParkingEpicChildLookupFailureDoesNotMutate(t *testing.T) {
 	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
 	b119Write(t, c.dir, "shark-data/workflow/epic.yaml", b100ParkingEpicWorkflow)
 	c.success(t, "status", "set", "E01", "on_hold", "--force", "--reason=fixture")
@@ -103,8 +97,6 @@ func TestB100ParkingEpicChildLookupFailureSkipsCapture(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&afterNotes))
 	require.Equal(t, beforeNotes, afterNotes)
 	require.Empty(t, c.launches(t))
-	_, err = os.Stat(filepath.Join(c.dir, ".shark", "integration", "E01", "run.json"))
-	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestB100ParkingEpicDryRunStopsAtSyntheticParking(t *testing.T) {
@@ -139,6 +131,4 @@ func TestB100ParkingEpicDryRunStopsAtSyntheticParking(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&guard))
 	require.Equal(t, beforeNotes, notes)
 	require.Equal(t, beforeGuard, guard)
-	_, err = os.Stat(filepath.Join(c.dir, ".shark", "integration", "E01", "run.json"))
-	require.ErrorIs(t, err, os.ErrNotExist)
 }

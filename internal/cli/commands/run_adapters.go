@@ -141,7 +141,9 @@ func (a *epicPlaceholderAdapter) GeneratePlaceholders(ctx context.Context, key s
 	if err != nil {
 		return nil, fmt.Errorf("failed to get epic %s for placeholders: %w", key, err)
 	}
-	return config.EpicPlaceholders(epic), nil
+	placeholders := config.EpicPlaceholders(epic)
+	a.svc.ApplyBaseCommitPlaceholder(ctx, epic, placeholders)
+	return placeholders, nil
 }
 
 type bugPlaceholderAdapter struct {

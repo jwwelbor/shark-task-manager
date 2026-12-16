@@ -91,8 +91,7 @@ history-derived origin without writing a status or history record. For a
 parking step reached within the preview, the origin is the step the preview
 just left. If the virtual route revisits a status, the preview stops and
 reports the repeated state. Other automatic steps in keyed `shark next` may
-write transitions; a terminal feature transition can also record an event in
-an active epic integration run.
+write transitions.
 
 ### Research targets that need the report
 

@@ -13,6 +13,9 @@ type ContextData struct {
 	OpenQuestions           []string               `json:"open_questions,omitempty"`
 	Blockers                []BlockerContext       `json:"blockers,omitempty"`
 	Metadata                map[string]interface{} `json:"metadata,omitempty"` // User-defined fields available to templates
+	// BaseCommit is the epic's write-once integration base: the commit its
+	// integration_review diff starts from (`git diff <base_commit>..HEAD`).
+	BaseCommit string `json:"base_commit,omitempty"`
 }
 
 // ProgressContext tracks what's done, what's current, and what remains
@@ -80,20 +83,7 @@ func FromJSON(jsonStr string) (*ContextData, error) {
 // Merge merges another ContextData into this one (partial updates)
 // Non-nil fields in other will override this object's fields
 func (cd *ContextData) Merge(other *ContextData) {
-	if other.Progress != nil {
-		if cd.Progress == nil {
-			cd.Progress = &ProgressContext{}
-		}
-		if other.Progress.CompletedSteps != nil {
-			cd.Progress.CompletedSteps = other.Progress.CompletedSteps
-		}
-		if other.Progress.CurrentStep != nil {
-			cd.Progress.CurrentStep = other.Progress.CurrentStep
-		}
-		if other.Progress.RemainingSteps != nil {
-			cd.Progress.RemainingSteps = other.Progress.RemainingSteps
-		}
-	}
+	cd.mergeProgress(other.Progress)
 
 	if other.ImplementationDecisions != nil {
 		if cd.ImplementationDecisions == nil {
@@ -112,6 +102,10 @@ func (cd *ContextData) Merge(other *ContextData) {
 		cd.Blockers = other.Blockers
 	}
 
+	if other.BaseCommit != "" {
+		cd.BaseCommit = other.BaseCommit
+	}
+
 	if other.Metadata != nil {
 		if cd.Metadata == nil {
 			cd.Metadata = make(map[string]interface{})
@@ -120,4 +114,36 @@ func (cd *ContextData) Merge(other *ContextData) {
 			cd.Metadata[k] = v
 		}
 	}
+}
+
+// mergeProgress overlays the non-nil fields of other onto cd.Progress.
+func (cd *ContextData) mergeProgress(other *ProgressContext) {
+	if other == nil {
+		return
+	}
+	if cd.Progress == nil {
+		cd.Progress = &ProgressContext{}
+	}
+	if other.CompletedSteps != nil {
+		cd.Progress.CompletedSteps = other.CompletedSteps
+	}
+	if other.CurrentStep != nil {
+		cd.Progress.CurrentStep = other.CurrentStep
+	}
+	if other.RemainingSteps != nil {
+		cd.Progress.RemainingSteps = other.RemainingSteps
+	}
+}
+
+// BaseCommitFromContextJSON returns the base_commit stored in a raw
+// context_data JSON column, or "" when absent or unparsable.
+func BaseCommitFromContextJSON(raw *string) string {
+	if raw == nil || *raw == "" {
+		return ""
+	}
+	cd, err := FromJSON(*raw)
+	if err != nil {
+		return ""
+	}
+	return cd.BaseCommit
 }

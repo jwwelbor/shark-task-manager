@@ -54,22 +54,6 @@ func (c *RunController) handleCascade(
 // cascadeAllowed enforces the cascade preconditions, recording the failure that
 // blocks dispatch.
 func (c *RunController) cascadeAllowed(ctx context.Context, stage stageRun) bool {
-	// REQ-F-004 pre-dispatch integration-evidence guard (UAT round-3
-	// rejection Finding 1; docs/plan/tech-debt/TD-208.md): this must run
-	// before childrenSvc is ever consulted or any child dispatched, so a
-	// capture failure blocks the entire cascade rather than letting feature
-	// work start with no integration base ever captured. See
-	// CascadeIntegrationGuard's doc comment for why this is injected rather
-	// than calling internal/integration directly from this package.
-	if c.integrationGuard != nil {
-		if err := c.integrationGuard.EnsureBaseCaptured(ctx, stage.opts.EntityType, stage.key); err != nil {
-			stage.fail(ctx, "cascade_integration_capture", fmt.Sprintf(
-				"integration base capture failed for epic %s: %v — the epic cascade is blocked (no feature will be dispatched under this epic) until the underlying condition is resolved; see `shark epic notes %s` for the durable finding",
-				stage.key, err, stage.key,
-			))
-			return false
-		}
-	}
 	if c.childrenSvc == nil || c.runChild == nil {
 		stage.fail(ctx, "cascade", "cascade action configured but no child runner/dependency was injected")
 		return false

@@ -2,7 +2,6 @@ package template
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -397,33 +396,6 @@ func FeaturePlaceholders(feature *models.Feature) map[string]string {
 	return m
 }
 
-// EpicPlaceholders creates a map of template placeholders from an Epic.
-// Returns a map suitable for use with PopulateTemplate.
-// Returns an empty map if epic is nil.
-func EpicPlaceholders(epic *models.Epic) map[string]string {
-	if epic == nil {
-		return make(map[string]string)
-	}
-	m := EntityPlaceholders(epic)
-
-	// Epic-specific key aliases
-	// Backward-compatible alias (deprecated)
-	m["epic_id"] = epic.Key
-
-	// Epic-specific fields
-	m["priority"] = string(epic.Priority)
-
-	// Optional epic-specific pointer fields
-	if epic.BusinessValue != nil {
-		m["business_value"] = string(*epic.BusinessValue)
-	}
-
-	// Size placeholders (REQ-F-011): independent of complexity_tier (REQ-F-012 / D6).
-	applySizePlaceholders(epic.Size, m)
-
-	return m
-}
-
 // BugPlaceholders creates a map of template placeholders from a Bug.
 func BugPlaceholders(bug *models.Bug) map[string]string {
 	if bug == nil {
@@ -591,19 +563,7 @@ func FeaturePlaceholdersWithRelated(
 	// Extract ALL metadata and structured fields from ContextData
 	extractContextDataFields(feature.ContextData, placeholders)
 
-	// Also extract complexity_tier from entity Metadata for backward compatibility
-	if feature.Metadata != nil {
-		if tier, ok := feature.Metadata["complexity_tier"].(string); ok {
-			if _, exists := placeholders["complexity_tier"]; !exists {
-				placeholders["complexity_tier"] = tier
-			}
-		}
-	}
-
-	// Ensure complexity_tier has a value (empty string if not set anywhere)
-	if _, exists := placeholders["complexity_tier"]; !exists {
-		placeholders["complexity_tier"] = ""
-	}
+	applyFeatureComplexityTier(feature, placeholders)
 
 	// Apply enrichment data (nil-safe)
 	ApplyEnrichmentData(enrichment, placeholders)
@@ -781,113 +741,6 @@ func EpicPlaceholdersWithRelated(
 	ApplyEnrichmentData(enrichment, placeholders)
 
 	return placeholders
-}
-
-// stringifyMetadataValue converts a metadata value of common types to a string
-// representation suitable for template placeholders.
-// Supports string, int, int64, float64, and bool types.
-// Returns empty string for unsupported types or nil values.
-func stringifyMetadataValue(value interface{}) string {
-	if value == nil {
-		return ""
-	}
-	switch v := value.(type) {
-	case string:
-		return v
-	case float64:
-		// JSON numbers are always float64
-		if v == float64(int64(v)) {
-			return fmt.Sprintf("%d", int64(v))
-		}
-		return fmt.Sprintf("%g", v)
-	case int:
-		return fmt.Sprintf("%d", v)
-	case int64:
-		return fmt.Sprintf("%d", v)
-	case bool:
-		return fmt.Sprintf("%t", v)
-	default:
-		return ""
-	}
-}
-
-// extractContextDataFields parses the context_data JSON string and extracts
-// all metadata fields and structured fields into the placeholder map.
-// Metadata key-value pairs are flattened using stringifyMetadataValue.
-// Structured fields (Progress, OpenQuestions, Blockers, ImplementationDecisions)
-// are extracted into well-known placeholder keys.
-// Metadata is extracted first; structured fields do NOT overwrite existing keys.
-// Gracefully handles nil, empty, or malformed JSON by silently returning.
-func extractContextDataFields(contextData *string, placeholders map[string]string) {
-	if contextData == nil || *contextData == "" {
-		return
-	}
-
-	var cd models.ContextData
-	if err := json.Unmarshal([]byte(*contextData), &cd); err != nil {
-		// Gracefully skip on malformed JSON
-		return
-	}
-
-	// Step 1: Flatten Metadata key-value pairs (runs first)
-	for key, value := range cd.Metadata {
-		str := stringifyMetadataValue(value)
-		if str != "" {
-			placeholders[key] = str
-		}
-	}
-
-	// Step 2: Extract structured Progress fields (do not overwrite existing keys)
-	if cd.Progress != nil {
-		if cd.Progress.CurrentStep != nil {
-			if _, exists := placeholders["current_step"]; !exists {
-				placeholders["current_step"] = *cd.Progress.CurrentStep
-			}
-		}
-		if len(cd.Progress.CompletedSteps) > 0 {
-			if _, exists := placeholders["completed_steps"]; !exists {
-				placeholders["completed_steps"] = strings.Join(cd.Progress.CompletedSteps, ", ")
-			}
-		}
-		if len(cd.Progress.RemainingSteps) > 0 {
-			if _, exists := placeholders["remaining_steps"]; !exists {
-				placeholders["remaining_steps"] = strings.Join(cd.Progress.RemainingSteps, ", ")
-			}
-		}
-		if _, exists := placeholders["completed_steps_count"]; !exists {
-			placeholders["completed_steps_count"] = fmt.Sprintf("%d", len(cd.Progress.CompletedSteps))
-		}
-		if _, exists := placeholders["remaining_steps_count"]; !exists {
-			placeholders["remaining_steps_count"] = fmt.Sprintf("%d", len(cd.Progress.RemainingSteps))
-		}
-	}
-
-	// Step 3: Extract open questions
-	if len(cd.OpenQuestions) > 0 {
-		if _, exists := placeholders["open_questions"]; !exists {
-			placeholders["open_questions"] = strings.Join(cd.OpenQuestions, "; ")
-		}
-		if _, exists := placeholders["open_questions_count"]; !exists {
-			placeholders["open_questions_count"] = fmt.Sprintf("%d", len(cd.OpenQuestions))
-		}
-	}
-
-	// Step 4: Extract blockers summary
-	if len(cd.Blockers) > 0 {
-		if _, exists := placeholders["blockers_count"]; !exists {
-			placeholders["blockers_count"] = fmt.Sprintf("%d", len(cd.Blockers))
-		}
-		if _, exists := placeholders["latest_blocker"]; !exists {
-			placeholders["latest_blocker"] = cd.Blockers[len(cd.Blockers)-1].Description
-		}
-	}
-
-	// Step 5: Extract implementation decisions count
-	if len(cd.ImplementationDecisions) > 0 {
-		if _, exists := placeholders["decisions_count"]; !exists {
-			placeholders["decisions_count"] = fmt.Sprintf("%d", len(cd.ImplementationDecisions))
-		}
-	}
 }
 
 // TemplateEnrichmentData contains pre-fetched enrichment data for template rendering.

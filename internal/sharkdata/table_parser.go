@@ -93,17 +93,7 @@ func headerMatches(cells, header []string) bool {
 func findMarkdownTable(md []byte, header []string) ([][]string, error) {
 	lines := strings.Split(string(md), "\n")
 
-	headerIdx := -1
-	for i, line := range lines {
-		cells, ok := splitTableRow(line)
-		if !ok {
-			continue
-		}
-		if headerMatches(cells, header) {
-			headerIdx = i
-			break
-		}
-	}
+	headerIdx := findTableHeaderIndex(lines, header)
 	if headerIdx == -1 {
 		return nil, fmt.Errorf("%w: header %v", ErrTableNotFound, header)
 	}
@@ -126,6 +116,18 @@ func findMarkdownTable(md []byte, header []string) ([][]string, error) {
 		return nil, fmt.Errorf("%w: header %v", ErrTableEmpty, header)
 	}
 	return rows, nil
+}
+
+// findTableHeaderIndex returns the index of the first line whose cells equal
+// header exactly, or -1.
+func findTableHeaderIndex(lines, header []string) int {
+	for i, line := range lines {
+		cells, ok := splitTableRow(line)
+		if ok && headerMatches(cells, header) {
+			return i
+		}
+	}
+	return -1
 }
 
 // extractHeadingSection returns the byte range of md starting at the first
@@ -180,7 +182,7 @@ var interactionMapHeader = []string{
 // Contracts table into one InteractionRow per I-## entry. This is the
 // registry table (producer/consumer/shape-source/payload/style) — it is a
 // different shape from architecture.md's per-interaction "## I-0X ..."
-// sections, which ParseI05FieldList reads instead.
+// sections.
 //
 // A row with one or more blank cells is still returned: validating field
 // completeness is CheckInteractionMapCompleteness's job (T-E34-F08-011), not
@@ -222,36 +224,6 @@ func splitConsumerList(cell string) []string {
 		}
 	}
 	return out
-}
-
-// ---------------------------------------------------------------------------
-// AC-T2: I-05 field-list parser
-// ---------------------------------------------------------------------------
-
-var fieldTypeContractHeader = []string{"Field", "Type", "Contract"}
-
-// ParseI05FieldList parses the I-05 CanonicalAdoptionManifest v1 field list
-// out of architecture.md's "## I-05 CanonicalAdoptionManifest v1" section
-// into an ordered field-name slice (backticks stripped). Scoping to the I-05
-// heading matters: I-01 through I-04 each carry their own
-// "| Field | Type | Contract |" table, so an unscoped table search could
-// silently return the wrong section's fields.
-func ParseI05FieldList(architectureMD []byte) ([]string, error) {
-	section, err := extractHeadingSection(architectureMD, "I-05")
-	if err != nil {
-		return nil, fmt.Errorf("parse I-05 field list: %w", err)
-	}
-
-	rows, err := findMarkdownTable(section, fieldTypeContractHeader)
-	if err != nil {
-		return nil, fmt.Errorf("parse I-05 field list: %w", err)
-	}
-
-	fields := make([]string, 0, len(rows))
-	for _, cells := range rows {
-		fields = append(fields, strings.Trim(cells[0], "`"))
-	}
-	return fields, nil
 }
 
 // ---------------------------------------------------------------------------

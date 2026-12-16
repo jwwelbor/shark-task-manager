@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
-	"github.com/jwwelbor/shark-task-manager/internal/integration"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -115,12 +114,6 @@ type FeatureService struct {
 	cascadeEpicRepo    CascadeEpicRepo
 	cascadeHistQuerier ParentReopenHistoryQuerier
 	cascadeHistTx      EntityHistoryTxRecorder
-
-	// integrationNoteRecorder is optional — nil disables both RegisterRun's
-	// first-head registration note and the durable failure-visibility note
-	// recordIntegrationEventForTerminalTransition writes on a genuine
-	// integration-capture persistence failure (T-E34-F08-008 UAT rework).
-	integrationNoteRecorder integration.NoteRecorder
 }
 
 // NewFeatureService creates a new FeatureService.
@@ -231,19 +224,6 @@ func (s *FeatureService) SetCascadeDeps(db txBeginner, er CascadeEpicRepo, hq Pa
 // cascadeEnabled returns true iff all four cascade dependencies are non-nil.
 func (s *FeatureService) cascadeEnabled() bool {
 	return s.cascadeDB != nil && s.cascadeEpicRepo != nil && s.cascadeHistQuerier != nil && s.cascadeHistTx != nil
-}
-
-// SetIntegrationNoteRecorder wires the note recorder
-// recordIntegrationEventForTerminalTransition uses for RegisterRun's
-// first-head registration note and, on a genuine integration-capture
-// persistence failure, a durable `review-finding` note on the epic
-// (T-E34-F08-008 UAT rework, Finding 2: a swallowed failure must be
-// surfaced, not merely logged). Normally *services.NoteService, which
-// satisfies integration.NoteRecorder structurally. Optional: nil disables
-// RegisterRun's first-head call and the failure-visibility note;
-// RecordEvent/UpdateCandidate wiring is unaffected.
-func (s *FeatureService) SetIntegrationNoteRecorder(recorder integration.NoteRecorder) {
-	s.integrationNoteRecorder = recorder
 }
 
 // cascadeDepsBundle packages the cascade dependencies into the cascadeDeps struct.

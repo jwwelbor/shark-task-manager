@@ -734,60 +734,7 @@ func TestE34F02DemoScriptBundle_TC003_TC004_TC005_TC006_TC007(t *testing.T) {
 		"template": readEmbeddedString(t, "skills/demo-script/context/demo-script-template.md"),
 	}
 
-	for name, want := range map[string][]string{
-		"manifest": {
-			"name: demo-script",
-			"ownership: canonical",
-		},
-		"index": {
-			"`demo-script`",
-			"Portable, evidence-based demo scenario maps",
-		},
-		"skill": {
-			"name: demo-script",
-			"E34-interaction-map.md#i-01-readiness-evidence-shape",
-			"TC-I-01-READINESS-SYMMETRY",
-			"E34-F03",
-			"E34-F02",
-			"assessor_verdict",
-			"owner_decision",
-			"open_conditions",
-			"gate_mode",
-			"activation_owner",
-			"closure_key",
-			"counterpart_status",
-			"review_basis",
-			"demonstrability_disposition",
-			"contract-only",
-			"pending-integration",
-			"override-accept",
-			"and risk. Do not treat an override as demonstrated delivery.",
-			"Demonstrated now",
-			"Not demonstrated / pending integration",
-			"Accepted risks and overrides",
-			"Do not invent commands, credentials, deployments, endpoints, or proof.",
-			"deduplication and user confirmation",
-		},
-		"template": {
-			"Stakeholder value",
-			"Source requirement or acceptance criterion",
-			"Prerequisites and demo data",
-			"Presenter actions",
-			"Expected observable result",
-			"Evidence type and path",
-			"Evidence environment and date",
-			"Acceptance/readiness classification",
-			"Reset or recovery instructions",
-			"Known limitations",
-			"UI capture or recording",
-			"CLI transcript",
-			"API request/response plus resulting state",
-			"SDK runnable example",
-			"Pipeline artifact or data",
-			"Infrastructure health or metric evidence",
-			"Background trigger/log/result evidence",
-		},
-	} {
+	for name, want := range e34F02DemoScriptBundleWantForTest() {
 		t.Run(name, func(t *testing.T) {
 			for _, expected := range want {
 				assert.Contains(t, files[name], expected)
@@ -834,46 +781,7 @@ func TestE34F04QuestionManagementBundle_TC001_TC005(t *testing.T) {
 		"skill":    readEmbeddedString(t, "skills/question-management/SKILL.md"),
 	}
 
-	for name, want := range map[string][]string{
-		"manifest": {"name: question-management", "ownership: canonical"},
-		"index":    {"`question-management`", "durable Question lifecycle"},
-		"skill": {
-			"name: question-management",
-			"materiality test",
-			"non-material",
-			"deduplication",
-			"Search Questions for the decision phrase",
-			"shark question create",
-			"shark question configure-workflow",
-			"shark related-docs add",
-			"shark link Q### <entity-key>",
-			"--type=question_blocks",
-			"before adding a block",
-			"Shark Attack",
-			"solution-walkthrough",
-			"owns Question creation",
-			"local_clarification",
-			"feature_change",
-			"product_decision",
-			"architecture_decision",
-			"follow_up_work",
-			"no_lasting_consequence",
-			"Do not put credentials",
-			"rendered prompts",
-			"full transcripts",
-			"unbounded chat history",
-			"shark claim Q### --by=<current-responder> --json",
-			"shark question respond Q### --session=<session-id>",
-			"--responder=<current-responder>",
-			"--summary=\"<bounded response>\"",
-			"--evidence-pointer=<durable-record-path>",
-			"shark release Q### --session=<session-id>",
-			"shark question resolve Q### --resolution-owner=<resolution-owner>",
-			"--resolution-kind=<resolution-kind>",
-			"--resolution-pointer=<durable-record-path>",
-			"--resolution-kind=no_lasting_consequence",
-		},
-	} {
+	for name, want := range e34F04QuestionManagementBundleWantForTest() {
 		t.Run(name, func(t *testing.T) {
 			for _, expected := range want {
 				assert.Contains(t, files[name], expected)
@@ -1097,11 +1005,6 @@ var e34F08PreexistingAnchorPhraseAllowlist = map[string]bool{
 // decisions in scope, pointing at those features' own workflow files rather
 // than restating their content (AC-T1).
 func TestI03I04ConsumptionReferencePresent(t *testing.T) {
-	const (
-		i03Marker = "skills/quality/workflows/defect-class-sweep.md"
-		i04Marker = "skills/quality/workflows/state-space-coverage.md"
-	)
-
 	files := []string{
 		"prompts/feature/code_review.md",
 		"prompts/feature/qa.md",
@@ -1109,61 +1012,7 @@ func TestI03I04ConsumptionReferencePresent(t *testing.T) {
 	}
 
 	for _, rel := range files {
-		content := readEmbeddedString(t, rel)
-		paragraphs := strings.Split(content, "\n\n")
-
-		// AC-T1 requires ONE paragraph naming both shapes — locate it rather
-		// than checking the whole file, so a future edit that scatters "I-03"
-		// and "I-04" across unrelated sections (or drops the paragraph while
-		// leaving a stray mention) fails here instead of passing.
-		var consumptionParagraph string
-		for _, p := range paragraphs {
-			if strings.Contains(p, "I-03") && strings.Contains(p, "I-04") {
-				consumptionParagraph = p
-				break
-			}
-		}
-		require.NotEmpty(t, consumptionParagraph,
-			"%s must contain one paragraph naming both I-03 and I-04 (AC-T1)", rel)
-
-		assert.Contains(t, consumptionParagraph, "DefectClassSweep",
-			"%s's I-03/I-04 paragraph must name DefectClassSweep", rel)
-		assert.Contains(t, consumptionParagraph, "ChangeImpactSet",
-			"%s's I-03/I-04 paragraph must name ChangeImpactSet", rel)
-		assert.Contains(t, consumptionParagraph, i03Marker,
-			"%s's I-03/I-04 paragraph must point at the canonical I-03 workflow file, not restate it", rel)
-		assert.Contains(t, consumptionParagraph, i04Marker,
-			"%s's I-03/I-04 paragraph must point at the canonical I-04 workflow file, not restate it", rel)
-
-		// The I-04 reference must be a bare pointer (mirrors E34-F07's own
-		// TC-002/TC-003/TC-006 structural check) — no restated procedure, no
-		// enumerated-list shape, bounded word count.
-		assertBareStateSpaceReference(t, rel, content)
-
-		// Negative case: the new paragraph itself must never restate either
-		// workflow's procedure — no allowlist exception applies inside it.
-		for _, phrase := range e34F08I03I04AnchorPhrases {
-			assert.NotContains(t, consumptionParagraph, phrase,
-				"%s's I-03/I-04 paragraph restates %q — reference the owning workflow file instead of restating its procedure",
-				rel, phrase)
-		}
-
-		// Outside the paragraph, the full enumeration must also be absent,
-		// except the two phrases E34-F06 already wired in elsewhere in this
-		// file as legitimate specific-section pointers.
-		for _, p := range paragraphs {
-			if p == consumptionParagraph {
-				continue
-			}
-			for _, phrase := range e34F08I03I04AnchorPhrases {
-				if e34F08PreexistingAnchorPhraseAllowlist[phrase] {
-					continue
-				}
-				assert.NotContains(t, p, phrase,
-					"%s contains %q outside the I-03/I-04 paragraph — a procedural anchor phrase owned by defect-class-sweep.md/state-space-coverage.md must not be restated",
-					rel, phrase)
-			}
-		}
+		assertI03I04ConsumptionForFileForTest(t, rel)
 	}
 }
 
@@ -1244,61 +1093,19 @@ func TestIntegrationReviewNonSupersessionSentencePresent(t *testing.T) {
 		"epic/integration_review.md must contain REQ-F-006's non-supersession sentence verbatim")
 }
 
-func TestIntegrationReviewUsesCandidateLevelPathDigests(t *testing.T) {
+// TestIntegrationReviewReadsBaseCommitDiff pins the review's evidence source:
+// the DB-backed {{.base_commit}} placeholder and a plain git diff, never the
+// retired .shark/integration sidecar, `shark integration` commands, or the
+// I-05 adoption_manifest envelope field that gateresult rejects.
+func TestIntegrationReviewReadsBaseCommitDiff(t *testing.T) {
 	content := readEmbeddedString(t, "prompts/epic/integration_review.md")
-	assert.Contains(t, content, "candidate's `tracked_path_digests` and `untracked_path_digests`",
-		"integration review must inspect the candidate-level path digests populated by steady-state capture")
-	assert.Contains(t, content, "event-level tracked/untracked paths present in a backfill-seeded run",
-		"integration review must retain backfill event-path evidence alongside candidate-level digests")
-}
-
-func TestIntegrationReviewProvidesLegacyCandidateMigration(t *testing.T) {
-	content := readEmbeddedString(t, "prompts/epic/integration_review.md")
-	assert.Contains(t, content, "shark integration migrate-candidate",
-		"integration review must provide the explicit migration for registered legacy candidates")
-	assert.Contains(t, content, "already-registered legacy candidate",
-		"integration review must distinguish candidate migration from pre-execution backfill")
-}
-
-// TestIntegrationReviewAdoptionManifestFieldListMatchesArchitecture is
-// TC-I-05-ADOPTION-MANIFEST (AC-T4): epic/integration_review.md's own
-// `adoption_manifest` field table must list exactly architecture.md's 8 I-05
-// CanonicalAdoptionManifest v1 fields. Both sides are parsed through the same
-// ParseI05FieldList parser (T-E34-F08-001) rather than hand-copying the
-// 8-field list into this test as a literal, so an architecture.md table edit
-// is caught here too (test-plan.md's own instruction for this TC).
-func TestIntegrationReviewAdoptionManifestFieldListMatchesArchitecture(t *testing.T) {
-	repoRoot := findRepoRootForTableParserTest(t)
-	archPath := filepath.Join(repoRoot, "docs", "plan", "E34-prompt-and-skill-improvements", "architecture.md")
-	archData, err := os.ReadFile(archPath)
-	require.NoError(t, err, "real architecture.md must exist")
-
-	wantFields, err := ParseI05FieldList(archData)
-	require.NoError(t, err)
-	require.Len(t, wantFields, 8, "architecture.md's I-05 section defines exactly 8 fields")
-
-	promptContent := readEmbeddedString(t, "prompts/epic/integration_review.md")
-	gotFields, err := ParseI05FieldList([]byte(promptContent))
-	require.NoError(t, err, "epic/integration_review.md must declare its own '## I-05 ...' adoption_manifest field table")
-
-	assert.ElementsMatch(t, wantFields, gotFields,
-		"adoption_manifest field list in epic/integration_review.md must match architecture.md's I-05 CanonicalAdoptionManifest v1 table exactly (a dropped or added field must fail here)")
-
-	// Structural nesting check (negative case per test-plan.md: a prompt that
-	// nests adoption_manifest as a top-level sibling of the outer worker-control
-	// envelope instead of inside gate_result must fail this test). A loose
-	// document-wide conjunction of tokens (adoption_manifest/gate_result/
-	// sibling/remediation_sweeps/change_impacts appearing ANYWHERE in the file)
-	// would still pass a prompt that placed adoption_manifest at the outer
-	// envelope, because those tokens also appear in the PRODUCE field list a
-	// few lines above — so this asserts the single literal clause that ties
-	// them together in one place, mirroring TC-012's exact-phrase idiom.
-	// Counter-factual: rewording this clause to nest adoption_manifest at the
-	// outer envelope (e.g. "a new sibling field of the outer envelope") makes
-	// this assertion fail, proving it actually checks the nesting claim.
-	assert.Contains(t, promptContent,
-		"a new sibling array field alongside `remediation_sweeps`/`change_impacts` inside this same `gate_result` object",
-		"epic/integration_review.md must document adoption_manifest as a sibling of remediation_sweeps/change_impacts nested inside gate_result, not restated at the outer envelope level")
+	assert.Contains(t, content, "git diff {{.base_commit}}..HEAD")
+	assert.Contains(t, content, "shark list {{.id}} --json")
+	assert.Contains(t, content, "unrelated interleaved trunk commit",
+		"the disposition rule for unrelated interleaved commits must survive")
+	for _, retired := range []string{".shark/integration", "shark integration", "I-05", "adoption_manifest", "integration_capture"} {
+		assert.NotContains(t, content, retired, "retired integration sidecar reference")
+	}
 }
 
 // interactionMapRealFixtureRows loads the real, current E34-interaction-map.md
@@ -1360,29 +1167,7 @@ func TestInteractionMapCompleteness(t *testing.T) {
 	}
 
 	t.Run("missing_field_subtests", func(t *testing.T) {
-		cases := []struct {
-			name      string
-			mutate    func(r InteractionRow) InteractionRow
-			wantField string
-		}{
-			{"producer", func(r InteractionRow) InteractionRow { r.Producer = ""; return r }, "producer"},
-			{"consumer", func(r InteractionRow) InteractionRow { r.Consumers = nil; return r }, "consumer"},
-			{"shape-source", func(r InteractionRow) InteractionRow { r.ShapeSource = ""; return r }, "shape-source"},
-			{"payload", func(r InteractionRow) InteractionRow { r.Payload = ""; return r }, "payload"},
-			{"style", func(r InteractionRow) InteractionRow { r.Style = ""; return r }, "style"},
-		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				row := tc.mutate(completeRow)
-				errs := CheckInteractionMapCompleteness([]InteractionRow{row}, []byte(interactionMapCompletenessFixtureArch))
-				require.Len(t, errs, 1, "expected exactly one completeness error; got: %v", errs)
-				assert.True(t, errors.Is(errs[0], ErrInteractionRowFieldMissing),
-					"missing %s must be reported as ErrInteractionRowFieldMissing; got: %v", tc.wantField, errs[0])
-				assert.Contains(t, errs[0].Error(), tc.wantField, "error must name the missing field")
-				assert.Contains(t, errs[0].Error(), row.ID, "error must name the row")
-			})
-		}
+		assertInteractionMapMissingFieldCasesForTest(t, completeRow, interactionMapCompletenessFixtureArch)
 	})
 
 	t.Run("unresolved_anchor_is_distinct_from_missing_field", func(t *testing.T) {

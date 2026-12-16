@@ -46,7 +46,7 @@ var reworkMatrix = []reworkCase{
 	{"epic", "design", "fail", "research", legacyRole, "design research"},
 	{"epic", "design", "needs_refinement", "refinement", legacyRole, "design refinement research"},
 	{"epic", "decomposition", "fail", "design", legacyRole, "decomposition design"},
-	{"epic", "integration_review", "fail", "active", legacyRole, "integration_review"},
+	{"epic", "integration_review", "fail", "active", gateRole, "integration_review"},
 	{"feature", "assessment", "fail", "draft", legacyRole, "assessment"},
 	{"feature", "research", "fail", "assessment", legacyRole, "research assessment"},
 	{"feature", "specification", "fail", "research", gateRole, "specification research"},

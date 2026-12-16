@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"time"
 
@@ -13,18 +12,12 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/bug"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/changecard"
-	claimrepo "github.com/jwwelbor/shark-task-manager/internal/repository/claim"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/entitydoc"
-	"github.com/jwwelbor/shark-task-manager/internal/repository/entityrel"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/idea"
 	repnote "github.com/jwwelbor/shark-task-manager/internal/repository/note"
 	sprintrepo "github.com/jwwelbor/shark-task-manager/internal/repository/sprint"
-	tagrepo "github.com/jwwelbor/shark-task-manager/internal/repository/tag"
-	techdebtrepo "github.com/jwwelbor/shark-task-manager/internal/repository/techdebt"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
-	"github.com/jwwelbor/shark-task-manager/internal/taskcreation"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
-	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 func applyTemplateConfig(projectRoot string) {
@@ -385,230 +378,16 @@ type ServiceContainer struct {
 func WireServices(db *repository.DB, projectRoot string) *ServiceContainer {
 	applyTemplateConfig(projectRoot)
 
-	// Step 1: Initialize workflow service (shared dependency)
-	workflowSvc := workflow.NewService(projectRoot)
-
-	// Step 2: Construct repositories (data access layer)
-	taskRepo := repository.NewTaskRepository(db)
-	questionRepo := repository.NewQuestionRepository(db)
-	featureRepo := repository.NewFeatureRepository(db)
-	epicRepo := repository.NewEpicRepository(db)
-	techDebtRepo := techdebtrepo.NewTechDebtRepository(db)
-	noteRepo := repository.NewEntityNoteRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db) //nolint:staticcheck // Deprecated: will migrate to EntityHistoryRepository
-
-	// Step 2b: Construct taskcreation.Creator for task file creation
-	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
-	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)
-	renderer := templates.NewRenderer(templates.NewLoader("")) // use embedded templates
-	creatorSvc := taskcreation.NewCreator(db, keygen, validator, renderer, taskRepo, historyRepo, epicRepo, featureRepo, projectRoot, workflowSvc)
-
-	// Step 3: Construct EntityService and EntityRegistry (shared infrastructure)
-	entitySvc := services.NewEntityService(workflowSvc)
-	entitySvc.SetNoteRepo(noteRepo) // Wire rejection note creation into EntityService
-	registry := services.NewEntityRegistry()
-	registry.Register(models.EntityTypeEpic, services.NewEpicRepositoryAdapter(epicRepo))
-	registry.Register(models.EntityTypeFeature, services.NewFeatureRepositoryAdapter(featureRepo))
-	registry.Register(models.EntityTypeTask, services.NewTaskRepositoryAdapter(taskRepo))
-	registry.Register(models.EntityTypeQuestion, services.NewQuestionRepositoryAdapter(questionRepo))
-	bugRepoAdapter := repository.NewBugRepository(db)
-	registry.Register(models.EntityTypeBug, services.NewBugRepositoryAdapter(bugRepoAdapter))
-	changeCardRepoAdapter := repository.NewChangeCardRepository(db)
-	registry.Register(models.EntityTypeChange, services.NewChangeCardRepositoryAdapter(changeCardRepoAdapter))
-	registry.Register(models.EntityTypeTechDebt, services.NewTechDebtRepositoryAdapter(techDebtRepo))
-
-	// Step 3b: Construct EntityHistoryRepository for polymorphic history recording
-	entityHistoryRepo := repository.NewEntityHistoryRepository(db)
-	entitySvc.SetHistoryRepo(entityHistoryRepo)
-	entitySvc.SetAdvanceGuard(loadAdvanceGuardConfig(projectRoot), repository.NewAdvanceGuardRepository(db))
-
-	// Step 3c: Construct the shared TagService once and inject it into every
-	// entity service. Mirrors the CLI accessor so both entry points behave
-	// identically for create-with-tag, attach/detach, and tag_required_for
-	// enforcement. Empty-stub fallback disables enforcement if config load fails.
-	tagEnforcementCfg := loadTagEnforcementConfig(projectRoot)
-	tagGate := loadMaintainerGate(projectRoot)
-	tagSvc := services.NewTagService(
-		tagrepo.NewTagRepository(db),
-		tagrepo.NewEntityTagRepository(db),
-		tagGate,
-		tagEnforcementCfg,
-	)
-	searchRepo := repository.NewSearchRepository(db)
-	aggregateCoordinator := services.NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), workflowSvc)
-
-	// Step 4: Construct entity-specific services
-	taskService := services.NewTaskService(taskRepo, entitySvc, creatorSvc)
-	questionService, err := services.NewQuestionService(questionRepo)
-	if err != nil {
-		panic(fmt.Sprintf("failed to create QuestionService: %v", err))
-	}
-	questionService.SetHistoryRepo(entityHistoryRepo)
-	questionService.SetSearchIndexer(searchRepo)
-	questionService.SetClaimReader(services.NewClaimService(claimrepo.NewRepository(db), loadClaimTTL(projectRoot)))
-	questionService.SetFocusedReadDependencies(entityrel.NewEntityRelationshipRepository(db), registry)
-	questionService.SetEntityTransitioner(entitySvc, registry.MustGetRepository(models.EntityTypeQuestion))
-	questionService.SetProjectRoot(projectRoot)
-	taskService.SetEntityHistoryRepo(entityHistoryRepo)
-	taskService.SetTagService(tagSvc)
-	taskService.SetSearchIndexer(searchRepo)
-	taskService.SetAggregateMutationCoordinator(aggregateCoordinator)
-
-	featureService := services.NewFeatureService(
-		featureRepo, entitySvc,
-		registry.MustGetRepository(models.EntityTypeFeature),
-		taskRepo, epicRepo,
-	)
-	featureService.SetEntityHistoryRepo(entityHistoryRepo)
-	featureService.SetTagService(tagSvc)
-	featureService.SetSearchIndexer(searchRepo)
-	featureService.SetAggregateMutationCoordinator(aggregateCoordinator)
-
-	// Wire FeatureService into TaskService for auto-reopen behavior
-	taskService.SetFeatureService(featureService)
-
-	// Wire cascade reopen dependencies
-	taskService.SetCascadeDeps(db, featureRepo, epicRepo, entityHistoryRepo, entityHistoryRepo)
-	featureService.SetCascadeDeps(db, epicRepo, entityHistoryRepo, entityHistoryRepo)
-
-	epicService := services.NewEpicService(
-		epicRepo,
-		entitySvc,
-		registry.MustGetRepository(models.EntityTypeEpic),
-		featureRepo,
-		taskRepo,
-	)
-	epicService.SetTagService(tagSvc)
-	epicService.SetSearchIndexer(searchRepo)
-	epicService.SetAggregateMutationCoordinator(aggregateCoordinator)
-
-	analyticsSvc := services.NewEpicAnalyticsService(epicRepo, taskRepo, workflowSvc.ForLevel(workflow.LevelTask).GetStatusesByPhase("blocked"))
-	analyticsSvc.SetFeatureWorkflow(workflowSvc.ForLevel(workflow.LevelFeature))
-	epicService.SetAnalyticsService(analyticsSvc)
-
-	bugService := services.NewBugService(
-		bugRepoAdapter,
-		entitySvc,
-		registry.MustGetRepository(models.EntityTypeBug),
-		epicRepo, featureRepo, taskRepo,
-		projectRoot,
-		tagSvc,
-	)
-	bugService.SetSearchIndexer(searchRepo)
-
-	changeCardService := services.NewChangeCardService(
-		changeCardRepoAdapter,
-		entitySvc,
-		registry.MustGetRepository(models.EntityTypeChange),
-		epicRepo, featureRepo,
-		projectRoot,
-	)
-	changeCardService.SetTagService(tagSvc)
-	changeCardService.SetSearchIndexer(searchRepo)
-
-	noteService, err := services.NewNoteService(noteRepo, registry)
-	if err != nil {
-		panic(fmt.Sprintf("failed to create NoteService: %v", err))
-	}
-	noteService.SetSearchIndexer(searchRepo)
-
-	// T-E34-F08-008 UAT rework: wire the same note recorder the CLI accessor
-	// wires (internal/cli/service_accessors.go's GetFeatureService) so the
-	// viewer's mutation API — a second production caller of
-	// FeatureService.TransitionStatus, via MutationService below — gets the
-	// same RegisterRun first-head registration and failure-visibility
-	// behavior, not a silently-nil-recorder variant of the same call site.
-	featureService.SetIntegrationNoteRecorder(noteService)
-
-	contextService, err := services.NewContextService(registry)
-	if err != nil {
-		panic(fmt.Sprintf("failed to create ContextService: %v", err))
-	}
-	resumeService, err := services.NewResumeService(epicRepo, featureRepo, taskRepo, noteRepo, registry)
-	if err != nil {
-		panic(fmt.Sprintf("failed to create ResumeService: %v", err))
-	}
-
-	// Step 5: Construct EntityRelationshipService for use by ViewerService.
-	entityRelRepo := entityrel.NewEntityRelationshipRepository(db)
-	entityRelSvc := services.NewEntityRelationshipService(entityRelRepo, taskRepo)
-
-	// Step 5a: Construct SprintService and SprintAnalyticsService for Sprint-mode viewer data.
-	sprintRepo := sprintrepo.NewSprintRepository(db)
-	sprintAnalyticsRepo := sprintrepo.NewSprintAnalyticsRepository(db)
-	sprintSvc := services.NewSprintService(sprintRepo, workflowSvc, sprintRepo, sprintRepo, nil, db)
-	sprintAnalyticsSvc := services.NewSprintAnalyticsService(&sprintAnalyticsAdapter{repo: sprintAnalyticsRepo}, sprintRepo)
-	sprintAnalyticsSvc.SetWorkflow(workflowSvc)
-
-	// Step 5b: Construct ViewerService for the read-only dashboard API.
-	viewerService := services.NewViewerService(
-		epicRepo,
-		featureRepo,
-		taskRepo,
-		bugRepoAdapter,
-		changeCardRepoAdapter,
-		entityHistoryRepo,
-		workflowSvc,
-		nil, // statusCalc: optional, not required for current viewer endpoints
-		projectRoot,
-		entityRelSvc,
-		registry,
-	)
-	viewerService.WithEntityDocRepo(&entityDocAdapter{repo: entitydoc.NewEntityDocumentRepository(db)})
-	viewerService.WithIdeaRepo(&ideaAdapter{repo: idea.NewIdeaRepository(db)})
-	viewerService.WithBugListRepo(&bugListAdapter{
-		repo:             bugRepoAdapter,
-		terminalStatuses: workflowSvc.ForLevel(workflow.LevelBug).GetTerminalStatuses(),
-	})
-	viewerService.WithChangeCardListRepo(&changeCardListAdapter{
-		repo:             changeCardRepoAdapter,
-		terminalStatuses: workflowSvc.ForLevel(workflow.LevelChange).GetTerminalStatuses(),
-	})
-	viewerService.WithTechDebtRepo(techDebtRepo)
-	viewerService.WithQuestionRepo(questionRepo)
-	viewerService.WithNoteRepo(repnote.NewEntityNoteRepository(db))
-	viewerService.WithDocByEntityRepo(entitydoc.NewEntityDocumentRepository(db))
-	viewerService.WithSprintService(sprintSvc)
-	viewerService.WithSprintAnalyticsService(sprintAnalyticsSvc)
-	viewerService.WithBrowsableFolders(loadBrowsableFoldersConfig(projectRoot))
-	// Wire tag service for decoration and filtering (REQ-F-015, T-E28-F06-002).
-	// REQ-F-014: MaintainerGate is NOT passed to ViewerService (defense-in-depth).
-	viewerService.WithTagService(tagSvc)
-
-	// Step 5c: Construct MutationService for the viewer mutation API.
-	mutationService := viewerapi.NewMutationService(
-		epicService,
-		featureService,
-		taskService,
-		noteService,
-		entityRelSvc,
-		viewerapi.NewRegistryEntityResolver(registry),
-	)
-
-	// Step 6: Construct EditService for the file-write endpoint.
-	editService := services.NewEditService(projectRoot)
-
-	// Step 7: Construct SearchService with TagService wired for tag post-filter
-	// (REQ-F-011, spec §2.8.3). tagSvc is passed as the second argument so that
-	// --tag filtering works on the search path.
-	searchService := services.NewSearchService(searchRepo, tagSvc)
-
-	return &ServiceContainer{
-		TaskService:       taskService,
-		FeatureService:    featureService,
-		EpicService:       epicService,
-		BugService:        bugService,
-		ChangeCardService: changeCardService,
-		NoteService:       noteService,
-		ContextService:    contextService,
-		ResumeService:     resumeService,
-		ViewerService:     viewerService,
-		MutationService:   mutationService,
-		EditSvc:           editService,
-		TagService:        tagSvc,
-		SearchService:     searchService,
-		QuestionService:   questionService,
-	}
+	d := newWireDeps(db, projectRoot)
+	c := &ServiceContainer{TagService: d.tagSvc}
+	d.wireTaskAndQuestion(c)
+	d.wireFeature(c)
+	d.wireEpic(c)
+	d.wireBugAndChangeCard(c)
+	d.wireNoteContextResume(c)
+	d.wireViewer(c)
+	d.wireEditAndSearch(c)
+	return c
 }
 
 func loadAdvanceGuardConfig(projectRoot string) config.AdvanceGuardConfig {

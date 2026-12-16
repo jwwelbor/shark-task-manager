@@ -47,17 +47,30 @@ func TestResolveNextBlockedCandidatePausesBeforeDispatchWork_TC305(t *testing.T)
 	if err != nil {
 		t.Fatalf("resolveNext(blocked) error = %v", err)
 	}
+	assertCompactBlockedPause(t, got)
+	if placeholderCalls != 0 || actionCalls != 0 {
+		t.Fatalf("blocked next placeholder/action calls = %d/%d, want 0/0", placeholderCalls, actionCalls)
+	}
+}
+
+// assertCompactBlockedPause checks a blocked keyed next returns the compact
+// I-03 pause handoff and leaks no dispatch fields.
+func assertCompactBlockedPause(t *testing.T, got NextResponse) {
+	t.Helper()
 	if got.Action != action.ActionPause || got.EntityKey != "E39-F03" || got.Status != "active" {
 		t.Fatalf("resolveNext(blocked) = %#v, want compact pause", got)
 	}
 	if got.QuestionBlock == nil || *got.QuestionBlock != (services.QuestionBlock{QuestionKey: "Q001", Summary: "Choose the release", ResolutionOwner: "owner", CurrentResponder: "alice"}) {
 		t.Fatalf("question_block = %#v, want I-03 handoff", got.QuestionBlock)
 	}
+	assertNoDispatchFields(t, got)
+}
+
+// assertNoDispatchFields checks a blocked next carries no dispatch payload.
+func assertNoDispatchFields(t *testing.T, got NextResponse) {
+	t.Helper()
 	if got.AgentType != "" || got.Provider != "" || got.Model != "" || got.Effort != "" || got.Prompt != "" {
 		t.Fatalf("blocked next leaked dispatch fields: %#v", got)
-	}
-	if placeholderCalls != 0 || actionCalls != 0 {
-		t.Fatalf("blocked next placeholder/action calls = %d/%d, want 0/0", placeholderCalls, actionCalls)
 	}
 }
 
@@ -105,7 +118,6 @@ func TestResolveNextPropagatesQuestionBlockerCheckError(t *testing.T) {
 // TC-306: a blocked child is parked, not a cascade result. Keyed next must
 // continue to an unlinked live sibling without changing the parent.
 func TestResolveNextCascadeFallsThroughBlockedChild_TC306(t *testing.T) {
-	stubNoEpicIntegrationCapture(t)
 	originalDescribe := planDescribeDispatchableChildren
 	defer func() { planDescribeDispatchableChildren = originalDescribe }()
 	planDescribeDispatchableChildren = func(_ context.Context, entityType, key string) (services.PlanHierarchyChildrenState, error) {
@@ -158,7 +170,6 @@ func TestResolveNextCascadeFallsThroughBlockedChild_TC306(t *testing.T) {
 // attributed to the Question, or the parent would falsely imply that answering
 // it unblocks the whole cascade.
 func TestResolveNextCascadeMixedPauseDoesNotRetainQuestionBlock_TD053(t *testing.T) {
-	stubNoEpicIntegrationCapture(t)
 	originalDescribe := planDescribeDispatchableChildren
 	defer func() { planDescribeDispatchableChildren = originalDescribe }()
 	planDescribeDispatchableChildren = func(_ context.Context, entityType, key string) (services.PlanHierarchyChildrenState, error) {
@@ -211,7 +222,6 @@ func TestResolveNextCascadeMixedPauseDoesNotRetainQuestionBlock_TD053(t *testing
 }
 
 func TestResolveNextCascadeAllQuestionBlockedRetainsFirstQuestionBlock_TD053(t *testing.T) {
-	stubNoEpicIntegrationCapture(t)
 	originalDescribe := planDescribeDispatchableChildren
 	defer func() { planDescribeDispatchableChildren = originalDescribe }()
 	planDescribeDispatchableChildren = func(_ context.Context, entityType, key string) (services.PlanHierarchyChildrenState, error) {
