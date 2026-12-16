@@ -254,13 +254,8 @@ func TestTC002_X08StdoutPurity(t *testing.T) {
 		var violations []string
 		for _, name := range e40I03RunSourceFiles(t, commandsDir) {
 			safe := ""
-			switch name {
-			case "run.go":
+			if name == "run.go" {
 				safe = "outputRunResult"
-			case "run_apply_result.go":
-				// This explicit option prints environment assignments for the
-				// launching shell; it is not the JSON run-result stdout path.
-				safe = "runTrackerLedgerSetup"
 			}
 			violations = append(violations, e40I03FindStdoutWriteViolations(t, filepath.Join(commandsDir, name), safe)...)
 		}
