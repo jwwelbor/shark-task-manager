@@ -20,22 +20,12 @@ type reworkCase struct {
 const legacyRole, gateRole = legacyRouteRework, "route_rework"
 
 var reworkMatrix = []reworkCase{
-	{"bug", "plan_review", "fail", "repair_plan", gateRole, "plan_review repair_plan"},
-	{"bug", "plan_review", "replan", "repair_plan", gateRole, "plan_review repair_plan"},
-	{"bug", "plan_review", "needs_research", "research", gateRole, "plan_review research repair_plan"},
-	{"bug", "repair_plan", "needs_research", "research", gateRole, "repair_plan research"},
-	{"bug", "development", "replan", "repair_plan", gateRole, "development repair_plan plan_review"},
-	{"bug", "development", "review_plan", "plan_review", gateRole, "development plan_review"},
-	{"bug", "development", "needs_research", "research", gateRole, "development research repair_plan plan_review"},
+	{"bug", "development", "needs_research", "research", gateRole, "development research"},
 	{"bug", "code_review", "fail", "development", gateRole, "code_review development"},
-	{"bug", "code_review", "replan", "repair_plan", gateRole, "code_review repair_plan plan_review development"},
-	{"bug", "code_review", "review_plan", "plan_review", gateRole, "code_review plan_review development"},
-	{"bug", "code_review", "needs_research", "research", gateRole, "code_review research repair_plan plan_review development"},
+	{"bug", "code_review", "needs_research", "research", gateRole, "code_review research development"},
 	{"bug", "qa", "fail", "development", gateRole, "qa development code_review"},
-	{"bug", "qa", "replan", "repair_plan", gateRole, "qa repair_plan plan_review development code_review"},
 	{"bug", "qa", "review_code", "code_review", gateRole, "qa code_review"},
-	{"bug", "qa", "review_plan", "plan_review", gateRole, "qa plan_review development code_review"},
-	{"bug", "qa", "needs_research", "research", gateRole, "qa research repair_plan plan_review development code_review"},
+	{"bug", "qa", "needs_research", "research", gateRole, "qa research development code_review"},
 	{"change", "research", "fail", "draft", legacyRole, "research"},
 	{"change", "development", "fail", "draft", gateRole, "development research"},
 	{"change", "code_review", "fail", "development", gateRole, "code_review development"},
@@ -65,10 +55,10 @@ var reworkMatrix = []reworkCase{
 // AC-003). They pause before the next launch instead of running the cycle
 // again. Legacy routes keep their behavior (REQ-NF-002).
 var goalPhaseReworks = map[string]bool{
-	"bug development replan": true, "bug development review_plan": true, "bug development needs_research": true,
-	"bug code_review replan": true, "bug code_review review_plan": true, "bug code_review needs_research": true,
-	"bug qa replan": true, "bug qa review_plan": true, "bug qa needs_research": true,
-	"change development fail": true, "feature specification fail": true,
+	"bug development needs_research": true,
+	"bug code_review needs_research": true,
+	"bug qa needs_research":          true,
+	"change development fail":        true, "feature specification fail": true,
 	"tech_debt triaged fail": true, "tech_debt in_progress fail": true,
 }
 
@@ -77,9 +67,7 @@ var goalPhaseReworks = map[string]bool{
 var reworkBaselineTuples = map[string]string{
 	"bug code_review":         "tech-lead|anthropic|opus||quality",
 	"bug development":         "developer|anthropic|sonnet||debugging,test-driven-development",
-	"bug plan_review":         "tech-lead|anthropic|opus||",
 	"bug qa":                  "qa|anthropic|sonnet||quality",
-	"bug repair_plan":         "architect|anthropic|sonnet||",
 	"bug research":            "researcher|anthropic|haiku||research",
 	"change code_review":      "tech-lead|anthropic|opus||quality",
 	"change development":      "developer|anthropic|sonnet||implementation",

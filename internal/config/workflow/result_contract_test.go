@@ -162,8 +162,7 @@ func TestValidateResultContracts_NonRouteBasedConfigIsNoOp(t *testing.T) {
 // Go-constructed Step{} literal. A missing/incorrect json tag would silently
 // leave these fields at their zero value here even though a Go-only test
 // would never catch it.
-func TestParseWorkflowYAML_ResultContractAndOutcomeRoles(t *testing.T) {
-	yamlSrc := `
+const resultContractSampleYAML = `
 version: "1.0"
 start: draft
 steps:
@@ -199,7 +198,9 @@ steps:
     primary: true
     prompt: epic/completed.md
 `
-	cfg, err := ParseWorkflowYAMLBytes([]byte(yamlSrc), "test.yaml")
+
+func TestParseWorkflowYAML_ResultContractAndOutcomeRoles(t *testing.T) {
+	cfg, err := ParseWorkflowYAMLBytes([]byte(resultContractSampleYAML), "test.yaml")
 	if err != nil {
 		t.Fatalf("failed to parse workflow YAML: %v", err)
 	}
@@ -237,16 +238,16 @@ func TestBugRepairRoutesClassifyReworkWithoutMisclassifyingForwardProgress(t *te
 		from, to string
 		backward bool
 	}{
-		{"repair_plan", "research", true},
-		{"plan_review", "research", true},
-		{"plan_review", "repair_plan", true},
-		{"development", "plan_review", true},
+		{"development", "research", true},
 		{"code_review", "research", true},
-		{"qa", "plan_review", true},
+		{"code_review", "development", true},
+		{"qa", "code_review", true},
+		{"qa", "development", true},
+		{"qa", "research", true},
 		{"draft", "research", false},
-		{"research", "repair_plan", false},
-		{"repair_plan", "plan_review", false},
-		{"plan_review", "development", false},
+		{"research", "development", false},
+		{"development", "code_review", false},
+		{"code_review", "qa", false},
 		{"development", "development", false},
 	}
 	for _, tc := range cases {

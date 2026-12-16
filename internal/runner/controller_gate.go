@@ -283,12 +283,3 @@ func (c *RunController) stopsRun(entityType, fromStatus, toStatus string, hold b
 	}
 	return c.sameStatus(entityType, fromStatus, toStatus)
 }
-
-// bugReviewGate reports whether the dispatch is a bug code-review gate that
-// records tracker attempts in the parent-owned run ledger.
-func (c *RunController) bugReviewGate(opts RunOptions, currentStatus string) bool {
-	if opts.EntityType != "bug" || c.gateIngest == nil || c.gateIngest.Coordinator == nil {
-		return false
-	}
-	return strings.EqualFold(c.workflowSvc.ForLevel("bug").NormalizeStatus(currentStatus), "code_review")
-}

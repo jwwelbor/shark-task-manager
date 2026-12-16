@@ -22,7 +22,7 @@ func TestResolveBacklogStatus_UsesEntityLevelWorkflow(t *testing.T) {
 		{"feature", "specification", "SPC"},
 		{"feature", "task_generation", "TGN"},
 		{"task", "development", "DEV"},
-		{"bug", "repair_plan", "PLN"},
+		{"bug", "qa", "QA"},
 		{"change", "code_review", "CRV"},
 		{"change_card", "research", "RSR"},
 		{"tech_debt", "resolved", "CMP"},

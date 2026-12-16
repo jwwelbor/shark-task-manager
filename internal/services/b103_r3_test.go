@@ -98,7 +98,7 @@ func TestB103_A10_HistoryMarkersNeverSentToClient(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newParkedFixture(shippedRoot(), workflow.LevelBug, "research", "blocked")
 			f.reader.past = []*models.EntityHistory{resumeRow(1, tc.from, tc.to)}
-			err := f.exit("repair_plan", TransitionOptions{})
+			err := f.exit("development", TransitionOptions{})
 			marked := requireRejected(t, err)
 			require.ErrorIs(t, err, ErrParkingResumeUnresolved)
 			assert.Contains(t, err.Error(), tc.marker)

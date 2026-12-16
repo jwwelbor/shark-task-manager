@@ -258,8 +258,6 @@ Codex route separately.
 | entity_type | status | agent_type | requested_provider | requested_model | host_worker_class | selected_provider | selected_model | mapping_ref |
 |---|---|---|---|---|---|---|---|---|
 | bug | research | researcher | anthropic | haiku | codex-cli | openai | catalog-qualified model confirmed by selected CLI | B077-default-bug-anthropic-codex-v1 |
-| bug | repair_plan | architect | anthropic | sonnet | codex-cli | openai | catalog-qualified model confirmed by selected CLI | B077-default-bug-anthropic-codex-v1 |
-| bug | plan_review | tech-lead | anthropic | opus | codex-cli | openai | catalog-qualified model confirmed by selected CLI | B077-default-bug-anthropic-codex-v1 |
 | bug | development | developer | anthropic | sonnet | codex-cli | openai | catalog-qualified model confirmed by selected CLI | B077-default-bug-anthropic-codex-v1 |
 | bug | code_review | tech-lead | anthropic | opus | codex-cli | openai | catalog-qualified model confirmed by selected CLI | B077-default-bug-anthropic-codex-v1 |
 | bug | qa | qa | anthropic | sonnet | codex-cli | openai | catalog-qualified model confirmed by selected CLI | B077-default-bug-anthropic-codex-v1 |
@@ -271,7 +269,7 @@ stages, personas, Anthropic models, or an empty model. The mapping fixes the
 selected provider and host class, but never pins a Codex model ID. Before claim,
 resolve the selected Codex executable and use that same binary, selected
 working directory, profile, and environment to perform app-server
-initialization followed by `config/read`. Treat the configured model as a preference. For the six mapped tuples,
+initialization followed by `config/read`. Treat the configured model as a preference. For the four mapped tuples,
 enumerate the same executable's visible `model/list` catalog through the final
 page and compare complete descriptions and supported efforts. Prefer a qualified
 configured model, then a qualified catalog default, then the first qualifying

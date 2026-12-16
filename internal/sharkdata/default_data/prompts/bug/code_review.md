@@ -1,11 +1,11 @@
 {{template "_resume_preamble" .}}
 {{template "advance_preamble" .}}
 
-Review bug {{.id}} against the accepted repair plan, research, coverage index and all unaccepted predecessor changes. Bind review evidence to the complete candidate and plan revision. Before advancing an in-flight bug, inspect existing evidence and return to the earliest step with missing or invalid evidence; preserve code and history. Verify the parent-supplied approved snapshot and digest; a clean older checkout may retain an earlier plan, while a new material plan change requires review. Review the plan's single coverage index, which maps each obligation to its authoritative source, production caller or boundary, planned change, required assertions, and links to a separate mutable evidence record. Do not change the plan while reviewing its revision. {{template "_bug_repair_contract" .}}
+Review bug {{.id}} against its bug description, research report, and all unaccepted predecessor changes. Before advancing an in-flight bug, inspect existing evidence and return to the earliest step with missing or invalid evidence; preserve code and history. {{template "_bug_repair_contract" .}}
 
 Review the working tree and history directly from Git (see READ step 4 below). A raw blocker must be refuted with evidence or downgraded with an evidence-based reason. If evidence refutes the blocking concern and leaves only a stylistic preference, preserve the original concern, evidence and report-only no-action disposition; do not run triage or write to Shark for that finding. A surviving substantive finding, including a substantive downgrade, follows normal triage through the host's procedure and permits only PASS-WITH-TRIAGE. An incomplete review cannot pass.
 
-Use review_plan for a valid plan whose approval is missing or stale; use needs_research for a causal contradiction, replan for a design omission, fail for a coding defect, and blocked for unavailable external evidence. Retain every finding; route to the earliest invalidated stage. For route_rework outcomes leave kickbacks empty.
+Use needs_research for a causal contradiction, fail for a coding defect, and blocked for unavailable external evidence. Retain every finding; route to the earliest invalidated stage. For route_rework outcomes leave kickbacks empty.
 
 {{template "_code_review_process_body" .}}
 

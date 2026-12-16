@@ -14,10 +14,8 @@ MAPPING = "B077-default-bug-anthropic-codex-v1"
 POLICY = "codex-catalog-description-v1"
 TUPLES = {
     "research": ("researcher", "haiku"),
-    "repair_plan": ("architect", "sonnet"),
     "development": ("developer", "sonnet"),
     "qa": ("qa", "sonnet"),
-    "plan_review": ("tech-lead", "opus"),
     "code_review": ("tech-lead", "opus"),
 }
 CAPABILITIES = {

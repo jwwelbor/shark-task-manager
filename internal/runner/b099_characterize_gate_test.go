@@ -2,18 +2,13 @@ package runner
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
-	"github.com/jwwelbor/shark-task-manager/internal/trackerattempts"
 )
 
 const b099Envelope = `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
@@ -82,40 +77,4 @@ func TestB099_P6_PromptFailures(t *testing.T) {
 		outcome: "failed", final: "development", phase: "prompt_assembly", errText: errB099.Error(),
 	})
 	assert.Empty(t, input.Instruction, "nothing may be dispatched")
-}
-
-// P6: a measured bug code review hands the worker the tracker attempt ledger,
-// and fails before dispatch when the ledger cannot be created.
-func TestB099_P6_TrackerAttemptLedger(t *testing.T) {
-	const runID = "run-b099-ledger"
-	for _, planted := range []bool{false, true} {
-		t.Run(map[bool]string{false: "environment", true: "failure"}[planted], func(t *testing.T) {
-			root := t.TempDir()
-			runDir, err := gaterun.RunDir(root, gateStageRunID(runID, b099Key, 1))
-			require.NoError(t, err)
-			ledger := filepath.Join(runDir, trackerattempts.LedgerName)
-			want := b099Want{outcome: "completed", final: "code_review", completed: 1, stages: 1}
-			if planted {
-				require.NoError(t, os.MkdirAll(runDir, 0o700))
-				require.NoError(t, os.WriteFile(ledger, nil, 0o600))
-				want = b099Want{outcome: "failed", final: "code_review", phase: "tracker_attempt_ledger", errText: "tracker attempt ledger"}
-			}
-			var input DispatchInput
-			transitioner := &b099Transitioner{reads: []b099Read{b099Status("code_review", "qa"), b099Status("code_review")}}
-			deps := b099Deps(transitioner, b099Actions(map[string]string{"code_review": config.ActionSpawnAgent}))
-			deps.GateIngest = &GateIngestDeps{Coordinator: newFakeCoordinator(b099Key)}
-			deps.Dispatchers = b099Capture(&input)
-
-			b099Run(t, deps, RunOptions{EntityType: "bug", ProjectRoot: root, RunID: runID}, want)
-
-			if planted {
-				assert.Empty(t, input.Instruction, "nothing may be dispatched")
-				return
-			}
-			assert.Equal(t, []string{
-				trackerattempts.EnvLog + "=" + ledger,
-				trackerattempts.EnvRun + "=" + gateStageRunID(runID, b099Key, 1),
-			}, input.Env)
-		})
-	}
 }

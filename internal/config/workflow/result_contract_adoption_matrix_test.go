@@ -9,7 +9,7 @@ import (
 // 13-entry canonical adoption matrix (T-E34-F05-005), including epic
 // `integration_review`.
 var canonicalAdoptionMatrix = map[string][]string{
-	"bug":      {"repair_plan", "plan_review", "development", "code_review", "qa"},
+	"bug":      {"development", "code_review", "qa"},
 	"epic":     {"feature_review", "integration_review"},
 	"feature":  {"specification", "test_planning", "task_review", "code_review", "qa", "approval"},
 	"techDebt": {"triaged", "in_progress"},

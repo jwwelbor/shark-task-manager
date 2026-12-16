@@ -290,7 +290,7 @@ class RiderCLI(RiderFixture):
                     self.assertEqual(model, receipt["selected_model"])
                     self.assertEqual(["read", "catalog", "read", "exec"] if mapped else ["read", "exec"], [c["method"] for c in calls])
                     current = json.loads((self.directory/"current").read_text())
-                    self.assertEqual("repair_plan", json.loads(self.shark("get", "B001", "--json").stdout)["status"])
+                    self.assertEqual("development", json.loads(self.shark("get", "B001", "--json").stdout)["status"])
                     with sqlite3.connect(self.work / "shark-tasks.db") as db:
                         actor = db.execute("select changed_by from entity_history order by id desc limit 1").fetchone()[0]
                     self.assertEqual("researcher@openai/" + model, actor)

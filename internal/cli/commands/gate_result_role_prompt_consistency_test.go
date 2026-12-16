@@ -46,8 +46,6 @@ var gateResultRoleLineRe = regexp.MustCompile("(?:outcome's role is|fail's)\\s+`
 // — its correctness was verified by hand during the sweep.
 func TestGateResultV1PromptRoleMatchesWorkflowOutcomeRole(t *testing.T) {
 	cases := []gateRoleCase{
-		{"bug repair_plan", configworkflow.DefaultBugWorkflow(), "repair_plan", "bug/repair_plan.md"},
-		{"bug plan_review", configworkflow.DefaultBugWorkflow(), "plan_review", "bug/plan_review.md"},
 		{"bug development", configworkflow.DefaultBugWorkflow(), "development", "bug/development.md"},
 		{"bug code_review", configworkflow.DefaultBugWorkflow(), "code_review", "bug/code_review.md"},
 		{"bug qa", configworkflow.DefaultBugWorkflow(), "qa", "bug/qa.md"},

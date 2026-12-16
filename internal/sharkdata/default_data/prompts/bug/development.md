@@ -3,11 +3,11 @@
 
 Fix bug {{.id}}: "{{.title}}".
 
-Read the research report, accepted repair plan and approval, authoritative decisions, prior findings, affected production callers and coverage index before evaluating any existing fix. Existing code must satisfy the same obligations and exit gate as new work. Before advancing an in-flight bug, inspect existing evidence and return to the earliest step with missing or invalid evidence; preserve code and history. Verify the parent-supplied approved snapshot and digest; a clean older checkout may retain an earlier plan, while a new material plan change requires review. Maintain current evidence in the separately linked evidence record without editing the approved plan. The plan contains the single coverage index: obligation, authoritative source, production caller or boundary, planned change, required assertions, and links to a separate mutable evidence record. {{template "_bug_repair_contract" .}}
+Read the research report, authoritative decisions, prior findings, and affected production callers before evaluating any existing fix. Existing code must satisfy the same obligations and exit gate as new work. Before advancing an in-flight bug, inspect existing evidence and return to the earliest step with missing or invalid evidence; preserve code and history. {{template "_bug_repair_contract" .}}
 
 {{template "_bug_decision_sources" .}}
 
-Check each applicable decision constraint against the approved coverage index before evaluating new, existing, and resumed fixes. Record the assertion and observed result for each applicable constraint in the linked evidence record. Return `replan` when an omitted or changed constraint requires a material plan update, even if the regression tests and project quality gate pass.
+Check each applicable decision constraint before evaluating new, existing, and resumed fixes. Record the assertion and observed result for each applicable constraint in outer `evidence[]`.
 
 Apply `skills/quality/workflows/defect-class-sweep.md` (if the bundle is not extracted, read it with `shark skill get quality workflows/defect-class-sweep.md`) to rejection defect classes, preserving valid dispositions and existing retry policy.
 
@@ -46,13 +46,13 @@ Resolve each limit as the Craft Rubric below directs, and write within the resol
 If you doubt that a refactor this rule requires is safe, consult the architect: do not leave the overage in place, and do not record a limit exception yourself. Recommend `blocked` and name the file, the unit, the limit and its source label, the measured value, the refactor you considered and the safety concern in `gate_result.no_kickback_reason`.
 
 Step 3 — QUALITY GATE (MANDATORY):
-Before any full quality-suite command, read the accepted `bug_review_baseline` evidence from the repair plan and run:
+Before any full quality-suite command, determine the base commit (`git merge-base HEAD main` or the parent-supplied base commit) and run:
 
 ```bash
-make check-file-length BASELINE=<full accepted baseline commit>
+make check-file-length BASELINE=<base commit>
 ```
 
-Run it in the selected bug worktree. The default candidate is the complete worktree, including staged, unstaged, and untracked Go source files. Preserve its output. If the command fails or cannot run, recommend the configured `fail` outcome with the bounded diagnostic, baseline and candidate tree identity; do not start the full suite or any review dispatch. The native parent repeats the check before admitting a development result to code review and records `deterministic_check` evidence.
+Run it in the selected bug worktree. The default candidate is the complete worktree, including staged, unstaged, and untracked Go source files. Preserve its output. If the command fails or cannot run, recommend the configured `fail` outcome with the bounded diagnostic, baseline and candidate tree identity; do not start the full suite or any review dispatch.
 
 The precheck covers changed Go source and test files. It fails if a new file exceeds the Craft Rubric file-length limit, an existing file crosses that limit, or a file already over the limit grows. An over-limit file that stays the same length or shrinks passes the precheck. The Craft Rubric’s edited-code rule still applies to every file you edit. Run the full quality gate after the precheck passes.
 
@@ -80,19 +80,10 @@ EXIT GATE:
 {{include: skills/test-driven-development/SKILL.md}}
 
 SUMMARY LINE: Begin `gate_result.summary` with the line `ACs verified: <ids>; red-first: <n>/<m>; commit: <sha>`. Write `none` when there are no AC IDs, `0/0` when no TC changes behavior, and `none` when there is no commit.
-Put the per-AC evidence walk, the limit source labels and the self-review record in outer `evidence[]` entries of kind `ac_evidence`, `limit_measurement` and `self_review` respectively: one entry per AC ID or record, each with `kind`, `pointer` (the test, check or file) and `summary`. These entries go alongside the required entries shown below, on a success outcome too, and never use `plan_review_report` or a kind beginning `bug_`. `gate_result.summary` holds only the summary line and the verdict, within its 1000-byte cap.
+Put the per-AC evidence walk, the limit source labels and the self-review record in outer `evidence[]` entries of kind `ac_evidence`, `limit_measurement` and `self_review` respectively: one entry per AC ID or record, each with `kind`, `pointer` (the test, check or file) and `summary`. These entries go in outer `evidence[]` on a success outcome too. `gate_result.summary` holds only the summary line and the verdict, within its 1000-byte cap.
 
-DECISION: pass only when the accepted plan, coverage obligations, and exit gate are satisfied. Use review_plan for a valid plan whose approval is missing or stale; use needs_research for changed diagnosis, replan for a material plan update, fail for implementation rework, and blocked for unavailable external evidence, a missing quality gate, an architect consultation or unclear requirements. For route_rework outcomes leave kickbacks empty, keep the summary concise, and retain findings in the structured findings. The parent owns transitions.
+DECISION: pass only when the exit gate is satisfied. Use needs_research for changed diagnosis, fail for implementation rework, and blocked for unavailable external evidence, a missing quality gate, an architect consultation or unclear requirements. For route_rework outcomes leave kickbacks empty, keep the summary concise, and retain findings in the structured findings. The parent owns transitions.
 
 The fail outcome's role is `route_rework`.
 
 {{template "_gate_result_directive" .}}
-
-REQUIRED OUTER EVIDENCE for a success outcome of this step (this replaces the empty array shown above; replace every `<...>` placeholder, and copy parent-supplied approved entries exactly):
-
-```
-  "evidence": [
-    {"kind": "bug_repair_plan", "pointer": "<project-relative plan file>", "summary": "sha256:<hex digest of the plan>"},
-    {"kind": "bug_review_baseline", "pointer": "<full commit hash of the plan's review baseline>"}
-  ]
-```

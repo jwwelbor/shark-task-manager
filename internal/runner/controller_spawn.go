@@ -181,14 +181,6 @@ func (c *RunController) dispatchAgent(ctx context.Context, stage spawnStage, dis
 	})
 
 	run := dispatched{}
-	if c.bugReviewGate(stage.opts, stage.status) {
-		env, envErr := trackerAttemptEnv(stage.opts.ProjectRoot, gateStageRunID(stage.opts.RunID, stage.key, stage.stageN))
-		if envErr != nil {
-			stage.fail(ctx, "tracker_attempt_ledger", envErr.Error())
-			return dispatched{}, false
-		}
-		input.Env = append(input.Env, env...)
-	}
 	run.started = time.Now()
 	result, err := dispatcher.Dispatch(ctx, input)
 	if err != nil {

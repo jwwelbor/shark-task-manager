@@ -72,7 +72,7 @@ func validateGateRouteSeparation(req GateIngestRequest) error {
 
 func bugEvidenceGate(gate string) bool {
 	switch gate {
-	case "repair_plan", "plan_review", "development", "code_review", "qa":
+	case "development", "code_review", "qa":
 		return true
 	default:
 		return false

@@ -1,9 +1,9 @@
 {{template "_resume_preamble" .}}
 {{template "advance_preamble" .}}
 
-Verify bug {{.id}} against its accepted plan, coverage index and reviewed candidate. Execute production-caller scenarios and boundary and preservation assertions; source review alone is insufficient. Confirm candidate and plan evidence are current. Before advancing an in-flight bug, inspect existing evidence and return to the earliest step with missing or invalid evidence; preserve code and history. Verify the parent-supplied approved snapshot and digest; a clean older checkout may retain an earlier plan, while a new material plan change requires review. Review the plan's single coverage index, which maps each obligation to its authoritative source, production caller or boundary, planned change, required assertions, and links to a separate mutable evidence record. Do not change the plan while reviewing its revision. {{template "_bug_repair_contract" .}}
+Verify bug {{.id}} against its bug description, research report, and reviewed candidate. Execute production-caller scenarios and boundary and preservation assertions; source review alone is insufficient. Confirm candidate evidence is current. Before advancing an in-flight bug, inspect existing evidence and return to the earliest step with missing or invalid evidence; preserve code and history. {{template "_bug_repair_contract" .}}
 
-Use review_code when current code-review evidence is missing or stale but the plan and implementation remain valid; use review_plan for a valid plan whose approval is missing or stale; use needs_research for causal contradictions, replan for plan defects, fail for implementation defects, and blocked for unavailable external evidence. Retain every finding and route to the earliest invalidated stage. For route_rework outcomes leave kickbacks empty.
+Use review_code when current code-review evidence is missing or stale but the implementation remains valid; use needs_research for causal contradictions, fail for implementation defects, and blocked for unavailable external evidence. Retain every finding and route to the earliest invalidated stage. For route_rework outcomes leave kickbacks empty.
 
 {{template "_qa_process_body" .}}
 

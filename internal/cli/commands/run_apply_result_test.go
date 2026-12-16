@@ -507,13 +507,11 @@ func TestResolveApplyResultWorkflowService_ScopesToEntityLevel(t *testing.T) {
 // structured ingestion used by the parent, with the lease retained for rework.
 func TestBugReworkOutcomesUseDispatchedRoutesAndKeepParentLease(t *testing.T) {
 	cases := []struct{ stage, outcome, target string }{
-		{"repair_plan", "needs_research", "research"},
-		{"plan_review", "needs_research", "research"},
-		{"plan_review", "replan", "repair_plan"},
+		{"development", "needs_research", "research"},
+		{"code_review", "needs_research", "research"},
 		{"code_review", "fail", "development"},
-		{"development", "review_plan", "plan_review"},
-		{"code_review", "review_plan", "plan_review"},
-		{"qa", "review_plan", "plan_review"},
+		{"qa", "needs_research", "research"},
+		{"qa", "fail", "development"},
 		{"qa", "review_code", "code_review"},
 	}
 	for _, tc := range cases {

@@ -92,7 +92,7 @@ func newTestEntityService(t *testing.T) *EntityService {
 }
 
 func TestBugTransitionRejectsChangedSourceWithoutAdvanceGuard(t *testing.T) {
-	for _, tc := range []struct{ target, concurrent string }{{"development", "plan_review"}, {"repair_plan", "research"}} {
+	for _, tc := range []struct{ target, concurrent string }{{"code_review", "research"}, {"development", "research"}} {
 		t.Run(tc.concurrent, func(t *testing.T) {
 			live := "qa"
 			repo := &mockEntityRepo{
@@ -189,57 +189,13 @@ func TestEntityService_ReviewReworkUsesConfiguredTerminalRouteAndParentLease(t *
 }
 
 func TestEntityService_ReviewReworkRejectsAssertionAndLeaseBeforeChildWrite(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		target     string
-		leaseErr   error
-		wantErr    error
-		wantVerify bool
-		question   *QuestionBlock
-	}{
+	for _, tc := range []reviewReworkRejectionCase{
 		{name: "mismatched assertion", target: "blocked", wantErr: ErrReviewReworkTargetMismatch},
 		{name: "parent lease lost", target: "development", leaseErr: errors.New("claim expired"), wantErr: ErrReviewReworkLeaseUnauthorized, wantVerify: true},
 		{name: "Question hold", target: "development", question: &QuestionBlock{QuestionKey: "Q001"}, wantErr: ErrReviewReworkQuestionBlocked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := test.NewIsolatedTestDB(t)
-			tx, err := db.Begin()
-			require.NoError(t, err)
-			defer tx.Rollback()
-
-			currentStatus := "completed"
-			updated := false
-			repo := &mockEntityRepo{
-				getByKeyFn: func(context.Context, string) (models.Entity, error) {
-					return &models.Task{BaseEntity: models.BaseEntity{ID: 42, Key: "T-E01-F01-001"}, Status: models.TaskStatus(currentStatus)}, nil
-				},
-				updateStatusIfCurrentFn: func(_ context.Context, _ int64, expected, target string) (bool, error) {
-					updated = true
-					if currentStatus != expected {
-						return false, nil
-					}
-					currentStatus = target
-					return true, nil
-				},
-			}
-			verified := false
-			verifier := parentLeaseTxVerifierFunc(func(context.Context, *sql.Tx, models.EntityType, string, string) error {
-				verified = true
-				return tc.leaseErr
-			})
-			parent := ParentLeaseAuthority{EntityType: models.EntityTypeFeature, EntityKey: "E01-F01", SessionID: "parent-session"}
-			svc := NewEntityService(workflow.NewService("")).ForLevel(workflow.LevelTask)
-			svc.SetReviewReworkQuestionBlocker(reviewReworkQuestionBlockerFunc(func(_ context.Context, gotTx *sql.Tx, _ models.EntityType, _ string, _ int64) (*QuestionBlock, error) {
-				require.Same(t, tx, gotTx)
-				return tc.question, nil
-			}))
-			_, err = svc.TransitionReviewReworkWithTx(context.Background(), tx, repo, models.EntityTypeTask,
-				"T-E01-F01-001", "fail", tc.target, TransitionOptions{Reason: "review found rework"},
-				SimpleTransitionFeatures(), nil, parent, verifier)
-			require.ErrorIs(t, err, tc.wantErr)
-			require.Equal(t, tc.wantVerify, verified)
-			require.False(t, updated, "rejected review rework must not write the child")
-			require.Equal(t, "completed", currentStatus)
+			assertReviewReworkRejectionCase(t, tc)
 		})
 	}
 }
@@ -806,47 +762,7 @@ func newTestEntityServiceForBackward(t *testing.T) *EntityService {
 
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, ".sharkconfig.json")
-
-	configJSON := `{
-		"epic_workflow": {
-			"status_flow_version": "1.0",
-			"require_rejection_reason": true,
-			"status_flow": {
-				"draft": ["active"],
-				"active": ["draft", "completed", "archived"],
-				"completed": ["archived"],
-				"archived": []
-			},
-			"status_metadata": {
-				"draft": {
-					"color": "gray",
-					"description": "Epic created",
-					"phase": "planning"
-				},
-				"active": {
-					"color": "blue",
-					"description": "Epic in progress",
-					"phase": "development"
-				},
-				"completed": {
-					"color": "green",
-					"description": "All features complete",
-					"phase": "done"
-				},
-				"archived": {
-					"color": "gray",
-					"description": "Epic archived",
-					"phase": "done"
-				}
-			},
-			"special_statuses": {
-				"_start_": ["draft"],
-				"_complete_": ["completed", "archived"]
-			}
-		}
-	}`
-
-	if err := os.WriteFile(configPath, []byte(configJSON), 0644); err != nil {
+	if err := os.WriteFile(configPath, []byte(backwardTestEpicConfigJSON), 0644); err != nil {
 		t.Fatalf("failed to write test config: %v", err)
 	}
 
@@ -905,29 +821,7 @@ func TestEntityService_TransitionStatus_CreatesHistory(t *testing.T) {
 	if len(recorder.created) != 1 {
 		t.Fatalf("expected 1 history record, got %d", len(recorder.created))
 	}
-
-	h := recorder.created[0]
-	if h.EntityType != models.EntityTypeFeature {
-		t.Errorf("expected entity_type 'feature', got %q", h.EntityType)
-	}
-	if h.EntityID != 42 {
-		t.Errorf("expected entity_id 42, got %d", h.EntityID)
-	}
-	if h.FromStatus == nil || *h.FromStatus != "draft" {
-		t.Errorf("expected from_status 'draft', got %v", h.FromStatus)
-	}
-	if h.ToStatus == "" {
-		t.Error("expected non-empty to_status")
-	}
-	if h.ChangedBy == nil || *h.ChangedBy != "agent-ba" {
-		t.Errorf("expected changed_by 'agent-ba', got %v", h.ChangedBy)
-	}
-	if h.Forced {
-		t.Error("expected forced=false")
-	}
-	if h.ChangedAt.IsZero() {
-		t.Error("expected non-zero changed_at")
-	}
+	assertTransitionHistoryRecord(t, recorder.created[0])
 }
 
 func TestEntityService_TransitionStatus_NoHistoryRepo(t *testing.T) {
@@ -1215,24 +1109,7 @@ func TestEntityService_RejectionNote_ErrorIsNotSilentlyDiscarded(t *testing.T) {
 		t.Error("expected CreateRejectionNote to be called for a backward transition with reason")
 	}
 
-	// B006 regression: the error must be logged, not silently discarded.
-	var found bool
-	handler.mu.Lock()
-	for _, r := range handler.records {
-		if r.Level == slog.LevelWarn {
-			r.Attrs(func(a slog.Attr) bool {
-				if a.Key == "error" {
-					found = true
-					return false
-				}
-				return true
-			})
-		}
-	}
-	handler.mu.Unlock()
-	if !found {
-		t.Error("B006 regression: rejection note error was silently discarded (not logged via slog.Warn with 'error' attribute)")
-	}
+	assertSlogWarnHasErrorAttr(t, handler)
 }
 
 // TestEntityService_RejectionNote_SuccessDoesNotAffectTransition verifies the happy path:

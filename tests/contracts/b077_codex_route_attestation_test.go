@@ -163,7 +163,7 @@ func TestB077CodexFallbackCoversEveryAnthropicBugWorkflowStage(t *testing.T) {
 			assert.Equal(t, "b077-default-bug-anthropic-codex-v1", strings.ToLower(row["mapping_ref"]))
 		})
 	}
-	require.Equal(t, 6, spawnableAnthropicStages, "test must cover all current Anthropic bug workflow stages")
+	require.Equal(t, 4, spawnableAnthropicStages, "test must cover all current Anthropic bug workflow stages")
 	require.Len(t, mappings, spawnableAnthropicStages, "fallback table must cover only the Anthropic spawn stages")
 }
 

@@ -92,7 +92,7 @@ func TestB091ParkedStatusSetUnchanged(t *testing.T) {
 		p.place(key, "development")
 		p.place(key, "blocked")
 	}
-	for _, target := range []string{"development", "repair_plan", "plan_review", "research"} {
+	for _, target := range []string{"development", "research"} {
 		repark()
 		p.ok("status", "set", key, target, "--reason", "operator choice")
 		require.Equal(t, target, p.status(key))

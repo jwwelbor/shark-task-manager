@@ -285,8 +285,8 @@ func harnessOverrideFromFlags(cmd *cobra.Command) (services.HarnessIdentity, err
 }
 
 func validateNextWorkdir(ctx context.Context, entityType, workdir string) error {
-	bugPlanWorkflow := entityType == "bug" && cli.GetWorkflowService().ForLevel("bug").GetWorkflow().GetResultContract("plan_review") == configworkflow.ResultContractGateResultV1
-	if workdir != "" || bugPlanWorkflow {
+	bugGateWorkflow := entityType == "bug" && cli.GetWorkflowService().ForLevel("bug").GetWorkflow().GetResultContract("development") == configworkflow.ResultContractGateResultV1
+	if workdir != "" || bugGateWorkflow {
 		if entityType != "bug" {
 			return fmt.Errorf("--workdir is only supported for bug dispatch")
 		}

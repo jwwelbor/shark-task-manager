@@ -53,8 +53,7 @@ func extractExitCode(err error, fallback int) int {
 	return n
 }
 
-func main() {
-	// Build a descriptive version string for dev builds
+func buildVersionString() string {
 	version := Version
 	if version == "dev" && (BuildDate != "" || GitCommit != "") {
 		version = "dev"
@@ -65,49 +64,50 @@ func main() {
 			version += fmt.Sprintf(" built %s", BuildDate)
 		}
 	}
+	return version
+}
 
-	cli.SetVersion(version)
-	cli.RecordTrackerAttempt(os.Args[1:])
-
-	if err := cli.RootCmd.Execute(); err != nil {
-		// Check for FieldNotFoundError (exit code 4)
-		var fieldErr *cli.FieldNotFoundError
-		if errors.As(err, &fieldErr) {
-			if cli.GlobalConfig.JSON {
-				cli.ErrorJSON(cli.CLIError{
-					Code:    cli.ErrCodeNotFound,
-					Message: fieldErr.Error(),
-				})
-			} else {
-				fmt.Fprintln(os.Stderr, "Error:", fieldErr.Error())
-			}
-			os.Exit(4)
-		}
-
-		// Extract embedded exit code (set by handleVocabularyErrorWithSnippet
-		// and handleEntityServiceError via "exit code N: ..." prefix).
-		exitCode := extractExitCode(err, 1)
-
-		// In JSON mode, output structured error to stdout.
+func handleExecuteError(err error) int {
+	var fieldErr *cli.FieldNotFoundError
+	if errors.As(err, &fieldErr) {
 		if cli.GlobalConfig.JSON {
-			var blocked *services.QuestionBlockedError
-			if errors.As(err, &blocked) {
-				cli.ErrorJSON(cli.CLIError{
-					Code:          cli.ErrCodeQuestionBlocked,
-					Message:       blocked.Error(),
-					Entity:        string(blocked.CandidateType),
-					EntityKey:     blocked.CandidateKey,
-					QuestionBlock: blocked.QuestionBlock,
-				})
-				os.Exit(exitCode)
-			}
 			cli.ErrorJSON(cli.CLIError{
-				Code:    cli.ErrCodeCommandError,
-				Message: err.Error(),
+				Code:    cli.ErrCodeNotFound,
+				Message: fieldErr.Error(),
 			})
 		} else {
-			fmt.Fprintln(os.Stderr, "Error:", err)
+			fmt.Fprintln(os.Stderr, "Error:", fieldErr.Error())
 		}
-		os.Exit(exitCode)
+		return 4
+	}
+
+	exitCode := extractExitCode(err, 1)
+	if !cli.GlobalConfig.JSON {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return exitCode
+	}
+	var blocked *services.QuestionBlockedError
+	if errors.As(err, &blocked) {
+		cli.ErrorJSON(cli.CLIError{
+			Code:          cli.ErrCodeQuestionBlocked,
+			Message:       blocked.Error(),
+			Entity:        string(blocked.CandidateType),
+			EntityKey:     blocked.CandidateKey,
+			QuestionBlock: blocked.QuestionBlock,
+		})
+		return exitCode
+	}
+	cli.ErrorJSON(cli.CLIError{
+		Code:    cli.ErrCodeCommandError,
+		Message: err.Error(),
+	})
+	return exitCode
+}
+
+func main() {
+	cli.SetVersion(buildVersionString())
+
+	if err := cli.RootCmd.Execute(); err != nil {
+		os.Exit(handleExecuteError(err))
 	}
 }

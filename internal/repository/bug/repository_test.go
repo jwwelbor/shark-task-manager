@@ -206,16 +206,16 @@ func TestBugRepository_UpdateIfStatusPreservesConcurrentTransition(t *testing.T)
 	ctx := context.Background()
 	repo, cleanup := bugTestSetup(t)
 	defer cleanup()
-	bug := newTestBug("B922", "Original", "plan_review", models.BugSeverityMedium)
+	bug := newTestBug("B922", "Original", "code_review", models.BugSeverityMedium)
 	require.NoError(t, repo.Create(ctx, bug))
-	require.NoError(t, repo.UpdateStatus(ctx, bug.ID, "repair_plan"))
+	require.NoError(t, repo.UpdateStatus(ctx, bug.ID, "development"))
 	bug.Title = "Stale update"
-	updated, err := repo.UpdateIfStatus(ctx, bug, "plan_review")
+	updated, err := repo.UpdateIfStatus(ctx, bug, "code_review")
 	require.NoError(t, err)
 	require.False(t, updated)
 	got, err := repo.GetByKey(ctx, bug.Key)
 	require.NoError(t, err)
-	require.Equal(t, models.BugStatus("repair_plan"), got.Status)
+	require.Equal(t, models.BugStatus("development"), got.Status)
 	require.Equal(t, "Original", got.Title)
 }
 
@@ -371,77 +371,11 @@ func TestBugRepository_List(t *testing.T) {
 		}
 	}()
 
-	t.Run("list all (no filter)", func(t *testing.T) {
-		results, err := repo.List(ctx, nil)
-		if err != nil {
-			t.Fatalf("List(nil) error = %v", err)
-		}
-		// Should have at least our 3 bugs
-		if len(results) < 3 {
-			t.Errorf("List() returned %d bugs, want at least 3", len(results))
-		}
-	})
-
-	t.Run("filter by status reported", func(t *testing.T) {
-		status := models.BugStatus("reported")
-		filters := &BugListFilters{Status: &status}
-		results, err := repo.List(ctx, filters)
-		if err != nil {
-			t.Fatalf("List(status=reported) error = %v", err)
-		}
-		for _, b := range results {
-			if b.Status != "reported" {
-				t.Errorf("List(status=reported) returned bug with status %q", b.Status)
-			}
-		}
-		// Should include both B950 and B952
-		if len(results) < 2 {
-			t.Errorf("List(status=reported) returned %d bugs, want at least 2", len(results))
-		}
-	})
-
-	t.Run("filter by severity critical", func(t *testing.T) {
-		severity := models.BugSeverityCritical
-		filters := &BugListFilters{Severity: &severity}
-		results, err := repo.List(ctx, filters)
-		if err != nil {
-			t.Fatalf("List(severity=critical) error = %v", err)
-		}
-		for _, b := range results {
-			if b.Severity != models.BugSeverityCritical {
-				t.Errorf("List(severity=critical) returned bug with severity %q", b.Severity)
-			}
-		}
-		// Should include B950
-		if len(results) < 1 {
-			t.Errorf("List(severity=critical) returned 0 bugs, want at least 1")
-		}
-	})
-
-	t.Run("filter by status and severity", func(t *testing.T) {
-		status := models.BugStatus("reported")
-		severity := models.BugSeverityCritical
-		filters := &BugListFilters{Status: &status, Severity: &severity}
-		results, err := repo.List(ctx, filters)
-		if err != nil {
-			t.Fatalf("List(status=reported,severity=critical) error = %v", err)
-		}
-		for _, b := range results {
-			if b.Status != "reported" || b.Severity != models.BugSeverityCritical {
-				t.Errorf("List() returned bug with unexpected status=%q severity=%q", b.Status, b.Severity)
-			}
-		}
-	})
-
-	t.Run("empty filter object", func(t *testing.T) {
-		results, err := repo.List(ctx, &BugListFilters{})
-		if err != nil {
-			t.Fatalf("List(&BugListFilters{}) error = %v", err)
-		}
-		if len(results) < 3 {
-			t.Errorf("List(&BugListFilters{}) returned %d bugs, want at least 3", len(results))
-		}
-	})
+	assertBugListAll(t, ctx, repo)
+	assertBugListByStatus(t, ctx, repo)
+	assertBugListBySeverity(t, ctx, repo)
+	assertBugListByStatusAndSeverity(t, ctx, repo)
+	assertBugListEmptyFilter(t, ctx, repo)
 }
 
 // TestBugRepository_List_TerminalStatusFiltering verifies that IncludeTerminal=false
@@ -472,79 +406,9 @@ func TestBugRepository_List_TerminalStatusFiltering(t *testing.T) {
 		_, _ = database.ExecContext(ctx, "DELETE FROM bugs WHERE key IN ('B980','B981','B982','B983')")
 	}()
 
-	t.Run("default terminal statuses exclude resolved and wont_fix", func(t *testing.T) {
-		// IncludeTerminal=false with no TerminalStatuses uses the hardcoded fallback
-		results, err := repo.List(ctx, &BugListFilters{IncludeTerminal: false})
-		if err != nil {
-			t.Fatalf("List() error = %v", err)
-		}
-		for _, b := range results {
-			if b.Key == "B981" || b.Key == "B982" {
-				t.Errorf("List(IncludeTerminal=false) returned terminal bug %s with status %s", b.Key, b.Status)
-			}
-		}
-		// B980 (reported) and B983 (closed) should appear since 'closed' is not in the default list
-		found980, found983 := false, false
-		for _, b := range results {
-			if b.Key == "B980" {
-				found980 = true
-			}
-			if b.Key == "B983" {
-				found983 = true
-			}
-		}
-		if !found980 {
-			t.Error("List(IncludeTerminal=false) should include B980 (reported)")
-		}
-		if !found983 {
-			t.Error("List(IncludeTerminal=false) with default terminals should include B983 (closed is not a default terminal)")
-		}
-	})
-
-	t.Run("custom terminal statuses exclude closed but not resolved", func(t *testing.T) {
-		// Supply a custom terminal set: only 'closed' is terminal
-		results, err := repo.List(ctx, &BugListFilters{
-			IncludeTerminal:  false,
-			TerminalStatuses: []string{"closed"},
-		})
-		if err != nil {
-			t.Fatalf("List() error = %v", err)
-		}
-		for _, b := range results {
-			if b.Key == "B983" {
-				t.Errorf("List(TerminalStatuses=['closed']) returned terminal bug %s with status %s", b.Key, b.Status)
-			}
-		}
-		// resolved, wont_fix, and reported should appear since they are not in the custom terminal set
-		foundResolved := false
-		for _, b := range results {
-			if b.Key == "B981" {
-				foundResolved = true
-			}
-		}
-		if !foundResolved {
-			t.Error("List(TerminalStatuses=['closed']) should include B981 (resolved) because it is not in the custom terminal set")
-		}
-	})
-
-	t.Run("IncludeTerminal=true returns all bugs regardless of TerminalStatuses", func(t *testing.T) {
-		results, err := repo.List(ctx, &BugListFilters{
-			IncludeTerminal:  true,
-			TerminalStatuses: []string{"resolved", "wont_fix", "closed"},
-		})
-		if err != nil {
-			t.Fatalf("List() error = %v", err)
-		}
-		keys := make(map[string]bool)
-		for _, b := range results {
-			keys[b.Key] = true
-		}
-		for _, k := range []string{"B980", "B981", "B982", "B983"} {
-			if !keys[k] {
-				t.Errorf("List(IncludeTerminal=true) should include bug %s", k)
-			}
-		}
-	})
+	assertDefaultTerminalFiltering(t, ctx, repo)
+	assertCustomTerminalFiltering(t, ctx, repo)
+	assertIncludeTerminalAll(t, ctx, repo)
 }
 
 func TestBugRepository_CountByStatus(t *testing.T) {
@@ -696,48 +560,15 @@ func TestBugRepository_SizeRoundTrip(t *testing.T) {
 		_, _ = database.ExecContext(ctx, "DELETE FROM bugs WHERE id = ?", bug.ID)
 	}()
 
-	// Read back and assert Size == 5
-	got, err := repo.GetByKey(ctx, bugKey)
-	if err != nil {
-		t.Fatalf("GetByKey() error = %v", err)
-	}
-	if got.Size == nil {
-		t.Fatal("expected Size to be non-nil after Create")
-	}
-	if *got.Size != 5 {
-		t.Errorf("expected Size=5 after Create, got %d", *got.Size)
-	}
-
-	// Step 2: Update Size = ptr(1)
+	got := assertBugSize(t, ctx, repo, bugKey, "after Create", ptrIntBug(5))
 	got.Size = ptrIntBug(1)
-	err = repo.Update(ctx, got)
-	if err != nil {
+	if err = repo.Update(ctx, got); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
-
-	got2, err := repo.GetByKey(ctx, bugKey)
-	if err != nil {
-		t.Fatalf("GetByKey() after update error = %v", err)
-	}
-	if got2.Size == nil {
-		t.Fatal("expected Size to be non-nil after Update to 1")
-	}
-	if *got2.Size != 1 {
-		t.Errorf("expected Size=1 after update, got %d", *got2.Size)
-	}
-
-	// Step 3: Update Size = nil
+	got2 := assertBugSize(t, ctx, repo, bugKey, "after update", ptrIntBug(1))
 	got2.Size = nil
-	err = repo.Update(ctx, got2)
-	if err != nil {
+	if err = repo.Update(ctx, got2); err != nil {
 		t.Fatalf("Update() to nil error = %v", err)
 	}
-
-	got3, err := repo.GetByKey(ctx, bugKey)
-	if err != nil {
-		t.Fatalf("GetByKey() after nil update error = %v", err)
-	}
-	if got3.Size != nil {
-		t.Errorf("expected Size=nil after clearing, got %v", *got3.Size)
-	}
+	assertBugSize(t, ctx, repo, bugKey, "after nil update", nil)
 }

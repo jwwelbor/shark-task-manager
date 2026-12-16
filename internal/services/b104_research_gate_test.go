@@ -143,7 +143,7 @@ func TestB104_A1_PassTargetStaysGated(t *testing.T) {
 // the target needs the report. A new research target must be added here.
 func b104ShippedGates() map[string]map[string]bool {
 	return map[string]map[string]bool{
-		"bug research":    {"repair_plan": true, "research": false, "blocked": false, "on_hold": false},
+		"bug research":    {"development": true, "research": false, "blocked": false, "on_hold": false},
 		"change research": {"development": true, "draft": false, "blocked": false, "on_hold": false},
 		"epic research":   {"design": true, "refinement": false, "blocked": false, "on_hold": false},
 		"feature research": {"specification": true, "task_generation": true, "assessment": false,

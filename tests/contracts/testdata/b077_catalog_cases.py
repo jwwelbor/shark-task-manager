@@ -33,75 +33,6 @@ class CatalogCases(RiderFixture):
         self.assertFalse((self.directory / "counts").exists())
 
     def approve_fixture_plan(self):
-        def git(*args):
-            return (
-                subprocess.check_output(
-                    [
-                        "git",
-                        "-c",
-                        "user.name=Fixture",
-                        "-c",
-                        "user.email=test@example.invalid",
-                        *args,
-                    ],
-                    cwd=self.work,
-                )
-                .decode()
-                .strip()
-            )
-
-        plan = Path("docs/plan/bugs/B001.repair-plan.md")
-        report = Path("docs/review/plan-review.md")
-        baseline = git("rev-parse", "HEAD")
-        (self.work / plan).write_text("Fixture plan for the isolated route observation.\n")
-        git("add", "-f", str(plan))
-        git("commit", "-qm", "fixture plan")
-        digest = "sha256:" + hashlib.sha256((self.work / plan).read_bytes()).hexdigest()
-        (self.work / report).parent.mkdir(parents=True, exist_ok=True)
-        (self.work / report).write_text(f"plan_path: {plan}\nplan_sha256: {digest}\nFixture approval.\n")
-        self.shark("related-docs", "add", "Plan review", str(report), "--bug=B001")
-        proof = [
-            dict(kind="bug_repair_plan", pointer=str(plan), summary=digest),
-            dict(kind="bug_review_baseline", pointer=baseline),
-            dict(
-                kind="plan_review_report",
-                pointer=str(report),
-                summary="sha256:" + hashlib.sha256((self.work / report).read_bytes()).hexdigest(),
-            ),
-        ]
-        result = self.work / ".shark/runs/fixture-input/result.json"
-        result.parent.mkdir(parents=True, exist_ok=True)
-        result.write_text(
-            json.dumps(
-                dict(
-                    kind="final",
-                    recommended_outcome="pass",
-                    evidence=proof,
-                    gate_result=dict(schema_version=1, summary="Fixture approval"),
-                )
-            )
-        )
-        self.shark(
-            "status",
-            "set",
-            "B001",
-            "plan_review",
-            "--force",
-            "--reason",
-            "isolated plan review",
-        )
-        self.shark("claim", "B001", "--by", "fixture", "--session", "fixture-plan")
-        self.shark(
-            "run",
-            "B001",
-            "--apply-result",
-            str(result),
-            "--run-id",
-            "fixture-plan",
-            "--session",
-            "fixture-plan",
-        )
-        self.shark("release", "B001", "--session", "fixture-plan", "--outcome", "pass")
         with (
             sqlite3.connect(self.work / "shark-tasks.db") as db,
             sqlite3.connect(self.directory / "approved.db") as snapshot,
@@ -294,7 +225,7 @@ class CatalogCases(RiderFixture):
         self.assertEqual(expected == "verified", rc == 0, self.stderr)
         self.assertEqual(int(expected == "verified" and stage != "research"), counts.count("run"))
         self.assertEqual(int(expected == "verified" and stage == "research"), counts.count("status"))
-        target = ("repair_plan" if stage == "research" else "research") if expected == "verified" else stage
+        target = ("development" if stage == "research" else "research") if expected == "verified" else stage
         self.assertEqual(target, json.loads(self.shark("get", "B001", "--json").stdout)["status"])
         if expected == "verified" and stage != "research":
             argv = (self.directory/"apply-argv").read_bytes().decode().split("\0")
@@ -313,31 +244,29 @@ class CatalogCases(RiderFixture):
         self.approve_fixture_plan()
         stages = [
             ("research", "haiku"),
-            ("repair_plan", "sonnet"),
-            ("plan_review", "opus"),
             ("development", "sonnet"),
             ("code_review", "opus"),
             ("qa", "sonnet"),
         ]
         cases = [
-            ("Fast and affordable model for easier tasks.", "ARRRRR"),
-            ("Legacy fast model for simpler tasks.", "ARRRRR"),
-            ("Fast, go-to model for coding and everyday work.", "AARARA"),
-            ("Legacy balanced model for agentic coding.", "RARARA"),
-            ("Previous generation model for coding and everyday work.", "RARARA"),
-            ("Legacy model for coding and everyday work.", "RARARA"),
+            ("Fast and affordable model for easier tasks.", "ARRR"),
+            ("Legacy fast model for simpler tasks.", "ARRR"),
+            ("Fast, go-to model for coding and everyday work.", "AARA"),
+            ("Legacy balanced model for agentic coding.", "RARA"),
+            ("Previous generation model for coding and everyday work.", "RARA"),
+            ("Legacy model for coding and everyday work.", "RARA"),
             (
                 "Previous generation model for complex coding and professional work.",
-                "RARARA",
+                "RARA",
             ),
             (
                 "Our most capable model for complex coding and professional work.",
-                "RAAAAA",
+                "RAAA",
             ),
         ]
         self.assertEqual(8, len({description for description, _ in cases}))
-        self.assertEqual(6, len({stage for stage, _ in stages}))
-        self.assertEqual(48, sum(len(outcomes) for _, outcomes in cases))
+        self.assertEqual(4, len({stage for stage, _ in stages}))
+        self.assertEqual(32, sum(len(outcomes) for _, outcomes in cases))
         for description, outcomes in cases:
             for (stage, model), cell in zip(stages, outcomes, strict=True):
                 with self.subTest(stage=stage, description=description):
@@ -388,10 +317,8 @@ class CatalogCases(RiderFixture):
         self.approve_fixture_plan()
         for stage, model in [
             ("research", "haiku"),
-            ("repair_plan", "sonnet"),
             ("development", "sonnet"),
             ("qa", "sonnet"),
-            ("plan_review", "opus"),
             ("code_review", "opus"),
         ]:
             fit = (

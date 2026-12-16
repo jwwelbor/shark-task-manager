@@ -88,7 +88,7 @@ func (s *runInvocation) selectWorkingDir(ctx context.Context, projectRoot string
 }
 
 func (s *runInvocation) validateSelectedBugDir(ctx context.Context, projectRoot, workingDir string) error {
-	if s.entityType == "bug" && (workingDir != "" || s.wiring.workflowSvc.ForLevel("bug").GetWorkflow().GetResultContract("plan_review") == config.ResultContractGateResultV1) {
+	if s.entityType == "bug" && (workingDir != "" || s.wiring.workflowSvc.ForLevel("bug").GetWorkflow().GetResultContract("development") == config.ResultContractGateResultV1) {
 		return runner.ValidateBugWorkingDir(ctx, projectRoot, workingDir)
 	}
 	return nil

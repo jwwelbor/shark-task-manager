@@ -189,9 +189,9 @@ func TestGetWorkflowForLevel_TechDebtIsolation(t *testing.T) {
 		t.Errorf("expected 8 statuses in default tech-debt workflow, got %d", len(tdWf.StatusFlow))
 	}
 
-	// Bug workflow should include the research gate.
-	if len(bugWf.StatusFlow) != 11 {
-		t.Errorf("expected 11 statuses in default bug workflow, got %d", len(bugWf.StatusFlow))
+	// Bug workflow should include the research gate (9 statuses).
+	if len(bugWf.StatusFlow) != 9 {
+		t.Errorf("expected 9 statuses in default bug workflow, got %d", len(bugWf.StatusFlow))
 	}
 
 	// Task workflow relies on feature-level research.
