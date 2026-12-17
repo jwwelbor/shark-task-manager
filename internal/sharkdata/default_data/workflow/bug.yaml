@@ -27,8 +27,6 @@ steps:
       blocked: blocked
       fail: route_rework
       needs_research: route_rework
-      replan: route_rework
-      review_plan: route_rework
       on_hold: hold
       pass: success
     phase: review
@@ -48,8 +46,6 @@ steps:
       blocked: blocked
       fail: development
       needs_research: research
-      replan: repair_plan
-      review_plan: plan_review
       on_hold: on_hold
       pass: qa
   completed:
@@ -64,12 +60,11 @@ steps:
     primary: true
     prompt: bug/completed.md
   development:
+    aliases: [repair_plan, plan_review]
     outcome_roles:
       blocked: blocked
       fail: route_rework
       needs_research: route_rework
-      replan: route_rework
-      review_plan: route_rework
       on_hold: hold
       pass: success
     phase: development
@@ -89,8 +84,6 @@ steps:
       blocked: blocked
       fail: development
       needs_research: research
-      replan: repair_plan
-      review_plan: plan_review
       on_hold: on_hold
       pass: code_review
   draft:
@@ -125,8 +118,6 @@ steps:
       blocked: blocked
       fail: route_rework
       needs_research: route_rework
-      replan: route_rework
-      review_plan: route_rework
       review_code: route_rework
       on_hold: hold
       pass: success
@@ -147,64 +138,9 @@ steps:
       blocked: blocked
       fail: development
       needs_research: research
-      replan: repair_plan
-      review_plan: plan_review
       review_code: code_review
       on_hold: on_hold
       pass: completed
-  repair_plan:
-    phase: planning
-    color: cyan
-    display_token: PLN
-    description: Prepare a reviewable bug repair plan
-    progress_weight: 0.07
-    responsibility: agent
-    is_planning: true
-    action: spawn_agent
-    agent: architect
-    provider: anthropic
-    model: sonnet
-    prompt: bug/repair_plan.md
-    result_contract: gate_result_v1
-    outcomes:
-      blocked: blocked
-      fail: repair_plan
-      needs_research: research
-      on_hold: on_hold
-      pass: plan_review
-    outcome_roles:
-      blocked: blocked
-      fail: route_rework
-      needs_research: route_rework
-      on_hold: hold
-      pass: success
-  plan_review:
-    phase: planning
-    color: magenta
-    display_token: PRV
-    description: Independently review the repair plan
-    progress_weight: 0.09
-    responsibility: agent
-    action: spawn_agent
-    agent: tech-lead
-    provider: anthropic
-    model: opus
-    prompt: bug/plan_review.md
-    result_contract: gate_result_v1
-    outcomes:
-      blocked: blocked
-      fail: repair_plan
-      needs_research: research
-      replan: repair_plan
-      on_hold: on_hold
-      pass: development
-    outcome_roles:
-      blocked: blocked
-      fail: route_rework
-      needs_research: route_rework
-      replan: route_rework
-      on_hold: hold
-      pass: success
   research:
     phase: research
     color: purple
@@ -223,4 +159,4 @@ steps:
       blocked: blocked
       fail: research
       on_hold: on_hold
-      pass: repair_plan
+      pass: development

@@ -6,8 +6,6 @@ package runner
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,7 +22,6 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
-	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
@@ -61,8 +58,6 @@ type reworkRig struct {
 	ctrl        *RunController
 	coordinator *gatepersist.Coordinator
 	runs        int
-	planRef     string
-	baseline    string
 	workdir     string
 	// gateMoves counts transitions the gate coordinator applied.
 	gateMoves     int
@@ -152,16 +147,29 @@ func newReworkRig(t *testing.T, level, start string) *reworkRig {
 	actions, err := config.NewActionService(filepath.Join(t.TempDir(), ".sharkconfig.json"))
 	require.NoError(t, err)
 	rig.actions = actions.ForEntity(level)
-	if level == workflow.LevelBug {
-		rig.commitPlan()
-	}
+	rig.build()
+	return rig
+}
+
+func newCustomBugReworkRig(t *testing.T, bugYAML, start string) *reworkRig {
+	t.Helper()
+	rig := newReworkRig(t, "bug", start)
+	reworkWrite(t, rig.repo, filepath.Join("shark-data", "workflow", "bug.yaml"), bugYAML)
+	reworkWrite(t, rig.repo, ".sharkconfig.json", `{"workflow_config": "shark-data/workflow"}`)
+	config.ClearWorkflowCache()
+	t.Cleanup(config.ClearWorkflowCache)
+	rig.root = workflow.NewService(rig.repo)
+	rig.service = rig.root.ForLevel("bug")
+	actions, err := config.NewActionService(filepath.Join(rig.repo, ".sharkconfig.json"))
+	require.NoError(t, err)
+	rig.actions = actions.ForEntity("bug")
 	rig.build()
 	return rig
 }
 
 func (rig *reworkRig) build() {
 	transitioner := reworkTransitioner{embeddedTransitioner{fakeTransitioner: rig.items, workflowSvc: rig.service}, rig}
-	coordinator := gatepersist.NewCoordinator(rig.notes, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := gatepersist.NewCoordinator(rig.notes, rig.notes, fakeHistoryReader{},
 		embeddedStatusValidator{workflowSvc: rig.service}, transitioner, transitioner, rig.lease, transitioner)
 	dispatcher := &MockDispatcher{DispatchFunc: rig.dispatch}
 	ctrl, err := NewRunController(RunControllerDeps{
@@ -230,28 +238,12 @@ func (rig *reworkRig) render(status, outcome, summary string) string {
 	if rig.service.GetResultContract(status) != resultContractGateResultV1 {
 		return summary + "\nRECOMMENDED OUTCOME: " + outcome
 	}
-	if rig.level == workflow.LevelBug && status == "plan_review" && outcome == "pass" {
-		return reworkEnvelope(outcome, summary, rig.planRef)
-	}
-	if rig.level == workflow.LevelBug && status == "development" && outcome == "pass" {
-		baseline, err := json.Marshal(workercontrol.EvidenceRef{Kind: "bug_review_baseline", Pointer: rig.baseline})
-		require.NoError(rig.t, err)
-		return reworkEnvelope(outcome, summary, string(baseline))
-	}
 	return reworkEnvelope(outcome, summary)
 }
 
 func reworkEnvelope(outcome, summary string, evidence ...string) string {
 	return fmt.Sprintf(`{"kind":"final","recommended_outcome":%q,"evidence":[%s],"gate_result":{"schema_version":1,"summary":%q}}`,
 		outcome, strings.Join(evidence, ","), summary)
-}
-
-// commitPlan commits the repair plan a bug plan approval has to cite.
-func (rig *reworkRig) commitPlan() {
-	plan := []byte("repair plan\n")
-	commitTestBugPlan(rig.t, rig.repo, "docs/plan/bugs/plan.md", plan)
-	rig.planRef = fmt.Sprintf(`{"kind":"bug_repair_plan","pointer":"docs/plan/bugs/plan.md","summary":"sha256:%x"}`, sha256.Sum256(plan))
-	rig.baseline = reworkGit(rig.t, rig.repo, "rev-parse", "HEAD")
 }
 
 // script fails the named step with the named outcome and passes every other.

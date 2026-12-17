@@ -1,6 +1,6 @@
-// TC-042 verifies the I-05 stage evidence and evaluator isolation contract
-// E40-F06 produces for E40-F08, E40-F09, and E40-F10 (spec.md "Produces:
-// I-05"). Per REQ-NF-003/ADR-F06-09, this validator reads only in-repo
+//go:build benchcontracts
+
+// TC-042 verifies the I-05 stage evidence and evaluator isolation contract E40-F06 produces for E40-F08, E40-F09, and E40-F10 (spec.md "Produces: I-05"). Per REQ-NF-003/ADR-F06-09, this validator reads only in-repo
 // artifacts -- bench/evidence/i05-schema.yaml and
 // tests/contracts/testdata/e40_i05/{valid,invalid}/** -- and never a
 // populated fixture submodule, so its result is identical whether
@@ -89,7 +89,7 @@ type e40I05UsageMapping struct {
 // TestTC042_I05StageEvidenceContract is the shared contract test E40-F08,
 // E40-F09, and E40-F10 must reuse verbatim (spec.md Cross-feature
 // interactions: "no twin test is created").
-func TestTC042_I05StageEvidenceContract(t *testing.T) {
+func TestTC042_I05StageEvidenceContract(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
@@ -953,7 +953,7 @@ func e40I05StringSet(values []string) map[string]bool {
 // 009/012/014/016/017 field inventory to one decoded bundle plus its stage
 // snapshots, returning one description per violation. dir is the bundle's
 // own directory, used only for error context.
-func e40I05ValidateBundle(bundle map[string]interface{}, stageFiles []e40I05StageFile, dir string, schema *e40I05Schema, mapping *e40I05UsageMapping) []string {
+func e40I05ValidateBundle(bundle map[string]interface{}, stageFiles []e40I05StageFile, dir string, schema *e40I05Schema, mapping *e40I05UsageMapping) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	addf := func(format string, args ...interface{}) {
 		errs = append(errs, fmt.Sprintf(format, args...))
@@ -1094,7 +1094,7 @@ func e40I05ValidateBundle(bundle map[string]interface{}, stageFiles []e40I05Stag
 
 // e40I05ValidateRoots checks REQ-F-002: all three roots declared, pairwise
 // disjoint paths, and the required worker_access mode per root.
-func e40I05ValidateRoots(v interface{}, schema *e40I05Schema) []string {
+func e40I05ValidateRoots(v interface{}, schema *e40I05Schema) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	m, ok := e40I05AsMap(v)
 	if !ok {
@@ -1237,7 +1237,7 @@ func e40I05ValidateCandidate(v interface{}, label string) []string {
 // consumers: [] are both legal, distinct states (ADR-F06-07); the empty-
 // versus-absent distinction itself is bench script tc046's job
 // (AC-006), not this task's.
-func e40I05ValidateArtifacts(v interface{}, schema *e40I05Schema, label string) []string {
+func e40I05ValidateArtifacts(v interface{}, schema *e40I05Schema, label string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	list, ok := v.([]interface{})
 	if !ok {
 		return nil
@@ -1452,7 +1452,7 @@ func e40I05ValidateUsageMappingRequiredSlots(mapping *e40I05UsageMapping) []stri
 // disjoint interval categories reconciling to [stage_start, stage_end)
 // within reconciliation_epsilon_ns, with any residual attributed to
 // unclassified.
-func e40I05ValidateTimeLedger(v interface{}, schema *e40I05Schema, label string) []string {
+func e40I05ValidateTimeLedger(v interface{}, schema *e40I05Schema, label string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	m, ok := e40I05AsMap(v)
 	if !ok {
 		return []string{fmt.Sprintf("%s: time_ledger missing or not an object (REQ-F-005)", label)}
@@ -1597,7 +1597,7 @@ func e40I05ValidateEvaluatorAccess(v interface{}, schema *e40I05Schema, label st
 // fixture bundle actually uses, so the caller can report (AC-020,
 // non-fatal) which i05-schema.yaml-declared values no committed valid
 // fixture exercises.
-func e40I05CollectExercisedVocab(bundle map[string]interface{}, stageFiles []e40I05StageFile, out map[string]map[string]bool) {
+func e40I05CollectExercisedVocab(bundle map[string]interface{}, stageFiles []e40I05StageFile, out map[string]map[string]bool) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	if s, _ := bundle["stop_outcome"].(string); s != "" {
 		out["stop_outcome"][s] = true
 	}

@@ -12,6 +12,22 @@ import (
 )
 
 // TestDatabaseConfig_Marshaling tests that db.DatabaseConfig can be marshaled and unmarshaled
+func assertConfigJSONRoundTrip(t *testing.T, cfg Config, wantJSON string) Config {
+	t.Helper()
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("failed to marshal config: %v", err)
+	}
+	if string(data) != wantJSON {
+		t.Errorf("marshaled JSON mismatch\ngot:  %s\nwant: %s", string(data), wantJSON)
+	}
+	var unmarshaled Config
+	if err := json.Unmarshal(data, &unmarshaled); err != nil {
+		t.Fatalf("failed to unmarshal config: %v", err)
+	}
+	return unmarshaled
+}
+
 func TestDatabaseConfig_Marshaling(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -20,24 +36,15 @@ func TestDatabaseConfig_Marshaling(t *testing.T) {
 	}{
 		{
 			name: "config with turso backend",
-			config: Config{
-				Database: &db.DatabaseConfig{
-					Backend:         "turso",
-					URL:             "libsql://shark-tasks.turso.io",
-					AuthTokenFile:   "~/.shark/turso-token",
-					EmbeddedReplica: true,
-				},
-			},
+			config: Config{Database: &db.DatabaseConfig{
+				Backend: "turso", URL: "libsql://shark-tasks.turso.io",
+				AuthTokenFile: "~/.shark/turso-token", EmbeddedReplica: true,
+			}},
 			expected: `{"database":{"backend":"turso","url":"libsql://shark-tasks.turso.io","auth_token_file":"~/.shark/turso-token","embedded_replica":true}}`,
 		},
 		{
-			name: "config with local backend",
-			config: Config{
-				Database: &db.DatabaseConfig{
-					Backend: "local",
-					URL:     "./shark-tasks.db",
-				},
-			},
+			name:     "config with local backend",
+			config:   Config{Database: &db.DatabaseConfig{Backend: "local", URL: "./shark-tasks.db"}},
 			expected: `{"database":{"backend":"local","url":"./shark-tasks.db"}}`,
 		},
 		{
@@ -49,34 +56,15 @@ func TestDatabaseConfig_Marshaling(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Marshal to JSON
-			data, err := json.Marshal(tt.config)
-			if err != nil {
-				t.Fatalf("failed to marshal config: %v", err)
+			got := assertConfigJSONRoundTrip(t, tt.config, tt.expected)
+			if tt.config.Database == nil {
+				return
 			}
-
-			if string(data) != tt.expected {
-				t.Errorf("marshaled JSON mismatch\ngot:  %s\nwant: %s", string(data), tt.expected)
+			if got.Database == nil {
+				t.Fatal("database config was lost during unmarshal")
 			}
-
-			// Unmarshal back
-			var unmarshaled Config
-			if err := json.Unmarshal(data, &unmarshaled); err != nil {
-				t.Fatalf("failed to unmarshal config: %v", err)
-			}
-
-			// Verify fields
-			if tt.config.Database != nil {
-				if unmarshaled.Database == nil {
-					t.Error("database config was lost during unmarshal")
-					return
-				}
-				if unmarshaled.Database.Backend != tt.config.Database.Backend {
-					t.Errorf("backend mismatch: got %q, want %q", unmarshaled.Database.Backend, tt.config.Database.Backend)
-				}
-				if unmarshaled.Database.URL != tt.config.Database.URL {
-					t.Errorf("url mismatch: got %q, want %q", unmarshaled.Database.URL, tt.config.Database.URL)
-				}
+			if got.Database.Backend != tt.config.Database.Backend || got.Database.URL != tt.config.Database.URL {
+				t.Errorf("database mismatch: got %+v, want %+v", got.Database, tt.config.Database)
 			}
 		})
 	}
@@ -300,48 +288,21 @@ func TestConfig_RequireRejectionReason_Parsing(t *testing.T) {
 		want    bool
 		wantErr bool
 	}{
-		{
-			name:    "explicitly true",
-			json:    `{"require_rejection_reason": true}`,
-			want:    true,
-			wantErr: false,
-		},
-		{
-			name:    "explicitly false",
-			json:    `{"require_rejection_reason": false}`,
-			want:    false,
-			wantErr: false,
-		},
-		{
-			name:    "omitted (default)",
-			json:    `{}`,
-			want:    false,
-			wantErr: false,
-		},
-		{
-			name:    "invalid type (string)",
-			json:    `{"require_rejection_reason": "yes"}`,
-			want:    false,
-			wantErr: true,
-		},
-		{
-			name:    "invalid type (number)",
-			json:    `{"require_rejection_reason": 1}`,
-			want:    false,
-			wantErr: true,
-		},
+		{"explicitly true", `{"require_rejection_reason": true}`, true, false},
+		{"explicitly false", `{"require_rejection_reason": false}`, false, false},
+		{"omitted (default)", `{}`, false, false},
+		{"invalid type (string)", `{"require_rejection_reason": "yes"}`, false, true},
+		{"invalid type (number)", `{"require_rejection_reason": 1}`, false, true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var cfg Config
 			err := json.Unmarshal([]byte(tt.json), &cfg)
-
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Unmarshal() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-
 			if !tt.wantErr && cfg.RequireRejectionReason != tt.want {
 				t.Errorf("RequireRejectionReason = %v, want %v", cfg.RequireRejectionReason, tt.want)
 			}
@@ -412,71 +373,41 @@ func TestStatusMetadata_OrchestratorAction_AllActionTypes(t *testing.T) {
 		name       string
 		jsonData   string
 		wantAction string
-		validate   func(*OrchestratorAction) error
 	}{
-		{
-			name: "spawn_agent",
-			jsonData: `{
-				"action": "spawn_agent",
-				"agent_type": "developer",
-				"skills": ["implementation"],
-				"instruction_template": "Implement {task_id}"
-			}`,
-			wantAction: ActionSpawnAgent,
-			validate:   nil,
-		},
-		{
-			name: "pause",
-			jsonData: `{
-				"action": "pause",
-				"instruction_template": "Task {task_id} paused"
-			}`,
-			wantAction: ActionPause,
-			validate:   nil,
-		},
-		{
-			name: "wait_for_triage",
-			jsonData: `{
-				"action": "wait_for_triage",
-				"instruction_template": "Task {task_id} needs triage"
-			}`,
-			wantAction: ActionWaitForTriage,
-			validate:   nil,
-		},
-		{
-			name: "archive",
-			jsonData: `{
-				"action": "archive",
-				"instruction_template": "Task {task_id} archived"
-			}`,
-			wantAction: ActionArchive,
-			validate:   nil,
-		},
+		{"spawn_agent", `{"action":"spawn_agent","agent_type":"developer","skills":["implementation"],"instruction_template":"Implement {task_id}"}`, ActionSpawnAgent},
+		{"pause", `{"action":"pause","instruction_template":"Task {task_id} paused"}`, ActionPause},
+		{"wait_for_triage", `{"action":"wait_for_triage","instruction_template":"Task {task_id} needs triage"}`, ActionWaitForTriage},
+		{"archive", `{"action":"archive","instruction_template":"Task {task_id} archived"}`, ActionArchive},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var action OrchestratorAction
-			err := json.Unmarshal([]byte(tt.jsonData), &action)
-			if err != nil {
+			if err := json.Unmarshal([]byte(tt.jsonData), &action); err != nil {
 				t.Fatalf("failed to unmarshal action: %v", err)
 			}
-
 			if action.Action != tt.wantAction {
 				t.Errorf("action = %q, want %q", action.Action, tt.wantAction)
-			}
-
-			// Validate if validator provided
-			if tt.validate != nil {
-				if err := tt.validate(&action); err != nil {
-					t.Errorf("validation error: %v", err)
-				}
 			}
 		})
 	}
 }
 
 // TestWorkflowConfig_OrchestratorAction_Load tests loading WorkflowConfig with orchestrator_actions
+func assertStatusOrchestratorAction(t *testing.T, config *WorkflowConfig, status, wantAction string) {
+	t.Helper()
+	meta, found := config.GetStatusMetadata(status)
+	if !found {
+		t.Fatalf("%s status not found", status)
+	}
+	if meta.OrchestratorAction == nil {
+		t.Fatalf("orchestrator_action should not be nil for %s", status)
+	}
+	if meta.OrchestratorAction.Action != wantAction {
+		t.Errorf("action = %q, want %q", meta.OrchestratorAction.Action, wantAction)
+	}
+}
+
 func TestWorkflowConfig_OrchestratorAction_Load(t *testing.T) {
 	jsonData := []byte(`{
 		"status_flow": {
@@ -487,59 +418,25 @@ func TestWorkflowConfig_OrchestratorAction_Load(t *testing.T) {
 		},
 		"status_metadata": {
 			"ready_for_development": {
-				"color": "yellow",
-				"phase": "development",
+				"color": "yellow", "phase": "development",
 				"orchestrator_action": {
-					"action": "spawn_agent",
-					"agent_type": "developer",
-					"skills": ["tdd", "implementation"],
-					"instruction_template": "Implement task {task_id}"
+					"action": "spawn_agent", "agent_type": "developer",
+					"skills": ["tdd", "implementation"], "instruction_template": "Implement task {task_id}"
 				}
 			},
 			"completed": {
-				"color": "green",
-				"phase": "done",
-				"orchestrator_action": {
-					"action": "archive",
-					"instruction_template": "Task {task_id} completed"
-				}
+				"color": "green", "phase": "done",
+				"orchestrator_action": {"action": "archive", "instruction_template": "Task {task_id} completed"}
 			}
 		}
 	}`)
 
 	var config WorkflowConfig
-	err := json.Unmarshal(jsonData, &config)
-	if err != nil {
+	if err := json.Unmarshal(jsonData, &config); err != nil {
 		t.Fatalf("failed to unmarshal WorkflowConfig: %v", err)
 	}
-
-	// Check ready_for_development has spawn_agent
-	meta, found := config.GetStatusMetadata("ready_for_development")
-	if !found {
-		t.Fatal("ready_for_development status not found")
-	}
-
-	if meta.OrchestratorAction == nil {
-		t.Fatal("orchestrator_action should not be nil")
-	}
-
-	if meta.OrchestratorAction.Action != ActionSpawnAgent {
-		t.Errorf("action = %q, want %q", meta.OrchestratorAction.Action, ActionSpawnAgent)
-	}
-
-	// Check completed has archive
-	meta, found = config.GetStatusMetadata("completed")
-	if !found {
-		t.Fatal("completed status not found")
-	}
-
-	if meta.OrchestratorAction == nil {
-		t.Fatal("orchestrator_action should not be nil for completed")
-	}
-
-	if meta.OrchestratorAction.Action != ActionArchive {
-		t.Errorf("action = %q, want %q", meta.OrchestratorAction.Action, ActionArchive)
-	}
+	assertStatusOrchestratorAction(t, &config, "ready_for_development", ActionSpawnAgent)
+	assertStatusOrchestratorAction(t, &config, "completed", ActionArchive)
 }
 
 // TestWorkflowConfig_OrchestratorAction_Missing tests that missing orchestrator_action doesn't break config loading
@@ -586,63 +483,25 @@ func TestOrchestratorAction_Validate_InConfig(t *testing.T) {
 		shouldFail  bool
 		failMessage string
 	}{
-		{
-			name: "invalid action type",
-			jsonData: `{
-				"action": "invalid_action",
-				"instruction_template": "Test"
-			}`,
-			shouldFail:  true,
-			failMessage: "invalid action type",
-		},
-		{
-			name: "spawn_agent without agent_type",
-			jsonData: `{
-				"action": "spawn_agent",
-				"skills": ["implementation"],
-				"instruction_template": "Implement {task_id}"
-			}`,
-			shouldFail:  true,
-			failMessage: "agent_type",
-		},
-		{
-			name: "spawn_agent without skills",
-			jsonData: `{
-				"action": "spawn_agent",
-				"agent_type": "developer",
-				"instruction_template": "Implement {task_id}"
-			}`,
-			shouldFail:  true,
-			failMessage: "skills",
-		},
-		{
-			name: "missing instruction_template",
-			jsonData: `{
-				"action": "pause"
-			}`,
-			shouldFail:  true,
-			failMessage: "instruction_template",
-		},
+		{"invalid action type", `{"action":"invalid_action","instruction_template":"Test"}`, true, "invalid action type"},
+		{"spawn_agent without agent_type", `{"action":"spawn_agent","skills":["implementation"],"instruction_template":"Implement {task_id}"}`, true, "agent_type"},
+		{"spawn_agent without skills", `{"action":"spawn_agent","agent_type":"developer","instruction_template":"Implement {task_id}"}`, true, "skills"},
+		{"missing instruction_template", `{"action":"pause"}`, true, "instruction_template"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var action OrchestratorAction
-			err := json.Unmarshal([]byte(tt.jsonData), &action)
-			if err != nil {
+			if err := json.Unmarshal([]byte(tt.jsonData), &action); err != nil {
 				t.Fatalf("failed to unmarshal: %v", err)
 			}
-
 			validErr := action.Validate()
-
 			if tt.shouldFail && validErr == nil {
 				t.Error("expected validation error but got nil")
 			}
-
 			if !tt.shouldFail && validErr != nil {
 				t.Errorf("unexpected validation error: %v", validErr)
 			}
-
 			if tt.shouldFail && validErr != nil && !containsString(validErr.Error(), tt.failMessage) {
 				t.Errorf("error message should contain %q, got: %v", tt.failMessage, validErr)
 			}
@@ -715,55 +574,22 @@ func TestConfig_InteractiveMode_Marshaling(t *testing.T) {
 		config   Config
 		expected string
 	}{
-		{
-			name: "interactive mode enabled",
-			config: Config{
-				InteractiveMode: boolPtr(true),
-			},
-			expected: `{"interactive_mode":true}`,
-		},
-		{
-			name: "interactive mode disabled",
-			config: Config{
-				InteractiveMode: boolPtr(false),
-			},
-			expected: `{"interactive_mode":false}`,
-		},
-		{
-			name:     "interactive mode omitted (nil)",
-			config:   Config{},
-			expected: `{}`,
-		},
+		{"interactive mode enabled", Config{InteractiveMode: boolPtr(true)}, `{"interactive_mode":true}`},
+		{"interactive mode disabled", Config{InteractiveMode: boolPtr(false)}, `{"interactive_mode":false}`},
+		{"interactive mode omitted (nil)", Config{}, `{}`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Marshal to JSON
-			data, err := json.Marshal(tt.config)
-			if err != nil {
-				t.Fatalf("failed to marshal config: %v", err)
-			}
-
-			if string(data) != tt.expected {
-				t.Errorf("marshaled JSON mismatch\ngot:  %s\nwant: %s", string(data), tt.expected)
-			}
-
-			// Unmarshal back
-			var unmarshaled Config
-			if err := json.Unmarshal(data, &unmarshaled); err != nil {
-				t.Fatalf("failed to unmarshal config: %v", err)
-			}
-
-			// Verify field
-			if tt.config.InteractiveMode != nil && unmarshaled.InteractiveMode == nil {
-				t.Error("interactive_mode was lost during unmarshal")
+			got := assertConfigJSONRoundTrip(t, tt.config, tt.expected)
+			if tt.config.InteractiveMode == nil {
 				return
 			}
-
-			if tt.config.InteractiveMode != nil && unmarshaled.InteractiveMode != nil {
-				if *unmarshaled.InteractiveMode != *tt.config.InteractiveMode {
-					t.Errorf("interactive_mode mismatch: got %v, want %v", *unmarshaled.InteractiveMode, *tt.config.InteractiveMode)
-				}
+			if got.InteractiveMode == nil {
+				t.Fatal("interactive_mode was lost during unmarshal")
+			}
+			if *got.InteractiveMode != *tt.config.InteractiveMode {
+				t.Errorf("interactive_mode mismatch: got %v, want %v", *got.InteractiveMode, *tt.config.InteractiveMode)
 			}
 		})
 	}
@@ -798,68 +624,25 @@ func boolPtr(b bool) *bool {
 // TestConfig_IsBackwardTransition tests whether a status transition is backward
 // based on ProgressWeight values in StatusMetadata (E07-F22)
 func TestConfig_IsBackwardTransition(t *testing.T) {
-	// Create a config with StatusMetadata that has ProgressWeight values
 	cfg := &Config{}
-
-	// Set up the test using the status flow pattern
-	// (This assumes StatusMetadata can be set internally for testing)
 	tests := []struct {
-		name         string
-		oldStatus    string
-		newStatus    string
-		weights      map[string]float64
-		wantBackward bool
+		name, oldStatus, newStatus string
+		weights                    map[string]float64
+		wantBackward               bool
 	}{
-		{
-			name:         "backward: high weight to low weight",
-			oldStatus:    "ready_for_code_review",
-			newStatus:    "in_development",
-			weights:      map[string]float64{"ready_for_code_review": 0.85, "in_development": 0.50},
-			wantBackward: true,
-		},
-		{
-			name:         "backward: completed to review",
-			oldStatus:    "completed",
-			newStatus:    "ready_for_code_review",
-			weights:      map[string]float64{"completed": 1.0, "ready_for_code_review": 0.85},
-			wantBackward: true,
-		},
-		{
-			name:         "forward: development to review",
-			oldStatus:    "in_development",
-			newStatus:    "ready_for_code_review",
-			weights:      map[string]float64{"in_development": 0.50, "ready_for_code_review": 0.85},
-			wantBackward: false,
-		},
-		{
-			name:         "equal: same status",
-			oldStatus:    "in_development",
-			newStatus:    "in_development",
-			weights:      map[string]float64{"in_development": 0.50},
-			wantBackward: false,
-		},
-		{
-			name:         "unknown old status",
-			oldStatus:    "unknown_status",
-			newStatus:    "in_development",
-			weights:      map[string]float64{"in_development": 0.50},
-			wantBackward: false,
-		},
-		{
-			name:         "unknown new status",
-			oldStatus:    "in_development",
-			newStatus:    "unknown_status",
-			weights:      map[string]float64{"in_development": 0.50},
-			wantBackward: false,
-		},
+		{"backward: high weight to low weight", "ready_for_code_review", "in_development", map[string]float64{"ready_for_code_review": 0.85, "in_development": 0.50}, true},
+		{"backward: completed to review", "completed", "ready_for_code_review", map[string]float64{"completed": 1.0, "ready_for_code_review": 0.85}, true},
+		{"forward: development to review", "in_development", "ready_for_code_review", map[string]float64{"in_development": 0.50, "ready_for_code_review": 0.85}, false},
+		{"equal: same status", "in_development", "in_development", map[string]float64{"in_development": 0.50}, false},
+		{"unknown old status", "unknown_status", "in_development", map[string]float64{"in_development": 0.50}, false},
+		{"unknown new status", "in_development", "unknown_status", map[string]float64{"in_development": 0.50}, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := cfg.IsBackwardTransition(tt.oldStatus, tt.newStatus, tt.weights)
 			if result != tt.wantBackward {
-				t.Errorf("IsBackwardTransition(%q, %q) = %v, want %v",
-					tt.oldStatus, tt.newStatus, result, tt.wantBackward)
+				t.Errorf("IsBackwardTransition(%q, %q) = %v, want %v", tt.oldStatus, tt.newStatus, result, tt.wantBackward)
 			}
 		})
 	}
@@ -950,55 +733,22 @@ func TestConfig_Viewer_Marshaling(t *testing.T) {
 		config   Config
 		expected string
 	}{
-		{
-			name: "config with glow viewer",
-			config: Config{
-				Viewer: stringPtr("glow"),
-			},
-			expected: `{"viewer":"glow"}`,
-		},
-		{
-			name: "config with cat viewer",
-			config: Config{
-				Viewer: stringPtr("cat"),
-			},
-			expected: `{"viewer":"cat"}`,
-		},
-		{
-			name:     "config without viewer (nil)",
-			config:   Config{},
-			expected: `{}`,
-		},
+		{"config with glow viewer", Config{Viewer: stringPtr("glow")}, `{"viewer":"glow"}`},
+		{"config with cat viewer", Config{Viewer: stringPtr("cat")}, `{"viewer":"cat"}`},
+		{"config without viewer (nil)", Config{}, `{}`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Marshal to JSON
-			data, err := json.Marshal(tt.config)
-			if err != nil {
-				t.Fatalf("failed to marshal config: %v", err)
-			}
-
-			if string(data) != tt.expected {
-				t.Errorf("marshaled JSON mismatch\ngot:  %s\nwant: %s", string(data), tt.expected)
-			}
-
-			// Unmarshal back
-			var unmarshaled Config
-			if err := json.Unmarshal(data, &unmarshaled); err != nil {
-				t.Fatalf("failed to unmarshal config: %v", err)
-			}
-
-			// Verify field
-			if tt.config.Viewer != nil && unmarshaled.Viewer == nil {
-				t.Error("viewer was lost during unmarshal")
+			got := assertConfigJSONRoundTrip(t, tt.config, tt.expected)
+			if tt.config.Viewer == nil {
 				return
 			}
-
-			if tt.config.Viewer != nil && unmarshaled.Viewer != nil {
-				if *unmarshaled.Viewer != *tt.config.Viewer {
-					t.Errorf("viewer mismatch: got %v, want %v", *unmarshaled.Viewer, *tt.config.Viewer)
-				}
+			if got.Viewer == nil {
+				t.Fatal("viewer was lost during unmarshal")
+			}
+			if *got.Viewer != *tt.config.Viewer {
+				t.Errorf("viewer mismatch: got %v, want %v", *got.Viewer, *tt.config.Viewer)
 			}
 		})
 	}
@@ -1068,166 +818,35 @@ func TestGetTemplateDirectoryFromConfig(t *testing.T) {
 	})
 }
 
-// TestConfig_Maintainer_RoundTrip tests that Config with a populated Maintainer field
-// survives a JSON marshal/unmarshal round-trip with all fields preserved
-// (test-plan.md §2.5, AC-T3, AC-T4, AC-T5).
-func TestConfig_Maintainer_RoundTrip(t *testing.T) {
-	t.Run("config with maintainer preserves all fields", func(t *testing.T) {
-		// Arrange
-		workflowConfig := "shark-data/workflow/"
-		original := Config{
-			WorkflowConfig: &workflowConfig,
-			Maintainer: &MaintainerConfig{
-				PasswordHash:       "abc123deadbeef",
-				CacheWindowSeconds: 120,
-			},
-		}
-
-		// Act: Marshal to JSON
-		data, err := json.Marshal(original)
-		if err != nil {
-			t.Fatalf("json.Marshal() error = %v", err)
-		}
-
-		// Assert: maintainer key is present
-		jsonStr := string(data)
-		if !containsString(jsonStr, `"maintainer"`) {
-			t.Errorf("marshaled JSON missing 'maintainer' key: %s", jsonStr)
-		}
-		if !containsString(jsonStr, `"password_hash"`) {
-			t.Errorf("marshaled JSON missing 'password_hash' key: %s", jsonStr)
-		}
-		if !containsString(jsonStr, `"cache_window_seconds"`) {
-			t.Errorf("marshaled JSON missing 'cache_window_seconds' key: %s", jsonStr)
-		}
-		if !containsString(jsonStr, `"workflow_config"`) {
-			t.Errorf("marshaled JSON missing 'workflow_config' key: %s", jsonStr)
-		}
-
-		// Act: Unmarshal back
-		var got Config
-		if err := json.Unmarshal(data, &got); err != nil {
-			t.Fatalf("json.Unmarshal() error = %v", err)
-		}
-
-		// Assert: Maintainer fields preserved
-		if got.Maintainer == nil {
-			t.Fatal("Maintainer is nil after round-trip")
-		}
-		if got.Maintainer.PasswordHash != original.Maintainer.PasswordHash {
-			t.Errorf("PasswordHash = %q, want %q", got.Maintainer.PasswordHash, original.Maintainer.PasswordHash)
-		}
-		if got.Maintainer.CacheWindowSeconds != original.Maintainer.CacheWindowSeconds {
-			t.Errorf("CacheWindowSeconds = %d, want %d", got.Maintainer.CacheWindowSeconds, original.Maintainer.CacheWindowSeconds)
-		}
-
-		// Assert: other top-level key preserved
-		if got.WorkflowConfig == nil || *got.WorkflowConfig != workflowConfig {
-			t.Errorf("WorkflowConfig = %v, want %q", got.WorkflowConfig, workflowConfig)
-		}
-	})
-
-	t.Run("config without maintainer omits maintainer key (omitempty)", func(t *testing.T) {
-		// Arrange: Config with no Maintainer field
-		original := Config{}
-
-		// Act: Marshal to JSON
-		data, err := json.Marshal(original)
-		if err != nil {
-			t.Fatalf("json.Marshal() error = %v", err)
-		}
-
-		// Assert: no "maintainer" key in JSON output
-		jsonStr := string(data)
-		if containsString(jsonStr, `"maintainer"`) {
-			t.Errorf("marshaled JSON unexpectedly contains 'maintainer' key: %s", jsonStr)
-		}
-	})
-
-	t.Run("maintainer with zero CacheWindowSeconds omits that field (omitempty)", func(t *testing.T) {
-		// Arrange
-		original := Config{
-			Maintainer: &MaintainerConfig{
-				PasswordHash:       "abc",
-				CacheWindowSeconds: 0, // zero value, should be omitted
-			},
-		}
-
-		// Act
-		data, err := json.Marshal(original)
-		if err != nil {
-			t.Fatalf("json.Marshal() error = %v", err)
-		}
-
-		// Assert: cache_window_seconds omitted when zero
-		jsonStr := string(data)
-		if containsString(jsonStr, `"cache_window_seconds"`) {
-			t.Errorf("marshaled JSON unexpectedly contains 'cache_window_seconds' for zero value: %s", jsonStr)
-		}
-		// password_hash should still be present
-		if !containsString(jsonStr, `"password_hash"`) {
-			t.Errorf("marshaled JSON missing 'password_hash': %s", jsonStr)
-		}
-	})
-}
-
 // TestConfig_TagRequiredFor_RoundTrip tests that Config with a populated
 // TagRequiredForTypes field survives a JSON marshal/unmarshal round-trip with
 // the slice preserved exactly (length, order, values).
 // Reference: E28-F04 spec.md §2.3, test-plan.md §1.4 AC-27.
-func TestConfig_TagRequiredFor_RoundTrip(t *testing.T) {
-	// Arrange
-	original := Config{
-		TagRequiredForTypes: []string{"task", "bug"},
-	}
-
-	// Act: Marshal to JSON
+func assertStringSliceConfigRoundTrip(t *testing.T, original Config, key string, want []string, extract func(Config) []string) {
+	t.Helper()
 	data, err := json.Marshal(original)
-	if err != nil {
-		t.Fatalf("json.Marshal() error = %v", err)
-	}
+	require.NoError(t, err)
 
-	// Assert: tag_required_for key is present with expected values
 	jsonStr := string(data)
-	if !containsString(jsonStr, `"tag_required_for"`) {
-		t.Errorf("marshaled JSON missing 'tag_required_for' key: %s", jsonStr)
-	}
-	if !containsString(jsonStr, `"task"`) {
-		t.Errorf("marshaled JSON missing 'task' value: %s", jsonStr)
-	}
-	if !containsString(jsonStr, `"bug"`) {
-		t.Errorf("marshaled JSON missing 'bug' value: %s", jsonStr)
+	assert.Contains(t, jsonStr, `"`+key+`"`)
+	for _, w := range want {
+		assert.Contains(t, jsonStr, `"`+w+`"`)
 	}
 
-	// Act: Unmarshal back
 	var got Config
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
+	require.NoError(t, json.Unmarshal(data, &got))
+	assert.Equal(t, want, extract(got))
 
-	// Assert: slice preserved exactly (length, order, values)
-	if len(got.TagRequiredForTypes) != len(original.TagRequiredForTypes) {
-		t.Fatalf("TagRequiredForTypes length = %d, want %d",
-			len(got.TagRequiredForTypes), len(original.TagRequiredForTypes))
-	}
-	for i, v := range original.TagRequiredForTypes {
-		if got.TagRequiredForTypes[i] != v {
-			t.Errorf("TagRequiredForTypes[%d] = %q, want %q",
-				i, got.TagRequiredForTypes[i], v)
-		}
-	}
-
-	// Act: Re-marshal after round-trip
 	data2, err := json.Marshal(got)
-	if err != nil {
-		t.Fatalf("json.Marshal() second pass error = %v", err)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, string(data), string(data2))
+}
 
-	// Assert: re-marshal produces the same JSON
-	if string(data2) != string(data) {
-		t.Errorf("re-marshal produced different JSON:\n got: %s\nwant: %s",
-			string(data2), string(data))
-	}
+func TestConfig_TagRequiredFor_RoundTrip(t *testing.T) {
+	want := []string{"task", "bug"}
+	assertStringSliceConfigRoundTrip(t, Config{TagRequiredForTypes: want}, "tag_required_for", want, func(c Config) []string {
+		return c.TagRequiredForTypes
+	})
 }
 
 // TestConfig_TagRequiredFor_AbsentFieldIsNilSlice verifies that JSON without
@@ -1316,38 +935,10 @@ func TestConfig_TagRequiredFor_DefensiveCopy(t *testing.T) {
 // for the size_required_for field. Verifies marshal/unmarshal preserves the
 // slice exactly and re-marshal is idempotent.
 func TestConfig_SizeRequiredFor_RoundTrip(t *testing.T) {
-	original := Config{SizeRequiredForTypes: []string{"task", "feature"}}
-
-	data, err := json.Marshal(original)
-	if err != nil {
-		t.Fatalf("json.Marshal() error = %v", err)
-	}
-
-	jsonStr := string(data)
-	if !containsString(jsonStr, `"size_required_for"`) {
-		t.Errorf("marshaled JSON missing 'size_required_for' key: %s", jsonStr)
-	}
-	if !containsString(jsonStr, `"task"`) || !containsString(jsonStr, `"feature"`) {
-		t.Errorf("marshaled JSON missing expected values: %s", jsonStr)
-	}
-
-	var got Config
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	if len(got.SizeRequiredForTypes) != 2 ||
-		got.SizeRequiredForTypes[0] != "task" ||
-		got.SizeRequiredForTypes[1] != "feature" {
-		t.Errorf("SizeRequiredForTypes = %v, want [task feature]", got.SizeRequiredForTypes)
-	}
-
-	data2, err := json.Marshal(got)
-	if err != nil {
-		t.Fatalf("re-marshal error = %v", err)
-	}
-	if string(data2) != string(data) {
-		t.Errorf("re-marshal produced different JSON:\n got: %s\nwant: %s", data2, data)
-	}
+	want := []string{"task", "feature"}
+	assertStringSliceConfigRoundTrip(t, Config{SizeRequiredForTypes: want}, "size_required_for", want, func(c Config) []string {
+		return c.SizeRequiredForTypes
+	})
 }
 
 // TestConfig_SizeRequiredFor_AbsentFieldIsNilSlice verifies omitempty + nil
@@ -1688,54 +1279,26 @@ func TestManagerLoad_SprintDefaults_CarryoverBehavior(t *testing.T) {
 		wantCarryover   string
 		wantCapacity    map[string]float64
 	}{
-		{
-			name:          "carryover_behavior=backlog is loaded",
-			configJSON:    `{"sprint_defaults":{"carryover_behavior":"backlog"}}`,
-			wantCarryover: "backlog",
-		},
-		{
-			name:          "carryover_behavior=next is loaded",
-			configJSON:    `{"sprint_defaults":{"carryover_behavior":"next"}}`,
-			wantCarryover: "next",
-		},
-		{
-			name:          "capacity map is loaded alongside carryover_behavior",
-			configJSON:    `{"sprint_defaults":{"carryover_behavior":"backlog","capacity":{"backend":21,"frontend":13}}}`,
-			wantCarryover: "backlog",
-			wantCapacity:  map[string]float64{"backend": 21, "frontend": 13},
-		},
-		{
-			name:            "absent sprint_defaults section leaves SprintDefaults nil",
-			configJSON:      `{"color_enabled":true}`,
-			wantNilDefaults: true,
-		},
+		{"carryover_behavior=backlog is loaded", `{"sprint_defaults":{"carryover_behavior":"backlog"}}`, false, "backlog", nil},
+		{"carryover_behavior=next is loaded", `{"sprint_defaults":{"carryover_behavior":"next"}}`, false, "next", nil},
+		{"capacity map is loaded alongside carryover_behavior", `{"sprint_defaults":{"carryover_behavior":"backlog","capacity":{"backend":21,"frontend":13}}}`, false, "backlog", map[string]float64{"backend": 21, "frontend": 13}},
+		{"absent sprint_defaults section leaves SprintDefaults nil", `{"color_enabled":true}`, true, "", nil},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			configPath := filepath.Join(tmpDir, ".sharkconfig.json")
-			err := os.WriteFile(configPath, []byte(tt.configJSON), 0644)
+			configPath := filepath.Join(t.TempDir(), ".sharkconfig.json")
+			require.NoError(t, os.WriteFile(configPath, []byte(tt.configJSON), 0644))
+			cfg, err := NewManager(configPath).Load()
 			require.NoError(t, err)
-
-			mgr := NewManager(configPath)
-			cfg, err := mgr.Load()
-			require.NoError(t, err)
-
 			if tt.wantNilDefaults {
-				assert.Nil(t, cfg.SprintDefaults,
-					"SprintDefaults must be nil when sprint_defaults section is absent")
+				assert.Nil(t, cfg.SprintDefaults)
 				return
 			}
-
-			require.NotNil(t, cfg.SprintDefaults,
-				"SprintDefaults must not be nil when sprint_defaults section is present")
-			assert.Equal(t, tt.wantCarryover, cfg.SprintDefaults.CarryoverBehavior,
-				"CarryoverBehavior must match what was written to .sharkconfig.json")
-
+			require.NotNil(t, cfg.SprintDefaults)
+			assert.Equal(t, tt.wantCarryover, cfg.SprintDefaults.CarryoverBehavior)
 			if tt.wantCapacity != nil {
-				assert.Equal(t, tt.wantCapacity, cfg.SprintDefaults.Capacity,
-					"Capacity map must match what was written to .sharkconfig.json")
+				assert.Equal(t, tt.wantCapacity, cfg.SprintDefaults.Capacity)
 			}
 		})
 	}

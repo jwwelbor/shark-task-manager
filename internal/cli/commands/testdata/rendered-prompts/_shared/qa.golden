@@ -56,8 +56,8 @@ Based on what needs validation, invoke the appropriate workflow:
 ### Defect-Class Sweep
 **When**: A code-review, QA, or approval kickback; a UAT/red-team re-review round after a prior rejection; or a development/rework pass on a task carrying a rejection section or a kickback reason naming a defect class
 **Invoke**: `workflows/defect-class-sweep.md`
-**Inputs**: `finding` (the point-instance finding that triggered the sweep), `touched_module_paths` (default search scope), `repair_record` (prior fix/disposition history for this class, if any), `decision_sources` (prior designs/decisions to search — feature/epic notes, tech-debt records, prior review-finding notes, spec/standards docs), `calling_gate` (`code_review | approval | uat_redteam | qa | development`, drives which rubric re-runs during full-class re-verification) — this workflow's contract is richer than the other entries above; see the file's own frontmatter for the authoritative shape.
-**Output**: an I-03 `DefectClassSweep` record — `class_key`, `class_statement`, `search_scope`, `prior_designs`, `searched_count`/`matching_count`/`fixed_count`/`dispositioned_count`/`open_count`, `instances[]` (`fingerprint`, `site_pointer`, `disposition`, `evidence_pointers`), `guard` (`kind`, `implementation_pointer`, `counterfactual_pointer`, `status`), and `status` (`open`|`complete`) — nested in the calling gate's `GateResult.remediation_sweeps` array. A severity conflict does not close inside this record: it routes to the outer `GateResult.Finding.disposition = severity_conflict` (with `disposition_pointer`) instead.
+**Inputs**: `finding` (the point-instance finding that triggered the sweep), `touched_module_paths` (default search scope), `repair_record` (prior fix/disposition history for this class, if any), `decision_sources` (prior designs/decisions to search — feature/epic notes, tech-debt records, prior review-finding notes, spec/standards docs), `calling_gate` (`code_review | approval | uat_redteam | qa | development`, drives which rubric re-runs during full-class re-verification)
+**Output**: `swept_sites` (fixed, dispositioned, or open instances across the search scope) and verified guard details reported in the calling gate's findings/summary. A severity conflict routes to the outer `GateResult.Finding.disposition = severity_conflict` (with `disposition_pointer`).
 **Use case**: Generalize one finding into a defect class, enumerate every sibling instance across the declared search scope in one pass, and require a verified guard before the class closes
 
 ## Quality Resources
@@ -97,15 +97,14 @@ All validation activities must:
 
 READ:
 (1) Entity specification at docs/plan/E07/E07-F01/E07-F01.md for acceptance criteria and scope
-(2) Applicable feature test plan or accepted repair coverage index for test cases
-(3) Applicable feature spec or accepted repair plan for intent
+(2) Applicable feature test plan or regression test expectations for test cases
+(3) Applicable feature spec or bug research report for intent
 (4) Code review report from docs/review/E07/E07-F01/code-review-*-E07-F01.md
 (5) Implementation code and existing test results
-(6) The complete frozen review manifest and base-to-candidate diff. Read the
-    report's retained scope, independently establish the reviewed project,
-    original source and, when nested, Shark project roots, and run the host
-    deep-review scope validator. A missing, stale or invalid scope cannot
-    satisfy QA; use its complete manifest and retained diff to select tests.
+(6) The complete changed scope, inspected directly from Git: `git status --short`,
+    `git diff` (working tree) and `git diff <merge-base>..HEAD`, using the merge
+    base the code review report records. Select tests from that changed-file
+    list; a change the report does not cover cannot satisfy QA.
 
 SCOPED TEST RUN (single pass; do NOT run the full suite):
 
@@ -114,7 +113,7 @@ The full integration suite may have pre-existing failures unrelated to any singl
 1. **Quality gates (always run, fast):** run the project's format + lint as documented in the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/tech-stack.md` (**Quality Gate** section), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets.
 
 2. **Targeted unit tests (always run):**
-   - Identify changed source files from the reviewed manifest AND from the entity scope
+   - Identify changed source files from the Git scope above AND from the entity scope
    - Map each changed source file to its test counterparts using the project's test layout (see `docs/architecture/file-system.md` / `tech-stack.md`)
    - Add any tests explicitly named in the entity test cases and acceptance criteria
    - Run only those with the project's test runner
@@ -140,7 +139,7 @@ The full integration suite may have pre-existing failures unrelated to any singl
 VALIDATE:
 - Quality gates pass (fmt, lint)
 - All targeted tests pass (zero failures introduced by this change)
-- Acceptance criteria from the applicable test plan or coverage index are exercised by the tests you ran (cite test names)
+- Acceptance criteria from the applicable test plan or regression test expectations are exercised by the tests you ran (cite test names)
 - Edge cases identified in the test plan are covered
 - No regressions in the targeted scope
 
@@ -170,7 +169,7 @@ PRODUCE QA report at `docs/review/E07/E07-F01/qa-<timestamp>-E07-F01.md`:
   - `0 defects found`
 - If any failed command/test, missing AC proof, regression, pre-existing failure in scope, or non-blocking observation exists: full detailed report
   - Verdict: PASS or FAIL
-  - Test scope rationale: which paths you ran and why (cite touched files from the reviewed manifest)
+  - Test scope rationale: which paths you ran and why (cite touched files from the Git scope)
   - Test results summary (counts, durations)
   - AC verification status — name the test that proves each AC
   - Edge cases tested

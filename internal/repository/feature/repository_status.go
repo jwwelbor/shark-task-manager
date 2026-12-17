@@ -27,17 +27,14 @@ func (r *FeatureRepository) UpdateStatusIfCurrent(ctx context.Context, featureID
 // UpdateStatusIfCurrentTx atomically updates feature status inside tx only when
 // the stored status still matches expectedStatus.
 func (r *FeatureRepository) UpdateStatusIfCurrentTx(ctx context.Context, tx *sql.Tx, featureID int64, expectedStatus models.FeatureStatus, newStatus models.FeatureStatus) (bool, error) {
-	result, err := tx.ExecContext(ctx, `
-		UPDATE features SET status = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND lower(status) = lower(?)`, newStatus, featureID, expectedStatus)
+	if tx == nil {
+		return false, fmt.Errorf("conditionally update feature status: transaction is required")
+	}
+	updated, err := dbconn.ConditionalStatusUpdateTx(ctx, tx, "features", featureID, string(expectedStatus), string(newStatus), true)
 	if err != nil {
 		return false, fmt.Errorf("conditionally update feature status in transaction: %w", err)
 	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("get conditional feature status rows: %w", err)
-	}
-	return rows > 0, nil
+	return updated, nil
 }
 
 // GetByIDTx retrieves a feature by its ID within an existing transaction.
@@ -45,6 +42,9 @@ func (r *FeatureRepository) UpdateStatusIfCurrentTx(ctx context.Context, tx *sql
 // reading the entity inside the cascade transaction ensures the in-tx re-fetch
 // reflects the most-recent committed state at the moment the transaction started.
 func (r *FeatureRepository) GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (*models.Feature, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("get feature by id in transaction: transaction is required")
+	}
 	query := `
 		SELECT id, epic_id, key, title, slug, description, status, COALESCE(status_override, 0) as status_override, progress_pct,
 		       execution_order, file_path, context_data, size, created_at, updated_at
@@ -95,6 +95,9 @@ func (r *FeatureRepository) UpdateStatusTx(
 	_ *string, // agent — reserved for interface symmetry, not persisted to features table
 	_ *string, // notes — reserved for interface symmetry, not persisted to features table
 ) error {
+	if tx == nil {
+		return fmt.Errorf("update feature status in transaction: transaction is required")
+	}
 	query := `UPDATE features SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
 	result, err := tx.ExecContext(ctx, query, status, id)
 	if err != nil {

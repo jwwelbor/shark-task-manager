@@ -32,7 +32,7 @@ func TestB108RunBothConstructorsUsePreparedControllerDependencies(t *testing.T) 
 	fields := b108LiteralFields(t, "controllerDeps", "runner", "RunControllerDeps")
 	for name, expected := range map[string]string{
 		"GateIngest": "w.gateIngest", "HarnessResolver": "cli.GetHarnessResolver()",
-		"Dispatchers": "w.dispatchers", "ApprovedBugPlan": "approvedPlanForBug",
+		"Dispatchers":     "w.dispatchers",
 		"PromptAssembler": "dispatchPromptAssembler(entityType)", "RunChild": "s.runChild",
 		"QuestionResponses": "buildQuestionResponsePersister(entityType)",
 	} {

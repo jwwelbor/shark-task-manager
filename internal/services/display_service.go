@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -140,6 +139,8 @@ type DisplayServiceDeps struct {
 	NoteRepo               DisplayNoteRepository
 	TaskRelRepo            config.TaskRelationshipRepository
 	TemplateEnrichmentRepo DisplayTemplateEnrichmentRepository
+	HistoryRepo            EpicHistoryLister
+	ProjectRoot            string
 }
 
 // DisplayService encapsulates the planning-vs-aggregation display logic.
@@ -286,14 +287,7 @@ func buildOrderedStatuses(wfCfg *config.WorkflowConfig) []string {
 		}
 
 		// Follow first transition (happy path), skip special statuses
-		specialStatuses := map[string]bool{"blocked": true, "on_hold": true, "cancelled": true}
-		next := ""
-		for _, t := range transitions {
-			if !specialStatuses[t] {
-				next = t
-				break
-			}
-		}
+		next := nextHappyStatus(transitions)
 		if next == "" {
 			break
 		}
@@ -301,6 +295,16 @@ func buildOrderedStatuses(wfCfg *config.WorkflowConfig) []string {
 	}
 
 	return ordered
+}
+
+func nextHappyStatus(transitions []string) string {
+	specialStatuses := map[string]bool{"blocked": true, "on_hold": true, "cancelled": true}
+	for _, t := range transitions {
+		if !specialStatuses[t] {
+			return t
+		}
+	}
+	return ""
 }
 
 // GetEpicDisplayInfo assembles all data needed to display an epic.
@@ -391,141 +395,28 @@ func (s *DisplayService) populateEpicPlanningInfo(ctx context.Context, info *Epi
 	info.WorkflowPosition = s.BuildWorkflowPosition(status, s.epicWorkflow)
 
 	// Always fetch features so they're visible even in planning mode
-	features, err := s.deps.FeatureRepo.ListByEpic(ctx, info.Epic.ID)
+	featureItems, err := s.buildEpicFeatureItems(ctx, info.Epic.ID)
 	if err != nil {
-		return fmt.Errorf("failed to list features: %w", err)
+		return err
 	}
-
-	info.Features = make([]FeatureDisplayItem, 0, len(features))
-	for _, feature := range features {
-		taskCount, err := s.deps.TaskRepo.GetTaskCountForFeature(ctx, feature.ID)
-		if err != nil {
-			taskCount = 0
-		}
-
-		featureMode := s.DetermineFeatureDisplayMode(feature)
-		featurePhase := ""
-		if featureMode == DisplayModePlanning {
-			if meta, found := s.featureWorkflow.GetStatusMetadata(string(feature.Status)); found {
-				featurePhase = meta.Phase
-			}
-		}
-
-		info.Features = append(info.Features, FeatureDisplayItem{
-			Feature:   feature,
-			TaskCount: taskCount,
-			Mode:      featureMode,
-			Phase:     featurePhase,
-		})
-	}
-
-	// Fetch notes (log and continue on error)
-	if s.deps.NoteRepo != nil {
-		notes, err := s.deps.NoteRepo.GetByEntity(ctx, models.EntityTypeEpic, info.Epic.ID)
-		if err == nil {
-			info.Notes = notes
-		}
-	}
-	if info.Notes == nil {
-		info.Notes = make([]*models.EntityNote, 0)
-	}
-
-	// Parse context data from epic's JSON context field
-	if info.Epic.ContextData != nil && *info.Epic.ContextData != "" {
-		cd, err := models.FromJSON(*info.Epic.ContextData)
-		if err == nil {
-			info.ContextData = cd
-		}
-	}
-
-	// Related documents
-	relatedDocs, err := s.deps.DocumentRepo.ListForEpic(ctx, info.Epic.ID)
-	if err == nil {
-		info.RelatedDocs = relatedDocs
-	}
-	if info.RelatedDocs == nil {
-		info.RelatedDocs = make([]*models.Document, 0)
-	}
-
+	info.Features = featureItems
+	info.Notes = s.fetchEntityNotes(ctx, models.EntityTypeEpic, info.Epic.ID)
+	info.ContextData = parseOptionalContextData(info.Epic.ContextData)
+	info.RelatedDocs = s.fetchEpicRelatedDocs(ctx, info.Epic.ID)
 	return nil
 }
 
-// ResolveEpicAction looks up the orchestrator action for an epic's current status.
-// Returns nil if no action is defined for the status.
-// Uses EpicPlaceholdersWithRelated to include related documents.
-// This is a public method for use by CLI commands.
-func (s *DisplayService) ResolveEpicAction(ctx context.Context, epic *models.Epic) *config.PopulatedAction {
-	if s.epicWorkflow == nil || s.epicWorkflow.StatusMetadata == nil {
-		return nil
-	}
-
-	status := string(epic.Status)
-	meta, exists := s.epicWorkflow.StatusMetadata[status]
-	if !exists || meta.OrchestratorAction == nil {
-		return nil
-	}
-
-	// Fetch enrichment data (optional, graceful degradation)
-	var enrichment *config.TemplateEnrichmentData
-	if s.deps.TemplateEnrichmentRepo != nil {
-		data, err := s.deps.TemplateEnrichmentRepo.GetEpicEnrichment(ctx, epic.ID)
-		if err != nil {
-			slog.Warn("Failed to fetch enrichment data for epic", "epic", epic.Key, "error", err)
-		} else {
-			enrichment = data
-		}
-	}
-
-	// Use EpicPlaceholdersWithRelated to populate placeholders with related docs
-	// Note: We don't have an epic relationship repository yet, so pass nil
-	placeholders := config.EpicPlaceholdersWithRelated(epic, s.deps.DocumentRepo, nil, ctx, enrichment)
-
-	// Display context (shark get): entity is already in this status, so show RESUME CONTEXT preamble.
-	placeholders["is_resume"] = "true"
-
-	return meta.OrchestratorAction.ToPopulatedAction(placeholders)
-}
-
-// populateEpicAggregationInfo fills in aggregation-mode fields for an epic.
-// This delegates to existing repository methods to maintain backward compatibility.
-func (s *DisplayService) populateEpicAggregationInfo(ctx context.Context, info *EpicDisplayInfo) error {
-	epicID := info.Epic.ID
-
-	info.StatusSource = "calculated"
-
-	// Calculate progress from raw feature data (same business logic as EpicService.CalculateProgress)
-	progressData, err := s.deps.EpicRepo.GetFeatureProgressDataByEpic(ctx, epicID)
-	if err != nil {
-		info.Progress = 0.0
-	} else if len(progressData) == 0 {
-		info.Progress = 0.0
-	} else {
-		var totalProgress float64
-		featureWorkflow := s.workflowSvc.ForLevel(workflow.LevelFeature)
-		for _, d := range progressData {
-			if featureWorkflow.IsTerminalStatus(d.Status) {
-				totalProgress += 100.0
-			} else {
-				totalProgress += d.ProgressPct
-			}
-		}
-		info.Progress = totalProgress / float64(len(progressData))
-	}
-
-	// Get features
+func (s *DisplayService) buildEpicFeatureItems(ctx context.Context, epicID int64) ([]FeatureDisplayItem, error) {
 	features, err := s.deps.FeatureRepo.ListByEpic(ctx, epicID)
 	if err != nil {
-		return fmt.Errorf("failed to list features: %w", err)
+		return nil, fmt.Errorf("failed to list features: %w", err)
 	}
-
-	// Build feature display items with per-feature mode determination
-	info.Features = make([]FeatureDisplayItem, 0, len(features))
+	items := make([]FeatureDisplayItem, 0, len(features))
 	for _, feature := range features {
 		taskCount, err := s.deps.TaskRepo.GetTaskCountForFeature(ctx, feature.ID)
 		if err != nil {
 			taskCount = 0
 		}
-
 		featureMode := s.DetermineFeatureDisplayMode(feature)
 		featurePhase := ""
 		if featureMode == DisplayModePlanning {
@@ -533,228 +424,39 @@ func (s *DisplayService) populateEpicAggregationInfo(ctx context.Context, info *
 				featurePhase = meta.Phase
 			}
 		}
-
-		info.Features = append(info.Features, FeatureDisplayItem{
+		items = append(items, FeatureDisplayItem{
 			Feature:   feature,
 			TaskCount: taskCount,
 			Mode:      featureMode,
 			Phase:     featurePhase,
 		})
 	}
-
-	// Feature status rollup
-	featureRollup, err := s.deps.EpicRepo.GetFeatureStatusRollup(ctx, epicID)
-	if err == nil {
-		info.FeatureRollup = featureRollup
-	} else {
-		info.FeatureRollup = make(map[string]int)
-	}
-
-	// Task status rollup
-	taskRollup, err := s.deps.EpicRepo.GetTaskStatusRollup(ctx, epicID)
-	if err == nil {
-		info.TaskRollup = taskRollup
-	} else {
-		info.TaskRollup = make(map[string]int)
-	}
-
-	// Blocked tasks
-	blockedStatuses := s.workflowSvc.ForLevel(workflow.LevelTask).GetStatusesByPhase("blocked")
-	blockCount := 0
-	for _, blockedStatus := range blockedStatuses {
-		blockCount += info.TaskRollup[blockedStatus]
-	}
-	if blockCount > 0 {
-		blockedTasks, err := s.deps.TaskRepo.ListBlockedTasksByEpic(ctx, info.Epic.Key, blockedStatuses)
-		if err == nil {
-			info.BlockedTasks = blockedTasks
-		}
-	}
-	if info.BlockedTasks == nil {
-		info.BlockedTasks = make([]*models.Task, 0)
-	}
-
-	// Approval backlog
-	taskWorkflow := s.workflowSvc.ForLevel(workflow.LevelTask)
-	for status, count := range info.TaskRollup {
-		meta := taskWorkflow.GetStatusMetadata(status)
-		if meta.Phase == "review" || meta.Phase == "approval" {
-			info.ApprovalBacklog += count
-		}
-	}
-
-	// Related documents
-	relatedDocs, err := s.deps.DocumentRepo.ListForEpic(ctx, epicID)
-	if err == nil {
-		info.RelatedDocs = relatedDocs
-	}
-	if info.RelatedDocs == nil {
-		info.RelatedDocs = make([]*models.Document, 0)
-	}
-
-	return nil
+	return items, nil
 }
 
-// populateFeaturePlanningInfo fills in planning-mode fields for a feature.
-// It also fetches tasks so they are visible even in planning mode.
-func (s *DisplayService) populateFeaturePlanningInfo(ctx context.Context, info *FeatureDisplayInfo) error {
-	status := string(info.Feature.Status)
-	meta, found := s.featureWorkflow.GetStatusMetadata(status)
-
-	info.StatusSource = "workflow"
-
-	if found {
-		info.Phase = meta.Phase
-		info.PhaseDescription = meta.Description
-	}
-
-	info.WorkflowPosition = s.BuildWorkflowPosition(status, s.featureWorkflow)
-
-	// Always fetch tasks so they're visible even in planning mode
-	tasks, err := s.deps.TaskRepo.ListByFeature(ctx, info.Feature.ID)
-	if err != nil {
-		return fmt.Errorf("failed to list tasks: %w", err)
-	}
-	info.Tasks = tasks
-
-	// Fetch notes (log and continue on error)
+func (s *DisplayService) fetchEntityNotes(ctx context.Context, entityType models.EntityType, entityID int64) []*models.EntityNote {
 	if s.deps.NoteRepo != nil {
-		notes, err := s.deps.NoteRepo.GetByEntity(ctx, models.EntityTypeFeature, info.Feature.ID)
-		if err == nil {
-			info.Notes = notes
+		if notes, err := s.deps.NoteRepo.GetByEntity(ctx, entityType, entityID); err == nil && notes != nil {
+			return notes
 		}
 	}
-	if info.Notes == nil {
-		info.Notes = make([]*models.EntityNote, 0)
-	}
-
-	// Parse context data from feature's JSON context field
-	if info.Feature.ContextData != nil && *info.Feature.ContextData != "" {
-		cd, err := models.FromJSON(*info.Feature.ContextData)
-		if err == nil {
-			info.ContextData = cd
-		}
-	}
-
-	// Related documents
-	relatedDocs, err := s.deps.DocumentRepo.ListForFeature(ctx, info.Feature.ID)
-	if err == nil {
-		info.RelatedDocs = relatedDocs
-	}
-	if info.RelatedDocs == nil {
-		info.RelatedDocs = make([]*models.Document, 0)
-	}
-
-	return nil
+	return make([]*models.EntityNote, 0)
 }
 
-// ResolveFeatureAction looks up the orchestrator action for a feature's current status.
-// Returns nil if no action is defined for the status.
-// Uses FeaturePlaceholdersWithRelated to include related documents.
-// This is a public method for use by CLI commands.
-func (s *DisplayService) ResolveFeatureAction(ctx context.Context, feature *models.Feature) *config.PopulatedAction {
-	if s.featureWorkflow == nil || s.featureWorkflow.StatusMetadata == nil {
+func parseOptionalContextData(raw *string) *models.ContextData {
+	if raw == nil || *raw == "" {
 		return nil
 	}
-
-	status := string(feature.Status)
-	meta, exists := s.featureWorkflow.StatusMetadata[status]
-	if !exists || meta.OrchestratorAction == nil {
-		return nil
-	}
-
-	// Fetch enrichment data (optional, graceful degradation)
-	var enrichment *config.TemplateEnrichmentData
-	if s.deps.TemplateEnrichmentRepo != nil {
-		data, err := s.deps.TemplateEnrichmentRepo.GetFeatureEnrichment(ctx, feature.ID)
-		if err != nil {
-			slog.Warn("Failed to fetch enrichment data for feature", "feature", feature.Key, "error", err)
-		} else {
-			enrichment = data
-		}
-	}
-
-	// Use FeaturePlaceholdersWithRelated to populate placeholders with related docs
-	// Note: We don't have a feature relationship repository yet, so pass nil
-	placeholders := config.FeaturePlaceholdersWithRelated(ctx, feature, s.deps.DocumentRepo, nil, enrichment)
-
-	// Display context (shark get): entity is already in this status, so show RESUME CONTEXT preamble.
-	placeholders["is_resume"] = "true"
-
-	return meta.OrchestratorAction.ToPopulatedAction(placeholders)
-}
-
-// ResolveTaskAction looks up the orchestrator action for a task's current status.
-// Returns nil if no action is defined for the status.
-// Uses TaskPlaceholdersWithRelated to include related documents and tasks.
-// This is a public method for use by CLI commands.
-func (s *DisplayService) ResolveTaskAction(ctx context.Context, task *models.Task) *config.PopulatedAction {
-	taskWorkflow := s.workflowSvc.ForLevel(workflow.LevelTask).GetWorkflow()
-	if taskWorkflow == nil || taskWorkflow.StatusMetadata == nil {
-		return nil
-	}
-
-	status := string(task.Status)
-	meta, exists := taskWorkflow.StatusMetadata[status]
-	if !exists || meta.OrchestratorAction == nil {
-		return nil
-	}
-
-	// Fetch enrichment data (optional, graceful degradation)
-	var taskEnrichment *config.TemplateEnrichmentData
-	if s.deps.TemplateEnrichmentRepo != nil {
-		data, err := s.deps.TemplateEnrichmentRepo.GetTaskEnrichment(ctx, task.ID)
-		if err != nil {
-			slog.Warn("Failed to fetch enrichment data for task", "task", task.Key, "error", err)
-		} else {
-			taskEnrichment = data
-		}
-	}
-
-	// Use TaskPlaceholdersWithRelated to populate placeholders with related docs and tasks
-	placeholders := config.TaskPlaceholdersWithRelated(ctx, task, s.deps.DocumentRepo, s.deps.TaskRelRepo, taskEnrichment)
-
-	// Display context (shark get): entity is already in this status, so show RESUME CONTEXT preamble.
-	placeholders["is_resume"] = "true"
-
-	return meta.OrchestratorAction.ToPopulatedAction(placeholders)
-}
-
-// populateFeatureAggregationInfo fills in aggregation-mode fields for a feature.
-func (s *DisplayService) populateFeatureAggregationInfo(ctx context.Context, info *FeatureDisplayInfo) error {
-	featureID := info.Feature.ID
-
-	info.StatusSource = "calculated"
-
-	// Get tasks
-	tasks, err := s.deps.TaskRepo.ListByFeature(ctx, featureID)
+	cd, err := models.FromJSON(*raw)
 	if err != nil {
-		return fmt.Errorf("failed to list tasks: %w", err)
+		return nil
 	}
-	info.Tasks = tasks
+	return cd
+}
 
-	// Status breakdown
-	statusCounts, err := s.deps.FeatureRepo.GetTaskStatusBreakdown(ctx, featureID)
-	if err == nil {
-		info.StatusBreakdown = make([]StatusCountItem, 0)
-		for status, count := range statusCounts {
-			if count > 0 {
-				info.StatusBreakdown = append(info.StatusBreakdown, StatusCountItem{
-					Status: string(status),
-					Count:  count,
-				})
-			}
-		}
+func (s *DisplayService) fetchEpicRelatedDocs(ctx context.Context, epicID int64) []*models.Document {
+	if docs, err := s.deps.DocumentRepo.ListForEpic(ctx, epicID); err == nil && docs != nil {
+		return docs
 	}
-
-	// Related documents
-	relatedDocs, err := s.deps.DocumentRepo.ListForFeature(ctx, featureID)
-	if err == nil {
-		info.RelatedDocs = relatedDocs
-	}
-	if info.RelatedDocs == nil {
-		info.RelatedDocs = make([]*models.Document, 0)
-	}
-
-	return nil
+	return make([]*models.Document, 0)
 }

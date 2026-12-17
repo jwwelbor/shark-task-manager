@@ -52,68 +52,6 @@ func (s entityResolutionStrategy) resolveCascade(
 	nextInfo *services.NextStatusInfo,
 	transitioner runner.EntityTransitioner,
 ) (NextResponse, error) {
-	// REQ-F-004 cascade wiring (T-E34-F08-008): the epic `active` step's
-	// cascade action captures the epic's integration-run base commit here —
-	// this is the confirmed real handler for `action: cascade` (see this
-	// function's callers in resolveEntity). Scoped to keyed `shark next`
-	// dispatch only: `shark plan` (planResolutionMode) is a read-only
-	// advisory surface and must never side-effect the filesystem, and
-	// scoped to entityType == epic so a nested feature-level cascade (e.g.
-	// a feature's own `active` step cascading into tasks) never re-fires
-	// it for the wrong entity.
-	//
-	// UAT rework round 2, Finding 1 (uat-20260905-142000-E34-F08.md): a
-	// CaptureBase failure — of ANY kind, including an ordinary I/O or git
-	// error (e.g. the project root is not a git repository, so `git
-	// rev-parse HEAD` fails) and not only a *integration.CorruptRunError —
-	// must stop this cascade from ever dispatching a feature under this
-	// epic. The previous fix here treated an ordinary error as a
-	// best-effort side channel (mirroring services' indexEntityIfConfigured
-	// / search_indexer.go) and let dispatch proceed regardless; that
-	// silently produced exactly the state REQ-F-004 forbids — feature work
-	// dispatched with no integration base ever captured, so the
-	// terminal-transition hook in feature_service.go later finds no
-	// IntegrationRun and records nothing, either. run.go states the
-	// governing principle for this whole feature's fail-closed posture:
-	// "the parent cannot acknowledge active entry or dispatch a feature
-	// until head and note reconcile" (architecture.md "Epic integration
-	// candidate identity") — that applies just as much to the base capture
-	// itself as it does to RegisterRun's own reconciliation. There is no
-	// carve-out for a git-less project: spec.md's REQ-F-004 has no such
-	// exception, and a project that can never resolve a base commit can
-	// never produce integration_review's required evidence anyway, so
-	// blocking the cascade until an operator resolves the underlying
-	// condition (initializes git, fixes permissions, or otherwise makes
-	// CaptureBase succeed) is the correct fail-closed behavior rather than
-	// a silent, permanently-unauditable gap.
-	//
-	// This still costs a stderr warning line per corrupt-run failure (kept
-	// from the prior fix, since a corrupt run file is a genuinely
-	// exceptional, non-recurring state) and a durable, deduped epic-level
-	// `review-finding` note via nextRecordCaptureFailureNote for every
-	// failure kind (nextIntegrationCaptureFailureNoteExists keeps a
-	// persistently-failing epic — e.g. one with no git repository, which
-	// CaptureBase is invoked against on every cascade attempt per this
-	// function's own idempotent-call convention — from accumulating a new
-	// note on every `shark next` poll).
-	//
-	// This capture-or-block call is shared verbatim with `shark run`'s
-	// cascade path (cascadeIntegrationGuard in
-	// run_cascade_integration_guard.go, wired via
-	// runner.RunControllerDeps.IntegrationGuard) — see
-	// ensureEpicIntegrationBaseCaptured's doc comment (UAT round-3 rejection
-	// Finding 1; docs/plan/tech-debt/TD-208.md).
-	if s.mode == nextResolutionMode && entityType == string(models.EntityTypeEpic) {
-		if err := ensureEpicIntegrationBaseCaptured(ctx, s.commandLabel, normalizedKey); err != nil {
-			resp.Action = "pause"
-			resp.Error = fmt.Sprintf(
-				"integration base capture failed for epic %s: %v — the epic cascade is blocked (no feature will be dispatched under this epic) until the underlying condition is resolved; see `shark epic notes %s` for the durable finding",
-				normalizedKey, err, normalizedKey,
-			)
-			return resp, nil
-		}
-	}
-
 	switch s.mode {
 	case nextResolutionMode:
 		if s.nextCache == nil {
@@ -468,14 +406,7 @@ func enrichBugNextPrompt(ctx context.Context, cache *nextAdapterCache, strategy 
 	if err != nil {
 		return "", fmt.Errorf("resolve parent project for %s: %w", key, err)
 	}
-	if cache.bugWorkflow.GetResultContract("plan_review") != configworkflow.ResultContractGateResultV1 || cache.approvedBugPlan == nil || !runner.BugNeedsApprovedPlan(cache.bugWorkflow.ResolveAlias(status)) {
-		return prompt, nil
-	}
-	plan, err := cache.approvedBugPlan(ctx, key, cache.bugWorkingDir)
-	if err != nil {
-		return "", fmt.Errorf("resolve approved plan for %s: %w", key, err)
-	}
-	return runner.AppendApprovedBugPlan(prompt, plan), nil
+	return prompt, nil
 }
 
 // resolvedResultContract returns nextInfo's REQ-F-006 result_contract,

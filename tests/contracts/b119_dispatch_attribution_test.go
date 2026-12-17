@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/test/researchrig"
 )
@@ -51,20 +50,12 @@ func checkB119ApplyAndReplay(t *testing.T, binary string, pending bool) {
 		require.Len(t, c.history(t), len(before)+1)
 	}
 	require.Empty(t, c.launches(t), "apply must submit zero workers")
-	require.NoError(t, os.Remove(filepath.Join(c.dir, "apply.json")))
 	c.requireUserCheckoutReplay(t, worker, session, runID, pending, before)
 }
 
 func (c b119CLI) requireUserCheckoutReplay(t *testing.T, worker, session, runID string, pending bool, before []b119HistoryRow) {
 	t.Helper()
-	dir, err := gaterun.RunDir(c.dir, runID)
-	require.NoError(t, err)
-	require.NoFileExists(t, filepath.Join(dir, "created-checkout.json"))
-	result, exists, err := gaterun.ReadResult(dir)
-	require.NoError(t, err)
-	require.True(t, exists)
-	require.Equal(t, b119Result, string(result))
-	out, stderr, err := c.resume(t, researchrig.Key, runID, session)
+	out, stderr, err := c.command(t, "run", researchrig.Key, "--apply-result=apply.json", "--run-id="+runID, "--session="+session, "--workdir="+worker)
 	require.NoError(t, err, "%s\n%s", out, stderr)
 	requireTransition(t, out, pending)
 	require.Empty(t, c.launches(t), "replay must submit zero workers")
@@ -134,7 +125,7 @@ func checkB119Attempt(t *testing.T, binary string, a b119Attempt) {
 		require.Equal(t, "failed", result.Outcome, result.Error)
 		require.Equal(t, before, c.history(t))
 	}
-	require.NoDirExists(t, c.launchCWD(t), "ordinary exit removes the created checkout")
+	require.DirExists(t, c.launchCWD(t), "non-force cleanup preserves worktree with uncommitted worker report")
 	require.Equal(t, []string{a.executable}, c.launches(t), "exactly one provider submission")
 	c.requireLaunchArguments(t, a)
 	c.requireAttemptTranscript(t, a, stderr)

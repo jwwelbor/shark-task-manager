@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -23,27 +22,25 @@ const b108TopLevelSession = "top-level-session"
 
 type b108BoundRefusal struct {
 	recordingCreator
-	binding  checkout.Binding
 	onRemove func()
 }
 
 type b108CompiledBoundRefusal struct {
 	*runner.GitWorktreeCreator
 	path     string
-	binding  checkout.Binding
 	failOnce bool
 	onRemove func()
 }
 
-func (c *b108CompiledBoundRefusal) CreateOwnedWorktree(ctx context.Context, project, path, branch string) (checkout.Binding, error) {
-	binding, err := c.GitWorktreeCreator.CreateOwnedWorktree(ctx, project, path, branch)
+func (c *b108CompiledBoundRefusal) CreateWorktree(ctx context.Context, project, path, branch string) error {
+	err := c.GitWorktreeCreator.CreateWorktree(ctx, project, path, branch)
 	if err == nil {
-		c.path, c.binding = path, binding
+		c.path = path
 	}
-	return binding, err
+	return err
 }
 
-func (c *b108CompiledBoundRefusal) RemoveBoundWorktree(ctx context.Context, project, path string, binding checkout.Binding) error {
+func (c *b108CompiledBoundRefusal) RemoveWorktree(ctx context.Context, path string) error {
 	if c.onRemove != nil {
 		c.onRemove()
 	}
@@ -51,15 +48,14 @@ func (c *b108CompiledBoundRefusal) RemoveBoundWorktree(ctx context.Context, proj
 		c.failOnce = false
 		return errors.New("bound removal refused")
 	}
-	return c.GitWorktreeCreator.RemoveBoundWorktree(ctx, project, path, binding)
+	return c.GitWorktreeCreator.RemoveWorktree(ctx, path)
 }
 
-func (c *b108BoundRefusal) RemoveBoundWorktree(_ context.Context, _, path string, binding checkout.Binding) error {
+func (c *b108BoundRefusal) RemoveWorktree(_ context.Context, path string) error {
 	if c.onRemove != nil {
 		c.onRemove()
 	}
 	c.removed = append(c.removed, path)
-	c.binding = binding
 	return c.removeErr
 }
 
@@ -104,17 +100,14 @@ func (w *b108RejectingWarning) Write(p []byte) (int, error) {
 func TestB108ACT4BoundRemovalWarningRejectionPreservesRunResult(t *testing.T) {
 	ctx := context.Background()
 	project := t.TempDir()
-	worker := bindWorktree(t, project, "b108-bound-refusal")
-	binding, err := checkout.Bind(ctx, worker)
-	require.NoError(t, err)
+	worker := filepath.Join(project, "worker")
 	refusal := &b108BoundRefusal{recordingCreator: recordingCreator{removeErr: errors.New("bound removal refused")}}
-	owned := &runCheckout{creator: refusal, path: binding.Root, entityType: "task", binding: binding}
-	require.NoError(t, owned.publishOwner(ctx, project))
+	owned := &sessionWorktree{creator: refusal, path: worker, entityType: "task"}
 
 	sentinel := errors.New("bound cleanup warning writer refused")
 	warning := &b108RejectingWarning{err: sentinel}
 	result := &runner.RunResult{EntityKey: b108LeaseChild, Outcome: "completed", FinalStatus: "completed"}
-	s := &runInvocation{project: project, key: result.EntityKey, result: result, checkout: owned}
+	s := &runInvocation{project: project, key: result.EntityKey, result: result, worktree: owned}
 	oldJSON := cli.GlobalConfig.JSON
 	t.Cleanup(func() { cli.GlobalConfig.JSON = oldJSON })
 	cli.GlobalConfig.JSON = true
@@ -125,10 +118,9 @@ func TestB108ACT4BoundRemovalWarningRejectionPreservesRunResult(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stderr)
 	require.Len(t, warning.attempts, 1)
-	require.Equal(t, "warning: keeping checkout "+binding.Root+": bound removal refused\n", warning.attempts[0].text)
+	require.Equal(t, "warning: failed to remove worktree "+worker+": bound removal refused\n", warning.attempts[0].text)
 	require.ErrorIs(t, warning.attempts[0].err, sentinel)
-	require.Equal(t, []string{binding.Root}, refusal.removed)
-	require.Equal(t, binding, refusal.binding)
+	require.Equal(t, []string{worker}, refusal.removed)
 	require.Same(t, result, s.result)
 	var decoded runner.RunResult
 	require.NoError(t, json.Unmarshal([]byte(out), &decoded))
@@ -138,22 +130,19 @@ func TestB108ACT4BoundRemovalWarningRejectionPreservesRunResult(t *testing.T) {
 func TestB108BoundCleanupRunsBeforeFinishAndRelease(t *testing.T) {
 	ctx := context.Background()
 	project := t.TempDir()
-	worker := bindWorktree(t, project, "b108-cleanup-order")
-	binding, err := checkout.Bind(ctx, worker)
-	require.NoError(t, err)
+	worker := filepath.Join(project, "worker")
 	var order []string
 	probe := &b108CleanupLiveness{order: &order}
 	claim := &b108CleanupClaimRecorder{order: &order}
 	refusal := &b108BoundRefusal{recordingCreator: recordingCreator{removeErr: errors.New("bound removal refused")}}
-	owned := &runCheckout{creator: refusal, path: binding.Root, entityType: "task", binding: binding}
-	require.NoError(t, owned.publishOwner(ctx, project))
+	owned := &sessionWorktree{creator: refusal, path: worker, entityType: "task"}
 	refusal.onRemove = func() {
 		order = append(order, "cleanup")
 		require.False(t, probe.finished, "bound removal must be observed before liveness Finish")
 		require.Empty(t, claim.releases, "bound removal must be observed while the claim is active")
 	}
 	s := &runInvocation{project: project, key: b108LeaseChild, result: &runner.RunResult{EntityKey: b108LeaseChild, Outcome: "completed"},
-		checkout: owned, rec: probe, lease: &activeRunLease{svc: claim, entityType: "task", entityKey: b108LeaseChild, sessionID: b108TopLevelSession}}
+		worktree: owned, rec: probe, lease: &activeRunLease{svc: claim, entityType: "task", entityKey: b108LeaseChild, sessionID: b108TopLevelSession}}
 	s.teardown(ctx, io.Discard)
 	require.Equal(t, []string{"cleanup", "stop", "finish", "release"}, order)
 	require.Equal(t, []runReleaseCall{{entityType: "task", entityKey: b108LeaseChild, sessionID: b108TopLevelSession, outcome: "completed"}}, claim.releases)
@@ -175,14 +164,13 @@ func TestB108CompiledWorktreeCleanupObservesLiveLeaseAndRecorder(t *testing.T) {
 	recordB108LivenessWorker(t, "pass")
 	probe := observeB108Recorder(t)
 	creator := &b108CompiledBoundRefusal{GitWorktreeCreator: runner.NewGitWorktreeCreator(), failOnce: true}
-	var runID string
 	t.Cleanup(func() {
-		if runID != "" {
-			_ = reapCreatedCheckout(context.Background(), runner.NewGitWorktreeCreator(), root, runID)
+		if creator.path != "" {
+			_ = runner.NewGitWorktreeCreator().RemoveWorktree(context.Background(), creator.path)
 		}
 	})
 	oldCreator := newRunWorktreeCreator
-	newRunWorktreeCreator = func() ownedRunWorktreeCreator { return creator }
+	newRunWorktreeCreator = func() runner.WorktreeCreator { return creator }
 	t.Cleanup(func() { newRunWorktreeCreator = oldCreator })
 	var order []string
 	claims := &b108ExecutingClaimRecorder{
@@ -207,8 +195,7 @@ func TestB108CompiledWorktreeCleanupObservesLiveLeaseAndRecorder(t *testing.T) {
 		"--config", filepath.Join(root, ".sharkconfig.json")})
 	stdout, stderr, err := b108CaptureRun(t, cli.RootCmd.Execute)
 	require.NoError(t, err, "stderr: %s", stderr)
-	runID = probe.runID
-	assertB108CompiledCleanupResult(t, stdout, stderr, creator, root, runID, order)
+	assertB108CompiledCleanupResult(t, stdout, stderr, creator, probe.runID, order)
 }
 
 func initializeB108GitProject(t *testing.T, root string) {
@@ -222,16 +209,16 @@ func initializeB108GitProject(t *testing.T, root string) {
 	}
 }
 
-func assertB108CompiledCleanupResult(t *testing.T, stdout, stderr string, creator *b108CompiledBoundRefusal, root, runID string, order []string) {
+func assertB108CompiledCleanupResult(t *testing.T, stdout, stderr string, creator *b108CompiledBoundRefusal, runID string, order []string) {
 	t.Helper()
-	wantWarning := "warning: keeping checkout " + creator.path + ": bound removal refused\n"
+	wantWarning := "warning: failed to remove worktree " + creator.path + ": bound removal refused\n"
 	require.Equal(t, 1, strings.Count(stderr, wantWarning), "compiled cleanup must emit the exact warning once on stderr")
-	require.NotContains(t, stdout, "warning: keeping checkout", "cleanup diagnostics must not leak to JSON stdout")
+	require.NotContains(t, stdout, "warning: failed to remove worktree", "cleanup diagnostics must not leak to JSON stdout")
 	var result runner.RunResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &result))
 	require.Equal(t, "completed", result.Outcome)
 	require.NotEmpty(t, runID)
-	require.NoError(t, reapCreatedCheckout(context.Background(), runner.NewGitWorktreeCreator(), root, runID))
+	require.NoError(t, runner.NewGitWorktreeCreator().RemoveWorktree(context.Background(), creator.path))
 	require.Equal(t, []string{"claim", "cleanup", "stop", "finish", "release"}, order)
 	require.False(t, b108CleanupOrderValid([]string{"stop", "finish", "release", "cleanup"}),
 		"cleanup-after-Finish-and-Release counterfactual must fail the boundary assertion")

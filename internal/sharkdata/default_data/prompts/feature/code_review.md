@@ -24,12 +24,10 @@ READ:
 (2) Feature test-plan.md for all expected test cases, coverage requirements, and Caller-Path Contracts
 (3) CLAUDE.md for codebase standards and patterns
 (4) All task specs: `{{template "list_json" .}}` → read each task's file_path in sequence
-(5) The complete frozen feature scope and base-to-candidate diff captured by deep-review, including all unaccepted predecessor changes
+(5) The active feature scope, inspected directly from Git (`git status --short`, `git diff HEAD` for staged and unstaged working-tree edits, and `git diff <merge-base>..HEAD` on Round 1 or `<prev_candidate_commit>..HEAD` on Round 2+ funnel re-reviews), including all unaccepted predecessor changes and uncommitted worker edits
 (6) Implementation code for all changed files
 (7) Parent interaction map and cross-epic maps if the feature spec declares
     I-## or X-## rows
-
-I-03/I-04 EVIDENCE: consume E34-F06's I-03 DefectClassSweep (`skills/quality/workflows/defect-class-sweep.md`) and E34-F07's I-04 ChangeImpactSet (`skills/quality/workflows/state-space-coverage.md`) evidence for prior blocking defect classes and material decisions in scope — read their existing records rather than re-deriving this feature's own.
 
 PART 1 — CRAFT REVIEW (all tiers; treat as a single PR review, not per-task):
 - Code quality, security, and adherence to CLAUDE.md across the full changeset
@@ -60,8 +58,8 @@ PART 4 — CALLER-PATH CONTRACT COMPLIANCE (SIMPLE/STANDARD only):
 {{template "_review_output_policy" .}}
 
 PRODUCE verification report to `{{.review_base}}code-review-<timestamp>-{{.id}}.md`.
-Record the actual deep-review report, retained scope and retained diff paths in
-this report so QA and approval can follow the evidence; keep earlier reports.
+Record the actual deep-review report, `candidate_commit` (`git rev-parse HEAD`), the merge-base commit and the changed-file
+list in this report so QA and approval can follow the evidence; keep earlier reports.
 - If zero findings: compact PASS artifact only
   - Verdict: PASS, and which parts ran (tier)
   - Scope reviewed: spec, test-plan, task set, diff, and implementation surface
@@ -87,9 +85,8 @@ ON FAIL (blockers, spec drift, missing ACs, contract violations): recommended_ou
   - Per-task findings: task ID, specific issues, required changes, and a one-line defect-class statement per blocking finding (the general class, not the point instance)
 - This outcome's role is `kickback_rework` — `gate_result.kickbacks` must
   contain one entry per task that needs to reopen (`entity_key`: the task
-  key, `target_status`: the configured `rework_outcomes[fail]` destination
-  for the task's current status (development in the shipped workflow),
-  `reason`: "<defect-class statement> —
+  key; `target_status` is optional and derived server-side from the task's
+  workflow rework route; `reason`: "<defect-class statement> —
   <specific findings>. Before fixing the cited instance, sweep the touched
   module(s) for every other instance of this defect class; fix all; list
   swept sites in the completion note.")

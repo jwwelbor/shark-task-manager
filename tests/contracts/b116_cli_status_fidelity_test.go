@@ -96,8 +96,8 @@ func TestB116CLIStandaloneGateOutputsCanonicalStatus(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(applied, &result), string(applied))
 	require.Equal(t, "development", result.ToStatus, string(applied))
-	resumed := f.shark(t, "run", "E01-F01-001", "--resume-run", "b116-standalone", "--session", "standalone-session")
-	require.NoError(t, json.Unmarshal(resumed, &result), string(resumed))
-	require.Equal(t, "development", result.ToStatus, string(resumed))
+	replayed := f.shark(t, "run", "E01-F01-001", "--apply-result", resultPath, "--run-id", "b116-standalone", "--session", "standalone-session")
+	require.NoError(t, json.Unmarshal(replayed, &result), string(replayed))
+	require.Equal(t, "development", result.ToStatus, string(replayed))
 	requireB116CLIStatus(t, f, "E01-F01-001", "development")
 }

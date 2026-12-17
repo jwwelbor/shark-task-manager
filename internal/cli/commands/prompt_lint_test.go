@@ -24,13 +24,7 @@ var (
 		"human partner's permission",
 		"via the Skill tool",
 	}
-	lintEvidenceKind = map[string][]string{
-		"repair_plan": {"bug_repair_plan", "bug_review_baseline"},
-		"development": {"bug_repair_plan", "bug_review_baseline"},
-		"plan_review": {"bug_repair_plan", "bug_review_baseline", "plan_review_report"},
-		"code_review": {"bug_repair_plan", "bug_review_baseline", "bug_review_scope", "bug_review_report", "bug_review_decisions", "bug_review_angles"},
-		"qa":          {"bug_repair_plan", "bug_review_baseline", "bug_review_scope"},
-	}
+	lintEvidenceKind = map[string][]string{}
 )
 
 // nonLocalBundlePaths returns bundle-internal or prompt-template paths that are
@@ -137,8 +131,8 @@ func TestRenderedPromptLint_RejectsBadInput(t *testing.T) {
 	assert.NotEmpty(t, nonLocalBundlePaths("Invoke quality skill: quality/workflows/validate-design.md"))
 	assert.NotEmpty(t, nonLocalBundlePaths("Invokesprint skill: sprint-planning/workflows/plan-sprint.md"))
 	assert.Empty(t, nonLocalBundlePaths("Read `skills/quality/workflows/validate-design.md`"))
-	assert.NotEmpty(t, missingEvidenceKinds(`"evidence": []`, lintEvidenceKind["development"]))
-	assert.NotEmpty(t, missingEvidenceKinds(`no evidence block here`, lintEvidenceKind["development"]))
+	assert.NotEmpty(t, missingEvidenceKinds(`"evidence": []`, []string{"ac_evidence", "limit_measurement"}))
+	assert.NotEmpty(t, missingEvidenceKinds(`no evidence block here`, []string{"ac_evidence", "limit_measurement"}))
 	assert.NotEmpty(t, languageCommandLines("Confirm test fails: `go test -v ./pkg`"))
 	assert.NotEmpty(t, languageCommandLines("otherwise infer from the repo (`go.mod` -> `go vet` / `go test`; `pyproject.toml` -> `pytest`)"))
 	assert.Contains(t, "report to "+lintUnnamedFile, lintUnnamedFile)

@@ -134,3 +134,19 @@ func TestB096Preservation_Q4_ReworkRouteSetsGuardOptions(t *testing.T) {
 	assert.Equal(t, []string{"parent|completed|fail"}, rig.guard.recorded, "guard on, with the route's tuple")
 	assert.Equal(t, []string{"cas:completed>development"}, rig.updates)
 }
+
+func TestResolveReworkTarget_DerivesTargetWhenAssertionEmpty(t *testing.T) {
+	rig := newPreservationRig("completed")
+	svc := rig.guarded(workflow.LevelTask, false)
+	svc.SetReviewReworkQuestionBlocker(reviewReworkQuestionBlockerFunc(
+		func(context.Context, *sql.Tx, models.EntityType, string, int64) (*QuestionBlock, error) {
+			return nil, nil
+		}))
+	verifier := parentLeaseTxVerifierFunc(func(context.Context, *sql.Tx, models.EntityType, string, string) error { return nil })
+	parent := ParentLeaseAuthority{EntityType: models.EntityTypeFeature, EntityKey: "E01-F01", SessionID: "parent"}
+	result, err := svc.TransitionReviewReworkWithTx(context.Background(), new(sql.Tx), rig, models.EntityTypeTask, "KEY",
+		"fail", "", TransitionOptions{Reason: "review"}, SimpleTransitionFeatures(), nil, parent, verifier)
+	require.NoError(t, err)
+	assert.Equal(t, "development", result.ToStatus)
+	assert.Equal(t, []string{"cas:completed>development"}, rig.updates)
+}

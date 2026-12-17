@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -39,7 +38,7 @@ func TestB116_C2_GateFailuresNeverRetireOrFallBack(t *testing.T) {
 			store := &b116FailMainTransition{e2eGateTransitioner: base}
 			lease := &b116IdempotentLease{}
 			notes := &fakeNoteWriter{}
-			coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true}}, store, store, lease, store)
+			coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true}}, store, store, lease, store)
 			calls := 0
 			controller, err := NewRunController(RunControllerDeps{Transitioner: base, ActionSvc: &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
 				return &config.PopulatedAction{Action: config.ActionSpawnAgent, Provider: "anthropic", Instruction: "work"}, nil
@@ -52,16 +51,13 @@ func TestB116_C2_GateFailuresNeverRetireOrFallBack(t *testing.T) {
 			require.Equal(t, 1, calls)
 			require.Equal(t, "todo", base.status[key])
 			require.Zero(t, lease.releases)
-			resultPath := filepath.Join(root, ".shark", "runs", gateStageRunID("b116-failure", key, 1), "result.json")
 			if tc.admitted {
 				require.Equal(t, 1, store.attempts)
-				require.FileExists(t, resultPath)
 				require.Equal(t, "GateResult v1 ingestion failed", result.Error)
 				require.NotContains(t, result.Error, "injected transition failure")
 			} else {
 				require.Zero(t, store.attempts)
 				require.Empty(t, notes.notes)
-				require.NoFileExists(t, resultPath)
 			}
 		})
 	}

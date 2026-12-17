@@ -1,16 +1,12 @@
 package services
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
-	"sync"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/auth/maintainer"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	tagrepo "github.com/jwwelbor/shark-task-manager/internal/repository/tag"
 	"go.opentelemetry.io/otel/attribute"
@@ -133,33 +129,6 @@ func (m *mockEntityTagRepo) ListTagNamesByEntities(ctx context.Context, entityTy
 }
 
 // ---------------------------------------------------------------------------
-// Mock: maintainer.Gate
-// ---------------------------------------------------------------------------
-
-type mockGate struct {
-	authorizeFn        func(ctx context.Context, providedPass string) error
-	recordSuccessFn    func(ctx context.Context) error
-	authorizeCount     int
-	recordSuccessCount int
-}
-
-func (m *mockGate) Authorize(ctx context.Context, providedPass string) error {
-	m.authorizeCount++
-	if m.authorizeFn != nil {
-		return m.authorizeFn(ctx, providedPass)
-	}
-	return nil
-}
-
-func (m *mockGate) RecordSuccess(ctx context.Context) error {
-	m.recordSuccessCount++
-	if m.recordSuccessFn != nil {
-		return m.recordSuccessFn(ctx)
-	}
-	return nil
-}
-
-// ---------------------------------------------------------------------------
 // Mock: TagEnforcementConfig (E28-F04)
 // ---------------------------------------------------------------------------
 
@@ -186,25 +155,15 @@ var _ TagEnforcementConfig = (*stubCfg)(nil)
 // newTagServiceForTest builds a TagService with mocks wired. A default
 // stubCfg (no required types) is used; tests that need a specific config
 // should call NewTagService directly with a custom stubCfg.
-func newTagServiceForTest(tagRepo tagrepo.TagRepositoryInterface, entityTagRepo tagrepo.EntityTagRepositoryInterface, gate maintainer.Gate) *TagService {
-	return NewTagService(tagRepo, entityTagRepo, gate, &stubCfg{})
-}
-
-// captureLog redirects the default logger's output to a buffer for the duration
-// of the test function; returns the buffer so the test can inspect log lines.
-func captureLog() (*bytes.Buffer, func()) {
-	buf := &bytes.Buffer{}
-	original := log.Writer()
-	log.SetOutput(buf)
-	return buf, func() { log.SetOutput(original) }
+func newTagServiceForTest(tagRepo tagrepo.TagRepositoryInterface, entityTagRepo tagrepo.EntityTagRepositoryInterface) *TagService {
+	return NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 }
 
 // ---------------------------------------------------------------------------
-// AC-1: ListTags ordered; gate never called
+// AC-1: ListTags ordered
 // ---------------------------------------------------------------------------
 
 func TestTagService_ListTags_OrderedAscending(t *testing.T) {
-	gate := &mockGate{}
 	tagRepo := &mockTagRepo{
 		listFn: func(ctx context.Context) ([]*models.Tag, error) {
 			return []*models.Tag{
@@ -213,7 +172,7 @@ func TestTagService_ListTags_OrderedAscending(t *testing.T) {
 			}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
 	tags, err := svc.ListTags(context.Background())
 	if err != nil {
@@ -222,24 +181,15 @@ func TestTagService_ListTags_OrderedAscending(t *testing.T) {
 	if len(tags) != 2 {
 		t.Fatalf("expected 2 tags, got %d", len(tags))
 	}
-	// Repository returns tags already in ascending order (repo handles ordering),
-	// service must pass them through without reordering (or at worst maintain order).
-	// The repo mock returns voice then audio; the service should return what repo gives.
-	// Spec says repo returns ordered by name ASC; we test that the service does NOT
-	// invoke the gate.
-	if gate.authorizeCount != 0 {
-		t.Errorf("expected gate.Authorize to be called 0 times, got %d", gate.authorizeCount)
-	}
 }
 
 func TestTagService_ListTags_EmptyVocabulary(t *testing.T) {
-	gate := &mockGate{}
 	tagRepo := &mockTagRepo{
 		listFn: func(ctx context.Context) ([]*models.Tag, error) {
 			return []*models.Tag{}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
 	tags, err := svc.ListTags(context.Background())
 	if err != nil {
@@ -247,9 +197,6 @@ func TestTagService_ListTags_EmptyVocabulary(t *testing.T) {
 	}
 	if len(tags) != 0 {
 		t.Errorf("expected empty slice, got %d tags", len(tags))
-	}
-	if gate.authorizeCount != 0 {
-		t.Errorf("gate.Authorize called %d times, expected 0", gate.authorizeCount)
 	}
 }
 
@@ -259,7 +206,7 @@ func TestTagService_ListTags_RepositoryError(t *testing.T) {
 			return nil, fmt.Errorf("db error")
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
 	_, err := svc.ListTags(context.Background())
 	if err == nil {
@@ -268,40 +215,21 @@ func TestTagService_ListTags_RepositoryError(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// AC-2: AddTag normalizes, authorizes, creates, records success in order
+// AC-2: AddTag normalizes and creates
 // ---------------------------------------------------------------------------
 
 func TestTagService_AddTag_HappyPath_Normalization(t *testing.T) {
 	var capturedName string
-	authorizeCallOrder := 0
-	createCallOrder := 0
-	recordCallOrder := 0
-	callSeq := 0
-
-	gate := &mockGate{
-		authorizeFn: func(ctx context.Context, pass string) error {
-			callSeq++
-			authorizeCallOrder = callSeq
-			return nil
-		},
-		recordSuccessFn: func(ctx context.Context) error {
-			callSeq++
-			recordCallOrder = callSeq
-			return nil
-		},
-	}
 	tagRepo := &mockTagRepo{
 		createFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			callSeq++
-			createCallOrder = callSeq
 			capturedName = name
 			return &models.Tag{ID: 1, Name: name}, nil
 		},
 	}
 
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	tag, err := svc.AddTag(context.Background(), "Voice", "pw")
+	tag, err := svc.AddTag(context.Background(), "Voice")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -310,16 +238,6 @@ func TestTagService_AddTag_HappyPath_Normalization(t *testing.T) {
 	}
 	if tag == nil || tag.Name != "voice" {
 		t.Errorf("expected returned tag with Name='voice'")
-	}
-	// Call order: Authorize → Create → RecordSuccess
-	if authorizeCallOrder != 1 {
-		t.Errorf("Authorize should be call #1, got %d", authorizeCallOrder)
-	}
-	if createCallOrder != 2 {
-		t.Errorf("Create should be call #2, got %d", createCallOrder)
-	}
-	if recordCallOrder != 3 {
-		t.Errorf("RecordSuccess should be call #3, got %d", recordCallOrder)
 	}
 }
 
@@ -331,9 +249,9 @@ func TestTagService_AddTag_LeadingTrailingWhitespace(t *testing.T) {
 			return &models.Tag{ID: 1, Name: name}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	_, err := svc.AddTag(context.Background(), "  audio  ", "pw")
+	_, err := svc.AddTag(context.Background(), "  audio  ")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -350,9 +268,9 @@ func TestTagService_AddTag_LowercaseUnchanged(t *testing.T) {
 			return &models.Tag{ID: 1, Name: name}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	_, err := svc.AddTag(context.Background(), "audio", "pw")
+	_, err := svc.AddTag(context.Background(), "audio")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -362,15 +280,14 @@ func TestTagService_AddTag_LowercaseUnchanged(t *testing.T) {
 }
 
 func TestTagService_AddTag_Conflict(t *testing.T) {
-	gate := &mockGate{}
 	tagRepo := &mockTagRepo{
 		createFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return nil, fmt.Errorf("create tag %q: %w", name, tagrepo.ErrTagConflict)
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	_, err := svc.AddTag(context.Background(), "audio", "pw")
+	_, err := svc.AddTag(context.Background(), "audio")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -378,38 +295,13 @@ func TestTagService_AddTag_Conflict(t *testing.T) {
 	if !errors.As(err, &conflictErr) {
 		t.Errorf("expected *ConflictError, got %T: %v", err, err)
 	}
-	if gate.recordSuccessCount != 0 {
-		t.Errorf("RecordSuccess should not be called on conflict, called %d times", gate.recordSuccessCount)
-	}
-}
-
-func TestTagService_AddTag_RecordSuccessErrorSwallowed(t *testing.T) {
-	tagRepo := &mockTagRepo{
-		createFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			return &models.Tag{ID: 1, Name: name}, nil
-		},
-	}
-	gate := &mockGate{
-		recordSuccessFn: func(ctx context.Context) error {
-			return fmt.Errorf("disk full")
-		},
-	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
-
-	tag, err := svc.AddTag(context.Background(), "audio", "pw")
-	if err != nil {
-		t.Errorf("expected nil error even when RecordSuccess fails, got: %v", err)
-	}
-	if tag == nil {
-		t.Error("expected created tag to be returned")
-	}
 }
 
 // ---------------------------------------------------------------------------
-// AC-3: AddTag with invalid name: Authorize called first, Create NOT called
+// AC-3: AddTag with invalid name: Create NOT called
 // ---------------------------------------------------------------------------
 
-func TestTagService_AddTag_InvalidName_AuthorizeCalledCreateNot(t *testing.T) {
+func TestTagService_AddTag_InvalidName_CreateNotCalled(t *testing.T) {
 	tests := []struct {
 		name  string
 		input string
@@ -422,7 +314,6 @@ func TestTagService_AddTag_InvalidName_AuthorizeCalledCreateNot(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gate := &mockGate{}
 			createCalled := false
 			tagRepo := &mockTagRepo{
 				createFn: func(ctx context.Context, name string) (*models.Tag, error) {
@@ -430,9 +321,9 @@ func TestTagService_AddTag_InvalidName_AuthorizeCalledCreateNot(t *testing.T) {
 					return nil, nil
 				},
 			}
-			svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
+			svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-			_, err := svc.AddTag(context.Background(), tt.input, "pw")
+			_, err := svc.AddTag(context.Background(), tt.input)
 			if err == nil {
 				t.Fatalf("expected validation error for input %q, got nil", tt.input)
 			}
@@ -442,9 +333,6 @@ func TestTagService_AddTag_InvalidName_AuthorizeCalledCreateNot(t *testing.T) {
 			}
 			if valErr != nil && valErr.Field != "tag name" {
 				t.Errorf("expected field 'tag name', got %q", valErr.Field)
-			}
-			if gate.authorizeCount != 1 {
-				t.Errorf("expected Authorize to be called once (before validation), got %d", gate.authorizeCount)
 			}
 			if createCalled {
 				t.Error("Create must NOT be called when name is invalid")
@@ -460,54 +348,11 @@ func TestTagService_AddTag_HyphenInMiddle_Valid(t *testing.T) {
 			return &models.Tag{ID: 1, Name: name}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	_, err := svc.AddTag(context.Background(), "a-b", "pw")
+	_, err := svc.AddTag(context.Background(), "a-b")
 	if err != nil {
 		t.Errorf("expected 'a-b' to be valid, got error: %v", err)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// AC-4: AddTag unauthorized: gate error returned unwrapped, Create not called
-// ---------------------------------------------------------------------------
-
-func TestTagService_AddTag_Unauthorized(t *testing.T) {
-	tests := []struct {
-		reason string
-	}{
-		{"wrong_password"},
-		{"missing_config"},
-		{"expired_cache"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.reason, func(t *testing.T) {
-			createCalled := false
-			gate := &mockGate{
-				authorizeFn: func(ctx context.Context, pass string) error {
-					return &maintainer.UnauthorizedError{Reason: tt.reason}
-				},
-			}
-			tagRepo := &mockTagRepo{
-				createFn: func(ctx context.Context, name string) (*models.Tag, error) {
-					createCalled = true
-					return nil, nil
-				},
-			}
-			svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
-
-			_, err := svc.AddTag(context.Background(), "voice", "pw")
-			if err == nil {
-				t.Fatal("expected error, got nil")
-			}
-			var unauthErr *maintainer.UnauthorizedError
-			if !errors.As(err, &unauthErr) {
-				t.Errorf("expected *UnauthorizedError, got %T: %v", err, err)
-			}
-			if createCalled {
-				t.Error("Create must NOT be called when unauthorized")
-			}
-		})
 	}
 }
 
@@ -531,9 +376,9 @@ func TestTagService_RemoveTag_InUse_ForceFalse(t *testing.T) {
 			return 7, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
-	err := svc.RemoveTag(context.Background(), "voice", false, "pw")
+	err := svc.RemoveTag(context.Background(), "voice", false)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -568,9 +413,9 @@ func TestTagService_RemoveTag_InUse_OneUse_ForceFalse(t *testing.T) {
 			return 1, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
-	err := svc.RemoveTag(context.Background(), "voice", false, "pw")
+	err := svc.RemoveTag(context.Background(), "voice", false)
 	var inUseErr *TagInUseError
 	if !errors.As(err, &inUseErr) {
 		t.Errorf("expected *TagInUseError, got %T", err)
@@ -594,9 +439,9 @@ func TestTagService_RemoveTag_ErrorMessage_ContainsCountAndForceHint(t *testing.
 			return 7, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
-	err := svc.RemoveTag(context.Background(), "voice", false, "pw")
+	err := svc.RemoveTag(context.Background(), "voice", false)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -615,7 +460,6 @@ func TestTagService_RemoveTag_ErrorMessage_ContainsCountAndForceHint(t *testing.
 
 func TestTagService_RemoveTag_InUse_ForceTrue(t *testing.T) {
 	var capturedForce bool
-	gate := &mockGate{}
 	tagRepo := &mockTagRepo{
 		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{ID: 10, Name: "voice"}, nil
@@ -630,22 +474,18 @@ func TestTagService_RemoveTag_InUse_ForceTrue(t *testing.T) {
 			return 7, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, gate)
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
-	err := svc.RemoveTag(context.Background(), "voice", true, "pw")
+	err := svc.RemoveTag(context.Background(), "voice", true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if !capturedForce {
 		t.Error("Delete must be called with force=true")
 	}
-	if gate.recordSuccessCount != 1 {
-		t.Errorf("expected RecordSuccess called once, got %d", gate.recordSuccessCount)
-	}
 }
 
 func TestTagService_RemoveTag_ForceTrue_DeleteFails(t *testing.T) {
-	gate := &mockGate{}
 	tagRepo := &mockTagRepo{
 		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{ID: 10, Name: "voice"}, nil
@@ -659,14 +499,11 @@ func TestTagService_RemoveTag_ForceTrue_DeleteFails(t *testing.T) {
 			return 7, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, gate)
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
-	err := svc.RemoveTag(context.Background(), "voice", true, "pw")
+	err := svc.RemoveTag(context.Background(), "voice", true)
 	if err == nil {
 		t.Fatal("expected error from Delete, got nil")
-	}
-	if gate.recordSuccessCount != 0 {
-		t.Errorf("RecordSuccess must NOT be called when Delete fails, got %d", gate.recordSuccessCount)
 	}
 }
 
@@ -676,7 +513,6 @@ func TestTagService_RemoveTag_ForceTrue_DeleteFails(t *testing.T) {
 
 func TestTagService_RemoveTag_ZeroUses_ForceFalse(t *testing.T) {
 	var capturedForce bool
-	gate := &mockGate{}
 	tagRepo := &mockTagRepo{
 		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{ID: 10, Name: "voice"}, nil
@@ -691,17 +527,14 @@ func TestTagService_RemoveTag_ZeroUses_ForceFalse(t *testing.T) {
 			return 0, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, gate)
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
-	err := svc.RemoveTag(context.Background(), "voice", false, "pw")
+	err := svc.RemoveTag(context.Background(), "voice", false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if capturedForce {
 		t.Error("Delete should be called with force=false when count=0")
-	}
-	if gate.recordSuccessCount != 1 {
-		t.Errorf("expected RecordSuccess called once, got %d", gate.recordSuccessCount)
 	}
 }
 
@@ -716,9 +549,9 @@ func TestTagService_RemoveTag_TagNotFound(t *testing.T) {
 			return nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	err := svc.RemoveTag(context.Background(), "nonexistent", false, "pw")
+	err := svc.RemoveTag(context.Background(), "nonexistent", false)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -753,9 +586,9 @@ func TestTagService_RenameTag_Collision_ConflictError(t *testing.T) {
 			return nil, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	_, err := svc.RenameTag(context.Background(), "voice", "audio", "pw")
+	_, err := svc.RenameTag(context.Background(), "voice", "audio")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -794,9 +627,9 @@ func TestTagService_RenameTag_SameNameAfterNormalization(t *testing.T) {
 					return nil, nil
 				},
 			}
-			svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, &mockGate{})
+			svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-			_, err := svc.RenameTag(context.Background(), tt.oldName, tt.newName, "pw")
+			_, err := svc.RenameTag(context.Background(), tt.oldName, tt.newName)
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -817,7 +650,6 @@ func TestTagService_RenameTag_SameNameAfterNormalization(t *testing.T) {
 
 func TestTagService_RenameTag_Success_NoEntityTagCall(t *testing.T) {
 	entityTagRepo := &mockEntityTagRepo{}
-	gate := &mockGate{}
 	renameCount := 0
 	tagRepo := &mockTagRepo{
 		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
@@ -834,9 +666,9 @@ func TestTagService_RenameTag_Success_NoEntityTagCall(t *testing.T) {
 			return &models.Tag{ID: id, Name: newName}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, gate)
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
-	result, err := svc.RenameTag(context.Background(), "voice", "audio", "pw")
+	result, err := svc.RenameTag(context.Background(), "voice", "audio")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -848,9 +680,6 @@ func TestTagService_RenameTag_Success_NoEntityTagCall(t *testing.T) {
 	}
 	if entityTagRepo.callCount != 0 {
 		t.Errorf("EntityTagRepository must NOT be called during rename, got %d calls", entityTagRepo.callCount)
-	}
-	if gate.recordSuccessCount != 1 {
-		t.Errorf("expected RecordSuccess called once, got %d", gate.recordSuccessCount)
 	}
 }
 
@@ -869,19 +698,15 @@ func TestTagService_RenameTag_RaceConflict_WrappedAsConflictError(t *testing.T) 
 			return nil, fmt.Errorf("rename tag %d to %q: %w", id, newName, tagrepo.ErrTagConflict)
 		},
 	}
-	gate := &mockGate{}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	_, err := svc.RenameTag(context.Background(), "voice", "audio", "pw")
+	_, err := svc.RenameTag(context.Background(), "voice", "audio")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
 	var conflictErr *ConflictError
 	if !errors.As(err, &conflictErr) {
 		t.Errorf("expected *ConflictError, got %T: %v", err, err)
-	}
-	if gate.recordSuccessCount != 0 {
-		t.Errorf("RecordSuccess must NOT be called on conflict race, got %d", gate.recordSuccessCount)
 	}
 }
 
@@ -891,9 +716,9 @@ func TestTagService_RenameTag_SourceNotFound(t *testing.T) {
 			return nil, fmt.Errorf("not found: %w", tagrepo.ErrTagNotFound)
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{})
 
-	_, err := svc.RenameTag(context.Background(), "voice", "audio", "pw")
+	_, err := svc.RenameTag(context.Background(), "voice", "audio")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -904,111 +729,12 @@ func TestTagService_RenameTag_SourceNotFound(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// AC-11: RecordSuccess error does NOT propagate; error is logged
-// ---------------------------------------------------------------------------
-
-func TestTagService_AddTag_RecordSuccessError_Logged_NotReturned(t *testing.T) {
-	logBuf, restore := captureLog()
-	defer restore()
-
-	tagRepo := &mockTagRepo{
-		createFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			return &models.Tag{ID: 1, Name: name}, nil
-		},
-	}
-	gate := &mockGate{
-		recordSuccessFn: func(ctx context.Context) error {
-			return fmt.Errorf("disk full")
-		},
-	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
-
-	tag, err := svc.AddTag(context.Background(), "audio", "pw")
-	if err != nil {
-		t.Errorf("expected nil error, got: %v", err)
-	}
-	if tag == nil {
-		t.Error("expected tag returned")
-	}
-	if !strings.Contains(logBuf.String(), "disk full") {
-		t.Errorf("expected 'disk full' logged, log output: %q", logBuf.String())
-	}
-}
-
-func TestTagService_RemoveTag_RecordSuccessError_Logged_NotReturned(t *testing.T) {
-	logBuf, restore := captureLog()
-	defer restore()
-
-	tagRepo := &mockTagRepo{
-		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			return &models.Tag{ID: 1, Name: "audio"}, nil
-		},
-		deleteFn: func(ctx context.Context, id int64, force bool) error {
-			return nil
-		},
-	}
-	entityTagRepo := &mockEntityTagRepo{
-		countByTagFn: func(ctx context.Context, tagID int64) (int64, error) {
-			return 0, nil
-		},
-	}
-	gate := &mockGate{
-		recordSuccessFn: func(ctx context.Context) error {
-			return fmt.Errorf("disk full")
-		},
-	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, gate)
-
-	err := svc.RemoveTag(context.Background(), "audio", false, "pw")
-	if err != nil {
-		t.Errorf("expected nil error, got: %v", err)
-	}
-	if !strings.Contains(logBuf.String(), "disk full") {
-		t.Errorf("expected 'disk full' logged, log output: %q", logBuf.String())
-	}
-}
-
-func TestTagService_RenameTag_RecordSuccessError_Logged_NotReturned(t *testing.T) {
-	logBuf, restore := captureLog()
-	defer restore()
-
-	tagRepo := &mockTagRepo{
-		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			switch name {
-			case "voice":
-				return &models.Tag{ID: 1, Name: "voice"}, nil
-			default:
-				return nil, fmt.Errorf("not found: %w", tagrepo.ErrTagNotFound)
-			}
-		},
-		renameFn: func(ctx context.Context, id int64, newName string) (*models.Tag, error) {
-			return &models.Tag{ID: id, Name: newName}, nil
-		},
-	}
-	gate := &mockGate{
-		recordSuccessFn: func(ctx context.Context) error {
-			return fmt.Errorf("disk full")
-		},
-	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
-
-	_, err := svc.RenameTag(context.Background(), "voice", "audio", "pw")
-	if err != nil {
-		t.Errorf("expected nil error, got: %v", err)
-	}
-	if !strings.Contains(logBuf.String(), "disk full") {
-		t.Errorf("expected 'disk full' logged, log output: %q", logBuf.String())
-	}
-}
-
-// ---------------------------------------------------------------------------
 // AC-T1: NewTagService panics on nil dependency
 // ---------------------------------------------------------------------------
 
 func TestNewTagService_PanicsOnNilDependencies(t *testing.T) {
 	tagRepo := &mockTagRepo{}
 	entityTagRepo := &mockEntityTagRepo{}
-	gate := &mockGate{}
 	cfg := &stubCfg{}
 
 	t.Run("nil tagRepo", func(t *testing.T) {
@@ -1022,7 +748,7 @@ func TestNewTagService_PanicsOnNilDependencies(t *testing.T) {
 				t.Errorf("panic message %q missing 'requires a non-nil'", msg)
 			}
 		}()
-		NewTagService(nil, entityTagRepo, gate, cfg)
+		NewTagService(nil, entityTagRepo, cfg)
 	})
 
 	t.Run("nil entityTagRepo", func(t *testing.T) {
@@ -1035,20 +761,7 @@ func TestNewTagService_PanicsOnNilDependencies(t *testing.T) {
 				t.Errorf("panic message %q missing 'requires a non-nil'", msg)
 			}
 		}()
-		NewTagService(tagRepo, nil, gate, cfg)
-	})
-
-	t.Run("nil gate", func(t *testing.T) {
-		defer func() {
-			r := recover()
-			if r == nil {
-				t.Error("expected panic on nil gate")
-			}
-			if msg, ok := r.(string); ok && !strings.Contains(msg, "requires a non-nil") {
-				t.Errorf("panic message %q missing 'requires a non-nil'", msg)
-			}
-		}()
-		NewTagService(tagRepo, entityTagRepo, nil, cfg)
+		NewTagService(tagRepo, nil, cfg)
 	})
 
 	// AC-13: new to F04 — panic on nil cfg.
@@ -1062,7 +775,7 @@ func TestNewTagService_PanicsOnNilDependencies(t *testing.T) {
 				t.Errorf("panic message %q missing 'requires a non-nil'", msg)
 			}
 		}()
-		NewTagService(tagRepo, entityTagRepo, gate, nil)
+		NewTagService(tagRepo, entityTagRepo, nil)
 	})
 }
 
@@ -1070,86 +783,18 @@ func TestNewTagService_PanicsOnNilDependencies(t *testing.T) {
 // AC-22: OTel span attribute safety (no sensitive attributes)
 // ---------------------------------------------------------------------------
 
-func TestTagService_Spans_NoSensitiveAttributes(t *testing.T) {
-	exporter := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	tr := tp.Tracer("test")
-
+func newSpanTestTagService(exporter *tracetest.InMemoryExporter) *TagService {
+	tr := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)).Tracer("test")
 	tagRepo := &mockTagRepo{
-		listFn: func(ctx context.Context) ([]*models.Tag, error) {
-			return []*models.Tag{{ID: 1, Name: "voice"}}, nil
-		},
+		listFn: func(ctx context.Context) ([]*models.Tag, error) { return []*models.Tag{}, nil },
 		createFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{ID: 1, Name: name}, nil
 		},
 		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			switch name {
-			case "voice":
+			if name == "voice" {
 				return &models.Tag{ID: 1, Name: "voice"}, nil
-			default:
-				return nil, fmt.Errorf("not found: %w", tagrepo.ErrTagNotFound)
 			}
-		},
-		deleteFn: func(ctx context.Context, id int64, force bool) error {
-			return nil
-		},
-		renameFn: func(ctx context.Context, id int64, newName string) (*models.Tag, error) {
-			return &models.Tag{ID: id, Name: newName}, nil
-		},
-	}
-	entityTagRepo := &mockEntityTagRepo{
-		countByTagFn: func(ctx context.Context, tagID int64) (int64, error) {
-			return 0, nil
-		},
-	}
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
-	svc.SetTracer(tr)
-
-	ctx := context.Background()
-	_, _ = svc.ListTags(ctx)
-	_, _ = svc.AddTag(ctx, "voice", "secret-password")
-	_ = svc.RemoveTag(ctx, "voice", false, "secret-password")
-	_, _ = svc.RenameTag(ctx, "voice", "audio", "secret-password")
-
-	spans := exporter.GetSpans()
-	sensitiveKeys := []string{"pass", "password", "hash"}
-
-	for _, span := range spans {
-		for _, attr := range span.Attributes {
-			key := strings.ToLower(string(attr.Key))
-			// Check attribute key does not contain sensitive terms
-			for _, sensitive := range sensitiveKeys {
-				if strings.Contains(key, sensitive) {
-					t.Errorf("span %q has sensitive attribute key %q", span.Name, attr.Key)
-				}
-			}
-			// Check attribute key does not start with "maintainer."
-			if strings.HasPrefix(key, "maintainer.") {
-				t.Errorf("span %q has maintainer.* attribute: %q", span.Name, attr.Key)
-			}
-		}
-	}
-}
-
-func TestTagService_Spans_HaveCorrectNames(t *testing.T) {
-	exporter := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	tr := tp.Tracer("test")
-
-	tagRepo := &mockTagRepo{
-		listFn: func(ctx context.Context) ([]*models.Tag, error) {
-			return []*models.Tag{}, nil
-		},
-		createFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			return &models.Tag{ID: 1, Name: name}, nil
-		},
-		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			switch name {
-			case "voice":
-				return &models.Tag{ID: 1, Name: "voice"}, nil
-			default:
-				return nil, fmt.Errorf("not found: %w", tagrepo.ErrTagNotFound)
-			}
+			return nil, fmt.Errorf("not found: %w", tagrepo.ErrTagNotFound)
 		},
 		deleteFn: func(ctx context.Context, id int64, force bool) error { return nil },
 		renameFn: func(ctx context.Context, id int64, newName string) (*models.Tag, error) {
@@ -1159,23 +804,50 @@ func TestTagService_Spans_HaveCorrectNames(t *testing.T) {
 	entityTagRepo := &mockEntityTagRepo{
 		countByTagFn: func(ctx context.Context, tagID int64) (int64, error) { return 0, nil },
 	}
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 	svc.SetTracer(tr)
+	return svc
+}
+
+func TestTagService_Spans_NoSensitiveAttributes(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	svc := newSpanTestTagService(exporter)
 
 	ctx := context.Background()
 	_, _ = svc.ListTags(ctx)
-	_, _ = svc.AddTag(ctx, "voice", "pw")
-	_ = svc.RemoveTag(ctx, "voice", false, "pw")
-	_, _ = svc.RenameTag(ctx, "voice", "audio", "pw")
+	_, _ = svc.AddTag(ctx, "voice")
+	_ = svc.RemoveTag(ctx, "voice", false)
+	_, _ = svc.RenameTag(ctx, "voice", "audio")
 
-	spans := exporter.GetSpans()
+	for _, span := range exporter.GetSpans() {
+		for _, attr := range span.Attributes {
+			key := strings.ToLower(string(attr.Key))
+			for _, sensitive := range []string{"pass", "password", "hash"} {
+				if strings.Contains(key, sensitive) {
+					t.Errorf("span %q has sensitive attribute key %q", span.Name, attr.Key)
+				}
+			}
+		}
+	}
+}
+
+func TestTagService_Spans_HaveCorrectNames(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	svc := newSpanTestTagService(exporter)
+
+	ctx := context.Background()
+	_, _ = svc.ListTags(ctx)
+	_, _ = svc.AddTag(ctx, "voice")
+	_ = svc.RemoveTag(ctx, "voice", false)
+	_, _ = svc.RenameTag(ctx, "voice", "audio")
+
 	expectedSpans := map[string]bool{
 		"tag_service.list_tags":  false,
 		"tag_service.add_tag":    false,
 		"tag_service.remove_tag": false,
 		"tag_service.rename_tag": false,
 	}
-	for _, span := range spans {
+	for _, span := range exporter.GetSpans() {
 		if _, ok := expectedSpans[span.Name]; ok {
 			expectedSpans[span.Name] = true
 		}
@@ -1185,118 +857,6 @@ func TestTagService_Spans_HaveCorrectNames(t *testing.T) {
 			t.Errorf("expected span %q not found in recorded spans", name)
 		}
 	}
-}
-
-// ---------------------------------------------------------------------------
-// callRecorder — thread-safe call-order recorder (AC-T2)
-// ---------------------------------------------------------------------------
-
-type callRecorder struct {
-	mu    sync.Mutex
-	calls []string
-}
-
-func (r *callRecorder) record(name string) {
-	r.mu.Lock()
-	r.calls = append(r.calls, name)
-	r.mu.Unlock()
-}
-
-func (r *callRecorder) assertOrder(t *testing.T, expected ...string) {
-	t.Helper()
-	r.mu.Lock()
-	got := make([]string, len(r.calls))
-	copy(got, r.calls)
-	r.mu.Unlock()
-	if len(got) != len(expected) {
-		t.Errorf("call order length: got %v (%d), want %v (%d)", got, len(got), expected, len(expected))
-		return
-	}
-	for i := range expected {
-		if got[i] != expected[i] {
-			t.Errorf("call order[%d]: got %q, want %q (full: %v)", i, got[i], expected[i], got)
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-// AC-T2: callRecorder verifies gate → delete → RecordSuccess ordering in RemoveTag
-// ---------------------------------------------------------------------------
-
-func TestTagService_RemoveTag_CallOrder_GateDeleteRecordSuccess(t *testing.T) {
-	rec := &callRecorder{}
-
-	gate := &mockGate{
-		authorizeFn: func(ctx context.Context, pass string) error {
-			rec.record("Authorize")
-			return nil
-		},
-		recordSuccessFn: func(ctx context.Context) error {
-			rec.record("RecordSuccess")
-			return nil
-		},
-	}
-	tagRepo := &mockTagRepo{
-		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			return &models.Tag{ID: 1, Name: name}, nil
-		},
-		deleteFn: func(ctx context.Context, id int64, force bool) error {
-			rec.record("Delete")
-			return nil
-		},
-	}
-	entityTagRepo := &mockEntityTagRepo{
-		countByTagFn: func(ctx context.Context, tagID int64) (int64, error) {
-			return 0, nil // zero uses → no force check
-		},
-	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, gate)
-
-	err := svc.RemoveTag(context.Background(), "audio", false, "pw")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	rec.assertOrder(t, "Authorize", "Delete", "RecordSuccess")
-}
-
-// ---------------------------------------------------------------------------
-// AC-T2: callRecorder verifies gate → rename → RecordSuccess ordering in RenameTag
-// ---------------------------------------------------------------------------
-
-func TestTagService_RenameTag_CallOrder_GateRenameRecordSuccess(t *testing.T) {
-	rec := &callRecorder{}
-
-	gate := &mockGate{
-		authorizeFn: func(ctx context.Context, pass string) error {
-			rec.record("Authorize")
-			return nil
-		},
-		recordSuccessFn: func(ctx context.Context) error {
-			rec.record("RecordSuccess")
-			return nil
-		},
-	}
-	tagRepo := &mockTagRepo{
-		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			switch name {
-			case "voice":
-				return &models.Tag{ID: 1, Name: "voice"}, nil
-			default:
-				return nil, fmt.Errorf("not found: %w", tagrepo.ErrTagNotFound)
-			}
-		},
-		renameFn: func(ctx context.Context, id int64, newName string) (*models.Tag, error) {
-			rec.record("Rename")
-			return &models.Tag{ID: id, Name: newName}, nil
-		},
-	}
-	svc := newTagServiceForTest(tagRepo, &mockEntityTagRepo{}, gate)
-
-	_, err := svc.RenameTag(context.Background(), "voice", "audio", "pw")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	rec.assertOrder(t, "Authorize", "Rename", "RecordSuccess")
 }
 
 // ---------------------------------------------------------------------------
@@ -1314,10 +874,10 @@ func TestTagService_Span_AddTag_HasTagNameAttribute(t *testing.T) {
 			return &models.Tag{ID: 1, Name: name}, nil
 		},
 	}
-	svc := NewTagService(tagRepo, &mockEntityTagRepo{}, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, &mockEntityTagRepo{}, &stubCfg{})
 	svc.SetTracer(tr)
 
-	_, err := svc.AddTag(context.Background(), "voice", "pw")
+	_, err := svc.AddTag(context.Background(), "voice")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1360,11 +920,11 @@ func TestTagService_Span_RemoveTag_HasTagForceAttribute(t *testing.T) {
 	entityTagRepo := &mockEntityTagRepo{
 		countByTagFn: func(ctx context.Context, tagID int64) (int64, error) { return 5, nil },
 	}
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 	svc.SetTracer(tr)
 
 	// force=true to verify force attribute is set correctly
-	_ = svc.RemoveTag(context.Background(), "voice", true, "pw")
+	_ = svc.RemoveTag(context.Background(), "voice", true)
 
 	spans := exporter.GetSpans()
 	var removeTagSpan *tracetest.SpanStub
@@ -1395,7 +955,7 @@ func TestTagService_Span_RemoveTag_HasTagForceAttribute(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestTagService_ValidateName_IsSoleEntryPoint(t *testing.T) {
-	svc := NewTagService(&mockTagRepo{}, &mockEntityTagRepo{}, &mockGate{}, &stubCfg{})
+	svc := NewTagService(&mockTagRepo{}, &mockEntityTagRepo{}, &stubCfg{})
 
 	normalized, err := svc.ValidateName("Voice")
 	if err != nil {
@@ -1508,7 +1068,7 @@ func TestAttachMany_HappyPathMultipleTags(t *testing.T) {
 	}
 	var attaches []attachCall
 	entityTagRepo := newRecordingEntityTagRepo(&attaches)
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{"voice", "auth"})
 	if err != nil {
@@ -1544,7 +1104,7 @@ func TestAttachMany_AbortsOnUnregisteredBeforeAnyAttach(t *testing.T) {
 	}
 	var attaches []attachCall
 	entityTagRepo := newRecordingEntityTagRepo(&attaches)
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{"voice", "does-not-exist"})
 	if err == nil {
@@ -1576,7 +1136,7 @@ func TestAttachMany_NilSliceIsNoOp(t *testing.T) {
 	}
 	var attaches []attachCall
 	entityTagRepo := newRecordingEntityTagRepo(&attaches)
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, nil)
 	if err != nil {
@@ -1596,7 +1156,7 @@ func TestAttachMany_EmptySliceIsNoOp(t *testing.T) {
 	}
 	var attaches []attachCall
 	entityTagRepo := newRecordingEntityTagRepo(&attaches)
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{})
 	if err != nil {
@@ -1625,7 +1185,7 @@ func TestAttachMany_NormalizesNames(t *testing.T) {
 	}
 	var attaches []attachCall
 	entityTagRepo := newRecordingEntityTagRepo(&attaches)
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{"Voice "})
 	if err != nil {
@@ -1649,7 +1209,7 @@ func TestAttachMany_RejectsInvalidName(t *testing.T) {
 	}
 	var attaches []attachCall
 	entityTagRepo := newRecordingEntityTagRepo(&attaches)
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{"VOICE!!"})
 	if err == nil {
@@ -1681,7 +1241,7 @@ func TestAttachMany_DuplicateInSameCallIssuesTwoAttaches(t *testing.T) {
 	}
 	var attaches []attachCall
 	entityTagRepo := newRecordingEntityTagRepo(&attaches)
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{"voice", "voice"})
 	if err != nil {
@@ -1716,7 +1276,7 @@ func TestDetachOne_HappyPath(t *testing.T) {
 			return nil
 		},
 	}
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.DetachOne(context.Background(), models.EntityTypeTask, 42, "voice")
 	if err != nil {
@@ -1750,7 +1310,7 @@ func TestDetachOne_UnregisteredReturnsNotFound(t *testing.T) {
 			return nil
 		},
 	}
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.DetachOne(context.Background(), models.EntityTypeTask, 42, "voice")
 	if err == nil {
@@ -1791,7 +1351,7 @@ func TestDetachOne_NotAttachedIsNoOp(t *testing.T) {
 			return nil
 		},
 	}
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.DetachOne(context.Background(), models.EntityTypeTask, 42, "voice")
 	if err != nil {
@@ -1808,7 +1368,7 @@ func TestDetachOne_NormalizesName(t *testing.T) {
 		},
 	}
 	entityTagRepo := &recordingEntityTagRepo{}
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.DetachOne(context.Background(), models.EntityTypeTask, 42, " Voice")
 	if err != nil {
@@ -1834,7 +1394,7 @@ func TestDetachOne_RejectsInvalidName(t *testing.T) {
 			return nil
 		},
 	}
-	svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 	err := svc.DetachOne(context.Background(), models.EntityTypeTask, 42, "not valid!")
 	if err == nil {
@@ -1892,7 +1452,7 @@ func (r *failingTagRepo) Delete(context.Context, int64, bool) error {
 
 func TestEnforceRequired_TypeRequiredAndTagsMissing(t *testing.T) {
 	cfg := &stubCfg{values: []string{"task"}}
-	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &mockGate{}, cfg)
+	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, cfg)
 
 	err := svc.EnforceRequired(context.Background(), models.EntityTypeTask, nil)
 	if err == nil {
@@ -1909,7 +1469,7 @@ func TestEnforceRequired_TypeRequiredAndTagsMissing(t *testing.T) {
 
 func TestEnforceRequired_TypeRequiredAndTagsEmptySlice(t *testing.T) {
 	cfg := &stubCfg{values: []string{"task"}}
-	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &mockGate{}, cfg)
+	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, cfg)
 
 	err := svc.EnforceRequired(context.Background(), models.EntityTypeTask, []string{})
 	var reqErr *TagRequiredError
@@ -1923,7 +1483,7 @@ func TestEnforceRequired_TypeRequiredAndTagsEmptySlice(t *testing.T) {
 
 func TestEnforceRequired_TypeRequiredAndTagsPresent(t *testing.T) {
 	cfg := &stubCfg{values: []string{"task"}}
-	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &mockGate{}, cfg)
+	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, cfg)
 
 	// EnforceRequired must not validate names itself (AttachMany does).
 	err := svc.EnforceRequired(context.Background(), models.EntityTypeTask, []string{"voice"})
@@ -1934,7 +1494,7 @@ func TestEnforceRequired_TypeRequiredAndTagsPresent(t *testing.T) {
 
 func TestEnforceRequired_OtherTypeNotRequired(t *testing.T) {
 	cfg := &stubCfg{values: []string{"task"}}
-	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &mockGate{}, cfg)
+	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, cfg)
 
 	err := svc.EnforceRequired(context.Background(), models.EntityTypeEpic, nil)
 	if err != nil {
@@ -1945,7 +1505,7 @@ func TestEnforceRequired_OtherTypeNotRequired(t *testing.T) {
 func TestEnforceRequired_EmptyConfigNoOp(t *testing.T) {
 	t.Run("nil slice config", func(t *testing.T) {
 		cfg := &stubCfg{values: nil}
-		svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &mockGate{}, cfg)
+		svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, cfg)
 		err := svc.EnforceRequired(context.Background(), models.EntityTypeTask, nil)
 		if err != nil {
 			t.Errorf("expected nil, got: %v", err)
@@ -1953,7 +1513,7 @@ func TestEnforceRequired_EmptyConfigNoOp(t *testing.T) {
 	})
 	t.Run("empty slice config", func(t *testing.T) {
 		cfg := &stubCfg{values: []string{}}
-		svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &mockGate{}, cfg)
+		svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, cfg)
 		err := svc.EnforceRequired(context.Background(), models.EntityTypeTask, nil)
 		if err != nil {
 			t.Errorf("expected nil, got: %v", err)
@@ -1965,7 +1525,7 @@ func TestEnforceRequired_EmptyConfigNoOp(t *testing.T) {
 // disable enforcement for that type. Documents — and pins — the decision.
 func TestEnforceRequired_CaseSensitiveTypeMatch(t *testing.T) {
 	cfg := &stubCfg{values: []string{"Task"}} // wrong case
-	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &mockGate{}, cfg)
+	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, cfg)
 
 	err := svc.EnforceRequired(context.Background(), models.EntityTypeTask, nil)
 	if err != nil {
@@ -1974,122 +1534,48 @@ func TestEnforceRequired_CaseSensitiveTypeMatch(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// AC-14: AttachMany MUST NOT call the gate
-// AC-14b: DetachOne MUST NOT call the gate
-// AC-14c: EnforceRequired MUST NOT call the gate
-// ---------------------------------------------------------------------------
-
-func TestAttachMany_DoesNotCallGate(t *testing.T) {
-	gate := &mockGate{
-		authorizeFn: func(ctx context.Context, pass string) error {
-			return &maintainer.UnauthorizedError{Reason: "should_not_be_invoked"}
-		},
-	}
-	tagRepo := &mockTagRepo{
-		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			return &models.Tag{ID: 10, Name: "voice"}, nil
-		},
-	}
-	entityTagRepo := &recordingEntityTagRepo{}
-	svc := NewTagService(tagRepo, entityTagRepo, gate, &stubCfg{})
-
-	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{"voice"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if gate.authorizeCount != 0 {
-		t.Errorf("gate.Authorize call count = %d, want 0 (AttachMany must not consume gate)", gate.authorizeCount)
-	}
-}
-
-func TestDetachOne_DoesNotCallGate(t *testing.T) {
-	gate := &mockGate{
-		authorizeFn: func(ctx context.Context, pass string) error {
-			return &maintainer.UnauthorizedError{Reason: "should_not_be_invoked"}
-		},
-	}
-	tagRepo := &mockTagRepo{
-		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			return &models.Tag{ID: 10, Name: "voice"}, nil
-		},
-	}
-	entityTagRepo := &recordingEntityTagRepo{}
-	svc := NewTagService(tagRepo, entityTagRepo, gate, &stubCfg{})
-
-	err := svc.DetachOne(context.Background(), models.EntityTypeTask, 42, "voice")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if gate.authorizeCount != 0 {
-		t.Errorf("gate.Authorize call count = %d, want 0 (DetachOne must not consume gate)", gate.authorizeCount)
-	}
-}
-
-func TestEnforceRequired_DoesNotCallGate(t *testing.T) {
-	gate := &mockGate{
-		authorizeFn: func(ctx context.Context, pass string) error {
-			return &maintainer.UnauthorizedError{Reason: "should_not_be_invoked"}
-		},
-	}
-	cfg := &stubCfg{values: []string{"task"}}
-	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, gate, cfg)
-
-	err := svc.EnforceRequired(context.Background(), models.EntityTypeEpic, nil) // non-required type
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if gate.authorizeCount != 0 {
-		t.Errorf("gate.Authorize call count = %d, want 0 (EnforceRequired must not consume gate)", gate.authorizeCount)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // REQ-NF-002: OTel span emission for AttachMany, DetachOne, EnforceRequired
 // ---------------------------------------------------------------------------
 
+func findRecordedSpanAttrs(t *testing.T, exporter *tracetest.InMemoryExporter, spanName string) map[string]attribute.Value {
+	t.Helper()
+	for _, sp := range exporter.GetSpans() {
+		if sp.Name == spanName {
+			got := make(map[string]attribute.Value, len(sp.Attributes))
+			for _, a := range sp.Attributes {
+				got[string(a.Key)] = a.Value
+			}
+			return got
+		}
+	}
+	t.Fatalf("span %q not emitted", spanName)
+	return nil
+}
+
 func TestAttachMany_EmitsSpanWithAttributes(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	tr := tp.Tracer("test")
-
+	tr := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)).Tracer("test")
 	tagRepo := &mockTagRepo{
 		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{ID: 10, Name: name}, nil
 		},
 	}
-	svc := NewTagService(tagRepo, &recordingEntityTagRepo{}, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, &recordingEntityTagRepo{}, &stubCfg{})
 	svc.SetTracer(tr)
 
-	err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{"voice", "auth"})
-	if err != nil {
+	if err := svc.AttachMany(context.Background(), models.EntityTypeTask, 42, []string{"voice", "auth"}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-
-	spans := exporter.GetSpans()
-	var s *tracetest.SpanStub
-	for i := range spans {
-		if spans[i].Name == "tag_service.attach_many" {
-			s = &spans[i]
-			break
-		}
+	got := findRecordedSpanAttrs(t, exporter, "tag_service.attach_many")
+	if got["entity.type"] != attribute.StringValue("task") {
+		t.Errorf("entity.type attribute missing or wrong: %v", got["entity.type"])
 	}
-	if s == nil {
-		t.Fatal("span 'tag_service.attach_many' not emitted")
+	if got["entity.id"] != attribute.Int64Value(42) {
+		t.Errorf("entity.id attribute missing or wrong: %v", got["entity.id"])
 	}
-	got := map[string]attribute.Value{}
-	for _, a := range s.Attributes {
-		got[string(a.Key)] = a.Value
+	if got["tag.count"] != attribute.IntValue(2) {
+		t.Errorf("tag.count attribute missing or wrong: %v", got["tag.count"])
 	}
-	if v, ok := got["entity.type"]; !ok || v != attribute.StringValue("task") {
-		t.Errorf("entity.type attribute missing or wrong: %v", v)
-	}
-	if v, ok := got["entity.id"]; !ok || v != attribute.Int64Value(42) {
-		t.Errorf("entity.id attribute missing or wrong: %v", v)
-	}
-	if v, ok := got["tag.count"]; !ok || v != attribute.IntValue(2) {
-		t.Errorf("tag.count attribute missing or wrong: %v", v)
-	}
-	// Must NOT include per-tag names in the span (REQ-NF-002).
 	if _, ok := got["tag.name"]; ok {
 		t.Error("tag.name must not appear on attach_many span (would carry vocabulary contents)")
 	}
@@ -2097,85 +1583,46 @@ func TestAttachMany_EmitsSpanWithAttributes(t *testing.T) {
 
 func TestDetachOne_EmitsSpanWithAttributes(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	tr := tp.Tracer("test")
-
+	tr := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)).Tracer("test")
 	tagRepo := &mockTagRepo{
 		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{ID: 10, Name: "voice"}, nil
 		},
 	}
-	svc := NewTagService(tagRepo, &recordingEntityTagRepo{}, &mockGate{}, &stubCfg{})
+	svc := NewTagService(tagRepo, &recordingEntityTagRepo{}, &stubCfg{})
 	svc.SetTracer(tr)
 
-	err := svc.DetachOne(context.Background(), models.EntityTypeTask, 42, "voice")
-	if err != nil {
+	if err := svc.DetachOne(context.Background(), models.EntityTypeTask, 42, "voice"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-
-	spans := exporter.GetSpans()
-	var s *tracetest.SpanStub
-	for i := range spans {
-		if spans[i].Name == "tag_service.detach_one" {
-			s = &spans[i]
-			break
-		}
+	got := findRecordedSpanAttrs(t, exporter, "tag_service.detach_one")
+	if got["entity.type"] != attribute.StringValue("task") {
+		t.Errorf("entity.type attribute missing or wrong: %v", got["entity.type"])
 	}
-	if s == nil {
-		t.Fatal("span 'tag_service.detach_one' not emitted")
+	if got["entity.id"] != attribute.Int64Value(42) {
+		t.Errorf("entity.id attribute missing or wrong: %v", got["entity.id"])
 	}
-	got := map[string]attribute.Value{}
-	for _, a := range s.Attributes {
-		got[string(a.Key)] = a.Value
-	}
-	if v, ok := got["entity.type"]; !ok || v != attribute.StringValue("task") {
-		t.Errorf("entity.type attribute missing or wrong: %v", v)
-	}
-	if v, ok := got["entity.id"]; !ok || v != attribute.Int64Value(42) {
-		t.Errorf("entity.id attribute missing or wrong: %v", v)
-	}
-	if v, ok := got["tag.name"]; !ok || v != attribute.StringValue("voice") {
-		t.Errorf("tag.name attribute missing or wrong: %v", v)
+	if got["tag.name"] != attribute.StringValue("voice") {
+		t.Errorf("tag.name attribute missing or wrong: %v", got["tag.name"])
 	}
 }
 
 func TestEnforceRequired_EmitsSpan(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	tr := tp.Tracer("test")
-
-	cfg := &stubCfg{values: []string{"task"}}
-	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &mockGate{}, cfg)
+	tr := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)).Tracer("test")
+	svc := NewTagService(&failingTagRepo{t: t}, &recordingEntityTagRepo{}, &stubCfg{values: []string{"task"}})
 	svc.SetTracer(tr)
 
-	// Use a non-required type so no error escapes.
-	err := svc.EnforceRequired(context.Background(), models.EntityTypeEpic, nil)
-	if err != nil {
+	if err := svc.EnforceRequired(context.Background(), models.EntityTypeEpic, nil); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-
-	spans := exporter.GetSpans()
-	var s *tracetest.SpanStub
-	for i := range spans {
-		if spans[i].Name == "tag_service.enforce_required" {
-			s = &spans[i]
-			break
-		}
+	got := findRecordedSpanAttrs(t, exporter, "tag_service.enforce_required")
+	if got["entity.type"] != attribute.StringValue("epic") {
+		t.Errorf("entity.type attribute missing or wrong: %v", got["entity.type"])
 	}
-	if s == nil {
-		t.Fatal("span 'tag_service.enforce_required' not emitted")
+	if got["tag.count"] != attribute.IntValue(0) {
+		t.Errorf("tag.count attribute missing or wrong: %v", got["tag.count"])
 	}
-	got := map[string]attribute.Value{}
-	for _, a := range s.Attributes {
-		got[string(a.Key)] = a.Value
-	}
-	if v, ok := got["entity.type"]; !ok || v != attribute.StringValue("epic") {
-		t.Errorf("entity.type attribute missing or wrong: %v", v)
-	}
-	if v, ok := got["tag.count"]; !ok || v != attribute.IntValue(0) {
-		t.Errorf("tag.count attribute missing or wrong: %v", v)
-	}
-	// EnforceRequired must never carry tag names.
 	if _, ok := got["tag.name"]; ok {
 		t.Error("tag.name must not appear on enforce_required span")
 	}
@@ -2217,7 +1664,7 @@ func TestEntityIDsByTags_SingleTagMatchesSome(t *testing.T) {
 			return []int64{42, 43, 44}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	ids, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice"}, TagQueryOpAnd)
 	if err != nil {
@@ -2257,7 +1704,7 @@ func TestEntityIDsByTags_TwoTagsIntersection(t *testing.T) {
 			return []int64{10}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	ids, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice", "auth"}, TagQueryOpAnd)
 	if err != nil {
@@ -2290,7 +1737,7 @@ func TestEntityIDsByTags_TwoTagsNoIntersection(t *testing.T) {
 			return []int64{}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	ids, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice", "auth"}, TagQueryOpAnd)
 	if err != nil {
@@ -2317,7 +1764,7 @@ func TestEntityIDsByTags_NilNamesReturnsNilNil(t *testing.T) {
 			return nil, nil
 		},
 	}
-	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo)
 
 	ids, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, nil, TagQueryOpAnd)
 	if err != nil {
@@ -2339,7 +1786,7 @@ func TestEntityIDsByTags_EmptyNamesReturnsNilNil(t *testing.T) {
 			return nil, nil
 		},
 	}
-	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo)
 
 	ids, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{}, TagQueryOpAnd)
 	if err != nil {
@@ -2373,7 +1820,7 @@ func TestEntityIDsByTags_UnregisteredNameAborts(t *testing.T) {
 			return nil, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	ids, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice", "does-not-exist"}, TagQueryOpAnd)
 	if err == nil {
@@ -2411,7 +1858,7 @@ func TestEntityIDsByTags_UnregisteredNameFirstPos(t *testing.T) {
 			return nil, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	_, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"does-not-exist", "voice"}, TagQueryOpAnd)
 	if err == nil {
@@ -2440,7 +1887,7 @@ func TestEntityIDsByTags_AllNamesInvalid(t *testing.T) {
 			return nil, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	_, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"noexist1", "noexist2"}, TagQueryOpAnd)
 	if err == nil {
@@ -2476,7 +1923,7 @@ func TestEntityIDsByTags_NameNormalization(t *testing.T) {
 			return []int64{42, 43, 44}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	_, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"Voice "}, TagQueryOpAnd)
 	if err != nil {
@@ -2508,7 +1955,7 @@ func TestEntityIDsByTags_DuplicateNamesDeduped(t *testing.T) {
 			return []int64{42}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	_, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice", "voice"}, TagQueryOpAnd)
 	if err != nil {
@@ -2540,7 +1987,7 @@ func TestListTagsForEntity_TwoAttachments(t *testing.T) {
 			}, nil
 		},
 	}
-	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo)
 
 	names, err := svc.ListTagsForEntity(context.Background(), models.EntityTypeTask, 42)
 	if err != nil {
@@ -2557,7 +2004,7 @@ func TestListTagsForEntity_TwoAttachments(t *testing.T) {
 // AC-9b: No attachments returns empty non-nil slice
 func TestListTagsForEntity_NoAttachments(t *testing.T) {
 	customEntityTagRepo := &listTagsTestEntityTagRepo{links: []*models.EntityTagLink{}}
-	svc := newTagServiceForTest(&mockTagRepo{}, customEntityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, customEntityTagRepo)
 
 	names, err := svc.ListTagsForEntity(context.Background(), models.EntityTypeTask, 42)
 	if err != nil {
@@ -2578,7 +2025,7 @@ func TestListTagsForEntity_ListBatchError(t *testing.T) {
 			return nil, fmt.Errorf("db error")
 		},
 	}
-	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo)
 
 	names, err := svc.ListTagsForEntity(context.Background(), models.EntityTypeTask, 42)
 	if err == nil {
@@ -2604,7 +2051,7 @@ func TestAttachedTagNamesByIDs_FullMatrix(t *testing.T) {
 			return rows, nil
 		},
 	}
-	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo)
 
 	result, err := svc.AttachedTagNamesByIDs(context.Background(), models.EntityTypeTask, []int64{10, 20, 30})
 	if err != nil {
@@ -2613,25 +2060,19 @@ func TestAttachedTagNamesByIDs_FullMatrix(t *testing.T) {
 	if result == nil {
 		t.Fatal("expected non-nil map, got nil")
 	}
-
-	// Verify every input ID is present.
 	for _, id := range []int64{10, 20, 30} {
 		if _, ok := result[id]; !ok {
 			t.Errorf("map missing key for entity ID %d", id)
 		}
 	}
-
-	if names := result[10]; len(names) != 2 || names[0] != "auth" || names[1] != "voice" {
+	if fmt.Sprint(result[10]) != "[auth voice]" {
 		t.Errorf("result[10] = %v, want [auth voice]", result[10])
 	}
-	if names := result[20]; len(names) != 1 || names[0] != "voice" {
+	if fmt.Sprint(result[20]) != "[voice]" {
 		t.Errorf("result[20] = %v, want [voice]", result[20])
 	}
-	// Entity 30 has zero tags — must be present with empty slice.
-	if names := result[30]; names == nil {
-		t.Error("result[30] is nil, want non-nil empty slice")
-	} else if len(names) != 0 {
-		t.Errorf("result[30] = %v, want empty slice", result[30])
+	if result[30] == nil || len(result[30]) != 0 {
+		t.Errorf("result[30] = %v, want non-nil empty slice", result[30])
 	}
 }
 
@@ -2644,7 +2085,7 @@ func TestAttachedTagNamesByIDs_EmptyInput(t *testing.T) {
 			return nil, nil
 		},
 	}
-	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo)
 
 	result, err := svc.AttachedTagNamesByIDs(context.Background(), models.EntityTypeTask, []int64{})
 	if err != nil {
@@ -2673,7 +2114,7 @@ func TestAttachedTagNamesByIDs_AllSameEntity(t *testing.T) {
 			return rows, nil
 		},
 	}
-	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo)
 
 	result, err := svc.AttachedTagNamesByIDs(context.Background(), models.EntityTypeTask, []int64{10})
 	if err != nil {
@@ -2701,7 +2142,7 @@ func TestEntityIDsByTags_NilTagsNoTagServiceSpans(t *testing.T) {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 	tr := tp.Tracer("test")
 
-	svc := newTagServiceForTest(&mockTagRepo{}, &mockEntityTagRepo{}, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, &mockEntityTagRepo{})
 	svc.SetTracer(tr)
 
 	// Call with nil names — should be a no-op.
@@ -2734,36 +2175,7 @@ func TestTagFilterUnavailableError_Message(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// AC-T1 (F05): EntityIDsByTags does NOT call the maintainer gate
-// ---------------------------------------------------------------------------
-
-func TestEntityIDsByTags_DoesNotCallGate(t *testing.T) {
-	gate := &mockGate{
-		authorizeFn: func(ctx context.Context, pass string) error {
-			return fmt.Errorf("gate must not be called")
-		},
-	}
-	tagRepo := &mockTagRepo{
-		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
-			return &models.Tag{ID: 1, Name: name}, nil
-		},
-	}
-	entityTagRepo := &mockEntityTagRepo{
-		filterEntityIDsFn: func(ctx context.Context, entityType models.EntityType, tagIDs []int64) ([]int64, error) {
-			return []int64{42}, nil
-		},
-	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, gate)
-
-	_, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice"}, TagQueryOpAnd)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if gate.authorizeCount != 0 {
-		t.Errorf("gate.Authorize called %d times, want 0 (EntityIDsByTags must not consume gate)", gate.authorizeCount)
-	}
-}
+// (Removed TestEntityIDsByTags_DoesNotCallGate — maintainer gate deleted)
 
 // ---------------------------------------------------------------------------
 // AC-T2 (F05): EntityIDsByTags FilterEntityIDs called exactly once for N≥1
@@ -2790,7 +2202,7 @@ func TestEntityIDsByTags_FilterEntityIDsCalledOnce(t *testing.T) {
 			return []int64{42}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 
 	_, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice", "auth", "backend"}, TagQueryOpAnd)
 	if err != nil {
@@ -2807,9 +2219,7 @@ func TestEntityIDsByTags_FilterEntityIDsCalledOnce(t *testing.T) {
 
 func TestEntityIDsByTags_EmitsSpanWithAttributes(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	tr := tp.Tracer("test")
-
+	tr := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)).Tracer("test")
 	tagRepo := &mockTagRepo{
 		getByNameFn: func(ctx context.Context, name string) (*models.Tag, error) {
 			return &models.Tag{ID: 3, Name: name}, nil
@@ -2820,37 +2230,21 @@ func TestEntityIDsByTags_EmitsSpanWithAttributes(t *testing.T) {
 			return []int64{42}, nil
 		},
 	}
-	svc := newTagServiceForTest(tagRepo, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(tagRepo, entityTagRepo)
 	svc.SetTracer(tr)
 
-	_, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice"}, TagQueryOpAnd)
-	if err != nil {
+	if _, err := svc.EntityIDsByTags(context.Background(), models.EntityTypeTask, []string{"voice"}, TagQueryOpAnd); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-
-	spans := exporter.GetSpans()
-	var s *tracetest.SpanStub
-	for i := range spans {
-		if spans[i].Name == "tag_service.entity_ids_by_tags" {
-			s = &spans[i]
-			break
-		}
+	got := findRecordedSpanAttrs(t, exporter, "tag_service.entity_ids_by_tags")
+	if got["entity.type"] != attribute.StringValue("task") {
+		t.Errorf("entity.type attribute missing or wrong: %v", got["entity.type"])
 	}
-	if s == nil {
-		t.Fatal("span 'tag_service.entity_ids_by_tags' not emitted")
+	if got["tag.count"] != attribute.IntValue(1) {
+		t.Errorf("tag.count attribute missing or wrong: %v", got["tag.count"])
 	}
-	got := map[string]attribute.Value{}
-	for _, a := range s.Attributes {
-		got[string(a.Key)] = a.Value
-	}
-	if v, ok := got["entity.type"]; !ok || v != attribute.StringValue("task") {
-		t.Errorf("entity.type attribute missing or wrong: %v", v)
-	}
-	if v, ok := got["tag.count"]; !ok || v != attribute.IntValue(1) {
-		t.Errorf("tag.count attribute missing or wrong: %v", v)
-	}
-	if v, ok := got["filter.op"]; !ok || v != attribute.StringValue("and") {
-		t.Errorf("filter.op attribute missing or wrong: %v", v)
+	if got["filter.op"] != attribute.StringValue("and") {
+		t.Errorf("filter.op attribute missing or wrong: %v", got["filter.op"])
 	}
 }
 
@@ -2860,7 +2254,7 @@ func TestListTagsForEntity_EmitsSpanWithAttributes(t *testing.T) {
 	tr := tp.Tracer("test")
 
 	customEntityTagRepo := &listTagsTestEntityTagRepo{links: []*models.EntityTagLink{}}
-	svc := newTagServiceForTest(&mockTagRepo{}, customEntityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, customEntityTagRepo)
 	svc.SetTracer(tr)
 
 	_, err := svc.ListTagsForEntity(context.Background(), models.EntityTypeTask, 42)
@@ -2901,7 +2295,7 @@ func TestAttachedTagNamesByIDs_EmitsSpanWithAttributes(t *testing.T) {
 			return []tagrepo.EntityIDTagName{}, nil
 		},
 	}
-	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo, &mockGate{})
+	svc := newTagServiceForTest(&mockTagRepo{}, entityTagRepo)
 	svc.SetTracer(tr)
 
 	_, err := svc.AttachedTagNamesByIDs(context.Background(), models.EntityTypeTask, []int64{10, 20})
@@ -3067,7 +2461,7 @@ func TestB018_AttachMany_RejectsInvalidEntityType(t *testing.T) {
 			}
 			var attaches []attachCall
 			entityTagRepo := newRecordingEntityTagRepo(&attaches)
-			svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+			svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 			err := svc.AttachMany(context.Background(), tt.entityType, 42, []string{"voice"})
 			if err == nil {
@@ -3115,7 +2509,7 @@ func TestB018_DetachOne_RejectsInvalidEntityType(t *testing.T) {
 					return nil
 				},
 			}
-			svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+			svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 			err := svc.DetachOne(context.Background(), tt.entityType, 42, "voice")
 			if err == nil {
@@ -3152,7 +2546,7 @@ func TestB018_AttachMany_AcceptsAllValidEntityTypes(t *testing.T) {
 			}
 			var attaches []attachCall
 			entityTagRepo := newRecordingEntityTagRepo(&attaches)
-			svc := NewTagService(tagRepo, entityTagRepo, &mockGate{}, &stubCfg{})
+			svc := NewTagService(tagRepo, entityTagRepo, &stubCfg{})
 
 			err := svc.AttachMany(context.Background(), et, 42, []string{"voice"})
 			if err != nil {

@@ -74,7 +74,7 @@ func (c *RunController) gateWindowDecision(ctx context.Context, guard *reworkGua
 }
 
 func (c *RunController) judgeAppliedGate(ctx context.Context, req GateIngestRequest) (ReworkStop, error) {
-	window, err := c.gateIngest.ReworkHistory.ReadGateReworkWindow(ctx, req.ProjectRoot, req.EntityType, req.EntityKey, req.Gate)
+	window, err := c.gateIngest.ReworkHistory.ReadGateReworkWindow(ctx, req.EntityType, req.EntityKey, req.Gate)
 	if err == nil && len(window) == 0 {
 		err = fmt.Errorf("the applied GateResult is missing from the rework window")
 	}

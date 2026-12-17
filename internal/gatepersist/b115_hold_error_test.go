@@ -27,7 +27,7 @@ func TestB115KickbackPreservesTypedHoldSelectionError(t *testing.T) {
 	diagnostic := "task workflow blocked phase is ambiguous; set primary: true"
 	cause := &models.DependencyHoldSelectionError{Cause: errors.New(diagnostic)}
 	coordinator.RoutedRework = b115FailedRework{cause: cause}
-	request := baseRequest(t, newTestRunDir(t))
+	request := baseRequest(t)
 	_, err := coordinator.Persist(context.Background(), request)
 	var hold *models.DependencyHoldSelectionError
 	require.ErrorAs(t, err, &hold)

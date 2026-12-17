@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
-	"github.com/jwwelbor/shark-task-manager/internal/integration"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -61,26 +60,7 @@ func fanoutCache(
 	// a max_parallel_items key to the project's own config would then turn
 	// these tests red for reasons unrelated to fork shape.
 	stubMaxParallelItems(t, 5)
-	// This file's fixtures use "epic" as an entity type and "active" as a
-	// cascade status, which is exactly what resolveCascade's REQ-F-004 guard
-	// (T-E34-F08-008) matches on. Left at its production default, every
-	// epic-cascade test here would call the real integration.CaptureBase
-	// against this process's actual working directory. Fan-out shape is
-	// this file's subject, not integration-run capture, so stub it to a
-	// no-op.
-	stubNoEpicIntegrationCapture(t)
 	return &nextAdapterCache{entries: entries, actionSvcRoot: actionSvc, surfaceForks: true}
-}
-
-// stubNoEpicIntegrationCapture points resolveCascade's REQ-F-004 wiring hook
-// (nextCaptureEpicIntegrationBase, next.go) at a no-op for the duration of
-// one test, so cascade tests unrelated to E34-F08's integration-run capture
-// never touch a real git repository or the real .shark/ directory.
-func stubNoEpicIntegrationCapture(t *testing.T) {
-	t.Helper()
-	original := nextCaptureEpicIntegrationBase
-	t.Cleanup(func() { nextCaptureEpicIntegrationBase = original })
-	nextCaptureEpicIntegrationBase = func(context.Context, string) (*integration.IntegrationRun, error) { return nil, nil }
 }
 
 // stubMaxParallelItems pins the configured fan-out cap for one test.
@@ -121,47 +101,11 @@ func cascadeOrDispatch(status string) *action.PopulatedAction {
 // not as a dispatch of the first one. If this regresses, the rider silently
 // loses every opportunity to parallelize.
 func TestFanoutStopsAtForkInsteadOfPickingFirstChild(t *testing.T) {
-	original := planDescribeDispatchableChildren
-	defer func() { planDescribeDispatchableChildren = original }()
-
-	planDescribeDispatchableChildren = func(_ context.Context, entityType, key string) (services.PlanHierarchyChildrenState, error) {
-		if entityType == "feature" && key == "E01-F01" {
-			return services.PlanHierarchyChildrenState{
-				Children: []services.PlanHierarchyChild{
-					fanoutChild("T-E01-F01-001", models.EntityTypeTask, 1),
-					fanoutChild("T-E01-F01-002", models.EntityTypeTask, 1),
-				},
-				TotalChildren:       2,
-				NonTerminalChildren: 2,
-			}, nil
-		}
-		return services.PlanHierarchyChildrenState{}, nil
-	}
-
+	stubTwoTaskFork(t)
 	// Edges are decision-support for the rider: without them a fork looks
 	// dependency-free on the wire, which reads as "safe to run all of these
 	// concurrently". Assert they are actually attached.
-	originalEdges := fanoutDescribeCandidateEdges
-	defer func() { fanoutDescribeCandidateEdges = originalEdges }()
-	var edgeEntityType string
-	var edgeKeys []string
-	fanoutDescribeCandidateEdges = func(_ context.Context, entityType string, keys []string) (map[string]services.PlanHierarchyEdges, error) {
-		edgeEntityType, edgeKeys = entityType, keys
-		return map[string]services.PlanHierarchyEdges{
-			"T-E01-F01-001": {
-				DependsOn: []services.PlanHierarchyEdge{{Key: "T-E01-F01-000", Status: "completed", Type: "depends_on"}},
-				Blocks:    []services.PlanHierarchyEdge{{Key: "T-E01-F01-009", Status: "todo", Type: "blocks"}},
-				Warnings: []services.PlanHierarchyEdgeWarning{{
-					Code:             services.PlanHierarchyWarningDanglingRelationship,
-					Direction:        "incoming",
-					RelationshipID:   77,
-					EndpointType:     models.EntityTypeTask,
-					EndpointID:       404,
-					RelationshipType: models.EntityRelRelatedTo,
-				}},
-			},
-		}, nil
-	}
+	requested := stubForkCandidateEdges(t)
 
 	cache := fanoutCache(t, map[string]string{"E01-F01": "active"}, cascadeOrDispatch)
 
@@ -170,36 +114,10 @@ func TestFanoutStopsAtForkInsteadOfPickingFirstChild(t *testing.T) {
 	require.NotNil(t, resp.selection, "a 2-child tie must return a selection, not a dispatch")
 	require.Empty(t, resp.Prompt, "a fork is a selection surface and carries no worker prompt")
 
-	require.Equal(t, "task", edgeEntityType)
-	require.Equal(t, []string{"T-E01-F01-001", "T-E01-F01-002"}, edgeKeys,
+	require.Equal(t, "task", requested.entityType)
+	require.Equal(t, []string{"T-E01-F01-001", "T-E01-F01-002"}, requested.keys,
 		"edges must be requested for every candidate in the fork")
-	require.Equal(t,
-		[]CandidateEdge{{Key: "T-E01-F01-000", Status: "completed", Type: "depends_on"}},
-		resp.selection.Entities[0].DependsOn)
-	require.Equal(t,
-		[]CandidateEdge{{Key: "T-E01-F01-009", Status: "todo", Type: "blocks"}},
-		resp.selection.Entities[0].Blocks)
-	require.Equal(t, []CandidateEdgeWarning{{
-		Code:             services.PlanHierarchyWarningDanglingRelationship,
-		Direction:        "incoming",
-		RelationshipID:   77,
-		EndpointType:     "task",
-		EndpointID:       404,
-		RelationshipType: "related_to",
-	}}, resp.selection.Entities[0].Warnings)
-	require.Nil(t, resp.selection.Entities[1].DependsOn,
-		"a candidate with no edges stays edge-less rather than being zeroed")
-
-	sel := resp.selection
-	require.Equal(t, "hierarchy_selection", sel.Mode)
-	require.Equal(t, "parallel_candidates", sel.Action)
-	require.Equal(t, "parallel_tie", sel.SelectionReason)
-	require.Equal(t, "available", sel.ParallelExecution)
-	require.Equal(t, "E01-F01", sel.RootKey)
-	require.Equal(t, []string{"E01-F01"}, sel.ResolvedVia)
-	require.Len(t, sel.Entities, 2)
-	require.Equal(t, "T-E01-F01-001", sel.Entities[0].EntityKey)
-	require.Equal(t, "T-E01-F01-002", sel.Entities[1].EntityKey)
+	assertForkSelectionCarriesEdges(t, resp.selection)
 }
 
 // TestFanoutDrillsThroughSingleOptionTiersThenForks verifies the "cascade

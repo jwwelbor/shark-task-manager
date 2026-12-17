@@ -83,21 +83,7 @@ func runWorkflowShowAction(cmd *cobra.Command, args []string) error {
 	}
 
 	if metadata.OrchestratorAction == nil {
-		result := &showActionResult{
-			EntityKey:  entityKey,
-			EntityType: entityType,
-			Status:     status,
-			Action:     nil,
-		}
-
-		if cli.GlobalConfig.JSON {
-			return cli.OutputJSON(result)
-		}
-
-		fmt.Printf("Entity:  %s (%s)\n", entityKey, entityType)
-		fmt.Printf("Status:  %s\n", status)
-		fmt.Printf("\nNo orchestrator action defined for this status.\n")
-		return nil
+		return renderMissingShowAction(entityKey, entityType, status)
 	}
 
 	// Look up entity from database to populate template placeholders
@@ -115,14 +101,32 @@ func runWorkflowShowAction(cmd *cobra.Command, args []string) error {
 		Status:     status,
 		Action:     populated,
 	}
+	return renderShowActionResult(result)
+}
 
+func renderMissingShowAction(entityKey, entityType, status string) error {
+	result := &showActionResult{
+		EntityKey:  entityKey,
+		EntityType: entityType,
+		Status:     status,
+		Action:     nil,
+	}
 	if cli.GlobalConfig.JSON {
 		return cli.OutputJSON(result)
 	}
+	fmt.Printf("Entity:  %s (%s)\n", entityKey, entityType)
+	fmt.Printf("Status:  %s\n", status)
+	fmt.Printf("\nNo orchestrator action defined for this status.\n")
+	return nil
+}
 
-	// Human-readable output
-	fmt.Printf("Entity:      %s (%s)\n", entityKey, entityType)
-	fmt.Printf("Status:      %s\n", status)
+func renderShowActionResult(result *showActionResult) error {
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(result)
+	}
+	populated := result.Action
+	fmt.Printf("Entity:      %s (%s)\n", result.EntityKey, result.EntityType)
+	fmt.Printf("Status:      %s\n", result.Status)
 	fmt.Printf("Action:      %s\n", populated.Action)
 	if populated.AgentType != "" {
 		fmt.Printf("Agent Type:  %s\n", populated.AgentType)
@@ -139,101 +143,117 @@ func runWorkflowShowAction(cmd *cobra.Command, args []string) error {
 	if populated.Instruction != "" {
 		fmt.Printf("\nInstruction:\n  %s\n", populated.Instruction)
 	}
-
 	return nil
+}
+
+func fallbackActionPlaceholders(key string) map[string]string {
+	return map[string]string{
+		"id":  key,
+		"key": key,
+	}
+}
+
+type placeholderLookupFn func(ctx context.Context, key string) (map[string]string, error)
+
+var entityPlaceholderLookups = map[string]placeholderLookupFn{
+	"task":        lookupTaskPlaceholders,
+	"feature":     lookupFeaturePlaceholders,
+	"epic":        lookupEpicPlaceholders,
+	"bug":         lookupBugPlaceholders,
+	"change":      lookupChangeCardPlaceholders,
+	"change_card": lookupChangeCardPlaceholders,
+	"tech_debt":   lookupTechDebtPlaceholders,
+	"question":    lookupQuestionPlaceholders,
+	"sprint":      lookupSprintPlaceholders,
 }
 
 // lookupEntityPlaceholders fetches an entity from the database and returns its template placeholders.
 func lookupEntityPlaceholders(ctx context.Context, key string, entityType string) (map[string]string, error) {
-	// fallbackPlaceholders returns minimal placeholders when an entity isn't found in the DB.
-	// This allows show-action to still render the template with at least the key populated.
-	fallbackPlaceholders := func(key string) map[string]string {
-		return map[string]string{
-			"id":  key,
-			"key": key,
-		}
-	}
-
-	switch entityType {
-	case "task":
-		taskKey, err := NormalizeTaskKey(key)
-		if err != nil {
-			return nil, fmt.Errorf("invalid task key: %w", err)
-		}
-		svc := cli.GetTaskService()
-		task, err := svc.GetTask(ctx, taskKey)
-		if err != nil || task == nil {
-			return fallbackPlaceholders(taskKey), nil
-		}
-		return config.TaskPlaceholders(task), nil
-
-	case "feature":
-		svc := cli.GetFeatureService()
-		feature, err := svc.GetFeature(ctx, key)
-		if err != nil || feature == nil {
-			return fallbackPlaceholders(key), nil
-		}
-		return config.FeaturePlaceholders(feature), nil
-
-	case "epic":
-		svc := cli.GetEpicService()
-		epic, err := svc.GetEpic(ctx, key)
-		if err != nil || epic == nil {
-			return fallbackPlaceholders(key), nil
-		}
-		return config.EpicPlaceholders(epic), nil
-
-	case "bug":
-		svc := cli.GetBugService()
-		bug, err := svc.GetBug(ctx, key)
-		if err != nil || bug == nil {
-			return fallbackPlaceholders(key), nil
-		}
-		return config.BugPlaceholders(bug), nil
-
-	case "change", "change_card":
-		svc := cli.GetChangeCardService()
-		card, err := svc.GetChangeCard(ctx, key)
-		if err != nil || card == nil {
-			return fallbackPlaceholders(key), nil
-		}
-		return config.ChangeCardPlaceholders(card), nil
-
-	case "tech_debt":
-		svc := cli.GetTechDebtService()
-		td, err := svc.GetTechDebt(ctx, key)
-		if err != nil || td == nil {
-			return fallbackPlaceholders(key), nil
-		}
-		return config.TechDebtPlaceholders(td), nil
-
-	case "question":
-		question, err := getQuestionService().GetQuestion(ctx, key)
-		if err != nil || question == nil {
-			return fallbackPlaceholders(key), nil
-		}
-		state, err := models.DecodeQuestionState(question.ContextData)
-		if err != nil {
-			return nil, fmt.Errorf("decode Question state for placeholders: %w", err)
-		}
-		if state == nil || state.CurrentResponder() == "" {
-			return nil, fmt.Errorf("Question %s has no current responder", key)
-		}
-		placeholders := config.EntityPlaceholders(question)
-		placeholders["summary"] = question.Summary
-		placeholders["requester"] = question.Requester
-		placeholders["current_responder"] = state.CurrentResponder()
-		return placeholders, nil
-
-	case "sprint":
-		svc := cli.GetSprintService()
-		sprint, err := svc.GetSprint(ctx, key)
-		if err != nil || sprint == nil {
-			return fallbackPlaceholders(key), nil
-		}
-		return config.EntityPlaceholders(sprint), nil
-
-	default:
+	fn, ok := entityPlaceholderLookups[entityType]
+	if !ok {
 		return nil, fmt.Errorf("unsupported entity type: %s", entityType)
 	}
+	return fn(ctx, key)
+}
+
+func lookupTaskPlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	taskKey, err := NormalizeTaskKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("invalid task key: %w", err)
+	}
+	task, err := cli.GetTaskService().GetTask(ctx, taskKey)
+	if err != nil || task == nil {
+		return fallbackActionPlaceholders(taskKey), nil
+	}
+	return config.TaskPlaceholders(task), nil
+}
+
+func lookupFeaturePlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	feature, err := cli.GetFeatureService().GetFeature(ctx, key)
+	if err != nil || feature == nil {
+		return fallbackActionPlaceholders(key), nil
+	}
+	return config.FeaturePlaceholders(feature), nil
+}
+
+func lookupEpicPlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	svc := cli.GetEpicService()
+	epic, err := svc.GetEpic(ctx, key)
+	if err != nil || epic == nil {
+		return fallbackActionPlaceholders(key), nil
+	}
+	placeholders := config.EpicPlaceholders(epic)
+	svc.ApplyBaseCommitPlaceholder(ctx, epic, placeholders)
+	return placeholders, nil
+}
+
+func lookupBugPlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	bug, err := cli.GetBugService().GetBug(ctx, key)
+	if err != nil || bug == nil {
+		return fallbackActionPlaceholders(key), nil
+	}
+	return config.BugPlaceholders(bug), nil
+}
+
+func lookupChangeCardPlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	card, err := cli.GetChangeCardService().GetChangeCard(ctx, key)
+	if err != nil || card == nil {
+		return fallbackActionPlaceholders(key), nil
+	}
+	return config.ChangeCardPlaceholders(card), nil
+}
+
+func lookupTechDebtPlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	td, err := cli.GetTechDebtService().GetTechDebt(ctx, key)
+	if err != nil || td == nil {
+		return fallbackActionPlaceholders(key), nil
+	}
+	return config.TechDebtPlaceholders(td), nil
+}
+
+func lookupQuestionPlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	question, err := getQuestionService().GetQuestion(ctx, key)
+	if err != nil || question == nil {
+		return fallbackActionPlaceholders(key), nil
+	}
+	state, err := models.DecodeQuestionState(question.ContextData)
+	if err != nil {
+		return nil, fmt.Errorf("decode Question state for placeholders: %w", err)
+	}
+	if state == nil || state.CurrentResponder() == "" {
+		return nil, fmt.Errorf("Question %s has no current responder", key)
+	}
+	placeholders := config.EntityPlaceholders(question)
+	placeholders["summary"] = question.Summary
+	placeholders["requester"] = question.Requester
+	placeholders["current_responder"] = state.CurrentResponder()
+	return placeholders, nil
+}
+
+func lookupSprintPlaceholders(ctx context.Context, key string) (map[string]string, error) {
+	sprint, err := cli.GetSprintService().GetSprint(ctx, key)
+	if err != nil || sprint == nil {
+		return fallbackActionPlaceholders(key), nil
+	}
+	return config.EntityPlaceholders(sprint), nil
 }

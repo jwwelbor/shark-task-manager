@@ -4,18 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
-	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
-	"github.com/jwwelbor/shark-task-manager/internal/repository"
-	claimrepo "github.com/jwwelbor/shark-task-manager/internal/repository/claim"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
@@ -456,36 +451,7 @@ func TestRunController_AlreadyTerminal(t *testing.T) {
 func TestRunController_BlockedCandidatePausesBeforeDispatchWork_TC307_TC308(t *testing.T) {
 	for _, dryRun := range []bool{false, true} {
 		t.Run(map[bool]string{false: "normal", true: "dry_run"}[dryRun], func(t *testing.T) {
-			placeholderCalls := 0
-			actionCalls := 0
-			dispatchCalls := 0
-			controller, err := NewRunController(RunControllerDeps{
-				Transitioner: &MockTransitioner{GetNextStatusFunc: func(context.Context, string) (*services.NextStatusInfo, error) {
-					return &services.NextStatusInfo{CurrentStatus: "active"}, nil
-				}},
-				Placeholders: &MockPlaceholderGen{GenerateFunc: func(context.Context, string) (map[string]string, error) {
-					placeholderCalls++
-					return nil, errors.New("blocked run must not generate placeholders")
-				}},
-				ActionSvc: &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
-					actionCalls++
-					return nil, errors.New("blocked run must not resolve action")
-				}},
-				WorkflowSvc: defaultWorkflowSvc(),
-				Dispatchers: map[string]AgentDispatcher{"": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
-					dispatchCalls++
-					return nil, errors.New("blocked run must not dispatch worker")
-				}}},
-				QuestionBlocker: mockQuestionBlocker{check: func(_ context.Context, entityType models.EntityType, key string) (*services.QuestionBlock, error) {
-					if entityType != models.EntityTypeFeature || key != "E39-F03" {
-						t.Fatalf("blocker candidate = %s %s, want feature E39-F03", entityType, key)
-					}
-					return &services.QuestionBlock{QuestionKey: "Q001", Summary: "Choose", ResolutionOwner: "owner", CurrentResponder: "alice"}, nil
-				}},
-			})
-			if err != nil {
-				t.Fatalf("NewRunController() error = %v", err)
-			}
+			controller, calls := ctlNewBlockedCandidateController(t)
 
 			got, err := controller.Run(context.Background(), "E39-F03", RunOptions{EntityType: "feature", DryRun: dryRun})
 			if err != nil {
@@ -497,9 +463,7 @@ func TestRunController_BlockedCandidatePausesBeforeDispatchWork_TC307_TC308(t *t
 			if *got.QuestionBlock != (services.QuestionBlock{QuestionKey: "Q001", Summary: "Choose", ResolutionOwner: "owner", CurrentResponder: "alice"}) {
 				t.Fatalf("question_block = %#v, want I-03 handoff", got.QuestionBlock)
 			}
-			if placeholderCalls != 0 || actionCalls != 0 || dispatchCalls != 0 {
-				t.Fatalf("blocked run placeholder/action/dispatch calls = %d/%d/%d, want 0/0/0", placeholderCalls, actionCalls, dispatchCalls)
-			}
+			calls.requireNone(t)
 		})
 	}
 }
@@ -720,45 +684,7 @@ func TestRunController_QuestionResponseHandoffPersistsBeforeReturning(t *testing
 	state := "open"
 	var persisted []QuestionResponseHandoff
 	transitionCalls := 0
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(context.Context, string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: state,
-				AvailableTransitions: []services.TransitionInfoWithAction{{
-					TransitionInfo: workflow.TransitionInfo{TargetStatus: "answering"},
-				}},
-			}, nil
-		},
-		TransitionStatusFunc: func(context.Context, string, string, services.TransitionOptions) (*services.TransitionResult, error) {
-			transitionCalls++
-			return &services.TransitionResult{ToStatus: "answering"}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{Action: config.ActionSpawnAgent, AgentType: "responder"}, nil
-		},
-	}
-	persister := QuestionResponsePersisterFunc(func(_ context.Context, handoff QuestionResponseHandoff) error {
-		persisted = append(persisted, handoff)
-		state = "answering" // Alice's committed response makes bob eligible after release.
-		return nil
-	})
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: transitioner,
-		Placeholders: &MockPlaceholderGen{GenerateFunc: func(context.Context, string) (map[string]string, error) {
-			return map[string]string{"current_responder": "alice"}, nil
-		}},
-		ActionSvc:   actionSvc,
-		WorkflowSvc: defaultWorkflowSvc(),
-		Dispatchers: map[string]AgentDispatcher{"": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
-			return &DispatchResult{ExitCode: 0, Stdout: "QUESTION_RESPONSE_JSON: {\"summary\":\"approved\",\"evidence_pointer\":\"docs/spec.md\"}"}, nil
-		}}},
-		QuestionResponses: persister,
-	})
-	if err != nil {
-		t.Fatalf("NewRunController() error = %v", err)
-	}
+	controller := ctlNewQuestionHandoffController(t, &state, &persisted, &transitionCalls)
 
 	result, err := controller.Run(context.Background(), "Q001", RunOptions{EntityType: "question", SessionID: "session-alice"})
 	if err != nil {
@@ -767,12 +693,7 @@ func TestRunController_QuestionResponseHandoffPersistsBeforeReturning(t *testing
 	if result.Outcome != "completed" || result.FinalStatus != "answering" {
 		t.Fatalf("result = %+v, want completed at answering", result)
 	}
-	if len(persisted) != 1 {
-		t.Fatalf("persisted handoffs = %d, want 1", len(persisted))
-	}
-	if got := persisted[0]; got.Key != "Q001" || got.SessionID != "session-alice" || got.Responder != "alice" || got.Summary != "approved" || got.EvidencePointer != "docs/spec.md" {
-		t.Fatalf("handoff = %+v", got)
-	}
+	ctlRequireAliceHandoff(t, persisted)
 	if transitionCalls != 0 {
 		t.Fatalf("Question run transitioned %d times; response persistence must finish before lease release and later bob routing", transitionCalls)
 	}
@@ -788,79 +709,19 @@ func TestRunController_QuestionResponseHandoffPersistsBeforeReturning(t *testing
 // happens afterwards, and the next read exposes bob as the sole responder.
 func TestRunController_QuestionResponseLifecyclePersistsAliceThenRoutesBob(t *testing.T) {
 	ctx := context.Background()
-	sqlDB, err := db.InitDB(filepath.Join(t.TempDir(), "question-runner.db"))
-	if err != nil {
-		t.Fatalf("InitDB() error = %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	repoDB := repository.NewDB(sqlDB)
-	questionRepo := repository.NewQuestionRepository(repoDB)
-	questionSvc, err := services.NewQuestionService(questionRepo)
-	if err != nil {
-		t.Fatalf("NewQuestionService() error = %v", err)
-	}
-	question, err := questionSvc.CreateQuestion(ctx, services.CreateQuestionInput{Title: "Runner response", Summary: "Route one responder", Requester: "test"})
-	if err != nil {
-		t.Fatalf("CreateQuestion() error = %v", err)
-	}
-	if _, err := questionSvc.ConfigureWorkflow(ctx, services.ConfigureWorkflowInput{Key: question.Key, ResolutionOwner: "owner", Responders: []string{"alice", "bob"}}); err != nil {
-		t.Fatalf("ConfigureWorkflow() error = %v", err)
-	}
-	claimSvc := services.NewClaimService(claimrepo.NewRepository(repoDB), nil)
-	questionSvc.SetClaimReader(claimSvc)
-	claim, err := claimSvc.Claim(ctx, services.ClaimInput{EntityType: string(models.EntityTypeQuestion), EntityKey: question.Key, ClaimedBy: "alice"})
-	if err != nil {
-		t.Fatalf("Claim(alice) error = %v", err)
-	}
-
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: questionSvc,
-		Placeholders: &MockPlaceholderGen{GenerateFunc: func(context.Context, string) (map[string]string, error) {
-			return map[string]string{"current_responder": "alice"}, nil
-		}},
-		ActionSvc: &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{Action: config.ActionSpawnAgent, AgentType: "responder"}, nil
-		}},
-		WorkflowSvc: defaultWorkflowSvc(),
-		Dispatchers: map[string]AgentDispatcher{"": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
-			return &DispatchResult{ExitCode: 0, Stdout: "QUESTION_RESPONSE_JSON: {\"summary\":\"approved\",\"evidence_pointer\":\"docs/spec.md\"}"}, nil
-		}}},
-		QuestionResponses: QuestionResponsePersisterFunc(func(ctx context.Context, handoff QuestionResponseHandoff) error {
-			_, err := questionSvc.RecordResponse(ctx, services.RecordQuestionResponseInput{Key: handoff.Key, SessionID: handoff.SessionID, Responder: handoff.Responder, Summary: handoff.Summary, EvidencePointer: handoff.EvidencePointer})
-			return err
-		}),
-	})
-	if err != nil {
-		t.Fatalf("NewRunController() error = %v", err)
-	}
-	result, err := controller.Run(ctx, question.Key, RunOptions{EntityType: string(models.EntityTypeQuestion), SessionID: claim.SessionID})
+	env := ctlSeedQuestionLifecycle(t, ctx)
+	controller := ctlNewRunController(t, ctlQuestionResponderDeps(env.questionSvc, env.persister()))
+	result, err := controller.Run(ctx, env.key, RunOptions{EntityType: string(models.EntityTypeQuestion), SessionID: env.sessionID})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if result.Outcome != "completed" || result.FinalStatus != "answering" {
 		t.Fatalf("run result = %+v, want completed answering", result)
 	}
-	if _, err := claimSvc.Release(ctx, string(models.EntityTypeQuestion), question.Key, claim.SessionID, "completed", false); err != nil {
+	if _, err := env.claimSvc.Release(ctx, string(models.EntityTypeQuestion), env.key, env.sessionID, "completed", false); err != nil {
 		t.Fatalf("Release(alice) error = %v", err)
 	}
-	persisted, err := questionSvc.GetQuestion(ctx, question.Key)
-	if err != nil {
-		t.Fatalf("GetQuestion() error = %v", err)
-	}
-	state, err := models.DecodeQuestionState(persisted.ContextData)
-	if err != nil || state == nil {
-		t.Fatalf("DecodeQuestionState() = %#v, %v", state, err)
-	}
-	if state.CurrentResponder() != "bob" || len(state.Responses) != 1 || state.Responses[0].Responder != "alice" {
-		t.Fatalf("persisted Question state = %#v, want alice response and bob current", state)
-	}
-	next, err := questionSvc.GetNextStatus(ctx, question.Key)
-	if err != nil {
-		t.Fatalf("GetNextStatus() error = %v", err)
-	}
-	if next.IsClaimed || next.CurrentStatus != "answering" {
-		t.Fatalf("next after alice release = %#v, want unclaimed answering for bob", next)
-	}
+	env.requireBobRoutedAfterAlice(t, ctx)
 }
 
 // TestRunController_WaitForTriageAction verifies wait_for_triage behaves like pause.
@@ -917,117 +778,18 @@ func TestRunController_ReportsIterationAndActionProgress(t *testing.T) {
 	if len(updates) != 2 {
 		t.Fatalf("progress update count = %d, want 2", len(updates))
 	}
-	if got := updates[0]; got.Phase != "iteration" || got.Iteration != 1 || got.Status != "in_triage" || got.EntityKey != "E07-F01" {
-		t.Errorf("iteration update = %#v", got)
-	}
-	if got := updates[1]; got.Phase != "action" || got.Action != config.ActionWaitForTriage || got.AgentType != "scrum" || got.Provider != "codex" {
-		t.Errorf("action update = %#v", got)
-	}
+	ctlRequireIterationUpdate(t, updates[0])
+	ctlRequireActionUpdate(t, updates[1])
 }
 
 func TestRunController_CascadeAction_RunsDispatchableChildrenAndAutoAdvancesParent(t *testing.T) {
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: "active",
-				IsTerminal:    false,
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				},
-			}, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionCascade,
-				Instruction: "Cascade to ready children",
-			}, nil
-		},
-	}
 	runChildCalled := false
-	cascadeSvc := &MockCascadeChildrenService{
-		DescribeDispatchableChildrenFunc: func(ctx context.Context, entityType, key string) (services.CascadeChildrenState, error) {
-			if runChildCalled {
-				return services.CascadeChildrenState{
-					TotalChildren:       1,
-					NonTerminalChildren: 0,
-				}, nil
-			}
-			return services.CascadeChildrenState{
-				Children:            []services.CascadeChild{{Key: "E07-F01-T01", EntityType: "task"}},
-				TotalChildren:       1,
-				NonTerminalChildren: 1,
-			}, nil
-		},
-	}
-
-	runChild := func(ctx context.Context, childType, key string, opts RunOptions) (*RunResult, error) {
-		runChildCalled = true
-		if childType != "task" {
-			t.Fatalf("runChild childType=%s, want task", childType)
-		}
-		if key != "E07-F01-T01" {
-			t.Fatalf("runChild key=%s, want E07-F01-T01", key)
-		}
-		if opts.EntityType != "task" {
-			t.Fatalf("runChild opts.EntityType=%s, want task", opts.EntityType)
-		}
-		return &RunResult{
-			EntityKey:   key,
-			FinalStatus: "done",
-			Outcome:     "completed",
-			Stages: []StageLog{{
-				Status:   "active",
-				Action:   config.ActionSpawnAgent,
-				Duration: time.Millisecond,
-			}},
-			StagesCompleted: 1,
-		}, nil
-	}
-
-	ctrl, err := NewRunController(RunControllerDeps{
-		Transitioner: transitioner,
-		Placeholders: &MockPlaceholderGen{},
-		ActionSvc:    actionSvc,
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers: map[string]AgentDispatcher{
-			"": &MockDispatcher{},
-		},
-		ChildrenSvc: cascadeSvc,
-		RunChild:    runChild,
-	})
-	if err != nil {
-		t.Fatalf("makeController: NewRunController failed: %v", err)
-	}
-	result, err := ctrl.Run(context.Background(), "E07-F01", RunOptions{EntityType: "feature"})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
+	ctrl := ctlNewCascadeAutoAdvanceController(t, &runChildCalled)
+	result := ctlRun(t, ctrl, "E07-F01", RunOptions{EntityType: "feature"})
 	if !runChildCalled {
 		t.Fatal("expected child run to be invoked, but it was not")
 	}
-	if result.Outcome != "completed" {
-		t.Errorf("expected Outcome=completed, got %s", result.Outcome)
-	}
-	if result.FinalStatus != "completed" {
-		t.Errorf("expected FinalStatus=completed, got %s", result.FinalStatus)
-	}
-	if result.StagesCompleted != 2 {
-		t.Fatalf("expected 2 stages completed, got %d", result.StagesCompleted)
-	}
-	if len(result.Stages) != 2 {
-		t.Fatalf("expected 2 recorded stages, got %d", len(result.Stages))
-	}
-	if result.Stages[0].Action != config.ActionSpawnAgent {
-		t.Errorf("expected first stage action=%s, got %s", config.ActionSpawnAgent, result.Stages[0].Action)
-	}
-	if result.Stages[1].Action != config.ActionAdvanceStatus {
-		t.Errorf("expected second stage action=%s, got %s", config.ActionAdvanceStatus, result.Stages[1].Action)
-	}
+	ctlRequireCascadeAutoAdvanced(t, result)
 }
 
 // TestRunController_CascadeStagesCarryEntityKey verifies that after
@@ -1046,122 +808,14 @@ func TestRunController_CascadeAction_RunsDispatchableChildrenAndAutoAdvancesPare
 // handleSpawnAgent, not just the flattening `append` itself.
 func TestRunController_CascadeStagesCarryEntityKey(t *testing.T) {
 	childKeys := []string{"E07-F01-T01", "E07-F01-T02"}
+	ctrl := ctlNewCascadeParent(t, ctlEchoDispatchers(), childKeys)
 
-	dispatcher := &MockDispatcher{
-		DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-			return &DispatchResult{
-				ExitCode: 0,
-				Stdout:   "output for " + input.EntityKey,
-				Duration: time.Millisecond,
-				Command:  "claude -p " + input.EntityKey,
-			}, nil
-		},
-	}
-	dispatchers := map[string]AgentDispatcher{"anthropic": dispatcher}
-
-	childTransitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: "active",
-				IsTerminal:    false,
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				},
-			}, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	childActionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionSpawnAgent,
-				AgentType:   "developer",
-				Provider:    "anthropic",
-				Instruction: "do work",
-			}, nil
-		},
-	}
-
-	// runChild mirrors production wiring (internal/cli/commands/run.go): it
-	// constructs a real child RunController per child and calls its Run().
-	runChild := func(ctx context.Context, childType, key string, childOpts RunOptions) (*RunResult, error) {
-		childCtrl, err := NewRunController(RunControllerDeps{
-			Transitioner: childTransitioner,
-			Placeholders: &MockPlaceholderGen{},
-			ActionSvc:    childActionSvc,
-			WorkflowSvc:  defaultWorkflowSvc(),
-			Dispatchers:  dispatchers,
-		})
-		if err != nil {
-			t.Fatalf("build child controller for %s: %v", key, err)
-		}
-		childOpts.EntityType = childType
-		return childCtrl.Run(ctx, key, childOpts)
-	}
-
-	cascadeSvc := &MockCascadeChildrenService{
-		DescribeDispatchableChildrenFunc: func(ctx context.Context, entityType, key string) (services.CascadeChildrenState, error) {
-			return services.CascadeChildrenState{
-				Children: []services.CascadeChild{
-					{Key: childKeys[0], EntityType: "task"},
-					{Key: childKeys[1], EntityType: "task"},
-				},
-				TotalChildren:       2,
-				NonTerminalChildren: 2,
-			}, nil
-		},
-	}
-
-	parentTransitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{CurrentStatus: "active", IsTerminal: false}, nil
-		},
-	}
-	parentActionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{Action: config.ActionCascade}, nil
-		},
-	}
-
-	ctrl, err := NewRunController(RunControllerDeps{
-		Transitioner: parentTransitioner,
-		Placeholders: &MockPlaceholderGen{},
-		ActionSvc:    parentActionSvc,
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  dispatchers,
-		ChildrenSvc:  cascadeSvc,
-		RunChild:     runChild,
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
-
-	result, err := ctrl.Run(context.Background(), "E07-F01", RunOptions{EntityType: "feature"})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
+	result := ctlRun(t, ctrl, "E07-F01", RunOptions{EntityType: "feature"})
 
 	// Each child dispatches exactly one spawn_agent stage. After flattening,
 	// result.Stages must contain one entry per child, each correctly tagged
-	// with that child's own entity key (never empty, never the other child's,
-	// never the parent's).
-	byKey := map[string]int{}
-	for _, stage := range result.Stages {
-		if stage.Action != config.ActionSpawnAgent {
-			continue
-		}
-		byKey[stage.EntityKey]++
-	}
-	for _, key := range childKeys {
-		if byKey[key] != 1 {
-			t.Errorf("expected exactly 1 spawn_agent stage tagged EntityKey=%s, got %d (all stages: %#v)", key, byKey[key], result.Stages)
-		}
-	}
-	if got := byKey[""]; got != 0 {
-		t.Errorf("expected 0 stages with empty EntityKey, got %d (all stages: %#v)", got, result.Stages)
-	}
+	// with that child's own entity key.
+	ctlRequireStagesTaggedByChild(t, result, childKeys)
 }
 
 // TC-308: a directly blocked cascade child is parked, rather than ending the
@@ -1169,49 +823,7 @@ func TestRunController_CascadeStagesCarryEntityKey(t *testing.T) {
 // keyed next does; only an all-parked cascade returns the compact block pause.
 func TestRunController_CascadeFallsThroughBlockedChild_TC308(t *testing.T) {
 	secondChildRan := false
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(context.Context, string) (*services.NextStatusInfo, error) {
-			if secondChildRan {
-				return &services.NextStatusInfo{CurrentStatus: "in_review"}, nil
-			}
-			return &services.NextStatusInfo{CurrentStatus: "active"}, nil
-		},
-	}
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: transitioner,
-		Placeholders: &MockPlaceholderGen{},
-		ActionSvc: &MockActionService{GetStatusActionPopulatedFunc: func(_ context.Context, status string, _ map[string]string) (*config.PopulatedAction, error) {
-			if status == "in_review" {
-				return &config.PopulatedAction{Action: config.ActionPause}, nil
-			}
-			return &config.PopulatedAction{Action: config.ActionCascade}, nil
-		}},
-		WorkflowSvc: defaultWorkflowSvc(),
-		Dispatchers: map[string]AgentDispatcher{
-			"": &MockDispatcher{},
-		},
-		ChildrenSvc: &MockCascadeChildrenService{DescribeDispatchableChildrenFunc: func(context.Context, string, string) (services.CascadeChildrenState, error) {
-			return services.CascadeChildrenState{Children: []services.CascadeChild{
-				{Key: "E39-F03", EntityType: models.EntityTypeFeature},
-				{Key: "E39-F04", EntityType: models.EntityTypeFeature},
-			}, TotalChildren: 2, NonTerminalChildren: 2}, nil
-		}},
-		RunChild: func(_ context.Context, _ string, key string, _ RunOptions) (*RunResult, error) {
-			switch key {
-			case "E39-F03":
-				return &RunResult{EntityKey: key, Outcome: "paused", QuestionBlock: &services.QuestionBlock{QuestionKey: "Q001", Summary: "Gate", ResolutionOwner: "owner", CurrentResponder: "alice"}}, nil
-			case "E39-F04":
-				secondChildRan = true
-				return &RunResult{EntityKey: key, FinalStatus: "completed", Outcome: "completed"}, nil
-			default:
-				t.Fatalf("unexpected cascade child %q", key)
-				return nil, nil
-			}
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController() error = %v", err)
-	}
+	controller := ctlNewBlockedFirstChildController(t, &secondChildRan)
 
 	got, err := controller.Run(context.Background(), "E39", RunOptions{EntityType: "epic"})
 	if err != nil {
@@ -1298,71 +910,10 @@ func TestRunController_CascadeAllQuestionBlockedRetainsFirstQuestionBlock(t *tes
 }
 
 func TestRunController_CascadeAction_PropagatesChildFailure(t *testing.T) {
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: "active",
-				IsTerminal:    false,
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				},
-			}, nil
-		},
-	}
-
-	// transitioner for this flow should never transition parent if child fails.
 	var transitionToParentCalled bool
-	transitioner.TransitionStatusFunc = func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-		transitionToParentCalled = true
-		return &services.TransitionResult{ToStatus: target}, nil
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionCascade,
-				Instruction: "Cascade to ready children",
-			}, nil
-		},
-	}
-	cascadeSvc := &MockCascadeChildrenService{
-		DescribeDispatchableChildrenFunc: func(ctx context.Context, entityType, key string) (services.CascadeChildrenState, error) {
-			return services.CascadeChildrenState{
-				Children:            []services.CascadeChild{{Key: "E07-F01-T01", EntityType: "task"}},
-				TotalChildren:       1,
-				NonTerminalChildren: 1,
-			}, nil
-		},
-	}
+	ctrl := ctlNewFailingChildCascadeController(t, &transitionToParentCalled)
 
-	runChild := func(ctx context.Context, childType, key string, opts RunOptions) (*RunResult, error) {
-		return &RunResult{
-			EntityKey:       key,
-			FinalStatus:     "blocked",
-			Outcome:         "failed",
-			Error:           "child dispatch failed",
-			StagesCompleted: 0,
-		}, nil
-	}
-
-	ctrl, err := NewRunController(RunControllerDeps{
-		Transitioner: transitioner,
-		Placeholders: &MockPlaceholderGen{},
-		ActionSvc:    actionSvc,
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers: map[string]AgentDispatcher{
-			"": &MockDispatcher{},
-		},
-		ChildrenSvc: cascadeSvc,
-		RunChild:    runChild,
-	})
-	if err != nil {
-		t.Fatalf("makeController: NewRunController failed: %v", err)
-	}
-
-	result, err := ctrl.Run(context.Background(), "E07-F01", RunOptions{EntityType: "feature"})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
+	result := ctlRun(t, ctrl, "E07-F01", RunOptions{EntityType: "feature"})
 	if result.Outcome != "failed" {
 		t.Fatalf("expected Outcome=failed, got %s", result.Outcome)
 	}
@@ -1480,35 +1031,12 @@ func TestRunController_CheckOrResumeDispatchesAndTransitions(t *testing.T) {
 	var dispatched DispatchInput
 	var transitionedTo string
 
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(context.Context, string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: "in_progress",
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				},
-				Outcomes: map[string]string{"pass": "completed"},
-			}, nil
-		},
-		TransitionStatusFunc: func(_ context.Context, _ string, target string, _ services.TransitionOptions) (*services.TransitionResult, error) {
-			transitionedTo = target
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(_ context.Context, status string, _ map[string]string) (*config.PopulatedAction, error) {
-			if status != "in_progress" {
-				t.Fatalf("GetStatusActionPopulated() status = %q, want in_progress", status)
-			}
-			return &config.PopulatedAction{
-				Action:      config.ActionCheckOrResume,
-				AgentType:   "developer",
-				Provider:    "anthropic",
-				Model:       "sonnet",
-				Instruction: "Resolve the tech debt",
-			}, nil
-		},
-	}
+	transitioner := ctlTransitioner(func() *services.NextStatusInfo {
+		info := ctlNextInfo("in_progress", "completed")
+		info.Outcomes = map[string]string{"pass": "completed"}
+		return info
+	})
+	transitioner.TransitionStatusFunc = ctlRecordTarget(&transitionedTo)
 	dispatchers := map[string]AgentDispatcher{
 		"anthropic": &MockDispatcher{DispatchFunc: func(_ context.Context, input DispatchInput) (*DispatchResult, error) {
 			dispatched = input
@@ -1516,7 +1044,7 @@ func TestRunController_CheckOrResumeDispatchesAndTransitions(t *testing.T) {
 		}},
 	}
 
-	ctrl := makeController(t, transitioner, actionSvc, dispatchers)
+	ctrl := makeController(t, transitioner, ctlCheckOrResumeActionSvc(t), dispatchers)
 	result, err := ctrl.Run(context.Background(), "TD-001", RunOptions{})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -1781,89 +1309,26 @@ func TestRecommendedOutcome_JSONEmptyOutcomeIsSpecified(t *testing.T) {
 // by `shark next`, so this is the controller-level guard against regressing to
 // raw orchestrator_action prompt dispatch.
 func TestRunController_SpawnAgentDispatchesAssembledPrompt(t *testing.T) {
-	var dispatched DispatchInput
-	var assemblerInput PromptAssemblyInput
-	getNextCalls := 0
+	ctrl, probe := ctlNewAssembledPromptController(t)
 
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			getNextCalls++
-			return &services.NextStatusInfo{
-				CurrentStatus: "in_development",
-				IsTerminal:    false,
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				},
-			}, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	placeholders := &MockPlaceholderGen{
-		GenerateFunc: func(ctx context.Context, key string) (map[string]string, error) {
-			return map[string]string{"task_key": key}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			if vars["task_id"] != "E07-F01-001" {
-				t.Fatalf("expected augmented task_id alias before action rendering, got %q", vars["task_id"])
-			}
-			return &config.PopulatedAction{
-				Action:      config.ActionSpawnAgent,
-				AgentType:   "developer",
-				Provider:    "anthropic",
-				Model:       "sonnet",
-				Instruction: "RAW ORCHESTRATOR INSTRUCTION",
-			}, nil
-		},
-	}
-	dispatchers := map[string]AgentDispatcher{
-		"anthropic": &MockDispatcher{
-			DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-				dispatched = input
-				return &DispatchResult{ExitCode: 0, Command: "mock-cmd"}, nil
-			},
-		},
-	}
-
-	ctrl, err := NewRunController(RunControllerDeps{
-		Transitioner: transitioner,
-		Placeholders: placeholders,
-		ActionSvc:    actionSvc,
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  dispatchers,
-		PromptAssembler: PromptAssemblerFunc(func(ctx context.Context, input PromptAssemblyInput) (string, error) {
-			assemblerInput = input
-			return "SELF-CONTAINED PROMPT\n\n" + input.Instruction, nil
-		}),
-	})
-	if err != nil {
-		t.Fatalf("NewRunController() returned unexpected error: %v", err)
-	}
-
-	result, err := ctrl.Run(context.Background(), "E07-F01-001", RunOptions{})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
+	result := ctlRun(t, ctrl, "E07-F01-001", RunOptions{})
 	if result.Outcome != "completed" {
 		t.Errorf("expected Outcome=completed, got %s", result.Outcome)
 	}
-	if getNextCalls < 2 {
-		t.Errorf("expected at least two GetNextStatus calls, got %d", getNextCalls)
+	if probe.getNextCalls < 2 {
+		t.Errorf("expected at least two GetNextStatus calls, got %d", probe.getNextCalls)
 	}
-	if assemblerInput.Instruction != "RAW ORCHESTRATOR INSTRUCTION" {
-		t.Errorf("assembler saw instruction %q", assemblerInput.Instruction)
+	if probe.assembler.Instruction != "RAW ORCHESTRATOR INSTRUCTION" {
+		t.Errorf("assembler saw instruction %q", probe.assembler.Instruction)
 	}
-	if assemblerInput.AgentType != "developer" {
-		t.Errorf("assembler saw agent type %q", assemblerInput.AgentType)
+	if probe.assembler.AgentType != "developer" {
+		t.Errorf("assembler saw agent type %q", probe.assembler.AgentType)
 	}
-	if dispatched.Instruction == "RAW ORCHESTRATOR INSTRUCTION" {
+	if probe.dispatched.Instruction == "RAW ORCHESTRATOR INSTRUCTION" {
 		t.Fatal("dispatch received raw PopulatedAction.Instruction; expected assembled prompt")
 	}
-	if dispatched.Instruction != "SELF-CONTAINED PROMPT\n\nRAW ORCHESTRATOR INSTRUCTION" {
-		t.Errorf("dispatch instruction mismatch: %q", dispatched.Instruction)
+	if probe.dispatched.Instruction != "SELF-CONTAINED PROMPT\n\nRAW ORCHESTRATOR INSTRUCTION" {
+		t.Errorf("dispatch instruction mismatch: %q", probe.dispatched.Instruction)
 	}
 }
 
@@ -1991,31 +1456,14 @@ func TestRunController_AgentFailure(t *testing.T) {
 func TestRunController_DispatchInputConstruction(t *testing.T) {
 	var capturedInput DispatchInput
 
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: "in_development",
-				IsTerminal:    false,
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				},
-			}, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionSpawnAgent,
-				AgentType:   "developer",
-				Provider:    "anthropic",
-				Model:       "claude-opus-4",
-				Instruction: "Implement the feature",
-			}, nil
-		},
-	}
+	transitioner := ctlTransitioner(func() *services.NextStatusInfo { return ctlNextInfo("in_development", "completed") })
+	actionSvc := ctlActionSvc(config.PopulatedAction{
+		Action:      config.ActionSpawnAgent,
+		AgentType:   "developer",
+		Provider:    "anthropic",
+		Model:       "claude-opus-4",
+		Instruction: "Implement the feature",
+	})
 	dispatchers := map[string]AgentDispatcher{
 		"anthropic": &MockDispatcher{
 			DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
@@ -2032,27 +1480,7 @@ func TestRunController_DispatchInputConstruction(t *testing.T) {
 		t.Fatalf("Run() returned unexpected error: %v", err)
 	}
 
-	if capturedInput.Instruction != "Implement the feature" {
-		t.Errorf("Instruction: expected 'Implement the feature', got %q", capturedInput.Instruction)
-	}
-	if capturedInput.EntityKey != "E07-F01-001" {
-		t.Errorf("EntityKey: expected E07-F01-001, got %q", capturedInput.EntityKey)
-	}
-	if capturedInput.EntityType != "task" {
-		t.Errorf("EntityType: expected task, got %q", capturedInput.EntityType)
-	}
-	if capturedInput.Status != "in_development" {
-		t.Errorf("Status: expected in_development, got %q", capturedInput.Status)
-	}
-	if capturedInput.AgentType != "developer" {
-		t.Errorf("AgentType: expected developer, got %q", capturedInput.AgentType)
-	}
-	if capturedInput.Model != "claude-opus-4" {
-		t.Errorf("Model: expected claude-opus-4, got %q", capturedInput.Model)
-	}
-	if capturedInput.WorkingDir != "/tmp/myproject" {
-		t.Errorf("WorkingDir: expected /tmp/myproject, got %q", capturedInput.WorkingDir)
-	}
+	ctlRequireDispatchInput(t, capturedInput)
 }
 
 // ---------------------------------------------------------------------------
@@ -2064,54 +1492,26 @@ func TestRunController_DispatchInputConstruction(t *testing.T) {
 // advanced to a terminal state, and the run completes with outcome "completed".
 func TestRunController_HappyPath_SingleStage(t *testing.T) {
 	calls := 0
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			calls++
-			if calls == 1 {
-				// First call: non-terminal, so the loop runs
-				return &services.NextStatusInfo{
-					CurrentStatus: "in_development",
-					IsTerminal:    false,
-					AvailableTransitions: []services.TransitionInfoWithAction{
-						{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-					},
-				}, nil
-			}
-			// After transition: terminal
-			return &services.NextStatusInfo{
-				CurrentStatus: "completed",
-				IsTerminal:    true,
-			}, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionSpawnAgent,
-				AgentType:   "developer",
-				Provider:    "",
-				Instruction: "implement the task",
-			}, nil
-		},
-	}
+	transitioner := ctlTransitioner(func() *services.NextStatusInfo {
+		calls++
+		if calls == 1 {
+			// First call: non-terminal, so the loop runs
+			return ctlNextInfo("in_development", "completed")
+		}
+		// After transition: terminal
+		return &services.NextStatusInfo{CurrentStatus: "completed", IsTerminal: true}
+	})
+	actionSvc := ctlActionSvc(config.PopulatedAction{
+		Action:      config.ActionSpawnAgent,
+		AgentType:   "developer",
+		Provider:    "",
+		Instruction: "implement the task",
+	})
 	dispatched := false
-	dispatchers := map[string]AgentDispatcher{
-		"": &MockDispatcher{
-			DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-				dispatched = true
-				return &DispatchResult{ExitCode: 0}, nil
-			},
-		},
-	}
+	dispatchers := map[string]AgentDispatcher{"": ctlFlagDispatcher(&dispatched)}
 
 	ctrl := makeController(t, transitioner, actionSvc, dispatchers)
-	result, err := ctrl.Run(context.Background(), "E07-F01-001", RunOptions{})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
+	result := ctlRun(t, ctrl, "E07-F01-001", RunOptions{})
 	if result.Outcome != "completed" {
 		t.Errorf("expected Outcome=completed, got %s", result.Outcome)
 	}
@@ -2247,62 +1647,14 @@ func TestRunController_ArchiveAction(t *testing.T) {
 //   - Inside loop: GetNextStatus again to get transitions, TransitionStatus called,
 //     stage recorded, and if new status is terminal, returns "completed".
 func TestRunController_AdvanceStatusAction(t *testing.T) {
-	// GetNextStatus call sequence:
-	//   call 0 (pre-loop): in_development, non-terminal
-	//   call 1 (inside advance_status): in_development, non-terminal, next=completed
-	//   After TransitionStatus("completed"), workflowSvc.IsTerminalStatus("completed")=true → return
-	callIdx := 0
-	getNextResponses := []struct {
-		status      string
-		isTerminal  bool
-		nextTargets []string
-	}{
-		{"in_development", false, nil},                   // pre-loop
-		{"in_development", false, []string{"completed"}}, // inside advance_status handler
-	}
-
 	transitionCalled := false
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			r := getNextResponses[callIdx]
-			callIdx++
-			info := &services.NextStatusInfo{
-				CurrentStatus: r.status,
-				IsTerminal:    r.isTerminal,
-			}
-			for _, tgt := range r.nextTargets {
-				info.AvailableTransitions = append(info.AvailableTransitions,
-					services.TransitionInfoWithAction{TransitionInfo: workflow.TransitionInfo{TargetStatus: tgt}})
-			}
-			return info, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			transitionCalled = true
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action: config.ActionAdvanceStatus,
-			}, nil
-		},
-	}
+	transitioner := ctlAdvanceStatusTransitioner(&transitionCalled)
+	actionSvc := ctlActionSvc(config.PopulatedAction{Action: config.ActionAdvanceStatus})
 	dispatched := false
-	dispatchers := map[string]AgentDispatcher{
-		"": &MockDispatcher{
-			DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-				dispatched = true
-				return &DispatchResult{ExitCode: 0}, nil
-			},
-		},
-	}
+	dispatchers := map[string]AgentDispatcher{"": ctlFlagDispatcher(&dispatched)}
 
 	ctrl := makeController(t, transitioner, actionSvc, dispatchers)
-	result, err := ctrl.Run(context.Background(), "E07-F01-001", RunOptions{})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
+	result := ctlRun(t, ctrl, "E07-F01-001", RunOptions{})
 	if result.Outcome != "completed" {
 		t.Errorf("expected Outcome=completed for advance_status action, got %s", result.Outcome)
 	}
@@ -2365,65 +1717,19 @@ func TestRunController_ToolNotFound(t *testing.T) {
 //   - Inside loop: record stage, call GetNextStatus again to simulate advancement.
 //   - If no transitions or IsTerminal, return "completed".
 func TestRunController_DryRun(t *testing.T) {
-	// GetNextStatus call sequence:
-	//   call 0 (pre-loop): in_development, non-terminal (loop starts)
-	//   call 1 (dry-run simulation): in_development, IsTerminal=true → completed
-	callIdx := 0
-	getNextResponses := []struct {
-		status     string
-		isTerminal bool
-		hasTrans   bool
-	}{
-		{"in_development", false, true}, // pre-loop: non-terminal, has transitions
-		{"in_development", true, false}, // dry-run simulation: treat as terminal → exit
-	}
-
 	transitionCalled := false
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			r := getNextResponses[callIdx]
-			callIdx++
-			info := &services.NextStatusInfo{
-				CurrentStatus: r.status,
-				IsTerminal:    r.isTerminal,
-			}
-			if r.hasTrans {
-				info.AvailableTransitions = []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				}
-			}
-			return info, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			transitionCalled = true
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionSpawnAgent,
-				AgentType:   "developer",
-				Provider:    "",
-				Instruction: "implement",
-			}, nil
-		},
-	}
+	transitioner := ctlDryRunTransitioner(&transitionCalled)
+	actionSvc := ctlActionSvc(config.PopulatedAction{
+		Action:      config.ActionSpawnAgent,
+		AgentType:   "developer",
+		Provider:    "",
+		Instruction: "implement",
+	})
 	dispatched := false
-	dispatchers := map[string]AgentDispatcher{
-		"": &MockDispatcher{
-			DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-				dispatched = true
-				return &DispatchResult{ExitCode: 0}, nil
-			},
-		},
-	}
+	dispatchers := map[string]AgentDispatcher{"": ctlFlagDispatcher(&dispatched)}
 
 	ctrl := makeController(t, transitioner, actionSvc, dispatchers)
-	result, err := ctrl.Run(context.Background(), "E07-F01-001", RunOptions{DryRun: true})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
+	result := ctlRun(t, ctrl, "E07-F01-001", RunOptions{DryRun: true})
 	if dispatched {
 		t.Error("expected no dispatcher call in dry-run mode, but Dispatch was called")
 	}
@@ -2439,41 +1745,7 @@ func TestRunController_DryRun(t *testing.T) {
 }
 
 func TestRunController_DryRunUsesSimulatedStatusTransitions(t *testing.T) {
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: "development",
-				IsTerminal:    false,
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "ready_for_review"}},
-				},
-			}, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			t.Fatal("dry-run must not transition live status")
-			return nil, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionSpawnAgent,
-				AgentType:   "developer",
-				Provider:    "",
-				Instruction: "do work for " + status,
-			}, nil
-		},
-	}
-	dispatchers := map[string]AgentDispatcher{
-		"": &MockDispatcher{
-			DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-				t.Fatal("dry-run must not dispatch")
-				return nil, nil
-			},
-		},
-	}
-
-	ctrl := makeController(t, transitioner, actionSvc, dispatchers)
+	ctrl := ctlNewDryRunSimulatedController(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
@@ -2552,50 +1824,20 @@ func TestRunController_DispatcherSelection_ExplicitProvider(t *testing.T) {
 	defaultCalled := false
 	anthropicCalled := false
 
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: "in_development",
-				IsTerminal:    false,
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				},
-			}, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:      config.ActionSpawnAgent,
-				AgentType:   "developer",
-				Provider:    "anthropic", // explicitly request anthropic
-				Instruction: "implement",
-			}, nil
-		},
-	}
+	transitioner := ctlTransitioner(func() *services.NextStatusInfo { return ctlNextInfo("in_development", "completed") })
+	actionSvc := ctlActionSvc(config.PopulatedAction{
+		Action:      config.ActionSpawnAgent,
+		AgentType:   "developer",
+		Provider:    "anthropic", // explicitly request anthropic
+		Instruction: "implement",
+	})
 	dispatchers := map[string]AgentDispatcher{
-		"": &MockDispatcher{
-			DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-				defaultCalled = true
-				return &DispatchResult{ExitCode: 0}, nil
-			},
-		},
-		"anthropic": &MockDispatcher{
-			DispatchFunc: func(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-				anthropicCalled = true
-				return &DispatchResult{ExitCode: 0}, nil
-			},
-		},
+		"":          ctlFlagDispatcher(&defaultCalled),
+		"anthropic": ctlFlagDispatcher(&anthropicCalled),
 	}
 
 	ctrl := makeController(t, transitioner, actionSvc, dispatchers)
-	_, err := ctrl.Run(context.Background(), "E07-F01-001", RunOptions{})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
+	ctlRun(t, ctrl, "E07-F01-001", RunOptions{})
 	if !anthropicCalled {
 		t.Error("expected anthropic dispatcher to be called, but it was not")
 	}
@@ -2711,182 +1953,6 @@ func TestRunController_OutputSummary_EmptyOnFailure(t *testing.T) {
 	}
 	if result.Outcome != "failed" {
 		t.Errorf("Outcome = %q, want %q", result.Outcome, "failed")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// CascadeIntegrationGuard wiring (UAT round-3 rejection Finding 1 /
-// docs/plan/tech-debt/TD-208.md, T-E34-F08-008 rework round 3).
-//
-// `shark next`'s resolveCascade (internal/cli/commands/next.go) enforces
-// REQ-F-004's pre-dispatch integration-base capture-or-block precondition
-// before dispatching any feature under an epic's cascade. UAT found that
-// `shark run`'s own cascade path (RunController.handleCascade) had no
-// equivalent guard at all — a documented, supported second dispatch surface
-// that silently skipped the precondition entirely. These tests pin
-// handleCascade's enforcement of an injected CascadeIntegrationGuard, the
-// shared seam internal/cli/commands/run.go wires to the exact same guard
-// logic `shark next` uses (see run_cascade_integration_test.go in that
-// package for the real-git production-path proof).
-// ---------------------------------------------------------------------------
-
-// fakeCascadeIntegrationGuard is a CascadeIntegrationGuard test double
-// recording every (entityType, key) it was asked to check, returning err.
-type fakeCascadeIntegrationGuard struct {
-	calls []string
-	err   error
-}
-
-func (g *fakeCascadeIntegrationGuard) EnsureBaseCaptured(_ context.Context, entityType, key string) error {
-	g.calls = append(g.calls, entityType+":"+key)
-	return g.err
-}
-
-var _ CascadeIntegrationGuard = (*fakeCascadeIntegrationGuard)(nil)
-
-// TestRunController_CascadeAction_BlocksDispatchOnIntegrationGuardFailure
-// proves handleCascade calls the injected CascadeIntegrationGuard before
-// enumerating or dispatching any cascade child, and blocks entirely — no
-// children-lookup call, no child dispatch — when the guard reports failure.
-// Before this fix, handleCascade had no such call site at all: this test
-// would fail to compile against pre-fix controller.go (no IntegrationGuard
-// field) and, once the field merely exists but is unused, would fail because
-// childrenLookupCalled/runChildCalled would be true.
-func TestRunController_CascadeAction_BlocksDispatchOnIntegrationGuardFailure(t *testing.T) {
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{CurrentStatus: "active"}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{Action: config.ActionCascade, Instruction: "cascade"}, nil
-		},
-	}
-	childrenLookupCalled := false
-	cascadeSvc := &MockCascadeChildrenService{
-		DescribeDispatchableChildrenFunc: func(ctx context.Context, entityType, key string) (services.CascadeChildrenState, error) {
-			childrenLookupCalled = true
-			return services.CascadeChildrenState{
-				Children:            []services.CascadeChild{{Key: "E07-F01", EntityType: "feature"}},
-				TotalChildren:       1,
-				NonTerminalChildren: 1,
-			}, nil
-		},
-	}
-	runChildCalled := false
-	runChild := func(ctx context.Context, childType, key string, opts RunOptions) (*RunResult, error) {
-		runChildCalled = true
-		return &RunResult{EntityKey: key, Outcome: "completed"}, nil
-	}
-	guard := &fakeCascadeIntegrationGuard{err: fmt.Errorf("simulated capture failure")}
-
-	ctrl, err := NewRunController(RunControllerDeps{
-		Transitioner: transitioner,
-		Placeholders: &MockPlaceholderGen{},
-		ActionSvc:    actionSvc,
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers: map[string]AgentDispatcher{
-			"": &MockDispatcher{},
-		},
-		ChildrenSvc:      cascadeSvc,
-		RunChild:         runChild,
-		IntegrationGuard: guard,
-	})
-	if err != nil {
-		t.Fatalf("NewRunController failed: %v", err)
-	}
-
-	result, err := ctrl.Run(context.Background(), "E07", RunOptions{EntityType: "epic"})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
-	if len(guard.calls) != 1 || guard.calls[0] != "epic:E07" {
-		t.Fatalf("expected IntegrationGuard.EnsureBaseCaptured to be called once with (epic, E07), got %v", guard.calls)
-	}
-	if childrenLookupCalled {
-		t.Fatal("DescribeDispatchableChildren must never be called after the integration guard reports failure")
-	}
-	if runChildCalled {
-		t.Fatal("no cascade child may be dispatched after the integration guard reports failure")
-	}
-	if result.Outcome != "failed" {
-		t.Errorf("expected Outcome=failed, got %s", result.Outcome)
-	}
-	if !strings.Contains(result.Error, "simulated capture failure") {
-		t.Errorf("expected result.Error to mention the guard failure, got %q", result.Error)
-	}
-}
-
-// TestRunController_CascadeAction_IntegrationGuardSuccessAllowsDispatch
-// proves a passing guard is purely a precondition check: cascade dispatch
-// proceeds exactly as it did before this fix once the guard reports success.
-func TestRunController_CascadeAction_IntegrationGuardSuccessAllowsDispatch(t *testing.T) {
-	transitioner := &MockTransitioner{
-		GetNextStatusFunc: func(ctx context.Context, key string) (*services.NextStatusInfo, error) {
-			return &services.NextStatusInfo{
-				CurrentStatus: "active",
-				AvailableTransitions: []services.TransitionInfoWithAction{
-					{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}},
-				},
-			}, nil
-		},
-		TransitionStatusFunc: func(ctx context.Context, key, target string, opts services.TransitionOptions) (*services.TransitionResult, error) {
-			return &services.TransitionResult{ToStatus: target}, nil
-		},
-	}
-	actionSvc := &MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{Action: config.ActionCascade, Instruction: "cascade"}, nil
-		},
-	}
-	runChildCalled := false
-	cascadeSvc := &MockCascadeChildrenService{
-		DescribeDispatchableChildrenFunc: func(ctx context.Context, entityType, key string) (services.CascadeChildrenState, error) {
-			if runChildCalled {
-				return services.CascadeChildrenState{TotalChildren: 1, NonTerminalChildren: 0}, nil
-			}
-			return services.CascadeChildrenState{
-				Children:            []services.CascadeChild{{Key: "E07-F01", EntityType: "feature"}},
-				TotalChildren:       1,
-				NonTerminalChildren: 1,
-			}, nil
-		},
-	}
-	runChild := func(ctx context.Context, childType, key string, opts RunOptions) (*RunResult, error) {
-		runChildCalled = true
-		return &RunResult{EntityKey: key, FinalStatus: "done", Outcome: "completed"}, nil
-	}
-	guard := &fakeCascadeIntegrationGuard{}
-
-	ctrl, err := NewRunController(RunControllerDeps{
-		Transitioner: transitioner,
-		Placeholders: &MockPlaceholderGen{},
-		ActionSvc:    actionSvc,
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers: map[string]AgentDispatcher{
-			"": &MockDispatcher{},
-		},
-		ChildrenSvc:      cascadeSvc,
-		RunChild:         runChild,
-		IntegrationGuard: guard,
-	})
-	if err != nil {
-		t.Fatalf("NewRunController failed: %v", err)
-	}
-
-	result, err := ctrl.Run(context.Background(), "E07", RunOptions{EntityType: "epic"})
-	if err != nil {
-		t.Fatalf("Run() returned unexpected error: %v", err)
-	}
-	if len(guard.calls) != 1 || guard.calls[0] != "epic:E07" {
-		t.Fatalf("expected IntegrationGuard.EnsureBaseCaptured to be called once with (epic, E07), got %v", guard.calls)
-	}
-	if !runChildCalled {
-		t.Fatal("expected cascade child dispatch once the integration guard reports success")
-	}
-	if result.Outcome != "completed" {
-		t.Errorf("expected Outcome=completed, got %s (error=%q)", result.Outcome, result.Error)
 	}
 }
 

@@ -45,9 +45,31 @@ type runInvocation struct {
 	result   *runner.RunResult
 	lease    *activeRunLease
 	rec      runLiveness
-	checkout *runCheckout
+	worktree *sessionWorktree
 
 	wiring runWiring
+}
+
+type sessionWorktree struct {
+	creator    runner.WorktreeCreator
+	path       string
+	entityType string
+}
+
+func (w *sessionWorktree) cleanup(warn io.Writer) {
+	if w == nil {
+		return
+	}
+	if w.entityType == "bug" {
+		fmt.Fprintf(warn, "bug worktree retained for evidence and review: %s\n", w.path)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := w.creator.RemoveWorktree(ctx, w.path); err != nil {
+		// Discard the advisory write error so the completed run result remains intact.
+		_, _ = fmt.Fprintf(warn, "warning: failed to remove worktree %s: %v\n", w.path, err)
+	}
 }
 
 func newRunInvocation(cmd *cobra.Command, args []string) *runInvocation {
@@ -75,8 +97,7 @@ func runRun(cmd *cobra.Command, args []string) error {
 	return s.launch(cmd.Context())
 }
 
-// shortCircuit resolves the entity and handles the surfaces that never
-// dispatch: --resume-run, the tracker ledger and --apply-result.
+// shortCircuit resolves the entity and handles --apply-result.
 func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 	if err := validateRunModes(cmd); err != nil {
 		return true, err
@@ -86,22 +107,10 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 		return true, fmt.Errorf("invalid entity key %q: %w", s.args[0], err)
 	}
 	s.entityType, s.key = entityType, normalizedKey
-	if runReviewPreviewID != "" {
-		return true, runReviewPreview(cmd, entityType, normalizedKey)
-	}
-	if runResumeID != "" {
-		return true, runResumeRun(cmd.Context(), entityType, normalizedKey)
-	}
 	if entityType == "bug" {
 		if err := config.ValidateBugEvidenceRoutes(cli.GetWorkflowService().ForLevel("bug").GetWorkflow()); err != nil {
 			return true, fmt.Errorf("invalid bug workflow: %w", err)
 		}
-	}
-	if runTrackerLedgerEnv {
-		return true, runTrackerLedgerSetup()
-	}
-	if runValidateResultPath != "" {
-		return true, runValidateResult(cmd, entityType, normalizedKey)
 	}
 	if runApplyResultSet() {
 		return true, runApplyResult(cmd, entityType, normalizedKey)
@@ -134,7 +143,7 @@ func (s *runInvocation) begin() error {
 // teardown releases everything begin and launch acquired, in reverse order of
 // acquisition: the checkout, the recorder, the lease, then run.end.
 func (s *runInvocation) teardown(ctx context.Context, warn io.Writer) {
-	s.checkout.cleanup(warn, s.project, s.result)
+	s.worktree.cleanup(warn)
 	if s.rec != nil {
 		s.rec.Stop()
 		s.rec.Finish(s.result)

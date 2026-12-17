@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1890,88 +1889,49 @@ func TestBugService_UpdateBug_NoSizeChange(t *testing.T) {
 func TestBugResearchPassRequiresValidatedReport(t *testing.T) {
 	root := t.TempDir()
 	file := "docs/plan/bugs/B001.md"
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", root, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, string(out))
-	}
-	git("init", "-b", "main")
-	git("config", "user.name", "Test")
-	git("config", "user.email", "test@example.invalid")
+	runBugResearchGit(t, root, "init", "-b", "main")
+	runBugResearchGit(t, root, "config", "user.name", "Test")
+	runBugResearchGit(t, root, "config", "user.email", "test@example.invalid")
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "docs", "plan", "bugs"), 0700))
 	bug := &models.Bug{BaseEntity: models.BaseEntity{ID: 1, Key: "B001", Title: "Test", FilePath: &file}, Status: "research", Severity: models.BugSeverityHigh}
 	repo := &mockBugRepo{getByKeyFn: func(context.Context, string) (*models.Bug, error) { return bug, nil }}
-	wf := workflow.NewService(root)
-	svc := NewBugService(repo, NewEntityService(wf), &mockBugEntityRepo{bugRepo: repo}, &bugLinkEpicRepo{}, &bugLinkFeatureRepo{}, &bugLinkTaskRepo{}, "", nil)
-	ctx := context.Background()
-	if _, err := svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{}); err == nil {
-		require.FailNow(t, "missing report allowed research pass")
-	}
+	svc := NewBugService(repo, NewEntityService(workflow.NewService(root)), &mockBugEntityRepo{bugRepo: repo}, &bugLinkEpicRepo{}, &bugLinkFeatureRepo{}, &bugLinkTaskRepo{}, "", nil)
 	reportPath := filepath.Join(root, "docs", "plan", "bugs", "B001.research-report.md")
-	require.NoError(t, os.WriteFile(reportPath, []byte("invalid report"), 0644))
-	_, err := svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
-	require.ErrorContains(t, err, "not tracked")
-	git("add", "--", "docs/plan/bugs/B001.research-report.md")
-	_, err = svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
-	require.Error(t, err, "staged report is not committed")
-	git("commit", "-m", "Record malformed research")
-	_, err = svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
-	require.ErrorContains(t, err, "missing YAML front matter")
-	valid := "---\nresearch_schema: 2\nrigor: simple\ncategories: [backend]\nrelated_work: false\n---\n# Research report\n\n## Scope\nBug scope.\n\n## Research checklist\n- [x] `scope_vocabulary` — Evidence: `B001.md`.\n- [x] `affected_implementation_or_contract` — Evidence: `source.go`.\n\n## Findings\nCause found.\n\n## Decisions\nRepair the cause.\n\n## Sources\n- `source.go`\n"
-	require.NoError(t, os.WriteFile(reportPath, []byte(valid), 0644))
-	_, err = svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
-	require.ErrorContains(t, err, "differs from the current commit")
-	git("add", "--", "docs/plan/bugs/B001.research-report.md")
-	_, err = svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
-	require.ErrorContains(t, err, "index differs")
-	git("commit", "-m", "Record valid research")
-	require.NoError(t, os.WriteFile(reportPath, []byte(valid+"uncommitted change"), 0644))
-	_, err = svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
-	require.ErrorContains(t, err, "differs from the current commit")
-	require.NoError(t, os.WriteFile(reportPath, []byte(valid), 0644))
-	git("update-index", "--assume-unchanged", "--", "docs/plan/bugs/B001.research-report.md")
-	_, err = svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
-	require.ErrorContains(t, err, "assume-unchanged")
-	git("update-index", "--no-assume-unchanged", "--", "docs/plan/bugs/B001.research-report.md")
-	require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte("docs/plan/bugs/B001.research-report.md\n"), 0600))
-	_, err = svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
-	require.ErrorContains(t, err, "ignored")
-	require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), nil, 0600))
+	assertBugResearchReportRejections(t, svc, root, reportPath)
+	assertBugResearchReportCommitAndIndexChecks(t, svc, root, reportPath)
+
+	ctx := context.Background()
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	_, err = svc.TransitionStatus(cancelled, "B001", "repair_plan", TransitionOptions{})
+	_, err := svc.TransitionStatus(cancelled, "B001", "development", TransitionOptions{})
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = svc.TransitionStatus(ctx, "B001", "repair_plan", TransitionOptions{})
+	_, err = svc.TransitionStatus(ctx, "B001", "development", TransitionOptions{})
 	require.NoError(t, err)
-
-	if err := os.Remove(reportPath); err != nil {
-		require.NoError(t, err)
-	}
+	require.NoError(t, os.Remove(reportPath))
 	if _, err := svc.TransitionStatus(ctx, "B001", "blocked", TransitionOptions{}); err != nil {
 		require.FailNowf(t, "assertion failed", "recovery route should not require report: %v", err)
 	}
 }
 
 func TestBugReworkTransitionRetainsReasonInHistory(t *testing.T) {
-	for _, target := range []string{"research", "repair_plan"} {
+	for _, target := range []string{"research", "development"} {
 		t.Run(target, func(t *testing.T) {
 			repo := &mockBugRepo{
 				getByKeyFn: func(context.Context, string) (*models.Bug, error) {
-					return &models.Bug{BaseEntity: models.BaseEntity{ID: 1, Key: "B001"}, Status: "plan_review", Severity: models.BugSeverityHigh}, nil
+					return &models.Bug{BaseEntity: models.BaseEntity{ID: 1, Key: "B001"}, Status: "code_review", Severity: models.BugSeverityHigh}, nil
 				},
 				updateStatusFn: func(context.Context, int64, models.BugStatus) error { return nil },
 			}
 			svc := newBugService(repo, nil, nil, nil)
 			history := &mockEntityHistoryRecorder{}
 			svc.entitySvc.SetHistoryRepo(history)
-			reason := "gate plan_review outcome rework"
+			reason := "gate code_review outcome rework"
 			result, err := svc.TransitionStatus(context.Background(), "B001", target, TransitionOptions{Reason: reason, Agent: "parent"})
 			require.NoError(t, err)
 			require.Equal(t, target, result.ToStatus)
 			require.Len(t, history.created, 1)
 			require.NotNil(t, history.created[0].FromStatus)
-			require.Equal(t, "plan_review", *history.created[0].FromStatus)
+			require.Equal(t, "code_review", *history.created[0].FromStatus)
 			require.NotNil(t, history.created[0].Notes)
 			require.Equal(t, reason, *history.created[0].Notes)
 			require.Nil(t, history.created[0].RejectionReason, "bug transitions deliberately use simple history")

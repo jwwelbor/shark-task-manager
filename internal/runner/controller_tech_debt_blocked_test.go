@@ -97,8 +97,9 @@ func newTechDebtParkingController(t *testing.T, items *fakeTransitioner, dispatc
 	workflowSvc := workflow.NewService("")
 	techDebt := workflowSvc.ForLevel("tech_debt")
 	transitioner := embeddedTransitioner{fakeTransitioner: items, workflowSvc: techDebt}
+	notes := &fakeNoteWriter{}
 	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+		notes, notes, fakeHistoryReader{},
 		embeddedStatusValidator{workflowSvc: techDebt},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)

@@ -11,6 +11,4 @@ Usage: `/shark-rider plan-sprint S### [--mode=interactive|auto] [--max-add=N]`
 
 ## Procedure
 
-1. Read `skills/sprint-planning/SKILL.md` (under this shark skill's directory) and
-   follow its procedure, passing any remaining arguments through as that skill's
-   arguments.
+1. Retrieve and follow `sprint-planning` from the bundled `shark-data` skill (`shark skill get sprint-planning` and `shark skill get sprint-planning workflows/plan-sprint.md`), passing any remaining arguments through.

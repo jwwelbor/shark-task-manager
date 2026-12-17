@@ -55,7 +55,7 @@ func TestB103_A1_InvalidTransitionIsMarked(t *testing.T) {
 
 func TestB103_A1_ParkingExitIsMarked(t *testing.T) {
 	f := newParkedFixture(shippedRoot(), workflow.LevelBug, "draft", "blocked")
-	err := f.exit("repair_plan", TransitionOptions{})
+	err := f.exit("development", TransitionOptions{})
 	rejected := requireRejected(t, err)
 	assert.Equal(t, "Parking exit is not allowed; use shark status advance to resume or use --force with --reason.", rejected.ClientMessage)
 	require.ErrorIs(t, err, ErrParkingExitNotAllowed)
@@ -67,7 +67,7 @@ func TestB103_A1_UnresolvedHistoryContentIsMarked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newParkedFixture(shippedRoot(), workflow.LevelBug, "research", "blocked")
 			unresolvedHistories()[name](f)
-			err := f.exit("repair_plan", TransitionOptions{})
+			err := f.exit("development", TransitionOptions{})
 			rejected := requireRejected(t, err)
 			assert.Equal(t, "Parking resume is unresolved; inspect shark status history and correct the history or use --force with --reason.", rejected.ClientMessage)
 			require.ErrorIs(t, err, ErrParkingResumeUnresolved)
@@ -81,7 +81,7 @@ func TestB103_A2_UnreadHistoryIsUnmarked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newParkedFixture(shippedRoot(), workflow.LevelBug, "research", "blocked")
 			unresolvedHistories()[name](f)
-			err := f.exit("repair_plan", TransitionOptions{})
+			err := f.exit("development", TransitionOptions{})
 			requireUnmarked(t, err)
 			require.ErrorIs(t, err, ErrParkingResumeUnresolved)
 			f.rig.requireNoWrite(t)
@@ -239,7 +239,7 @@ func unmarkedBugMoves(t *testing.T) map[string]func() error {
 	noPass := parseGateWorkflow(t, "research: {phase: research, outcomes: {fail: alpha, blocked: blocked}}")
 	invalid := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Bug: noPass})
 	return map[string]func() error{
-		"bug_research":         parked(workflow.NewService(t.TempDir()), "repair_plan", "draft", "research"),
+		"bug_research":         parked(workflow.NewService(t.TempDir()), "development", "draft", "research"),
 		"bug_admission":        parked(shippedRoot(), "code_review", "draft", "development"),
 		"invalid_bug_workflow": parked(invalid, "blocked", "draft", "alpha"),
 	}

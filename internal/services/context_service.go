@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
+
+var baseCommitHexSHARe = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 
 // Bug is an alias to avoid import issues - the actual type comes from models.
 type Bug = models.Bug
@@ -51,6 +55,9 @@ func (s *ContextService) SetContextField(ctx context.Context, entityType models.
 	// Validate field name
 	if !isValidContextField(field) {
 		return fmt.Errorf("invalid context field: %s", field)
+	}
+	if field == "base_commit" && entityType != models.EntityTypeEpic {
+		return fmt.Errorf("context field base_commit is only supported for epic entities, got %s", entityType)
 	}
 
 	// Get current context data
@@ -98,7 +105,8 @@ func (s *ContextService) SetContextField(ctx context.Context, entityType models.
 	return s.setContextJSON(ctx, entityType, entityKey, &jsonStr)
 }
 
-// ClearContext removes all context data from an entity.
+// ClearContext removes all context data from an entity, except an epic's
+// write-once base_commit (integration state that cannot be re-derived reliably).
 func (s *ContextService) ClearContext(ctx context.Context, entityType models.EntityType, entityKey string) error {
 	contextJSON, err := s.getContextJSON(ctx, entityType, entityKey)
 	if err != nil {
@@ -113,7 +121,28 @@ func (s *ContextService) ClearContext(ctx context.Context, entityType models.Ent
 			return fmt.Errorf("cannot clear context for configured Question: generic context clear would discard Question-owned state")
 		}
 	}
+	if keep := preservedEpicBaseCommit(entityType, contextJSON); keep != "" {
+		return s.writeBaseCommitOnly(ctx, entityType, entityKey, keep)
+	}
 	return s.setContextJSON(ctx, entityType, entityKey, nil)
+}
+
+// preservedEpicBaseCommit returns the epic base_commit that ClearContext must
+// not wipe: it is write-once integration state, not resume context. Returns ""
+// for non-epics, empty context, or unparsable JSON (nothing to protect).
+func preservedEpicBaseCommit(entityType models.EntityType, contextJSON *string) string {
+	if entityType != models.EntityTypeEpic {
+		return ""
+	}
+	return models.BaseCommitFromContextJSON(contextJSON)
+}
+
+func (s *ContextService) writeBaseCommitOnly(ctx context.Context, entityType models.EntityType, entityKey, baseCommit string) error {
+	kept, err := (&models.ContextData{BaseCommit: baseCommit}).ToJSON()
+	if err != nil {
+		return err
+	}
+	return s.setContextJSON(ctx, entityType, entityKey, &kept)
 }
 
 var genericContextFieldNames = []string{
@@ -122,6 +151,7 @@ var genericContextFieldNames = []string{
 	"open_questions",
 	"blockers",
 	"metadata",
+	"base_commit",
 }
 
 // mergeGenericContextData preserves fields outside ContextData's generic
@@ -212,6 +242,7 @@ func isValidContextField(field string) bool {
 		"implementation_decisions": true,
 		"open_questions":           true,
 		"blockers":                 true,
+		"base_commit":              true,
 	}
 	return validFields[field]
 }
@@ -221,60 +252,56 @@ func isValidContextField(field string) bool {
 func updateContextField(cd *models.ContextData, field, value string) error {
 	switch field {
 	case "current_step":
-		if cd.Progress == nil {
-			cd.Progress = &models.ProgressContext{}
-		}
-		cd.Progress.CurrentStep = &value
-
+		ensureProgress(cd).CurrentStep = &value
 	case "completed_steps":
-		var steps []string
-		if err := json.Unmarshal([]byte(value), &steps); err != nil {
-			return fmt.Errorf("invalid JSON for completed_steps: %w", err)
-		}
-		if cd.Progress == nil {
-			cd.Progress = &models.ProgressContext{}
-		}
-		cd.Progress.CompletedSteps = steps
-
+		return setJSONContextField(field, value, &ensureProgress(cd).CompletedSteps)
 	case "remaining_steps":
-		var steps []string
-		if err := json.Unmarshal([]byte(value), &steps); err != nil {
-			return fmt.Errorf("invalid JSON for remaining_steps: %w", err)
-		}
-		if cd.Progress == nil {
-			cd.Progress = &models.ProgressContext{}
-		}
-		cd.Progress.RemainingSteps = steps
-
+		return setJSONContextField(field, value, &ensureProgress(cd).RemainingSteps)
 	case "implementation_decisions":
-		var decisions map[string]string
-		if err := json.Unmarshal([]byte(value), &decisions); err != nil {
-			return fmt.Errorf("invalid JSON for implementation_decisions: %w", err)
-		}
-		if cd.ImplementationDecisions == nil {
-			cd.ImplementationDecisions = make(map[string]string)
-		}
-		for k, v := range decisions {
-			cd.ImplementationDecisions[k] = v
-		}
-
+		return mergeImplementationDecisions(cd, value)
 	case "open_questions":
-		var questions []string
-		if err := json.Unmarshal([]byte(value), &questions); err != nil {
-			return fmt.Errorf("invalid JSON for open_questions: %w", err)
-		}
-		cd.OpenQuestions = questions
-
+		return setJSONContextField(field, value, &cd.OpenQuestions)
 	case "blockers":
-		var blockers []models.BlockerContext
-		if err := json.Unmarshal([]byte(value), &blockers); err != nil {
-			return fmt.Errorf("invalid JSON for blockers: %w", err)
+		return setJSONContextField(field, value, &cd.Blockers)
+	case "base_commit":
+		trimmed := strings.TrimSpace(value)
+		if !baseCommitHexSHARe.MatchString(trimmed) {
+			return fmt.Errorf("invalid base_commit: must be a 7-64 character hexadecimal SHA")
 		}
-		cd.Blockers = blockers
-
+		cd.BaseCommit = trimmed
 	default:
 		return fmt.Errorf("unsupported context field: %s", field)
 	}
+	return nil
+}
 
+func ensureProgress(cd *models.ContextData) *models.ProgressContext {
+	if cd.Progress == nil {
+		cd.Progress = &models.ProgressContext{}
+	}
+	return cd.Progress
+}
+
+// setJSONContextField decodes a JSON-valued field into dst.
+func setJSONContextField[T any](field, value string, dst *T) error {
+	var decoded T
+	if err := json.Unmarshal([]byte(value), &decoded); err != nil {
+		return fmt.Errorf("invalid JSON for %s: %w", field, err)
+	}
+	*dst = decoded
+	return nil
+}
+
+func mergeImplementationDecisions(cd *models.ContextData, value string) error {
+	var decisions map[string]string
+	if err := json.Unmarshal([]byte(value), &decisions); err != nil {
+		return fmt.Errorf("invalid JSON for implementation_decisions: %w", err)
+	}
+	if cd.ImplementationDecisions == nil {
+		cd.ImplementationDecisions = make(map[string]string)
+	}
+	for k, v := range decisions {
+		cd.ImplementationDecisions[k] = v
+	}
 	return nil
 }

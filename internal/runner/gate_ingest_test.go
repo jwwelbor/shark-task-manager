@@ -33,6 +33,35 @@ func (f *fakeNoteWriter) AddNoteWithMetadata(_ context.Context, entityType model
 	return &models.EntityNote{}, nil
 }
 
+func (f *fakeNoteWriter) ListNotes(_ context.Context, entityType models.EntityType, entityKey string, noteTypes []string) ([]*models.EntityNote, error) {
+	var out []*models.EntityNote
+	for _, n := range f.notes {
+		if n.entityType != entityType || n.entityKey != entityKey {
+			continue
+		}
+		if len(noteTypes) > 0 {
+			matched := false
+			for _, nt := range noteTypes {
+				if nt == n.noteType {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		meta := n.metadata
+		out = append(out, &models.EntityNote{
+			EntityType: n.entityType,
+			NoteType:   models.NoteType(n.noteType),
+			Content:    n.content,
+			Metadata:   &meta,
+		})
+	}
+	return out, nil
+}
+
 type fakeNoteReader struct{}
 
 func (fakeNoteReader) ListNotes(context.Context, models.EntityType, string, []string) ([]*models.EntityNote, error) {
@@ -98,12 +127,17 @@ func (l *fakeLeaseReleaser) Release(context.Context, string, string, string, str
 	return true, nil
 }
 
+func newSharedNoteCoordinator(v gatepersist.StatusValidator, t gatepersist.Transitioner, s gatepersist.StatusReader, l gatepersist.LeaseReleaser, id gatepersist.IdentityResolver) *gatepersist.Coordinator {
+	n := &fakeNoteWriter{}
+	return gatepersist.NewCoordinator(n, n, fakeHistoryReader{}, v, t, s, l, id)
+}
+
 func newFakeCoordinator(mainEntity string) *gatepersist.Coordinator {
 	notes := &fakeNoteWriter{}
 	transitioner := &fakeTransitioner{status: map[string]string{mainEntity: "todo"}}
 	return gatepersist.NewCoordinator(
 		notes,
-		fakeNoteReader{},
+		notes,
 		fakeHistoryReader{},
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
 		transitioner,

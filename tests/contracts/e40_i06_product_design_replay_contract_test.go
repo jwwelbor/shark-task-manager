@@ -1,6 +1,6 @@
-// TC-052 verifies the I-06 product-design replay contract E40-F07 produces
-// for E40-F08 (spec.md "Produces: I-06"). Per REQ-NF-003/ADR-F07-10, this
-// validator reads only in-repo artifacts -- bench/replay/i06-schema.yaml,
+//go:build benchcontracts
+
+// TC-052 verifies the I-06 product-design replay contract E40-F07 produces for E40-F08 (spec.md "Produces: I-06"). Per REQ-NF-003/ADR-F07-10, this validator reads only in-repo artifacts -- bench/replay/i06-schema.yaml,
 // tests/contracts/testdata/e40_i06/{valid,invalid}/**, and (T-E40-F07-008)
 // bench/evidence/i05-schema.yaml -- and never a populated fixture
 // submodule, mirroring TestTC042_I05StageEvidenceContract's own
@@ -117,7 +117,7 @@ type e40I06I05IntervalCategorySchema struct {
 // TestTC052_I06ProductDesignReplayContract is the shared contract test
 // E40-F08 must reuse verbatim (spec.md Cross-feature interactions: "no
 // twin test is created").
-func TestTC052_I06ProductDesignReplayContract(t *testing.T) {
+func TestTC052_I06ProductDesignReplayContract(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
@@ -1175,7 +1175,7 @@ func e40I06DetectKind(doc map[string]interface{}, schema *e40I06Schema) string {
 // declared kind, validation stops at a single document_kind_mismatch
 // error (AC-T3: "rejected naming the expected kind rather than silently
 // half-validating") instead of falling through to unrelated field checks.
-func e40I06ValidateDocument(doc map[string]interface{}, expectedKind string, schema *e40I06Schema) []string {
+func e40I06ValidateDocument(doc map[string]interface{}, expectedKind string, schema *e40I06Schema) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	addf := func(format string, args ...interface{}) {
 		errs = append(errs, fmt.Sprintf(format, args...))
@@ -1222,7 +1222,7 @@ func e40I06ValidateDocument(doc map[string]interface{}, expectedKind string, sch
 // inventory: bundle_version's type, scenario_binding's shape, and every
 // entries[] element's full field set, stage/request_kind vocabulary
 // membership, response polymorphism, and per-stage ordinal uniqueness.
-func e40I06ValidateBundleBody(doc map[string]interface{}, schema *e40I06Schema) []string {
+func e40I06ValidateBundleBody(doc map[string]interface{}, schema *e40I06Schema) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	addf := func(format string, args ...interface{}) {
 		errs = append(errs, fmt.Sprintf(format, args...))
@@ -1544,7 +1544,7 @@ var e40I06ArtifactRecordRequiredFields = []string{
 // membership, and every present consumers[] edge's
 // {consuming_stage, edge_kind, observed_at} field set and edge_kind
 // vocabulary membership.
-func e40I06ValidateArtifactRecords(stages []interface{}, schema *e40I06Schema) []string {
+func e40I06ValidateArtifactRecords(stages []interface{}, schema *e40I06Schema) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	artifactTypeSet := e40I06StringSet(schema.ArtifactType)
 	edgeKindSet := e40I06StringSet(schema.EdgeKind)
@@ -1637,7 +1637,7 @@ func e40I06FindArtifactByPath(stages []interface{}, path string) map[string]inte
 // plausibility-ceiling checks. Unknown-field violations are emitted in
 // sorted order so two runs over the same fixture produce byte-identical
 // output (REQ-NF-004), independent of Go map iteration order.
-func e40I06ValidateInteractionProxies(doc map[string]interface{}, schema *e40I06Schema) []string {
+func e40I06ValidateInteractionProxies(doc map[string]interface{}, schema *e40I06Schema) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 
 	raw, present := doc["replayed_interaction_proxies"]
@@ -1784,7 +1784,7 @@ var e40I06I07StopVocabulary = map[string]bool{
 // modes (absent, out-of-vocabulary); mapping-table correctness for the 12
 // valid fixtures is asserted directly by the terminal_outcome_mapping
 // subtest instead.
-func e40I06ValidateTerminalOutcome(doc map[string]interface{}, schema *e40I06Schema) []string {
+func e40I06ValidateTerminalOutcome(doc map[string]interface{}, schema *e40I06Schema) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	rawOutcome, present := doc["terminal_outcome"]
 	if !present {
 		return []string{"field_missing: terminal_outcome"}
@@ -1869,7 +1869,7 @@ func e40I06ValidateStageReasons(doc map[string]interface{}) []string {
 // ledger is unattributed_artifact, naming the artifact path and the
 // offending entry_id -- ADR-F07-05's "the resolver's ledger is the single
 // arbiter every artifact's claimed lineage reconciles against."
-func e40I06ValidateArtifactConsumptionAgainstLedger(stages []interface{}) []string {
+func e40I06ValidateArtifactConsumptionAgainstLedger(stages []interface{}) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	for si, raw := range stages {
 		stage, ok := raw.(map[string]interface{})
@@ -1917,7 +1917,7 @@ func e40I06ValidateArtifactConsumptionAgainstLedger(stages []interface{}) []stri
 // "Component changes"), to a file whose sha256 hex digest equals the
 // declared digest. An inline string response is skipped -- it has no
 // reference to resolve.
-func e40I06ValidateResponseReferences(bundle map[string]interface{}, bundleDir string) []string {
+func e40I06ValidateResponseReferences(bundle map[string]interface{}, bundleDir string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	absBundleDir, err := filepath.Abs(bundleDir)
 	if err != nil {

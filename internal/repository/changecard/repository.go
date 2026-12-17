@@ -3,7 +3,6 @@ package changecard
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -92,45 +91,7 @@ func (r *ChangeCardRepository) Create(ctx context.Context, card *models.ChangeCa
 
 // GetByKey retrieves a change-card by its key, supporting dual-key lookup (numeric and slugged).
 func (r *ChangeCardRepository) GetByKey(ctx context.Context, key string) (*models.ChangeCard, error) {
-	originalKey := strings.ToUpper(key)
-	normalizedKey := originalKey
-	if canonical, err := keys.NormalizeChangeKey(originalKey); err == nil {
-		normalizedKey = canonical
-	}
-
-	// Try exact match first
-	card, err := r.getByExactKey(ctx, normalizedKey)
-	if err == nil {
-		return card, nil
-	}
-	if !errors.Is(err, repoerr.ErrNotFound) {
-		return nil, err
-	}
-	if normalizedKey != originalKey {
-		card, err = r.getByExactKey(ctx, originalKey)
-		if err == nil {
-			return card, nil
-		}
-		if !errors.Is(err, repoerr.ErrNotFound) {
-			return nil, err
-		}
-	}
-
-	// If not found and the input is a slugged change-card key alias
-	// (CC-001-some-slug, CC001-some-slug, C001-some-slug), resolve the
-	// canonical key and query by (key, slug).
-	if canonicalKey, slug, ok := splitChangeCardSlugKey(key); ok {
-		query := `SELECT ` + changeCardSelectColumns + ` FROM change_cards WHERE key = ? AND slug = ?`
-		card, scanErr := scanCard(r.db.QueryRowContext(ctx, query, canonicalKey, slug))
-		if scanErr == nil {
-			return card, nil
-		}
-		if !errors.Is(scanErr, sql.ErrNoRows) {
-			return nil, fmt.Errorf("failed to get change-card by key and slug: %w: %w", repoerr.ErrDatabaseFailure, scanErr)
-		}
-	}
-
-	return nil, fmt.Errorf("change-card not found: %s: %w", key, repoerr.ErrNotFound)
+	return r.getByKeyWithExec(ctx, r.db, key)
 }
 
 func splitChangeCardSlugKey(input string) (canonicalKey, slug string, ok bool) {
@@ -158,34 +119,9 @@ func splitChangeCardSlugKey(input string) (canonicalKey, slug string, ok bool) {
 	return "", "", false
 }
 
-// getByExactKey retrieves a change-card by exact key match.
-func (r *ChangeCardRepository) getByExactKey(ctx context.Context, key string) (*models.ChangeCard, error) {
-	query := `SELECT ` + changeCardSelectColumns + ` FROM change_cards WHERE key = ?`
-
-	card, err := scanCard(r.db.QueryRowContext(ctx, query, key))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("change-card not found: %s: %w", key, repoerr.ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get change-card: %w: %w", repoerr.ErrDatabaseFailure, err)
-	}
-
-	return card, nil
-}
-
 // GetByID retrieves a change-card by its database ID.
 func (r *ChangeCardRepository) GetByID(ctx context.Context, id int64) (*models.ChangeCard, error) {
-	query := `SELECT ` + changeCardSelectColumns + ` FROM change_cards WHERE id = ?`
-
-	card, err := scanCard(r.db.QueryRowContext(ctx, query, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("change-card not found with id %d: %w", id, repoerr.ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get change-card: %w", err)
-	}
-
-	return card, nil
+	return r.getByIDWithExec(ctx, r.db, id)
 }
 
 // Update updates an existing change-card.
@@ -247,23 +183,7 @@ func (r *ChangeCardRepository) Delete(ctx context.Context, id int64) error {
 
 // UpdateStatus updates only the status of a change-card.
 func (r *ChangeCardRepository) UpdateStatus(ctx context.Context, id int64, status models.ChangeCardStatus) error {
-	query := `UPDATE change_cards SET status = ? WHERE id = ?`
-
-	result, err := r.db.ExecContext(ctx, query, status, id)
-	if err != nil {
-		return fmt.Errorf("failed to update change-card status: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
-
-	if rowsAffected == 0 {
-		return fmt.Errorf("change-card not found with id %d: %w", id, repoerr.ErrNotFound)
-	}
-
-	return nil
+	return r.updateStatusWithExec(ctx, r.db, id, status)
 }
 
 // UpdateStatusIfCurrent atomically updates change-card status only when the
@@ -299,47 +219,7 @@ func (r *ChangeCardRepository) UpdateContextData(ctx context.Context, id int64, 
 
 // List retrieves change-cards with optional filtering.
 func (r *ChangeCardRepository) List(ctx context.Context, filter *ChangeCardRepoFilter) ([]*models.ChangeCard, error) {
-	query := `SELECT ` + changeCardSelectColumns + ` FROM change_cards`
-
-	var conditions []string
-	var args []interface{}
-
-	if filter != nil {
-		if filter.Status != nil {
-			conditions = append(conditions, "status = ?")
-			args = append(args, *filter.Status)
-		}
-
-		if filter.EpicID != nil {
-			conditions = append(conditions, "epic_id = ?")
-			args = append(args, *filter.EpicID)
-		}
-
-		if filter.FeatureID != nil {
-			conditions = append(conditions, "feature_id = ?")
-			args = append(args, *filter.FeatureID)
-		}
-
-		if !filter.IncludeTerminal {
-			terminalStatuses := filter.TerminalStatuses
-			if len(terminalStatuses) == 0 {
-				slog.Warn("change-card repository using legacy terminal-status fallback")
-				terminalStatuses = defaultChangeCardTerminalStatuses
-			}
-			placeholders := make([]string, len(terminalStatuses))
-			for i, s := range terminalStatuses {
-				placeholders[i] = "?"
-				args = append(args, s)
-			}
-			conditions = append(conditions, "status NOT IN ("+strings.Join(placeholders, ", ")+")")
-		}
-	}
-
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
-	}
-
-	query += " ORDER BY created_at DESC"
+	query, args := buildChangeCardListQuery(filter)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -361,6 +241,45 @@ func (r *ChangeCardRepository) List(ctx context.Context, filter *ChangeCardRepoF
 	}
 
 	return cards, nil
+}
+
+func buildChangeCardListQuery(filter *ChangeCardRepoFilter) (string, []interface{}) {
+	query := `SELECT ` + changeCardSelectColumns + ` FROM change_cards`
+	if filter == nil {
+		return query + " ORDER BY created_at DESC", nil
+	}
+
+	var conditions []string
+	var args []interface{}
+	if filter.Status != nil {
+		conditions = append(conditions, "status = ?")
+		args = append(args, *filter.Status)
+	}
+	if filter.EpicID != nil {
+		conditions = append(conditions, "epic_id = ?")
+		args = append(args, *filter.EpicID)
+	}
+	if filter.FeatureID != nil {
+		conditions = append(conditions, "feature_id = ?")
+		args = append(args, *filter.FeatureID)
+	}
+	if !filter.IncludeTerminal {
+		terminalStatuses := filter.TerminalStatuses
+		if len(terminalStatuses) == 0 {
+			slog.Warn("change-card repository using legacy terminal-status fallback")
+			terminalStatuses = defaultChangeCardTerminalStatuses
+		}
+		placeholders := make([]string, len(terminalStatuses))
+		for i, s := range terminalStatuses {
+			placeholders[i] = "?"
+			args = append(args, s)
+		}
+		conditions = append(conditions, "status NOT IN ("+strings.Join(placeholders, ", ")+")")
+	}
+	if len(conditions) > 0 {
+		query += " WHERE " + strings.Join(conditions, " AND ")
+	}
+	return query + " ORDER BY created_at DESC", args
 }
 
 // GetRecent returns the most recently created change-cards, ordered by created_at DESC.

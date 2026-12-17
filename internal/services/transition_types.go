@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -67,12 +66,9 @@ func (e *BackwardReasonError) Is(target error) bool {
 // TransitionOptions controls behavior of status transitions.
 // Used by EpicService.TransitionStatus() and FeatureService.TransitionStatus().
 type TransitionOptions struct {
-	// ResearchCheckout is the verified registration of the checkout whose
-	// non-bug research report gates the transition.
-	ResearchCheckout *checkout.Binding `json:"-"`
-	// UnboundResearchCheckout prevents a stage that selected a working
-	// directory before the source became research from using the parent.
-	UnboundResearchCheckout bool `json:"-"`
+	// ResearchRoot is the canonicalized project root of the selected checkout
+	// whose non-bug research report gates the transition.
+	ResearchRoot string `json:"-"`
 	// VerifyResearchSource pins the source of a structured result even when
 	// the optional general advance guard is disabled.
 	VerifyResearchSource bool `json:"-"`
@@ -100,6 +96,10 @@ type TransitionOptions struct {
 	Outcome                  string `json:"outcome,omitempty"`
 	ForceRepeat              bool   `json:"force_repeat,omitempty"`
 	GuardAdvance             bool   `json:"guard_advance,omitempty"`
+	// SuppressRejectionNote keeps Reason in entity_history but skips the legacy
+	// `rejection` note a backward or forced transition would otherwise write. The
+	// gate coordinator sets it because it persists its own structured notes.
+	SuppressRejectionNote bool `json:"-"`
 	// ExpectedSource binds an automatic transition to the status used to select its target.
 	ExpectedSource string `json:"-"`
 	// reviewRework marks a configured review-rework route. Only the transition

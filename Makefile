@@ -1,4 +1,4 @@
-.PHONY: help build run test clean install dev lint fmt vet demo test-db test-e2e shark install-shark sync-shark-attack-skill check-file-length
+.PHONY: help build run test test-bench clean install dev lint fmt vet test-e2e shark install-shark check-file-length
 
 # Default target
 help:
@@ -9,14 +9,12 @@ help:
 	@echo "  make install-shark - Install Shark CLI (detects existing location or ~/go/bin)"
 	@echo "  make run        - Run the application"
 	@echo "  make dev        - Run in development mode with auto-reload"
-	@echo "  make demo       - Run interactive demo (creates sample data)"
-	@echo "  make test-db    - Run database integration tests"
 	@echo "  make test       - Run tests"
+	@echo "  make test-bench - Run offline E40 benchmark schema contract tests"
 	@echo "  make lint       - Run linter"
 	@echo "  make check-file-length BASELINE=<commit> - Check changed files against the 500-line limit"
 	@echo "  make fmt        - Format code"
 	@echo "  make vet        - Run go vet"
-	@echo "  make sync-shark-attack-skill - Sync canonical embedded Shark Attack skill tree to authored mirror"
 	@echo "  make clean      - Clean build artifacts"
 
 # Install dependencies
@@ -34,8 +32,6 @@ LDFLAGS := -X main.BuildDate=$(BUILD_DATE) -X main.GitCommit=$(GIT_COMMIT)
 build:
 	@echo "Building application..."
 	@export PATH=$$PATH:$$HOME/go/bin && go build -o bin/shark-task-manager ./cmd/server/
-	@export PATH=$$PATH:$$HOME/go/bin && go build -o bin/demo cmd/demo/main.go
-	@export PATH=$$PATH:$$HOME/go/bin && go build -o bin/test-db cmd/test-db/main.go
 	@export PATH=$$PATH:$$HOME/go/bin && go build -ldflags "$(LDFLAGS)" -o bin/shark cmd/shark/main.go
 
 # Build Shark CLI tool
@@ -91,6 +87,11 @@ test:
 	@echo "Running tests..."
 	@export PATH=$$PATH:$$HOME/go/bin && go test -v ./...
 
+# Run offline E40 benchmark schema contract tests (gated behind benchcontracts tag)
+test-bench:
+	@echo "Running E40 benchmark schema contract tests..."
+	@export PATH=$$PATH:$$HOME/go/bin && go test -v -tags=benchcontracts ./tests/contracts/...
+
 # Run tests with coverage
 test-coverage:
 	@echo "Cleaning test database..."
@@ -110,6 +111,11 @@ lint:
 	fi
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --config=.golangci-limits.yml --whole-files
+	@$(MAKE) lint-bench
+
+lint-bench:
+	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=benchcontracts ./tests/contracts/...
+	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=benchcontracts --config=.golangci-limits.yml --whole-files ./tests/contracts/...
 
 # Format code
 fmt:
@@ -126,25 +132,10 @@ vet:
 	@echo "Running go vet..."
 	@export PATH=$$PATH:$$HOME/go/bin && go vet ./...
 
-# Run demo (creates sample data)
-demo: build
-	@echo "Running database demo..."
-	@./bin/demo
-
-# Run database integration tests
-test-db: build
-	@echo "Running database integration tests..."
-	@./bin/test-db
-
 # Run E2E shell tests
 test-e2e: shark
 	@echo "Running E2E shell tests..."
 	@bash test/e2e/test_enhanced_status.sh
-
-# Restore authored skills/shark-attack/ from the canonical embedded tree,
-# then run `make test` to confirm byte parity.
-sync-shark-attack-skill:
-	@go run ./cmd/sync-shark-attack-skill
 
 # Clean build artifacts
 clean:

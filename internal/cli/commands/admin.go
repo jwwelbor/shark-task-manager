@@ -22,8 +22,7 @@ Subcommands:
   cloud               Manage cloud database configuration
   migrate             Database migration utilities
   workflow            Manage workflow configuration
-  overrides           Inspect and reconcile local shark-data overrides
-  maintainer          Maintainer authorization commands`,
+  overrides           Inspect and reconcile local shark-data overrides`,
 	GroupID: "advanced",
 }
 

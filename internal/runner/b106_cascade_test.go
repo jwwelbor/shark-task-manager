@@ -79,7 +79,7 @@ func TestB106_O2_CascadeDoesNotEchoRejectedGateOutcome(t *testing.T) {
 		outcomes:       map[string]string{"pass": "in_review"},
 	}
 	notes := &fakeNoteWriter{}
-	coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{},
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
 		childTransitions, childTransitions, &fakeLeaseReleaser{}, childTransitions)
 	worker := `{"kind":"final","recommended_outcome":"private-worker-marker","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`

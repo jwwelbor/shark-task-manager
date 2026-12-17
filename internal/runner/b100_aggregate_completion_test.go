@@ -23,6 +23,14 @@ type b100ObservedTaskRepo struct {
 	writes []models.StatusUpdateParams
 }
 
+func (r *b100ObservedTaskRepo) GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (*models.Task, error) {
+	return r.TaskRepository.(*repository.TaskRepository).GetByKeyTx(ctx, tx, key)
+}
+
+func (r *b100ObservedTaskRepo) GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (*models.Task, error) {
+	return r.TaskRepository.(*repository.TaskRepository).GetByIDTx(ctx, tx, id)
+}
+
 func (r *b100ObservedTaskRepo) StatusUpdateRawWithTx(ctx context.Context, tx *sql.Tx, p models.StatusUpdateParams) ([]string, error) {
 	r.writes = append(r.writes, p)
 	return r.TaskRepository.StatusUpdateRawWithTx(ctx, tx, p)

@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 )
 
 // ComputeOperationDigest computes the REQ-F-003 operation digest: SHA-256
@@ -63,13 +61,12 @@ func ComputeBoundOperationDigest(entityKey, entityType, sourceStatus, gate strin
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// BindSelectedCheckout folds a selected non-bug checkout binding into an
+// BindSelectedCheckout folds a selected non-bug checkout root into an
 // operation digest so the same envelope submitted for a different checkout
-// registration is a different operation. Any evidence root that is not a
-// checkout binding (empty means the parent project; bug runs store a path)
-// leaves the digest unchanged, so pre-change identities keep their digest.
+// is a different operation. Empty evidenceRoot (parent project) leaves the
+// digest unchanged, so pre-change identities keep their digest.
 func BindSelectedCheckout(digest, evidenceRoot string) (string, error) {
-	if !checkout.IsEncoded(evidenceRoot) {
+	if evidenceRoot == "" {
 		return digest, nil
 	}
 	payload, err := canonicalJSON(map[string]interface{}{"operation_digest": digest, "checkout_binding": evidenceRoot})

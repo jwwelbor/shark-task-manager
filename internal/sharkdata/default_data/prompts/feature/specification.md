@@ -110,6 +110,7 @@ CRITICAL RULES:
 - Cross-epic integrations MUST mirror {{.epic_id}}-cross-epic-map.md and
   docs/product/cross-epic-integration-map.md exactly. Interfaces crossing epic
   boundaries use X-##, not I-## or CONTRACT-###.
+- **Architecture boundary & DB migration escalation (`TD-276`):** If the proposed design adds a database table or schema migration that contradicts the parent epic's architecture doc (for example, `"No new database table"`), or if pre-code planning rework reaches the 3-round circuit-breaker, stop and require an explicit Architect + Tech Director checkpoint instead of expanding spec complexity or retrying automatically.
 
 ## Durable unresolved decisions
 

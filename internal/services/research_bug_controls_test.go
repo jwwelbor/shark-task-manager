@@ -55,7 +55,7 @@ func (f *b119BugFixture) advance(t *testing.T) (*preservationRig, error) {
 	t.Helper()
 	rig := newPreservationRig("research")
 	svc := rig.wire(NewEntityService(workflow.NewService(f.parent)).ForLevel(workflow.LevelBug))
-	_, err := svc.TransitionStatus(context.Background(), &b119BugRepo{preservationRig: rig, bug: f.bug}, models.EntityTypeBug, "B001", "repair_plan",
+	_, err := svc.TransitionStatus(context.Background(), &b119BugRepo{preservationRig: rig, bug: f.bug}, models.EntityTypeBug, "B001", "development",
 		TransitionOptions{ResearchArtifactRoot: f.wt}, DefaultTransitionFeatures(), nil)
 	return rig, err
 }
@@ -85,7 +85,7 @@ func TestB119O6BugResearchRoots(t *testing.T) {
 			rig, err := f.advance(t)
 			if c.wantOK {
 				require.NoError(t, err)
-				require.Equal(t, []string{"cas:research>repair_plan"}, rig.updates)
+				require.Equal(t, []string{"cas:research>development"}, rig.updates)
 				return
 			}
 			require.Error(t, err)

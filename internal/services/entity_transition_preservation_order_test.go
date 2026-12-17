@@ -35,7 +35,7 @@ func TestB096Preservation_Q7_RouteBeforeEvidence(t *testing.T) {
 	root := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Bug: wf})
 	rig := newPreservationRig("research")
 	_, err := rig.apply(rig.wire(NewEntityService(root).ForLevel(workflow.LevelBug)),
-		preservationMove{level: workflow.LevelBug, target: "repair_plan"})
+		preservationMove{level: workflow.LevelBug, target: "development"})
 	var routeError *config.WorkflowValidationError
 	require.ErrorAs(t, err, &routeError)
 	b110AssertOrderNoWrite(t, rig)

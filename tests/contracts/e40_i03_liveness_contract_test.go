@@ -254,13 +254,8 @@ func TestTC002_X08StdoutPurity(t *testing.T) {
 		var violations []string
 		for _, name := range e40I03RunSourceFiles(t, commandsDir) {
 			safe := ""
-			switch name {
-			case "run.go":
+			if name == "run.go" {
 				safe = "outputRunResult"
-			case "run_apply_result.go":
-				// This explicit option prints environment assignments for the
-				// launching shell; it is not the JSON run-result stdout path.
-				safe = "runTrackerLedgerSetup"
 			}
 			violations = append(violations, e40I03FindStdoutWriteViolations(t, filepath.Join(commandsDir, name), safe)...)
 		}
@@ -415,7 +410,7 @@ func e40I03ContainsSubstring(items []string, substr string) bool {
 // internal/cli/commands/run_session_test.go.
 func e40I03AssertWorktreeCleanupWarningTargetsStderr(t *testing.T, commandsDir string) {
 	t.Helper()
-	cleanup := e40I03ParseFunc(t, filepath.Join(commandsDir, "run_checkout.go"), "cleanup")
+	cleanup := e40I03ParseFunc(t, filepath.Join(commandsDir, "run_session.go"), "cleanup")
 	if e40I03CountFmtCalls(t, cleanup) == 0 {
 		t.Fatal("runCheckout.cleanup writes no warning through fmt.Fprintf")
 	}

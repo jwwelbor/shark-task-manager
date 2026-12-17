@@ -59,6 +59,7 @@ type Rig struct {
 	releasedLeases  int
 	workflowService *workflow.Service
 	entityService   *services.EntityService
+	notes           []*models.EntityNote
 	past            []*models.EntityHistory
 	HistoryReads    int
 }
@@ -117,7 +118,7 @@ func NewWith(t *testing.T, opts Options) *Rig {
 	registry := services.NewEntityRegistry()
 	registry.Register(models.EntityTypeFeature, featureRepo{r})
 	r.Transitioner = gatepersist.NewEntityServiceTransitioner(entitySvc, registry, r.workflowService)
-	r.Coordinator = gatepersist.NewCoordinator(noteWriter{}, noteReader{}, historyReader{}, gatepersist.NewWorkflowStatusValidator(r.workflowService),
+	r.Coordinator = gatepersist.NewCoordinator(noteStore{r}, noteStore{r}, historyReader{}, gatepersist.NewWorkflowStatusValidator(r.workflowService),
 		r.Transitioner, r.Transitioner, lease{r}, r.Transitioner)
 	return r
 }
@@ -188,16 +189,23 @@ func (h historyRecorder) Create(_ context.Context, row *models.EntityHistory) er
 	return nil
 }
 
-type noteWriter struct{}
+type noteStore struct{ r *Rig }
 
-func (noteWriter) AddNoteWithMetadata(context.Context, models.EntityType, string, string, string, string, string) (*models.EntityNote, error) {
-	return &models.EntityNote{}, nil
+func (n noteStore) AddNoteWithMetadata(_ context.Context, entityType models.EntityType, _ string, noteType, content, _ string, metadata string) (*models.EntityNote, error) {
+	meta := metadata
+	note := &models.EntityNote{EntityType: entityType, EntityID: n.r.Feature.ID, NoteType: models.NoteType(noteType), Content: content, Metadata: &meta}
+	n.r.notes = append(n.r.notes, note)
+	return note, nil
 }
 
-type noteReader struct{}
-
-func (noteReader) ListNotes(context.Context, models.EntityType, string, []string) ([]*models.EntityNote, error) {
-	return nil, nil
+func (n noteStore) ListNotes(_ context.Context, entityType models.EntityType, _ string, _ []string) ([]*models.EntityNote, error) {
+	var out []*models.EntityNote
+	for _, note := range n.r.notes {
+		if note.EntityType == entityType {
+			out = append(out, note)
+		}
+	}
+	return out, nil
 }
 
 type historyReader struct{}

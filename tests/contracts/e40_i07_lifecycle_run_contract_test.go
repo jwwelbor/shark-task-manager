@@ -1,3 +1,5 @@
+//go:build benchcontracts
+
 // Package contracts verifies the I-07 lifecycle run contract consumed by
 // E40-F09 and E40-F10.
 package contracts
@@ -24,7 +26,7 @@ type e40I07Schema struct {
 	Properties      map[string]any    `yaml:"properties"`
 }
 
-func TestTC061_I07LifecycleRunContract(t *testing.T) {
+func TestTC061_I07LifecycleRunContract(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)

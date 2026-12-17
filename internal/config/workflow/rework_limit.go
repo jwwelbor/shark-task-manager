@@ -98,12 +98,26 @@ func (l *ReworkLimit) resolve(scope string) (int, error) {
 
 // ResolveReworkLimit returns the effective rework ceiling for results produced
 // at status: the step's rework_limit, else the workflow's, else
-// DefaultReworkLimit. An invalid declared value is an error, never a number.
+// DefaultReworkLimit. Pre-code planning steps (is_planning: true) are capped
+// at DefaultReworkLimit (3) per TD-276. An invalid declared value is an error,
+// never a number.
 func (w *WorkflowConfig) ResolveReworkLimit(status string) (int, error) {
 	if w == nil {
 		return DefaultReworkLimit, nil
 	}
-	if st := w.stepFor(status); st != nil && (st.reworkLimitPresent || st.ReworkLimit != nil) {
+	st := w.stepFor(status)
+	limit, err := w.resolveDeclaredReworkLimit(status, st)
+	if err != nil {
+		return 0, err
+	}
+	if st != nil && st.IsPlanning && limit > DefaultReworkLimit {
+		return DefaultReworkLimit, nil
+	}
+	return limit, nil
+}
+
+func (w *WorkflowConfig) resolveDeclaredReworkLimit(status string, st *Step) (int, error) {
+	if st != nil && (st.reworkLimitPresent || st.ReworkLimit != nil) {
 		if st.ReworkLimit == nil {
 			return 0, fmt.Errorf("step %q rework_limit must be a positive integer, got null", status)
 		}

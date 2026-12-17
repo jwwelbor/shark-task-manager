@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -69,7 +67,7 @@ func testB116DistinctHold(t *testing.T, role gateresult.OutcomeRole) {
 	store := &b116DistinctTransitioner{e2eGateTransitioner: &e2eGateTransitioner{status: map[string]string{key: "todo"}}, role: role}
 	lease := &b116DistinctLease{}
 	notes := &fakeNoteWriter{}
-	coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "doing": true, "completed": true}}, store, store, lease, store)
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "doing": true, "completed": true}}, store, store, lease, store)
 	root := t.TempDir()
 	calls := 0
 	dispatcher := &MockDispatcher{DispatchFunc: func(_ context.Context, input DispatchInput) (*DispatchResult, error) {
@@ -108,8 +106,4 @@ func testB116DistinctHold(t *testing.T, role gateresult.OutcomeRole) {
 	require.Equal(t, "[doing] done", notes.notes[2].content)
 	require.Equal(t, []string{"pass"}, lease.outcomes)
 	require.Equal(t, []string{"b116-session"}, lease.sessions)
-	resultPath := filepath.Join(root, ".shark", "runs", gateStageRunID("b116-distinct", key, 1), "result.json")
-	accepted, err := os.ReadFile(resultPath)
-	require.NoError(t, err)
-	require.Equal(t, b116Envelope("park"), string(accepted))
 }

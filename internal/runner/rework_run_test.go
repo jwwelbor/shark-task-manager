@@ -74,12 +74,12 @@ func TestB092_C04_ChangedCandidateAndEvidenceAllowRetry(t *testing.T) {
 }
 
 func TestB092_C11_SharedTargetOutcomeKeysStayDistinct(t *testing.T) {
-	rig := newReworkRig(t, "bug", "plan_review")
+	rig := newCustomBugReworkRig(t, sharedTargetBugYAML, "code_review")
 	var keys []reworkKey
 	rig.ctrl.reworkRecorder = func(key reworkKey) { keys = append(keys, key) }
 	rig.reply = func(status string, visit int) string {
 		outcome := "pass"
-		if status == "plan_review" {
+		if status == "code_review" {
 			switch visit {
 			case 1:
 				outcome = "fail"
@@ -94,8 +94,8 @@ func TestB092_C11_SharedTargetOutcomeKeysStayDistinct(t *testing.T) {
 	}
 	result := rig.run()
 	assert.Equal(t, "paused", result.Outcome)
-	assert.Equal(t, "repair_plan", result.FinalStatus)
-	assert.Equal(t, []string{"plan_review", "repair_plan", "plan_review", "repair_plan", "plan_review"}, rig.statuses())
+	assert.Equal(t, "development", result.FinalStatus)
+	assert.Equal(t, []string{"code_review", "development", "code_review", "development", "code_review"}, rig.statuses())
 	assert.Equal(t, []string{"fail", "replan", "replan"}, []string{keys[0].Outcome, keys[1].Outcome, keys[2].Outcome})
 	assert.NotEqual(t, keys[0], keys[1])
 	assert.Equal(t, keys[1], keys[2])

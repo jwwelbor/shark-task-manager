@@ -92,7 +92,7 @@ func TestBugRejectsIncompatibleResearchAndRenamedGateBeforeAdvancement(t *testin
 	require.NoError(t, err)
 	before, tail, ok := strings.Cut(string(data), "  research:\n")
 	require.True(t, ok)
-	changed := strings.Replace(tail, "      pass: repair_plan", "      approved: repair_plan", 1)
+	changed := strings.Replace(tail, "      pass: development", "      approved: development", 1)
 	require.NotEqual(t, tail, changed)
 	require.NoError(t, os.WriteFile(path, []byte(before+"  research:\n"+changed), 0600))
 	out, err = run("status", "advance", "B001", "--outcome", "approved")
@@ -105,12 +105,12 @@ func TestBugRejectsIncompatibleResearchAndRenamedGateBeforeAdvancement(t *testin
 	}
 	require.NoError(t, json.Unmarshal(status, &bug))
 	require.Equal(t, "research", bug.Status)
-	aliased := strings.Replace(string(data), "  plan_review:\n", "  bespoke_plan_review:\n    aliases: [plan_review]\n", 1)
+	aliased := strings.Replace(string(data), "  code_review:\n", "  bespoke_code_review:\n    aliases: [code_review]\n", 1)
 	require.NoError(t, os.WriteFile(path, []byte(aliased), 0600))
 	out, err = run("next", "B001")
 	require.Error(t, err)
 	require.Contains(t, string(out), "evidence gate")
-	upper := strings.Replace(string(data), "  plan_review:\n", "  PLAN_REVIEW:\n", 1)
+	upper := strings.Replace(string(data), "  code_review:\n", "  CODE_REVIEW:\n", 1)
 	require.NotEqual(t, string(data), upper)
 	require.NoError(t, os.WriteFile(path, []byte(upper), 0600))
 	out, err = run("next", "B001")
@@ -168,7 +168,7 @@ func TestBugResearchRiderAdvanceUsesWorkerWorkdir(t *testing.T) {
 		Status string `json:"status"`
 	}
 	require.NoError(t, json.Unmarshal(shark("get", "B001"), &bug))
-	require.Equal(t, "repair_plan", bug.Status)
+	require.Equal(t, "development", bug.Status)
 }
 
 func TestBugSelfReworkAliasStopsAndRetires(t *testing.T) {
@@ -187,14 +187,15 @@ func TestBugSelfReworkAliasStopsAndRetires(t *testing.T) {
 	path := filepath.Join(project, "shark-data", "workflow", "bug.yaml")
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	before, rest, ok := strings.Cut(string(data), "  repair_plan:\n")
+	before, rest, ok := strings.Cut(string(data), "  development:\n")
 	require.True(t, ok)
-	block, after, ok := strings.Cut(rest, "  research:\n")
+	block, after, ok := strings.Cut(rest, "  draft:\n")
 	require.True(t, ok)
-	block = "    aliases: [repair_plan_old]\n" + strings.Replace(block, "      fail: repair_plan\n", "      fail: repair_plan_old\n", 1)
-	require.NoError(t, os.WriteFile(path, []byte(before+"  repair_plan:\n"+block+"  research:\n"+after), 0600))
+	block = strings.Replace(block, "    aliases: [repair_plan, plan_review]\n", "    aliases: [repair_plan, plan_review, development_old]\n", 1)
+	block = strings.Replace(block, "      fail: development\n", "      fail: development_old\n", 1)
+	require.NoError(t, os.WriteFile(path, []byte(before+"  development:\n"+block+"  draft:\n"+after), 0600))
 	shark("bug", "create", "Self route alias")
-	shark("status", "set", "B001", "repair_plan", "--force", "--reason", "setup")
+	shark("status", "set", "B001", "development", "--force", "--reason", "setup")
 	fake := t.TempDir()
 	script := "#!/bin/sh\nprintf '%s\\n' '{\"kind\":\"final\",\"recommended_outcome\":\"fail\",\"evidence\":[],\"gate_result\":{\"schema_version\":1,\"summary\":\"retry\"}}'\n"
 	require.NoError(t, os.WriteFile(filepath.Join(fake, "claude"), []byte(script), 0700))
@@ -218,7 +219,7 @@ func TestBugSelfReworkAliasStopsAndRetires(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(out, &result), string(out))
 	require.Equal(t, "paused", result.Outcome)
-	require.Equal(t, "repair_plan", result.FinalStatus)
+	require.Equal(t, "development", result.FinalStatus)
 	require.Len(t, result.Stages, 1)
 	require.NotEqual(t, "pending", result.Stages[0].GateStatus.RetirementState)
 }
@@ -306,7 +307,7 @@ func TestBugResearchCLIRejectsUncommittedProjectReport(t *testing.T) {
 	out, err = run("get", "B001")
 	require.NoError(t, err, string(out))
 	require.NoError(t, json.Unmarshal(out, &bug))
-	require.Equal(t, "repair_plan", bug.Status)
+	require.Equal(t, "development", bug.Status)
 }
 
 func buildB106ContractShark(t *testing.T) string {

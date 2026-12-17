@@ -1,14 +1,24 @@
 package gaterun
 
-import "time"
+// PersistenceState tracks the lifecycle stage of a persisted gate result.
+type PersistenceState string
 
-// StatusProjection is the REQ-F-003/Deliverables "live parent/operator
-// progress and retirement visibility" surface: worker phase, nested
-// operation, elapsed time, retirement state, and result location, derived
-// read-only from an OperationState. It is independent of chat notifications
-// (lease-session-agent-issues.md issues #1/#3) — anything that can read the
-// run directory can compute this without depending on a live worker
-// connection.
+const (
+	PersistenceStatePending      PersistenceState = "pending"
+	PersistenceStateComplete     PersistenceState = "persistence_complete"
+	PersistenceStateTransitioned PersistenceState = "transition_applied"
+)
+
+// RetirementState records worker-retirement progress.
+type RetirementState string
+
+const (
+	RetirementUnknown RetirementState = "unknown"
+	RetirementPending RetirementState = "pending"
+	RetirementRetired RetirementState = "retired"
+)
+
+// StatusProjection reports run persistence and worker-retirement status.
 type StatusProjection struct {
 	RunID            string           `json:"run_id"`
 	EntityKey        string           `json:"entity_key"`
@@ -19,19 +29,4 @@ type StatusProjection struct {
 	ElapsedSeconds   float64          `json:"elapsed_seconds"`
 	ResultLocation   string           `json:"result_location,omitempty"`
 	CompletedCount   int              `json:"completed_suboperation_count"`
-}
-
-// ProjectStatus derives a StatusProjection from state as of now.
-func ProjectStatus(state *OperationState, now time.Time) StatusProjection {
-	return StatusProjection{
-		RunID:            state.RunID,
-		EntityKey:        state.EntityKey,
-		PersistenceState: state.PersistenceState,
-		WorkerPhase:      state.WorkerPhase,
-		NestedOperation:  state.NestedOperation,
-		RetirementState:  state.RetirementState,
-		ElapsedSeconds:   now.Sub(state.StartedAt).Seconds(),
-		ResultLocation:   state.ResultLocation,
-		CompletedCount:   len(state.CompletedSuboperationIDs),
-	}
 }

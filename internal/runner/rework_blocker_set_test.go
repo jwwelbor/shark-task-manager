@@ -10,7 +10,7 @@ import (
 
 type fixedGateReworkWindow []GateReworkEntry
 
-func (w fixedGateReworkWindow) ReadGateReworkWindow(context.Context, string, models.EntityType, string, string) ([]GateReworkEntry, error) {
+func (w fixedGateReworkWindow) ReadGateReworkWindow(context.Context, models.EntityType, string, string) ([]GateReworkEntry, error) {
 	return w, nil
 }
 
@@ -33,7 +33,7 @@ func TestTC002EmptyPersistedFailurePausesAtGateDecision(t *testing.T) {
 }
 
 func TestTC001DeterministicCheckIdentityBecomesOpenBlocker(t *testing.T) {
-	result := &gateresult.GateResult{Findings: []gateresult.Finding{{Fingerprint: "go-file-length-500", Disposition: gateresult.DispositionOpen}}}
+	result := &gateresult.GateResult{Findings: []gateresult.Finding{{Severity: gateresult.SeverityBlocker, Fingerprint: "go-file-length-500", Disposition: gateresult.DispositionOpen}}}
 	got, err := openGateBlockerSet(result)
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +46,9 @@ func TestTC001DeterministicCheckIdentityBecomesOpenBlocker(t *testing.T) {
 
 func TestTC001OrdinaryFindingKeepsFingerprintAndClassFallback(t *testing.T) {
 	result := &gateresult.GateResult{Findings: []gateresult.Finding{
-		{Fingerprint: "ordinary-42", ClassKey: "ordinary", Disposition: gateresult.DispositionOpen},
-		{ClassKey: "class-fallback", Disposition: gateresult.DispositionOpen},
-		{ClassKey: "closed", Disposition: gateresult.DispositionFixed},
+		{Severity: gateresult.SeverityBlocker, Fingerprint: "ordinary-42", ClassKey: "ordinary", Disposition: gateresult.DispositionOpen},
+		{Severity: gateresult.SeverityBlocker, ClassKey: "class-fallback", Disposition: gateresult.DispositionOpen},
+		{Severity: gateresult.SeverityBlocker, ClassKey: "closed", Disposition: gateresult.DispositionFixed},
 	}}
 	got, err := openGateBlockerSet(result)
 	if err != nil {
@@ -66,9 +66,28 @@ func TestTC001OrdinaryFindingKeepsFingerprintAndClassFallback(t *testing.T) {
 }
 
 func TestTC001MissingFindingIdentityDoesNotSynthesizeBlocker(t *testing.T) {
-	result := &gateresult.GateResult{Findings: []gateresult.Finding{{Disposition: gateresult.DispositionOpen}}}
+	result := &gateresult.GateResult{Findings: []gateresult.Finding{{Severity: gateresult.SeverityBlocker, Disposition: gateresult.DispositionOpen}}}
 	if got, err := openGateBlockerSet(result); err == nil || got != nil {
 		t.Fatalf("missing identity should fail closed, got=%#v err=%v", got, err)
+	}
+}
+
+func TestTD264_OpenGateBlockerSetExcludesNonBlockers(t *testing.T) {
+	result := &gateresult.GateResult{Findings: []gateresult.Finding{
+		{Severity: gateresult.SeverityBlocker, Fingerprint: "b-open", Disposition: gateresult.DispositionOpen},
+		{Severity: "non-blocker", Fingerprint: "nb-open", Disposition: gateresult.DispositionOpen},
+		{Severity: "minor", Fingerprint: "minor-open", Disposition: gateresult.DispositionOpen},
+		{Severity: gateresult.SeverityBlocker, Fingerprint: "b-fixed", Disposition: gateresult.DispositionFixed},
+	}}
+	got, err := openGateBlockerSet(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("open blocker set = %#v, want only b-open", got)
+	}
+	if _, ok := got["b-open"]; !ok {
+		t.Fatalf("open blocker set = %#v, missing b-open", got)
 	}
 }
 
@@ -86,10 +105,14 @@ func TestTC001ReworkHistoryRequiresStrictShrinkAndRejectsRecurrence(t *testing.T
 	if !ReworkHistoryMadeProgress([]map[string]struct{}{set("a"), set()}) {
 		t.Fatal("clearing the final blocker was not accepted as a strict set shrink")
 	}
+	if !ReworkHistoryMadeProgress([]map[string]struct{}{set("z"), set("w"), set("y", "w"), set("y")}) {
+		t.Fatal("blocker introduced in round 3 and retained in round 4 was falsely treated as recurring")
+	}
 	for _, history := range [][]map[string]struct{}{
 		{set("a", "b"), set("a", "b")},
 		{set("a", "b"), set("a", "c")},
 		{set("a", "b"), set("b"), set("a")},
+		{set("a", "b"), set("b"), set("a", "b"), set("a")},
 	} {
 		if ReworkHistoryMadeProgress(history) {
 			t.Fatalf("non-progress history accepted: %#v", history)

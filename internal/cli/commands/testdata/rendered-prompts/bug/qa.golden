@@ -1,12 +1,9 @@
 
 After completing ALL work below, stop and hand control back to the parent loop. Do not run Shark status-transition commands yourself; report the recommended outcome in your final response so the parent can advance the workflow.
 
-When the accepted code-review result contains `bug_review_material_impacts`, `bug_review_material_dispositions`, or `bug_parent_triage_observation` evidence, carry the exact same digest-bound references into the QA envelope. The parent revalidates the frozen artifact/criterion set and report-only host observation against the accepted code-review candidate before QA admission; do not replace or regenerate these references.
+Verify bug E07-F01 against its bug description, research report, and reviewed candidate. Execute production-caller scenarios and boundary and preservation assertions; source review alone is insufficient. Confirm candidate evidence is current. Before advancing an in-flight bug, inspect existing evidence and return to the earliest step with missing or invalid evidence; preserve code and history. Reference existing decisions; escalate conflicting authority to its owner. Keep all findings and route to the earliest invalidated stage. Diagnosis changes invalidate downstream evidence; candidate changes invalidate review and QA. Reuse unchanged valid evidence. Unavailable external evidence is blocked, not acceptance.
 
-Verify bug E07-F01 against its accepted plan, coverage index and reviewed candidate. Execute production-caller scenarios and boundary and preservation assertions; source review alone is insufficient. Confirm candidate and plan evidence are current. Before advancing an in-flight bug, inspect existing evidence and return to the earliest step with missing or invalid evidence; preserve code and history. Verify the parent-supplied approved snapshot and digest; a clean older checkout may retain an earlier plan, while a new material plan change requires review. Review the plan's single coverage index, which maps each obligation to its authoritative source, production caller or boundary, planned change, required assertions, and links to a separate mutable evidence record. Do not change the plan while reviewing its revision. Reference existing decisions; escalate conflicting authority to its owner. Keep all findings and route to the earliest invalidated stage. Diagnosis changes invalidate the plan and downstream evidence; material plan changes invalidate approval; candidate changes invalidate review and QA. Reuse unchanged valid evidence. Unavailable external evidence is blocked, not acceptance. For a structured success outcome, include exactly one outer `evidence` entry with `kind: bug_repair_plan`, `pointer` set to the project-relative plan file, and `summary` set to `sha256:<hex digest>` of the plan revision. During repair planning and plan review use the committed project document; downstream use the approved snapshot and its original path and digest supplied by the parent. A proposed material change requires a new plan revision and independent review. Also include exactly one `bug_review_baseline` evidence entry whose `pointer` is the full commit hash of the review baseline declared in that plan. Independently confirm the baseline at plan review and carry the same value through development, review and QA; do not infer or substitute a later baseline. The parent validates these identities; it does not establish evidence quality by itself.
-
-For a structured pass, include the same outer `bug_review_scope` evidence reference used by the accepted code review, including its project-relative pointer and `sha256:<hex digest>` summary. The parent checks both the prior review receipt and whether that scope still matches the current source candidate.
-Use review_code when current code-review evidence is missing or stale but the plan and implementation remain valid; use review_plan for a valid plan whose approval is missing or stale; use needs_research for causal contradictions, replan for plan defects, fail for implementation defects, and blocked for unavailable external evidence. Retain every finding and route to the earliest invalidated stage. For route_rework outcomes leave kickbacks empty.
+Use review_code when current code-review evidence is missing or stale but the implementation remains valid; use needs_research for causal contradictions, fail for implementation defects, and blocked for unavailable external evidence. Retain every finding and route to the earliest invalidated stage. For route_rework outcomes leave kickbacks empty.
 
 > Bundled `quality` skill: the relative paths below are not project files. Read them with `shark skill get quality <path>`.
 
@@ -64,8 +61,8 @@ Based on what needs validation, invoke the appropriate workflow:
 ### Defect-Class Sweep
 **When**: A code-review, QA, or approval kickback; a UAT/red-team re-review round after a prior rejection; or a development/rework pass on a task carrying a rejection section or a kickback reason naming a defect class
 **Invoke**: `workflows/defect-class-sweep.md`
-**Inputs**: `finding` (the point-instance finding that triggered the sweep), `touched_module_paths` (default search scope), `repair_record` (prior fix/disposition history for this class, if any), `decision_sources` (prior designs/decisions to search — feature/epic notes, tech-debt records, prior review-finding notes, spec/standards docs), `calling_gate` (`code_review | approval | uat_redteam | qa | development`, drives which rubric re-runs during full-class re-verification) — this workflow's contract is richer than the other entries above; see the file's own frontmatter for the authoritative shape.
-**Output**: an I-03 `DefectClassSweep` record — `class_key`, `class_statement`, `search_scope`, `prior_designs`, `searched_count`/`matching_count`/`fixed_count`/`dispositioned_count`/`open_count`, `instances[]` (`fingerprint`, `site_pointer`, `disposition`, `evidence_pointers`), `guard` (`kind`, `implementation_pointer`, `counterfactual_pointer`, `status`), and `status` (`open`|`complete`) — nested in the calling gate's `GateResult.remediation_sweeps` array. A severity conflict does not close inside this record: it routes to the outer `GateResult.Finding.disposition = severity_conflict` (with `disposition_pointer`) instead.
+**Inputs**: `finding` (the point-instance finding that triggered the sweep), `touched_module_paths` (default search scope), `repair_record` (prior fix/disposition history for this class, if any), `decision_sources` (prior designs/decisions to search — feature/epic notes, tech-debt records, prior review-finding notes, spec/standards docs), `calling_gate` (`code_review | approval | uat_redteam | qa | development`, drives which rubric re-runs during full-class re-verification)
+**Output**: `swept_sites` (fixed, dispositioned, or open instances across the search scope) and verified guard details reported in the calling gate's findings/summary. A severity conflict routes to the outer `GateResult.Finding.disposition = severity_conflict` (with `disposition_pointer`).
 **Use case**: Generalize one finding into a defect class, enumerate every sibling instance across the declared search scope in one pass, and require a verified guard before the class closes
 
 ## Quality Resources
@@ -105,15 +102,14 @@ All validation activities must:
 
 READ:
 (1) Entity specification at docs/plan/E07/E07-F01/E07-F01.md for acceptance criteria and scope
-(2) Applicable feature test plan or accepted repair coverage index for test cases
-(3) Applicable feature spec or accepted repair plan for intent
+(2) Applicable feature test plan or regression test expectations for test cases
+(3) Applicable feature spec or bug research report for intent
 (4) Code review report from docs/review/E07/E07-F01/code-review-*-E07-F01.md
 (5) Implementation code and existing test results
-(6) The complete frozen review manifest and base-to-candidate diff. Read the
-    report's retained scope, independently establish the reviewed project,
-    original source and, when nested, Shark project roots, and run the host
-    deep-review scope validator. A missing, stale or invalid scope cannot
-    satisfy QA; use its complete manifest and retained diff to select tests.
+(6) The complete changed scope, inspected directly from Git: `git status --short`,
+    `git diff` (working tree) and `git diff <merge-base>..HEAD`, using the merge
+    base the code review report records. Select tests from that changed-file
+    list; a change the report does not cover cannot satisfy QA.
 
 SCOPED TEST RUN (single pass; do NOT run the full suite):
 
@@ -122,7 +118,7 @@ The full integration suite may have pre-existing failures unrelated to any singl
 1. **Quality gates (always run, fast):** run the project's format + lint as documented in the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/tech-stack.md` (**Quality Gate** section), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets.
 
 2. **Targeted unit tests (always run):**
-   - Identify changed source files from the reviewed manifest AND from the entity scope
+   - Identify changed source files from the Git scope above AND from the entity scope
    - Map each changed source file to its test counterparts using the project's test layout (see `docs/architecture/file-system.md` / `tech-stack.md`)
    - Add any tests explicitly named in the entity test cases and acceptance criteria
    - Run only those with the project's test runner
@@ -148,7 +144,7 @@ The full integration suite may have pre-existing failures unrelated to any singl
 VALIDATE:
 - Quality gates pass (fmt, lint)
 - All targeted tests pass (zero failures introduced by this change)
-- Acceptance criteria from the applicable test plan or coverage index are exercised by the tests you ran (cite test names)
+- Acceptance criteria from the applicable test plan or regression test expectations are exercised by the tests you ran (cite test names)
 - Edge cases identified in the test plan are covered
 - No regressions in the targeted scope
 
@@ -178,7 +174,7 @@ PRODUCE QA report at `docs/review/E07/E07-F01/qa-<timestamp>-E07-F01.md`:
   - `0 defects found`
 - If any failed command/test, missing AC proof, regression, pre-existing failure in scope, or non-blocking observation exists: full detailed report
   - Verdict: PASS or FAIL
-  - Test scope rationale: which paths you ran and why (cite touched files from the reviewed manifest)
+  - Test scope rationale: which paths you ran and why (cite touched files from the Git scope)
   - Test results summary (counts, durations)
   - AC verification status — name the test that proves each AC
   - Edge cases tested
@@ -216,7 +212,7 @@ The empty arrays above are illustrative. If this prompt requires outer
 | result | `schema_version` | `1` |
 | result | `summary` | required, 1000 B max |
 | result | `no_kickback_reason` | 1000 B max |
-| `findings[]` | `severity` | required, 256 B max |
+| `findings[]` | `severity` | required, 256 B max; blocking: `blocker`, `critical`, `high`, `major`; non-blocking: `non-blocker`, `medium`, `minor`, `low`, `info`, `warning` |
 | `findings[]` | `class_key` | required, 256 B max |
 | `findings[]` | `class_statement` | required, 1000 B max |
 | `findings[]` | `fingerprint` | required, 256 B max |
@@ -225,26 +221,14 @@ The empty arrays above are illustrative. If this prompt requires outer
 | `findings[]` | `affected_ids` | optional strings, 256 B max each |
 | `findings[]` | `evidence_pointers` | optional strings, 2048 B max each |
 | `kickbacks[]` | `entity_key` | required, 256 B max |
-| `kickbacks[]` | `target_status` | required, 256 B max |
+| `kickbacks[]` | `target_status` | optional, 256 B max (server-derived from workflow rework route when omitted) |
 | `kickbacks[]` | `reason` | required, 1000 B max |
 
-Every array holds at most 100 items and the whole `gate_result` at most
-256 KiB. Omit `remediation_sweeps` and `change_impacts` unless this prompt or
-a skill it names defines their contents for this step. A `remediation_sweeps[]`
-entry that is `open` with `open_count: 0` (no feasible guard) must point
-`guard.counterfactual_pointer` at a project-local `{"kind": "open_sweep_link",
-"class_key", "work_item_key", "reason"}` record; `work_item_key` must resolve
-to an existing task, feature, epic, bug, change-card, or tech-debt entity
-naming the class (note keys do not resolve).
+Every array holds at most 100 items and the whole `gate_result` at most 256 KiB.
 
 Rules this step's outcomes commonly need:
 
-For each `kickbacks[]` entry, `target_status` is required by GateResult v1
-but is only a compatibility assertion. Read the target entity's current
-status and its workflow step, then set `target_status` to that step's
-`rework_outcomes[recommended_outcome]`. Do not choose or infer a destination
-independently. If the route is missing or cannot be read, do not guess or
-submit that kickback; report the missing route and return a blocked result.
+For each `kickbacks[]` entry, `target_status` is optional and derived server-side from the target entity's workflow rework route when omitted. Only supply `target_status` if overriding or asserting an explicit configured rework destination.
 
 - Whether `kickbacks` must be empty or non-empty for a given outcome depends
   on that outcome's configured semantic role (`outcome_roles`, visible via
@@ -253,7 +237,7 @@ submit that kickback; report the missing route and return a blocked result.
   - role `success` (typically `pass`): zero `kickbacks`, and no `findings`
     left with `disposition: open` or `severity_conflict`.
   - role `kickback_rework` (a per-item rework outcome): at least one
-    `kickbacks` entry (`entity_key`, `target_status`, `reason`) — one per
+    `kickbacks` entry (`entity_key`, `reason`, optional `target_status`) — one per
     item that must reopen, replacing the legacy
     `<entity-id> -> <status> --reason "<why>"` line format.
   - role `route_rework` (this step's own main entity re-routes as a whole):
@@ -269,13 +253,3 @@ submit that kickback; report the missing route and return a blocked result.
 If this step names or requires a report file, write the full narrative there
 and keep `summary` a compact verdict statement. Otherwise the structured
 findings and `summary` are the record; do not invent a report location.
-
-REQUIRED OUTER EVIDENCE for a success outcome of this step (this replaces the empty array shown above; replace every `<...>` placeholder, and copy parent-supplied approved entries exactly):
-
-```
-  "evidence": [
-    {"kind": "bug_repair_plan", "pointer": "<project-relative plan file>", "summary": "sha256:<hex digest of the plan>"},
-    {"kind": "bug_review_baseline", "pointer": "<full commit hash of the plan's review baseline>"},
-    {"kind": "bug_review_scope", "pointer": "<project-relative scope accepted by code review>", "summary": "sha256:<hex digest of its bytes>"}
-  ]
-```

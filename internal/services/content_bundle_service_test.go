@@ -307,3 +307,18 @@ func TestBundleContentServiceListPopulatesDescription(t *testing.T) {
 	}
 	t.Error("my-agent not found in agent list")
 }
+
+func TestBundleContentServiceEmptyRootFallsBackToEmbeddedOnly(t *testing.T) {
+	svc, err := NewBundleContentService("")
+	require.NoError(t, err)
+
+	skill, err := svc.Get(context.Background(), BundleContentKindSkill, "shark-attack", "", BundleContentGetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "embedded", skill.Source)
+	assert.Contains(t, skill.Content, "# Shark Attack")
+
+	subdoc, err := svc.Get(context.Background(), BundleContentKindSkill, "shark-attack", "workflows/parallel-team.md", BundleContentGetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "embedded", subdoc.Source)
+	assert.Contains(t, subdoc.Content, "shark plan")
+}

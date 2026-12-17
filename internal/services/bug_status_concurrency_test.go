@@ -17,7 +17,7 @@ func (r staleBugUpdateRepo) UpdateIfStatus(_ context.Context, _ *models.Bug, _ m
 
 func TestBugUpdateReportsConcurrentStatusChange(t *testing.T) {
 	repo := &mockBugRepo{getByKeyFn: func(context.Context, string) (*models.Bug, error) {
-		return &models.Bug{BaseEntity: models.BaseEntity{Key: "B001", Title: "fixture"}, Status: "plan_review", Severity: models.BugSeverityMedium}, nil
+		return &models.Bug{BaseEntity: models.BaseEntity{Key: "B001", Title: "fixture"}, Status: "code_review", Severity: models.BugSeverityMedium}, nil
 	}}
 	wf := workflow.NewService(t.TempDir())
 	svc := NewBugService(staleBugUpdateRepo{repo}, NewEntityService(wf), nil, nil, nil, nil, "", nil)
@@ -28,7 +28,7 @@ func TestBugUpdateReportsConcurrentStatusChange(t *testing.T) {
 
 func TestBugTriageReportsConcurrentStatusChange(t *testing.T) {
 	repo := &mockBugRepo{getByKeyFn: func(context.Context, string) (*models.Bug, error) {
-		return &models.Bug{BaseEntity: models.BaseEntity{Key: "B001", Title: "fixture"}, Status: "plan_review", Severity: models.BugSeverityMedium}, nil
+		return &models.Bug{BaseEntity: models.BaseEntity{Key: "B001", Title: "fixture"}, Status: "code_review", Severity: models.BugSeverityMedium}, nil
 	}}
 	wf := workflow.NewService(t.TempDir())
 	svc := NewBugService(staleBugUpdateRepo{repo}, NewEntityService(wf), nil, nil, nil, nil, "", nil)

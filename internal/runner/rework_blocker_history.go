@@ -6,17 +6,13 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
-	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
-// GateResultHistoryReader joins persisted finding notes to their immutable
-// worker result sidecars. Note metadata supplies the entity, gate and run ID;
-// the validated GateResult sidecar remains the source of blocker identities.
+// GateResultHistoryReader reads persisted GateResult summary and finding notes
+// directly from SQLite entity_notes.
 type GateResultHistoryReader struct {
-	Notes       gatepersist.NoteReader
-	ProjectRoot string
+	Notes gatepersist.NoteReader
 }
 
 type gateSummaryNote struct {
@@ -25,6 +21,16 @@ type gateSummaryNote struct {
 	RecordKind string `json:"record_kind"`
 	Role       string `json:"role"`
 	OutcomeKey string `json:"outcome_key"`
+}
+
+type gateFindingNote struct {
+	RunID       string `json:"run_id"`
+	Gate        string `json:"gate"`
+	RecordKind  string `json:"record_kind"`
+	Severity    string `json:"severity"`
+	ClassKey    string `json:"class_key"`
+	Fingerprint string `json:"fingerprint"`
+	Disposition string `json:"disposition"`
 }
 
 func gateSummaryMetadata(note *models.EntityNote, gate string) (gateSummaryNote, bool, error) {
@@ -54,31 +60,67 @@ func decodeGateSummary(note *models.EntityNote) (gateSummaryNote, bool, error) {
 	return metadata, true, nil
 }
 
-func readGateBlockerSet(projectRoot, runID string) (map[string]struct{}, error) {
-	dir, err := gaterun.RunDir(projectRoot, runID)
-	if err != nil {
-		return nil, fmt.Errorf("resolve persisted blocker run: %w", err)
+// decodeGateFinding decodes a persisted review-finding note. Undecodable
+// metadata or findings missing run identity, severity, or disposition fail closed.
+func decodeGateFinding(note *models.EntityNote) (gateFindingNote, bool, error) {
+	if note == nil || note.Metadata == nil {
+		return gateFindingNote{}, false, nil
 	}
-	data, exists, err := gaterun.ReadResult(dir)
-	if err != nil || !exists {
-		if err == nil {
-			err = fmt.Errorf("result sidecar is missing")
+	var metadata gateFindingNote
+	if err := json.Unmarshal([]byte(*note.Metadata), &metadata); err != nil {
+		return gateFindingNote{}, false, fmt.Errorf("decode persisted blocker metadata: %w", err)
+	}
+	if metadata.RecordKind != "finding" {
+		return gateFindingNote{}, false, nil
+	}
+	if metadata.RunID == "" || metadata.Severity == "" || metadata.Disposition == "" {
+		return gateFindingNote{}, false, fmt.Errorf("persisted finding note %d has no run identity, severity or disposition", note.ID)
+	}
+	return metadata, true, nil
+}
+
+// collectRunBlockers builds each run's open blocker set from persisted finding
+// notes after the active resume marker. Only findings with disposition=="open"
+// and IsBlockingSeverity(severity) enter the blocker set; non-blockers are excluded.
+func collectRunBlockers(notes []*models.EntityNote, after int64) (map[string]map[string]struct{}, error) {
+	byRun := make(map[string]map[string]struct{})
+	for _, note := range notes {
+		if noteID(note) <= after {
+			continue
 		}
-		return nil, fmt.Errorf("read persisted blocker run %s: %w", runID, err)
+		finding, include, err := decodeGateFinding(note)
+		if err != nil {
+			return nil, err
+		}
+		if !include {
+			continue
+		}
+		if finding.Disposition != string(gateresult.DispositionOpen) || !gateresult.IsBlockingSeverity(finding.Severity) {
+			continue
+		}
+		identity := findingBlockerIdentity(finding.Fingerprint, finding.ClassKey)
+		if identity == "" {
+			return nil, fmt.Errorf("persisted finding note %d has no stable blocker identity", note.ID)
+		}
+		set := byRun[finding.RunID]
+		if set == nil {
+			set = make(map[string]struct{})
+			byRun[finding.RunID] = set
+		}
+		set[identity] = struct{}{}
 	}
-	envelope, err := workercontrol.Decode(data)
-	if err != nil {
-		return nil, fmt.Errorf("decode persisted blocker run %s: %w", runID, err)
+	return byRun, nil
+}
+
+func findingBlockerIdentity(fingerprint, classKey string) string {
+	if fingerprint != "" {
+		return fingerprint
 	}
-	result, err := gateresult.Decode(envelope.GateResult)
-	if err != nil {
-		return nil, fmt.Errorf("decode persisted GateResult %s: %w", runID, err)
-	}
-	set, err := openGateBlockerSet(result)
-	if err != nil {
-		return nil, fmt.Errorf("persisted GateResult %s has unknown blocker identity: %w", runID, err)
-	}
-	return set, nil
+	return classKey
+}
+
+func gateFindingBlockerIdentity(finding gateresult.Finding) string {
+	return findingBlockerIdentity(finding.Fingerprint, finding.ClassKey)
 }
 
 func openGateBlockerSet(result *gateresult.GateResult) (map[string]struct{}, error) {
@@ -87,7 +129,7 @@ func openGateBlockerSet(result *gateresult.GateResult) (map[string]struct{}, err
 		return nil, fmt.Errorf("GateResult is missing")
 	}
 	for _, finding := range result.Findings {
-		if finding.Disposition != gateresult.DispositionOpen {
+		if finding.Disposition != gateresult.DispositionOpen || !gateresult.IsBlockingSeverity(finding.Severity) {
 			continue
 		}
 		identity := gateFindingBlockerIdentity(finding)
@@ -99,8 +141,9 @@ func openGateBlockerSet(result *gateresult.GateResult) (map[string]struct{}, err
 	return set, nil
 }
 
-// reworkHistoryMadeProgress accepts only a strict subset of the immediately
-// prior blocker set and rejects any identity cleared by an earlier result.
+// ReworkHistoryMadeProgress accepts only a strict subset of the immediately
+// prior blocker set and rejects any blocker identity cleared by an earlier
+// result and subsequently reopened.
 func ReworkHistoryMadeProgress(history []map[string]struct{}) bool {
 	if len(history) < 2 {
 		return true
@@ -113,25 +156,9 @@ func ReworkHistoryMadeProgress(history []map[string]struct{}) bool {
 		if _, existed := previous[identity]; !existed {
 			return false
 		}
-		if clearedEarlier(history, identity) {
+		if reopened(history[:len(history)-1], identity) {
 			return false
 		}
 	}
 	return true
-}
-
-// clearedEarlier reports whether identity was open in an earlier result while
-// some intermediate result before the latest pair did not carry it.
-func clearedEarlier(history []map[string]struct{}, identity string) bool {
-	for _, earlier := range history[:len(history)-2] {
-		if _, existed := earlier[identity]; !existed {
-			continue
-		}
-		for _, middle := range history[1 : len(history)-1] {
-			if _, present := middle[identity]; !present {
-				return true
-			}
-		}
-	}
-	return false
 }

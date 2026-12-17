@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
@@ -18,9 +20,8 @@ import (
 
 const b108RejectRemovalGit = `#!/bin/sh
 set -eu
-if [ "${1:-}" = worktree ] && [ "${2:-}" = remove ] &&
-   [ "${3:-}" = --force ] && [ -s "$B119_LAUNCH_DIR/cwd" ]; then
-    printf '%s\n' "$4" >> "$B119_LAUNCH_DIR/removals"
+if [ "${1:-}" = worktree ] && [ "${2:-}" = remove ] && [ -s "$B119_LAUNCH_DIR/cwd" ]; then
+    printf '%s\n' "$3" >> "$B119_LAUNCH_DIR/removals"
     printf '%s\n' 'fixture removal refused' >&2
     exit 37
 fi
@@ -88,8 +89,7 @@ func assertB108CheckoutRestored(t *testing.T, c b119CLI) string {
 	require.Equal(t, researchrig.ValidReport, readB119Artifact(t, worker, c.report))
 	removals := strings.Split(strings.TrimSuffix(readB119Artifact(t, c.recorder, "removals"), "\n"), "\n")
 	require.Len(t, removals, 1)
-	require.Contains(t, removals[0], ".shark-reap-")
-	require.NoDirExists(t, removals[0])
+	require.Equal(t, worker, removals[0])
 	git := exec.Command("git", "worktree", "list", "--porcelain")
 	git.Dir = c.dir
 	list, err := git.Output()
@@ -119,10 +119,8 @@ func b108OnlyLivenessRunID(t *testing.T, root string) string {
 
 func assertB108WritableCleanupWarning(t *testing.T, stderr, worker, runID string) {
 	t.Helper()
-	want := "warning: keeping checkout " + worker + ": git worktree remove: exit status 37: fixture removal refused\n"
+	want := "warning: failed to remove worktree " + worker + ": git worktree remove failed: exit status 37\noutput: fixture removal refused\n"
 	require.Equal(t, 1, strings.Count(stderr, want), "%s", stderr)
-	require.Equal(t, 1, strings.Count(stderr, "warning: keeping checkout "), "%s", stderr)
-	require.NotContains(t, stderr, "warning: failed to remove worktree")
 	start := strings.Index(stderr, `"msg":"run.start"`)
 	warning := strings.Index(stderr, want)
 	end := strings.Index(stderr, `"msg":"run.end"`)
@@ -132,6 +130,24 @@ func assertB108WritableCleanupWarning(t *testing.T, stderr, worker, runID string
 	startEvent := b108FindEvent(t, stderr, "run.start", researchrig.Key)
 	require.Equal(t, true, startEvent["worktree"])
 	require.Equal(t, runID, startEvent["run_id"])
+}
+
+func b108CommandWithRejectingStderr(t *testing.T, c b119CLI, cliArgs ...string) []byte {
+	t.Helper()
+	broken, err := os.OpenFile(os.DevNull, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	defer broken.Close()
+	_, err = broken.Write([]byte("verify sink rejection"))
+	require.Error(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	args := append([]string{"--db", c.dbPath, "--json"}, cliArgs...)
+	cmd := exec.CommandContext(ctx, c.binary, args...)
+	cmd.Dir, cmd.Stderr = c.dir, broken
+	out, err := cmd.Output()
+	require.NoError(t, ctx.Err())
+	require.NoError(t, err, "%s", out)
+	return out
 }
 
 func b108DecodeRunResult(t *testing.T, out []byte) runner.RunResult {

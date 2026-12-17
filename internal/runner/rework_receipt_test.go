@@ -8,8 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,60 +30,6 @@ func (rig *reworkRig) capture(name, kind string, value any) string {
 	pointer := ".shark/runs/capture/" + name
 	reworkWrite(rig.t, rig.repo, pointer, string(data))
 	return fmt.Sprintf(`{"kind":%q,"pointer":%q,"summary":"sha256:%x"}`, kind, pointer, sha256.Sum256(data))
-}
-
-// reportOnlyCapture is one code review capture. Every receipt differs from
-// capture to capture while the finding it reports stays the same.
-func (rig *reworkRig) reportOnlyCapture(visit int) []string {
-	head := reworkGit(rig.t, rig.repo, "rev-parse", "HEAD")
-	identity := bugReviewIdentity{head, "tree", "diff", "plan"}
-	scope := bugCandidateScope{
-		RuntimeProject: ".", CandidateCommit: head, CandidateTree: "tree", DiffSHA256: "diff",
-		RepairPlanSHA256: "plan", ChangedFiles: reviewGitPaths{"source.txt"}, ProjectRoot: fmt.Sprintf("/tmp/capture-%d", visit),
-	}
-	decision := bugReviewDecision{FindingID: "F-1", File: "source.txt", Line: 1, Rule: "STYLE", Summary: "s", Diagnosis: "d", Severity: "nit", Disposition: "report-only", Reason: fmt.Sprintf("capture %d", visit)}
-	file := func(name string) string { return fmt.Sprintf("%d-%s.json", visit, name) }
-	return []string{
-		rig.capture(file("scope"), "bug_review_scope", scope),
-		rig.capture(file("decisions"), "bug_review_decisions", bugReviewDecisions{CandidateIdentity: identity, ReviewedFiles: reviewGitPaths{"source.txt"}, Findings: []bugReviewDecision{decision}}),
-		rig.capture(file("report"), "bug_review_report", map[string]int{"generated_at": visit}),
-		rig.capture(file("angles"), "bug_review_angles", map[string]bugAngle{"a": {ReviewContractVersion: visit, ReviewedFiles: reviewGitPaths{"source.txt"}}}),
-		rig.capture(file("impacts"), "bug_review_material_impacts", visit),
-		rig.capture(file("dispositions"), "bug_review_material_dispositions", visit),
-	}
-}
-
-// observationDigests reads what the production observer attached under each
-// stage run of this test run.
-func (rig *reworkRig) observationDigests() []string {
-	paths, err := filepath.Glob(filepath.Join(rig.repo, ".shark", "runs", "run-b092-*", "parent-triage-observation.json"))
-	require.NoError(rig.t, err)
-	var digests []string
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		require.NoError(rig.t, err)
-		digests = append(digests, fmt.Sprintf("%x", sha256.Sum256(data)))
-	}
-	return digests
-}
-
-func TestB092_C20_ObservedCodeReviewRepeatPauses(t *testing.T) {
-	rig := newReworkRig(t, "bug", "code_review")
-	rig.reply = func(status string, visit int) string {
-		if status != "code_review" {
-			return rig.render(status, "pass", "done")
-		}
-		return reworkEnvelope("fail", "gate finding", rig.reportOnlyCapture(visit)...)
-	}
-
-	result := rig.run()
-
-	assert.Equal(t, "paused", result.Outcome, "run error: %s", result.Error)
-	assert.Equal(t, "development", result.FinalStatus)
-	assert.Equal(t, []string{"code_review", "development", "code_review"}, rig.statuses())
-	digests := rig.observationDigests()
-	require.Len(t, digests, 2, "the production observer ran under two stage run IDs")
-	assert.NotEqual(t, digests[0], digests[1])
 }
 
 // A QA rework carries the accepted code review's receipts, which change with

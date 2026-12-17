@@ -45,9 +45,9 @@ func TestB103_A10_InvalidStatusNeverSentToClient(t *testing.T) {
 
 func TestB103_A8_ResearchPathsKeepDiagnosticsPrivate(t *testing.T) {
 	for _, level := range []string{"epic", "feature"} {
-		for _, malformed := range []bool{false, true} {
+		t.Run(level+"/outside", func(t *testing.T) {
 			for _, absolute := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/malformed=%t/absolute=%t", level, malformed, absolute), func(t *testing.T) {
+				t.Run(fmt.Sprintf("absolute=%t", absolute), func(t *testing.T) {
 					base := t.TempDir()
 					root := filepath.Join(base, "project")
 					require.NoError(t, os.Mkdir(root, 0700))
@@ -59,27 +59,31 @@ func TestB103_A8_ResearchPathsKeepDiagnosticsPrivate(t *testing.T) {
 						path = string(filepath.Separator) + path
 					}
 					rig.file = &path
-					actual, err := research.ArtifactPaths(root, mustResearchEntity(t, rig))
-					require.NoError(t, err)
-					relative, err := filepath.Rel(root, actual.Report)
-					require.NoError(t, err)
-					require.False(t, filepath.IsLocal(relative))
-					if malformed {
-						require.NoError(t, os.WriteFile(actual.Report, []byte("---\nresearch_schema: 2\nrigor: PRIVATE-B103-REASON\ncategories: [backend]\nrelated_work: false\n---\n"), 0600))
-					}
-					err = rig.pass(context.Background(), root, researchPasses()[level])
+					err := rig.pass(context.Background(), root, researchPasses()[level])
 					rejected := requireRejected(t, err)
 					assert.Equal(t, researchMessage, rejected.ClientMessage)
 					assert.NotContains(t, rejected.ClientMessage, "PRIVATE-B103")
-					if malformed {
-						assert.Contains(t, err.Error(), "PRIVATE-B103-REASON")
-					} else {
-						assert.Contains(t, err.Error(), "PRIVATE-B103-OUTSIDE")
-					}
+					assert.Contains(t, err.Error(), "PRIVATE-B103-OUTSIDE")
 					rig.requireNoWrite(t)
 				})
 			}
-		}
+		})
+		t.Run(level+"/malformed_inside", func(t *testing.T) {
+			root := t.TempDir()
+			rig := newResearchRig(researchPasses()[level])
+			path := filepath.Join("docs", "plan", "entity.md")
+			rig.file = &path
+			actual, err := research.ArtifactPaths(root, mustResearchEntity(t, rig))
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Dir(actual.Report), 0700))
+			require.NoError(t, os.WriteFile(actual.Report, []byte("---\nresearch_schema: 2\nrigor: PRIVATE-B103-REASON\ncategories: [backend]\nrelated_work: false\n---\n"), 0600))
+			err = rig.pass(context.Background(), root, researchPasses()[level])
+			rejected := requireRejected(t, err)
+			assert.Equal(t, researchMessage, rejected.ClientMessage)
+			assert.NotContains(t, rejected.ClientMessage, "PRIVATE-B103")
+			assert.Contains(t, err.Error(), "PRIVATE-B103-REASON")
+			rig.requireNoWrite(t)
+		})
 	}
 }
 
@@ -98,7 +102,7 @@ func TestB103_A10_HistoryMarkersNeverSentToClient(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newParkedFixture(shippedRoot(), workflow.LevelBug, "research", "blocked")
 			f.reader.past = []*models.EntityHistory{resumeRow(1, tc.from, tc.to)}
-			err := f.exit("repair_plan", TransitionOptions{})
+			err := f.exit("development", TransitionOptions{})
 			marked := requireRejected(t, err)
 			require.ErrorIs(t, err, ErrParkingResumeUnresolved)
 			assert.Contains(t, err.Error(), tc.marker)

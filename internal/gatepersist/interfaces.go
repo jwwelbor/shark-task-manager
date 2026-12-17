@@ -2,11 +2,29 @@ package gatepersist
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
+
+// TxBeginner starts a database transaction for Coordinator.Persist.
+type TxBeginner interface {
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+}
+
+// NoteTxWriter writes notes inside a caller-owned transaction and returns an
+// optional post-commit callback (e.g. FTS5 indexing) to run after Commit.
+type NoteTxWriter interface {
+	AddNoteForSessionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, noteType, content, createdBy, metadata, sessionID string, ttl time.Duration) (*models.EntityNote, func(), error)
+	AddNoteWithMetadataWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, noteType, content, createdBy, metadata string) (*models.EntityNote, func(), error)
+}
+
+// NoteTxReader reads entity notes inside a caller-owned transaction.
+type NoteTxReader interface {
+	ListNotesWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey string, noteTypes []string) ([]*models.EntityNote, error)
+}
 
 // NoteWriter creates one typed, metadata-bearing note on an entity. Its
 // signature matches *services.NoteService.AddNoteWithMetadata exactly, so
@@ -76,6 +94,7 @@ type TransitionGuard struct {
 	FromStatus        string
 	Outcome           string
 	AdmissionVerified bool
+	ResearchRoot      string
 }
 
 // Transitioner applies a workflow status transition to one entity, recording
@@ -122,6 +141,33 @@ type StatusReader interface {
 // MUST go through IdentityResolver rather than key-string comparison alone.
 type IdentityResolver interface {
 	ResolveEntityID(ctx context.Context, entityType models.EntityType, entityKey string) (int64, error)
+}
+
+// RoutedReworkTxTransitioner applies review kickbacks inside a caller-owned
+// transaction, returning post-commit callbacks (e.g. FTS5 indexing).
+type RoutedReworkTxTransitioner interface {
+	TransitionReviewReworkWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, outcomeKey, targetAssertion, reason, agent string, parent services.ParentLeaseAuthority) (fromStatus string, transitioned bool, postCommit []func(), err error)
+}
+
+// TransitionerTx applies the main-entity status transition inside a
+// caller-owned transaction, returning post-commit callbacks.
+type TransitionerTx interface {
+	TransitionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, targetStatus, reason, agent string, guard TransitionGuard) (fromStatus string, transitioned bool, postCommit []func(), err error)
+}
+
+// IdentityTxResolver resolves an entity ID inside a caller-owned transaction.
+type IdentityTxResolver interface {
+	ResolveEntityIDWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey string) (int64, error)
+}
+
+// StatusTxReader reads an entity's alias-normalized current status inside tx.
+type StatusTxReader interface {
+	CurrentStatusWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey string) (string, error)
+}
+
+// ClaimTxVerifier verifies claim ownership inside a caller-owned transaction.
+type ClaimTxVerifier interface {
+	VerifySessionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, sessionID string) error
 }
 
 // ClaimVerifier re-verifies that Request.Session.ID still names the ACTIVE

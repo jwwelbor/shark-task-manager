@@ -46,7 +46,6 @@ func (r *b100WriteRecorder) GetNextStatus(_ context.Context, key string) (*servi
 
 func b100ParkingCache(t *testing.T, status, internalAction string, parkingStatus string) (*nextAdapterCache, *b100WriteRecorder) {
 	t.Helper()
-	stubNoEpicIntegrationCapture(t)
 	original := nextIsParkingStatus
 	t.Cleanup(func() { nextIsParkingStatus = original })
 	nextIsParkingStatus = func(_, s string) bool { return s == parkingStatus }

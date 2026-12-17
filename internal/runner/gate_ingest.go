@@ -25,7 +25,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
@@ -52,6 +51,7 @@ type GateIngestRequest struct {
 	ProjectRoot string
 	// WorkingDir is selected by the parent dispatcher, never by worker output.
 	WorkingDir   string
+	EvidenceRoot string
 	RunID        string
 	EntityKey    string
 	EntityType   models.EntityType
@@ -106,6 +106,128 @@ type GateIngestResult struct {
 	Status *gaterun.StatusProjection
 }
 
+// ResearchSelection identifies a parent-selected checkout root for a non-bug
+// structured result.
+type ResearchSelection struct {
+	ResearchRoot string
+	Gated        bool
+}
+
+// IngestSelectedGateResult resolves any checkout-scoped research root for a
+// non-bug run and delegates to IngestGateResult.
+func IngestSelectedGateResult(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (*GateIngestResult, error) {
+	if req.EntityType == models.EntityTypeBug {
+		return IngestGateResult(ctx, req)
+	}
+	resolved, err := resolveSelectedEvidenceRoot(ctx, req, sel)
+	if err != nil {
+		return nil, fmt.Errorf("gate ingestion: %w", err)
+	}
+	req.EvidenceRoot = resolved
+	return IngestGateResult(ctx, req)
+}
+
+func resolveSelectedEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (string, error) {
+	if err := gaterun.ValidateRunID(req.RunID); err != nil {
+		return "", fmt.Errorf("validate run id %q: %w", req.RunID, err)
+	}
+	if req.Coordinator != nil && req.Coordinator.NoteReader != nil {
+		notes, err := req.Coordinator.NoteReader.ListNotes(ctx, req.EntityType, req.EntityKey, []string{"review"})
+		if err != nil {
+			return "", fmt.Errorf("read review notes for %s: %w", req.RunID, err)
+		}
+		summary, exists, err := gatepersist.FindRunSummaryNote(notes, req.RunID)
+		if err != nil {
+			return "", fmt.Errorf("read run summary for %s: %w", req.RunID, err)
+		}
+		if exists {
+			return verifyReplayEvidenceRoot(ctx, req, sel, summary.EvidenceRoot)
+		}
+	}
+	return freshEvidenceRoot(ctx, req, sel)
+}
+
+func verifyReplayEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection, storedEvidenceRoot string) (string, error) {
+	if sel.ResearchRoot != "" {
+		return matchExplicitEvidenceRoot(req, sel.ResearchRoot, storedEvidenceRoot)
+	}
+	if req.WorkingDir == "" || (!sel.Gated && storedEvidenceRoot == "") {
+		return storedEvidenceRoot, nil
+	}
+	return matchWorkingDirEvidenceRoot(ctx, req, storedEvidenceRoot)
+}
+
+func matchExplicitEvidenceRoot(req GateIngestRequest, selected, stored string) (string, error) {
+	want, err := nonParentEvidenceRoot(req.ProjectRoot, selected)
+	if err != nil {
+		return "", err
+	}
+	if stored != want {
+		return "", fmt.Errorf("selected checkout conflicts with the checkout run %s is bound to", req.RunID)
+	}
+	return stored, nil
+}
+
+func matchWorkingDirEvidenceRoot(ctx context.Context, req GateIngestRequest, stored string) (string, error) {
+	project, isParent, err := resolveCheckoutProject(ctx, req.ProjectRoot, req.WorkingDir)
+	if err != nil {
+		return "", err
+	}
+	if stored == "" {
+		if !isParent {
+			return "", fmt.Errorf("run %s is bound to the parent project; a selected checkout cannot be attached to it", req.RunID)
+		}
+		return "", nil
+	}
+	if isParent || project != stored {
+		return "", fmt.Errorf("selected checkout conflicts with the checkout run %s is bound to", req.RunID)
+	}
+	return stored, nil
+}
+
+func freshEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (string, error) {
+	if sel.ResearchRoot != "" {
+		return nonParentEvidenceRoot(req.ProjectRoot, sel.ResearchRoot)
+	}
+	if !sel.Gated || req.WorkingDir == "" {
+		return "", nil
+	}
+	project, isParent, err := resolveCheckoutProject(ctx, req.ProjectRoot, req.WorkingDir)
+	if err != nil || isParent {
+		return "", err
+	}
+	return project, nil
+}
+
+func nonParentEvidenceRoot(parentProject, selected string) (string, error) {
+	if parentProject == "" {
+		return selected, nil
+	}
+	parent, err := canonicalBugProject(parentProject)
+	if err != nil {
+		return "", fmt.Errorf("resolve parent project: %w", err)
+	}
+	if selected == parent {
+		return "", nil
+	}
+	return selected, nil
+}
+
+func resolveCheckoutProject(ctx context.Context, parentProject, workingDir string) (string, bool, error) {
+	if err := ValidateBugWorkingDir(ctx, parentProject, workingDir); err != nil {
+		return "", false, fmt.Errorf("research working directory: %w", err)
+	}
+	project, err := BugWorktreeProjectRoot(ctx, parentProject, workingDir)
+	if err != nil {
+		return "", false, fmt.Errorf("research working directory: %w", err)
+	}
+	parent, err := canonicalBugProject(parentProject)
+	if err != nil {
+		return "", false, fmt.Errorf("resolve parent project: %w", err)
+	}
+	return project, project == parent, nil
+}
+
 // IngestGateResult is the one exported ingestion boundary both execution
 // paths call (REQ-F-005). It fails closed — returning an error with no
 // coordinator call and no transition — on any envelope/payload/role/outcome
@@ -121,11 +243,7 @@ func IngestGateResult(ctx context.Context, req GateIngestRequest) (*GateIngestRe
 	if err != nil {
 		return nil, err
 	}
-	req, env, result, role, target, err = enforceBugDevelopmentFileCheck(ctx, req, env, result, role, target)
-	if err != nil {
-		return nil, err
-	}
-	roots, err := resolveGateRoots(ctx, req, role)
+	roots, err := resolveGateRoots(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -142,12 +260,31 @@ func IngestGateResult(ctx context.Context, req GateIngestRequest) (*GateIngestRe
 	}); ok {
 		persisted.ToStatus = normalizer.NormalizeStatus(req.EntityType, persisted.ToStatus)
 	}
-	out := &GateIngestResult{Result: persisted, OutcomeKey: env.RecommendedOutcome, Role: role}
-	if state, exists, stateErr := gaterun.LoadOperationState(roots.runDir); stateErr == nil && exists {
-		projection := gaterun.ProjectStatus(state, time.Now())
-		out.Status = &projection
+	out := &GateIngestResult{
+		Result:     persisted,
+		OutcomeKey: env.RecommendedOutcome,
+		Role:       role,
+		Status:     projectGateStatus(req, persisted),
 	}
 	return out, nil
+}
+
+func projectGateStatus(req GateIngestRequest, persisted *gatepersist.Result) *gaterun.StatusProjection {
+	retState := gaterun.RetirementPending
+	if req.RetirementConfirmed {
+		retState = gaterun.RetirementRetired
+	}
+	pState := gaterun.PersistenceStateComplete
+	if persisted.TransitionApplied {
+		pState = gaterun.PersistenceStateTransitioned
+	}
+	return &gaterun.StatusProjection{
+		RunID:            req.RunID,
+		EntityKey:        req.EntityKey,
+		PersistenceState: pState,
+		RetirementState:  retState,
+		CompletedCount:   len(persisted.CompletedSuboperations),
+	}
 }
 
 // marshalEvidence encodes the outer envelope's common EvidenceRef collection
@@ -161,26 +298,9 @@ func marshalEvidence(evidence []workercontrol.EvidenceRef) ([]byte, error) {
 	return json.Marshal(evidence)
 }
 
-// The worker can cite an observation at QA only as a reference to an
-// independently verified applied review. It cannot create a new observation.
-func validateWorkerHandoff(req GateIngestRequest, role gateresult.OutcomeRole, result *gateresult.GateResult, refs []workercontrol.EvidenceRef) error {
+func validateWorkerHandoff(req GateIngestRequest, role gateresult.OutcomeRole, result *gateresult.GateResult) error {
 	if err := gateresult.ValidateRole(role, result, req.EntityKey); err != nil {
 		return fmt.Errorf("gate ingestion: validate gate_result against outcome role %q: %w", role, err)
 	}
-	if !hasBugEvidence(refs, "bug_parent_triage_observation") {
-		return nil
-	}
-	if req.EntityType == models.EntityTypeBug {
-		switch req.Gate {
-		case "code_review":
-			if req.ParentObservationInjected {
-				return nil
-			}
-		case "qa":
-			if !req.ParentObservationInjected && req.Coordinator.Admission != nil {
-				return nil
-			}
-		}
-	}
-	return fmt.Errorf("worker envelope cannot supply parent triage observation outside verified QA replay")
+	return nil
 }

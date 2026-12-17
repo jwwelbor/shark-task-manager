@@ -1,13 +1,18 @@
 package commands
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 
-	"github.com/jwwelbor/shark-task-manager/internal/auth/maintainer"
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/spf13/cobra"
@@ -18,9 +23,9 @@ import (
 // real service.
 type tagServiceIface interface {
 	ListTags(ctx context.Context) ([]*models.Tag, error)
-	AddTag(ctx context.Context, name, providedPass string) (*models.Tag, error)
-	RemoveTag(ctx context.Context, name string, force bool, providedPass string) error
-	RenameTag(ctx context.Context, oldName, newName, providedPass string) (*models.Tag, error)
+	AddTag(ctx context.Context, name string) (*models.Tag, error)
+	RemoveTag(ctx context.Context, name string, force bool) error
+	RenameTag(ctx context.Context, oldName, newName string) (*models.Tag, error)
 }
 
 // ---------------------------------------------------------------------------
@@ -34,12 +39,8 @@ var tagsCmd = &cobra.Command{
 	Long: `Commands for managing the managed tag vocabulary.
 
 Tags are registered names (lowercase, alphanumeric, hyphens) that can be
-applied to epics, features, and tasks. The vocabulary is maintained by
-maintainer-authorized commands.
-
-Mutating commands (add, rm, rename) require the maintainer password either
-via the --pass flag or a live authorization cache (run
-'shark admin maintainer set-password' to configure the password).`,
+applied to epics, features, and tasks. Destructive vocabulary changes (rm,
+rename) require --yes or --force confirmation when run non-interactively.`,
 }
 
 func init() {
@@ -82,9 +83,7 @@ func newTagsListCmd(svc tagServiceIface) *cobra.Command {
 				for i, t := range tags {
 					items[i] = tagJSON{Name: t.Name}
 				}
-				data, _ := json.Marshal(items)
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data)
-				return nil
+				return writeTagsJSON(cmd.OutOrStdout(), items)
 			}
 
 			// Plain text
@@ -106,36 +105,22 @@ func newTagsListCmd(svc tagServiceIface) *cobra.Command {
 
 // newTagsAddCmd constructs the "shark tags add <name>" command.
 func newTagsAddCmd(svc tagServiceIface) *cobra.Command {
-	var flagPass string
-
 	cmd := &cobra.Command{
 		Use:   "add <name>",
 		Short: "Add a tag to the vocabulary",
 		Long: `Add a new tag name to the managed vocabulary.
 
 The name is normalized (lowercased, trimmed) before creation. Tag names must
-match ^[a-z0-9][a-z0-9-]{0,63}$ — lowercase letters, digits, and hyphens only.
-
-Requires maintainer authorization via --pass or a live cache entry.`,
+match ^[a-z0-9][a-z0-9-]{0,63}$ — lowercase letters, digits, and hyphens only.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			s := resolveTagService(svc)
 
-			tag, err := s.AddTag(cmd.Context(), name, flagPass)
+			tag, err := s.AddTag(cmd.Context(), name)
 			if err != nil {
 				code, exitCode := tagsErrorCode(err)
 				writeTagsError(cmd, code, err.Error())
-				// For UnauthorizedError, optionally print hint on a second line
-				var unauth *maintainer.UnauthorizedError
-				if errors.As(err, &unauth) {
-					if hint := unauth.UserHint(); hint != "" {
-						jsonMode := cmd.Flags().Changed("json") || cli.GlobalConfig.JSON
-						if !jsonMode {
-							fmt.Fprintln(cmd.ErrOrStderr(), hint)
-						}
-					}
-				}
 				return fmt.Errorf("exit code %d: %w", exitCode, err)
 			}
 
@@ -144,16 +129,13 @@ Requires maintainer authorization via --pass or a live cache entry.`,
 				type addJSON struct {
 					Name string `json:"name"`
 				}
-				data, _ := json.Marshal(addJSON{Name: tag.Name})
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data)
-				return nil
+				return writeTagsJSON(cmd.OutOrStdout(), addJSON{Name: tag.Name})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Added tag %s\n", tag.Name)
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVar(&flagPass, "pass", "", "Maintainer password (optional if cache is live)")
 	return cmd
 }
 
@@ -164,7 +146,7 @@ Requires maintainer authorization via --pass or a live cache entry.`,
 // newTagsRmCmd constructs the "shark tags rm <name>" command.
 func newTagsRmCmd(svc tagServiceIface) *cobra.Command {
 	var (
-		flagPass  string
+		flagYes   bool
 		flagForce bool
 	)
 
@@ -175,15 +157,16 @@ func newTagsRmCmd(svc tagServiceIface) *cobra.Command {
 
 If the tag is still attached to entities, the command fails with an error
 message showing the usage count. Use --force to remove the tag and all its
-entity associations.
-
-Requires maintainer authorization via --pass or a live cache entry.`,
+entity associations. Requires --yes or --force when run non-interactively.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if err := confirmTagAction(cmd, flagYes, flagForce, fmt.Sprintf("remove tag %q", name)); err != nil {
+				return err
+			}
 			s := resolveTagService(svc)
 
-			err := s.RemoveTag(cmd.Context(), name, flagForce, flagPass)
+			err := s.RemoveTag(cmd.Context(), name, flagForce)
 			if err != nil {
 				return handleVocabularyErrorWithSnippet(cmd, s, name, err)
 			}
@@ -194,16 +177,14 @@ Requires maintainer authorization via --pass or a live cache entry.`,
 					Name    string `json:"name"`
 					Removed bool   `json:"removed"`
 				}
-				data, _ := json.Marshal(rmJSON{Name: name, Removed: true})
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data)
-				return nil
+				return writeTagsJSON(cmd.OutOrStdout(), rmJSON{Name: name, Removed: true})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Removed tag %s\n", name)
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVar(&flagPass, "pass", "", "Maintainer password (optional if cache is live)")
+	cmd.Flags().BoolVar(&flagYes, "yes", false, "Confirm removal without prompting")
 	cmd.Flags().BoolVar(&flagForce, "force", false, "Force removal even if tag is in use by entities")
 	return cmd
 }
@@ -214,7 +195,10 @@ Requires maintainer authorization via --pass or a live cache entry.`,
 
 // newTagsRenameCmd constructs the "shark tags rename <old> <new>" command.
 func newTagsRenameCmd(svc tagServiceIface) *cobra.Command {
-	var flagPass string
+	var (
+		flagYes   bool
+		flagForce bool
+	)
 
 	cmd := &cobra.Command{
 		Use:   "rename <old> <new>",
@@ -223,15 +207,16 @@ func newTagsRenameCmd(svc tagServiceIface) *cobra.Command {
 
 The rename is atomic — entity associations are preserved and point to the
 renamed tag. If the new name already exists, the command fails with a
-conflict error.
-
-Requires maintainer authorization via --pass or a live cache entry.`,
+conflict error. Requires --yes or --force when run non-interactively.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			oldName, newName := args[0], args[1]
+			if err := confirmTagAction(cmd, flagYes, flagForce, fmt.Sprintf("rename tag %q to %q", oldName, newName)); err != nil {
+				return err
+			}
 			s := resolveTagService(svc)
 
-			tag, err := s.RenameTag(cmd.Context(), oldName, newName, flagPass)
+			tag, err := s.RenameTag(cmd.Context(), oldName, newName)
 			if err != nil {
 				return handleVocabularyErrorWithSnippet(cmd, s, oldName, err)
 			}
@@ -242,17 +227,64 @@ Requires maintainer authorization via --pass or a live cache entry.`,
 					Old string `json:"old"`
 					New string `json:"new"`
 				}
-				data, _ := json.Marshal(renameJSON{Old: oldName, New: tag.Name})
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data)
-				return nil
+				return writeTagsJSON(cmd.OutOrStdout(), renameJSON{Old: oldName, New: tag.Name})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Renamed %s to %s\n", oldName, tag.Name)
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVar(&flagPass, "pass", "", "Maintainer password (optional if cache is live)")
+	cmd.Flags().BoolVar(&flagYes, "yes", false, "Confirm rename without prompting")
+	cmd.Flags().BoolVar(&flagForce, "force", false, "Confirm rename without prompting")
 	return cmd
+}
+
+var tagInteractiveModeFn = func(cmd *cobra.Command) bool {
+	if f, ok := cmd.InOrStdin().(*os.File); ok {
+		fi, err := f.Stat()
+		if err != nil {
+			return false
+		}
+		return (fi.Mode() & os.ModeCharDevice) != 0
+	}
+	if root, err := cli.FindProjectRoot(); err == nil && root != "" {
+		if cfg, err := config.NewManager(filepath.Join(root, ".sharkconfig.json")).Load(); err == nil {
+			return cfg.IsInteractiveModeEnabled()
+		}
+	}
+	return false
+}
+
+func confirmTagAction(cmd *cobra.Command, yes, force bool, action string) error {
+	if yes || force {
+		return nil
+	}
+	jsonMode := cmd.Flags().Changed("json") || cli.GlobalConfig.JSON
+	if jsonMode || !tagInteractiveModeFn(cmd) {
+		msg := fmt.Sprintf("confirmation required to %s; pass --yes or --force", action)
+		writeTagsError(cmd, "confirmation_required", msg)
+		return fmt.Errorf("exit code 3: %s", msg)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Confirm %s? [y/N] ", action)
+	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		writeTagsError(cmd, "io_error", fmt.Sprintf("read confirmation input: %v", err))
+		return fmt.Errorf("exit code 2: read confirmation input: %w", err)
+	}
+	if ans := strings.ToLower(strings.TrimSpace(line)); ans == "y" || ans == "yes" {
+		return nil
+	}
+	writeTagsError(cmd, "cancelled", "cancelled")
+	return fmt.Errorf("exit code 3: cancelled")
+}
+
+func writeTagsJSON(w io.Writer, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("marshal tags JSON: %w", err)
+	}
+	_, err = fmt.Fprintf(w, "%s\n", data)
+	return err
 }
 
 // tagsErrorCode maps a service error to (jsonCode, exitCode).
@@ -260,11 +292,6 @@ func tagsErrorCode(err error) (string, int) {
 	var notFound *services.NotFoundError
 	if errors.As(err, &notFound) {
 		return "not_found", 1
-	}
-
-	var unauth *maintainer.UnauthorizedError
-	if errors.As(err, &unauth) {
-		return "unauthorized", 3
 	}
 
 	var conflict *services.ConflictError
@@ -308,6 +335,7 @@ func writeTagsError(cmd *cobra.Command, code, message string) {
 			Error   string `json:"error"`
 			Message string `json:"message"`
 		}
+		// errJSON has only flat string fields so json.Marshal cannot fail.
 		data, _ := json.Marshal(errJSON{Error: code, Message: message})
 		fmt.Fprintf(cmd.ErrOrStderr(), "%s\n", data)
 	} else {

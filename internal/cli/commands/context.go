@@ -70,6 +70,7 @@ Supported fields:
   - implementation_decisions: JSON object with decision key-value pairs
   - open_questions: JSON array of question strings
   - blockers: JSON array of blocker objects
+  - base_commit: Epic integration base commit SHA (epics only; stamped automatically on first transition to active)
 
 Examples:
   shark context set E07-F01-001 --field current_step --value "Implementing API endpoint"
@@ -84,6 +85,7 @@ var contextClearCmd = &cobra.Command{
 	Use:   "clear <key>",
 	Short: "Clear entity context data",
 	Long: `Remove all context data from an entity. Entity type is auto-detected from key format.
+An epic's base_commit is preserved.
 
 Examples:
   shark context clear E07-F01-001    Clear task context

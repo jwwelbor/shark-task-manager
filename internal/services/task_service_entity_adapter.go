@@ -23,6 +23,9 @@ type statusTransitionOpts struct {
 	reason *string
 	// documentPath is optional path to a related document.
 	documentPath *string
+	// suppressRejection keeps a reason out of rejection_reason, so the
+	// repository writes no legacy rejection note for it.
+	suppressRejection bool
 	// force is passed through to StatusUpdateRaw for repository-level handling.
 	force bool
 }
@@ -32,8 +35,8 @@ type statusTransitionOpts struct {
 // agent/reason/documentPath handling and capture auto-unblocked keys.
 type taskEntityRepoAdapter struct {
 	repo TaskRepository
-	// tx, when set, makes the status write participate in the caller-owned
-	// aggregate transaction.
+	// tx, when set, makes the status read and write participate in the caller-owned
+	// aggregate transaction so callers (e.g. MaxOpenConns(1)) never touch *sql.DB.
 	tx *sql.Tx
 	// opts is set before each TransitionStatus call to pass transition-specific
 	// metadata (agent, reason, documentPath, force) to StatusUpdateRaw.
@@ -50,8 +53,23 @@ type taskEntityRepoAdapter struct {
 	dependencyPolicy  models.TaskDependencyStatusPolicy
 }
 
+type taskTxReader interface {
+	GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (*models.Task, error)
+	GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (*models.Task, error)
+}
+
 func (a *taskEntityRepoAdapter) GetByKey(ctx context.Context, key string) (models.Entity, error) {
-	task, err := a.repo.GetByKey(ctx, key)
+	var task *models.Task
+	var err error
+	if a.tx != nil {
+		txReader, ok := a.repo.(taskTxReader)
+		if !ok {
+			return nil, fmt.Errorf("taskEntityRepoAdapter.GetByKey: repository does not support transactional read")
+		}
+		task, err = txReader.GetByKeyTx(ctx, a.tx, key)
+	} else {
+		task, err = a.repo.GetByKey(ctx, key)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +81,17 @@ func (a *taskEntityRepoAdapter) GetByKey(ctx context.Context, key string) (model
 }
 
 func (a *taskEntityRepoAdapter) GetByID(ctx context.Context, id int64) (models.Entity, error) {
-	task, err := a.repo.GetByID(ctx, id)
+	var task *models.Task
+	var err error
+	if a.tx != nil {
+		txReader, ok := a.repo.(taskTxReader)
+		if !ok {
+			return nil, fmt.Errorf("taskEntityRepoAdapter.GetByID: repository does not support transactional read")
+		}
+		task, err = txReader.GetByIDTx(ctx, a.tx, id)
+	} else {
+		task, err = a.repo.GetByID(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +103,9 @@ func (a *taskEntityRepoAdapter) GetByID(ctx context.Context, id int64) (models.E
 
 func (a *taskEntityRepoAdapter) UpdateStatus(ctx context.Context, id int64, status string) error {
 	if a.opts == nil {
+		if a.tx != nil {
+			return fmt.Errorf("taskEntityRepoAdapter.UpdateStatus: transition options are required inside a transaction")
+		}
 		// Fallback: simple status update without metadata
 		return a.repo.UpdateStatus(ctx, id, models.TaskStatus(status), nil, nil)
 	}
@@ -106,6 +137,9 @@ func (a *taskEntityRepoAdapter) UpdateStatusIfCurrent(ctx context.Context, id in
 		return false, nil
 	}
 	if a.opts == nil {
+		if a.tx != nil {
+			return false, fmt.Errorf("taskEntityRepoAdapter.UpdateStatusIfCurrent: transition options are required inside a transaction")
+		}
 		return a.repo.UpdateStatusIfCurrent(ctx, id, models.TaskStatus(expectedCurrentStatus), models.TaskStatus(newStatus))
 	}
 	params := a.statusParams(id, task, expectedCurrentStatus, newStatus)
@@ -121,6 +155,13 @@ func (a *taskEntityRepoAdapter) UpdateStatusIfCurrent(ctx context.Context, id in
 func (a *taskEntityRepoAdapter) taskForStatusUpdate(ctx context.Context, id int64) (*models.Task, error) {
 	if a.lastTask != nil && a.lastTask.ID == id {
 		return a.lastTask, nil
+	}
+	if a.tx != nil {
+		txReader, ok := a.repo.(taskTxReader)
+		if !ok {
+			return nil, fmt.Errorf("taskEntityRepoAdapter.taskForStatusUpdate: repository does not support transactional read")
+		}
+		return txReader.GetByIDTx(ctx, a.tx, id)
 	}
 	return a.repo.GetByID(ctx, id)
 }
@@ -217,12 +258,17 @@ func (a *taskEntityRepoAdapter) UpdateContextData(ctx context.Context, id int64,
 // makeTaskEntityAdapter creates a taskEntityRepoAdapter configured with the
 // given TransitionOptions for routing through StatusUpdateRaw.
 func (s *TaskService) makeTaskEntityAdapter(opts TransitionOptions) *taskEntityRepoAdapter {
-	var agentPtr, reasonPtr, docPathPtr *string
+	var agentPtr, reasonPtr, notesPtr, docPathPtr *string
 	if opts.Agent != "" {
 		agentPtr = &opts.Agent
 	}
 	if opts.Reason != "" {
 		reasonPtr = &opts.Reason
+	}
+	if opts.SuppressRejectionNote {
+		// A RejectionReason makes the repository insert a legacy rejection
+		// note; keep the reason as a plain history note instead.
+		notesPtr, reasonPtr = reasonPtr, nil
 	}
 	if opts.DocumentPath != "" {
 		docPathPtr = &opts.DocumentPath
@@ -231,10 +277,12 @@ func (s *TaskService) makeTaskEntityAdapter(opts TransitionOptions) *taskEntityR
 	return &taskEntityRepoAdapter{
 		repo: s.repo,
 		opts: &statusTransitionOpts{
-			agent:        agentPtr,
-			reason:       reasonPtr,
-			documentPath: docPathPtr,
-			force:        opts.Force,
+			agent:             agentPtr,
+			notes:             notesPtr,
+			suppressRejection: opts.SuppressRejectionNote,
+			reason:            reasonPtr,
+			documentPath:      docPathPtr,
+			force:             opts.Force,
 		},
 		executionStatuses: s.taskExecutionStatuses(),
 		dependencyPolicy:  resolveTaskDependencyPolicy(s.entitySvc.GetWorkflowService()),

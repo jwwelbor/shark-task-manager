@@ -12,7 +12,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
-type gateRoots struct{ runDir, evidenceRoot, planRoot, planCommit, planBlob string }
+type gateRoots struct{ evidenceRoot string }
 
 func decodeGateEnvelope(req GateIngestRequest) (*workercontrol.Envelope, *gateresult.GateResult, error) {
 	if req.Coordinator == nil {
@@ -39,11 +39,8 @@ func resolveGateRoute(req GateIngestRequest, env *workercontrol.Envelope, result
 	if !ok {
 		return "", "", fmt.Errorf("gate ingestion: recommended_outcome %q has no configured outcome role", env.RecommendedOutcome)
 	}
-	if err := validateWorkerHandoff(req, role, result, env.Evidence); err != nil {
+	if err := validateWorkerHandoff(req, role, result); err != nil {
 		return "", "", err
-	}
-	if req.EntityType == models.EntityTypeBug && req.Gate == "plan_review" && role == gateresult.RoleSuccess && req.Coordinator.BeforeTransition == nil {
-		return "", "", fmt.Errorf("gate ingestion: bug plan approval requires snapshot preparation")
 	}
 	target, ok := req.Outcomes[env.RecommendedOutcome]
 	if !ok {
@@ -71,45 +68,31 @@ func validateGateRouteSeparation(req GateIngestRequest) error {
 	}
 	return nil
 }
-func resolveGateRoots(ctx context.Context, req GateIngestRequest, role gateresult.OutcomeRole) (gateRoots, error) {
-	var roots gateRoots
-	var err error
-	roots.runDir, err = gaterun.RunDir(req.ProjectRoot, req.RunID)
-	if err != nil {
-		return roots, fmt.Errorf("gate ingestion: resolve run directory: %w", err)
+
+func bugEvidenceGate(gate string) bool {
+	switch gate {
+	case "development", "code_review", "qa":
+		return true
+	default:
+		return false
 	}
-	roots.evidenceRoot, err = gateEvidenceRoot(ctx, req, roots.runDir, role)
-	if err != nil {
-		return roots, fmt.Errorf("gate ingestion: resolve evidence root: %w", err)
-	}
-	if req.EntityType != models.EntityTypeBug || req.Gate != "plan_review" || role != gateresult.RoleSuccess {
-		return roots, nil
-	}
-	return resolveGatePlanRoots(ctx, req, roots)
 }
 
-func resolveGatePlanRoots(ctx context.Context, req GateIngestRequest, roots gateRoots) (gateRoots, error) {
-	identity, exists, err := gaterun.ReadIdentity(roots.runDir)
-	if err != nil {
-		return roots, err
+func resolveGateRoots(_ context.Context, req GateIngestRequest) (gateRoots, error) {
+	if err := gaterun.ValidateRunID(req.RunID); err != nil {
+		return gateRoots{}, fmt.Errorf("gate ingestion: validate run id: %w", err)
 	}
-	if exists {
-		roots.planRoot, roots.planCommit, roots.planBlob = identity.PlanRoot, identity.PlanCommit, identity.PlanBlob
-		if roots.planRoot == "" || roots.planCommit == "" || roots.planBlob == "" {
-			return roots, fmt.Errorf("gate ingestion: approved plan provenance is missing from run identity")
-		}
-		return roots, nil
-	}
-	roots.planRoot, roots.planCommit, roots.planBlob, err = bugPlanProvenance(ctx, gatepersist.Request{RunDir: roots.runDir, EvidenceRoot: roots.evidenceRoot, EnvelopeJSON: req.EnvelopeBytes})
-	if err != nil {
-		return roots, fmt.Errorf("gate ingestion: resolve committed plan: %w", err)
+	var roots gateRoots
+	if req.EntityType != models.EntityTypeBug {
+		roots.evidenceRoot = req.EvidenceRoot
 	}
 	return roots, nil
 }
+
 func persistGateEnvelope(ctx context.Context, req GateIngestRequest, env *workercontrol.Envelope, result *gateresult.GateResult, role gateresult.OutcomeRole, target string, roots gateRoots, evidence []byte) (*gatepersist.Result, error) {
 	persisted, err := req.Coordinator.Persist(ctx, gatepersist.Request{
-		RunDir: roots.runDir, EvidenceRoot: roots.evidenceRoot, PlanRoot: roots.planRoot, PlanCommit: roots.planCommit, PlanBlob: roots.planBlob,
-		RunID: req.RunID, EntityKey: req.EntityKey, EntityType: req.EntityType, SourceStatus: req.SourceStatus, Gate: req.Gate, Session: req.Session,
+		EvidenceRoot: roots.evidenceRoot,
+		RunID:        req.RunID, EntityKey: req.EntityKey, EntityType: req.EntityType, SourceStatus: req.SourceStatus, Gate: req.Gate, Session: req.Session,
 		EnvelopeJSON: req.EnvelopeBytes, Result: result, Role: role, OutcomeKey: env.RecommendedOutcome, Evidence: evidence, TargetStatus: target,
 		RetirementConfirmed: req.RetirementConfirmed, RunConcluded: req.RunConcluded, ParentObservationInjected: req.ParentObservationInjected,
 	})

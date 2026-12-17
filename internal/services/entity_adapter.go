@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -153,6 +154,60 @@ func (a *entityAdapter[PT, S]) UpdateContextData(ctx context.Context, id int64, 
 		return fmt.Errorf("%sRepositoryAdapter.UpdateContextData: update: %w", a.kind, err)
 	}
 	return nil
+}
+
+type entityTxReader[PT models.Entity] interface {
+	GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (PT, error)
+	GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (PT, error)
+}
+
+type entityStatusTxSetter[S ~string] interface {
+	UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int64, status S) error
+}
+
+type entityStatusTxWithNotesSetter interface {
+	UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string, agent *string, notes *string) error
+}
+
+type entityStatusTxCAS[S ~string] interface {
+	UpdateStatusIfCurrentTx(ctx context.Context, tx *sql.Tx, id int64, expected, next S) (bool, error)
+}
+
+func (a *entityAdapter[PT, S]) GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (models.Entity, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("%sRepositoryAdapter.GetByKeyTx: transaction is required", a.kind)
+	}
+	if txReader, ok := a.repo.(entityTxReader[PT]); ok {
+		return txReader.GetByKeyTx(ctx, tx, key)
+	}
+	return nil, fmt.Errorf("%sRepositoryAdapter.GetByKeyTx: repository does not support transactional read", a.kind)
+}
+
+func (a *entityAdapter[PT, S]) GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (models.Entity, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("%sRepositoryAdapter.GetByIDTx: transaction is required", a.kind)
+	}
+	if txReader, ok := a.repo.(entityTxReader[PT]); ok {
+		return txReader.GetByIDTx(ctx, tx, id)
+	}
+	return nil, fmt.Errorf("%sRepositoryAdapter.GetByIDTx: repository does not support transactional read", a.kind)
+}
+
+func (a *entityAdapter[PT, S]) UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string) error {
+	if setter, ok := a.repo.(entityStatusTxSetter[S]); ok {
+		return setter.UpdateStatusTx(ctx, tx, id, S(status))
+	}
+	if setter, ok := a.repo.(entityStatusTxWithNotesSetter); ok {
+		return setter.UpdateStatusTx(ctx, tx, id, status, nil, nil)
+	}
+	return fmt.Errorf("%sRepositoryAdapter.UpdateStatusTx: repository does not support transactional status update", a.kind)
+}
+
+func (a *entityAdapter[PT, S]) UpdateStatusIfCurrentTx(ctx context.Context, tx *sql.Tx, id int64, expectedCurrentStatus, newStatus string) (bool, error) {
+	if cas, ok := a.repo.(entityStatusTxCAS[S]); ok {
+		return cas.UpdateStatusIfCurrentTx(ctx, tx, id, S(expectedCurrentStatus), S(newStatus))
+	}
+	return false, fmt.Errorf("%sRepositoryAdapter.UpdateStatusIfCurrentTx: repository does not support transactional conditional update", a.kind)
 }
 
 func (a *entityAdapter[PT, S]) contextDataUnsupported() error {

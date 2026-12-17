@@ -26,13 +26,7 @@ var advisorySites = []advisorySite{
 	{"runSprintStart", "items have no sprint order"},
 	{"warnUnresolvedPlaceholdersToStderr", "unresolved placeholders"},
 	{"teardown", "failed to release run claim"},
-	{"cleanup", "warning: %v"},
-	{"cleanup", "release checkout creator lock"},
-	{"retainForResume", "recovery state for"},
-	{"retainForResume", "has an outstanding research transition"},
-	{"retainForResume", "claim %s for a new active session"},
-	{"runApplyResult", "warning: %v"},
-	{"reapAfterResume", "warning: %v"},
+	{"cleanup", "warning: failed to remove worktree"},
 }
 
 func isFmtPrint(call *ast.CallExpr) bool {

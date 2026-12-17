@@ -43,6 +43,10 @@ func (c *RunController) Run(ctx context.Context, key string, opts RunOptions) (*
 		Stages:    make([]StageLog, 0),
 	}
 
+	if opts.dispatchBudget == nil && opts.MaxDispatches > 0 {
+		opts.dispatchBudget = newDispatchBudget(opts.MaxDispatches)
+	}
+
 	nextInfo, done, err := c.openRun(ctx, key, opts, result, startTime)
 	if err != nil {
 		return nil, err
@@ -138,6 +142,9 @@ func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
 		stage.fail(ctx, "context", ctxErr.Error())
 		return false
 	}
+	if loop.opts.dispatchBudget.exhausted() {
+		return c.stopAtDispatchBudget(ctx, loop)
+	}
 
 	loop.iteration++
 	announceStage(ctx, stage, loop.iteration)
@@ -151,7 +158,7 @@ func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
 	if !ok {
 		return false
 	}
-	opts, err := c.bindResearchCheckout(ctx, loop.opts, stage.status, action.Action)
+	opts, err := c.resolveResearchRoot(ctx, loop.opts, stage.status, action.Action)
 	if err != nil {
 		loop.bindingErr = fmt.Errorf("bind working directory for %s: %w", stage.key, err)
 		stage.fail(ctx, "research_evidence_root", loop.bindingErr.Error())
@@ -335,6 +342,20 @@ func (c *RunController) advanceLoop(ctx context.Context, loop *runLoop, outcome 
 	return true
 }
 
+// stopAtDispatchBudget ends the loop cleanly once MaxDispatches is reached,
+// preserving paused outcome semantics when the landing status is a pause/wait
+// stage.
+func (c *RunController) stopAtDispatchBudget(ctx context.Context, loop *runLoop) bool {
+	outcome := "completed"
+	if action, err := c.actionSvc.GetStatusAction(ctx, loop.status); err == nil && action != nil {
+		if action.Action == config.ActionPause || action.Action == config.ActionWaitForTriage {
+			outcome = "paused"
+		}
+	}
+	finishRun(loop.result, loop.status, outcome, loop.startTime)
+	return false
+}
+
 // isQuestionResponderPauseCheckpoint identifies Question states where the
 // Question service deliberately suppresses responder dispatch with
 // NextStatusInfo.IsTerminal. The draft case preserves F01 compatibility;
@@ -351,4 +372,28 @@ func isQuestionResponderPauseCheckpoint(entityType, status string) bool {
 	default:
 		return false
 	}
+}
+
+func (c *RunController) resolveResearchRoot(ctx context.Context, opts RunOptions, status, action string) (RunOptions, error) {
+	if opts.DryRun || opts.EntityType == "bug" || opts.WorkingDir == "" || opts.ResearchRoot != "" {
+		return opts, nil
+	}
+	switch action {
+	case config.ActionSpawnAgent, config.ActionCheckOrResume, config.ActionAdvanceStatus, config.ActionCascade:
+	default:
+		return opts, nil
+	}
+	if !services.CanReadResearchAt(c.workflowSvc.ForLevel(opts.EntityType), status) {
+		return opts, nil
+	}
+	if err := ValidateBugWorkingDir(ctx, opts.ProjectRoot, opts.WorkingDir); err != nil {
+		return opts, fmt.Errorf("research working directory: %w", err)
+	}
+	project, err := BugWorktreeProjectRoot(ctx, opts.ProjectRoot, opts.WorkingDir)
+	if err != nil {
+		return opts, fmt.Errorf("research working directory: %w", err)
+	}
+	opts.WorkingDir = project
+	opts.ResearchRoot = project
+	return opts, nil
 }

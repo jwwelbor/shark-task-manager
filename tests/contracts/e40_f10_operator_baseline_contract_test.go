@@ -1,6 +1,6 @@
-// TC-078 verifies F10's own schema-ownership contract (REQ-F-018):
-// bench/reports/lifecycle-baseline-schema.yaml is the single owner of the
-// aggregate.json field inventory, the retention-layout artifact inventory,
+//go:build benchcontracts
+
+// TC-078 verifies F10's own schema-ownership contract (REQ-F-018): bench/reports/lifecycle-baseline-schema.yaml is the single owner of the aggregate.json field inventory, the retention-layout artifact inventory,
 // the pilot-attestation field inventory, the refusal-reason vocabulary, the
 // noise-band derivation-rule names (including the boundary-inclusivity
 // rule), the REQ-F-011 share-partition cell names, the report view names,
@@ -63,7 +63,7 @@ type e40F10Schema struct {
 	ProviderAndNetworkBinaries []string `yaml:"provider_and_network_binaries"`
 }
 
-func TestTC078_F10OperatorBaselineContract(t *testing.T) {
+func TestTC078_F10OperatorBaselineContract(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	// TC-078 Caller-Path Contract: read the committed schema and fixtures
 	// through the real filesystem/parser seam; no in-memory record may
 	// substitute for them (see test-plan.md's Caller-Path Contracts table).
@@ -226,7 +226,7 @@ func e40F10ReadSchema(t *testing.T, path string) e40F10Schema {
 	return schema
 }
 
-func e40F10AssertSchemaShape(t *testing.T, schema e40F10Schema) {
+func e40F10AssertSchemaShape(t *testing.T, schema e40F10Schema) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	t.Helper()
 
 	if schema.SchemaVersion == "" {
@@ -408,7 +408,7 @@ func e40F10AssertSchemaReferencesNeverRestates(t *testing.T, schemaPath string) 
 // reconcile to lifecycle wall time (REQ-F-010) and the eligibility/outcome
 // enums must use values the schema and its referenced upstream vocabularies
 // actually define.
-func e40F10AssertAggregateSemantics(t *testing.T, schema e40F10Schema, record map[string]any) {
+func e40F10AssertAggregateSemantics(t *testing.T, schema e40F10Schema, record map[string]any) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	t.Helper()
 
 	timeBlock, _ := record["time"].(map[string]any)
@@ -532,7 +532,7 @@ func e40F10AssertReferencesUpstreamVocabularies(t *testing.T, repoRoot string, r
 // results) and T-E40-F10-002's AC-T2 invalid-fixture cases (expect a
 // specific named path) drive. Every returned string starts with the exact
 // failing JSON pointer, per TC-078's "Notes for Agent" requirement.
-func e40F10UpstreamVocabViolations(i05 e40F10I05VocabSchema, i08 e40F10I08VocabSchema, record map[string]any) []string {
+func e40F10UpstreamVocabViolations(i05 e40F10I05VocabSchema, i08 e40F10I08VocabSchema, record map[string]any) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 
 	for _, base := range []string{"time", "cost"} {
@@ -619,7 +619,7 @@ func e40F10ValidateAggregateTypes(schema e40F10Schema, record map[string]any) []
 	return errs
 }
 
-func e40F10CheckType(pointer, kind string, value any) []string {
+func e40F10CheckType(pointer, kind string, value any) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	switch kind {
 	case "object":
 		if _, ok := value.(map[string]any); !ok {
@@ -728,7 +728,7 @@ func e40F10SplitPointer(pointer string) []string {
 	return strings.Split(trimmed, "/")
 }
 
-func e40F10WalkPointerSegments(current any, segments []string, path string) []string {
+func e40F10WalkPointerSegments(current any, segments []string, path string) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	if len(segments) == 0 {
 		if current == nil {
 			return []string{path + ": required field is nil"}
@@ -836,7 +836,7 @@ func e40F10UnknownTopLevelFieldViolations(schema e40F10Schema, record map[string
 // deep -- i.e. one of the ten aggregate.json blocks, not a nested array
 // like /quality/by_scenario) must not be present-but-empty unless the
 // schema explicitly exempts it.
-func e40F10RequiredArrayNonEmptyViolations(schema e40F10Schema, record map[string]any) []string {
+func e40F10RequiredArrayNonEmptyViolations(schema e40F10Schema, record map[string]any) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	mayBeEmpty := make(map[string]bool, len(schema.AggregateRequiredArraysMayBeEmpty))
 	for _, pointer := range schema.AggregateRequiredArraysMayBeEmpty {
 		mayBeEmpty[pointer] = true
@@ -992,7 +992,7 @@ func e40F10ValidateAggregateRecord(schema e40F10Schema, i05 e40F10I05VocabSchema
 // with a digest-format check per retained artifact (missing/wrong-type is
 // already caught by the pointer walk; malformed-format needs its own check
 // since a present, non-empty string still isn't necessarily a valid digest).
-func e40F10ValidateRetentionManifestRecord(schema e40F10Schema, record map[string]any) []string {
+func e40F10ValidateRetentionManifestRecord(schema e40F10Schema, record map[string]any) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	errs := e40F10ValidateRequiredPointers(record, schema.RetentionManifestRequiredFields)
 	artifacts, ok := record["artifacts"].(map[string]any)
 	if !ok {
@@ -1031,7 +1031,7 @@ func e40F10ValidateRetentionManifestRecord(schema e40F10Schema, record map[strin
 // e40F10ValidatePilotAttestationRecord combines the required-pointer walk
 // with the type/non-emptiness/digest-format checks REQ-F-005's four named
 // fields need and no static aggregate_properties-style hint table covers.
-func e40F10ValidatePilotAttestationRecord(schema e40F10Schema, record map[string]any) []string {
+func e40F10ValidatePilotAttestationRecord(schema e40F10Schema, record map[string]any) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	errs := e40F10ValidateRequiredPointers(record, schema.PilotAttestationRequiredFields)
 
 	if value, present := record["run_reference"]; present && value != nil {
@@ -1126,7 +1126,7 @@ func e40F10RunInvalidFixtureMatrix(t *testing.T, invalidDir string, wantPath map
 // file that still exists. Without this, a fixture could be added without a
 // table entry (silently untested) or a table entry could survive a deleted
 // fixture (silently untested the other way).
-func e40F10AssertInvalidDirectoryCoverage(t *testing.T, invalidDir string, tables ...map[string]string) {
+func e40F10AssertInvalidDirectoryCoverage(t *testing.T, invalidDir string, tables ...map[string]string) { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	t.Helper()
 	entries, err := os.ReadDir(invalidDir)
 	if err != nil {

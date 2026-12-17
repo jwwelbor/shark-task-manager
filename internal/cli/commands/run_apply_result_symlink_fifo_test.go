@@ -18,8 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 )
 
 // TestReadBoundedEnvelopeFile_RejectsSymlinkTarget proves --apply-result
@@ -39,8 +37,8 @@ func TestReadBoundedEnvelopeFile_RejectsSymlinkTarget(t *testing.T) {
 	if err == nil {
 		t.Fatal("readBoundedEnvelopeFile over a symlinked --apply-result: want error, got nil")
 	}
-	var unsafeErr *gaterun.UnsafePathError
+	var unsafeErr *UnsafePathError
 	if !errors.As(err, &unsafeErr) {
-		t.Errorf("readBoundedEnvelopeFile over a symlinked --apply-result error = %v, want *gaterun.UnsafePathError", err)
+		t.Errorf("readBoundedEnvelopeFile over a symlinked --apply-result error = %v, want *UnsafePathError", err)
 	}
 }

@@ -4,9 +4,6 @@ package runner
 
 import (
 	"context"
-	"errors"
-	"log/slog"
-	"os"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -52,23 +49,19 @@ func (c *RunController) handleSpawnAgent(
 		action:   action, stageN: stageN, transcriptDisabled: transcriptDisabled,
 	}
 
+	if opts.dispatchBudget.exhausted() {
+		return finishRun(result, currentStatus, "completed", startTime)
+	}
+
 	dispatcher, input, ok := c.prepareDispatch(ctx, stage, stepInfo, vars)
 	if !ok {
 		return stageOutcome{done: true}
 	}
 	if opts.DryRun {
+		opts.dispatchBudget.record()
 		return c.dryRunAction(ctx, stage.stageRun, nextInfo, action, "post_dispatch")
 	}
-	var captureErr error
-	stage, input, captureErr = c.prepareCaptureDispatch(ctx, stage, input)
-	if captureErr != nil {
-		return stage.fail(ctx, "review_capture", captureErr.Error())
-	}
-	previewCleanupAttempted := false
-	defer cleanupDispatchPreview(input.ReviewPreviewPath, &previewCleanupAttempted)
-
 	run, ok := c.dispatchAgent(ctx, stage, dispatcher, input)
-	cleanupDispatchPreview(input.ReviewPreviewPath, &previewCleanupAttempted)
 	if !ok {
 		return stageOutcome{done: true}
 	}
@@ -92,23 +85,6 @@ func (c *RunController) handleSpawnAgent(
 		return c.handleTransitionlessDispatch(ctx, stage, stepInfo, run.result, postInfo)
 	}
 	return c.applyDispatchResult(ctx, stage, stepInfo, postInfo, run)
-}
-
-func cleanupDispatchPreview(path string, attempted *bool) {
-	if *attempted {
-		return
-	}
-	*attempted = true
-	removeDispatchPreview(path)
-}
-
-func removeDispatchPreview(path string) {
-	if path == "" {
-		return
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("run.review_preview.cleanup_failed", "path", path, "error", err)
-	}
 }
 
 func (c *RunController) handleTransitionlessDispatch(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, dispatchResult *DispatchResult, postInfo *services.NextStatusInfo) stageOutcome {
@@ -149,16 +125,14 @@ func (c *RunController) prepareDispatch(ctx context.Context, stage spawnStage, s
 		return nil, DispatchInput{}, false
 	}
 	return dispatcher, DispatchInput{
-		Instruction:        prompt,
-		ResultContract:     dispatchResultContract(stepInfo),
-		WorkingDir:         stage.opts.WorkingDir,
-		CandidatePathsFile: stage.opts.CandidatePathsFile,
-		ReviewUnitsFile:    stage.opts.ReviewUnitsFile,
-		EntityKey:          stage.key,
-		EntityType:         stage.opts.EntityType,
-		Status:             stage.status,
-		AgentType:          stage.action.AgentType,
-		Model:              stage.action.Model,
+		Instruction:    prompt,
+		ResultContract: dispatchResultContract(stepInfo),
+		WorkingDir:     stage.opts.WorkingDir,
+		EntityKey:      stage.key,
+		EntityType:     stage.opts.EntityType,
+		Status:         stage.status,
+		AgentType:      stage.action.AgentType,
+		Model:          stage.action.Model,
 	}, true
 }
 
@@ -175,31 +149,13 @@ func (c *RunController) dispatchPrompt(ctx context.Context, stage spawnStage, va
 		stage.fail(ctx, "prompt_assembly", err.Error())
 		return "", false
 	}
-	if !c.needsApprovedPlan(stage.opts.EntityType, stage.status) {
-		return prompt, true
-	}
-	plan, err := c.approvedBugPlan(ctx, stage.key, stage.opts.WorkingDir)
-	if err != nil {
-		stage.fail(ctx, "approved_plan", err.Error())
-		return "", false
-	}
-	return AppendApprovedBugPlan(prompt, plan), true
-}
-
-func (c *RunController) needsApprovedPlan(entityType, status string) bool {
-	if entityType != "bug" || c.approvedBugPlan == nil {
-		return false
-	}
-	bug := c.workflowSvc.ForLevel("bug")
-	return bug.GetWorkflow().GetResultContract("plan_review") == config.ResultContractGateResultV1 &&
-		BugNeedsApprovedPlan(bug.NormalizeStatus(status))
+	return prompt, true
 }
 
 // dispatched is the result of a dispatch that returned without an error.
 type dispatched struct {
-	result            *DispatchResult
-	started           time.Time
-	triageNotesBefore int
+	result  *DispatchResult
+	started time.Time
 }
 
 // dispatchAgent builds the command, announces the dispatch and invokes the
@@ -229,16 +185,9 @@ func (c *RunController) dispatchAgent(ctx context.Context, stage spawnStage, dis
 		RunID:     stage.opts.RunID,
 	})
 
-	run := dispatched{triageNotesBefore: c.countTriageNotes(ctx, stage.opts, stage.key, stage.status)}
-	if run.triageNotesBefore >= 0 {
-		env, envErr := trackerAttemptEnv(stage.opts.ProjectRoot, gateStageRunID(stage.opts.RunID, stage.key, stage.stageN))
-		if envErr != nil {
-			stage.fail(ctx, "tracker_attempt_ledger", envErr.Error())
-			return dispatched{}, false
-		}
-		input.Env = append(input.Env, env...)
-	}
+	run := dispatched{}
 	run.started = time.Now()
+	stage.opts.dispatchBudget.record()
 	result, err := dispatcher.Dispatch(ctx, input)
 	if err != nil {
 		c.recordDispatchError(ctx, stage, err, result, dispatchCmd)

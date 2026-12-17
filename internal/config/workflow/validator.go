@@ -188,7 +188,7 @@ func validateRouteStart(workflow *WorkflowConfig) error {
 // validateBugEvidenceRoutes rejects routes whose target alone cannot distinguish
 // an evidence-bearing success from rework. Same-role sharing is permitted.
 func validateBugEvidenceRoutes(w *WorkflowConfig) error {
-	for _, name := range []string{"repair_plan", "plan_review", "development", "code_review", "qa"} {
+	for _, name := range []string{"development", "code_review", "qa"} {
 		resolved := w.ResolveAlias(name)
 		if !strings.EqualFold(resolved, name) {
 			return &WorkflowValidationError{Message: fmt.Sprintf("bug evidence gate %q is renamed to %q", name, resolved), Fix: "retain the canonical gate name until renamed gate semantics are supported"}
@@ -237,7 +237,7 @@ func rejectSharedBugTargets(w *WorkflowConfig, name string, step *Step) error {
 
 func bugEvidenceBearingGate(name string) bool {
 	switch strings.ToLower(name) {
-	case "repair_plan", "plan_review", "development", "code_review", "qa":
+	case "development", "code_review", "qa":
 		return true
 	default:
 		return false

@@ -26,6 +26,14 @@ import (
 // `<role>`" (most prompts) and "fail's `<role>` role" (tech_debt/in_progress.md).
 // \s+ (not a literal space) between the phrase and the backtick because
 // several shipped prompts wrap the role onto the next markdown line.
+// gateRoleCase names one gate_result_v1 step whose prompt states a fail role.
+type gateRoleCase struct {
+	name string
+	cfg  *configworkflow.WorkflowConfig
+	step string
+	tmpl string
+}
+
 var gateResultRoleLineRe = regexp.MustCompile("(?:outcome's role is|fail's)\\s+`([a-z_]+)`")
 
 // TestGateResultV1PromptRoleMatchesWorkflowOutcomeRole sweeps every
@@ -37,17 +45,11 @@ var gateResultRoleLineRe = regexp.MustCompile("(?:outcome's role is|fail's)\\s+`
 // ever printing "role is `...`", so there is no literal claim to check here
 // — its correctness was verified by hand during the sweep.
 func TestGateResultV1PromptRoleMatchesWorkflowOutcomeRole(t *testing.T) {
-	cases := []struct {
-		name string
-		cfg  *configworkflow.WorkflowConfig
-		step string
-		tmpl string
-	}{
-		{"bug repair_plan", configworkflow.DefaultBugWorkflow(), "repair_plan", "bug/repair_plan.md"},
-		{"bug plan_review", configworkflow.DefaultBugWorkflow(), "plan_review", "bug/plan_review.md"},
+	cases := []gateRoleCase{
 		{"bug development", configworkflow.DefaultBugWorkflow(), "development", "bug/development.md"},
 		{"bug code_review", configworkflow.DefaultBugWorkflow(), "code_review", "bug/code_review.md"},
 		{"bug qa", configworkflow.DefaultBugWorkflow(), "qa", "bug/qa.md"},
+		{"epic integration_review", configworkflow.DefaultEpicWorkflow(), "integration_review", "epic/integration_review.md"},
 		{"feature approval", configworkflow.DefaultFeatureWorkflow(), "approval", "feature/approval.md"},
 		{"feature code_review", configworkflow.DefaultFeatureWorkflow(), "code_review", "feature/code_review.md"},
 		{"feature qa", configworkflow.DefaultFeatureWorkflow(), "qa", "feature/qa.md"},
@@ -68,31 +70,44 @@ func TestGateResultV1PromptRoleMatchesWorkflowOutcomeRole(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			step, ok := tc.cfg.Steps[tc.step]
-			if !ok || step == nil {
-				t.Fatalf("workflow has no step %q — case table is stale", tc.step)
-			}
-			if step.ResultContract != "gate_result_v1" {
-				t.Fatalf("step %q is result_contract %q, not gate_result_v1 — case table is stale", tc.step, step.ResultContract)
-			}
-			wantRole, ok := step.OutcomeRoles["fail"]
-			if !ok {
-				t.Fatalf("step %q has no outcome_roles.fail", tc.step)
-			}
-
-			rendered, err := renderer.Render(tc.tmpl, vars)
-			require.NoError(t, err, "render %s", tc.tmpl)
-
-			m := gateResultRoleLineRe.FindStringSubmatch(rendered)
-			if m == nil {
-				t.Fatalf("prompt %s does not state its fail outcome's role in the expected \"role is `X`\" form — cannot cross-check against workflow outcome_roles.fail=%q", tc.tmpl, wantRole)
-			}
-			if m[1] != wantRole {
-				t.Fatalf("prompt %s states its fail outcome's role as %q, but the workflow's outcome_roles.fail for step %q is %q — a worker following the prompt literally will be rejected by gateresult.ValidateRole (route_rework requires zero kickbacks, kickback_rework requires at least one)", tc.tmpl, m[1], tc.step, wantRole)
-			}
+			assertPromptRoleMatchesWorkflow(t, renderer, vars, tc.cfg, tc.step, tc.tmpl)
 		})
 	}
 
+	assertGateResultStepsCovered(t, cases)
+}
+
+// assertPromptRoleMatchesWorkflow renders tmpl and asserts the fail-outcome
+// role it states equals the step's outcome_roles.fail in cfg.
+func assertPromptRoleMatchesWorkflow(t *testing.T, renderer *templates.OrchestratorRenderer, vars map[string]string, cfg *configworkflow.WorkflowConfig, stepName, tmpl string) {
+	t.Helper()
+	step, ok := cfg.Steps[stepName]
+	if !ok || step == nil {
+		t.Fatalf("workflow has no step %q — case table is stale", stepName)
+	}
+	if step.ResultContract != "gate_result_v1" {
+		t.Fatalf("step %q is result_contract %q, not gate_result_v1 — case table is stale", stepName, step.ResultContract)
+	}
+	wantRole, ok := step.OutcomeRoles["fail"]
+	if !ok {
+		t.Fatalf("step %q has no outcome_roles.fail", stepName)
+	}
+
+	rendered, err := renderer.Render(tmpl, vars)
+	require.NoError(t, err, "render %s", tmpl)
+
+	m := gateResultRoleLineRe.FindStringSubmatch(rendered)
+	if m == nil {
+		t.Fatalf("prompt %s does not state its fail outcome's role in the expected \"role is `X`\" form — cannot cross-check against workflow outcome_roles.fail=%q", tmpl, wantRole)
+	}
+	if m[1] != wantRole {
+		t.Fatalf("prompt %s states its fail outcome's role as %q, but the workflow's outcome_roles.fail for step %q is %q — a worker following the prompt literally will be rejected by gateresult.ValidateRole (route_rework requires zero kickbacks, kickback_rework requires at least one)", tmpl, m[1], stepName, wantRole)
+	}
+}
+
+// assertGateResultStepsCovered is the coverage guard for the case table above.
+func assertGateResultStepsCovered(t *testing.T, cases []gateRoleCase) {
+	t.Helper()
 	// Coverage guard: the case table above is a hand-maintained enumeration
 	// of every gate_result_v1 step across the four workflows that adopt it
 	// (epic, feature, change, tech_debt and bug). Without this check, adding

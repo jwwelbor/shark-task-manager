@@ -19,15 +19,12 @@ import (
 )
 
 var (
-	runDryRun             bool
-	runVerbose            bool
-	runWorkDir            string
-	runCandidatePathsFile string
-	runReviewUnitsFile    string
-	runReviewPreviewID    string
-	runWorktree           bool
-	runResumeID           string
-	runSession            string
+	runDryRun   bool
+	runOnce     bool
+	runVerbose  bool
+	runWorkDir  string
+	runWorktree bool
+	runSession  string
 )
 
 func dispatchPromptAssembler(entityType string) runner.PromptAssembler {
@@ -80,18 +77,17 @@ type runClaimServicer interface {
 	TTL() time.Duration
 }
 
-// verifyClaimSession is the sole authorization gate for a Rider coordinator
-// surface (--apply-result, --resume-run): per REQ-F-002 ("a gate worker
-// cannot claim, advance, release, or force-set workflow state through this
-// coordinator's surface"), a caller must hold the ACTIVE claim/lease on the
-// target entity under the exact session id it supplies. Before this fix,
-// run_apply_result.go and run_resume.go only checked --session for
-// non-emptiness — any caller could durably mutate workflow state (notes,
-// kickbacks, transitions) for any entity by supplying an arbitrary non-empty
-// string, without ever having claimed it. This performs the real check
-// (existing claim, matching session, not TTL-expired) and fails closed with
-// zero writes on any mismatch — callers MUST call this before constructing a
-// gatepersist.Coordinator or touching runner.IngestGateResult at all.
+// verifyClaimSession is the sole authorization gate for the Rider coordinator
+// surface (--apply-result): per REQ-F-002 ("a gate worker cannot claim,
+// advance, release, or force-set workflow state through this coordinator's
+// surface"), a caller must hold the ACTIVE claim/lease on the target entity
+// under the exact session id it supplies. Before this fix, run_apply_result.go
+// only checked --session for non-emptiness — any caller could durably mutate
+// workflow state (notes, kickbacks, transitions) for any entity by supplying an
+// arbitrary non-empty string, without ever having claimed it. This performs the
+// real check (existing claim, matching session, not TTL-expired) and fails
+// closed with zero writes on any mismatch — callers MUST call this before
+// constructing a gatepersist.Coordinator or touching runner.IngestGateResult.
 func verifyClaimSession(ctx context.Context, entityType, entityKey, sessionID string) error {
 	if strings.TrimSpace(sessionID) == "" {
 		return fmt.Errorf("--session=<authorized-session-id> is required")
@@ -145,26 +141,15 @@ Examples:
   shark run E07-F01-001 --worktree   # Run agent in an isolated git worktree
 
 Research gates read the worker's report from the checkout the worker used
-(--workdir or --worktree) for non-bug entities too. If an accepted result
-cannot apply its transition, an automatically created worktree is kept and
-the entity key, per-stage run ID and checkout path are printed. Claim the
-reported entity to obtain a new active session, then run:
-
-  shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
-
-The resume uses the checkout recorded in the run, so --workdir is rejected
-with --resume-run for non-bug entities. After the transition applies, only
-the checkout Shark created is removed; a --workdir you selected is untouched.`,
+(--workdir or --worktree) for non-bug entities too.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runRun,
 }
 
 func init() {
 	runCmd.Flags().BoolVar(&runDryRun, "dry-run", false, "Preview actions without dispatching agents or advancing status")
+	runCmd.Flags().BoolVar(&runOnce, "once", false, "Stop after dispatching at most one worker (permits leading advance_status and trailing cascade auto-advance)")
 	runCmd.Flags().BoolVar(&runVerbose, "verbose", false, "Show detailed stage progress")
-	runCmd.Flags().StringVar(&runReviewPreviewID, "review-preview", "", "Preview a parent-captured review run without dispatching")
-	runCmd.Flags().StringVar(&runReviewUnitsFile, "review-units-file", "", "Parent-owned JSON map of per-angle review units and closed inputs")
-	runCmd.Flags().StringVar(&runCandidatePathsFile, "candidate-paths-file", "", "Parent-selected JSON array of repository-relative review paths")
 	runCmd.Flags().StringVar(&runWorkDir, "workdir", "", "Working directory override for agent processes")
 	runCmd.Flags().BoolVar(&runWorktree, "worktree", false, "Create an isolated git worktree for agent dispatch; bug worktrees are retained for evidence")
 	runCmd.Flags().String(
@@ -182,8 +167,7 @@ func init() {
 		"",
 		"Override the resolved harness model; wins over the active claim and SHARK_HARNESS_MODEL",
 	)
-	runCmd.Flags().StringVar(&runResumeID, "resume-run", "", "Resume an existing GateResult run using its stored result and an active session. Applies a pending transition or verifies an applied one without launching a worker. For a gate_result_v1 stage dispatched by the core runner, the run_id to pass is the PER-STAGE id from that stage's status output (GateStatus.run_id / applyResultOutput.run_id), which is <invocation run_id>-<entity-key>-g<stage-iteration> (see gateStageRunID in internal/runner/controller.go; the entity-key component keeps cascade siblings dispatching the same stage number from colliding on one run directory) — not the bare run_id `shark run` logged at invocation start. Read it back from that stage's output rather than reconstructing it (code-review round-7 Finding 1: each gate_result_v1 stage in one invocation gets its own persistence directory).")
-	runCmd.Flags().StringVar(&runSession, "session", "", "Authorized session id for --resume-run")
+	runCmd.Flags().StringVar(&runSession, "session", "", "Authorized session id for --apply-result")
 	cli.RootCmd.AddCommand(runCmd)
 }
 

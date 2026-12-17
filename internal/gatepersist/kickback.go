@@ -2,6 +2,7 @@ package gatepersist
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"regexp"
 	"strings"
@@ -9,7 +10,19 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
+
+// KickbackQuestionBlockedError reports an open or answering Question that
+// blocks a child review-rework transition.
+type KickbackQuestionBlockedError struct {
+	EntityKey   string
+	QuestionKey string
+}
+
+func (e *KickbackQuestionBlockedError) Error() string {
+	return fmt.Sprintf("gatepersist: kickback target %s is blocked by Question %s", e.EntityKey, e.QuestionKey)
+}
 
 // KickbackValidationError reports that a kickback's target_status is not a
 // status/outcome defined in its target entity's own configured workflow —
@@ -91,77 +104,82 @@ func kickbackEntityType(entityKey string) (models.EntityType, error) {
 // same reason ValidateRole's main-entity check is (code-review round 12
 // finding: two aliases of one real entity must not each get an
 // independently-applied kickback transition).
+type resolvedIdentity struct {
+	entityType models.EntityType
+	id         int64
+}
+
 func validateKickbacks(ctx context.Context, kickbacks []gateresult.Kickback, mainEntityType models.EntityType, mainEntityKey string, validator StatusValidator, resolver IdentityResolver) (map[string]models.EntityType, error) {
+	return validateKickbacksWithTx(ctx, nil, kickbacks, mainEntityType, mainEntityKey, validator, resolver)
+}
+
+func validateKickbacksWithTx(ctx context.Context, tx *sql.Tx, kickbacks []gateresult.Kickback, mainEntityType models.EntityType, mainEntityKey string, validator StatusValidator, resolver IdentityResolver) (map[string]models.EntityType, error) {
 	ks := keys.NewKeyService()
 	canonicalMain := ks.Normalize(mainEntityKey)
 
-	mainID, err := resolver.ResolveEntityID(ctx, mainEntityType, mainEntityKey)
+	mainID, err := resolveEntityID(ctx, tx, resolver, mainEntityType, mainEntityKey)
 	if err != nil {
 		return nil, fmt.Errorf("gatepersist: resolve bound main entity %s %s: %w", mainEntityType, mainEntityKey, err)
 	}
 
-	// seenKickbackIdentities tracks the resolved (entityType, id) tuple of
-	// every kickback processed so far, for the cross-kickback dedup check
-	// below. This is the AUTHORITATIVE version of the raw-string dedup
-	// gateresult.Validate() performs on entity_key (upgraded to a
-	// Normalize-based comparison as a syntactic first pass, code-review
-	// round 12): two kickbacks whose entity_key values are different
-	// textual aliases of the SAME real entity (e.g. a feature's bare suffix
-	// "F05" vs. its full form "E34-F05", which Normalize alone cannot fold
-	// for the same reason it cannot fold that alias against the main
-	// entity, see IdentityResolver's doc comment) would otherwise both pass
-	// every check above and get applied as two sequential, independently
-	// workflow-legal transitions to one real entity within a single gate
-	// result -- defeating the one-kickback-per-entity design intent.
-	type resolvedIdentity struct {
-		entityType models.EntityType
-		id         int64
-	}
-	seenKickbackIdentities := make(map[resolvedIdentity]string, len(kickbacks))
-
+	seen := make(map[resolvedIdentity]string, len(kickbacks))
 	entityTypes := make(map[string]models.EntityType, len(kickbacks))
 	for _, k := range kickbacks {
-		// Layer 1: syntactic. See internal/gateresult.ValidateRole's
-		// matching check for why a slugged/short-form alias of
-		// mainEntityKey must be rejected here too
-		// (authorization-bypass-via-key-aliasing, code-review round 11).
-		if ks.Normalize(k.EntityKey) == canonicalMain {
-			return nil, fmt.Errorf("gatepersist: kickback entity_key %q must differ from the bound main entity", k.EntityKey)
-		}
-		entityType, err := kickbackEntityType(k.EntityKey)
+		et, err := validateSingleKickback(ctx, tx, k, ks, canonicalMain, mainEntityType, mainEntityKey, mainID, validator, resolver, seen)
 		if err != nil {
 			return nil, err
 		}
-
-		// Layer 2: authoritative, repository-backed. Resolved for every
-		// kickback regardless of whether entityType matches
-		// mainEntityType, so a kickback naming a nonexistent entity also
-		// fails closed here rather than surfacing later at Transition time
-		// after other writes have already landed.
-		kickbackID, err := resolver.ResolveEntityID(ctx, entityType, k.EntityKey)
-		if err != nil {
-			return nil, fmt.Errorf("gatepersist: resolve kickback entity_key %q: %w", k.EntityKey, err)
-		}
-		if entityType == mainEntityType && kickbackID == mainID {
-			return nil, fmt.Errorf("gatepersist: kickback entity_key %q resolves to the bound main entity %q via repository-backed key resolution; a kickback must target a different entity", k.EntityKey, mainEntityKey)
-		}
-
-		// Layer 3: cross-kickback authoritative dedup. Every kickback is
-		// checked against every OTHER kickback already processed, resolved
-		// through the same repository-backed lookup, so two aliases of one
-		// real entity fail closed here before any write.
-		identity := resolvedIdentity{entityType: entityType, id: kickbackID}
-		if priorKey, exists := seenKickbackIdentities[identity]; exists {
-			return nil, fmt.Errorf("gatepersist: kickback entity_key %q resolves to the same real entity as kickback entity_key %q via repository-backed key resolution; each kickback must target a distinct entity", k.EntityKey, priorKey)
-		}
-		seenKickbackIdentities[identity] = k.EntityKey
-
-		if !validator.IsValidStatus(entityType, k.TargetStatus) {
-			return nil, &KickbackValidationError{EntityKey: k.EntityKey, TargetStatus: k.TargetStatus}
-		}
-		entityTypes[k.EntityKey] = entityType
+		entityTypes[k.EntityKey] = et
 	}
 	return entityTypes, nil
+}
+
+func resolveEntityID(ctx context.Context, tx *sql.Tx, resolver IdentityResolver, entityType models.EntityType, entityKey string) (int64, error) {
+	if tx != nil {
+		if txResolver, ok := resolver.(IdentityTxResolver); ok {
+			return txResolver.ResolveEntityIDWithTx(ctx, tx, entityType, entityKey)
+		}
+		return 0, fmt.Errorf("identity resolver does not support transactions")
+	}
+	return resolver.ResolveEntityID(ctx, entityType, entityKey)
+}
+
+func validateSingleKickback(
+	ctx context.Context,
+	tx *sql.Tx,
+	k gateresult.Kickback,
+	ks *keys.KeyService,
+	canonicalMain string,
+	mainEntityType models.EntityType,
+	mainEntityKey string,
+	mainID int64,
+	validator StatusValidator,
+	resolver IdentityResolver,
+	seen map[resolvedIdentity]string,
+) (models.EntityType, error) {
+	if ks.Normalize(k.EntityKey) == canonicalMain {
+		return "", fmt.Errorf("gatepersist: kickback entity_key %q must differ from the bound main entity", k.EntityKey)
+	}
+	entityType, err := kickbackEntityType(k.EntityKey)
+	if err != nil {
+		return "", err
+	}
+	kickbackID, err := resolveEntityID(ctx, tx, resolver, entityType, k.EntityKey)
+	if err != nil {
+		return "", fmt.Errorf("gatepersist: resolve kickback entity_key %q: %w", k.EntityKey, err)
+	}
+	if entityType == mainEntityType && kickbackID == mainID {
+		return "", fmt.Errorf("gatepersist: kickback entity_key %q resolves to the bound main entity %q via repository-backed key resolution; a kickback must target a different entity", k.EntityKey, mainEntityKey)
+	}
+	identity := resolvedIdentity{entityType: entityType, id: kickbackID}
+	if priorKey, exists := seen[identity]; exists {
+		return "", fmt.Errorf("gatepersist: kickback entity_key %q resolves to the same real entity as kickback entity_key %q via repository-backed key resolution; each kickback must target a distinct entity", k.EntityKey, priorKey)
+	}
+	seen[identity] = k.EntityKey
+	if k.TargetStatus != "" && !validator.IsValidStatus(entityType, k.TargetStatus) {
+		return "", &KickbackValidationError{EntityKey: k.EntityKey, TargetStatus: k.TargetStatus}
+	}
+	return entityType, nil
 }
 
 // kickbackTokenPrefix marks the bounded machine-readable suboperation token
@@ -209,4 +227,86 @@ func parseKickbackToken(notes string) (suboperationID, contentDigest, runID stri
 		return "", "", "", false
 	}
 	return m[1], m[2], m[3], true
+}
+
+func (c *Coordinator) preflightKickbacks(ctx context.Context, req Request, entityTypes map[string]models.EntityType) error {
+	if len(req.Result.Kickbacks) == 0 {
+		return nil
+	}
+	if c.ReworkRoutes == nil {
+		return fmt.Errorf("gatepersist: rework route resolver is required for child kickbacks")
+	}
+	if c.QuestionBlocker == nil {
+		return fmt.Errorf("gatepersist: QuestionBlocker is required for child kickbacks")
+	}
+	if c.RoutedRework == nil {
+		return fmt.Errorf("gatepersist: routed rework transitioner is required for child kickbacks")
+	}
+	for _, kickback := range req.Result.Kickbacks {
+		entityType, ok := entityTypes[kickback.EntityKey]
+		if !ok {
+			return fmt.Errorf("gatepersist: missing resolved entity type for kickback target %s", kickback.EntityKey)
+		}
+		if !c.RoutedRework.SupportsReviewReworkTarget(entityType) {
+			return fmt.Errorf("gatepersist: no transaction-bound review rework path for %s targets", entityType)
+		}
+		if err := c.checkKickbackQuestion(ctx, entityType, kickback.EntityKey); err != nil {
+			return err
+		}
+		if err := c.validateKickbackRoute(ctx, req, kickback, entityType); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Coordinator) validateKickbackRoute(ctx context.Context, req Request, kickback gateresult.Kickback, entityType models.EntityType) error {
+	fromStatus, err := c.Status.CurrentStatus(ctx, entityType, kickback.EntityKey)
+	if err != nil {
+		return fmt.Errorf("gatepersist: read kickback source status for %s: %w", kickback.EntityKey, err)
+	}
+	target, err := c.ReworkRoutes.ResolveReworkOutcome(entityType, fromStatus, req.OutcomeKey)
+	if err != nil {
+		return fmt.Errorf("gatepersist: resolve kickback route for %s from %s using outcome %s: %w", kickback.EntityKey, fromStatus, req.OutcomeKey, err)
+	}
+	if !c.Validator.IsValidStatus(entityType, target) {
+		return fmt.Errorf("gatepersist: configured kickback route for %s targets unknown %s status %q", kickback.EntityKey, entityType, target)
+	}
+	if kickback.TargetStatus != "" && !c.sameStatus(entityType, target, kickback.TargetStatus) {
+		return fmt.Errorf("gatepersist: GateResult v1 target_status %q for %s does not match configured route %q from %s on outcome %q", kickback.TargetStatus, kickback.EntityKey, target, fromStatus, req.OutcomeKey)
+	}
+	return nil
+}
+
+func (c *Coordinator) checkKickbackQuestion(ctx context.Context, entityType models.EntityType, entityKey string) error {
+	block, err := c.QuestionBlocker.Check(ctx, entityType, entityKey)
+	if err != nil {
+		return fmt.Errorf("gatepersist: check Question gate for kickback target %s: %w", entityKey, err)
+	}
+	if block != nil {
+		return &KickbackQuestionBlockedError{EntityKey: entityKey, QuestionKey: block.QuestionKey}
+	}
+	return nil
+}
+
+func (c *Coordinator) checkKickbackQuestionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey string) error {
+	type questionTxChecker interface {
+		CheckWithTx(ctx context.Context, tx *sql.Tx, candidateType models.EntityType, candidateKey string, candidateID int64) (*services.QuestionBlock, error)
+	}
+	txChecker, ok := c.QuestionBlocker.(questionTxChecker)
+	if !ok {
+		return fmt.Errorf("gatepersist: QuestionBlocker does not support transactions")
+	}
+	id, err := resolveEntityID(ctx, tx, c.Identity, entityType, entityKey)
+	if err != nil {
+		return fmt.Errorf("gatepersist: resolve kickback entity_key %q: %w", entityKey, err)
+	}
+	block, err := txChecker.CheckWithTx(ctx, tx, entityType, entityKey, id)
+	if err != nil {
+		return fmt.Errorf("gatepersist: check Question gate for kickback target %s: %w", entityKey, err)
+	}
+	if block != nil {
+		return &KickbackQuestionBlockedError{EntityKey: entityKey, QuestionKey: block.QuestionKey}
+	}
+	return nil
 }

@@ -2,9 +2,20 @@ package services
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
+
+// EntityTxRepository is an optional capability on EntityRepository
+// implementations that support running reads and status writes inside a
+// caller-supplied *sql.Tx without touching *sql.DB.
+type EntityTxRepository interface {
+	GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (models.Entity, error)
+	GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (models.Entity, error)
+	UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string) error
+	UpdateStatusIfCurrentTx(ctx context.Context, tx *sql.Tx, id int64, expectedCurrentStatus, newStatus string) (bool, error)
+}
 
 // EntityRepository provides polymorphic data access for any entity type.
 // It wraps typed repositories to support cross-cutting operations.

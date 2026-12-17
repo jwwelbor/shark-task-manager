@@ -13,10 +13,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 func TestRunExplicitConfigOutsideProjectRecordsFailedLifecycle(t *testing.T) {
@@ -140,49 +140,23 @@ func TestRunInvocationBeginLeavesLogForEarlyStop(t *testing.T) {
 func TestRunCheckoutCleanupWarnsOnWriterNotStdout(t *testing.T) {
 	creator := &recordingCreator{removeErr: errors.New("busy")}
 	var warn bytes.Buffer
-	project := t.TempDir()
-	wt := bindWorktree(t, project, "cleanup-warning")
-	binding, err := checkout.Bind(context.Background(), wt)
-	require.NoError(t, err)
-	c := &runCheckout{creator: creator, path: wt, entityType: "task", binding: binding}
-	require.NoError(t, c.publishOwner(context.Background(), project))
-	c.cleanup(&warn, project, nil)
+	wt := filepath.Join(t.TempDir(), "cleanup-warning")
+	c := &sessionWorktree{creator: creator, path: wt, entityType: "task"}
+	c.cleanup(&warn)
 	if len(creator.removed) != 1 || !strings.Contains(warn.String(), "warning: failed to remove worktree "+wt+": busy") {
 		t.Fatalf("removed=%v warn=%q", creator.removed, warn.String())
 	}
 }
 
-func TestRunCheckoutCleanupWarnsWhenOwnerIsMissingButCheckoutRemains(t *testing.T) {
-	creator := &recordingCreator{}
-	var warn bytes.Buffer
-	project := t.TempDir()
-	wt := bindWorktree(t, project, "missing-owner")
-	binding, err := checkout.Bind(context.Background(), wt)
-	require.NoError(t, err)
-	c := &runCheckout{creator: creator, path: wt, entityType: "task", binding: binding}
-	require.NoError(t, c.publishOwner(context.Background(), project))
-	require.NoError(t, c.active.Close())
-	c.active = nil
-
-	journal, err := gaterun.LockCheckoutRuns(context.Background(), project, binding)
-	require.NoError(t, err)
-	require.NoError(t, journal.ClearOwner())
-	require.NoError(t, journal.Close())
-
-	c.cleanup(&warn, project, nil)
-	require.Empty(t, creator.removed)
-	require.Contains(t, warn.String(), "owner record is missing while the checkout still exists")
-}
-
 func TestRunCheckoutBugWorktreeIsRetained(t *testing.T) {
 	creator := &recordingCreator{}
 	var warn bytes.Buffer
-	(&runCheckout{creator: creator, path: "/wt/b", entityType: "bug"}).cleanup(&warn, "", nil)
+	(&sessionWorktree{creator: creator, path: "/wt/b", entityType: "bug"}).cleanup(&warn)
 	if len(creator.removed) != 0 || !strings.Contains(warn.String(), "retained") {
 		t.Fatalf("bug worktree must be retained: removed=%v warn=%q", creator.removed, warn.String())
 	}
-	var none *runCheckout
-	none.cleanup(&warn, "", nil) // nil checkout is a no-op
+	var none *sessionWorktree
+	none.cleanup(&warn) // nil worktree is a no-op
 }
 
 // Every controller, top-level or cascade child, must receive gate ingestion
@@ -211,4 +185,112 @@ func TestRunInvocationRunOptionsCarryHarnessOverrideAndLease(t *testing.T) {
 	if opts.HarnessOverride.Type != "codex" || opts.SessionID != "sid" || opts.WorkingDir != "/w" || opts.Progress == nil {
 		t.Fatalf("run options lost wiring: %+v", opts)
 	}
+	require.Equal(t, 0, opts.MaxDispatches)
+
+	prevOnce := runOnce
+	t.Cleanup(func() { runOnce = prevOnce })
+	require.NoError(t, runCmd.Flags().Parse([]string{"--once"}))
+	require.True(t, runOnce)
+	onceOpts, _ := s.runOptions(context.Background(), "/p", "/w")
+	require.Equal(t, 1, onceOpts.MaxDispatches)
+}
+
+func TestRunCmdHasOnceFlag(t *testing.T) {
+	flag := runCmd.Flags().Lookup("once")
+	require.NotNil(t, flag, "runCmd must register --once flag")
+	require.Equal(t, "false", flag.DefValue)
+}
+
+type cliOnceTransitioner struct {
+	status string
+	edges  map[string]string
+}
+
+func (c *cliOnceTransitioner) TransitionStatus(_ context.Context, _ string, target string, _ services.TransitionOptions) (*services.TransitionResult, error) {
+	c.status = target
+	return &services.TransitionResult{ToStatus: target}, nil
+}
+
+func (c *cliOnceTransitioner) GetNextStatus(_ context.Context, key string) (*services.NextStatusInfo, error) {
+	info := &services.NextStatusInfo{EntityKey: key, CurrentStatus: c.status}
+	if next, ok := c.edges[c.status]; ok {
+		info.AvailableTransitions = []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: next}}}
+		info.Outcomes = map[string]string{"pass": next}
+	}
+	return info, nil
+}
+
+type cliOnceDispatcher struct {
+	dispatched int
+}
+
+func (d *cliOnceDispatcher) Name() string { return "mock-anthropic" }
+func (d *cliOnceDispatcher) BuildCommand(input runner.DispatchInput) (string, error) {
+	return "mock " + input.EntityKey, nil
+}
+func (d *cliOnceDispatcher) Dispatch(_ context.Context, _ runner.DispatchInput) (*runner.DispatchResult, error) {
+	d.dispatched++
+	return &runner.DispatchResult{ExitCode: 0, Stdout: "RECOMMENDED OUTCOME: pass"}, nil
+}
+
+func newOnceCLIInvocation(root string, mockClaims *mockRunClaimService, dispatcher runner.AgentDispatcher) *runInvocation {
+	transitioner := &cliOnceTransitioner{
+		status: "todo",
+		edges: map[string]string{
+			"todo":             "in_development",
+			"in_development":   "ready_for_review",
+			"ready_for_review": "completed",
+		},
+	}
+	actions := &config.MockActionService{
+		GetStatusActionFunc: func(_ context.Context, status string) (*config.OrchestratorAction, error) {
+			if status == "todo" {
+				return &config.OrchestratorAction{Action: config.ActionAdvanceStatus}, nil
+			}
+			return &config.OrchestratorAction{Action: config.ActionSpawnAgent, Provider: "anthropic"}, nil
+		},
+		GetStatusActionPopulatedFunc: func(_ context.Context, status string, _ map[string]string) (*config.PopulatedAction, error) {
+			if status == "todo" {
+				return &config.PopulatedAction{Action: config.ActionAdvanceStatus}, nil
+			}
+			return &config.PopulatedAction{Action: config.ActionSpawnAgent, Provider: "anthropic", AgentType: "developer", Instruction: "work"}, nil
+		},
+	}
+	s := &runInvocation{
+		runID:      "run-once-cli",
+		entityType: "task",
+		key:        "E01-F01-001",
+		project:    root,
+		wiring: runWiring{
+			transitioner: transitioner,
+			actionSvc:    actions,
+			workflowSvc:  workflow.NewService(""),
+			dispatchers:  map[string]runner.AgentDispatcher{"anthropic": dispatcher},
+		},
+	}
+	s.rec = runner.NewLivenessRecorder(root, s.runID, s.key, false, s.start)
+	s.lease = &activeRunLease{svc: mockClaims, entityType: "task", entityKey: s.key, sessionID: "sid-once"}
+	return s
+}
+
+func TestRunInvocationOnceLaunchAndTeardownReleaseLeaseCleanly(t *testing.T) {
+	prevOnce, prevWorktree, prevWorkDir, prevDryRun := runOnce, runWorktree, runWorkDir, runDryRun
+	t.Cleanup(func() {
+		runOnce, runWorktree, runWorkDir, runDryRun = prevOnce, prevWorktree, prevWorkDir, prevDryRun
+	})
+	runOnce, runWorktree, runWorkDir, runDryRun = true, false, "", false
+
+	mockClaims := &mockRunClaimService{}
+	dispatcher := &cliOnceDispatcher{}
+	s := newOnceCLIInvocation(t.TempDir(), mockClaims, dispatcher)
+
+	require.NoError(t, s.launch(context.Background()))
+	s.teardown(context.Background(), &bytes.Buffer{})
+
+	require.Equal(t, 1, dispatcher.dispatched)
+	require.NotNil(t, s.result)
+	require.Equal(t, "completed", s.result.Outcome)
+	require.Equal(t, "ready_for_review", s.result.FinalStatus)
+	require.Len(t, mockClaims.releases, 1)
+	require.Equal(t, runReleaseCall{entityType: "task", entityKey: "E01-F01-001", sessionID: "sid-once", outcome: "completed"}, mockClaims.releases[0])
 }

@@ -47,7 +47,7 @@ func TestE31F01_TC005_CraftRubricRedispatchReadsDecisionNotes(t *testing.T) {
 // rubric and both ways to read it.
 func TestE31F01_TC013_DeepReviewFallbackPromptCarriesCraftRubric(t *testing.T) {
 	skill := deepReviewText(t, "SKILL.md")
-	runner := section(t, skill, "\n## Runner 3", "\n## Runner 4")
+	runner := section(t, skill, "\n## Runner 2", "\n## Runner 3")
 	assertSliceContains(t, runner,
 		"craft-rubric.md",
 		"shark skill get quality context/craft-rubric.md",

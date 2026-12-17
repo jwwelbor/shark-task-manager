@@ -163,25 +163,27 @@ For each: severity, evidence, and a concrete mitigation.
 
 ### Step 10: Independent multi-angle review
 
-Use the host's independent multi-angle review procedure and its capability ladder. The host
-runs native Workflow, or six dispatched angle reviewers and a consolidator,
-or a validated comparable CLI only when dispatch is unavailable. A failed or
-partial six-angle run is INCOMPLETE and cannot be replaced by a single CLI
-pass. Manual diagnostics are not an unattended pass. Do not launch a separate
+Use the host's independent multi-angle review procedure and its capability ladder.
+The host runs six dispatched angle reviewers and a consolidator, or a comparable
+read-only CLI (`codex exec --sandbox read-only`) only when dispatch is unavailable.
+A failed or partial six-angle run is INCOMPLETE and cannot be replaced by a single
+CLI pass. Manual diagnostics are not an unattended pass. Do not launch a separate
 nested Codex craft review. Angle reviewers produce evidence only; the parent
 retains the lease, heartbeats, transitions and result ingestion.
 
-Freeze the complete scope, including unaccepted predecessor changes. Bind the
-review to the candidate tree, diff hash and manifest. Bind the accepted plan
-revision when applicable; bug repair reviews require it. The comparable CLI
-decisions artifact must declare `reviewed_files` from files the reviewer
-actually inspected, and must cover every path in the frozen manifest. The
-writer and QA verifier reject a missing declaration or any omitted manifest
-path; never infer inspected files from the manifest or report.
-Record runner mode, completed specialists, consolidation, actual reviewer model,
-fallback reason, base commit and diff path. Record requested and verified
-effective execution identity separately; explicitly mark unknown identity.
-If scope or candidate changes, obtain fresh evidence. Preserve disagreements;
+Review the active scope directly from Git: `git status --short`, `git diff HEAD`
+(working tree, staged and unstaged) and `git diff <merge-base>..HEAD` on Round 1
+(or the Round 2+ funnel delta `<prev_candidate_commit>..HEAD` when a prior
+complete review exists for the same `base_commit` from a clean commit), including
+unaccepted predecessor changes and uncommitted worker edits. Give every reviewer
+the same command output, `base_commit`, and `candidate_commit` (`git rev-parse HEAD`),
+and cite the accepted plan revision when one applies (bug repair reviews). Each
+reviewer lists the files it actually inspected; never infer inspected files from
+the changed-file list or the report. Record runner mode, completed specialists,
+consolidation, actual reviewer model, fallback reason, `base_commit`, and
+`candidate_commit`. Record requested and verified effective
+execution identity separately; explicitly mark unknown identity.
+If the scope changes, obtain fresh evidence. Preserve disagreements;
 justify any downgraded blocker with evidence that it does not mask a test bug,
 wiring gap or regressed obligation. When that evidence refutes the blocking
 concern and leaves only a stylistic preference, preserve the original concern,
@@ -346,9 +348,9 @@ Use the canonical defect-class sweep to classify recurrence from the actual find
 
 READ:
 (1) Entity specification at docs/plan/E07/E07-F01/E07-F01.md for acceptance criteria
-(2) Applicable feature spec or accepted repair plan for architecture decisions and requirements
-(3) Applicable test plan or coverage index for expected assertions
-(4) Freeze the complete review scope against the accepted baseline, including all unaccepted predecessor changes, staged and unstaged changes and relevant untracked files. Record base, candidate identity, complete file manifest and diff; never assume the last commit is the whole scope.
+(2) Applicable feature spec or bug research report for architecture decisions and requirements
+(3) Applicable test plan or regression test expectations for expected assertions
+(4) The complete review scope. On Round 1, inspect `git status --short`, `git diff HEAD` (working tree, staged and unstaged) and `git diff <merge-base>..HEAD` (the merge base is the accepted baseline named in the plan or specification, otherwise the base branch), plus relevant untracked files. On Round 2+ re-reviews when a prior complete deep-review report on the same merge base records a reachable `candidate_commit` from a clean committed tree (otherwise fall back to Round-1 scope), narrow the diff to `<prev_candidate_commit>..HEAD` plus working tree (`git diff HEAD`) and re-verify prior findings (reviewing direct callers only when a modified symbol/contract affects them) while carrying forward unchanged files. Uncommitted worker edits in an in-place checkout are always in scope; hand every reviewer the same command output, base/candidate commits and changed-file list.
 (5) CLAUDE.md for coding standards
 
 REVIEW:
@@ -359,7 +361,7 @@ REVIEW:
 - [ ] Error handling follows project conventions
 - [ ] No security vulnerabilities (injection, XSS, etc.)
 - [ ] Acceptance criteria from the entity specification verified against implementation
-- [ ] TDD compliance — tests from the applicable test plan or coverage index are implemented and passing
+- [ ] TDD compliance — tests from the applicable test plan or regression test expectations are implemented and passing
 
 PROMPT-ONLY SCOPE:
 - For embedded prompt, skill, template, or documentation-only changes, verify
@@ -382,8 +384,8 @@ REVIEW OUTPUT POLICY (applies to the report below):
 
 
 PRODUCE code review report at `docs/review/E07/E07-F01/code-review-<timestamp>-E07-F01.md`.
-Include the actual deep-review report, retained scope and retained diff paths so
-later gates can follow the evidence; keep earlier reports.
+Include the actual deep-review report, the merge-base commit, the candidate commit (`git rev-parse HEAD`) and the changed-file
+list so later gates can follow the evidence; keep earlier reports.
 - If zero findings: compact PASS artifact only
   - Verdict: PASS
   - Scope reviewed: task spec, feature context, diff, and implementation surface
@@ -432,7 +434,7 @@ The empty arrays above are illustrative. If this prompt requires outer
 | result | `schema_version` | `1` |
 | result | `summary` | required, 1000 B max |
 | result | `no_kickback_reason` | 1000 B max |
-| `findings[]` | `severity` | required, 256 B max |
+| `findings[]` | `severity` | required, 256 B max; blocking: `blocker`, `critical`, `high`, `major`; non-blocking: `non-blocker`, `medium`, `minor`, `low`, `info`, `warning` |
 | `findings[]` | `class_key` | required, 256 B max |
 | `findings[]` | `class_statement` | required, 1000 B max |
 | `findings[]` | `fingerprint` | required, 256 B max |
@@ -441,26 +443,14 @@ The empty arrays above are illustrative. If this prompt requires outer
 | `findings[]` | `affected_ids` | optional strings, 256 B max each |
 | `findings[]` | `evidence_pointers` | optional strings, 2048 B max each |
 | `kickbacks[]` | `entity_key` | required, 256 B max |
-| `kickbacks[]` | `target_status` | required, 256 B max |
+| `kickbacks[]` | `target_status` | optional, 256 B max (server-derived from workflow rework route when omitted) |
 | `kickbacks[]` | `reason` | required, 1000 B max |
 
-Every array holds at most 100 items and the whole `gate_result` at most
-256 KiB. Omit `remediation_sweeps` and `change_impacts` unless this prompt or
-a skill it names defines their contents for this step. A `remediation_sweeps[]`
-entry that is `open` with `open_count: 0` (no feasible guard) must point
-`guard.counterfactual_pointer` at a project-local `{"kind": "open_sweep_link",
-"class_key", "work_item_key", "reason"}` record; `work_item_key` must resolve
-to an existing task, feature, epic, bug, change-card, or tech-debt entity
-naming the class (note keys do not resolve).
+Every array holds at most 100 items and the whole `gate_result` at most 256 KiB.
 
 Rules this step's outcomes commonly need:
 
-For each `kickbacks[]` entry, `target_status` is required by GateResult v1
-but is only a compatibility assertion. Read the target entity's current
-status and its workflow step, then set `target_status` to that step's
-`rework_outcomes[recommended_outcome]`. Do not choose or infer a destination
-independently. If the route is missing or cannot be read, do not guess or
-submit that kickback; report the missing route and return a blocked result.
+For each `kickbacks[]` entry, `target_status` is optional and derived server-side from the target entity's workflow rework route when omitted. Only supply `target_status` if overriding or asserting an explicit configured rework destination.
 
 - Whether `kickbacks` must be empty or non-empty for a given outcome depends
   on that outcome's configured semantic role (`outcome_roles`, visible via
@@ -469,7 +459,7 @@ submit that kickback; report the missing route and return a blocked result.
   - role `success` (typically `pass`): zero `kickbacks`, and no `findings`
     left with `disposition: open` or `severity_conflict`.
   - role `kickback_rework` (a per-item rework outcome): at least one
-    `kickbacks` entry (`entity_key`, `target_status`, `reason`) — one per
+    `kickbacks` entry (`entity_key`, `reason`, optional `target_status`) — one per
     item that must reopen, replacing the legacy
     `<entity-id> -> <status> --reason "<why>"` line format.
   - role `route_rework` (this step's own main entity re-routes as a whole):

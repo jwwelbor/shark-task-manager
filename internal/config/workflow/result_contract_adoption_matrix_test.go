@@ -6,14 +6,11 @@ import (
 )
 
 // canonicalAdoptionMatrix is architecture.md's "Compatibility and migration"
-// 13-entry canonical adoption matrix (T-E34-F05-005), minus the one entry
-// this task cannot land yet: epic `integration_review` does not exist in the
-// shipped epic workflow — it is added by E34-F08 (the epic integration
-// candidate feature). Until that step exists, this test asserts the 12
-// entries that do.
+// 13-entry canonical adoption matrix (T-E34-F05-005), including epic
+// `integration_review`.
 var canonicalAdoptionMatrix = map[string][]string{
-	"bug":      {"repair_plan", "plan_review", "development", "code_review", "qa"},
-	"epic":     {"feature_review"},
+	"bug":      {"development", "code_review", "qa"},
+	"epic":     {"feature_review", "integration_review"},
 	"feature":  {"specification", "test_planning", "task_review", "code_review", "qa", "approval"},
 	"techDebt": {"triaged", "in_progress"},
 	"change":   {"development", "code_review", "qa"},
@@ -43,40 +40,43 @@ func TestCanonicalAdoptionMatrix_ResolvesGateResultV1(t *testing.T) {
 			t.Fatalf("canonical %s workflow did not load", slot)
 		}
 		for _, stepName := range steps {
-			st, ok := cfg.GetStep(stepName)
-			if !ok || st == nil {
-				t.Errorf("%s.%s: step not found", slot, stepName)
-				continue
-			}
-			if st.ResultContract != ResultContractGateResultV1 {
-				t.Errorf("%s.%s: expected result_contract %q, got %q", slot, stepName, ResultContractGateResultV1, st.ResultContract)
-			}
-			if len(st.OutcomeRoles) != len(st.Outcomes) {
-				t.Errorf("%s.%s: outcome_roles (%d) does not exactly cover outcomes (%d): roles=%#v outcomes=%#v",
-					slot, stepName, len(st.OutcomeRoles), len(st.Outcomes), st.OutcomeRoles, st.Outcomes)
-			}
-			for outcome := range st.Outcomes {
-				if _, ok := st.OutcomeRoles[outcome]; !ok {
-					t.Errorf("%s.%s: outcome_roles missing entry for outcome %q", slot, stepName, outcome)
-				}
-			}
+			assertAdoptedStepGateResultV1(t, slot, stepName, cfg)
 		}
 	}
 
-	if errs := mlw.Bug.ValidateResultContracts(); len(errs) != 0 {
-		t.Errorf("bug workflow result_contract validation failed: %v", errs)
+	for _, named := range []struct {
+		label string
+		cfg   *WorkflowConfig
+	}{
+		{"bug", mlw.Bug}, {"epic", mlw.Epic}, {"feature", mlw.Feature},
+		{"tech-debt", mlw.TechDebt}, {"change", mlw.Change},
+	} {
+		if errs := named.cfg.ValidateResultContracts(); len(errs) != 0 {
+			t.Errorf("%s workflow result_contract validation failed: %v", named.label, errs)
+		}
 	}
-	if errs := mlw.Epic.ValidateResultContracts(); len(errs) != 0 {
-		t.Errorf("epic workflow result_contract validation failed: %v", errs)
+}
+
+// assertAdoptedStepGateResultV1 checks one adoption-matrix step resolves
+// gate_result_v1 with an outcome_roles map that exactly covers its outcomes.
+func assertAdoptedStepGateResultV1(t *testing.T, slot, stepName string, cfg *WorkflowConfig) {
+	t.Helper()
+	st, ok := cfg.GetStep(stepName)
+	if !ok || st == nil {
+		t.Errorf("%s.%s: step not found", slot, stepName)
+		return
 	}
-	if errs := mlw.Feature.ValidateResultContracts(); len(errs) != 0 {
-		t.Errorf("feature workflow result_contract validation failed: %v", errs)
+	if st.ResultContract != ResultContractGateResultV1 {
+		t.Errorf("%s.%s: expected result_contract %q, got %q", slot, stepName, ResultContractGateResultV1, st.ResultContract)
 	}
-	if errs := mlw.TechDebt.ValidateResultContracts(); len(errs) != 0 {
-		t.Errorf("tech-debt workflow result_contract validation failed: %v", errs)
+	if len(st.OutcomeRoles) != len(st.Outcomes) {
+		t.Errorf("%s.%s: outcome_roles (%d) does not exactly cover outcomes (%d): roles=%#v outcomes=%#v",
+			slot, stepName, len(st.OutcomeRoles), len(st.Outcomes), st.OutcomeRoles, st.Outcomes)
 	}
-	if errs := mlw.Change.ValidateResultContracts(); len(errs) != 0 {
-		t.Errorf("change workflow result_contract validation failed: %v", errs)
+	for outcome := range st.Outcomes {
+		if _, ok := st.OutcomeRoles[outcome]; !ok {
+			t.Errorf("%s.%s: outcome_roles missing entry for outcome %q", slot, stepName, outcome)
+		}
 	}
 }
 
@@ -103,26 +103,30 @@ func TestCanonicalAdoptionMatrix_OtherStepsStayLegacy(t *testing.T) {
 		if cfg == nil {
 			continue
 		}
-		adopted := make(map[string]bool)
-		for _, name := range canonicalAdoptionMatrix[slot] {
-			adopted[name] = true
+		assertNonAdoptedStepsLegacy(t, slot, cfg)
+	}
+}
+
+// assertNonAdoptedStepsLegacy checks every step of cfg outside the adoption
+// matrix keeps a legacy/omitted result_contract.
+func assertNonAdoptedStepsLegacy(t *testing.T, slot string, cfg *WorkflowConfig) {
+	t.Helper()
+	adopted := make(map[string]bool)
+	for _, name := range canonicalAdoptionMatrix[slot] {
+		adopted[name] = true
+	}
+	names := make([]string, 0, len(cfg.Steps))
+	for name := range cfg.Steps {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		st := cfg.Steps[name]
+		if st == nil || adopted[name] {
+			continue
 		}
-		names := make([]string, 0, len(cfg.Steps))
-		for name := range cfg.Steps {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			st := cfg.Steps[name]
-			if st == nil {
-				continue
-			}
-			if adopted[name] {
-				continue
-			}
-			if st.ResultContract != "" && st.ResultContract != ResultContractLegacy {
-				t.Errorf("%s.%s: not in the canonical adoption matrix but result_contract is %q (expected legacy/omitted)", slot, name, st.ResultContract)
-			}
+		if st.ResultContract != "" && st.ResultContract != ResultContractLegacy {
+			t.Errorf("%s.%s: not in the canonical adoption matrix but result_contract is %q (expected legacy/omitted)", slot, name, st.ResultContract)
 		}
 	}
 }

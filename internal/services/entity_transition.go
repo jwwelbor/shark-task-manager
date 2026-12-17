@@ -63,9 +63,10 @@ func (s *EntityService) TransitionStatusWithTx(
 
 // TransitionReviewReworkWithTx applies a configured child rework route and
 // verifies its parent lease in the same transaction as status/history writes.
-// targetAssertion is GateResult v1's required target_status compatibility
-// field; it must equal the configured route for outcomeKey and the child's
-// current step.
+// targetAssertion is GateResult v1's optional target_status compatibility
+// field; when non-empty, it must equal the configured route for outcomeKey
+// and the child's current step. When empty, the target status is derived from
+// the configured route.
 func (s *EntityService) TransitionReviewReworkWithTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -146,6 +147,7 @@ func (s *EntityService) transitionStatus(
 	parent *ParentLeaseAuthority,
 	leaseVerifier ParentLeaseTxVerifier,
 ) (*TransitionResult, error) {
+	repo = wrapEntityRepoWithTx(repo, tx)
 	// Step 1: Get entity
 	entity, err := loadTransitionEntity(ctx, repo, entityType, key)
 	if err != nil {
@@ -265,8 +267,10 @@ func (s *EntityService) resolveReworkTarget(t *transition, rework *reviewReworkR
 	if !s.workflowSvc.IsValidStatus(resolved) {
 		return "", fmt.Errorf("%w: configured target %q is not a status in the %s workflow", ErrReviewReworkRouteMissing, routeTarget, t.entityType)
 	}
-	if !strings.EqualFold(t.target, resolved) || !strings.EqualFold(s.workflowSvc.NormalizeStatus(rework.targetAssertion), resolved) {
-		return "", fmt.Errorf("%w: outcome %q from %q resolves to %q, assertion is %q", ErrReviewReworkTargetMismatch, rework.outcomeKey, t.source, resolved, rework.targetAssertion)
+	if rework.targetAssertion != "" {
+		if !strings.EqualFold(t.target, resolved) || !strings.EqualFold(s.workflowSvc.NormalizeStatus(rework.targetAssertion), resolved) {
+			return "", fmt.Errorf("%w: outcome %q from %q resolves to %q, assertion is %q", ErrReviewReworkTargetMismatch, rework.outcomeKey, t.source, resolved, rework.targetAssertion)
+		}
 	}
 	return resolved, nil
 }
@@ -301,7 +305,7 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 		}
 		t.target = target
 	}
-	if err := s.validateTransitionEvidence(ctx, t.entityType, t.key, t.entity, t.source, t.target, t.opts); err != nil {
+	if err := s.validateTransitionEvidenceWithTx(ctx, t.tx, t.entityType, t.key, t.entity, t.source, t.target, t.opts); err != nil {
 		return err
 	}
 	// Step 5: Enforce reason for forced transitions
@@ -333,7 +337,7 @@ func (s *EntityService) persistTransition(ctx context.Context, t *transition, fe
 		return err
 	}
 	// Step 8: Create rejection note (opt-in, if backward/forced with reason)
-	if !features.CreateRejectionNotes || s.noteRepo == nil || !(t.isBackward || t.opts.Force) || t.opts.Reason == "" {
+	if !features.CreateRejectionNotes || t.opts.SuppressRejectionNote || s.noteRepo == nil || !(t.isBackward || t.opts.Force) || t.opts.Reason == "" {
 		return nil
 	}
 	return s.createTransitionNote(ctx, t)

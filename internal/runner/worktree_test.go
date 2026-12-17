@@ -3,6 +3,9 @@ package runner
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +187,139 @@ func TestMockWorktreeCreator_RemoveReturnsError(t *testing.T) {
 	err := mock.RemoveWorktree(ctx, "/path")
 	if !errors.Is(err, wantErr) {
 		t.Errorf("RemoveWorktree() error = %v, want %v", err, wantErr)
+	}
+}
+
+func initTestGitRepo(t *testing.T) string {
+	t.Helper()
+	parent := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", parent, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-b", "main")
+	mustWriteFile(t, filepath.Join(parent, "tracked.txt"), "initial")
+	runGit("add", "tracked.txt")
+	runGit("commit", "-m", "init")
+	return parent
+}
+
+func mustWriteFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGitWorktreeCreator_RemovePreservesDirtyWorktree(t *testing.T) {
+	ctx := context.Background()
+	parent := initTestGitRepo(t)
+	creator := NewGitWorktreeCreator()
+
+	dirtyPath := filepath.Join(t.TempDir(), "dirty-wt")
+	if err := creator.CreateWorktree(ctx, parent, dirtyPath, "dirty-branch"); err != nil {
+		t.Fatalf("CreateWorktree dirty: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(dirtyPath, ".shark", "runs", "r1", "run.log"), "log")
+	mustWriteFile(t, filepath.Join(dirtyPath, "tracked.txt"), "user edit")
+	mustWriteFile(t, filepath.Join(dirtyPath, "untracked.txt"), "keep me")
+
+	if err := creator.RemoveWorktree(ctx, dirtyPath); err != nil {
+		t.Fatalf("RemoveWorktree dirty worktree must warn and return nil, got: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dirtyPath, ".shark")); !os.IsNotExist(err) {
+		t.Fatalf("expected Shark-owned .shark ephemera to be cleaned, got err=%v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dirtyPath, "tracked.txt")); err != nil || string(got) != "user edit" {
+		t.Fatalf("dirty tracked edit was lost: %q, %v", string(got), err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dirtyPath, "untracked.txt")); err != nil || string(got) != "keep me" {
+		t.Fatalf("untracked user file was lost: %q, %v", string(got), err)
+	}
+}
+
+func TestGitWorktreeCreator_RemoveCleansCleanWorktreeWithSharkEphemera(t *testing.T) {
+	ctx := context.Background()
+	parent := initTestGitRepo(t)
+	creator := NewGitWorktreeCreator()
+
+	cleanPath := filepath.Join(t.TempDir(), "clean-wt")
+	if err := creator.CreateWorktree(ctx, parent, cleanPath, "clean-branch"); err != nil {
+		t.Fatalf("CreateWorktree clean: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(cleanPath, ".shark", "runs", "r2", "run.log"), "log")
+	if err := creator.RemoveWorktree(ctx, cleanPath); err != nil {
+		t.Fatalf("RemoveWorktree clean worktree failed: %v", err)
+	}
+	if _, err := os.Stat(cleanPath); !os.IsNotExist(err) {
+		t.Fatalf("expected clean worktree to be removed, stat err=%v", err)
+	}
+}
+
+func TestGitWorktreeCreator_RemoveRelativePathAndPreserveUserFiles(t *testing.T) {
+	ctx := context.Background()
+	parent := initTestGitRepo(t)
+	creator := NewGitWorktreeCreator()
+
+	base := t.TempDir()
+	relName := "rel-wt"
+	wtAbs := filepath.Join(base, relName)
+	if err := creator.CreateWorktree(ctx, parent, wtAbs, "rel-branch"); err != nil {
+		t.Fatalf("CreateWorktree rel: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(wtAbs, ".shark", "runs", "r3", "run.log"), "log")
+
+	origWd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(base); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWd) })
+
+	if err := creator.RemoveWorktree(ctx, relName); err != nil {
+		t.Fatalf("RemoveWorktree relative path failed: %v", err)
+	}
+	if _, err := os.Stat(wtAbs); !os.IsNotExist(err) {
+		t.Fatalf("expected relative worktree to be removed, stat err=%v", err)
+	}
+}
+
+func TestGitWorktreeCreator_PreservesUserSharkFileAndPropagatesNonDirtyError(t *testing.T) {
+	ctx := context.Background()
+	parent := initTestGitRepo(t)
+	creator := NewGitWorktreeCreator()
+
+	wtPath := filepath.Join(t.TempDir(), "user-wt")
+	if err := creator.CreateWorktree(ctx, parent, wtPath, "user-branch"); err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(wtPath, ".shark", "runs", "r4", "run.log"), "log")
+	mustWriteFile(t, filepath.Join(wtPath, ".shark", "user.txt"), "keep user note")
+
+	// Untracked .shark/user.txt triggers dirty-worktree preservation while runs/ is cleaned.
+	if err := creator.RemoveWorktree(ctx, wtPath); err != nil {
+		t.Fatalf("RemoveWorktree with user file failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wtPath, ".shark", "runs")); !os.IsNotExist(err) {
+		t.Fatalf("expected .shark/runs to be removed, err=%v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(wtPath, ".shark", "user.txt")); err != nil || string(got) != "keep user note" {
+		t.Fatalf("expected .shark/user.txt preserved, got=%q err=%v", string(got), err)
+	}
+
+	// Non-dirty removal error (non-worktree path) must propagate.
+	notWorktree := filepath.Join(t.TempDir(), "does-not-exist")
+	if err := creator.RemoveWorktree(ctx, notWorktree); err == nil {
+		t.Fatal("expected error removing nonexistent non-worktree path")
 	}
 }
 

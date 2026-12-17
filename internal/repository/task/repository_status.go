@@ -42,14 +42,31 @@ func (r *TaskRepository) UpdateStatusIfCurrent(ctx context.Context, taskID int64
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	updated, err := r.UpdateStatusIfCurrentTx(ctx, tx, taskID, expectedStatus, newStatus)
+	if err != nil || !updated {
+		return updated, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return true, nil
+}
+
+// UpdateStatusIfCurrentTx atomically updates task status inside tx only when the
+// stored status still matches expectedStatus (case-insensitive).
+func (r *TaskRepository) UpdateStatusIfCurrentTx(ctx context.Context, tx *sql.Tx, taskID int64, expectedStatus models.TaskStatus, newStatus models.TaskStatus) (bool, error) {
+	if tx == nil {
+		return false, fmt.Errorf("conditionally update task status: transaction is required")
+	}
+
 	// This SELECT fetches ancillary fields only (key, timestamps) — it is NOT
 	// the compare-and-swap guard. The guard is enforced atomically by the
-	// `Guarded: true` UPDATE below, so a status change racing between this
-	// read and that write is caught there (ErrGuardedUpdateStale), not here.
+	// `Guarded: true` UPDATE below.
 	var currentStatus string
 	var taskKey string
 	var startedAt, completedAt, blockedAt sql.NullTime
-	err = tx.QueryRowContext(ctx, "SELECT key, status, started_at, completed_at, blocked_at FROM tasks WHERE id = ?", taskID).
+	err := tx.QueryRowContext(ctx, "SELECT key, status, started_at, completed_at, blocked_at FROM tasks WHERE id = ?", taskID).
 		Scan(&taskKey, &currentStatus, &startedAt, &completedAt, &blockedAt)
 	if err == sql.ErrNoRows {
 		return false, nil
@@ -74,11 +91,16 @@ func (r *TaskRepository) UpdateStatusIfCurrent(ctx context.Context, taskID int64
 	if err != nil {
 		return false, fmt.Errorf("failed to conditionally update task status: %w", err)
 	}
-
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("failed to commit transaction: %w", err)
-	}
 	return true, nil
+}
+
+// UpdateStatusTx updates a task's status, timestamps, and history inside tx.
+func (r *TaskRepository) UpdateStatusTx(ctx context.Context, tx *sql.Tx, taskID int64, newStatus models.TaskStatus, agent *string, notes *string) error {
+	if tx == nil {
+		return fmt.Errorf("update task status: transaction is required")
+	}
+	_, err := r.updateStatusForcedInternalWithTx(ctx, tx, taskID, newStatus, agent, notes, notes, nil, false)
+	return err
 }
 
 // UpdateStatusForced atomically updates task status with optional validation bypass

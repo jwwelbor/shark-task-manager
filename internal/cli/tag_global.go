@@ -8,9 +8,9 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
-// GetTagService returns a *TagService wired to the current project's DB and
-// maintainer gate. Creates a new service instance on every call; shares the
-// global DB connection. Panics on DB failure.
+// GetTagService returns a *TagService wired to the current project's DB.
+// Creates a new service instance on every call; shares the global DB
+// connection. Panics on DB failure.
 func GetTagService() *services.TagService {
 	db, err := GetDB(context.Background())
 	if err != nil {
@@ -19,7 +19,6 @@ func GetTagService() *services.TagService {
 
 	tagRepo := tagrepo.NewTagRepository(db)
 	entityTagRepo := tagrepo.NewEntityTagRepository(db)
-	gate := GetMaintainerGate()
 
 	// Degrade gracefully when config cannot be loaded — empty stub disables enforcement.
 	var enforcement services.TagEnforcementConfig = services.EmptyTagEnforcementConfig{}
@@ -27,5 +26,5 @@ func GetTagService() *services.TagService {
 		enforcement = cfg
 	}
 
-	return services.NewTagService(tagRepo, entityTagRepo, gate, enforcement)
+	return services.NewTagService(tagRepo, entityTagRepo, enforcement)
 }

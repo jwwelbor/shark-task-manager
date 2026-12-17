@@ -4,22 +4,22 @@ Complete reference for the `shark tags` command group — the managed vocabulary
 
 ## Overview
 
-The `shark tags` commands manage the closed tag vocabulary: a registry of lowercase-normalized names that can be applied to epics, features, tasks, bugs, change-cards, and ideas (all six entity families). All mutating operations (`add`, `rm`, `rename`) require maintainer authorization via the `--pass` flag or a live password cache.
+The `shark tags` commands manage the closed tag vocabulary: a registry of lowercase-normalized names that can be applied to epics, features, tasks, bugs, change-cards, and ideas (all six entity families). Destructive vocabulary mutations (`rm`, `rename`) require `--yes` or `--force` confirmation when run non-interactively (or interactive `[y/N]` confirmation on a TTY); `shark tags add` requires no confirmation gate.
 
-> **Process-level exit codes:** The `shark` CLI wrapper extracts the embedded `exit code N:` prefix produced by `tagsErrorCode` (in `internal/cli/commands/tags.go`) and uses it as the OS process exit status (see `extractExitCode` in `cmd/shark/main.go`). The mapping is: **`not_found` → 1**, **`db_error` → 2**, and **`unregistered_tag` / `tag_required` / `unauthorized` / `conflict` / `in_use` / `validation` / `unavailable` → 3**. The same `exit code N:` string also appears inside the human-readable error line on stderr as a classification label. Callers that need to distinguish error classes should parse the JSON envelope's `error` field (`unregistered_tag`, `tag_required`, `not_found`, `conflict`, `in_use`, `validation`, `unauthorized`, `unavailable`, `db_error`) rather than rely on `$?` alone.
+> **Process-level exit codes:** The `shark` CLI wrapper extracts the embedded `exit code N:` prefix produced by `tagsErrorCode` (in `internal/cli/commands/tags.go`) and uses it as the OS process exit status (see `extractExitCode` in `cmd/shark/main.go`). The mapping is: **`not_found` → 1**, **`db_error` / `io_error` → 2**, and **`unregistered_tag` / `tag_required` / `confirmation_required` / `cancelled` / `conflict` / `in_use` / `validation` / `unavailable` → 3**. The same `exit code N:` string also appears inside the human-readable error line on stderr as a classification label. Callers that need to distinguish error classes should parse the JSON envelope's `error` field (`unregistered_tag`, `tag_required`, `not_found`, `conflict`, `in_use`, `validation`, `confirmation_required`, `cancelled`, `unavailable`, `db_error`, `io_error`) rather than rely on `$?` alone.
 
-**Authorization:** Mutating commands require a valid maintainer password. See [Maintainer Configuration](configuration.md#maintainer) for setup instructions, including how to set the password with `shark admin maintainer set-password`.
+**Confirmation:** Destructive commands (`rm`, `rename`) accept `--yes` or `--force` for non-interactive automation and `--json` invocations.
 
 **Name rules:** Tag names are lowercased and trimmed automatically. Valid names match `^[a-z0-9][a-z0-9-]{0,63}$` — lowercase letters, digits, and hyphens only; must start with a letter or digit; maximum 64 characters.
 
 ## Quick Reference
 
-| Command | Description | Auth Required |
+| Command | Description | Confirmation Required |
 |---------|-------------|:---:|
 | `shark tags list` | List the full tag vocabulary | no |
-| `shark tags add <name>` | Register a new tag name | yes |
-| `shark tags rm <name>` | Remove a tag from the vocabulary | yes |
-| `shark tags rename <old> <new>` | Rename a tag across all entities | yes |
+| `shark tags add <name>` | Register a new tag name | no |
+| `shark tags rm <name>` | Remove a tag from the vocabulary | `--yes` / `--force` (or TTY `[y/N]`) |
+| `shark tags rename <old> <new>` | Rename a tag across all entities | `--yes` / `--force` (or TTY `[y/N]`) |
 
 ---
 
@@ -74,26 +74,22 @@ Register a new tag name in the vocabulary.
 
 **Usage:**
 ```bash
-shark tags add <name> [--pass <value>] [--json]
+shark tags add <name> [--json]
 ```
 
 **Arguments:**
 - `<name>` — The tag name to register. Automatically lowercased and trimmed. Must match `^[a-z0-9][a-z0-9-]{0,63}$`.
 
 **Flags:**
-- `--pass <value>` — Maintainer password. When omitted, the command uses the live password cache (populated by a previous successful mutating command within the cache window). If the cache is empty, the command exits **3** (internal class `unauthorized`) with guidance.
 - `--json` — Output in JSON format (global flag)
 
 **Examples:**
 ```bash
-# Add a tag (using the password cache from a recent session)
+# Add a tag
 shark tags add voice
 
-# Add a tag with an explicit password
-shark tags add voice --pass mypassword
-
 # Add a tag and get JSON confirmation
-shark tags add voice --pass mypassword --json
+shark tags add voice --json
 ```
 
 **Output (plain):**
@@ -111,19 +107,17 @@ Added tag voice
 |------|----------------|-----------|
 | 0 | — | Tag successfully registered |
 | 2 | `db_error` | Database error |
-| 3 | `unauthorized`, `validation`, `conflict` | Incorrect password, missing password (no cache), name validation error, or tag already exists |
+| 3 | `validation`, `conflict` | Name validation error, or tag already exists |
 
-> **Note:** The process exit code matches the `exit code N:` prefix that `tagsErrorCode` embeds in the wrapped error and that `cmd/shark/main.go` then uses as the OS exit status. The JSON `error` field distinguishes subclasses (`unauthorized`, `validation`, `conflict`, `db_error`). See the [Process-level exit codes](#overview) note above for the full mapping.
+> **Note:** The process exit code matches the `exit code N:` prefix that `tagsErrorCode` embeds in the wrapped error and that `cmd/shark/main.go` then uses as the OS exit status. The JSON `error` field distinguishes subclasses (`validation`, `conflict`, `db_error`). See the [Process-level exit codes](#overview) note above for the full mapping.
 
 **Error handling:**
-- If `--pass` is omitted and no cache entry exists, stderr includes the text `shark admin maintainer set-password` as a hint. See [Maintainer Configuration](configuration.md#maintainer).
 - If the tag name already exists, a conflict error is returned (process exit **3**, internal class `conflict`).
-- If the password is wrong, an authorization error is returned (process exit **3**, internal class `unauthorized`).
 
 **Example error output (conflict):**
 
 ```
-$ shark tags add voice --pass secret
+$ shark tags add voice
 tag already exists: voice
 Error: exit code 3: tag already exists: voice
 $ echo $?
@@ -131,10 +125,6 @@ $ echo $?
 ```
 
 **Error JSON shape (stderr):**
-```json
-{"error":"unauthorized","message":"incorrect maintainer password"}
-```
-
 ```json
 {"error":"conflict","message":"tag already exists: voice"}
 ```
@@ -151,27 +141,27 @@ Remove a tag from the vocabulary. If the tag is currently applied to any entitie
 
 **Usage:**
 ```bash
-shark tags rm <name> [--pass <value>] [--force] [--json]
+shark tags rm <name> [--yes] [--force] [--json]
 ```
 
 **Arguments:**
 - `<name>` — The tag name to remove.
 
 **Flags:**
-- `--pass <value>` — Maintainer password. Same cache behavior as `shark tags add`.
-- `--force` — Required when the tag is in use by one or more entities. Without this flag, the command exits **3** (internal class `in_use`) and shows the usage count. When specified, the tag and all its entity associations are removed atomically.
+- `--yes` — Confirm removal without prompting (required in non-interactive or `--json` mode unless `--force` is set).
+- `--force` — Confirm removal without prompting and force removal even if tag is in use by one or more entities (removes all entity-tag associations atomically).
 - `--json` — Output in JSON format (global flag)
 
 **Examples:**
 ```bash
-# Remove an unused tag
-shark tags rm deprecated --pass mypassword
+# Remove an unused tag non-interactively
+shark tags rm deprecated --yes
 
 # Remove a tag that is in use (requires --force)
-shark tags rm deprecated --pass mypassword --force
+shark tags rm deprecated --force
 
 # JSON output
-shark tags rm deprecated --pass mypassword --json
+shark tags rm deprecated --yes --json
 ```
 
 **Output (plain):**
@@ -189,8 +179,8 @@ Removed tag deprecated
 |------|----------------|-----------|
 | 0 | — | Tag successfully removed |
 | 1 | `not_found` | Tag not found |
-| 2 | `db_error` | Database error |
-| 3 | `in_use`, `unauthorized`, `validation` | Tag is in use (and `--force` was not provided), incorrect/missing password, or validation error |
+| 2 | `db_error`, `io_error` | Database or stdin read error |
+| 3 | `in_use`, `confirmation_required`, `cancelled`, `validation` | Tag is in use without `--force`, missing `--yes`/`--force` non-interactively, cancelled prompt, or validation error |
 
 > **Note:** The process exit code matches the `exit code N:` prefix produced by `tagsErrorCode`. The JSON envelope's `error` field identifies the subclass. See the [Process-level exit codes](#overview) note above for the full mapping.
 
@@ -227,7 +217,7 @@ Rename a tag across all entities that carry it. The rename is atomic — all ent
 
 **Usage:**
 ```bash
-shark tags rename <old> <new> [--pass <value>] [--json]
+shark tags rename <old> <new> [--yes] [--force] [--json]
 ```
 
 **Arguments:**
@@ -235,16 +225,17 @@ shark tags rename <old> <new> [--pass <value>] [--json]
 - `<new>` — New tag name. Must be a valid, unique name that does not already exist in the vocabulary.
 
 **Flags:**
-- `--pass <value>` — Maintainer password. Same cache behavior as `shark tags add`.
+- `--yes` — Confirm rename without prompting (required in non-interactive or `--json` mode unless `--force` is set).
+- `--force` — Confirm rename without prompting.
 - `--json` — Output in JSON format (global flag)
 
 **Examples:**
 ```bash
 # Rename a tag
-shark tags rename voice audio --pass mypassword
+shark tags rename voice audio --yes
 
 # Rename with JSON output
-shark tags rename voice audio --pass mypassword --json
+shark tags rename voice audio --yes --json
 ```
 
 **Output (plain):**
@@ -262,8 +253,8 @@ Renamed voice to audio
 |------|----------------|-----------|
 | 0 | — | Tag successfully renamed |
 | 1 | `not_found` | Source tag (`<old>`) not found |
-| 2 | `db_error` | Database error |
-| 3 | `conflict`, `validation`, `unauthorized` | Target name already exists (collision), names are identical after normalization, incorrect/missing password, or validation error |
+| 2 | `db_error`, `io_error` | Database or stdin read error |
+| 3 | `conflict`, `validation`, `confirmation_required`, `cancelled` | Target name already exists (collision), names are identical after normalization, missing `--yes`/`--force` non-interactively, cancelled prompt, or validation error |
 
 > **Note:** The process exit code matches the `exit code N:` prefix produced by `tagsErrorCode`. The JSON envelope's `error` field identifies the subclass. See the [Process-level exit codes](#overview) note above for the full mapping.
 
@@ -326,39 +317,25 @@ For the `--tag=<name>` flag path on `create`/`update`, only the outer envelope i
 
 | `error` code (inner) | Condition |
 |--------------|-----------|
-| `unauthorized` | Wrong password or missing password/cache |
+| `confirmation_required` | `--yes` or `--force` missing on non-interactive or `--json` `rm`/`rename` |
+| `cancelled` | User declined interactive `[y/N]` prompt on `rm`/`rename` |
 | `not_found` | Tag name not in vocabulary |
 | `conflict` | Tag name already exists (on add or rename) |
 | `in_use` | Tag is in use; `--force` required to remove |
 | `validation` | Name failed validation rules |
 | `unavailable` | Tag filter requested (`--tag <name>`) on a code path whose service was wired with a nil `tagSvc` (graceful-degradation fallback per REQ-F-011 / AC-T3 / AC-30). Returned by `*services.TagFilterUnavailableError`. |
 | `db_error` | Database error |
+| `io_error` | Error reading interactive confirmation from stdin |
 
 ---
 
-## Authorization and Password Cache
+## Confirmation Behavior
 
-All mutating commands (`add`, `rm`, `rename`) invoke the maintainer authorization gate before performing any operation. The gate supports a short-lived password cache so repeated operations within a session do not require re-entering the password.
+`shark tags rm` and `shark tags rename` accept `--yes` or `--force` to confirm destructive vocabulary mutations without prompting. When neither flag is supplied:
+- If `--json` is set or stdin is not an interactive TTY, the command fails closed with `confirmation_required` (exit **3**).
+- If attached to an interactive TTY without `--json`, the command prompts `Confirm ...? [y/N]` and requires `y` or `yes` to proceed.
 
-**First use in a session:**
-```bash
-shark tags add voice --pass mypassword
-# Authorization succeeds; password is cached for the cache window
-```
-
-**Subsequent operations (within the cache window):**
-```bash
-shark tags add audio
-# Uses the cached authorization; --pass not required
-```
-
-**Cache miss (no --pass, no cache):**
-```
-Error: no maintainer password configured
-Hint: run `shark admin maintainer set-password` to configure a password
-```
-
-For setup instructions and cache window configuration, see [Maintainer Configuration](configuration.md#maintainer).
+`shark tags add` and `shark tags list` require no confirmation flag.
 
 ---
 
@@ -370,8 +347,8 @@ The `shark` CLI process emits exit code **0** on success. For typed errors the p
 |------|----------------|---------|-------------|
 | 0 | — | Success | Operation completed |
 | 1 | `not_found` | Not found | Tag name does not exist in vocabulary |
-| 2 | `db_error` | Database error | SQLite or Turso error |
-| 3 | `unauthorized` / `validation` / `conflict` / `in_use` | Auth / validation / conflict / in-use | Wrong password, invalid name, name collision, tag in use without `--force` |
+| 2 | `db_error` / `io_error` | Database or I/O error | SQLite/Turso error, or confirmation stdin read failure |
+| 3 | `confirmation_required` / `cancelled` / `validation` / `conflict` / `in_use` | Confirmation / validation / conflict / in-use | Missing `--yes` in non-TTY, prompt declined, invalid name, name collision, tag in use without `--force` |
 | 3 | `unregistered_tag` | Attach path: tag not in vocabulary | `--tag=<name>` on create/update, or `shark <entity> tag add <key> <name>`, when `<name>` is not registered |
 | 3 | `tag_required` | Create-path: no `--tag` supplied when `tag_required_for` lists this entity type | See [Configuration → `tag_required_for`](configuration.md#tag_required_for) |
 | 3 | `unavailable` | Tag filter unavailable | `--tag <name>` on `shark search` or `shark <entity> list` when the SearchService/ListService instance was constructed with a nil `tagSvc` |
@@ -390,7 +367,7 @@ The six entity families — `task`, `feature`, `epic`, `bug`, `change`, `idea` �
 - Attach is idempotent: repeating `--tag=voice` on the same entity does not create duplicate attachments (AC-20). `shark <entity> tag add` is likewise idempotent.
 - If the tag name is **not in the vocabulary**, the command fails before any mutation (see [Unregistered Tag Errors](#unregistered-tag-errors)).
 - If the **entity key** is not found (for `tag add|rm`), the command exits 1 with a `not_found` error.
-- Tag attachments are NOT maintainer-gated — any user can apply a registered tag. Only vocabulary mutation (`shark tags add|rm|rename`) requires the maintainer password.
+- Tag attachments are NOT gated — any user can apply a registered tag. Only destructive vocabulary operations (`shark tags rm|rename`) require confirmation.
 
 **Examples (AC-19):**
 
@@ -525,7 +502,7 @@ shark <entity> tag rm  <key> <name>
 
 Where `<entity>` is one of `task`, `feature`, `epic`, `bug`, `change`, `idea`. Each command takes exactly two positional arguments: the entity key and the tag name.
 
-See [Applying Tags During Create/Update → Key semantics](#applying-tags-during-createupdate) for the shared semantics that apply to both the `--tag` flag and the `tag add|rm` subcommands (repeatability, idempotency, no maintainer gate, etc.).
+See [Applying Tags During Create/Update → Key semantics](#applying-tags-during-createupdate) for the shared semantics that apply to both the `--tag` flag and the `tag add|rm` subcommands (repeatability, idempotency, etc.).
 
 **Additional notes specific to the `tag add|rm` subcommand path:**
 
@@ -739,14 +716,14 @@ See [Configuration → `tag_required_for`](configuration.md#tag_required_for) fo
 
 ## Web Viewer Tag Integration
 
-The shark web viewer (E27) surfaces the same vocabulary that the CLI manages. Tag display and filtering are **read-only** in the viewer — the UI never offers add/rename/remove controls (those remain CLI-only and maintainer-gated, see [Authorization and Password Cache](#authorization-and-password-cache)).
+The shark web viewer (E27) surfaces the same vocabulary that the CLI manages. Tag display and filtering are **read-only** in the viewer — the UI never offers add/rename/remove controls (those remain CLI-only, see [Confirmation Behavior](#confirmation-behavior)).
 
 ### What the viewer renders
 
 - Each entity card (epic, feature, task, bug, change-card, idea) renders a horizontal row of `.tag-chip` elements one per attached tag (E28-F06 AC-11). Untagged entities render no chips and no `Tags:` label.
 - A tag-filter control populates itself on first page load via `GET /api/v1/viewer/tags` (E28-F06 AC-12). Selecting one or more chips in that control re-fetches the currently visible list with `?tag=<name>` query params appended.
 - Multiple selected tags use **AND semantics** (E28-F06 AC-07) — identical to the CLI's `--tag` flag on `list`/`search`.
-- The viewer never imports the maintainer gate (E28-F06 AC-15); no UI surface anywhere offers add/rename/remove (E28-F06 AC-13).
+- No UI surface anywhere offers add/rename/remove (E28-F06 AC-13).
 
 ### Viewer HTTP API summary
 
@@ -775,7 +752,7 @@ For a feature-scoped task list with both an unregistered tag **and** a missing f
 
 If the viewer process boots without `TagReader` wired (e.g. tag service failed to initialize), `GET /api/v1/viewer/tags` returns `{"tags":[]}`, every entity DTO `tags` field is `[]`, and no `500` is emitted (E28-F06 AC-14).
 
-For the visual layout of the chip row and filter control, see the [Status Viewer UI Reference](../status-viewer-ui.md). For the architectural decisions that govern this integration (decoration in-memory, never-null arrays, hierarchy filter prunes the tree, viewer never imports `MaintainerGate`), see the [E28-F06 specification](../plan/E28-entity-tagging-with-managed-vocabulary/E28-F06-web-viewer-tag-integration/spec.md).
+For the visual layout of the chip row and filter control, see the [Status Viewer UI Reference](../status-viewer-ui.md). For the architectural decisions that govern this integration (decoration in-memory, never-null arrays, hierarchy filter prunes the tree), see the [E28-F06 specification](../plan/E28-entity-tagging-with-managed-vocabulary/E28-F06-web-viewer-tag-integration/spec.md).
 
 ---
 
@@ -805,13 +782,13 @@ This matrix maps every E28 acceptance criterion (AC) and success criterion (SC) 
 |---|---|---|
 | SC-1 | End-to-end: register a tag, apply across six entity types, retrieve via `shark list --tag=` | tags.md → [Filtering by Tag](#filtering-by-tag---tag-on-list-and-search) + [Applying Tags During Create/Update](#applying-tags-during-createupdate) |
 | SC-2 | Unregistered-tag error includes vocabulary list and `shark tags add` command string | tags.md → [Unregistered Tag Errors](#unregistered-tag-errors) |
-| SC-3 | Non-maintainer cannot run `shark tags add\|rm\|rename`; error explains how to obtain the password | tags.md → [Authorization and Password Cache](#authorization-and-password-cache); [configuration.md → maintainer](configuration.md#maintainer) |
-| SC-4 | Sudo-style password cache (60s window) | tags.md → [Authorization and Password Cache](#authorization-and-password-cache); [configuration.md → maintainer](configuration.md#maintainer) (`cache_window_seconds`) |
+| SC-3 | Destructive `shark tags rm\|rename` prompts for confirmation or requires `--yes` in non-interactive shells | tags.md → [Confirmation Behavior](#confirmation-behavior) |
+| SC-4 | Retired (password cache removed alongside maintainer gate) | tags.md → [Confirmation Behavior](#confirmation-behavior) |
 | SC-5 | `shark tags rename` updates display name without per-entity migration | tags.md → [`shark tags rename`](#shark-tags-rename) |
 | SC-6 | `tag_required_for: ["task"]` blocks `shark task create` without `--tag`; other types still succeed | tags.md → [Required-Tag Enforcement](#required-tag-enforcement) → [configuration.md → tag_required_for](configuration.md#tag_required_for) |
 | SC-7 | Schema adds exactly two new tables (`tags`, `entity_tags`); no per-entity join tables | tags.md → [Schema and Migration (v13 → v14)](#schema-and-migration-v13--v14) |
 | SC-8 | Web viewer displays tags and supports filtering using the same vocabulary | tags.md → [Web Viewer Tag Integration](#web-viewer-tag-integration) → [status-viewer-ui.md](../status-viewer-ui.md) |
-| SC-9 | Maintainer gate is a reusable mechanism, not hard-coded inside tag commands | tags.md → [Authorization and Password Cache](#authorization-and-password-cache) (mechanism shared with future admin commands); spec: [E28-F02](../plan/E28-entity-tagging-with-managed-vocabulary/E28-F02-reusable-maintainer-authorization-gate/spec.md) |
+| SC-9 | Retired (per-user maintainer gate replaced by standard TTY/`--yes` destructive confirmation) | tags.md → [Confirmation Behavior](#confirmation-behavior) |
 | SC-10 | Documentation for `.sharkconfig.json` fields, `shark tags`, and `--tag` on every existing reference page is updated in the same release | tags.md (this page) + [configuration.md](configuration.md) + [core-commands.md](core-commands.md) + [discovery-commands.md](discovery-commands.md) + per-entity command pages ([task](task-commands.md), [feature](feature-commands.md), [epic](epic-commands.md), [bug](bug-commands.md), [change](change-commands.md), [idea](idea-commands.md)) |
 
 ### F01 — Schema and Migration
@@ -824,32 +801,25 @@ F01 has no numbered ACs; the user-visible surface is the v13→v14 migration cal
 | `idea` member added to `models.EntityType` | tags.md → [Applying Tags During Create/Update](#applying-tags-during-createupdate) (idea is a first-class taggable entity); [Filtering by Tag](#filtering-by-tag---tag-on-list-and-search) (`shark idea list --tag=`) |
 | One-time `skip_migrations: false` toggle for Turso/cloud users | tags.md → [Schema and Migration (v13 → v14)](#schema-and-migration-v13--v14) → [initialization.md → Migrating an existing project to v14](initialization.md#migrating-an-existing-project-to-v14-e28-tagging) |
 
-### F02 — Reusable Maintainer Authorization Gate
+### F02 — Maintainer Authorization Gate (Retired)
 
-F02's ACs are mostly internal (gate behavior, cache file mode, span attributes). The user-facing surface is the password setup command and the cache window.
-
-| ID | Criterion (summary) | Documented in |
-|---|---|---|
-| F02 AC-1..AC-3 | Authorize accepts correct password / rejects wrong / hints `shark admin maintainer set-password` when no password configured | tags.md → [Authorization and Password Cache](#authorization-and-password-cache); [configuration.md → maintainer](configuration.md#maintainer) |
-| F02 AC-4..AC-6 | Sudo-style cache (success populates, expires after window, invalidated when `password_hash` changes) | tags.md → [Authorization and Password Cache](#authorization-and-password-cache); [configuration.md → maintainer](configuration.md#maintainer) (`cache_window_seconds`) |
-| F02 AC-7..AC-10, AC-13..AC-14 | Cache file modes, constant-time compare, malformed-cache safety, OTel attributes, accessor wiring, package import boundaries | Internal — out of scope for user-facing CLI reference |
-| F02 AC-11..AC-12 | `shark admin maintainer set-password --password` writes hash and never echoes secrets | [configuration.md → maintainer](configuration.md#maintainer) |
+F02 was retired in favor of standard interactive confirmation and `--yes` on destructive vocabulary commands (`shark tags rm|rename`); see [Confirmation Behavior](#confirmation-behavior).
 
 ### F03 — Tag Vocabulary Service and CLI
 
 | ID | Criterion (summary) | Documented in |
 |---|---|---|
-| F03 AC-1 | `ListTags` returns sorted; no auth required | tags.md → [`shark tags list`](#shark-tags-list) |
-| F03 AC-2..AC-4 | `AddTag` normalizes/authorizes/creates/records; invalid name → `*ValidationError`; missing cache + no `--pass` → `*UnauthorizedError` | tags.md → [`shark tags add`](#shark-tags-add) + [Authorization and Password Cache](#authorization-and-password-cache) |
+| F03 AC-1 | `ListTags` returns sorted vocabulary | tags.md → [`shark tags list`](#shark-tags-list) |
+| F03 AC-2..AC-4 | `AddTag` normalizes/creates/records; invalid name → `*ValidationError` | tags.md → [`shark tags add`](#shark-tags-add) |
 | F03 AC-5..AC-7 | `RemoveTag` blocks when in use unless `--force`; `--force` deletes with associations; unused name deletes without `--force` | tags.md → [`shark tags rm`](#shark-tags-rm) (In-use protection) |
 | F03 AC-8..AC-10 | `RenameTag`: collision → `*ConflictError`; same-name → `*ValidationError`; success updates only `tags.name` (closes SC-5) | tags.md → [`shark tags rename`](#shark-tags-rename) |
 | F03 AC-11..AC-12, AC-19..AC-20, AC-22 | `RecordSuccess` non-fatal; accessor wiring; package import boundaries; OTel attributes | Internal — not user-facing |
 | F03 AC-13 | `shark tags list --json` on empty vocab prints `[]` exit 0 | tags.md → [`shark tags list`](#shark-tags-list) (empty vocabulary) |
-| F03 AC-14..AC-15 | `--pass wrong` → `incorrect maintainer password`; missing cache → `shark admin maintainer set-password` hint | tags.md → [`shark tags add`](#shark-tags-add) Error handling |
+| F03 AC-14..AC-15 | Missing `--yes` in non-TTY → `confirmation_required`; declined prompt → `cancelled` | tags.md → [Confirmation Behavior](#confirmation-behavior) |
 | F03 AC-16 | `shark tags rm voice` with N uses surfaces count and `--force` text | tags.md → [`shark tags rm`](#shark-tags-rm) (In-use protection) |
 | F03 AC-17 | `shark tags rm nonexistent` exits with vocabulary listing and `shark tags add` example | tags.md → [`shark tags rm`](#shark-tags-rm) Not-found error |
 | F03 AC-18 | `shark tags rename voice audio` plain + JSON shapes | tags.md → [`shark tags rename`](#shark-tags-rename) |
-| F03 AC-21 | `tags.md` documents four subcommands, `--pass`, `--force`, JSON shapes; linked from README | This document (tags.md) + [README.md](README.md#vocabulary) |
+| F03 AC-21 | `tags.md` documents four subcommands, `--yes`, `--force`, JSON shapes; linked from README | This document (tags.md) + [README.md](README.md#vocabulary) |
 
 ### F04 — Entity Tag Attachment and Enforcement
 
@@ -857,7 +827,7 @@ F02's ACs are mostly internal (gate behavior, cache file mode, span attributes).
 |---|---|---|
 | F04 AC-1..AC-8 | Service-layer attach/detach behaviour: name resolution, normalization, dedup, idempotency, no-op on missing | tags.md → [Applying Tags During Create/Update](#applying-tags-during-createupdate) + [Retroactive Tagging](#retroactive-tagging-shark-entity-tag-addrm) |
 | F04 AC-9..AC-12 | `EnforceRequired` semantics across entity types and config shapes | tags.md → [Required-Tag Enforcement](#required-tag-enforcement) → [configuration.md → tag_required_for](configuration.md#tag_required_for) |
-| F04 AC-13..AC-14 | Constructor invariants; `AttachMany` is not maintainer-gated | tags.md → [Applying Tags During Create/Update](#applying-tags-during-createupdate) ("Tag attachments are NOT maintainer-gated") |
+| F04 AC-13..AC-14 | Constructor invariants; `AttachMany` is not gated | tags.md → [Applying Tags During Create/Update](#applying-tags-during-createupdate) ("Tag attachments are NOT gated") |
 | F04 AC-15..AC-18 | Per-entity-service create/update wiring (six entities) | tags.md → [Applying Tags During Create/Update](#applying-tags-during-createupdate) (covers all six entity families on create + update) |
 | F04 AC-19 | `shark task create … --tag=voice --tag=auth` attaches both | tags.md → [Applying Tags During Create/Update → Examples](#applying-tags-during-createupdate) |
 | F04 AC-20 | Idempotency on update: duplicate `--tag` values produce one row | tags.md → [Applying Tags During Create/Update → Idempotency](#applying-tags-during-createupdate) |
@@ -898,5 +868,5 @@ F02's ACs are mostly internal (gate behavior, cache file mode, span attributes).
 | F06 AC-08..AC-10 | Unregistered tag returns 400 envelope; feature-not-found takes precedence over bad tag | tags.md → [Web Viewer Tag Integration → Unregistered tag on the viewer API](#unregistered-tag-on-the-viewer-api) |
 | F06 AC-11..AC-13 | UI renders `.tag-chip` row; tag filter populated from `/api/v1/viewer/tags`; no add/rename/remove controls | tags.md → [Web Viewer Tag Integration → What the viewer renders](#web-viewer-tag-integration); [status-viewer-ui.md](../status-viewer-ui.md) |
 | F06 AC-14 | TagReader-not-wired graceful degradation: `{"tags":[]}`, all DTO `tags` `[]`, no 500 | tags.md → [Web Viewer Tag Integration → Graceful degradation](#graceful-degradation) |
-| F06 AC-15..AC-16 | Viewer never imports `MaintainerGate`; hierarchy issues at most 6 extra SQL statements | tags.md → [Web Viewer Tag Integration](#web-viewer-tag-integration); architectural invariants enforced by code review |
+| F06 AC-15..AC-16 | Viewer is read-only for tags; hierarchy issues at most 6 extra SQL statements | tags.md → [Web Viewer Tag Integration](#web-viewer-tag-integration); architectural invariants enforced by code review |
 | F06 AC-17 | Quality gate (`make fmt && make lint && make test`) passes with F06 merged | Internal — quality gate, not user-facing reference |

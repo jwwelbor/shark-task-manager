@@ -156,11 +156,23 @@ func (r *FeatureRepository) GetByKey(ctx context.Context, key string) (_ *models
 		))
 	defer func() { repoutil.RecordSpanError(span, retErr); span.End() }()
 
+	return r.getByKeyWithExec(ctx, r.db, key)
+}
+
+// GetByKeyTx retrieves a feature by its key inside tx.
+func (r *FeatureRepository) GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (*models.Feature, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("get feature by key: transaction is required")
+	}
+	return r.getByKeyWithExec(ctx, tx, key)
+}
+
+func (r *FeatureRepository) getByKeyWithExec(ctx context.Context, exec dbconn.QueryExecutor, key string) (*models.Feature, error) {
 	// Normalize key to uppercase for comparison
 	normalizedKey := strings.ToUpper(key)
 
 	// Try 1: Exact match on key column
-	feature, err := r.getByExactKey(ctx, normalizedKey)
+	feature, err := r.getByExactKeyWithExec(ctx, exec, normalizedKey)
 	if err == nil {
 		return feature, nil
 	}
@@ -170,7 +182,7 @@ func (r *FeatureRepository) GetByKey(ctx context.Context, key string) (_ *models
 
 	// Try 2: Numeric key pattern (F11, f11) -> match features with key ending in -F11
 	if strings.HasPrefix(normalizedKey, "F") && repoutil.IsNumeric(strings.TrimPrefix(normalizedKey, "F")) {
-		feature, err = r.getByNumericKey(ctx, normalizedKey)
+		feature, err = r.getByNumericKeyWithExec(ctx, exec, normalizedKey)
 		if err == nil {
 			return feature, nil
 		}
@@ -184,7 +196,7 @@ func (r *FeatureRepository) GetByKey(ctx context.Context, key string) (_ *models
 	if !isValidFeatureSlugSelector(normalizedKey) {
 		return nil, sql.ErrNoRows
 	}
-	feature, err = r.getBySluggedKey(ctx, normalizedKey)
+	feature, err = r.getBySluggedKeyWithExec(ctx, exec, normalizedKey)
 	if err == nil {
 		return feature, nil
 	}
@@ -321,6 +333,10 @@ func (r *FeatureRepository) findUniqueFeatureForUnlink(ctx context.Context, sele
 
 // getByExactKey performs exact match lookup on the key column
 func (r *FeatureRepository) getByExactKey(ctx context.Context, key string) (*models.Feature, error) {
+	return r.getByExactKeyWithExec(ctx, r.db, key)
+}
+
+func (r *FeatureRepository) getByExactKeyWithExec(ctx context.Context, exec dbconn.QueryExecutor, key string) (*models.Feature, error) {
 	query := `
 		SELECT id, epic_id, key, title, slug, description, status, COALESCE(status_override, 0) as status_override, progress_pct,
 		       execution_order, file_path, context_data, size, created_at, updated_at
@@ -329,7 +345,7 @@ func (r *FeatureRepository) getByExactKey(ctx context.Context, key string) (*mod
 	`
 
 	feature := &models.Feature{}
-	err := r.db.QueryRowContext(ctx, query, key).Scan(
+	err := exec.QueryRowContext(ctx, query, key).Scan(
 		&feature.ID,
 		&feature.EpicID,
 		&feature.Key,

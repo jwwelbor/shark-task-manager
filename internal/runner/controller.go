@@ -6,7 +6,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -55,21 +54,9 @@ type RunOptions struct {
 	// WorkingDir is an optional working directory override for agent processes.
 	WorkingDir string
 
-	// CandidatePathsFile is the parent-selected source path list for review capture.
-	CandidatePathsFile string
-	ReviewUnitsFile    string
-
-	// CreatedWorktree is the verified Git registration Shark created for
-	// this invocation. The controller maps it to the worker project root.
-	CreatedWorktree *checkout.Binding
-
-	// ResearchCheckout is the registration of the selected checkout whose
-	// research report gates non-bug transitions. The controller sets it when
-	// it binds WorkingDir.
-	ResearchCheckout *checkout.Binding
-	// researchParentSelected records that binding resolved WorkingDir to
-	// the parent itself before the stage ran.
-	researchParentSelected bool
+	// ResearchRoot is the canonicalized project root of the selected checkout
+	// whose research report gates non-bug transitions.
+	ResearchRoot string
 	// rework is the repeat history of this Run call; each Run sets its own.
 	rework *reworkGuard
 
@@ -105,6 +92,46 @@ type RunOptions struct {
 	// controller visits during this run, including cascade children copied by
 	// runCascadeChildren.
 	HarnessOverride services.HarnessIdentity
+
+	// MaxDispatches limits the total number of worker dispatches across a Run
+	// invocation, including nested cascade children (0 = unlimited).
+	MaxDispatches int
+
+	// dispatchBudget shares the invocation-wide worker dispatch budget across
+	// parent and nested cascade child controllers.
+	dispatchBudget *dispatchBudget
+}
+
+// dispatchBudget tracks worker dispatches across one invocation so --once
+// (MaxDispatches: 1) stops after a single worker dispatch without blocking
+// leading advance_status steps or trailing cascade auto-advance.
+type dispatchBudget struct {
+	limit int
+	used  int
+}
+
+func newDispatchBudget(limit int) *dispatchBudget {
+	if limit <= 0 {
+		return nil
+	}
+	return &dispatchBudget{limit: limit}
+}
+
+func (b *dispatchBudget) exhausted() bool {
+	return b != nil && b.limit > 0 && b.used >= b.limit
+}
+
+func (b *dispatchBudget) record() {
+	if b != nil {
+		b.used++
+	}
+}
+
+func (b *dispatchBudget) usedCount() int {
+	if b == nil {
+		return 0
+	}
+	return b.used
 }
 
 // RunProgress carries coarse-grained run-loop state for progress callbacks.
@@ -236,43 +263,6 @@ type CascadeChildrenService interface {
 // CascadeChildRunner runs a nested child entity through its own controller loop.
 type CascadeChildRunner func(ctx context.Context, entityType, key string, opts RunOptions) (*RunResult, error)
 
-// CascadeIntegrationGuard performs the shared REQ-F-004 pre-dispatch
-// integration-evidence guard before a cascade dispatches any child entity
-// (UAT round-3 rejection Finding 1; docs/plan/tech-debt/TD-208.md). Every
-// supported cascade dispatch entrypoint must enforce the identical epic
-// integration-base capture-or-block precondition before dispatching a
-// feature: keyed `shark next` enforces it in
-// entityResolutionStrategy.resolveCascade
-// (internal/cli/commands/next.go), and the cascadeAllowed guard called by
-// handleCascade is `shark run`'s equivalent enforcement point.
-//
-// EnsureBaseCaptured is called with the entity type/key about to cascade.
-// Implementations decide their own entity-type scoping (the production
-// implementation in internal/cli/commands/run.go is a no-op for anything but
-// an epic, mirroring resolveCascade's identical scoping) and must return a
-// non-nil error whenever the epic's integration base could not be captured,
-// so cascadeAllowed blocks dispatch — no children lookup, no child run —
-// rather than proceeding.
-//
-// Optional: a nil IntegrationGuard on RunControllerDeps disables the check
-// entirely, for tests exercising unrelated cascade behavior (fan-out,
-// question-blocking, child-failure propagation, etc.) against fixtures with
-// no epic-shaped integration state at all.
-//
-// cascadeAllowed calls this unconditionally, including under RunOptions.DryRun
-// — there is no dry-run carve-out, deliberately: REQ-F-004 has no dry-run
-// exception either, and a dry run that reported success while the real run
-// would block on a missing integration base would be a worse outcome than a
-// dry run that also captures it (mirroring round 2's rejection of a
-// git-less-project carve-out for `shark next`'s identical guard). A dry run
-// against a real git project therefore still writes
-// `.shark/integration/<epic>/run.json` — CaptureBase is itself idempotent, so
-// this has no effect beyond the first real or dry cascade attempt for that
-// epic.
-type CascadeIntegrationGuard interface {
-	EnsureBaseCaptured(ctx context.Context, entityType, key string) error
-}
-
 // QuestionBlockChecker is the narrow, read-only I-03 gate used by runner
 // entry points. It deliberately exposes no Question mutation capability.
 type QuestionBlockChecker interface {
@@ -371,10 +361,6 @@ type RunControllerDeps struct {
 	// host-facing prompt. Optional; nil preserves the legacy instruction passthrough.
 	PromptAssembler PromptAssembler
 
-	// ApprovedBugPlan supplies the authoritative reviewed plan for downstream
-	// bug workers. Production wires it to the parent-owned approval records.
-	ApprovedBugPlan func(context.Context, string, string) (ApprovedPlan, error)
-
 	// ChildrenSvc lists dispatchable cascade children. Required when ActionCascade
 	// is reachable from this controller.
 	ChildrenSvc CascadeChildrenService
@@ -390,11 +376,6 @@ type RunControllerDeps struct {
 	// QuestionBlocker qualifies directly linked open blocking Questions before
 	// placeholder, action, or worker work. Optional for non-CLI embeddings.
 	QuestionBlocker QuestionBlockChecker
-
-	// IntegrationGuard performs the pre-dispatch integration-evidence guard
-	// (see CascadeIntegrationGuard) before handleCascade enumerates or
-	// dispatches any cascade child. Optional; nil disables the guard.
-	IntegrationGuard CascadeIntegrationGuard
 
 	// HarnessResolver resolves harness identity per spec.md REQ-F-002's
 	// flag > claim > env > zero precedence (T-E34-F01-003/005), giving
@@ -421,12 +402,10 @@ type RunController struct {
 	workflowSvc       *workflow.Service
 	dispatchers       map[string]AgentDispatcher
 	assembler         PromptAssembler
-	approvedBugPlan   func(context.Context, string, string) (ApprovedPlan, error)
 	childrenSvc       CascadeChildrenService
 	runChild          CascadeChildRunner
 	questionResponses QuestionResponsePersister
 	questionBlocker   QuestionBlockChecker
-	integrationGuard  CascadeIntegrationGuard
 	harnessResolver   *services.HarnessResolver
 	gateIngest        *GateIngestDeps
 	// reworkCandidate and reworkRecorder are test seams of the repeat guard.
@@ -465,12 +444,10 @@ func NewRunController(deps RunControllerDeps) (*RunController, error) {
 		workflowSvc:       deps.WorkflowSvc,
 		dispatchers:       deps.Dispatchers,
 		assembler:         assembler,
-		approvedBugPlan:   deps.ApprovedBugPlan,
 		childrenSvc:       deps.ChildrenSvc,
 		runChild:          deps.RunChild,
 		questionResponses: deps.QuestionResponses,
 		questionBlocker:   deps.QuestionBlocker,
-		integrationGuard:  deps.IntegrationGuard,
 		harnessResolver:   deps.HarnessResolver,
 		gateIngest:        deps.GateIngest,
 	}, nil

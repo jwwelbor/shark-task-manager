@@ -91,8 +91,7 @@ history-derived origin without writing a status or history record. For a
 parking step reached within the preview, the origin is the step the preview
 just left. If the virtual route revisits a status, the preview stops and
 reports the repeated state. Other automatic steps in keyed `shark next` may
-write transitions; a terminal feature transition can also record an event in
-an active epic integration run.
+write transitions.
 
 ### Research targets that need the report
 
@@ -171,34 +170,20 @@ For feature, epic, change, tech debt and other non-bug entities, `shark run
 --workdir <dir>` or `--worktree` binds that checkout before a stage that
 can use a research report runs. The gate reads the report from that checkout,
 including uncommitted reports, and takes the catalog from the parent project.
-The binding is stored in the run identity, so a resume reads the same checkout
-and rejects a re-created checkout at the same path.
-On Linux, Shark syncs the registration marker's directory before accepting the
-binding. On Windows, the marker directory is not synced; a sudden power loss
-may leave a pending run unable to verify its original checkout.
 If an entity enters research during a stage whose selected checkout was
 unbound, the transition stops. Run again from the current status so the
 research stage binds its checkout before dispatch.
 
-If an accepted result cannot apply its transition, `shark run` keeps an
-automatically created worktree and prints the entity key, per-stage run ID,
-checkout path and the resume command. A normal failure releases the lease.
-If release also fails, the error accompanies the retained stage handoff.
-Claim the reported entity, which may be a cascade child, and use its new
-active session.
+When applying a host-dispatched `gate_result_v1` result directly via
+`shark run <entity-key> --apply-result <file> --run-id <run-id> --session <session-id>`,
+all notes, child kickbacks, and the parent transition commit in a single SQLite
+transaction. Re-running `--apply-result` with the same `--run-id` and identical
+payload replays idempotently without re-applying transitions, while a modified
+payload for the same `--run-id` fails closed as a digest conflict.
 
-```bash
-shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
-```
-
-`--workdir` is rejected with `--resume-run` for non-bug entities. Shark records
-ownership before dispatch and removes the checkout once its creator exits and
-all accepted results that depend on it have applied. A later resume of an
-applied stage can retry unfinished cleanup. After a process crash, find the
-stage's identity and accepted result in the parent project's `.shark/runs/`.
-Confirm the original process is gone before clearing a stale per-run lock and
-claim, then resume with a new active session. When the result's recovery state
-is uncertain, Shark keeps the checkout for inspection.
+If an automatically created `--worktree` has uncommitted changes or an uncertain
+post-stage state, `shark run` retains the checkout and logs its path for
+inspection; clean worktrees are removed automatically when the run concludes.
 
 ### How `shark run` reads a worker reply
 

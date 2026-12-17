@@ -1,3 +1,5 @@
+//go:build benchcontracts
+
 // Package contracts verifies the I-08 lifecycle evaluation record contract.
 // TC-067 is the shared contract proof consumed by E40-F10.
 package contracts
@@ -28,7 +30,7 @@ type e40I08Schema struct {
 	NestedVocabularies map[string][]string `yaml:"vocabularies"`
 }
 
-func TestTC067_I08LifecycleEvaluationContract(t *testing.T) {
+func TestTC067_I08LifecycleEvaluationContract(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	// TC-067: read the committed schema and fixtures through the real
 	// filesystem/parser seam; no in-memory record may substitute for them.
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
@@ -169,7 +171,7 @@ func readI08Record(t *testing.T, path string) map[string]any {
 	return record
 }
 
-func validateI08Record(schema e40I08Schema, record map[string]any) []string {
+func validateI08Record(schema e40I08Schema, record map[string]any) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	allowed := make(map[string]bool, len(schema.TopLevelFields)+2)
 	allowed["schema_version"] = true

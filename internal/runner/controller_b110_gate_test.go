@@ -44,7 +44,7 @@ func newB110StructuredRig(t *testing.T) *b110StructuredRig {
 	r := &b110StructuredRig{t: t, notes: &fakeNoteWriter{}, transition: tr,
 		opts: RunOptions{ProjectRoot: t.TempDir(), EntityType: "task", SessionID: "structured-session", RunID: "b110-structured"}}
 	r.coordinator = gatepersist.NewCoordinator(
-		r.notes, fakeNoteReader{}, fakeHistoryReader{},
+		r.notes, r.notes, fakeHistoryReader{},
 		fakeStatusValidator{valid: map[string]bool{"code_review": true, "development": true}},
 		tr, tr, &fakeLeaseReleaser{}, tr,
 	)
@@ -80,7 +80,7 @@ func TestB110_StructuredFailKeepsGateProvenanceAndReplay(t *testing.T) {
 	first := r.dispatch(b110GateFail)
 	require.Empty(t, first.Error)
 	require.Equal(t, "development", first.FinalStatus)
-	b110Witness(t, "structured.admission", []string{"fail", "fail"}, r.admitted)
+	b110Witness(t, "structured.admission", []string{"fail"}, r.admitted)
 	want := []b110GateCall{{
 		"development", "gate code_review outcome fail",
 		gatepersist.TransitionGuard{SessionID: "structured-session", FromStatus: "code_review", Outcome: "fail", AdmissionVerified: true},

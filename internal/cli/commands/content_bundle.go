@@ -70,13 +70,18 @@ func init() {
 	cli.RootCmd.AddCommand(agentCmd)
 }
 
-func runBundleContentGet(cmd *cobra.Command, kind services.BundleContentKind, args []string) error {
-	root, err := cli.FindProjectRoot()
-	if err != nil {
-		return fmt.Errorf("locate project root: %w", err)
-	}
+var findBundleProjectRoot = cli.FindProjectRoot
 
-	svc, err := services.NewBundleContentService(root)
+func newBundleContentServiceForCLI() (*services.BundleContentService, error) {
+	root, err := findBundleProjectRoot()
+	if err != nil {
+		root = ""
+	}
+	return services.NewBundleContentService(root)
+}
+
+func runBundleContentGet(cmd *cobra.Command, kind services.BundleContentKind, args []string) error {
+	svc, err := newBundleContentServiceForCLI()
 	if err != nil {
 		return err
 	}
@@ -107,12 +112,7 @@ func runBundleContentGet(cmd *cobra.Command, kind services.BundleContentKind, ar
 }
 
 func runBundleContentList(cmd *cobra.Command, kind services.BundleContentKind) error {
-	root, err := cli.FindProjectRoot()
-	if err != nil {
-		return fmt.Errorf("locate project root: %w", err)
-	}
-
-	svc, err := services.NewBundleContentService(root)
+	svc, err := newBundleContentServiceForCLI()
 	if err != nil {
 		return err
 	}

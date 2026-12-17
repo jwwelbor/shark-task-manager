@@ -3,8 +3,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -81,7 +79,7 @@ func testB116HoldPayload(t *testing.T, role gateresult.OutcomeRole, name, fields
 			require.Equal(t, []string{"E01-F01-002"}, rework.keys, "task rework must precede the main transition")
 		}
 	}
-	coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true}}, store, store, lease, store)
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true}}, store, store, lease, store)
 	coordinator.ReworkRoutes, coordinator.QuestionBlocker, coordinator.RoutedRework = rework, rework, rework
 	calls := 0
 	deps := RunControllerDeps{Transitioner: base, ActionSvc: &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
@@ -143,11 +141,8 @@ func (r b116PayloadResult) verify(t *testing.T, name string) {
 		require.Equal(t, "[no_kickback_reason] waiting", r.notes.notes[1].content)
 	}
 	runID := gateStageRunID("b116-payload", key, 1)
-	saved, err := os.ReadFile(filepath.Join(r.root, ".shark", "runs", runID, "result.json"))
-	require.NoError(t, err)
-	require.Equal(t, r.envelope, string(saved))
 	req := GateIngestRequest{EnvelopeBytes: []byte(r.envelope), Coordinator: r.coordinator, ProjectRoot: r.root, RunID: runID, EntityKey: key, EntityType: models.EntityTypeTask, SourceStatus: "todo", Gate: "todo", Session: gatepersist.Session{ID: "lease"}, OutcomeRoles: map[string]gateresult.OutcomeRole{"park": r.role}, Outcomes: map[string]string{"park": "todo"}, RetirementConfirmed: true, RunConcluded: true}
-	_, err = IngestGateResult(context.Background(), req)
+	_, err := IngestGateResult(context.Background(), req)
 	require.NoError(t, err)
 	require.Len(t, r.store.guards, 1, "replay must not apply the main transition again")
 	require.Equal(t, 1, r.lease.releases, "replay must not release twice")
@@ -170,8 +165,6 @@ func (r b116PayloadResult) verifyRejected(t *testing.T) {
 	require.Empty(t, r.notes.notes)
 	require.Empty(t, r.rework.keys)
 	require.Zero(t, r.lease.releases)
-	path := filepath.Join(r.root, ".shark", "runs", gateStageRunID("b116-payload", "E01-F01-001", 1), "result.json")
-	require.NoFileExists(t, path)
 }
 
 func (r b116PayloadResult) verifySummary(t *testing.T) {

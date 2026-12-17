@@ -53,6 +53,7 @@ func goldenVars() map[string]string {
 		"related_docs":        "docs/plan/E07/E07-F01/spec.md",
 		"related_tasks":       "E07-F01-001, E07-F01-002",
 		"review_base":         "docs/review/E07/E07-F01/",
+		"base_commit":         "418c25fd34394f60f31b0a652c3a7ed74812bfa9",
 		"feature_dir":         "docs/plan/E07/E07-F01",
 		"is_resume":           "false",
 		"advance_summary":     "Advancing entity to next status",
@@ -140,52 +141,61 @@ func TestRenderedPromptsGolden(t *testing.T) {
 			for _, name := range names {
 				status := strings.TrimSuffix(name, ".md")
 				t.Run(status, func(t *testing.T) {
-					promptVarsWithHarness := goldenPromptVarsForEntity(entity, varsWithHarness)
-					promptVarsWithoutHarness := goldenPromptVarsForEntity(entity, varsWithoutHarness)
-
-					// Match the renderer's lookup key: subdirectory-prefixed
-					// relative path (e.g., "feature/ready_for_assessment.md").
-					tmplName := filepath.ToSlash(filepath.Join(entity, name))
-					rendered, err := renderer.Render(tmplName, promptVarsWithHarness)
-					require.NoErrorf(t, err, "render %s", tmplName)
-
-					goldenPath := filepath.Join(goldenRoot, entity, status+".golden")
-					if *updateGolden {
-						require.NoError(t, os.MkdirAll(filepath.Dir(goldenPath), 0755))
-						require.NoError(t, os.WriteFile(goldenPath, []byte(rendered), 0644))
-						return
-					}
-
-					want, err := os.ReadFile(goldenPath)
-					if err != nil {
-						t.Fatalf("missing golden file %s — run with -update to generate: %v",
-							goldenPath, err)
-					}
-					if string(want) != rendered {
-						t.Errorf("rendered prompt %s differs from %s; if the change is intentional, regenerate with -update",
-							tmplName, goldenPath)
-					}
-
-					// T-E34-F01-006/TC-008 (AC-07, REQ-NF-001): a genuine
-					// before/after comparison, independent of the committed
-					// .golden file (which a future -update would overwrite,
-					// destroying it as a "before this feature" anchor).
-					// renderedWithoutHarness reproduces the pre-feature vars
-					// shape (no harness keys at all); rendered (above) is the
-					// post-feature shape with this feature's harness-vars merge
-					// applied. PromptSHA256 is computed the identical way
-					// NextResponse.PromptSHA256 is. None of the shipped prompts
-					// in this corpus branch on .harness (spec.md §2.4 item 5),
-					// so the two digests must match — this is exactly the "vars
-					// construction order" / "map iteration behavior" drift
-					// TC-008's Negative Cases call out, caught across the full
-					// corpus rather than a hand-picked fixture.
-					renderedWithoutHarness, err := renderer.Render(tmplName, promptVarsWithoutHarness)
-					require.NoErrorf(t, err, "render %s without harness keys", tmplName)
-					assert.Equalf(t, promptSHA256(renderedWithoutHarness), promptSHA256(rendered),
-						"prompt_sha256 must be identical before/after this feature's harness-vars merge for %s (REQ-NF-001/AC-07)", tmplName)
+					assertRenderedPromptGolden(t, renderer, goldenRoot, entity, name, varsWithHarness, varsWithoutHarness)
 				})
 			}
 		})
 	}
+}
+
+// assertRenderedPromptGolden renders one entity prompt, compares it with its
+// committed golden file (or rewrites it under -update), and checks the
+// prompt digest is unchanged by the harness-vars merge.
+func assertRenderedPromptGolden(t *testing.T, renderer *templates.OrchestratorRenderer, goldenRoot, entity, name string, varsWithHarness, varsWithoutHarness map[string]string) {
+	t.Helper()
+	status := strings.TrimSuffix(name, ".md")
+	promptVarsWithHarness := goldenPromptVarsForEntity(entity, varsWithHarness)
+	promptVarsWithoutHarness := goldenPromptVarsForEntity(entity, varsWithoutHarness)
+
+	// Match the renderer's lookup key: subdirectory-prefixed
+	// relative path (e.g., "feature/ready_for_assessment.md").
+	tmplName := filepath.ToSlash(filepath.Join(entity, name))
+	rendered, err := renderer.Render(tmplName, promptVarsWithHarness)
+	require.NoErrorf(t, err, "render %s", tmplName)
+
+	goldenPath := filepath.Join(goldenRoot, entity, status+".golden")
+	if *updateGolden {
+		require.NoError(t, os.MkdirAll(filepath.Dir(goldenPath), 0755))
+		require.NoError(t, os.WriteFile(goldenPath, []byte(rendered), 0644))
+		return
+	}
+
+	want, err := os.ReadFile(goldenPath)
+	if err != nil {
+		t.Fatalf("missing golden file %s — run with -update to generate: %v",
+			goldenPath, err)
+	}
+	if string(want) != rendered {
+		t.Errorf("rendered prompt %s differs from %s; if the change is intentional, regenerate with -update",
+			tmplName, goldenPath)
+	}
+
+	// T-E34-F01-006/TC-008 (AC-07, REQ-NF-001): a genuine
+	// before/after comparison, independent of the committed
+	// .golden file (which a future -update would overwrite,
+	// destroying it as a "before this feature" anchor).
+	// renderedWithoutHarness reproduces the pre-feature vars
+	// shape (no harness keys at all); rendered (above) is the
+	// post-feature shape with this feature's harness-vars merge
+	// applied. PromptSHA256 is computed the identical way
+	// NextResponse.PromptSHA256 is. None of the shipped prompts
+	// in this corpus branch on .harness (spec.md §2.4 item 5),
+	// so the two digests must match — this is exactly the "vars
+	// construction order" / "map iteration behavior" drift
+	// TC-008's Negative Cases call out, caught across the full
+	// corpus rather than a hand-picked fixture.
+	renderedWithoutHarness, err := renderer.Render(tmplName, promptVarsWithoutHarness)
+	require.NoErrorf(t, err, "render %s without harness keys", tmplName)
+	assert.Equalf(t, promptSHA256(renderedWithoutHarness), promptSHA256(rendered),
+		"prompt_sha256 must be identical before/after this feature's harness-vars merge for %s (REQ-NF-001/AC-07)", tmplName)
 }

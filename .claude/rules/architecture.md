@@ -13,8 +13,6 @@ This rule is loaded when working with files in `internal/` or `cmd/` directories
 ├── cmd/                          # Application entry points
 │   ├── shark/                    # Main CLI binary
 │   ├── server/                   # HTTP API server
-│   ├── demo/                     # Interactive demo program
-│   ├── test-db/                  # Database integration tests
 │   └── ... (other utilities)
 │
 ├── internal/                     # Private application code
@@ -38,8 +36,6 @@ This rule is loaded when working with files in `internal/` or `cmd/` directories
 │   │   └── writer_test.go        # Comprehensive test suite (87.1% coverage)
 │   ├── init/                     # Project initialization (folders, config, templates)
 │   ├── sync/                     # File system sync with database
-│   ├── discovery/                # Epic/feature/task discovery from filesystem
-│   ├── taskfile/                 # Markdown task file parsing and writing
 │   ├── taskcreation/             # Task key generation and validation
 │   ├── templates/                # Template rendering
 │   ├── formatters/               # Output formatting (JSON, table)
@@ -47,7 +43,6 @@ This rule is loaded when working with files in `internal/` or `cmd/` directories
 │   ├── patterns/                 # File pattern matching and validation
 │   ├── validation/               # Task/epic/feature validation
 │   ├── status/                   # Config-driven status calculations
-│   ├── reporting/                # Report generation
 │   └── test/                     # Test utilities
 ```
 

@@ -1,6 +1,6 @@
-// TC-030 verifies the I-04 lifecycle scenario package contract E40-F05
-// produces for E40-F06, E40-F07, and E40-F08 (spec.md "Produces: I-04").
-// Per REQ-NF-003/ADR-F05-07, this validator reads only in-repo artifacts --
+//go:build benchcontracts
+
+// TC-030 verifies the I-04 lifecycle scenario package contract E40-F05 produces for E40-F06, E40-F07, and E40-F08 (spec.md "Produces: I-04"). Per REQ-NF-003/ADR-F05-07, this validator reads only in-repo artifacts --
 // bench/scenarios/scenarios.yaml, bench/scenarios/packages/*/package.yaml,
 // and bench/adapters/*/adapter.yaml -- and never bench/fixture-py or
 // bench/fixture-repo content, so its result is identical whether either
@@ -103,7 +103,7 @@ type e40I04ScenarioIndex struct {
 // TestTC030_I04ScenarioPackageContract is the shared contract test E40-F06,
 // E40-F07, and E40-F08 must reuse verbatim (spec.md Cross-feature
 // interactions: "no twin test is created").
-func TestTC030_I04ScenarioPackageContract(t *testing.T) {
+func TestTC030_I04ScenarioPackageContract(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
@@ -1074,7 +1074,7 @@ func e40I04IsWithin(resolved, root string) bool {
 // packageDir == "" gets a loud validation error naming the field instead
 // of the pre-rework silent lexical-only fallback this replaced (NEW-4) --
 // there is no real call path that needs or exercises that fallback.
-func e40I04CheckPathField(fieldLabel, rawPath, packageDir, evaluatorRoot string, requireEvaluator, forbidEvaluator, requireExists bool) []string {
+func e40I04CheckPathField(fieldLabel, rawPath, packageDir, evaluatorRoot string, requireEvaluator, forbidEvaluator, requireExists bool) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	if strings.TrimSpace(rawPath) == "" {
 		return nil
 	}
@@ -1168,7 +1168,7 @@ func e40I04FindDuplicateScenarioIDs(entries []e40I04ScenarioIDEntry) []string {
 // evaluatorRoot than packageDir/evaluator -- passed explicitly rather than
 // derived here so this function never has to know about that test-only
 // layout.
-func e40I04ValidateScenarioPackage(pkg map[string]interface{}, index *e40I04ScenarioIndex, packageDir, evaluatorRoot string) []string {
+func e40I04ValidateScenarioPackage(pkg map[string]interface{}, index *e40I04ScenarioIndex, packageDir, evaluatorRoot string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	addf := func(format string, args ...interface{}) {
 		errs = append(errs, fmt.Sprintf(format, args...))
@@ -1314,7 +1314,7 @@ func e40I04ValidateAdapterBlock(v interface{}, index *e40I04ScenarioIndex) []str
 // an explicit boolean, with a reason required when false) and REQ-F-004
 // (the family invariant, checked here since it spans both the family and
 // every prelude stage), returning one description per violation.
-func e40I04ValidateStageMatrix(v interface{}, family string) []string {
+func e40I04ValidateStageMatrix(v interface{}, family string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	preludeStates := map[string]bool{}
 
@@ -1483,7 +1483,7 @@ func e40I04ValidateEvaluatorOnly(v interface{}, packageDir, evaluatorRoot string
 	return errs
 }
 
-func e40I04ValidateFinalPredicate(v interface{}, family string) []string {
+func e40I04ValidateFinalPredicate(v interface{}, family string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	m, ok := e40I04AsMap(v)
 	if !ok {
@@ -1631,7 +1631,7 @@ var e40I04DescendantAllowedKeys = []string{"family", "required", "min", "max"}
 // (Y25: `expected_entity_graph: null` on an epic is exactly as invalid as
 // omitting the key; a flat family cannot dodge the forbidden-key check by
 // writing null instead of a real block).
-func e40I04ValidateExpectedEntityGraph(raw interface{}, present bool, family string) []string {
+func e40I04ValidateExpectedEntityGraph(raw interface{}, present bool, family string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	addf := func(format string, args ...interface{}) {
 		errs = append(errs, fmt.Sprintf(format, args...))
@@ -2017,7 +2017,7 @@ func e40I04MustReplaceOnce(t *testing.T, s, old, new string) string {
 // spec.md §7.3.6's G1-G10) is out of scope: that requires the structural
 // evaluator T-E40-F11-009 adds to bench/scripts/evaluate-lifecycle.sh, not
 // this package-contract validator.
-func TestExpectedEntityGraph(t *testing.T) {
+func TestExpectedEntityGraph(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)

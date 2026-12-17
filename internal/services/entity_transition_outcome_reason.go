@@ -48,7 +48,12 @@ func (s *EntityService) resolveTransitionDirection(t *transition, features Trans
 // SetTransitionReason records the effective reason chosen by the shared flow
 // so guarded and unguarded task writes persist it in task history and notes.
 func (a *taskEntityRepoAdapter) SetTransitionReason(reason string) {
-	if a.opts != nil && reason != "" {
-		a.opts.reason = &reason
+	if a.opts == nil || reason == "" {
+		return
 	}
+	if a.opts.suppressRejection {
+		a.opts.notes = &reason
+		return
+	}
+	a.opts.reason = &reason
 }

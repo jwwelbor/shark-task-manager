@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jwwelbor/shark-task-manager/internal/auth/maintainer"
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -38,40 +37,38 @@ func handleVocabularyErrorWithSnippet(
 	writeTagsError(cmd, code, err.Error())
 
 	if wantSnippet && !jsonMode {
-		if vocab, listErr := s.ListTags(cmd.Context()); listErr == nil && len(vocab) > 0 {
-			fmt.Fprintln(cmd.ErrOrStderr(), "Available tags:")
-			const maxSnippet = 10
-			shown := vocab
-			remainder := 0
-			if len(vocab) > maxSnippet {
-				shown = vocab[:maxSnippet]
-				remainder = len(vocab) - maxSnippet
-			}
-			names := make([]string, 0, len(shown))
-			for _, t := range shown {
-				names = append(names, t.Name)
-			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "  %s\n", strings.Join(names, ", "))
-			if remainder > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "  …and %d more\n", remainder)
-			}
-		}
+		printVocabularySnippet(cmd, s)
 		// Remediation line is the last stderr write so callers can assert
 		// the exact suffix. TagRequiredError omits it.
 		if wantRemediation {
 			fmt.Fprintf(cmd.ErrOrStderr(), "To add it: shark tags add %s\n", name)
 		}
-		return fmt.Errorf("exit code %d: %w", exitCode, err)
 	}
 
-	// For unauthorized errors surface the maintainer hint alongside the error line.
-	var unauth *maintainer.UnauthorizedError
-	if errors.As(err, &unauth) {
-		if hint := unauth.UserHint(); hint != "" && !jsonMode {
-			fmt.Fprintln(cmd.ErrOrStderr(), hint)
-		}
-	}
 	return fmt.Errorf("exit code %d: %w", exitCode, err)
+}
+
+func printVocabularySnippet(cmd *cobra.Command, s tagServiceIface) {
+	vocab, listErr := s.ListTags(cmd.Context())
+	if listErr != nil || len(vocab) == 0 {
+		return
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), "Available tags:")
+	const maxSnippet = 10
+	shown := vocab
+	remainder := 0
+	if len(vocab) > maxSnippet {
+		shown = vocab[:maxSnippet]
+		remainder = len(vocab) - maxSnippet
+	}
+	names := make([]string, 0, len(shown))
+	for _, t := range shown {
+		names = append(names, t.Name)
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "  %s\n", strings.Join(names, ", "))
+	if remainder > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "  …and %d more\n", remainder)
+	}
 }
 
 // handleEntityServiceError routes entity service errors through the correct

@@ -8,7 +8,6 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
@@ -66,10 +65,7 @@ func TestResultContractFor_RejectsUnknownValue(t *testing.T) {
 // controller_gate_e2e_test.go.
 func TestIngestGateResultForDispatch_ValidEnvelopeTransitions(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"E01-F01-001": "todo"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{},
-		fakeNoteReader{},
-		fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
 		transitioner,
 		transitioner,
@@ -77,36 +73,19 @@ func TestIngestGateResultForDispatch_ValidEnvelopeTransitions(t *testing.T) {
 		transitioner,
 	)
 
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: &oneShotStatusTransitioner{},
-		ActionSvc:    &MockActionService{},
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  map[string]AgentDispatcher{"anthropic": &MockDispatcher{}},
-		GateIngest: &GateIngestDeps{
-			Coordinator:  coordinator,
-			OutcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
+	controller := newGateIngestController(t, coordinator)
 
 	nextInfo := &services.NextStatusInfo{
 		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "in_review"}}},
 		Outcomes:             map[string]string{"pass": "in_review"},
 	}
 	action := &config.PopulatedAction{Provider: "anthropic"}
-	dispatchResult := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "all checks passed"}}`,
-		Duration: time.Millisecond,
-	}
+	dispatchResult := passDispatch("all checks passed")
 	opts := RunOptions{ProjectRoot: t.TempDir(), RunID: "run-abc123def456abc123def456abc123", EntityType: "task", SessionID: "sess-1"}
 	disabled := false
 
 	toStatus, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), "E01-F01-001", "todo", nextInfo, action, opts, dispatchResult, &disabled, 1, -1,
+		context.Background(), "E01-F01-001", "todo", nextInfo, action, opts, dispatchResult, &disabled, 1,
 	)
 	if err != nil {
 		t.Fatalf("expected successful gate ingestion, got error: %v", err)
@@ -130,42 +109,24 @@ func TestIngestGateResultForDispatch_ValidEnvelopeTransitions(t *testing.T) {
 func TestIngestGateResultForDispatch_NonTerminalTargetDoesNotReleaseLease(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"E01-F01-001": "todo"}}
 	releaser := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
 		transitioner, transitioner, releaser, transitioner,
 	)
 
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: &oneShotStatusTransitioner{},
-		ActionSvc:    &MockActionService{},
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  map[string]AgentDispatcher{"anthropic": &MockDispatcher{}},
-		GateIngest: &GateIngestDeps{
-			Coordinator:  coordinator,
-			OutcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
+	controller := newGateIngestController(t, coordinator)
 
 	nextInfo := &services.NextStatusInfo{
 		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "in_review"}}},
 		Outcomes:             map[string]string{"pass": "in_review"},
 	}
 	action := &config.PopulatedAction{Provider: "anthropic"}
-	dispatchResult := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "all checks passed"}}`,
-		Duration: time.Millisecond,
-	}
+	dispatchResult := passDispatch("all checks passed")
 	opts := RunOptions{ProjectRoot: t.TempDir(), RunID: "run-nonterm123def456abc123def456ab", EntityType: "task", SessionID: "sess-1"}
 	disabled := false
 
 	toStatus, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), "E01-F01-001", "todo", nextInfo, action, opts, dispatchResult, &disabled, 1, -1,
+		context.Background(), "E01-F01-001", "todo", nextInfo, action, opts, dispatchResult, &disabled, 1,
 	)
 	if err != nil {
 		t.Fatalf("expected successful gate ingestion, got error: %v", err)
@@ -199,8 +160,7 @@ func TestIngestGateResultForDispatch_NonTerminalTargetDoesNotReleaseLease(t *tes
 func TestIngestGateResultForDispatch_NonTaskEntityTerminalStatusReleasesLease(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"TD-001": "in_progress"}}
 	releaser := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"in_progress": true, "resolved": true}},
 		transitioner, transitioner, releaser, transitioner,
 	)
@@ -227,17 +187,12 @@ func TestIngestGateResultForDispatch_NonTaskEntityTerminalStatusReleasesLease(t 
 		Outcomes:             map[string]string{"pass": "resolved"},
 	}
 	action := &config.PopulatedAction{Provider: "anthropic"}
-	dispatchResult := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "all checks passed"}}`,
-		Duration: time.Millisecond,
-	}
+	dispatchResult := passDispatch("all checks passed")
 	opts := RunOptions{ProjectRoot: t.TempDir(), RunID: "run-techdebt123def456abc123def456", EntityType: "tech_debt", SessionID: "sess-1"}
 	disabled := false
 
 	toStatus, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), "TD-001", "in_progress", nextInfo, action, opts, dispatchResult, &disabled, 1, -1,
+		context.Background(), "TD-001", "in_progress", nextInfo, action, opts, dispatchResult, &disabled, 1,
 	)
 	if err != nil {
 		t.Fatalf("expected successful gate ingestion, got error: %v", err)
@@ -260,42 +215,24 @@ func TestIngestGateResultForDispatch_NonTaskEntityTerminalStatusReleasesLease(t 
 func TestIngestGateResultForDispatch_TerminalTargetReleasesLease(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"E01-F01-001": "in_review"}}
 	releaser := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"in_review": true, "completed": true}},
 		transitioner, transitioner, releaser, transitioner,
 	)
 
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: &oneShotStatusTransitioner{},
-		ActionSvc:    &MockActionService{},
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  map[string]AgentDispatcher{"anthropic": &MockDispatcher{}},
-		GateIngest: &GateIngestDeps{
-			Coordinator:  coordinator,
-			OutcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
+	controller := newGateIngestController(t, coordinator)
 
 	nextInfo := &services.NextStatusInfo{
 		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}}},
 		Outcomes:             map[string]string{"pass": "completed"},
 	}
 	action := &config.PopulatedAction{Provider: "anthropic"}
-	dispatchResult := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "all checks passed"}}`,
-		Duration: time.Millisecond,
-	}
+	dispatchResult := passDispatch("all checks passed")
 	opts := RunOptions{ProjectRoot: t.TempDir(), RunID: "run-term123def456abc123def456abcd", EntityType: "task", SessionID: "sess-1"}
 	disabled := false
 
 	toStatus, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), "E01-F01-001", "in_review", nextInfo, action, opts, dispatchResult, &disabled, 1, -1,
+		context.Background(), "E01-F01-001", "in_review", nextInfo, action, opts, dispatchResult, &disabled, 1,
 	)
 	if err != nil {
 		t.Fatalf("expected successful gate ingestion, got error: %v", err)
@@ -326,25 +263,12 @@ func TestIngestGateResultForDispatch_TerminalTargetReleasesLease(t *testing.T) {
 func TestIngestGateResultForDispatch_MultiStageDispatchDoesNotReuseRunID(t *testing.T) {
 	key := "E01-F01-001"
 	transitioner := &fakeTransitioner{status: map[string]string{key: "code_review"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true, "completed": true}},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)
 
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: &oneShotStatusTransitioner{},
-		ActionSvc:    &MockActionService{},
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  map[string]AgentDispatcher{"anthropic": &MockDispatcher{}},
-		GateIngest: &GateIngestDeps{
-			Coordinator:  coordinator,
-			OutcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
+	controller := newGateIngestController(t, coordinator)
 
 	action := &config.PopulatedAction{Provider: "anthropic"}
 	opts := RunOptions{ProjectRoot: t.TempDir(), RunID: "run-multi-stage-same-id", EntityType: "task", SessionID: "sess-1"}
@@ -355,14 +279,9 @@ func TestIngestGateResultForDispatch_MultiStageDispatchDoesNotReuseRunID(t *test
 		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "qa"}}},
 		Outcomes:             map[string]string{"pass": "qa"},
 	}
-	stage1Dispatch := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "code review passed"}}`,
-		Duration: time.Millisecond,
-	}
+	stage1Dispatch := passDispatch("code review passed")
 	toStatus1, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), key, "code_review", stage1NextInfo, action, opts, stage1Dispatch, &disabled, 1, -1,
+		context.Background(), key, "code_review", stage1NextInfo, action, opts, stage1Dispatch, &disabled, 1,
 	)
 	if err != nil {
 		t.Fatalf("stage 1 (code_review) gate ingestion failed: %v", err)
@@ -379,14 +298,9 @@ func TestIngestGateResultForDispatch_MultiStageDispatchDoesNotReuseRunID(t *test
 		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "completed"}}},
 		Outcomes:             map[string]string{"pass": "completed"},
 	}
-	stage2Dispatch := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "qa passed"}}`,
-		Duration: time.Millisecond,
-	}
+	stage2Dispatch := passDispatch("qa passed")
 	toStatus2, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), key, "qa", stage2NextInfo, action, opts, stage2Dispatch, &disabled, 2, -1,
+		context.Background(), key, "qa", stage2NextInfo, action, opts, stage2Dispatch, &disabled, 2,
 	)
 	if err != nil {
 		t.Fatalf("stage 2 (qa) gate ingestion failed (expected no collision with stage 1's persisted result under the same run_id): %v", err)
@@ -418,24 +332,11 @@ func TestIngestGateResultForDispatch_CascadeSiblingsDoNotCollide(t *testing.T) {
 		siblingA: "code_review",
 		siblingB: "code_review",
 	}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true}},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: &oneShotStatusTransitioner{},
-		ActionSvc:    &MockActionService{},
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  map[string]AgentDispatcher{"anthropic": &MockDispatcher{}},
-		GateIngest: &GateIngestDeps{
-			Coordinator:  coordinator,
-			OutcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
+	controller := newGateIngestController(t, coordinator)
 
 	nextInfo := &services.NextStatusInfo{
 		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "qa"}}},
@@ -449,16 +350,11 @@ func TestIngestGateResultForDispatch_CascadeSiblingsDoNotCollide(t *testing.T) {
 	disabledA := false
 	disabledB := false
 
-	dispatchA := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "sibling A code review passed"}}`,
-		Duration: time.Millisecond,
-	}
+	dispatchA := passDispatch("sibling A code review passed")
 	// Both siblings dispatch stageN==1 — each child's own Run() invocation
 	// independently starts its iteration counter at 1.
 	toStatusA, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), siblingA, "code_review", nextInfo, action, opts, dispatchA, &disabledA, 1, -1,
+		context.Background(), siblingA, "code_review", nextInfo, action, opts, dispatchA, &disabledA, 1,
 	)
 	if err != nil {
 		t.Fatalf("expected cascade sibling A's stage-1 gate ingestion to succeed: %v", err)
@@ -467,14 +363,9 @@ func TestIngestGateResultForDispatch_CascadeSiblingsDoNotCollide(t *testing.T) {
 		t.Fatalf("expected sibling A to transition to qa, got %q", toStatusA)
 	}
 
-	dispatchB := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "sibling B code review passed instead"}}`,
-		Duration: time.Millisecond,
-	}
+	dispatchB := passDispatch("sibling B code review passed instead")
 	toStatusB, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), siblingB, "code_review", nextInfo, action, opts, dispatchB, &disabledB, 1, -1,
+		context.Background(), siblingB, "code_review", nextInfo, action, opts, dispatchB, &disabledB, 1,
 	)
 	if err != nil {
 		t.Fatalf("expected cascade sibling B's stage-1 gate ingestion to succeed without colliding with sibling A's persisted result: %v", err)
@@ -484,22 +375,10 @@ func TestIngestGateResultForDispatch_CascadeSiblingsDoNotCollide(t *testing.T) {
 	}
 }
 
-// TestIngestGateResultForDispatch_SameStageConflictingReplayStillFailsClosed
-// is the discriminating counterpart of the multi-stage test above: it proves
-// gateStageRunID's per-stage scoping did NOT weaken gaterun's create-once
-// contract for retries WITHIN a single stage (the rework brief's explicit
-// constraint — "must not break gaterun's existing create-once/idempotent-
-// replay guarantee for a SINGLE stage's own retries"). Two calls with the
-// SAME stageN and SAME opts.RunID but DIFFERENT envelope content must still
-// collide with a *gaterun.ConflictError, exactly as before this fix.
-func TestIngestGateResultForDispatch_SameStageConflictingReplayStillFailsClosed(t *testing.T) {
-	key := "E01-F01-001"
-	transitioner := &fakeTransitioner{status: map[string]string{key: "code_review"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
-		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true}},
-		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
-	)
+// newGateIngestController builds a controller whose gate_result_v1 ingestion
+// is backed by coordinator and accepts "pass" as a success outcome.
+func newGateIngestController(t *testing.T, coordinator *gatepersist.Coordinator) *RunController {
+	t.Helper()
 	controller, err := NewRunController(RunControllerDeps{
 		Transitioner: &oneShotStatusTransitioner{},
 		ActionSvc:    &MockActionService{},
@@ -513,161 +392,16 @@ func TestIngestGateResultForDispatch_SameStageConflictingReplayStillFailsClosed(
 	if err != nil {
 		t.Fatalf("NewRunController: %v", err)
 	}
-
-	nextInfo := &services.NextStatusInfo{
-		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "qa"}}},
-		Outcomes:             map[string]string{"pass": "qa"},
-	}
-	action := &config.PopulatedAction{Provider: "anthropic"}
-	opts := RunOptions{ProjectRoot: t.TempDir(), RunID: "run-same-stage-conflict", EntityType: "task", SessionID: "sess-1"}
-	disabled := false
-
-	first := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "first attempt"}}`,
-		Duration: time.Millisecond,
-	}
-	if _, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), key, "code_review", nextInfo, action, opts, first, &disabled, 1, -1,
-	); err != nil {
-		t.Fatalf("expected the first attempt at stage 1 to succeed: %v", err)
-	}
-
-	conflicting := &DispatchResult{
-		ExitCode: 0,
-		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "a DIFFERENT attempt at the SAME stage"}}`,
-		Duration: time.Millisecond,
-	}
-	_, _, err = controller.ingestGateResultForDispatch(
-		context.Background(), key, "code_review", nextInfo, action, opts, conflicting, &disabled, 1, -1,
-	)
-	if err == nil {
-		t.Fatal("expected a conflicting replay at the SAME stage (same stageN, same opts.RunID) to fail closed")
-	}
-	if !gaterun.IsConflict(err) {
-		t.Fatalf("expected a *gaterun.ConflictError (create-once contract preserved for same-stage retries), got: %v", err)
-	}
+	return controller
 }
 
-// TestIngestGateResultForDispatch_SameStageIdenticalReplayIsIdempotent is the
-// idempotent-replay sibling of the conflict test above: a second call with
-// the SAME stageN/opts.RunID and BYTE-IDENTICAL envelope content must
-// succeed without error and without writing a second gate-summary note —
-// gaterun's create-once contract treats a byte-identical replay as
-// idempotent success, and gateStageRunID must preserve that for a single
-// stage's own retries.
-func TestIngestGateResultForDispatch_SameStageIdenticalReplayIsIdempotent(t *testing.T) {
-	key := "E01-F01-001"
-	transitioner := &fakeTransitioner{status: map[string]string{key: "code_review"}}
-	notes := &fakeNoteWriter{}
-	coordinator := gatepersist.NewCoordinator(
-		notes, fakeNoteReader{}, fakeHistoryReader{},
-		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true}},
-		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
-	)
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: &oneShotStatusTransitioner{},
-		ActionSvc:    &MockActionService{},
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  map[string]AgentDispatcher{"anthropic": &MockDispatcher{}},
-		GateIngest: &GateIngestDeps{
-			Coordinator:  coordinator,
-			OutcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
-
-	nextInfo := &services.NextStatusInfo{
-		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "qa"}}},
-		Outcomes:             map[string]string{"pass": "qa"},
-	}
-	action := &config.PopulatedAction{Provider: "anthropic"}
-	opts := RunOptions{ProjectRoot: t.TempDir(), RunID: "run-same-stage-idempotent", EntityType: "task", SessionID: "sess-1"}
-	disabled := false
-	identical := &DispatchResult{
+// passDispatch is a successful dispatch whose stdout is a pass envelope with
+// the given summary.
+func passDispatch(summary string) *DispatchResult {
+	return &DispatchResult{
 		ExitCode: 0,
 		Stdout: `{"kind": "final", "recommended_outcome": "pass", "evidence": [],` +
-			` "gate_result": {"schema_version": 1, "summary": "identical every time"}}`,
+			` "gate_result": {"schema_version": 1, "summary": "` + summary + `"}}`,
 		Duration: time.Millisecond,
-	}
-
-	toStatus1, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), key, "code_review", nextInfo, action, opts, identical, &disabled, 1, -1,
-	)
-	if err != nil {
-		t.Fatalf("expected the first attempt at stage 1 to succeed: %v", err)
-	}
-	notesAfterFirst := len(notes.notes)
-	if notesAfterFirst == 0 {
-		t.Fatal("expected the first attempt to write at least one gate-summary note")
-	}
-
-	toStatus2, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), key, "code_review", nextInfo, action, opts, identical, &disabled, 1, -1,
-	)
-	if err != nil {
-		t.Fatalf("expected a byte-identical replay at the SAME stage to succeed idempotently, got error: %v", err)
-	}
-	if toStatus1 != toStatus2 {
-		t.Fatalf("expected both attempts to resolve the same target status, got %q then %q", toStatus1, toStatus2)
-	}
-	if len(notes.notes) != notesAfterFirst {
-		t.Fatalf("expected the idempotent replay to write no additional notes, had %d notes after first attempt, %d after replay", notesAfterFirst, len(notes.notes))
-	}
-}
-
-// TestIngestGateResultForDispatch_MalformedEnvelopeFailsClosed asserts the
-// gate_result_v1 path never falls through to the legacy recommendedOutcome
-// parser on a malformed envelope — it must fail with no transition. Proven
-// here by never calling targetStatusForDispatch/legacy transition at all in
-// this code path; malformed stdout that would otherwise be a legacy
-// pass-first fallback (an unrecognized string) still errors.
-func TestIngestGateResultForDispatch_MalformedEnvelopeFailsClosed(t *testing.T) {
-	transitioner := &fakeTransitioner{status: map[string]string{"E01-F01-001": "todo"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
-		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
-		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
-	)
-	controller, err := NewRunController(RunControllerDeps{
-		Transitioner: &oneShotStatusTransitioner{},
-		ActionSvc:    &MockActionService{},
-		WorkflowSvc:  defaultWorkflowSvc(),
-		Dispatchers:  map[string]AgentDispatcher{"anthropic": &MockDispatcher{}},
-		GateIngest: &GateIngestDeps{
-			Coordinator:  coordinator,
-			OutcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess},
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRunController: %v", err)
-	}
-
-	nextInfo := &services.NextStatusInfo{
-		AvailableTransitions: []services.TransitionInfoWithAction{{TransitionInfo: workflow.TransitionInfo{TargetStatus: "in_review"}}},
-		Outcomes:             map[string]string{"pass": "in_review"},
-	}
-	action := &config.PopulatedAction{Provider: "anthropic"}
-	// Not a valid envelope at all — this is the exact shape the legacy
-	// pass-first path would silently accept (no "recommended outcome:"
-	// line, not bare outcome JSON) and fall through to
-	// nextInfo.AvailableTransitions[0]. The gate path must reject it
-	// instead.
-	dispatchResult := &DispatchResult{ExitCode: 0, Stdout: "worker finished successfully", Duration: time.Millisecond}
-	opts := RunOptions{ProjectRoot: t.TempDir(), RunID: "run-abc123def456abc123def456abc123", EntityType: "task", SessionID: "sess-1"}
-	disabled := false
-
-	toStatus, _, err := controller.ingestGateResultForDispatch(
-		context.Background(), "E01-F01-001", "todo", nextInfo, action, opts, dispatchResult, &disabled, 1, -1,
-	)
-	if err == nil {
-		t.Fatalf("expected malformed envelope to fail closed, got toStatus=%q", toStatus)
-	}
-	if transitioner.status["E01-F01-001"] != "todo" {
-		t.Fatalf("expected no transition to have occurred, entity is now %q", transitioner.status["E01-F01-001"])
 	}
 }

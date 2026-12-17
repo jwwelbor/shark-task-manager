@@ -37,6 +37,10 @@ func (p *parkedBug) GetByKey(_ context.Context, key string) (models.Entity, erro
 		Status: models.BugStatus(p.status), Severity: models.BugSeverityHigh}, nil
 }
 
+func (p *parkedBug) GetByKeyTx(ctx context.Context, _ *sql.Tx, key string) (models.Entity, error) {
+	return p.GetByKey(ctx, key)
+}
+
 // parkedReader counts history reads over the rows it is given.
 type parkedReader struct {
 	*preservationHistory
@@ -126,13 +130,13 @@ func parkedExitRejections() map[string]parkedExitCase {
 	admission := "from development: a validated gate result is required"
 	research := "cannot advance bug KEY from research"
 	return map[string]parkedExitCase{
-		"research_pass_without_report": {route: []string{"research", "blocked"}, target: "repair_plan", message: research},
-		"chained_research_origin":      {route: []string{"research", "on_hold", "blocked"}, target: "repair_plan", message: research},
+		"research_pass_without_report": {route: []string{"research", "blocked"}, target: "development", message: research},
+		"chained_research_origin":      {route: []string{"research", "on_hold", "blocked"}, target: "development", message: research},
 		"success_without_admission":    {route: []string{"development", "blocked"}, target: "code_review", message: admission},
 		"no_admission_for_a_park": {route: []string{"development", "blocked"}, target: "code_review",
 			opts: admitted(), message: admission},
-		"unlisted_target": {route: []string{"research", "blocked"}, target: "development", want: ErrParkingExitNotAllowed},
-		"jump_past_research": {route: []string{"draft", "blocked"}, target: "repair_plan",
+		"unlisted_target": {route: []string{"research", "blocked"}, target: "code_review", want: ErrParkingExitNotAllowed},
+		"jump_past_research": {route: []string{"draft", "blocked"}, target: "development",
 			want: ErrParkingExitNotAllowed},
 		"unlisted_after_aliases": {route: []string{"reported", "blocked"}, target: "code_review", want: ErrParkingExitNotAllowed},
 	}
@@ -156,10 +160,10 @@ func TestB096_A2_ParkedExitUsesOriginRules(t *testing.T) {
 
 func TestB096_A2_NotAllowedMessageNamesTheWayOut(t *testing.T) {
 	f := newParkedFixture(shippedRoot(), workflow.LevelBug, "draft", "blocked")
-	err := f.exit("repair_plan", TransitionOptions{})
+	err := f.exit("development", TransitionOptions{})
 	require.ErrorIs(t, err, ErrParkingExitNotAllowed)
-	for _, fragment := range []string{"bug KEY", `"blocked"`, `"repair_plan"`, `"draft"`, "shark status advance KEY",
-		`shark status set KEY repair_plan --force --reason "<why>"`} {
+	for _, fragment := range []string{"bug KEY", `"blocked"`, `"development"`, `"draft"`, "shark status advance KEY",
+		`shark status set KEY development --force --reason "<why>"`} {
 		assert.ErrorContains(t, err, fragment)
 	}
 }
@@ -186,7 +190,7 @@ func commitReport(t *testing.T) string {
 
 func TestB096_A2_ResearchPassSucceedsWithReport(t *testing.T) {
 	f := newParkedFixture(workflow.NewService(commitReport(t)), workflow.LevelBug, "research", "blocked")
-	f.requireExit(t, "repair_plan")
+	f.requireExit(t, "development")
 }
 
 // unresolvedHistories lists every way history can fail to name the origin.
@@ -207,7 +211,7 @@ func unresolvedHistories() map[string]func(*parkedFixture) {
 // A3: an unresolved origin rejects every exit, names --force and writes nothing.
 func TestB096_A3_UnresolvedOriginFailsClosed(t *testing.T) {
 	for name, damage := range unresolvedHistories() {
-		for _, target := range []string{"repair_plan", "draft"} {
+		for _, target := range []string{"development", "draft"} {
 			t.Run(name+"/"+target, func(t *testing.T) {
 				f := newParkedFixture(shippedRoot(), workflow.LevelBug, "research", "blocked")
 				damage(f)

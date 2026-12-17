@@ -2,8 +2,6 @@ package idea
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -103,94 +101,17 @@ func (r *IdeaRepository) Create(ctx context.Context, idea *models.Idea) error {
 
 // GetByID retrieves an idea by its ID
 func (r *IdeaRepository) GetByID(ctx context.Context, id int64) (*models.Idea, error) {
-	query := `
-		SELECT id, key, title, description, created_date, priority, display_order,
-		       notes, related_docs, dependencies, status, size, created_at, updated_at,
-		       converted_to_type, converted_to_key, converted_at
-		FROM ideas
-		WHERE id = ?
-	`
-
-	idea := &models.Idea{}
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&idea.ID,
-		&idea.Key,
-		&idea.Title,
-		&idea.Description,
-		&idea.CreatedDate,
-		&idea.Priority,
-		&idea.Order,
-		&idea.Notes,
-		&idea.RelatedDocs,
-		&idea.Dependencies,
-		&idea.Status,
-		&idea.Size,
-		&idea.CreatedAt,
-		&idea.UpdatedAt,
-		&idea.ConvertedToType,
-		&idea.ConvertedToKey,
-		&idea.ConvertedAt,
-	)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("idea not found with id %d: %w", id, repoerr.ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get idea: %w", err)
-	}
-
-	return idea, nil
+	return r.getByIDWithExec(ctx, r.db, id)
 }
 
 // GetByKey retrieves an idea by its key
 func (r *IdeaRepository) GetByKey(ctx context.Context, key string) (*models.Idea, error) {
-	query := `
-		SELECT id, key, title, description, created_date, priority, display_order,
-		       notes, related_docs, dependencies, status, size, created_at, updated_at,
-		       converted_to_type, converted_to_key, converted_at
-		FROM ideas
-		WHERE UPPER(key) = UPPER(?)
-	`
-
-	idea := &models.Idea{}
-	err := r.db.QueryRowContext(ctx, query, key).Scan(
-		&idea.ID,
-		&idea.Key,
-		&idea.Title,
-		&idea.Description,
-		&idea.CreatedDate,
-		&idea.Priority,
-		&idea.Order,
-		&idea.Notes,
-		&idea.RelatedDocs,
-		&idea.Dependencies,
-		&idea.Status,
-		&idea.Size,
-		&idea.CreatedAt,
-		&idea.UpdatedAt,
-		&idea.ConvertedToType,
-		&idea.ConvertedToKey,
-		&idea.ConvertedAt,
-	)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("idea not found with key %q: %w", key, repoerr.ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get idea: %w", err)
-	}
-
-	return idea, nil
+	return r.getByKeyWithExec(ctx, r.db, key)
 }
 
 // List retrieves all ideas, optionally filtered by status
 func (r *IdeaRepository) List(ctx context.Context, filter *IdeaFilter) ([]*models.Idea, error) {
-	query := `
-		SELECT id, key, title, description, created_date, priority, display_order,
-		       notes, related_docs, dependencies, status, size, created_at, updated_at,
-		       converted_to_type, converted_to_key, converted_at
-		FROM ideas
-	`
+	query := fmt.Sprintf(`SELECT %s FROM ideas`, ideaSelectColumns)
 
 	var args []interface{}
 
@@ -209,28 +130,9 @@ func (r *IdeaRepository) List(ctx context.Context, filter *IdeaFilter) ([]*model
 
 	var ideas []*models.Idea
 	for rows.Next() {
-		idea := &models.Idea{}
-		err := rows.Scan(
-			&idea.ID,
-			&idea.Key,
-			&idea.Title,
-			&idea.Description,
-			&idea.CreatedDate,
-			&idea.Priority,
-			&idea.Order,
-			&idea.Notes,
-			&idea.RelatedDocs,
-			&idea.Dependencies,
-			&idea.Status,
-			&idea.Size,
-			&idea.CreatedAt,
-			&idea.UpdatedAt,
-			&idea.ConvertedToType,
-			&idea.ConvertedToKey,
-			&idea.ConvertedAt,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan idea: %w", err)
+		idea, scanErr := scanIdea(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("failed to scan idea: %w", scanErr)
 		}
 		ideas = append(ideas, idea)
 	}

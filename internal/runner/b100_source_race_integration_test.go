@@ -93,6 +93,14 @@ type b100RacingTaskRepo struct {
 	observed models.StatusUpdateParams
 }
 
+func (r *b100RacingTaskRepo) GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (*models.Task, error) {
+	return r.TaskRepository.(*repository.TaskRepository).GetByKeyTx(ctx, tx, key)
+}
+
+func (r *b100RacingTaskRepo) GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (*models.Task, error) {
+	return r.TaskRepository.(*repository.TaskRepository).GetByIDTx(ctx, tx, id)
+}
+
 func (r *b100RacingTaskRepo) StatusUpdateRaw(ctx context.Context, params models.StatusUpdateParams) ([]string, error) {
 	r.observed = params
 	if _, err := r.db.ExecContext(ctx, "UPDATE tasks SET status='blocked' WHERE id=?", params.TaskID); err != nil {

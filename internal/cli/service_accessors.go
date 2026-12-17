@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -244,6 +243,7 @@ func GetEpicService() *services.EpicService {
 	entityRepo := GetEntityRegistry().MustGetRepository(models.EntityTypeEpic)
 	entityDocRepo := repository.NewEntityDocumentRepository(db)
 	docAdapter := repository.NewPolymorphicDocRepoAdapter(entityDocRepo)
+	// Best-effort project root lookup; fall back to "." when invoked outside a configured workspace.
 	projectRoot, _ := FindProjectRoot()
 	if projectRoot == "" {
 		projectRoot = "."
@@ -253,6 +253,7 @@ func GetEpicService() *services.EpicService {
 	svc.SetDocRepo(docAdapter)
 	svc.SetWritableDocRepo(docRepo, entityDocRepo, projectRoot)
 	svc.SetEnrichRepo(enrichRepo)
+	svc.SetBaseCommitSupport(repository.NewEntityHistoryRepository(db), projectRoot)
 	// E28-F04 T-008: pass the shared *TagService so EpicService can
 	// enforce `tag_required_for` on create and honour --tag on create/update.
 	svc.SetTagService(GetTagService())
@@ -299,6 +300,7 @@ func GetFeatureService() *services.FeatureService {
 	entityDocRepo := repository.NewEntityDocumentRepository(db)
 	docAdapter := repository.NewPolymorphicDocRepoAdapter(entityDocRepo)
 	entityHistoryRepo := repository.NewEntityHistoryRepository(db)
+	// Best-effort project root lookup; fall back to "." when invoked outside a configured workspace.
 	projectRoot, _ := FindProjectRoot()
 	if projectRoot == "" {
 		projectRoot = "."
@@ -319,18 +321,6 @@ func GetFeatureService() *services.FeatureService {
 	// Wire cascade reopen dependencies so that a feature regression automatically
 	// reopens a terminal epic ancestor (AC-T3 / REQ-F-001).
 	svc.SetCascadeDeps(db, epicRepo, entityHistoryRepo, entityHistoryRepo)
-
-	// T-E34-F08-008 UAT rework: wire the note recorder RegisterRun's
-	// first-head registration note and the durable integration-capture
-	// failure note need. Best-effort at wiring time too — a NoteService
-	// init failure here must not prevent FeatureService from being usable
-	// for everything else; recordIntegrationEventForTerminalTransition
-	// already degrades gracefully with integrationNoteRecorder left nil.
-	if noteSvc, err := GetNoteService(context.Background()); err == nil {
-		svc.SetIntegrationNoteRecorder(noteSvc)
-	} else {
-		fmt.Fprintf(os.Stderr, "warning: could not wire integration note recorder: %v\n", err)
-	}
 
 	// Wire the progress sub-service explicitly to avoid lazy-init on every call.
 	progressSvc := services.NewFeatureProgressService(featureRepo, taskRepo, workflowSvc)
@@ -376,6 +366,11 @@ func GetDisplayService() *services.DisplayService {
 		panic(fmt.Sprintf("failed to get database: %v", err))
 	}
 	workflowSvc := GetWorkflowService()
+	// Best-effort project root lookup; fall back to "." when invoked outside a configured workspace.
+	projectRoot, _ := FindProjectRoot()
+	if projectRoot == "" {
+		projectRoot = "."
+	}
 	deps := services.DisplayServiceDeps{
 		EpicRepo:               repository.NewEpicRepository(db),
 		FeatureRepo:            repository.NewFeatureRepository(db),
@@ -384,6 +379,8 @@ func GetDisplayService() *services.DisplayService {
 		NoteRepo:               repository.NewEntityNoteRepository(db),
 		TaskRelRepo:            repository.NewEntityRelTaskKeyAdapter(db),
 		TemplateEnrichmentRepo: repository.NewTemplateEnrichmentRepository(db),
+		HistoryRepo:            repository.NewEntityHistoryRepository(db),
+		ProjectRoot:            projectRoot,
 	}
 	return services.NewDisplayService(deps, workflowSvc)
 }

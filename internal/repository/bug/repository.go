@@ -3,7 +3,6 @@ package bug
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -97,32 +96,12 @@ func (r *BugRepository) Create(ctx context.Context, bug *models.Bug) error {
 
 // GetByKey retrieves a bug by its key (case-insensitive).
 func (r *BugRepository) GetByKey(ctx context.Context, key string) (*models.Bug, error) {
-	query := fmt.Sprintf(`SELECT %s FROM bugs WHERE UPPER(key) = UPPER(?)`, bugSelectColumns)
-
-	bug, err := scanBug(r.db.QueryRowContext(ctx, query, key))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("bug not found with key %q: %w", key, repoerr.ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get bug: %w", err)
-	}
-
-	return bug, nil
+	return r.getByKeyWithExec(ctx, r.db, key)
 }
 
 // GetByID retrieves a bug by its database ID.
 func (r *BugRepository) GetByID(ctx context.Context, id int64) (*models.Bug, error) {
-	query := fmt.Sprintf(`SELECT %s FROM bugs WHERE id = ?`, bugSelectColumns)
-
-	bug, err := scanBug(r.db.QueryRowContext(ctx, query, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("bug not found with id %d: %w", id, repoerr.ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get bug: %w", err)
-	}
-
-	return bug, nil
+	return r.getByIDWithExec(ctx, r.db, id)
 }
 
 // Update updates an existing bug record.
@@ -207,23 +186,7 @@ func (r *BugRepository) Delete(ctx context.Context, id int64) error {
 
 // UpdateStatus updates only the status field of a bug.
 func (r *BugRepository) UpdateStatus(ctx context.Context, id int64, status models.BugStatus) error {
-	query := `UPDATE bugs SET status = ? WHERE id = ?`
-
-	result, err := r.db.ExecContext(ctx, query, status, id)
-	if err != nil {
-		return fmt.Errorf("failed to update bug status: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
-
-	if rowsAffected == 0 {
-		return fmt.Errorf("bug not found with id %d: %w", id, repoerr.ErrNotFound)
-	}
-
-	return nil
+	return r.updateStatusWithExec(ctx, r.db, id, status)
 }
 
 // UpdateStatusIfCurrent atomically updates bug status only when the current
@@ -271,45 +234,7 @@ type BugListFilters struct {
 
 // List retrieves all bugs, optionally filtered.
 func (r *BugRepository) List(ctx context.Context, filters *BugListFilters) ([]*models.Bug, error) {
-	query := fmt.Sprintf(`SELECT %s FROM bugs`, bugSelectColumns)
-
-	var conditions []string
-	var args []interface{}
-
-	if filters != nil {
-		if filters.Status != nil {
-			conditions = append(conditions, "status = ?")
-			args = append(args, *filters.Status)
-		}
-		if filters.Severity != nil {
-			conditions = append(conditions, "severity = ?")
-			args = append(args, *filters.Severity)
-		}
-		if filters.LinkedEntityKey != nil {
-			conditions = append(conditions, "UPPER(linked_entity_key) = UPPER(?)")
-			args = append(args, *filters.LinkedEntityKey)
-		}
-
-		if !filters.IncludeTerminal {
-			terminalStatuses := filters.TerminalStatuses
-			if len(terminalStatuses) == 0 {
-				slog.Warn("bug repository using legacy terminal-status fallback")
-				terminalStatuses = defaultBugTerminalStatuses
-			}
-			placeholders := make([]string, len(terminalStatuses))
-			for i, s := range terminalStatuses {
-				placeholders[i] = "?"
-				args = append(args, s)
-			}
-			conditions = append(conditions, "status NOT IN ("+strings.Join(placeholders, ", ")+")")
-		}
-	}
-
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
-	}
-
-	query += " ORDER BY created_at DESC"
+	query, args := buildBugListQuery(filters)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -331,6 +256,45 @@ func (r *BugRepository) List(ctx context.Context, filters *BugListFilters) ([]*m
 	}
 
 	return bugs, nil
+}
+
+func buildBugListQuery(filters *BugListFilters) (string, []interface{}) {
+	query := fmt.Sprintf(`SELECT %s FROM bugs`, bugSelectColumns)
+	if filters == nil {
+		return query + " ORDER BY created_at DESC", nil
+	}
+
+	var conditions []string
+	var args []interface{}
+	if filters.Status != nil {
+		conditions = append(conditions, "status = ?")
+		args = append(args, *filters.Status)
+	}
+	if filters.Severity != nil {
+		conditions = append(conditions, "severity = ?")
+		args = append(args, *filters.Severity)
+	}
+	if filters.LinkedEntityKey != nil {
+		conditions = append(conditions, "UPPER(linked_entity_key) = UPPER(?)")
+		args = append(args, *filters.LinkedEntityKey)
+	}
+	if !filters.IncludeTerminal {
+		terminalStatuses := filters.TerminalStatuses
+		if len(terminalStatuses) == 0 {
+			slog.Warn("bug repository using legacy terminal-status fallback")
+			terminalStatuses = defaultBugTerminalStatuses
+		}
+		placeholders := make([]string, len(terminalStatuses))
+		for i, s := range terminalStatuses {
+			placeholders[i] = "?"
+			args = append(args, s)
+		}
+		conditions = append(conditions, "status NOT IN ("+strings.Join(placeholders, ", ")+")")
+	}
+	if len(conditions) > 0 {
+		query += " WHERE " + strings.Join(conditions, " AND ")
+	}
+	return query + " ORDER BY created_at DESC", args
 }
 
 // GetRecent returns the most recently created bugs, ordered by created_at DESC.

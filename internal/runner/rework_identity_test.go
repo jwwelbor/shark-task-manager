@@ -133,7 +133,7 @@ func TestB092_C07_CandidateErrorsAndLimits(t *testing.T) {
 }
 
 func TestB092_C05_C06_EvidenceIdentity(t *testing.T) {
-	route := reworkRoute{outcome: "replan", role: "route_rework", configured: "repair_plan"}
+	route := reworkRoute{outcome: "fail", role: "route_rework", configured: "development"}
 	observationDigest := fmt.Sprintf("sha256:%064d", 1)
 	first := fmt.Sprintf(`{"evidence":[{"kind":"bug_parent_triage_observation","pointer":".shark/runs/run-a/triage.json","summary":%q}],"gate_result":{"schema_version":1,"summary":"same","findings":[{"severity":"major","class_key":"C2","class_statement":"second","fingerprint":"f2","affected_ids":["b","a"],"evidence_pointers":["z","a"],"disposition":"open"},{"severity":"blocker","class_key":"C1","class_statement":"first","fingerprint":"f1","disposition":"open"}]}}`, observationDigest)
 	second := fmt.Sprintf(`{"gate_result":{"findings":[{"disposition":"open","fingerprint":"f1","class_statement":"first","class_key":"C1","severity":"blocker"},{"disposition":"open","evidence_pointers":["a","z"],"affected_ids":["a","b"],"fingerprint":"f2","class_statement":"second","class_key":"C2","severity":"major"}],"summary":"same","schema_version":1},"evidence":[{"summary":%q,"pointer":".shark/runs/run-b/triage.json","kind":"bug_parent_triage_observation"}]}`, observationDigest)
@@ -173,7 +173,6 @@ var expectedRolelessOutcomeInventory = map[string]bool{
 	"epic design fail":                true,
 	"epic design needs_refinement":    true,
 	"epic decomposition fail":         true,
-	"epic integration_review fail":    true,
 	"feature assessment fail":         true,
 	"feature research fail":           true,
 	"feature task_generation fail":    true,
@@ -205,9 +204,6 @@ var expectedRolelessOutcomeInventory = map[string]bool{
 	"epic decomposition cancelled":    false,
 	"epic decomposition on_hold":      false,
 	"epic decomposition pass":         false,
-	"epic integration_review blocked": false,
-	"epic integration_review on_hold": false,
-	"epic integration_review pass":    false,
 	"feature assessment blocked":      false,
 	"feature assessment cancelled":    false,
 	"feature assessment on_hold":      false,

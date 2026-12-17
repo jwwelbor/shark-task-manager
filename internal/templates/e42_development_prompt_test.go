@@ -9,7 +9,7 @@ import (
 
 func TestTC007_RenderedBugDevelopmentPrecheck(t *testing.T) {
 	rendered := renderDevelopmentPrompt(t, newCanonicalOrchestratorRenderer(t), "bug/development.md")
-	check := strings.Index(rendered, "make check-file-length BASELINE=<full accepted baseline commit>")
+	check := strings.Index(rendered, "make check-file-length BASELINE=")
 	suite := strings.Index(rendered, "Run the resolved quality gate commands before advancing")
 	require.GreaterOrEqual(t, check, 0)
 	require.Greater(t, suite, check)

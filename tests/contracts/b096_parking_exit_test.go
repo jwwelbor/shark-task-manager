@@ -39,18 +39,18 @@ func b096Rejections() map[string]b096Exit {
 	return map[string]b096Exit{
 		"debt_parked_from_research": {create: b096Debt, park: [][]string{advance, b096Set("blocked")},
 			target: "triaged", fragment: b096Research},
-		"bug_draft_to_repair_plan": {create: b096Bug, park: [][]string{b096Set("blocked")},
-			target: "repair_plan", fragment: b096NotAllowed},
+		"bug_draft_to_development": {create: b096Bug, park: [][]string{b096Set("blocked")},
+			target: "development", fragment: b096NotAllowed},
 		"change_draft_to_code_review": {create: b096Change, park: [][]string{b096Set("blocked")},
 			target: "code_review", fragment: b096NotAllowed},
 		"debt_identified_to_in_progress": {create: b096Debt, park: [][]string{b096Set("blocked")},
 			target: "in_progress", fragment: b096NotAllowed},
 		"report_row_4": {create: b096Bug, park: [][]string{advance, blockedOutcome},
-			target: "repair_plan", fragment: b096Research},
+			target: "development", fragment: b096Research},
 		"report_row_5": {create: b096Bug, park: [][]string{advance, blockedOutcome},
-			target: "development", fragment: b096NotAllowed},
+			target: "code_review", fragment: b096NotAllowed},
 		"report_row_6": {create: b096Bug, park: [][]string{advance, b096Set("on_hold")},
-			target: "repair_plan", fragment: b096Research},
+			target: "development", fragment: b096Research},
 	}
 }
 
@@ -111,15 +111,15 @@ func TestB096ParkedExitAllowed(t *testing.T) {
 		p := p.in(t)
 		key := p.b096Parked("research")
 		p.b096CommitReport(key)
-		p.ok("status", "set", key, "repair_plan")
-		require.Equal(t, "repair_plan", p.status(key))
+		p.ok("status", "set", key, "development")
+		require.Equal(t, "development", p.status(key))
 	})
-	t.Run("development_origin_replan_and_admission", func(t *testing.T) {
+	t.Run("development_origin_research_and_admission", func(t *testing.T) {
 		p := p.in(t)
 		key := p.b096Parked("development")
 		p.b096Unchanged(key, b096Admission, "status", "set", key, "code_review")
-		p.ok("status", "set", key, "repair_plan")
-		require.Equal(t, "repair_plan", p.status(key))
+		p.ok("status", "set", key, "research")
+		require.Equal(t, "research", p.status(key))
 	})
 	for name, command := range map[string][]string{"resume_by_set": {"set"}, "resume_by_advance": {"advance"}} {
 		t.Run(name, func(t *testing.T) {

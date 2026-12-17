@@ -32,7 +32,6 @@ func (rig *reworkRig) sameCandidate() {
 // bugSelfRoutes are route_rework outcomes the earlier bug stop handles.
 var bugSelfRoutes = []reworkCase{
 	{level: "bug", source: "development", outcome: "fail", target: "development"},
-	{level: "bug", source: "repair_plan", outcome: "fail", target: "repair_plan"},
 }
 
 func TestB092_C01_C11_RouteReworkInventory(t *testing.T) {
@@ -165,13 +164,58 @@ func TestB092_C08_C09_ExcludedRoutes(t *testing.T) {
 	}
 }
 
+const sharedTargetBugYAML = `version: "1.0"
+start: development
+steps:
+  development:
+    phase: development
+    action: spawn_agent
+    agent: developer
+    provider: anthropic
+    model: sonnet
+    skills: [debugging, test-driven-development]
+    prompt: bug/development.md
+    result_contract: gate_result_v1
+    outcomes:
+      pass: code_review
+      fail: development
+    outcome_roles:
+      pass: success
+      fail: route_rework
+  code_review:
+    phase: review
+    action: spawn_agent
+    agent: tech-lead
+    provider: anthropic
+    model: opus
+    skills: [quality]
+    prompt: bug/code_review.md
+    result_contract: gate_result_v1
+    outcomes:
+      pass: completed
+      fail: development
+      replan: development
+    outcome_roles:
+      pass: success
+      fail: route_rework
+      replan: route_rework
+  completed:
+    phase: done
+    action: archive
+    terminal: true
+    primary: true
+`
+
 func TestB092_C19_SharedTargetEligiblePairs(t *testing.T) {
 	root := workflow.NewService("")
 	var pairs []string
 	for _, level := range rolelessReworkLevels {
 		pairs = append(pairs, sharedTargets(level, root.ForLevel(level))...)
 	}
-	assert.Equal(t, []string{"bug plan_review repair_plan fail,replan"}, pairs)
+	assert.Empty(t, pairs)
+
+	rig := newCustomBugReworkRig(t, sharedTargetBugYAML, "code_review")
+	assert.Equal(t, []string{"bug code_review development fail,replan"}, sharedTargets("bug", rig.service))
 }
 
 // sharedTargets lists the targets that two eligible keys of one step share.
@@ -202,7 +246,7 @@ func sharedTargets(level string, flow *workflow.Service) []string {
 // validated result, so every one of many fresh runs records the same keys.
 func TestB092_C19_FailureKeyOutcomeComesFromTheResult(t *testing.T) {
 	const iterations = 200
-	rig := newReworkRig(t, "bug", "plan_review")
+	rig := newCustomBugReworkRig(t, sharedTargetBugYAML, "code_review")
 	for i := range iterations {
 		if !runSharedTargetSequence(t, rig) {
 			t.Fatalf("iteration %d failed", i)
@@ -212,14 +256,14 @@ func TestB092_C19_FailureKeyOutcomeComesFromTheResult(t *testing.T) {
 
 func runSharedTargetSequence(t *testing.T, rig *reworkRig) bool {
 	t.Helper()
-	rig.items.status[rig.key], rig.visits, rig.dispatched = "plan_review", map[string]int{}, nil
+	rig.items.status[rig.key], rig.visits, rig.dispatched = "code_review", map[string]int{}, nil
 	rig.notes, rig.lease = &fakeNoteWriter{}, &fakeLeaseReleaser{}
 	rig.build()
 	rig.sameCandidate()
 	keys := rig.record()
 	rig.reply = func(status string, visit int) string {
 		outcome := "pass"
-		if status == "plan_review" {
+		if status == "code_review" {
 			outcome = "replan"
 			if visit == 1 {
 				outcome = "fail"
@@ -239,6 +283,6 @@ func runSharedTargetSequence(t *testing.T, rig *reworkRig) bool {
 		assert.NotEqual(t, (*keys)[0], (*keys)[1]) &&
 		assert.Equal(t, (*keys)[1], (*keys)[2]) &&
 		assert.Equal(t, "paused", result.Outcome, "run error: %s", result.Error) &&
-		assert.Equal(t, "repair_plan", result.FinalStatus) &&
-		assert.Equal(t, []string{"plan_review", "repair_plan", "plan_review", "repair_plan", "plan_review"}, rig.statuses())
+		assert.Equal(t, "development", result.FinalStatus) &&
+		assert.Equal(t, []string{"code_review", "development", "code_review", "development", "code_review"}, rig.statuses())
 }
