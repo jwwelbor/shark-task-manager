@@ -6,7 +6,7 @@ READ:
 (1) Entity specification at {{.file_path}} for acceptance criteria
 (2) Applicable feature spec or bug research report for architecture decisions and requirements
 (3) Applicable test plan or regression test expectations for expected assertions
-(4) The complete review scope. Review the scope directly from Git: `git status --short`, `git diff` (working tree, staged and unstaged) and `git diff <merge-base>..HEAD` (the merge base is the accepted baseline named in the plan or specification, otherwise the base branch), plus relevant untracked files. Uncommitted worker edits in an in-place checkout are in scope; never assume the last commit is the whole scope. Hand every reviewer the same command output, base commit and changed-file list.
+(4) The complete review scope. On Round 1, inspect `git status --short`, `git diff` (working tree, staged and unstaged) and `git diff <merge-base>..HEAD` (the merge base is the accepted baseline named in the plan or specification, otherwise the base branch), plus relevant untracked files. On Round 2+ re-reviews when a prior complete deep-review report on the same merge base records a reachable `candidate_commit`, narrow the diff to `<prev_candidate_commit>..HEAD` plus working tree and re-verify prior findings (reviewing direct callers only when a modified symbol/contract affects them) while carrying forward unchanged files. Uncommitted worker edits in an in-place checkout are always in scope; hand every reviewer the same command output, base/candidate commits and changed-file list.
 (5) CLAUDE.md for coding standards
 
 REVIEW:
@@ -30,7 +30,7 @@ PROMPT-ONLY SCOPE:
 {{template "_review_output_policy" .}}
 
 PRODUCE code review report at `{{.review_base}}code-review-<timestamp>-{{.id}}.md`.
-Include the actual deep-review report, the merge-base commit and the changed-file
+Include the actual deep-review report, the merge-base commit, the candidate commit (`git rev-parse HEAD`) and the changed-file
 list so later gates can follow the evidence; keep earlier reports.
 - If zero findings: compact PASS artifact only
   - Verdict: PASS

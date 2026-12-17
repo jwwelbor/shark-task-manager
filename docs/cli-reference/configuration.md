@@ -431,121 +431,6 @@ When `label` is omitted, the dashboard derives it from the folder basename.
 | `default_agent` | string/null | `null` | Default agent type for task creation and filtering |
 | `default_epic` | string/null | `null` | Default epic for task/feature creation |
 
-<a id="maintainer"></a>
-### Maintainer
-
-The optional `maintainer` object configures the maintainer authorization gate
-(`internal/auth/maintainer`) that protects mutating tag-vocabulary commands
-(`shark tags add|rm|rename`) and any future destructive admin operations
-(e.g., `shark admin purge`). When the object is absent the gate refuses every
-guarded command with a setup hint.
-
-#### JSON shape
-
-```json
-{
-  "maintainer": {
-    "password_hash": "8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92",
-    "cache_window_seconds": 300
-  }
-}
-```
-
-#### Fields
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `password_hash` | string | `""` | Lowercase-hex SHA-256 digest of the maintainer password (no salt). Written by `shark admin maintainer set-password`; never edit by hand. An empty string is treated the same as an absent `maintainer` object. |
-| `cache_window_seconds` | int | `60` | Lifetime, in seconds, of a successful sudo-style authorization. A value of `0` or any negative number falls back to the 60-second default (see `MaintainerConfig.CacheWindow()` in `internal/config/maintainer.go`). |
-
-> **Hash details (source: `internal/auth/maintainer/gate.go`):** Passwords are
-> hashed with `crypto/sha256` (no salt, no PBKDF/Argon stretching — see
-> ADR-F02-6) and compared with `crypto/subtle.ConstantTimeCompare` to defeat
-> timing oracles. Plaintext is **never** persisted; the
-> `shark admin maintainer set-password` command computes the digest in process
-> and writes only `password_hash` back to `.sharkconfig.json`, preserving every
-> other key in the file.
-
-#### Behavior matrix
-
-The gate's `Authorize(ctx, providedPass)` method (`internal/auth/maintainer/gate.go`)
-returns `nil` on success or `*UnauthorizedError` on every failure. The
-`Reason` field is a stable string safe for programmatic handling.
-
-| `maintainer` object state | Caller supplied `--pass` | `gate.Authorize` result |
-|---------------------------|--------------------------|--------------------------|
-| Absent (key not in `.sharkconfig.json`) | (any) | `*UnauthorizedError{Reason: "missing_config"}` — `Error()` includes the literal `shark admin maintainer set-password` setup hint. |
-| Present, `password_hash == ""` | (any) | Same as absent: `*UnauthorizedError{Reason: "missing_config"}`. |
-| Present with hash | matches | `nil` (authorized; cache entry is refreshed by `RecordSuccess`). |
-| Present with hash | does **not** match | `*UnauthorizedError{Reason: "wrong_password"}`. |
-| Present with hash | omitted, no live cache entry | `*UnauthorizedError{Reason: "expired_cache"}`. |
-| Present with hash | omitted, cache entry's `pass_hash` differs from current `password_hash` | `*UnauthorizedError{Reason: "hash_mismatch_after_rotation"}` — fires automatically the first time a guarded command runs after `set-password` rotates the password. |
-| Present with hash | omitted, cache entry within window and matching hash | `nil` (cache hit). |
-
-The CLI surfaces `*UnauthorizedError.Error()` on stderr and, for the
-`missing_config` reason only, an additional `UserHint()` line directing the
-user to `shark admin maintainer set-password`. The end-to-end CLI rendering
-(JSON envelope, exit-code mapping to `unauthorized` / exit 3) is documented
-once in [Tags → Authorization and Password Cache](tags.md#authorization-and-password-cache);
-do not duplicate it here.
-
-#### Cache file
-
-`Gate.RecordSuccess` writes a JSON session entry to
-`$XDG_CACHE_HOME/shark/<project-hash>/maintainer.session` (falling back to
-`os.UserCacheDir()` when `XDG_CACHE_HOME` is unset).
-`<project-hash>` is the SHA-256 of the absolute project root path so two
-checkouts of the same project on different paths never share a cache. The
-file is mode `0600` inside a `0700` directory and is written via the
-temp-file + `rename` pattern so concurrent readers never observe a partial
-file. A missing or malformed cache file is silently treated as a cache miss
-(per REQ-NF-003) — it is never reported as an authorization error.
-
-The cache entry shape is internal but stable for the lifetime of E28-F02:
-
-```json
-{
-  "last_success": "2026-04-25T11:42:13.987654321-05:00",
-  "pass_hash":    "8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92"
-}
-```
-
-#### CLI commands
-
-Only one subcommand exists today; there is **no** `verify` and **no** `clear`
-command. The cache can be reset out-of-band by deleting the
-`maintainer.session` file under the project's cache directory.
-
-```bash
-# Pass the plaintext as a flag value
-shark admin maintainer set-password --password "hunter2"
-
-# Pipe-friendly (reads one newline-terminated line from stdin)
-printf '%s\n' "hunter2" | shark admin maintainer set-password --password-stdin
-
-# Re-running set-password rotates the password — every existing cache entry
-# is invalidated on the next gate check via the hash_mismatch_after_rotation
-# reason, so subsequent guarded commands must re-authorize with --pass.
-shark admin maintainer set-password --password "new-secret"
-```
-
-| Flag | Description |
-|------|-------------|
-| `--password <plaintext>` | Plaintext password supplied as a flag value. Highest priority. Not stored — only its SHA-256 digest is written to `.sharkconfig.json`. |
-| `--password-stdin` | Read one newline-terminated line from `os.Stdin`. Used when `--password` is absent. |
-
-When both sources are absent the command fails with
-`set-password: password cannot be empty` (an interactive prompt is not yet
-implemented). On success the command prints two lines — first
-`Maintainer password configured successfully.` (success message), then
-`Run 'shark admin maintainer set-password' again to rotate the password.`
-(informational follow-up) — without ever echoing the plaintext or the hash.
-
-**Cross-reference:** See [Tags → Authorization and Password Cache](tags.md#authorization-and-password-cache)
-for the user-facing semantics of `--pass` on `shark tags add|rm|rename`, the
-cache hit/miss flow across a session, and the JSON error envelope shape
-(`{"error":"unauthorized","message":"…"}`).
-
 ---
 
 <a id="tag_required_for"></a>
@@ -614,9 +499,10 @@ allowed values map directly to the six entity create commands:
   `*UnregisteredTagError` (a different error class, also exit 3) rather than
   the `tag_required` error covered here. See [Tags → Applying Tags During
   Create/Update](tags.md#applying-tags-during-createupdate).
-- **No interaction with the maintainer gate.** Tag attachment on `create` is
-  not maintainer-gated; only vocabulary mutation
-  (`shark tags add|rm|rename`) is. See [Maintainer](#maintainer) above.
+- **No password gate:** Tag attachment on `create` and vocabulary mutations
+  (`shark tags add|rm|rename`) use standard CLI invocation without a maintainer
+  password gate (`rm` and `rename` require `--yes`/`--force` or interactive TTY
+  confirmation). See [Tags Commands](tags.md).
 
 #### Exit code and error message
 

@@ -30,6 +30,7 @@ consolidator_completed
 adversarial_model
 fallback_reason
 base_commit
+candidate_commit
 changed_files
 ```
 
@@ -51,8 +52,9 @@ evidence.
 
 ## Review scope
 
-Reviewers read the scope directly from Git in the checkout under review. Run these from the
-repository root and give every reviewer the same output:
+Reviewers read the scope directly from Git in the checkout under review.
+
+- **Round 1 (initial review — no prior complete automated review for the same `base_commit`):** Use the full branch/task scope from the repository root and give every reviewer the same output:
 
 ```bash
 git status --short
@@ -60,16 +62,17 @@ git diff                          # working tree: staged and unstaged edits
 git diff <merge-base>..HEAD       # committed changes since the base
 ```
 
-Use the accepted baseline from the plan or specification as `<merge-base>` when it names one;
-otherwise use `git merge-base HEAD <base-branch>`. Uncommitted worker edits in an in-place
-checkout are part of the scope, as are unaccepted predecessor changes and relevant untracked
-files from `git status --short`; never assume the last commit is the whole scope. Save the diff
-output to a file and pass its path as `DIFF_PATH` when the output is large.
+Use the accepted baseline from the plan or specification as `<merge-base>` when it names one; otherwise use `git merge-base HEAD <base-branch>`. Uncommitted worker edits in an in-place checkout are part of the scope, as are unaccepted predecessor changes and relevant untracked files from `git status --short`; never assume the last commit is the whole scope.
 
-Retain `base_commit`, the `changed_files` list (every path in `git status --short` and the
-committed diff, with deleted paths included so reviewers can read removed lines), and
-`review_output_path`. Review the complete changed-file list unless the user explicitly narrows
-scope. If the scope changes during review, discard the stale results and review again.
+- **Round 2+ (review funnel — prior complete `dispatched-six-angle` or `adversarial-cli` report exists for the same `base_commit` with a reachable `candidate_commit` `<prev_candidate_commit>`):**
+  1. Narrow `CHANGED_FILES` and the diff strictly to what changed since the prior reviewed candidate: `git status --short`, `git diff` (working tree), and `git diff <prev_candidate_commit>..HEAD` (including deleted or restored paths since `<prev_candidate_commit>`).
+  2. Pass the prior round's open or triaged findings alongside that delta. Reviewers re-verify prior findings, inspect every file in the Round 2+ delta, and trace direct callers or contracts of symbols modified in `<prev_candidate_commit>..HEAD`.
+  3. Carry forward files unchanged since `<prev_candidate_commit>`: do not re-audit or raise new findings on files outside `<prev_candidate_commit>..HEAD` unless a symbol, signature, or contract changed in the delta directly broke that caller or consumer.
+  4. Fall back to full Round-1 scope (`<merge-base>..HEAD`) only if `<prev_candidate_commit>` is missing or unreachable, `base_commit` changed, or the prior review was `incomplete` or `manual-diagnostic`.
+
+Save the diff output to a file and pass its path as `DIFF_PATH` when the output is large.
+
+Retain `base_commit`, `candidate_commit` (`git rev-parse HEAD`), the `changed_files` list (every path in the active round's `git status --short` and diff, with deleted paths included so reviewers can read removed lines), and `review_output_path`. Review the complete active round's `changed_files` list unless the user explicitly narrows scope. If the scope changes during review, discard the stale results and review again.
 
 ## Craft rubric precondition
 

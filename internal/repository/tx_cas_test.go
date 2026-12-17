@@ -11,6 +11,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/repository/changecard"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	epicpkg "github.com/jwwelbor/shark-task-manager/internal/repository/epic"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/feature"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/idea"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/question"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/sprint"
@@ -64,6 +65,7 @@ func TestBlk3_RepositoryTxCASAndReads_RealSQLiteMaxOpenConns1(t *testing.T) {
 		bugCasHarness(),
 		changeCardCasHarness(),
 		epicCasHarness(),
+		featureCasHarness(),
 		ideaCasHarness(),
 		questionCasHarness(),
 		sprintCasHarness(),
@@ -358,6 +360,42 @@ func techDebtCasHarness() casRepoHarness {
 		},
 		casTx: func(ctx context.Context, tx *sql.Tx, id int64, exp, next string) (bool, error) {
 			return r.UpdateStatusIfCurrentTx(ctx, tx, id, models.TechDebtStatus(exp), models.TechDebtStatus(next))
+		},
+	}
+}
+
+func featureCasHarness() casRepoHarness {
+	var r *feature.FeatureRepository
+	return casRepoHarness{
+		name: "feature", nilUpdateSafe: true,
+		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+			er := epicpkg.NewEpicRepository(db)
+			e := &models.Epic{BaseEntity: models.BaseEntity{Key: "E92", Title: "Feature Parent"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
+			_ = er.Create(ctx, e)
+			r = feature.NewFeatureRepository(db)
+			f := &models.Feature{BaseEntity: models.BaseEntity{Key: "E92-F01", Title: "Feature tx"}, EpicID: e.ID, Status: models.FeatureStatusDraft}
+			_ = r.Create(ctx, f)
+			return f.ID, f.Key, "draft", "active", "completed"
+		},
+		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
+			v, err := r.GetByKeyTx(ctx, tx, k)
+			if err != nil {
+				return "", err
+			}
+			return string(v.Status), nil
+		},
+		getByIDTx: func(ctx context.Context, tx *sql.Tx, id int64) (string, error) {
+			v, err := r.GetByIDTx(ctx, tx, id)
+			if err != nil {
+				return "", err
+			}
+			return string(v.Status), nil
+		},
+		updateTx: func(ctx context.Context, tx *sql.Tx, id int64, s string) error {
+			return r.UpdateStatusTx(ctx, tx, id, s, nil, nil)
+		},
+		casTx: func(ctx context.Context, tx *sql.Tx, id int64, exp, next string) (bool, error) {
+			return r.UpdateStatusIfCurrentTx(ctx, tx, id, models.FeatureStatus(exp), models.FeatureStatus(next))
 		},
 	}
 }

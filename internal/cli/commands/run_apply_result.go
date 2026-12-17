@@ -85,15 +85,11 @@ func runApplyResultSet() bool {
 // huge --apply-result file was still fully read into memory first, defeating
 // the point of that bound.
 //
-// It delegates to gaterun.ReadBoundedRegularFile (code-review round-6
-// finding), which gives this CLI-flag-supplied path the exact same
-// no-follow-open + fstat-regular-file-check safety internal/gaterun's own
-// readRegularBounded uses for the sidecar transport's file reads (fsio.go).
-// The prior plain os.Open here silently followed a symlink target, and would
-// hang indefinitely if pointed at a FIFO with no writer connected — the size
-// bound via io.LimitReader doesn't help there, since it still blocks reading
-// from an open FIFO below the limit. See fsio_path.go's doc comment for why
-// this is a shared entry point rather than a duplicated implementation.
+// It delegates to ReadBoundedRegularFile, which gives this CLI-flag-supplied
+// path no-follow-open and fstat-regular-file-check safety before reading up to
+// workercontrol.MaxEnvelopeBytes+1 bytes. A plain os.Open would silently
+// follow a symlink target and would hang indefinitely if pointed at a FIFO with
+// no writer connected.
 func readBoundedEnvelopeFile(path string) ([]byte, error) {
 	data, err := ReadBoundedRegularFile(path, workercontrol.MaxEnvelopeBytes)
 	if err != nil {
