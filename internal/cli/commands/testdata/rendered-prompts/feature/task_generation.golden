@@ -592,6 +592,7 @@ CRITICAL RULES:
 - Cross-epic integrations use X-## only. Put X-## work in the distinct
   "Integration Contracts > Cross-epic" subsection and keep it separate from
   I-## cross-feature work.
+- **3-round planning circuit-breaker & schema escalation (`TD-276`):** Pre-code planning (`task_generation` ↔ `task_review`) is capped at 3 rounds, and tasks MUST NOT introduce a new database table or schema migration that contradicts the parent epic architecture doc. If either limit or boundary is hit, stop and escalate for an explicit Architect + Tech Director scope-cut / fail-closed checkpoint instead of adding speculative tasks or amendments.
 
 Before returning, run a line count on every task file you wrote or are
 reusing (excluding frontmatter): `wc -l <file>` minus frontmatter lines. Any

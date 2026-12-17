@@ -27,15 +27,15 @@ type GateReworkWindowReader interface {
 // no marker the window is the whole history and must not be empty; a valid
 // marker followed by nothing is an empty window. Malformed or ambiguous
 // markers fail closed.
-func (r GateResultHistoryReader) ReadGateReworkWindow(ctx context.Context, projectRoot string, entityType models.EntityType, entityKey, gate string) ([]GateReworkEntry, error) {
-	if projectRoot == "" || gate == "" {
+func (r GateResultHistoryReader) ReadGateReworkWindow(ctx context.Context, _ string, entityType models.EntityType, entityKey, gate string) ([]GateReworkEntry, error) {
+	if gate == "" {
 		return nil, fmt.Errorf("rework blocker history is not configured")
 	}
 	notes, after, marked, err := r.resumeWindowNotes(ctx, entityType, entityKey)
 	if err != nil {
 		return nil, err
 	}
-	window, err := gateWindowEntries(notes, projectRoot, gate, after)
+	window, err := gateWindowEntries(notes, gate, after)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,11 @@ func noteID(note *models.EntityNote) int64 {
 	return note.ID
 }
 
-func gateWindowEntries(notes []*models.EntityNote, projectRoot, gate string, after int64) ([]GateReworkEntry, error) {
+func gateWindowEntries(notes []*models.EntityNote, gate string, after int64) ([]GateReworkEntry, error) {
+	blockersByRun, err := collectRunBlockers(notes, after)
+	if err != nil {
+		return nil, err
+	}
 	window := make([]GateReworkEntry, 0)
 	for _, note := range notes {
 		if noteID(note) <= after {
@@ -96,9 +100,9 @@ func gateWindowEntries(notes []*models.EntityNote, projectRoot, gate string, aft
 		if !include {
 			continue
 		}
-		set, err := readGateBlockerSet(projectRoot, metadata.RunID)
-		if err != nil {
-			return nil, err
+		set := blockersByRun[metadata.RunID]
+		if set == nil {
+			set = make(map[string]struct{})
 		}
 		window = append(window, GateReworkEntry{NoteID: note.ID, Role: metadata.Role, Blockers: set})
 	}

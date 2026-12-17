@@ -323,10 +323,14 @@ func TestTC006RecurringAndUnknownEvidenceReachEveryCaller(t *testing.T) {
 			session := f.claim(t)
 			require.False(t, f.applyResult(t, session, "tc006-unk", gateReply("fail", "a", "b")).ReworkStop.ShouldPause)
 			f.shark(t, "release", f.key, "--session", session)
-			dirs, err := filepath.Glob(filepath.Join(f.project, ".shark", "runs", "*tc006-unk*"))
+			db, err := sql.Open("sqlite", f.db)
 			require.NoError(t, err)
-			require.Len(t, dirs, 1, "the applied result has one sidecar run directory")
-			require.NoError(t, os.RemoveAll(dirs[0]))
+			defer db.Close()
+			res, err := db.Exec(`UPDATE entity_notes SET metadata = '{"record_kind":"finding"' WHERE metadata LIKE ? AND metadata LIKE ?`, "%tc006-unk%", "%\"record_kind\":\"finding\"%")
+			require.NoError(t, err)
+			n, err := res.RowsAffected()
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, n, int64(1))
 			assertTC006UnknownEvidence(t, f, entity.work)
 		})
 		t.Run("TC-006 "+name+" invalid config is unknown evidence after apply-result", func(t *testing.T) {
@@ -360,21 +364,22 @@ func TestTC006MalformedPersistedBlockerEvidencePausesBeforeClaim(t *testing.T) {
 			require.NoError(t, err)
 			require.EqualValues(t, 1, n)
 		}},
-		{"missing blocker identity in sidecar", func(t *testing.T, f reworkStopFixture, runID string) {
-			dirs, err := filepath.Glob(filepath.Join(f.project, ".shark", "runs", "*"+runID+"*"))
+		{"missing blocker identity in persisted finding note", func(t *testing.T, f reworkStopFixture, runID string) {
+			db, err := sql.Open("sqlite", f.db)
 			require.NoError(t, err)
-			require.Len(t, dirs, 1)
-			path := filepath.Join(dirs[0], "result.json")
-			data, err := os.ReadFile(path)
+			defer db.Close()
+			var id int64
+			var raw string
+			err = db.QueryRow(`SELECT id, metadata FROM entity_notes WHERE metadata LIKE ? AND metadata LIKE ? LIMIT 1`, "%"+runID+"%", "%\"record_kind\":\"finding\"%").Scan(&id, &raw)
 			require.NoError(t, err)
-			var envelope map[string]any
-			require.NoError(t, json.Unmarshal(data, &envelope))
-			gate := envelope["gate_result"].(map[string]any)
-			findings := gate["findings"].([]any)
-			delete(findings[0].(map[string]any), "fingerprint")
-			data, err = json.Marshal(envelope)
+			var meta map[string]any
+			require.NoError(t, json.Unmarshal([]byte(raw), &meta))
+			delete(meta, "fingerprint")
+			delete(meta, "class_key")
+			updated, err := json.Marshal(meta)
 			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(path, data, 0o600))
+			_, err = db.Exec(`UPDATE entity_notes SET metadata = ? WHERE id = ?`, string(updated), id)
+			require.NoError(t, err)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

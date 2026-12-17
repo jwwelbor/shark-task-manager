@@ -209,6 +209,7 @@ steps:
     progress_weight: 0.2
     responsibility: agent
     is_planning: true
+    rework_limit: 3
     action: spawn_agent
     agent: architect
     provider: anthropic
@@ -236,6 +237,7 @@ steps:
     progress_weight: 0.45
     responsibility: agent
     is_planning: true
+    rework_limit: 3
     action: spawn_agent
     agent: product-manager
     provider: anthropic
@@ -256,6 +258,7 @@ steps:
     progress_weight: 0.55
     responsibility: agent
     is_planning: true
+    rework_limit: 3
     action: spawn_agent
     agent: uat-agent
     provider: openai
@@ -296,6 +299,7 @@ steps:
     progress_weight: 0.35
     responsibility: agent
     is_planning: true
+    rework_limit: 3
     action: spawn_agent
     agent: qa
     provider: anthropic

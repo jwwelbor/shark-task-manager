@@ -135,6 +135,7 @@ steps:
     progress_weight: 0.55
     responsibility: agent
     is_planning: true
+    rework_limit: 3
     action: spawn_agent
     agent: uat-agent
     provider: openai

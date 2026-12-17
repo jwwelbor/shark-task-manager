@@ -31,7 +31,9 @@ if jq -e '.rework_stop.should_pause == true' >/dev/null <<<"$response"; then
 fi
 ```
 
-When `rework_stop.should_pause` is true, report `rework_stop` verbatim and stop without claiming (`shark status resume <key> --reason "<why>"` starts a new window).
+When `rework_stop.should_pause` is true, report `rework_stop` verbatim and stop without claiming (`shark status resume <key> --reason "<why>"` starts a new window, except when the pre-code planning circuit-breaker below applies).
+
+**Pre-code planning circuit-breaker (`TD-276`):** Pre-code planning gates (`specification`, `test_planning`, `task_review`, and any `is_planning: true` step) are capped at **3 rework rounds**. When a pre-code planning rework stop fires (e.g., `task_review` or `specification` reaches 3 rounds or pauses on `rework_limit` / `no_progress`), or when a feature spec or task proposal adds a database table/migration contradicting epic architecture, **do not** run tactical `shark status resume` automatically; require an explicit Architect + Tech Director scope-cut / fail-closed boundary checkpoint before resuming.
 
 Key wire fields on `response`:
 - `response.action`: `spawn_agent`, `parallel_candidates`, `pause`, `archive`, or `error`

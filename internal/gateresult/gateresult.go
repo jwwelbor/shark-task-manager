@@ -51,6 +51,10 @@ const (
 	MaxTotalBytes = 256 * 1024
 )
 
+// SeverityBlocker is the finding severity value that represents a blocking defect.
+// Non-blocking findings (e.g. "non-blocker") are excluded from rework blocker sets.
+const SeverityBlocker = "blocker"
+
 // Disposition is the closed set of Finding disposition values.
 type Disposition string
 

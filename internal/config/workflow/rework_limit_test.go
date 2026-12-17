@@ -116,3 +116,47 @@ func TestTC004ReworkLimitNilWorkflowUsesDefault(t *testing.T) {
 	require.Equal(t, DefaultReworkLimit, limit)
 	require.Equal(t, 3, DefaultReworkLimit)
 }
+
+// TD-276: planning steps (is_planning: true) cap rework_limit at 3 rounds,
+// while preserving tighter step limits and failing closed on invalid limits.
+func TestTD276PlanningGatesCapReworkLimitAtThree(t *testing.T) {
+	yaml := `start: specification
+rework_limit: 5
+steps:
+  specification: {phase: specification, is_planning: true, rework_limit: 2, outcomes: {pass: task_generation, fail: specification, blocked: specification}}
+  task_generation: {phase: decomposition, is_planning: true, outcomes: {pass: task_review, fail: task_generation, blocked: specification}}
+  task_review: {phase: review, is_planning: true, rework_limit: 6, outcomes: {pass: code_review, fail: task_generation, blocked: specification}}
+  code_review: {phase: review, outcomes: {pass: completed, fail: code_review, blocked: specification}}
+  completed: {phase: done, terminal: true}
+`
+	cfg, err := loadReworkLimitWorkflow(t, yaml)
+	require.NoError(t, err)
+	require.NoError(t, ValidateWorkflowForLevel(cfg, "feature"))
+
+	for _, tc := range []struct {
+		step string
+		want int
+	}{
+		{"task_generation", 3},
+		{"task_review", 3},
+		{"specification", 2},
+		{"code_review", 5},
+	} {
+		got, err := cfg.ResolveReworkLimit(tc.step)
+		require.NoError(t, err, tc.step)
+		require.Equal(t, tc.want, got, tc.step)
+	}
+}
+
+func TestTD276DefaultPlanningGatesResolveThree(t *testing.T) {
+	featureDefaults := DefaultFeatureWorkflow()
+	for _, step := range []string{"specification", "test_planning", "task_generation", "task_review"} {
+		got, err := featureDefaults.ResolveReworkLimit(step)
+		require.NoError(t, err, step)
+		require.Equal(t, 3, got, "default feature.yaml %s rework_limit", step)
+	}
+	epicDefaults := DefaultEpicWorkflow()
+	got, err := epicDefaults.ResolveReworkLimit("feature_review")
+	require.NoError(t, err)
+	require.Equal(t, 3, got, "default epic.yaml feature_review rework_limit")
+}

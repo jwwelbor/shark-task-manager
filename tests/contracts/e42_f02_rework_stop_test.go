@@ -178,6 +178,52 @@ func gateReply(outcome string, blockers ...string) string {
 	return fmt.Sprintf(`{"kind":"final","recommended_outcome":"%s","evidence":[{"kind":"test","pointer":"proof.txt","summary":"proof"}],"gate_result":{"schema_version":1,"summary":"%s","findings":[%s]}}`, outcome, outcome, strings.Join(findings, ","))
 }
 
+// gateReplyWithNonBlockers returns a gate_result_v1 envelope carrying open
+// blockers alongside open non-blocker findings.
+func gateReplyWithNonBlockers(outcome string, blockers, nonBlockers []string) string {
+	findings := make([]string, 0, len(blockers)+len(nonBlockers))
+	for _, b := range blockers {
+		findings = append(findings, fmt.Sprintf(`{"severity":"blocker","class_key":"%s","class_statement":"%s is open","fingerprint":"%s","disposition":"open"}`, b, b, b))
+	}
+	for _, nb := range nonBlockers {
+		findings = append(findings, fmt.Sprintf(`{"severity":"non-blocker","class_key":"%s","class_statement":"%s note","fingerprint":"%s","disposition":"open"}`, nb, nb, nb))
+	}
+	return fmt.Sprintf(`{"kind":"final","recommended_outcome":"%s","evidence":[{"kind":"test","pointer":"proof.txt","summary":"proof"}],"gate_result":{"schema_version":1,"summary":"%s","findings":[%s]}}`, outcome, outcome, strings.Join(findings, ","))
+}
+
+// TestTD264_ReworkStopUsesEntityNotesAndExcludesNonBlockers verifies that:
+//  1. Removing .shark/runs/ from disk does not prevent rework_stop evaluation.
+//  2. Open non-blocker findings do not enter the blocker set or cause false
+//     no_progress pauses when prior blockers are eliminated.
+func TestTD264_ReworkStopUsesEntityNotesAndExcludesNonBlockers(t *testing.T) {
+	binary := buildReworkStopBinary(t)
+	f := newReworkStopEntityFixture(t, binary, reworkStopBug, "review", "", "")
+
+	// Round 1: fail with 2 blockers + 1 non-blocker, then development passes.
+	// Round 2: fail with 1 remaining blocker + 2 new non-blockers -> progress continues.
+	// Round 3: fail with identical remaining blocker + a different non-blocker -> no_progress pause.
+	got := f.run(t,
+		gateReplyWithNonBlockers("fail", []string{"blocker-a", "blocker-b"}, []string{"nb-1"}),
+		gateReply("pass"),
+		gateReplyWithNonBlockers("fail", []string{"blocker-a"}, []string{"nb-2", "nb-3"}),
+		gateReply("pass"),
+		gateReplyWithNonBlockers("fail", []string{"blocker-a"}, []string{"nb-4"}),
+	)
+	require.Equal(t, reworkStopRun{Outcome: "paused", FinalStatus: reworkStopBug.work, PauseReason: "no_progress", Calls: 5}, got)
+
+	// Verify rework_stop computes identically from entity_notes even after .shark/runs/ is removed.
+	before := f.next(t)
+	require.Equal(t, "pause", before.Action)
+	require.NotNil(t, before.ReworkStop)
+	require.Equal(t, []string{"blocker-a"}, before.ReworkStop.CurrentBlockers)
+	require.Equal(t, []string{"blocker-a"}, before.ReworkStop.PriorBlockers)
+
+	require.NoError(t, os.RemoveAll(filepath.Join(f.project, ".shark", "runs")))
+
+	after := f.next(t)
+	require.Equal(t, before, after, "rework_stop must compute identically from entity_notes without .shark/runs/")
+}
+
 // TestTC003GoalPhaseChangePausesRework pins AC-003: a rework route that leaves
 // a non-planning phase for a planning or research phase pauses before the
 // next launch; forward routes and planning/research sources do not.

@@ -101,6 +101,7 @@ VERIFY:
 - [ ] Tasks stay within feature scope (no scope creep beyond spec.md)
 - [ ] No unnecessary tasks that don't map to spec requirements
 - [ ] Task granularity is appropriate (each is a focused unit of work)
+- [ ] **Architecture boundary & 3-round planning circuit-breaker (`TD-276`):** Tasks do not add a database table or schema migration contradicting the parent epic architecture doc, and pre-code planning (`task_generation` ↔ `task_review`) has not exceeded 3 rework rounds. Flag any unapproved DB table/migration or >3-round planning spin as a blocking finding requiring an Architect + Tech Director checkpoint rather than another tactical rework round.
 
 ### Integration coverage (STANDARD/COMPLEX only)
 

@@ -162,10 +162,10 @@ var productCriticalPathGuardBaselineSHA256 = map[string]string{
 	"epic/assessment.md":         "17df72765163a155c73c07640e77d5d224069d87abd8974eca9572b09ae5a028",
 	"epic/decomposition.md":      "8e56d601f3324a0ae8eb0b17d566c338ae7af37bf4a98d70136a269d0b091fc1",
 	"epic/active.md":             "d821d8ffef1ed1f3422133397e318c9bb92e7be702ec2e695ce0430f04c9f23a",
-	"feature/specification.md":   "94f0e0c9dff600be5f0a05a00ad061d02254db0e651d91fdbf41f64087bfedce",
+	"feature/specification.md":   "e67530f5038f72b6a50737922c8cb18912d9650b380deddb7744c4977a3835f8",
 	"feature/test_planning.md":   "2cf2ba57af7d65bb392f3af6ceb2e887134486851cd430860182a863256615c7",
-	"feature/task_generation.md": "289b32b6b0920303830adc08cbf0366c5166caad3a423c47949efc8022d6b023",
-	"feature/task_review.md":     "0360562975bb8a1dbb908e3be0a49dace76b4434b3deba973c8101d7ac009c16",
+	"feature/task_generation.md": "031783ad46a3af16038ae651e57c959c24180b37e35ee710195694c0ab383e53",
+	"feature/task_review.md":     "838fc888b44579e6ba06465b3ec7a0031f1ada5b98ce9f07be2d928c05d31b2a",
 	"feature/approval.md":        "73cc27488443f174daa25f39e33b62aefe52a2829507fdef90b36caa560f033f",
 	"task/development.md":        "732761b9e5217fc0b0f9cc04d8578417194c272969b92063cbfd18740595aa84",
 }
