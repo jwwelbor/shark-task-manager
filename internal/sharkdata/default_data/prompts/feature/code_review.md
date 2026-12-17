@@ -24,7 +24,7 @@ READ:
 (2) Feature test-plan.md for all expected test cases, coverage requirements, and Caller-Path Contracts
 (3) CLAUDE.md for codebase standards and patterns
 (4) All task specs: `{{template "list_json" .}}` → read each task's file_path in sequence
-(5) The complete feature scope, inspected directly from Git (`git status --short`, `git diff` for the working tree and `git diff <merge-base>..HEAD`), including all unaccepted predecessor changes and uncommitted worker edits
+(5) The active feature scope, inspected directly from Git (`git status --short`, `git diff HEAD` for staged and unstaged working-tree edits, and `git diff <merge-base>..HEAD` on Round 1 or `<prev_candidate_commit>..HEAD` on Round 2+ funnel re-reviews), including all unaccepted predecessor changes and uncommitted worker edits
 (6) Implementation code for all changed files
 (7) Parent interaction map and cross-epic maps if the feature spec declares
     I-## or X-## rows
@@ -58,7 +58,7 @@ PART 4 — CALLER-PATH CONTRACT COMPLIANCE (SIMPLE/STANDARD only):
 {{template "_review_output_policy" .}}
 
 PRODUCE verification report to `{{.review_base}}code-review-<timestamp>-{{.id}}.md`.
-Record the actual deep-review report, the merge-base commit and the changed-file
+Record the actual deep-review report, `candidate_commit` (`git rev-parse HEAD`), the merge-base commit and the changed-file
 list in this report so QA and approval can follow the evidence; keep earlier reports.
 - If zero findings: compact PASS artifact only
   - Verdict: PASS, and which parts ran (tier)

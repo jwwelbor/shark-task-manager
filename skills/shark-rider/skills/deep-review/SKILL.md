@@ -58,17 +58,18 @@ Reviewers read the scope directly from Git in the checkout under review.
 
 ```bash
 git status --short
-git diff                          # working tree: staged and unstaged edits
+git diff HEAD                     # working tree: staged and unstaged edits
 git diff <merge-base>..HEAD       # committed changes since the base
 ```
 
 Use the accepted baseline from the plan or specification as `<merge-base>` when it names one; otherwise use `git merge-base HEAD <base-branch>`. Uncommitted worker edits in an in-place checkout are part of the scope, as are unaccepted predecessor changes and relevant untracked files from `git status --short`; never assume the last commit is the whole scope.
 
 - **Round 2+ (review funnel — prior complete `dispatched-six-angle` or `adversarial-cli` report exists for the same `base_commit` with a reachable `candidate_commit` `<prev_candidate_commit>`):**
-  1. Narrow `CHANGED_FILES` and the diff strictly to what changed since the prior reviewed candidate: `git status --short`, `git diff` (working tree), and `git diff <prev_candidate_commit>..HEAD` (including deleted or restored paths since `<prev_candidate_commit>`).
-  2. Pass the prior round's open or triaged findings alongside that delta. Reviewers re-verify prior findings, inspect every file in the Round 2+ delta, and trace direct callers or contracts of symbols modified in `<prev_candidate_commit>..HEAD`.
-  3. Carry forward files unchanged since `<prev_candidate_commit>`: do not re-audit or raise new findings on files outside `<prev_candidate_commit>..HEAD` unless a symbol, signature, or contract changed in the delta directly broke that caller or consumer.
-  4. Fall back to full Round-1 scope (`<merge-base>..HEAD`) only if `<prev_candidate_commit>` is missing or unreachable, `base_commit` changed, or the prior review was `incomplete` or `manual-diagnostic`.
+  1. Confirm `<prev_candidate_commit>` was recorded from a clean committed tree (no uncommitted edits were included in that prior round); if dirty-tree edits existed in the prior round, fall back to Round-1 scope so nothing modified before `<prev_candidate_commit>` is skipped.
+  2. Narrow `CHANGED_FILES` and the diff strictly to what changed since the prior reviewed candidate: `git status --short`, `git diff HEAD` (working tree, staged and unstaged), and `git diff <prev_candidate_commit>..HEAD` (including deleted or restored paths since `<prev_candidate_commit>`).
+  3. Pass the prior round's open or triaged findings alongside that delta. Reviewers re-verify prior findings, inspect every file in the Round 2+ delta, and trace direct callers or contracts of symbols modified in `<prev_candidate_commit>..HEAD`.
+  4. Carry forward files unchanged since `<prev_candidate_commit>`: do not re-audit or raise new findings on files outside `<prev_candidate_commit>..HEAD` unless a symbol, signature, or contract changed in the delta directly broke that caller or consumer.
+  5. Fall back to full Round-1 scope (`<merge-base>..HEAD`) only if `<prev_candidate_commit>` is missing or unreachable, `base_commit` changed, or the prior review was `incomplete` or `manual-diagnostic`.
 
 Save the diff output to a file and pass its path as `DIFF_PATH` when the output is large.
 

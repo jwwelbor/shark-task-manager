@@ -517,9 +517,9 @@ When the check fails the service layer returns
 | Stderr message     | `at least one tag is required for <entity>`                          |
 
 The exit code aligns with the rest of the typed-tag error family
-(`unregistered_tag`, `tag_required`, `unauthorized`, `conflict`, `in_use`,
-`validation` are all exit 3; `not_found` and `db_error` are exit 1 and 2
-respectively).
+(`unregistered_tag`, `tag_required`, `confirmation_required`, `cancelled`,
+`unavailable`, `conflict`, `in_use`, `validation` are all exit 3; `not_found`
+is exit 1, and `db_error` and `io_error` are exit 2).
 
 #### Worked example (UAT-6)
 

@@ -30,17 +30,11 @@ func (r *FeatureRepository) UpdateStatusIfCurrentTx(ctx context.Context, tx *sql
 	if tx == nil {
 		return false, fmt.Errorf("conditionally update feature status: transaction is required")
 	}
-	result, err := tx.ExecContext(ctx, `
-		UPDATE features SET status = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND lower(status) = lower(?)`, newStatus, featureID, expectedStatus)
+	updated, err := dbconn.ConditionalStatusUpdateTx(ctx, tx, "features", featureID, string(expectedStatus), string(newStatus), true)
 	if err != nil {
 		return false, fmt.Errorf("conditionally update feature status in transaction: %w", err)
 	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("get conditional feature status rows: %w", err)
-	}
-	return rows > 0, nil
+	return updated, nil
 }
 
 // GetByIDTx retrieves a feature by its ID within an existing transaction.

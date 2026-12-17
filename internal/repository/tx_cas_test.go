@@ -22,7 +22,7 @@ import (
 
 type casRepoHarness struct {
 	name          string
-	seed          func(ctx context.Context, db *DB) (id int64, key, initialStatus, nextStatus, finalStatus string)
+	seed          func(t *testing.T, ctx context.Context, db *DB) (id int64, key, initialStatus, nextStatus, finalStatus string)
 	getByKeyTx    func(ctx context.Context, tx *sql.Tx, key string) (string, error)
 	getByIDTx     func(ctx context.Context, tx *sql.Tx, id int64) (string, error)
 	updateTx      func(ctx context.Context, tx *sql.Tx, id int64, status string) error
@@ -85,7 +85,7 @@ func runCasRepoHarness(t *testing.T, h casRepoHarness) {
 	raw.SetMaxOpenConns(1)
 	db := NewDB(raw)
 
-	id, key, initialStatus, nextStatus, finalStatus := h.seed(ctx, db)
+	id, key, initialStatus, nextStatus, finalStatus := h.seed(t, ctx, db)
 
 	_, err := h.getByKeyTx(ctx, nil, key)
 	require.Error(t, err)
@@ -131,10 +131,10 @@ func bugCasHarness() casRepoHarness {
 	var r *bug.BugRepository
 	return casRepoHarness{
 		name: "bug", nilUpdateSafe: true,
-		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+		seed: func(t *testing.T, ctx context.Context, db *DB) (int64, string, string, string, string) {
 			r = bug.NewBugRepository(db)
 			b := &models.Bug{BaseEntity: models.BaseEntity{Key: "B091", Title: "Bug tx"}, Status: "reported", Severity: models.BugSeverityMedium}
-			_ = r.Create(ctx, b)
+			require.NoError(t, r.Create(ctx, b))
 			return b.ID, b.Key, "reported", "triaged", "resolved"
 		},
 		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
@@ -164,10 +164,10 @@ func changeCardCasHarness() casRepoHarness {
 	var r *changecard.ChangeCardRepository
 	return casRepoHarness{
 		name: "changecard", nilUpdateSafe: true,
-		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+		seed: func(t *testing.T, ctx context.Context, db *DB) (int64, string, string, string, string) {
 			r = changecard.NewChangeCardRepository(db)
 			c := &models.ChangeCard{BaseEntity: models.BaseEntity{Key: "CC-091", Title: "Change tx"}, Status: "proposed", Priority: 5}
-			_ = r.Create(ctx, c)
+			require.NoError(t, r.Create(ctx, c))
 			return c.ID, c.Key, "proposed", "approved", "completed"
 		},
 		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
@@ -197,10 +197,10 @@ func epicCasHarness() casRepoHarness {
 	var r *epicpkg.EpicRepository
 	return casRepoHarness{
 		name: "epic", nilUpdateSafe: true,
-		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+		seed: func(t *testing.T, ctx context.Context, db *DB) (int64, string, string, string, string) {
 			r = epicpkg.NewEpicRepository(db)
 			e := &models.Epic{BaseEntity: models.BaseEntity{Key: "E91", Title: "Epic tx"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
-			_ = r.Create(ctx, e)
+			require.NoError(t, r.Create(ctx, e))
 			return e.ID, e.Key, "active", "completed", "archived"
 		},
 		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
@@ -230,10 +230,10 @@ func ideaCasHarness() casRepoHarness {
 	var r *idea.IdeaRepository
 	return casRepoHarness{
 		name: "idea", nilUpdateSafe: true,
-		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+		seed: func(t *testing.T, ctx context.Context, db *DB) (int64, string, string, string, string) {
 			r = idea.NewIdeaRepository(db)
 			i := &models.Idea{Key: "I-2026-12-17-01", Title: "Idea tx", CreatedDate: time.Now().UTC(), Status: models.IdeaStatusNew}
-			_ = r.Create(ctx, i)
+			require.NoError(t, r.Create(ctx, i))
 			return i.ID, i.Key, string(models.IdeaStatusNew), string(models.IdeaStatusOnHold), string(models.IdeaStatusArchived)
 		},
 		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
@@ -263,10 +263,10 @@ func questionCasHarness() casRepoHarness {
 	var r *question.QuestionRepository
 	return casRepoHarness{
 		name: "question", nilUpdateSafe: true,
-		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+		seed: func(t *testing.T, ctx context.Context, db *DB) (int64, string, string, string, string) {
 			r = question.NewQuestionRepository(db)
 			q := &models.Question{BaseEntity: models.BaseEntity{Key: "Q091", Title: "Question tx"}, Status: models.QuestionStatusOpen, Summary: "summary", Requester: "dev"}
-			_ = r.Create(ctx, q)
+			require.NoError(t, r.Create(ctx, q))
 			return q.ID, q.Key, string(models.QuestionStatusOpen), string(models.QuestionStatusAnswering), string(models.QuestionStatusArchived)
 		},
 		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
@@ -296,13 +296,13 @@ func sprintCasHarness() casRepoHarness {
 	var r *sprint.SprintRepository
 	return casRepoHarness{
 		name: "sprint", nilUpdateSafe: true,
-		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+		seed: func(t *testing.T, ctx context.Context, db *DB) (int64, string, string, string, string) {
 			r = sprint.NewSprintRepository(db)
 			s := &models.Sprint{
 				Key: "S091", Name: "Sprint tx", StartDate: time.Now().UTC(), EndDate: time.Now().UTC().Add(24 * time.Hour),
 				Status: "planning",
 			}
-			_ = r.Create(ctx, s)
+			require.NoError(t, r.Create(ctx, s))
 			return s.ID, s.Key, "planning", "active", "completed"
 		},
 		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
@@ -332,13 +332,13 @@ func techDebtCasHarness() casRepoHarness {
 	var r *techdebt.TechDebtRepository
 	return casRepoHarness{
 		name: "techdebt", nilUpdateSafe: true,
-		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+		seed: func(t *testing.T, ctx context.Context, db *DB) (int64, string, string, string, string) {
 			r = techdebt.NewTechDebtRepository(db)
 			td := &models.TechDebt{
 				BaseEntity: models.BaseEntity{Key: "TD-091", Title: "TechDebt tx"},
 				Status:     "identified", Category: models.TechDebtCategoryCodeQuality, Severity: models.TechDebtSeverityMedium,
 			}
-			_ = r.Create(ctx, td)
+			require.NoError(t, r.Create(ctx, td))
 			return td.ID, td.Key, "identified", "triaged", "resolved"
 		},
 		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
@@ -368,13 +368,13 @@ func featureCasHarness() casRepoHarness {
 	var r *feature.FeatureRepository
 	return casRepoHarness{
 		name: "feature", nilUpdateSafe: true,
-		seed: func(ctx context.Context, db *DB) (int64, string, string, string, string) {
+		seed: func(t *testing.T, ctx context.Context, db *DB) (int64, string, string, string, string) {
 			er := epicpkg.NewEpicRepository(db)
 			e := &models.Epic{BaseEntity: models.BaseEntity{Key: "E92", Title: "Feature Parent"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
-			_ = er.Create(ctx, e)
+			require.NoError(t, er.Create(ctx, e))
 			r = feature.NewFeatureRepository(db)
 			f := &models.Feature{BaseEntity: models.BaseEntity{Key: "E92-F01", Title: "Feature tx"}, EpicID: e.ID, Status: models.FeatureStatusDraft}
-			_ = r.Create(ctx, f)
+			require.NoError(t, r.Create(ctx, f))
 			return f.ID, f.Key, "draft", "active", "completed"
 		},
 		getByKeyTx: func(ctx context.Context, tx *sql.Tx, k string) (string, error) {
