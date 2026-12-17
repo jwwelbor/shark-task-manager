@@ -137,7 +137,6 @@ func runResumeRun(ctx context.Context, entityType, entityKey string) error {
 		}
 	}
 
-	reapAfterResume(ctx, projectRoot, runResumeID, out)
 	return cli.OutputJSON(out)
 }
 

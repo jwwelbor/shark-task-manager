@@ -176,7 +176,6 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 
 	ingested, err := c.ingestGateStage(ctx, stage.key, stage.status, stepInfo, stage.action, stage.opts, run.result, stage.transcriptDisabled, stage.stageN)
 	if err != nil {
-		stage.result.Outstanding = outstandingFor(stage)
 		stage.result.StagesCompleted--
 		if len(stage.result.Stages) > 0 {
 			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""

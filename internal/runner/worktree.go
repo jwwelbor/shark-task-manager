@@ -6,7 +6,10 @@ package runner
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -24,7 +27,6 @@ type WorktreeCreator interface {
 	CreateWorktree(ctx context.Context, repoRoot, path, branch string) error
 
 	// RemoveWorktree removes the git worktree at the given path.
-	// Uses --force to handle unclean states.
 	RemoveWorktree(ctx context.Context, path string) error
 }
 
@@ -66,19 +68,65 @@ func (g *GitWorktreeCreator) CreateWorktree(ctx context.Context, repoRoot, path,
 	return nil
 }
 
-// RemoveWorktree runs: git worktree remove --force <path>
+// RemoveWorktree cleans Shark-owned .shark/ ephemera in path and runs:
+// git worktree remove <path> (without --force).
+// If Git refuses removal because the worktree has uncommitted or untracked
+// user work, it logs a non-fatal warning and returns nil so dirty work is
+// preserved.
 func (g *GitWorktreeCreator) RemoveWorktree(ctx context.Context, path string) error {
+	cleanWorktreeEphemera(path)
+
 	factory := g.cmdFactory
 	if factory == nil {
 		factory = worktreeGitCommand
 	}
 
-	cmd := factory(ctx, "git", "worktree", "remove", "--force", path)
+	cmd := factory(ctx, "git", "worktree", "remove", path)
+	if repoDir := worktreeRepoDir(ctx, path); repoDir != "" {
+		cmd.Dir = repoDir
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("git worktree remove failed: %w\noutput: %s", err, strings.TrimSpace(string(out)))
+		msg := strings.TrimSpace(string(out))
+		if isDirtyWorktreeError(msg) {
+			slog.Warn("retaining dirty git worktree", "path", path, "reason", msg)
+			return nil
+		}
+		return fmt.Errorf("git worktree remove failed: %w\noutput: %s", err, msg)
 	}
 	return nil
+}
+
+func worktreeRepoDir(ctx context.Context, path string) string {
+	if path == "" {
+		return ""
+	}
+	out, err := gitutil.Command(ctx, "-C", path, "rev-parse", "--git-common-dir").Output()
+	if err != nil {
+		return ""
+	}
+	common := strings.TrimSpace(string(out))
+	if common == "" {
+		return ""
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(path, common)
+	}
+	return common
+}
+
+func cleanWorktreeEphemera(path string) {
+	if path == "" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(path, ".shark", "runs"))
+	// Remove .shark only if empty so any non-ephemeral user files are left intact.
+	_ = os.Remove(filepath.Join(path, ".shark"))
+}
+
+func isDirtyWorktreeError(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "modified or untracked files") || strings.Contains(lower, "use --force")
 }
 
 // Precompiled regexes for sanitizeKeyForPath, avoiding per-call compilation.

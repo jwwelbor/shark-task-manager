@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	cfgworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
@@ -44,9 +43,6 @@ func (s *EntityService) verifyResearchSelection(entityType models.EntityType, cu
 	if entityType == models.EntityTypeBug {
 		return nil
 	}
-	if opts.UnboundResearchCheckout {
-		return fmt.Errorf("research checkout was not bound before advancing; rerun from the current status")
-	}
 	if opts.VerifyResearchSource && !strings.EqualFold(s.workflowSvc.NormalizeStatus(currentStatus), s.workflowSvc.NormalizeStatus(opts.FromStatus)) {
 		return fmt.Errorf("research evidence source changed since the gate recorded %q", opts.FromStatus)
 	}
@@ -58,11 +54,10 @@ func (s *EntityService) validateResearchTransition(ctx context.Context, entityTy
 		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
 	}
 	root := s.workflowSvc.ProjectRoot()
-	if entityType != models.EntityTypeBug && opts.ResearchCheckout != nil {
-		return s.validateCheckoutResearch(ctx, entityType, key, entity, root, *opts.ResearchCheckout)
-	}
 	artifactRoot := root
-	if entityType == models.EntityTypeBug && opts.ResearchArtifactRoot != "" {
+	if entityType != models.EntityTypeBug && opts.ResearchRoot != "" {
+		artifactRoot = opts.ResearchRoot
+	} else if entityType == models.EntityTypeBug && opts.ResearchArtifactRoot != "" {
 		paths, err := research.ArtifactPaths(opts.ResearchArtifactRoot, entity)
 		if err != nil {
 			return err
@@ -74,21 +69,6 @@ func (s *EntityService) validateResearchTransition(ctx context.Context, entityTy
 		}
 	}
 	if err := research.ValidateEntityAtContext(ctx, root, artifactRoot, entity); err != nil {
-		rejection := fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
-		return markResearchRejection(ctx, entity, err, rejection)
-	}
-	return nil
-}
-
-// validateCheckoutResearch reads the report only through the verified checkout
-// handle, so neither a replaced checkout nor a link can supply other bytes.
-func (s *EntityService) validateCheckoutResearch(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, root string, binding checkout.Binding) error {
-	handle, err := binding.Open(ctx)
-	if err != nil {
-		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
-	}
-	defer func() { _ = handle.Close() }() // Read-only handle.
-	if err := research.ValidateEntityInRoot(ctx, root, binding.Root, handle, entity); err != nil {
 		rejection := fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
 		return markResearchRejection(ctx, entity, err, rejection)
 	}

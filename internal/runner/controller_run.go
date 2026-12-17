@@ -158,7 +158,7 @@ func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
 	if !ok {
 		return false
 	}
-	opts, err := c.bindResearchCheckout(ctx, loop.opts, stage.status, action.Action)
+	opts, err := c.resolveResearchRoot(ctx, loop.opts, stage.status, action.Action)
 	if err != nil {
 		loop.bindingErr = fmt.Errorf("bind working directory for %s: %w", stage.key, err)
 		stage.fail(ctx, "research_evidence_root", loop.bindingErr.Error())
@@ -372,4 +372,28 @@ func isQuestionResponderPauseCheckpoint(entityType, status string) bool {
 	default:
 		return false
 	}
+}
+
+func (c *RunController) resolveResearchRoot(ctx context.Context, opts RunOptions, status, action string) (RunOptions, error) {
+	if opts.DryRun || opts.EntityType == "bug" || opts.WorkingDir == "" || opts.ResearchRoot != "" {
+		return opts, nil
+	}
+	switch action {
+	case config.ActionSpawnAgent, config.ActionCheckOrResume, config.ActionAdvanceStatus, config.ActionCascade:
+	default:
+		return opts, nil
+	}
+	if !services.CanReadResearchAt(c.workflowSvc.ForLevel(opts.EntityType), status) {
+		return opts, nil
+	}
+	if err := ValidateBugWorkingDir(ctx, opts.ProjectRoot, opts.WorkingDir); err != nil {
+		return opts, fmt.Errorf("research working directory: %w", err)
+	}
+	project, err := BugWorktreeProjectRoot(ctx, opts.ProjectRoot, opts.WorkingDir)
+	if err != nil {
+		return opts, fmt.Errorf("research working directory: %w", err)
+	}
+	opts.WorkingDir = project
+	opts.ResearchRoot = project
+	return opts, nil
 }

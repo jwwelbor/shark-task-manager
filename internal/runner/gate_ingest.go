@@ -52,6 +52,7 @@ type GateIngestRequest struct {
 	ProjectRoot string
 	// WorkingDir is selected by the parent dispatcher, never by worker output.
 	WorkingDir   string
+	EvidenceRoot string
 	RunID        string
 	EntityKey    string
 	EntityType   models.EntityType
@@ -104,6 +105,130 @@ type GateIngestResult struct {
 	// fails — a diagnostics-only concern that must never turn an otherwise
 	// successful ingestion into a failure.
 	Status *gaterun.StatusProjection
+}
+
+// ResearchSelection identifies a parent-selected checkout root for a non-bug
+// structured result.
+type ResearchSelection struct {
+	ResearchRoot string
+	Gated        bool
+}
+
+// IngestSelectedGateResult resolves any checkout-scoped research root for a
+// non-bug run and delegates to IngestGateResult.
+func IngestSelectedGateResult(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (*GateIngestResult, error) {
+	if req.EntityType == models.EntityTypeBug {
+		return IngestGateResult(ctx, req)
+	}
+	resolved, err := resolveSelectedEvidenceRoot(ctx, req, sel)
+	if err != nil {
+		return nil, fmt.Errorf("gate ingestion: %w", err)
+	}
+	req.EvidenceRoot = resolved
+	return IngestGateResult(ctx, req)
+}
+
+func resolveSelectedEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (string, error) {
+	runDir, err := gaterun.RunDir(req.ProjectRoot, req.RunID)
+	if err != nil {
+		return "", fmt.Errorf("resolve run directory: %w", err)
+	}
+	identity, exists, err := gaterun.ReadIdentity(runDir)
+	if err != nil {
+		return "", fmt.Errorf("read run identity for %s: %w", req.RunID, err)
+	}
+	if exists {
+		return verifyReplayEvidenceRoot(ctx, req, sel, identity)
+	}
+	_, accepted, err := gaterun.ReadResult(runDir)
+	if err != nil {
+		return "", fmt.Errorf("read accepted result for %s: %w", req.RunID, err)
+	}
+	if accepted && sel.Gated && req.WorkingDir != "" {
+		return "", fmt.Errorf("run %s has a durable result but no durable identity binding", req.RunID)
+	}
+	return freshEvidenceRoot(ctx, req, sel)
+}
+
+func verifyReplayEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection, identity *gaterun.RunIdentity) (string, error) {
+	if sel.ResearchRoot != "" {
+		return matchExplicitEvidenceRoot(req, sel.ResearchRoot, identity.EvidenceRoot)
+	}
+	if req.WorkingDir == "" || (!sel.Gated && identity.EvidenceRoot == "") {
+		return identity.EvidenceRoot, nil
+	}
+	return matchWorkingDirEvidenceRoot(ctx, req, identity.EvidenceRoot)
+}
+
+func matchExplicitEvidenceRoot(req GateIngestRequest, selected, stored string) (string, error) {
+	want, err := nonParentEvidenceRoot(req.ProjectRoot, selected)
+	if err != nil {
+		return "", err
+	}
+	if stored != want {
+		return "", fmt.Errorf("selected checkout conflicts with the checkout run %s is bound to", req.RunID)
+	}
+	return stored, nil
+}
+
+func matchWorkingDirEvidenceRoot(ctx context.Context, req GateIngestRequest, stored string) (string, error) {
+	project, isParent, err := resolveCheckoutProject(ctx, req.ProjectRoot, req.WorkingDir)
+	if err != nil {
+		return "", err
+	}
+	if stored == "" {
+		if !isParent {
+			return "", fmt.Errorf("run %s is bound to the parent project; a selected checkout cannot be attached to it", req.RunID)
+		}
+		return "", nil
+	}
+	if isParent || project != stored {
+		return "", fmt.Errorf("selected checkout conflicts with the checkout run %s is bound to", req.RunID)
+	}
+	return stored, nil
+}
+
+func freshEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (string, error) {
+	if sel.ResearchRoot != "" {
+		return nonParentEvidenceRoot(req.ProjectRoot, sel.ResearchRoot)
+	}
+	if !sel.Gated || req.WorkingDir == "" {
+		return "", nil
+	}
+	project, isParent, err := resolveCheckoutProject(ctx, req.ProjectRoot, req.WorkingDir)
+	if err != nil || isParent {
+		return "", err
+	}
+	return project, nil
+}
+
+func nonParentEvidenceRoot(parentProject, selected string) (string, error) {
+	if parentProject == "" {
+		return selected, nil
+	}
+	parent, err := canonicalBugProject(parentProject)
+	if err != nil {
+		return "", fmt.Errorf("resolve parent project: %w", err)
+	}
+	if selected == parent {
+		return "", nil
+	}
+	return selected, nil
+}
+
+func resolveCheckoutProject(ctx context.Context, parentProject, workingDir string) (string, bool, error) {
+	if err := ValidateBugWorkingDir(ctx, parentProject, workingDir); err != nil {
+		return "", false, fmt.Errorf("research working directory: %w", err)
+	}
+	project, err := BugWorktreeProjectRoot(ctx, parentProject, workingDir)
+	if err != nil {
+		return "", false, fmt.Errorf("research working directory: %w", err)
+	}
+	parent, err := canonicalBugProject(parentProject)
+	if err != nil {
+		return "", false, fmt.Errorf("resolve parent project: %w", err)
+	}
+	return project, project == parent, nil
 }
 
 // IngestGateResult is the one exported ingestion boundary both execution

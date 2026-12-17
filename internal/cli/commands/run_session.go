@@ -45,9 +45,31 @@ type runInvocation struct {
 	result   *runner.RunResult
 	lease    *activeRunLease
 	rec      runLiveness
-	checkout *runCheckout
+	worktree *sessionWorktree
 
 	wiring runWiring
+}
+
+type sessionWorktree struct {
+	creator    runner.WorktreeCreator
+	path       string
+	entityType string
+}
+
+func (w *sessionWorktree) cleanup(warn io.Writer) {
+	if w == nil {
+		return
+	}
+	if w.entityType == "bug" {
+		fmt.Fprintf(warn, "bug worktree retained for evidence and review: %s\n", w.path)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := w.creator.RemoveWorktree(ctx, w.path); err != nil {
+		// Discard the advisory write error so the completed run result remains intact.
+		_, _ = fmt.Fprintf(warn, "warning: failed to remove worktree %s: %v\n", w.path, err)
+	}
 }
 
 func newRunInvocation(cmd *cobra.Command, args []string) *runInvocation {
@@ -125,7 +147,7 @@ func (s *runInvocation) begin() error {
 // teardown releases everything begin and launch acquired, in reverse order of
 // acquisition: the checkout, the recorder, the lease, then run.end.
 func (s *runInvocation) teardown(ctx context.Context, warn io.Writer) {
-	s.checkout.cleanup(warn, s.project, s.result)
+	s.worktree.cleanup(warn)
 	if s.rec != nil {
 		s.rec.Stop()
 		s.rec.Finish(s.result)

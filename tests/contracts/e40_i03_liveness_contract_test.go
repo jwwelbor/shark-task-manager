@@ -410,7 +410,7 @@ func e40I03ContainsSubstring(items []string, substr string) bool {
 // internal/cli/commands/run_session_test.go.
 func e40I03AssertWorktreeCleanupWarningTargetsStderr(t *testing.T, commandsDir string) {
 	t.Helper()
-	cleanup := e40I03ParseFunc(t, filepath.Join(commandsDir, "run_checkout.go"), "cleanup")
+	cleanup := e40I03ParseFunc(t, filepath.Join(commandsDir, "run_session.go"), "cleanup")
 	if e40I03CountFmtCalls(t, cleanup) == 0 {
 		t.Fatal("runCheckout.cleanup writes no warning through fmt.Fprintf")
 	}

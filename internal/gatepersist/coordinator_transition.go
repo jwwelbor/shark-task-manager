@@ -84,7 +84,7 @@ func (c *Coordinator) transitionWithProvenance(ctx context.Context, req Request,
 	if IsBoundAdmission(state.AdmissionVersion) {
 		reason = BoundTransitionReason(req.Gate, req.OutcomeKey, req.RunID, state.OperationDigest)
 	}
-	guard := TransitionGuard{SessionID: req.Session.ID, FromStatus: req.SourceStatus, Outcome: req.OutcomeKey, AdmissionVerified: true}
+	guard := TransitionGuard{SessionID: req.Session.ID, FromStatus: req.SourceStatus, Outcome: req.OutcomeKey, AdmissionVerified: true, ResearchRoot: req.EvidenceRoot}
 	from, transitioned, err := c.Transition.Transition(ctx, req.EntityType, req.EntityKey, req.TargetStatus, reason, req.Session.Agent, guard)
 	if err != nil {
 		return fmt.Errorf("gatepersist: apply main transition: %w", err)

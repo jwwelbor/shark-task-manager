@@ -6,7 +6,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -55,17 +54,9 @@ type RunOptions struct {
 	// WorkingDir is an optional working directory override for agent processes.
 	WorkingDir string
 
-	// CreatedWorktree is the verified Git registration Shark created for
-	// this invocation. The controller maps it to the worker project root.
-	CreatedWorktree *checkout.Binding
-
-	// ResearchCheckout is the registration of the selected checkout whose
-	// research report gates non-bug transitions. The controller sets it when
-	// it binds WorkingDir.
-	ResearchCheckout *checkout.Binding
-	// researchParentSelected records that binding resolved WorkingDir to
-	// the parent itself before the stage ran.
-	researchParentSelected bool
+	// ResearchRoot is the canonicalized project root of the selected checkout
+	// whose research report gates non-bug transitions.
+	ResearchRoot string
 	// rework is the repeat history of this Run call; each Run sets its own.
 	rework *reworkGuard
 

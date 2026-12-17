@@ -8,23 +8,21 @@ import (
 	"fmt"
 	"os"
 	"strings"
-
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 )
 
 const checkoutDependencyPrefix = "depends-"
 const checkoutOwnerFile = "created-owner.json"
 
-// CheckoutRuns serializes acceptance and removal for one registration.
+// CheckoutRuns serializes acceptance and removal for one checkout root.
 type CheckoutRuns struct {
 	projectRoot, dir string
-	binding          checkout.Binding
+	root             string
 	lock             *os.File
 }
 
-// LockCheckoutRuns uses the parent project and registration as the shared key.
-func LockCheckoutRuns(ctx context.Context, projectRoot string, binding checkout.Binding) (*CheckoutRuns, error) {
-	key := sha256.Sum256([]byte(binding.GitDir + "\x00" + binding.Marker))
+// LockCheckoutRuns uses the parent project and checkout root as the shared key.
+func LockCheckoutRuns(ctx context.Context, projectRoot, checkoutRoot string) (*CheckoutRuns, error) {
+	key := sha256.Sum256([]byte(checkoutRoot))
 	dir, err := RunDir(projectRoot, fmt.Sprintf("checkout-%x", key))
 	if err != nil {
 		return nil, err
@@ -33,7 +31,7 @@ func LockCheckoutRuns(ctx context.Context, projectRoot string, binding checkout.
 	if err != nil {
 		return nil, err
 	}
-	return &CheckoutRuns{projectRoot: projectRoot, dir: dir, binding: binding, lock: lock}, nil
+	return &CheckoutRuns{projectRoot: projectRoot, dir: dir, root: checkoutRoot, lock: lock}, nil
 }
 
 func (r *CheckoutRuns) Close() error { return r.lock.Close() }
@@ -118,12 +116,11 @@ func (r *CheckoutRuns) isPending(runID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	binding, err := checkout.Decode(identity.EvidenceRoot)
-	if err != nil || binding == nil {
+	if identity.EvidenceRoot == "" {
 		return false, fmt.Errorf("accepted run %s has uncertain checkout binding", runID)
 	}
-	if binding.GitDir != r.binding.GitDir || binding.Marker != r.binding.Marker {
-		return false, nil // Another registration won this run identity.
+	if identity.EvidenceRoot != r.root {
+		return false, nil // Another checkout won this run identity.
 	}
 	return pending, nil
 }

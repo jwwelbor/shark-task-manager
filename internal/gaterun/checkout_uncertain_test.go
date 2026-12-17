@@ -4,14 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/stretchr/testify/require"
 )
 
 func TestB119CheckoutDependencyRejectsUnverifiableIdentity(t *testing.T) {
 	project := t.TempDir()
-	binding := checkout.Binding{Root: "/worktree", GitDir: "/git", Marker: "marker"}
-	journal, err := LockCheckoutRuns(context.Background(), project, binding)
+	journal, err := LockCheckoutRuns(context.Background(), project, "/worktree")
 	require.NoError(t, err)
 	defer func() { require.NoError(t, journal.Close()) }()
 	require.NoError(t, journal.Track("dependent"))

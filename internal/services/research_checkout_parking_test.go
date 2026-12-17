@@ -21,7 +21,7 @@ func (f *b119Fixture) parkedExit(t *testing.T, target string, opts TransitionOpt
 	svc := NewEntityService(workflow.NewService(f.parent)).ForLevel(workflow.LevelFeature)
 	svc.SetHistoryRepo(reader)
 	svc.SetNoteRepo(rig.notes)
-	opts.ResearchCheckout = &f.binding
+	opts.ResearchRoot = f.wt
 	parked := *f.feature
 	parked.Status = "blocked"
 	_, err := svc.TransitionStatus(context.Background(), &b119FeatureRepo{preservationRig: rig, feature: &parked},

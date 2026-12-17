@@ -6,18 +6,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 )
 
-type ownedRunWorktreeCreator interface {
-	runner.WorktreeCreator
-	CreateOwnedWorktree(context.Context, string, string, string) (checkout.Binding, error)
-	RemoveBoundWorktree(context.Context, string, string, checkout.Binding) error
-}
-
-var newRunWorktreeCreator = func() ownedRunWorktreeCreator { return runner.NewGitWorktreeCreator() }
+var newRunWorktreeCreator = func() runner.WorktreeCreator { return runner.NewGitWorktreeCreator() }
 
 // launch resolves the working directory, builds the controller and runs it.
 func (s *runInvocation) launch(ctx context.Context) error {
@@ -56,9 +49,6 @@ func (s *runInvocation) runOptions(ctx context.Context, projectRoot, workingDir 
 		ProjectRoot: projectRoot, EntityType: s.entityType, Observability: s.obs,
 		HarnessOverride: s.harness, Progress: s.rec.Observe,
 		MaxDispatches: maxDispatches,
-	}
-	if s.checkout != nil && s.entityType != "bug" {
-		opts.CreatedWorktree = &s.checkout.binding
 	}
 	runCtx := ctx
 	if s.lease != nil {
@@ -105,26 +95,24 @@ func (s *runInvocation) createWorktree(ctx context.Context, projectRoot string) 
 	creator := newRunWorktreeCreator()
 	if s.entityType != "bug" {
 		path, branch := runner.WorktreePaths(runner.DefaultWorktreeBaseDir, s.key, time.Now())
-		path, err := filepath.Abs(path)
+		absPath, err := filepath.Abs(path)
 		if err != nil {
 			return "", fmt.Errorf("resolve worktree path: %w", err)
 		}
-		binding, err := creator.CreateOwnedWorktree(ctx, projectRoot, path, branch)
-		if err != nil {
+		if err := creator.CreateWorktree(ctx, projectRoot, absPath, branch); err != nil {
 			return "", fmt.Errorf("failed to create worktree for %s: %w", s.key, err)
 		}
-		s.checkout = &runCheckout{creator: creator, path: path, entityType: s.entityType, branch: branch, binding: binding}
-		if err := s.checkout.publishOwner(ctx, projectRoot); err != nil {
-			return "", fmt.Errorf("record created checkout %s: %w", path, err)
+		s.worktree = &sessionWorktree{creator: creator, path: absPath, entityType: s.entityType}
+		if workingDir, err := runner.BugWorktreeProjectRoot(ctx, projectRoot, absPath); err == nil {
+			return workingDir, nil
 		}
-		s.checkout.path = binding.Root
-		return path, nil
+		return absPath, nil
 	}
 	path, _, _, err := s.worktreePaths(ctx, creator, projectRoot)
 	if err != nil {
 		return "", fmt.Errorf("failed to create worktree for %s: %w", s.key, err)
 	}
-	s.checkout = &runCheckout{creator: creator, path: path, entityType: s.entityType}
+	s.worktree = &sessionWorktree{creator: creator, path: path, entityType: s.entityType}
 	workingDir, err := runner.BugWorktreeProjectRoot(ctx, projectRoot, path)
 	if err != nil {
 		return "", fmt.Errorf("locate bug project in retained worktree %s: %w", path, err)

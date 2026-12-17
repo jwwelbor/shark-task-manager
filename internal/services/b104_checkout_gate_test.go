@@ -50,7 +50,7 @@ func TestB104_CustomForwardUsesBoundResearchCheckout(t *testing.T) {
 					svc.SetHistoryRepo(&parkedReader{preservationHistory: rig.history, past: parkedPath("research", "blocked")})
 				}
 				repo := &b119FeatureRepo{preservationRig: rig, feature: f.feature}
-				_, err := svc.TransitionStatus(context.Background(), repo, models.EntityTypeFeature, f.feature.Key, "spec", TransitionOptions{ResearchCheckout: &f.binding}, DefaultTransitionFeatures(), nil)
+				_, err := svc.TransitionStatus(context.Background(), repo, models.EntityTypeFeature, f.feature.Key, "spec", TransitionOptions{ResearchRoot: f.wt}, DefaultTransitionFeatures(), nil)
 				if validWorker {
 					require.NoError(t, err)
 					require.NotEmpty(t, rig.updates)

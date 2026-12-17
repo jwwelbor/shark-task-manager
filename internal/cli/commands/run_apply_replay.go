@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -39,13 +38,9 @@ func verifyCompletedApplySelection(dir, parent, requested string) error {
 	if err != nil || !found {
 		return fmt.Errorf("completed run has uncertain identity")
 	}
-	binding, err := checkout.Decode(identity.EvidenceRoot)
-	if err != nil {
-		return err
-	}
 	expected := parent
-	if binding != nil {
-		expected = binding.Root
+	if identity.EvidenceRoot != "" {
+		expected = identity.EvidenceRoot
 	}
 	requested, err = replaySelectionPath(requested)
 	if err != nil {
@@ -71,4 +66,17 @@ func replaySelectionPath(path string) (string, error) {
 		return path, nil
 	}
 	return resolved, err
+}
+
+func authorizeResume(ctx context.Context, entityType, entityKey string) error {
+	if runWorkDir != "" && entityType != "bug" {
+		return fmt.Errorf("--workdir cannot be combined with --resume-run: the run identity records the checkout the result was accepted from; drop --workdir")
+	}
+	if runSession == "" {
+		return fmt.Errorf("--resume-run requires --session=<authorized-session-id>")
+	}
+	if err := verifyClaimSession(ctx, entityType, entityKey, runSession); err != nil {
+		return fmt.Errorf("resume-run authorization failed: %w", err)
+	}
+	return nil
 }

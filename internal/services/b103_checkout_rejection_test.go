@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/research"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -57,7 +56,7 @@ func TestB103_SelectedCheckoutInfrastructureErrorsRemainUnmarked(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		svc := NewEntityService(workflow.NewService(f.parent)).ForLevel(workflow.LevelFeature)
-		err := svc.validateCheckoutResearch(ctx, models.EntityTypeFeature, f.feature.Key, f.feature, f.parent, f.binding)
+		err := svc.validateResearchTransition(ctx, models.EntityTypeFeature, f.feature.Key, f.feature, "research", TransitionOptions{ResearchRoot: f.wt})
 		require.ErrorIs(t, err, context.Canceled)
 		var rejected *TransitionRejectedError
 		require.False(t, errors.As(err, &rejected))
@@ -69,17 +68,6 @@ func TestB103_SelectedCheckoutInfrastructureErrorsRemainUnmarked(t *testing.T) {
 		require.NoError(t, os.MkdirAll(paths.Report, 0o755))
 		rig, err := f.transition(t)
 		require.Error(t, err)
-		var rejected *TransitionRejectedError
-		require.False(t, errors.As(err, &rejected))
-		rig.requireNoWrite(t)
-	})
-	t.Run("replaced checkout", func(t *testing.T) {
-		f := newB119Fixture(t)
-		b119Git(t, f.parent, "worktree", "remove", "--force", f.wt)
-		b119Git(t, f.parent, "branch", "-D", "w")
-		b119Git(t, f.parent, "worktree", "add", "-q", "-b", "w", f.wt)
-		rig, err := f.transition(t)
-		require.ErrorIs(t, err, checkout.ErrMismatch)
 		var rejected *TransitionRejectedError
 		require.False(t, errors.As(err, &rejected))
 		rig.requireNoWrite(t)

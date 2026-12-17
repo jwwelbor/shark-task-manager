@@ -76,6 +76,7 @@ type TransitionGuard struct {
 	FromStatus        string
 	Outcome           string
 	AdmissionVerified bool
+	ResearchRoot      string
 }
 
 // Transitioner applies a workflow status transition to one entity, recording

@@ -21,8 +21,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 )
 
 const reworkCandidateVersion = "rework-candidate/v3"
@@ -75,19 +73,14 @@ func boundedCandidateDigest(ctx context.Context, opts RunOptions, pin checkoutPi
 	return first, verifySelectedCheckout(ctx, opts, pin)
 }
 
-func verifySelectedCheckout(ctx context.Context, opts RunOptions, pin checkoutPin) error {
+func verifySelectedCheckout(_ context.Context, opts RunOptions, pin checkoutPin) error {
 	if err := pin.verify(); err != nil {
 		return err
 	}
-	for _, binding := range []*checkout.Binding{opts.CreatedWorktree, opts.ResearchCheckout} {
-		if binding == nil {
-			continue
+	if opts.ResearchRoot != "" {
+		if _, err := os.Stat(opts.ResearchRoot); err != nil {
+			return fmt.Errorf("verify selected checkout %q: %w", opts.ResearchRoot, err)
 		}
-		handle, err := binding.Open(ctx)
-		if err != nil {
-			return fmt.Errorf("verify selected checkout %q: %w", binding.Root, err)
-		}
-		_ = handle.Close() // Opening only verified the registration.
 	}
 	return nil
 }

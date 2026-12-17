@@ -164,7 +164,7 @@ func (c *RunController) ingestGateStage(
 
 	baseReq := c.gateRequest(key, currentStatus, nextInfo, opts, dispatchResult, stageN)
 	halts := c.gateReworkObserver(ctx, stageRun{key: key, status: currentStatus, opts: opts}, action, baseReq)
-	ingestResult, err := c.ingestAndRetire(ctx, baseReq, ResearchSelection{Binding: opts.ResearchCheckout}, halts)
+	ingestResult, err := c.ingestAndRetire(ctx, baseReq, ResearchSelection{ResearchRoot: opts.ResearchRoot}, halts)
 	if err != nil {
 		return nil, err
 	}

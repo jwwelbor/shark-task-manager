@@ -13,9 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -142,49 +140,23 @@ func TestRunInvocationBeginLeavesLogForEarlyStop(t *testing.T) {
 func TestRunCheckoutCleanupWarnsOnWriterNotStdout(t *testing.T) {
 	creator := &recordingCreator{removeErr: errors.New("busy")}
 	var warn bytes.Buffer
-	project := t.TempDir()
-	wt := bindWorktree(t, project, "cleanup-warning")
-	binding, err := checkout.Bind(context.Background(), wt)
-	require.NoError(t, err)
-	c := &runCheckout{creator: creator, path: wt, entityType: "task", binding: binding}
-	require.NoError(t, c.publishOwner(context.Background(), project))
-	c.cleanup(&warn, project, nil)
+	wt := filepath.Join(t.TempDir(), "cleanup-warning")
+	c := &sessionWorktree{creator: creator, path: wt, entityType: "task"}
+	c.cleanup(&warn)
 	if len(creator.removed) != 1 || !strings.Contains(warn.String(), "warning: failed to remove worktree "+wt+": busy") {
 		t.Fatalf("removed=%v warn=%q", creator.removed, warn.String())
 	}
 }
 
-func TestRunCheckoutCleanupWarnsWhenOwnerIsMissingButCheckoutRemains(t *testing.T) {
-	creator := &recordingCreator{}
-	var warn bytes.Buffer
-	project := t.TempDir()
-	wt := bindWorktree(t, project, "missing-owner")
-	binding, err := checkout.Bind(context.Background(), wt)
-	require.NoError(t, err)
-	c := &runCheckout{creator: creator, path: wt, entityType: "task", binding: binding}
-	require.NoError(t, c.publishOwner(context.Background(), project))
-	require.NoError(t, c.active.Close())
-	c.active = nil
-
-	journal, err := gaterun.LockCheckoutRuns(context.Background(), project, binding)
-	require.NoError(t, err)
-	require.NoError(t, journal.ClearOwner())
-	require.NoError(t, journal.Close())
-
-	c.cleanup(&warn, project, nil)
-	require.Empty(t, creator.removed)
-	require.Contains(t, warn.String(), "owner record is missing while the checkout still exists")
-}
-
 func TestRunCheckoutBugWorktreeIsRetained(t *testing.T) {
 	creator := &recordingCreator{}
 	var warn bytes.Buffer
-	(&runCheckout{creator: creator, path: "/wt/b", entityType: "bug"}).cleanup(&warn, "", nil)
+	(&sessionWorktree{creator: creator, path: "/wt/b", entityType: "bug"}).cleanup(&warn)
 	if len(creator.removed) != 0 || !strings.Contains(warn.String(), "retained") {
 		t.Fatalf("bug worktree must be retained: removed=%v warn=%q", creator.removed, warn.String())
 	}
-	var none *runCheckout
-	none.cleanup(&warn, "", nil) // nil checkout is a no-op
+	var none *sessionWorktree
+	none.cleanup(&warn) // nil worktree is a no-op
 }
 
 // Every controller, top-level or cascade child, must receive gate ingestion

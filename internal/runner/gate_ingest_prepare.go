@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
@@ -79,19 +78,15 @@ func bugEvidenceGate(gate string) bool {
 	}
 }
 
-func resolveGateRoots(ctx context.Context, req GateIngestRequest) (gateRoots, error) {
+func resolveGateRoots(_ context.Context, req GateIngestRequest) (gateRoots, error) {
 	var roots gateRoots
 	var err error
 	roots.runDir, err = gaterun.RunDir(req.ProjectRoot, req.RunID)
 	if err != nil {
 		return roots, fmt.Errorf("gate ingestion: resolve run directory: %w", err)
 	}
-	// A selected non-bug checkout is the run identity's evidence root.
-	if binding := checkout.FromContext(ctx); binding != nil && req.EntityType != models.EntityTypeBug {
-		roots.evidenceRoot, err = binding.Encode()
-		if err != nil {
-			return roots, fmt.Errorf("gate ingestion: resolve evidence root: %w", err)
-		}
+	if req.EntityType != models.EntityTypeBug {
+		roots.evidenceRoot = req.EvidenceRoot
 	}
 	return roots, nil
 }

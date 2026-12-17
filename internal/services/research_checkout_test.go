@@ -8,11 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/checkout"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/research"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -52,7 +50,6 @@ func (r *b119FeatureRepo) GetByKey(context.Context, string) (models.Entity, erro
 type b119Fixture struct {
 	parent, wt string
 	feature    *models.Feature
-	binding    checkout.Binding
 }
 
 func b119Git(t *testing.T, dir string, args ...string) {
@@ -75,9 +72,7 @@ func newB119Fixture(t *testing.T) *b119Fixture {
 	b119Git(t, repo, "worktree", "add", "-q", "-b", "w", wt)
 	path := b119FeaturePath
 	feature := &models.Feature{BaseEntity: models.BaseEntity{ID: 7, Key: "E01-F01", FilePath: &path}, Status: "research"}
-	binding, err := checkout.Bind(context.Background(), wt)
-	require.NoError(t, err)
-	return &b119Fixture{parent: repo, wt: wt, feature: feature, binding: binding}
+	return &b119Fixture{parent: repo, wt: wt, feature: feature}
 }
 
 func (f *b119Fixture) write(t *testing.T, root, body string) string {
@@ -95,7 +90,7 @@ func (f *b119Fixture) transition(t *testing.T) (*preservationRig, error) {
 	svc := rig.wire(NewEntityService(workflow.NewService(f.parent)).ForLevel(workflow.LevelFeature))
 	repo := &b119FeatureRepo{preservationRig: rig, feature: f.feature}
 	_, err := svc.TransitionStatus(context.Background(), repo, models.EntityTypeFeature, f.feature.Key, "specification",
-		TransitionOptions{ResearchCheckout: &f.binding}, DefaultTransitionFeatures(), nil)
+		TransitionOptions{ResearchRoot: f.wt}, DefaultTransitionFeatures(), nil)
 	return rig, err
 }
 
@@ -147,18 +142,6 @@ func TestB119O1_ContainingDirectoryLinkToValidParentReportIsRejected(t *testing.
 	rig.requireNoWrite(t)
 }
 
-func TestB119O1_ReplacedCheckoutIsRejectedBeforeAnyRead(t *testing.T) {
-	f := newB119Fixture(t)
-	f.write(t, f.wt, b119ValidReport)
-	b119Git(t, f.parent, "worktree", "remove", "--force", f.wt)
-	b119Git(t, f.parent, "branch", "-D", "w")
-	b119Git(t, f.parent, "worktree", "add", "-q", "-b", "w", f.wt)
-	f.write(t, f.wt, b119ValidReport)
-	rig, err := f.transition(t)
-	require.ErrorIs(t, err, checkout.ErrMismatch)
-	rig.requireNoWrite(t)
-}
-
 func TestB119O1_UnreadableWorkerReportFailsDespiteValidParent(t *testing.T) {
 	f := newB119Fixture(t)
 	f.write(t, f.parent, b119ValidReport)
@@ -191,30 +174,6 @@ func writeB119Catalog(t *testing.T, root, name string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(override), 0o755))
 	catalog := "version: \"1\"\nrecipes:\n  " + name + ":\n    entity_types: [feature]\n    categories: [backend]\n    rigor: {standard: {description: fixture}}\n"
 	require.NoError(t, os.WriteFile(override, []byte(catalog), 0o600))
-}
-
-func TestB119R02LookupCannotAuthenticateAnOpenedReplacement(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a POSIX recording Git executable")
-	}
-	f := newB119Fixture(t)
-	original := f.wt + "-original"
-	b119Git(t, f.parent, "worktree", "move", f.wt, original)
-	b119Git(t, f.parent, "worktree", "add", "--detach", f.wt, "HEAD")
-	f.write(t, f.wt, b119ValidReport)
-	f.write(t, f.parent, b119ValidReport)
-
-	// Model a pathname-based Git observation of the original registration
-	// while both the opened project and its current path name the substitute.
-	dir := t.TempDir()
-	t.Setenv("B119_ORIGINAL_ADMIN", f.binding.GitDir)
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	git := "#!/bin/sh\nprintf '%s\\n' \"$B119_ORIGINAL_ADMIN\"\n"
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(git), 0o700))
-
-	rig, err := f.transition(t)
-	require.ErrorIs(t, err, checkout.ErrMismatch)
-	rig.requireNoWrite(t)
 }
 
 func TestB119O1_NoSelectionUsesParentOutsideGit(t *testing.T) {

@@ -134,7 +134,7 @@ func checkB119Attempt(t *testing.T, binary string, a b119Attempt) {
 		require.Equal(t, "failed", result.Outcome, result.Error)
 		require.Equal(t, before, c.history(t))
 	}
-	require.NoDirExists(t, c.launchCWD(t), "ordinary exit removes the created checkout")
+	require.DirExists(t, c.launchCWD(t), "non-force cleanup preserves worktree with uncommitted worker report")
 	require.Equal(t, []string{a.executable}, c.launches(t), "exactly one provider submission")
 	c.requireLaunchArguments(t, a)
 	c.requireAttemptTranscript(t, a, stderr)
