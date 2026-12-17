@@ -1,6 +1,8 @@
 package contracts
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -74,13 +76,56 @@ var b081InvalidSelectionShapeCases = []struct {
 	},
 }
 
+func readF12Authored(t *testing.T, relPath string) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	require.NoError(t, err)
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relPath)))
+	require.NoError(t, err)
+	return string(content)
+}
+
+func requireF12Contains(t *testing.T, content, surface string, markers ...string) {
+	t.Helper()
+	normalized := strings.Join(strings.Fields(content), " ")
+	for _, marker := range markers {
+		if !strings.Contains(normalized, strings.Join(strings.Fields(marker), " ")) {
+			t.Errorf("%s must contain %q", surface, marker)
+		}
+	}
+}
+
+func requireF12Excludes(t *testing.T, content, surface string, forbidden ...string) {
+	t.Helper()
+	normalized := strings.Join(strings.Fields(content), " ")
+	for _, marker := range forbidden {
+		if strings.Contains(normalized, strings.Join(strings.Fields(marker), " ")) {
+			t.Errorf("%s must not contain retired or prohibited contract %q", surface, marker)
+		}
+	}
+}
+
+func requireF12Ordered(t *testing.T, content, surface string, markers ...string) {
+	t.Helper()
+	normalized := strings.Join(strings.Fields(content), " ")
+	previous := -1
+	for _, marker := range markers {
+		needle := strings.Join(strings.Fields(marker), " ")
+		index := strings.Index(normalized, needle)
+		if index < 0 {
+			t.Errorf("%s must contain ordered marker %q", surface, marker)
+			continue
+		}
+		if index <= previous {
+			t.Errorf("%s must place %q after its preceding guard", surface, marker)
+		}
+		previous = index
+	}
+}
+
 func TestB081RunSprintWorkflowMirrorsAndValidatesSelection(t *testing.T) {
 	canonicalPath := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
-	hostPath := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
 	canonicalWorkflow := readF12Authored(t, canonicalPath)
-	hostWorkflow := readF12Authored(t, hostPath)
-
-	require.Equal(t, canonicalWorkflow, hostWorkflow, "embedded and host sprint workflows must stay aligned")
 	requireF12Contains(t, canonicalWorkflow, canonicalPath,
 		"NEXT_CMD = \"shark plan {SPRINT_KEY} --json\"",
 		"NEXT_CMD = \"shark plan {SPRINT_KEY} --agent={AGENT_FILTER} --json\"",
@@ -99,7 +144,7 @@ func TestB081RunSprintWorkflowMirrorsAndValidatesSelection(t *testing.T) {
 }
 
 func TestB081RunSprintSelectItemAssignsAndDispatchesSelectedKey(t *testing.T) {
-	path := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
+	path := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
 	workflow := readF12Authored(t, path)
 
 	requireF12Ordered(t, workflow, path,
@@ -113,7 +158,7 @@ func TestB081RunSprintSelectItemAssignsAndDispatchesSelectedKey(t *testing.T) {
 }
 
 func TestB081RunSprintParallelCandidateDispatchesFirstSelectedKey(t *testing.T) {
-	path := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
+	path := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
 	workflow := readF12Authored(t, path)
 	parallelStart := strings.Index(workflow, "else if SPRINT_SELECTION.action == \"parallel_candidates\":")
 	require.NotEqual(t, -1, parallelStart, "workflow must handle parallel candidates")
@@ -130,7 +175,7 @@ func TestB081RunSprintParallelCandidateDispatchesFirstSelectedKey(t *testing.T) 
 }
 
 func TestB081RunSprintMalformedAndPausedSelectionStopBeforeDispatch(t *testing.T) {
-	path := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
+	path := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
 	workflow := readF12Authored(t, path)
 	dispatch := b081DispatchCall
 
@@ -169,7 +214,7 @@ func TestB081RunSprintMalformedAndPausedSelectionStopBeforeDispatch(t *testing.T
 }
 
 func TestB081RunSprintInvalidSelectionShapesStopBeforeDispatch(t *testing.T) {
-	path := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
+	path := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
 	workflow := readF12Authored(t, path)
 	for _, testCase := range b081InvalidSelectionShapeCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -181,7 +226,7 @@ func TestB081RunSprintInvalidSelectionShapesStopBeforeDispatch(t *testing.T) {
 }
 
 func TestB081RunSprintIdentityMismatchesStopBeforeDispatch(t *testing.T) {
-	path := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
+	path := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
 	workflow := readF12Authored(t, path)
 	dispatch := b081DispatchCall
 
@@ -204,7 +249,7 @@ func TestB081RunSprintIdentityMismatchesStopBeforeDispatch(t *testing.T) {
 }
 
 func TestB081RunSprintCanonicalizesLowercaseInputBeforeSelection(t *testing.T) {
-	path := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
+	path := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
 	workflow := readF12Authored(t, path)
 
 	requireF12Contains(t, workflow, path, "Case-insensitive (accept `s001` as `S001`).")
@@ -217,7 +262,7 @@ func TestB081RunSprintCanonicalizesLowercaseInputBeforeSelection(t *testing.T) {
 }
 
 func TestB081RunSprintIterationCapNoticeRequiresValidSelection(t *testing.T) {
-	path := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
+	path := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
 	workflow := readF12Authored(t, path)
 	capGuard := "if LOOP_OUTCOME == \"running\" and ITERATION >= MAX_ITERATIONS and SELECTED_ENTITY is not null:"
 
@@ -259,7 +304,7 @@ func TestB081RunSprintIterationCapNoticeRequiresValidSelection(t *testing.T) {
 }
 
 func TestB081RunSprintSummaryDoesNotClaimCompletionWithoutProof(t *testing.T) {
-	path := "skills/shark-rider/skills/sprint-execution/workflows/run-sprint.md"
+	path := "internal/sharkdata/default_data/skills/sprint-execution/workflows/run-sprint.md"
 	workflow := readF12Authored(t, path)
 
 	requireF12Contains(t, workflow, path,
@@ -271,7 +316,6 @@ func TestB081RunSprintSummaryDoesNotClaimCompletionWithoutProof(t *testing.T) {
 func TestB081RunSprintSkillsAndPromptUseScopedSelector(t *testing.T) {
 	for _, path := range []string{
 		"internal/sharkdata/default_data/skills/sprint-execution/SKILL.md",
-		"skills/shark-rider/skills/sprint-execution/SKILL.md",
 	} {
 		requireF12Contains(t, readF12Authored(t, path), path, "shark plan S### --json")
 	}

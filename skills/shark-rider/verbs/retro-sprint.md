@@ -9,9 +9,7 @@ Usage: `/shark-rider retro-sprint S### [--no-write]`
 
 ## Procedure
 
-1. Read `skills/sprint-analytics/SKILL.md` (under this shark skill's directory) and
-   follow its procedure, passing any remaining arguments through as that skill's
-   arguments.
+1. Retrieve and follow `sprint-analytics` from the bundled `shark-data` skill (`shark skill get sprint-analytics` and `shark skill get sprint-analytics workflows/retro-sprint.md`), passing any remaining arguments through.
 
 ## Notes
 

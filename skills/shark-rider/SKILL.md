@@ -136,7 +136,7 @@ the lease and every transition; the child never claims/advances/releases. See
 
 | Verb | Recipe |
 |------|--------|
-| `/shark-rider run-sprint S###` | Read `skills/sprint-execution/SKILL.md`; `shark plan S###` → `/shark-rider run` per entity; gate close on user confirmation → `verbs/run-sprint.md` |
+| `/shark-rider run-sprint S###` | Retrieve `shark skill get sprint-execution`; `shark plan S###` → `/shark-rider run` per entity; gate close on user confirmation → `verbs/run-sprint.md` |
 | `/shark-rider run-agent-team <epic\|feature>` | Confirm host topology prerequisites, then delegate to the canonical Shark Attack topology adapter → `verbs/run-agent-team.md` |
 | `/shark-rider run-sprint-team S###` | Thin alias for `/shark-rider run-agent-team --sprint S###`; the owner retains the sprint close gate → `verbs/run-sprint-team.md` |
 
@@ -172,8 +172,8 @@ and perform it, using `shark` only for the data reads/writes it calls out.
 
 | Capability | Recipe |
 |-----------|--------|
-| Scope a sprint | `/shark-rider plan-sprint S###` → read `skills/sprint-planning/SKILL.md`; reads `shark sprint plan` + readiness, proposes, confirms. Never `shark sprint start` → `verbs/plan-sprint.md` |
-| Sprint retrospective | `/shark-rider retro-sprint S###` → read `skills/sprint-analytics/SKILL.md`; `shark sprint summary --detailed` + velocity → five-section report → `verbs/retro-sprint.md` |
+| Scope a sprint | `/shark-rider plan-sprint S###` → `shark skill get sprint-planning`; reads `shark sprint plan` + readiness, proposes, confirms. Never `shark sprint start` → `verbs/plan-sprint.md` |
+| Sprint retrospective | `/shark-rider retro-sprint S###` → `shark skill get sprint-analytics`; `shark sprint summary --detailed` + velocity → five-section report → `verbs/retro-sprint.md` |
 | Consult an agent inline | `/shark-rider consult <agent> [referent]` → resolve with `shark agent list --json`, load via `shark agent get`, and continue the conversation in the persona's voice; read-only by default → `verbs/consult.md` |
 | Request delegated agent advice | `/shark-rider consult-agent <agent> [referent]` → resolve the shared request, launch one bounded host subagent, preferably with enforced read-only permissions, then review and synthesize its advice → `verbs/consult-agent.md` |
 | Inspect workflow/status flow | `/shark-rider workflow [entity-type\|entity-key] [--all\|--json]` → read status for keys, then render `shark admin workflow list` → `verbs/workflow.md` |
@@ -253,9 +253,6 @@ Host-local AI-orchestration procedures that Mode-3 verbs read directly.
 | `brownfield-analysis` | `/brownfield-analysis` or `/shark-rider brownfield-analysis` | Deep analysis and documentation of an existing codebase — architecture, business logic, technical debt, security, migration readiness. Read `skills/brownfield-analysis/SKILL.md`. |
 | `deep-review` | `/deep-review` or `/shark-rider deep-review` | Multi-angle parallel code review. Six specialist subagents (bugs, removed behavior, contracts, reuse, tests, standards) then a consolidator produce a PASS/FAIL report with Blocker/Non-blocker/Nit triage. Flags: `--fix`, `--comment`. Aliases: `/comprehensive-review`, `/pr-review`. Read `shark-rider/skills/deep-review/SKILL.md`. |
 | `triage` | `/triage` or `/shark-rider triage` | Quick-capture and classify a discovered work item under the right parent. Dedups first, confirms before creating. Read `skills/triage/SKILL.md`. |
-| `sprint-planning` | `/shark-rider plan-sprint` | Mode-aware sprint scoping: reads sprint plan + readiness, proposes assignments, confirms. Never calls `shark sprint start`. Read `skills/sprint-planning/SKILL.md`. |
-| `sprint-execution` | `/shark-rider run-sprint`, `/shark-rider run-sprint-team` | Sprint pull-loop harnesses. The solo loop delegates per-entity dispatch to `/shark-rider run`; the team alias delegates to `/shark-rider run-agent-team --sprint`. The owner gates sprint closure. Read `skills/sprint-execution/SKILL.md`. |
-| `sprint-analytics` | `/shark-rider retro-sprint` | Post-close retrospective from `shark sprint summary --detailed` + velocity → five-section report. Read `skills/sprint-analytics/SKILL.md`. |
 
 ## Detailed references
 

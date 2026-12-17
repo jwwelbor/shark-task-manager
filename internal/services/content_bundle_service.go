@@ -85,7 +85,7 @@ type BundleContentService struct {
 // .sharkconfig.json's shark_data_path field.
 func NewBundleContentService(projectRoot string) (*BundleContentService, error) {
 	if strings.TrimSpace(projectRoot) == "" {
-		projectRoot = "."
+		return &BundleContentService{dataRoot: ""}, nil
 	}
 
 	configBytes, err := os.ReadFile(filepath.Join(projectRoot, ".sharkconfig.json"))
@@ -101,34 +101,37 @@ func NewBundleContentService(projectRoot string) (*BundleContentService, error) 
 	return &BundleContentService{dataRoot: dataRoot}, nil
 }
 
+func validateBundleContentContext(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
+func (s *BundleContentService) resolveAndStrip(bundleKind BundleContentKind, name, content string, opts BundleContentGetOptions) (string, bool, error) {
+	if opts.Raw {
+		return content, false, nil
+	}
+	resolver := templates.NewIncludeResolverWithEmbed(s.dataRoot)
+	resolved, err := resolver.Resolve(content)
+	if err != nil {
+		return "", false, fmt.Errorf("resolve includes for %s %s: %w", bundleKind, name, err)
+	}
+	return stripBundleFrontmatter(resolved), true, nil
+}
+
 // Get retrieves one bundle file. Non-raw reads resolve include/augment
 // directives and strip top-level Markdown frontmatter.
 func (s *BundleContentService) Get(ctx context.Context, kind BundleContentKind, name, relPath string, opts BundleContentGetOptions) (*BundleContent, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
+	if err := validateBundleContentContext(ctx); err != nil {
 		return nil, err
 	}
-
-	bundleKind, err := normalizeBundleContentKind(kind)
+	bundleKind, displayPath, err := validateBundleLookupArgs(kind, name, relPath)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateBundleContentName(name); err != nil {
-		return nil, err
-	}
 
-	displayPath, err := defaultBundleContentPath(bundleKind, name, relPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateBundleContentPath(displayPath); err != nil {
-		return nil, err
-	}
-
-	candidates := s.lookupCandidates(bundleKind, name, displayPath)
-	for _, candidate := range candidates {
+	for _, candidate := range s.lookupCandidates(bundleKind, name, displayPath) {
 		data, readErr := s.readCandidate(candidate)
 		if errors.Is(readErr, fs.ErrNotExist) {
 			continue
@@ -136,19 +139,10 @@ func (s *BundleContentService) Get(ctx context.Context, kind BundleContentKind, 
 		if readErr != nil {
 			return nil, readErr
 		}
-
-		content := string(data)
-		resolved := false
-		if !opts.Raw {
-			resolver := templates.NewIncludeResolverWithEmbed(s.dataRoot)
-			content, err = resolver.Resolve(content)
-			if err != nil {
-				return nil, fmt.Errorf("resolve includes for %s %s: %w", bundleKind, name, err)
-			}
-			content = stripBundleFrontmatter(content)
-			resolved = true
+		content, resolved, err := s.resolveAndStrip(bundleKind, name, string(data), opts)
+		if err != nil {
+			return nil, err
 		}
-
 		return &BundleContent{
 			Kind:     string(bundleKind),
 			Name:     name,
@@ -159,35 +153,42 @@ func (s *BundleContentService) Get(ctx context.Context, kind BundleContentKind, 
 			Raw:      opts.Raw,
 		}, nil
 	}
-
 	return nil, &BundleContentNotFoundError{Kind: bundleKind, Name: name, Path: displayPath}
+}
+
+func validateBundleLookupArgs(kind BundleContentKind, name, relPath string) (BundleContentKind, string, error) {
+	bundleKind, err := normalizeBundleContentKind(kind)
+	if err != nil {
+		return "", "", err
+	}
+	if err := validateBundleContentName(name); err != nil {
+		return "", "", err
+	}
+	displayPath, err := defaultBundleContentPath(bundleKind, name, relPath)
+	if err != nil {
+		return "", "", err
+	}
+	if err := validateBundleContentPath(displayPath); err != nil {
+		return "", "", err
+	}
+	return bundleKind, displayPath, nil
 }
 
 // List returns bundle content names sorted by name, with higher-precedence
 // sources replacing lower-precedence entries of the same name.
 func (s *BundleContentService) List(ctx context.Context, kind BundleContentKind) ([]BundleContentEntry, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
+	if err := validateBundleContentContext(ctx); err != nil {
 		return nil, err
 	}
-
 	bundleKind, err := normalizeBundleContentKind(kind)
 	if err != nil {
 		return nil, err
 	}
 
 	entries := map[string]BundleContentEntry{}
-	for _, name := range s.embeddedNames(bundleKind) {
-		entries[name] = BundleContentEntry{Name: name, Source: string(BundleContentSourceEmbedded)}
-	}
-	for _, name := range s.diskNames(bundleKind, false) {
-		entries[name] = BundleContentEntry{Name: name, Source: string(BundleContentSourceDisk)}
-	}
-	for _, name := range s.diskNames(bundleKind, true) {
-		entries[name] = BundleContentEntry{Name: name, Source: string(BundleContentSourceOverride)}
-	}
+	s.collectEntries(entries, s.embeddedNames(bundleKind), BundleContentSourceEmbedded)
+	s.collectEntries(entries, s.diskNames(bundleKind, false), BundleContentSourceDisk)
+	s.collectEntries(entries, s.diskNames(bundleKind, true), BundleContentSourceOverride)
 
 	names := make([]string, 0, len(entries))
 	for name := range entries {
@@ -198,25 +199,34 @@ func (s *BundleContentService) List(ctx context.Context, kind BundleContentKind)
 	result := make([]BundleContentEntry, 0, len(names))
 	for _, name := range names {
 		entry := entries[name]
-		if displayPath, pathErr := defaultBundleContentPath(bundleKind, name, ""); pathErr == nil {
-			candidates := s.lookupCandidates(bundleKind, name, displayPath)
-			for _, candidate := range candidates {
-				data, readErr := s.readCandidate(candidate)
-				if readErr != nil {
-					if errors.Is(readErr, fs.ErrNotExist) {
-						continue
-					}
-					continue // try next candidate on other I/O errors
-				}
-				if fm, fmErr := parser.ParseFrontmatter(string(data)); fmErr == nil && fm != nil {
-					entry.Description = fm.Description
-				}
-				break
-			}
-		}
+		entry.Description = s.entryDescription(bundleKind, name)
 		result = append(result, entry)
 	}
 	return result, nil
+}
+
+func (s *BundleContentService) collectEntries(dst map[string]BundleContentEntry, names []string, source BundleContentSource) {
+	for _, name := range names {
+		dst[name] = BundleContentEntry{Name: name, Source: string(source)}
+	}
+}
+
+func (s *BundleContentService) entryDescription(kind BundleContentKind, name string) string {
+	displayPath, err := defaultBundleContentPath(kind, name, "")
+	if err != nil {
+		return ""
+	}
+	for _, candidate := range s.lookupCandidates(kind, name, displayPath) {
+		data, readErr := s.readCandidate(candidate)
+		if readErr != nil {
+			continue
+		}
+		if fm, fmErr := parser.ParseFrontmatter(string(data)); fmErr == nil && fm != nil {
+			return fm.Description
+		}
+		return ""
+	}
+	return ""
 }
 
 type bundleLookupCandidate struct {
@@ -320,6 +330,9 @@ func dedupeLookupCandidates(candidates []bundleLookupCandidate) []bundleLookupCa
 func (s *BundleContentService) readCandidate(candidate bundleLookupCandidate) ([]byte, error) {
 	switch candidate.source {
 	case BundleContentSourceOverride, BundleContentSourceDisk:
+		if s.dataRoot == "" {
+			return nil, fs.ErrNotExist
+		}
 		data, err := os.ReadFile(filepath.Join(s.dataRoot, filepath.FromSlash(candidate.rel)))
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -395,6 +408,9 @@ func embeddedMarkdownNames(fsys fs.FS, dir string) []string {
 }
 
 func (s *BundleContentService) diskNames(kind BundleContentKind, override bool) []string {
+	if s.dataRoot == "" {
+		return nil
+	}
 	dir := filepath.Join(s.dataRoot, dirForBundleKind(kind))
 	if override {
 		dir = filepath.Join(s.dataRoot, "overrides", dirForBundleKind(kind))
@@ -411,22 +427,28 @@ func (s *BundleContentService) diskNames(kind BundleContentKind, override bool) 
 		if shouldSkipBundleListName(name) {
 			continue
 		}
-		switch kind {
-		case BundleContentKindSkill:
-			if entry.IsDir() {
-				names = append(names, name)
-			}
-		case BundleContentKindAgent:
-			if entry.IsDir() {
-				names = append(names, name)
-				continue
-			}
-			if strings.HasSuffix(name, ".md") {
-				names = append(names, strings.TrimSuffix(name, ".md"))
-			}
+		if resolved := diskBundleEntryName(kind, entry); resolved != "" {
+			names = append(names, resolved)
 		}
 	}
 	return names
+}
+
+func diskBundleEntryName(kind BundleContentKind, entry fs.DirEntry) string {
+	switch kind {
+	case BundleContentKindSkill:
+		if entry.IsDir() {
+			return entry.Name()
+		}
+	case BundleContentKindAgent:
+		if entry.IsDir() {
+			return entry.Name()
+		}
+		if strings.HasSuffix(entry.Name(), ".md") {
+			return strings.TrimSuffix(entry.Name(), ".md")
+		}
+	}
+	return ""
 }
 
 func shouldSkipBundleListName(name string) bool {

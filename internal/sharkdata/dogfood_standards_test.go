@@ -19,6 +19,10 @@ func readRepoDoc(t *testing.T, parts ...string) []byte {
 	return data
 }
 
+func normalizeWhitespace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
 // TestE31F01_TC018_TechStackDeclaresQualityGateTable keeps the gate commands in
 // the section and table shape that development prompts resolve them from.
 func TestE31F01_TC018_TechStackDeclaresQualityGateTable(t *testing.T) {

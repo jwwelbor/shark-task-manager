@@ -24,64 +24,46 @@ import (
 func runSprintWorkflowPaths(root string) []string {
 	return []string{
 		filepath.Join(root, "..", "..", "internal", "sharkdata", "default_data", "skills", "sprint-execution", "workflows", "run-sprint.md"),
-		filepath.Join(root, "..", "..", "skills", "shark-rider", "skills", "sprint-execution", "workflows", "run-sprint.md"),
 	}
 }
 
 func TestRunSprintWorkflowRequiresGoalReviewBeforeEveryClose(t *testing.T) {
 	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 
 	for _, path := range runSprintWorkflowPaths(root) {
 		path := path
 		t.Run(filepath.Base(filepath.Dir(filepath.Dir(path)))+"/"+filepath.Base(path), func(t *testing.T) {
-			content, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read %s: %v", path, err)
-			}
-			source := string(content)
-
-			if !strings.Contains(source, "shark sprint goal-review") {
-				t.Fatalf("%s: workflow never mentions `shark sprint goal-review`; a close attempt with no accepted review returns the sprint to active and creates no completion row (REQ-F10-006)", path)
-			}
-
-			// Every fenced ```bash invocation of `shark sprint close`
-			// (the actual close call sites, as opposed to prose mentions
-			// elsewhere in the doc — e.g. the "no" branch or the error
-			// table) must be preceded, somewhere earlier in the file, by a
-			// goal-review mention.
-			reviewIndex := strings.Index(source, "shark sprint goal-review")
-			if reviewIndex == -1 {
-				t.Fatalf("%s: `shark sprint goal-review` not found", path)
-			}
-			closeInvocations := 0
-			cursor := 0
-			for {
-				fenceStart := strings.Index(source[cursor:], "```bash")
-				if fenceStart == -1 {
-					break
-				}
-				fenceStart += cursor
-				blockEnd := len(source)
-				if closeFence := strings.Index(source[fenceStart+len("```bash"):], "```"); closeFence != -1 {
-					blockEnd = fenceStart + len("```bash") + closeFence
-				}
-				block := source[fenceStart:blockEnd]
-				if strings.Contains(block, "shark sprint close") {
-					closeInvocations++
-					if fenceStart < reviewIndex {
-						t.Fatalf("%s: found a `shark sprint close` invocation not preceded by `shark sprint goal-review` in the workflow text", path)
-					}
-				}
-				cursor = fenceStart + len("```bash")
-			}
-			if closeInvocations == 0 {
-				t.Fatalf("%s: workflow no longer calls `shark sprint close` in a bash block at all; test is stale", path)
-			}
+			content, readErr := os.ReadFile(path)
+			require.NoError(t, readErr, "read %s", path)
+			assertClosePrecededByGoalReview(t, path, string(content))
 		})
 	}
+}
+
+func assertClosePrecededByGoalReview(t *testing.T, path, source string) {
+	t.Helper()
+	reviewIndex := strings.Index(source, "shark sprint goal-review")
+	require.NotEqual(t, -1, reviewIndex, "%s: workflow never mentions `shark sprint goal-review`", path)
+
+	closeInvocations := 0
+	for cursor := 0; ; {
+		fenceStart := strings.Index(source[cursor:], "```bash")
+		if fenceStart == -1 {
+			break
+		}
+		fenceStart += cursor
+		blockEnd := len(source)
+		if closeFence := strings.Index(source[fenceStart+len("```bash"):], "```"); closeFence != -1 {
+			blockEnd = fenceStart + len("```bash") + closeFence
+		}
+		if strings.Contains(source[fenceStart:blockEnd], "shark sprint close") {
+			closeInvocations++
+			require.GreaterOrEqual(t, fenceStart, reviewIndex, "%s: found a `shark sprint close` invocation not preceded by `shark sprint goal-review`", path)
+		}
+		cursor = fenceStart + len("```bash")
+	}
+	require.NotZero(t, closeInvocations, "%s: workflow no longer calls `shark sprint close` in a bash block at all; test is stale", path)
 }
 
 func TestRunSprintWorkflowChecksTheUnfilteredAssignmentSet(t *testing.T) {
@@ -281,24 +263,5 @@ func assertSprintGuardPauses(t *testing.T, path, branch, guard, end string) {
 	pauseBeforeDrain := guardAt >= 0 && drained >= 0 && guardAt+paused < drained
 	if !pauseBeforeStop || !pauseBeforeDrain {
 		t.Errorf("%s: %q must set paused and break before the drained outcome", path, guard)
-	}
-}
-
-func TestRunSprintWorkflowCopiesStayIdentical(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	paths := runSprintWorkflowPaths(root)
-	canonical, err := os.ReadFile(paths[0])
-	if err != nil {
-		t.Fatalf("read canonical %s: %v", paths[0], err)
-	}
-	mirror, err := os.ReadFile(paths[1])
-	if err != nil {
-		t.Fatalf("read mirror %s: %v", paths[1], err)
-	}
-	if string(canonical) != string(mirror) {
-		t.Fatalf("embedded canonical run-sprint.md and the repo skills/ mirror have diverged; edit the embedded canonical (internal/sharkdata/default_data) and copy it over the repo mirror")
 	}
 }

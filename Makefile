@@ -1,4 +1,4 @@
-.PHONY: help build run test test-bench clean install dev lint fmt vet test-e2e shark install-shark sync-shark-attack-skill check-file-length
+.PHONY: help build run test test-bench clean install dev lint fmt vet test-e2e shark install-shark check-file-length
 
 # Default target
 help:
@@ -15,7 +15,6 @@ help:
 	@echo "  make check-file-length BASELINE=<commit> - Check changed files against the 500-line limit"
 	@echo "  make fmt        - Format code"
 	@echo "  make vet        - Run go vet"
-	@echo "  make sync-shark-attack-skill - Sync canonical embedded Shark Attack skill tree to authored mirror"
 	@echo "  make clean      - Clean build artifacts"
 
 # Install dependencies
@@ -132,11 +131,6 @@ vet:
 test-e2e: shark
 	@echo "Running E2E shell tests..."
 	@bash test/e2e/test_enhanced_status.sh
-
-# Restore authored skills/shark-attack/ from the canonical embedded tree,
-# then run `make test` to confirm byte parity.
-sync-shark-attack-skill:
-	@go run ./cmd/sync-shark-attack-skill
 
 # Clean build artifacts
 clean:

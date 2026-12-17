@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -471,4 +472,23 @@ func findBundleContentListEntry(t *testing.T, entries []map[string]string, name 
 	}
 	t.Fatalf("bundle content entry %q not found", name)
 	return nil
+}
+
+func TestSkillGetEmbeddedFallbackOutsideSharkRepo(t *testing.T) {
+	outside := t.TempDir()
+	origWD, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(outside))
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	origFindRoot := findBundleProjectRoot
+	findBundleProjectRoot = func() (string, error) { return "", errors.New("no repo root") }
+	t.Cleanup(func() { findBundleProjectRoot = origFindRoot })
+
+	var runErr error
+	out := captureOutput(t, func() {
+		runErr = runBundleContentGet(testContentGetCommand(false), services.BundleContentKindSkill, []string{"shark-attack", "workflows/parallel-team.md"})
+	})
+	require.NoError(t, runErr)
+	assert.Contains(t, string(out), "shark plan")
 }

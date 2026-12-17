@@ -6,8 +6,8 @@ Usage: `/shark-rider run-sprint-team S###`
 
 ## Procedure
 
-1. Validate the `S###` key, then follow
-   `skills/sprint-execution/workflows/run-sprint-team.md`. That workflow reads
+1. Validate the `S###` key, then retrieve and follow
+   `shark skill get sprint-execution workflows/run-sprint-team.md`. That workflow reads
    the live sprint and allows delegation only from its configured
    execution-phase status; validation never starts or closes a sprint.
 

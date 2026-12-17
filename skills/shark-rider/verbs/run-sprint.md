@@ -11,9 +11,7 @@ Usage: `/shark-rider run-sprint S### [--agent=TYPE] [--max-iterations=N] [--carr
 
 ## Procedure
 
-1. Read `skills/sprint-execution/SKILL.md` (under this shark skill's directory),
-   follow the **solo (`/shark-rider run-sprint`)** workflow described there, passing any
-   remaining arguments through.
+1. Retrieve and follow `sprint-execution` from the bundled `shark-data` skill (`shark skill get sprint-execution` and `shark skill get sprint-execution workflows/run-sprint.md`) for the **solo (`/shark-rider run-sprint`)** workflow, passing any remaining arguments through.
 
 ## Notes
 
