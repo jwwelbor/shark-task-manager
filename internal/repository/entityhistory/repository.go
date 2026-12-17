@@ -110,6 +110,19 @@ func (r *EntityHistoryRepository) Create(ctx context.Context, history *models.En
 // ListByEntity retrieves all history records for a specific entity type and ID,
 // ordered by changed_at DESC (most recent first).
 func (r *EntityHistoryRepository) ListByEntity(ctx context.Context, entityType models.EntityType, entityID int64) ([]*models.EntityHistory, error) {
+	return r.listByEntityWithExec(ctx, r.db, entityType, entityID)
+}
+
+// ListByEntityTx retrieves all history records for a specific entity type and
+// ID inside tx, ordered by changed_at DESC.
+func (r *EntityHistoryRepository) ListByEntityTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityID int64) ([]*models.EntityHistory, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("list entity history: transaction is required")
+	}
+	return r.listByEntityWithExec(ctx, tx, entityType, entityID)
+}
+
+func (r *EntityHistoryRepository) listByEntityWithExec(ctx context.Context, exec dbconn.QueryExecutor, entityType models.EntityType, entityID int64) ([]*models.EntityHistory, error) {
 	query := `
 		SELECT id, entity_type, entity_id, from_status, to_status,
 		       changed_by, notes, forced, rejection_reason, changed_at
@@ -118,7 +131,7 @@ func (r *EntityHistoryRepository) ListByEntity(ctx context.Context, entityType m
 		ORDER BY changed_at DESC
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, entityType, entityID)
+	rows, err := exec.QueryContext(ctx, query, entityType, entityID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list entity history: %w", err)
 	}

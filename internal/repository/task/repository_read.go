@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	repoerr "github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoutil"
 )
@@ -25,6 +26,18 @@ func (r *TaskRepository) GetByID(ctx context.Context, id int64) (_ *models.Task,
 		))
 	defer func() { repoutil.RecordSpanError(span, retErr); span.End() }()
 
+	return r.getByIDWithExec(ctx, r.db, id)
+}
+
+// GetByIDTx retrieves a task by its ID inside tx.
+func (r *TaskRepository) GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (*models.Task, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("get task by id: transaction is required")
+	}
+	return r.getByIDWithExec(ctx, tx, id)
+}
+
+func (r *TaskRepository) getByIDWithExec(ctx context.Context, exec dbconn.QueryExecutor, id int64) (*models.Task, error) {
 	query := `
 		SELECT id, feature_id, key, title, slug, description, status, agent_type, priority,
 		       depends_on, assigned_agent, file_path, blocked_reason, execution_order,
@@ -36,7 +49,7 @@ func (r *TaskRepository) GetByID(ctx context.Context, id int64) (_ *models.Task,
 	`
 
 	task := &models.Task{}
-	err := r.db.QueryRowContext(ctx, query, id).Scan(taskScanDests(task)...)
+	err := exec.QueryRowContext(ctx, query, id).Scan(taskScanDests(task)...)
 
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("task not found with id %d: %w", id, repoerr.ErrNotFound)
@@ -102,6 +115,18 @@ func (r *TaskRepository) GetByKey(ctx context.Context, key string) (_ *models.Ta
 		))
 	defer func() { repoutil.RecordSpanError(span, retErr); span.End() }()
 
+	return r.getByKeyWithExec(ctx, r.db, key)
+}
+
+// GetByKeyTx retrieves a task by its key inside tx.
+func (r *TaskRepository) GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (*models.Task, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("get task by key: transaction is required")
+	}
+	return r.getByKeyWithExec(ctx, tx, key)
+}
+
+func (r *TaskRepository) getByKeyWithExec(ctx context.Context, exec dbconn.QueryExecutor, key string) (*models.Task, error) {
 	if key == "" {
 		return nil, fmt.Errorf("task key cannot be empty")
 	}
@@ -117,7 +142,7 @@ func (r *TaskRepository) GetByKey(ctx context.Context, key string) (_ *models.Ta
 	`
 
 	task := &models.Task{}
-	err := r.db.QueryRowContext(ctx, query, key).Scan(taskScanDests(task)...)
+	err := exec.QueryRowContext(ctx, query, key).Scan(taskScanDests(task)...)
 
 	if err == nil {
 		// Found by exact match on key column
@@ -129,12 +154,12 @@ func (r *TaskRepository) GetByKey(ctx context.Context, key string) (_ *models.Ta
 		return nil, fmt.Errorf("failed to get task: %w", err)
 	}
 
-	return r.getBySluggedKey(ctx, task, key)
+	return r.getBySluggedKeyWithExec(ctx, exec, task, key)
 }
 
-// getBySluggedKey resolves a slugged task key (numeric key plus slug) after the
+// getBySluggedKeyWithExec resolves a slugged task key (numeric key plus slug) after the
 // exact key lookup found no row. task receives the scanned row.
-func (r *TaskRepository) getBySluggedKey(ctx context.Context, task *models.Task, key string) (*models.Task, error) {
+func (r *TaskRepository) getBySluggedKeyWithExec(ctx context.Context, exec dbconn.QueryExecutor, task *models.Task, key string) (*models.Task, error) {
 	// Not found by exact match - try parsing as slugged key
 	// Expected format: T-E##-F##-###-slug-text
 	// Parse to extract numeric key and slug
@@ -155,7 +180,7 @@ func (r *TaskRepository) getBySluggedKey(ctx context.Context, task *models.Task,
 		WHERE key = ? AND slug = ?
 	`
 
-	err := r.db.QueryRowContext(ctx, queryWithSlug, numericKey, slug).Scan(taskScanDests(task)...)
+	err := exec.QueryRowContext(ctx, queryWithSlug, numericKey, slug).Scan(taskScanDests(task)...)
 
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("task not found with key %s: %w", key, sql.ErrNoRows)

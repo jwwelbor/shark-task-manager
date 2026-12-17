@@ -50,11 +50,34 @@ func (db *DB) BeginTx() (*sql.Tx, error) {
 	return db.Begin()
 }
 
+// QueryExecutor abstracts the query/exec surface shared by *DB and *sql.Tx.
+type QueryExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // ConditionalStatusUpdate atomically changes an entity's status only when it
 // still matches expectedStatus. table must be one of Shark's fixed entity
 // tables; keeping that allowlist here prevents identifiers from becoming a SQL
 // interpolation surface while centralizing compare-and-swap semantics.
 func ConditionalStatusUpdate(ctx context.Context, db *DB, table string, id int64, expectedStatus, newStatus string, touchUpdatedAt bool) (bool, error) {
+	if db == nil {
+		return false, fmt.Errorf("conditionally update status: db is required")
+	}
+	return conditionalStatusUpdate(ctx, db, table, id, expectedStatus, newStatus, touchUpdatedAt)
+}
+
+// ConditionalStatusUpdateTx atomically changes an entity's status inside tx
+// only when it still matches expectedStatus.
+func ConditionalStatusUpdateTx(ctx context.Context, tx *sql.Tx, table string, id int64, expectedStatus, newStatus string, touchUpdatedAt bool) (bool, error) {
+	if tx == nil {
+		return false, fmt.Errorf("conditionally update status: transaction is required")
+	}
+	return conditionalStatusUpdate(ctx, tx, table, id, expectedStatus, newStatus, touchUpdatedAt)
+}
+
+func conditionalStatusUpdate(ctx context.Context, exec QueryExecutor, table string, id int64, expectedStatus, newStatus string, touchUpdatedAt bool) (bool, error) {
 	switch table {
 	case "bugs", "change_cards", "epics", "features", "ideas", "questions", "sprints", "tech_debts":
 	default:
@@ -66,7 +89,7 @@ func ConditionalStatusUpdate(ctx context.Context, db *DB, table string, id int64
 		setClause += ", updated_at = CURRENT_TIMESTAMP"
 	}
 	query := fmt.Sprintf("UPDATE %s SET %s WHERE id = ? AND lower(status) = lower(?)", table, setClause)
-	result, err := db.ExecContext(ctx, query, newStatus, id, expectedStatus)
+	result, err := exec.ExecContext(ctx, query, newStatus, id, expectedStatus)
 	if err != nil {
 		return false, fmt.Errorf("conditionally update status: %w", err)
 	}

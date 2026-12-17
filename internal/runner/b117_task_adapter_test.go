@@ -137,8 +137,9 @@ func b117NewRun(t *testing.T, structured bool, world *b117World, reply string) *
 	t.Helper()
 	root := b117WorkflowRoot(t, structured)
 	svc := services.NewTaskService(world, services.NewEntityService(workflow.NewService(root)), nil)
+	notes := &fakeNoteWriter{}
 	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+		notes, notes, fakeHistoryReader{},
 		fakeStatusValidator{valid: map[string]bool{"development": true, "completed": true, "draft": true}},
 		world, world, &fakeLeaseReleaser{}, world,
 	)

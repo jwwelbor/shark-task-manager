@@ -33,7 +33,7 @@ func TestIngestGateResult_PersistsNoKickbackReasonNote(t *testing.T) {
 			notes := &fakeNoteWriter{}
 			status := &fakeTransitioner{status: map[string]string{"E01-F01-001": "todo"}}
 			req := baseGateIngestRequest(t, []byte(envelope))
-			req.Coordinator = gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{},
+			req.Coordinator = gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{},
 				fakeStatusValidator{valid: map[string]bool{"todo": true, tc.target: true}}, status, status, &fakeLeaseReleaser{}, status)
 			req.OutcomeRoles = map[string]gateresult.OutcomeRole{tc.outcome: tc.role}
 			req.Outcomes = map[string]string{tc.outcome: tc.target}

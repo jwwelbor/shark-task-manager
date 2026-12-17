@@ -113,8 +113,7 @@ func TestRunController_Run_GateResultV1StepRoutesThroughGateIngest(t *testing.T)
 		outcomes:       map[string]string{"pass": "in_review"},
 		transitionErr:  errAssertLegacyTransitionNotCalled,
 	}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
 		shared, shared, &fakeLeaseReleaser{}, shared,
 	)
@@ -274,8 +273,7 @@ func (t *multiStageE2EGateTransitioner) ResolveEntityID(_ context.Context, entit
 func TestRunController_Run_MultiStageGateResultV1DispatchDoesNotReuseRunID(t *testing.T) {
 	key := "E01-F01-001"
 	shared := &multiStageE2EGateTransitioner{status: map[string]string{key: "code_review"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true, "completed": true}},
 		shared, shared, &fakeLeaseReleaser{}, shared,
 	)
@@ -339,7 +337,7 @@ func TestRunController_GateSameStageReworkStopsAndRetiresLease(t *testing.T) {
 		outcomes:     map[string]string{"fail": "todo"}, transitionErr: errAssertLegacyTransitionNotCalled,
 	}
 	lease := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"todo": true}}, shared, shared, lease, shared)
 	envelope := `{"kind":"final","recommended_outcome":"fail","evidence":[],"gate_result":{"schema_version":1,"summary":"unresolved"}}`
 	calls := 0
@@ -367,7 +365,7 @@ func TestRunController_TaskStructuredSameStageRetryKeepsLease(t *testing.T) {
 	key := "E01-F01-001"
 	shared := &e2eGateTransitioner{status: map[string]string{key: "todo"}, resultContract: "gate_result_v1", outcomeRoles: map[string]gateresult.OutcomeRole{"fail": gateresult.RoleRouteRework}, outcomes: map[string]string{"fail": "todo"}, transitionErr: errAssertLegacyTransitionNotCalled}
 	lease := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true}}, shared, shared, lease, shared)
+	coordinator := newSharedNoteCoordinator(fakeStatusValidator{valid: map[string]bool{"todo": true}}, shared, shared, lease, shared)
 	envelope := `{"kind":"final","recommended_outcome":"fail","evidence":[],"gate_result":{"schema_version":1,"summary":"unresolved"}}`
 	calls := 0
 	actions := &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {

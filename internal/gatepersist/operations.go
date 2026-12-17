@@ -9,6 +9,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
 // Operation kinds, per architecture.md step 7's suboperation identity list.
@@ -48,6 +49,9 @@ const (
 	metaOutcomeKey      = "outcome_key"
 	metaRole            = "role"
 	metaEvidence        = "evidence"
+	metaEvidenceRoot    = "evidence_root"
+	metaSourceStatus    = "source_status"
+	metaTargetStatus    = "target_status"
 )
 
 // note-only finding metadata fields (REQ-F-002's required finding metadata).
@@ -209,4 +213,53 @@ func findingMetadata(f gateresult.Finding) map[string]interface{} {
 // validated bounded text.
 func summaryFrom(gate, summary string) string {
 	return strings.TrimSpace(fmt.Sprintf("[%s] %s", gate, summary))
+}
+
+// RunSummaryMeta describes a previously persisted gate_summary note's metadata
+// for idempotent replay detection and checkout identity lookup.
+type RunSummaryMeta struct {
+	RunID           string
+	OperationDigest string
+	Gate            string
+	OutcomeKey      string
+	SourceStatus    string
+	TargetStatus    string
+	EvidenceRoot    string
+}
+
+// FindRunSummaryNote scans entity review notes for a gate_summary note belonging
+// to runID and returns its decoded provenance metadata.
+func FindRunSummaryNote(notes []*models.EntityNote, runID string) (*RunSummaryMeta, bool, error) {
+	for _, note := range notes {
+		if note == nil || note.NoteType != models.NoteType(noteTypeReview) || note.Metadata == nil {
+			continue
+		}
+		var meta map[string]interface{}
+		if err := json.Unmarshal([]byte(*note.Metadata), &meta); err != nil {
+			continue
+		}
+		rid, _ := meta[metaRunID].(string)
+		if rid != runID {
+			continue
+		}
+		kind, _ := meta[metaRecordKind].(string)
+		if kind != "" && kind != kindGateSummary {
+			continue
+		}
+		digest, _ := meta[metaOperationDigest].(string)
+		if digest == "" {
+			return nil, false, fmt.Errorf("gatepersist: persisted summary note for run %q is missing operation_digest", runID)
+		}
+		out := &RunSummaryMeta{
+			RunID:           rid,
+			OperationDigest: digest,
+		}
+		out.Gate, _ = meta[metaGate].(string)
+		out.OutcomeKey, _ = meta[metaOutcomeKey].(string)
+		out.SourceStatus, _ = meta[metaSourceStatus].(string)
+		out.TargetStatus, _ = meta[metaTargetStatus].(string)
+		out.EvidenceRoot, _ = meta[metaEvidenceRoot].(string)
+		return out, true, nil
+	}
+	return nil, false, nil
 }

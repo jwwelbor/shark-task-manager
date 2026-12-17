@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 )
@@ -101,31 +100,20 @@ func verifyB116LiveGateReplay(t *testing.T, f b116CLIFixture, db *sql.DB, runID,
 	require.NoError(t, db.QueryRow(`SELECT coalesce(rejection_reason,'') FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') ORDER BY id DESC LIMIT 1`).Scan(&reason))
 	require.Contains(t, reason, "repair child")
 	require.Contains(t, reason, "gatepersist:sub=")
-	runDir := filepath.Join(f.project, ".shark", "runs", runID)
-	accepted, err := os.ReadFile(filepath.Join(runDir, "result.json"))
-	require.NoError(t, err)
-	require.Equal(t, envelope, string(accepted))
-	state, exists, err := gaterun.LoadOperationState(runDir)
-	require.NoError(t, err)
-	require.True(t, exists)
-	require.Equal(t, gaterun.PersistenceStateTransitioned, state.PersistenceState)
-	require.Equal(t, gaterun.RetirementRetired, state.RetirementState)
+	var meta string
+	require.NoError(t, db.QueryRow(`SELECT coalesce(metadata,'') FROM entity_notes WHERE entity_type='task' AND note_type='review' ORDER BY id DESC LIMIT 1`).Scan(&meta))
+	require.Contains(t, meta, runID)
 	var active int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM entity_claims WHERE entity_key IN ('T-E01-F01-001','E01-F01-001')`).Scan(&active))
 	require.Zero(t, active)
+
+	// Replay the same envelope and run_id via --apply-result: idempotent no-op.
+	resultFile := filepath.Join(t.TempDir(), "envelope.json")
+	require.NoError(t, os.WriteFile(resultFile, []byte(envelope), 0600))
 	f.shark(t, "claim", "T-E01-F01-001", "--session", "resume-session")
-	f.shark(t, "run", "E01-F01-001", "--resume-run", runID, "--session", "resume-session")
+	f.shark(t, "run", "E01-F01-001", "--apply-result", resultFile, "--run-id", runID, "--session", "resume-session")
 	require.NoError(t, db.QueryRow(query).Scan(&count))
 	require.Equal(t, before+1, count, "replay must not repeat task rework")
-	after, exists, err := gaterun.LoadOperationState(runDir)
-	require.NoError(t, err)
-	require.True(t, exists)
-	require.Equal(t, state.CompletedSuboperationIDs, after.CompletedSuboperationIDs)
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM entity_claims WHERE entity_key IN ('T-E01-F01-001','E01-F01-001')`).Scan(&active))
-	require.Zero(t, active, "replay releases its authorized session")
-	retained, err := os.ReadFile(filepath.Join(runDir, "result.json"))
-	require.NoError(t, err)
-	require.Equal(t, accepted, retained)
 	requireB116CLIStatus(t, f, "E01-F01-001", "development")
 	requireB116CLIStatus(t, f, "E01-F01-002", "draft")
 }

@@ -14,7 +14,6 @@ func validateRunModes(cmd *cobra.Command) error {
 		name, value string
 		active      bool
 	}{
-		{"resume-run", runResumeID, cmd.Flags().Changed("resume-run") || runResumeID != ""},
 		{"apply-result", runApplyResultPath, cmd.Flags().Changed("apply-result") || runApplyResultPath != ""},
 	}
 	count := 0

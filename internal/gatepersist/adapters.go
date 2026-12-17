@@ -2,6 +2,7 @@ package gatepersist
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -54,6 +55,13 @@ func (v *WorkflowStatusValidator) NormalizeStatus(entityType models.EntityType, 
 // ResolveReworkOutcome implements ReworkRouteResolver.
 func (v *WorkflowStatusValidator) ResolveReworkOutcome(entityType models.EntityType, fromStatus, outcomeKey string) (string, error) {
 	return v.workflowSvc.ForLevel(string(entityType)).ResolveReworkOutcome(fromStatus, outcomeKey)
+}
+
+// StatusTxTransitioner is the transactional transition method every typed
+// entity service exposes, returning post-commit callbacks (e.g. FTS5 indexing)
+// so no *sql.DB work runs inside tx.
+type StatusTxTransitioner interface {
+	TransitionStatusWithTx(ctx context.Context, tx *sql.Tx, key, targetStatus string, opts services.TransitionOptions) (*services.TransitionResult, []func(), error)
 }
 
 // StatusTransitioner is the transition method every typed entity service
@@ -153,6 +161,34 @@ func (t *EntityServiceTransitioner) TransitionReviewRework(ctx context.Context, 
 	return result.FromStatus, result.Transitioned, nil
 }
 
+// TransitionReviewReworkWithTx implements RoutedReworkTxTransitioner inside tx.
+func (t *EntityServiceTransitioner) TransitionReviewReworkWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, outcomeKey, targetAssertion, reason, agent string, parent services.ParentLeaseAuthority) (string, bool, []func(), error) {
+	if tx == nil {
+		return "", false, nil, fmt.Errorf("gatepersist: transaction is required for review rework")
+	}
+	var result *services.TransitionResult
+	var postCommit []func()
+	var err error
+	switch entityType {
+	case models.EntityTypeTask:
+		if t.taskSvc == nil || t.leaseCheck == nil {
+			return "", false, nil, fmt.Errorf("gatepersist: task review rework dependencies are not configured")
+		}
+		result, postCommit, err = t.taskSvc.TransitionReviewReworkWithTx(ctx, tx, entityKey, outcomeKey, targetAssertion, reason, agent, parent, t.leaseCheck)
+	case models.EntityTypeFeature:
+		if t.featureSvc == nil || t.leaseCheck == nil {
+			return "", false, nil, fmt.Errorf("gatepersist: feature review rework dependencies are not configured")
+		}
+		result, postCommit, err = t.featureSvc.TransitionReviewReworkWithTx(ctx, tx, entityKey, outcomeKey, targetAssertion, reason, agent, parent, t.leaseCheck)
+	default:
+		return "", false, nil, fmt.Errorf("gatepersist: review rework is not supported for %s targets", entityType)
+	}
+	if err != nil {
+		return "", false, nil, err
+	}
+	return result.FromStatus, result.Transitioned, postCommit, nil
+}
+
 // CurrentStatus implements StatusReader, reusing the same registry lookup
 // Transition uses. EntityServiceTransitioner therefore satisfies both
 // Transitioner and StatusReader, so callers can wire one instance to both
@@ -180,6 +216,25 @@ func (t *EntityServiceTransitioner) CurrentStatus(ctx context.Context, entityTyp
 	return t.workflowSvc.ForLevel(string(entityType)).NormalizeStatus(entity.GetStatus()), nil
 }
 
+// CurrentStatusWithTx implements StatusTxReader inside tx.
+func (t *EntityServiceTransitioner) CurrentStatusWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey string) (string, error) {
+	if tx == nil {
+		return "", fmt.Errorf("gatepersist: transaction is required")
+	}
+	repo, err := t.registry.GetRepository(entityType)
+	if err != nil {
+		return "", fmt.Errorf("gatepersist: resolve repository for %s: %w", entityType, err)
+	}
+	if txRepo, ok := repo.(services.EntityTxRepository); ok {
+		entity, err := txRepo.GetByKeyTx(ctx, tx, entityKey)
+		if err != nil {
+			return "", fmt.Errorf("gatepersist: get %s %s: %w", entityType, entityKey, err)
+		}
+		return t.workflowSvc.ForLevel(string(entityType)).NormalizeStatus(entity.GetStatus()), nil
+	}
+	return t.CurrentStatus(ctx, entityType, entityKey)
+}
+
 // ResolveEntityID implements IdentityResolver, reusing the same registry
 // lookup CurrentStatus/Transition use. Returning the resolved entity's raw
 // database ID (rather than its key) makes this the authoritative "same
@@ -198,6 +253,25 @@ func (t *EntityServiceTransitioner) ResolveEntityID(ctx context.Context, entityT
 	return entity.GetID(), nil
 }
 
+// ResolveEntityIDWithTx implements IdentityTxResolver inside tx.
+func (t *EntityServiceTransitioner) ResolveEntityIDWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey string) (int64, error) {
+	if tx == nil {
+		return 0, fmt.Errorf("gatepersist: transaction is required")
+	}
+	repo, err := t.registry.GetRepository(entityType)
+	if err != nil {
+		return 0, fmt.Errorf("gatepersist: resolve repository for %s: %w", entityType, err)
+	}
+	if txRepo, ok := repo.(services.EntityTxRepository); ok {
+		entity, err := txRepo.GetByKeyTx(ctx, tx, entityKey)
+		if err != nil {
+			return 0, fmt.Errorf("gatepersist: get %s %s: %w", entityType, entityKey, err)
+		}
+		return entity.GetID(), nil
+	}
+	return t.ResolveEntityID(ctx, entityType, entityKey)
+}
+
 // Transition implements Transitioner. guard's SessionID/FromStatus/Outcome
 // are wired into services.TransitionOptions alongside GuardAdvance: true, so
 // EntityService's advance_guard replay/CAS protection engages for this
@@ -212,23 +286,42 @@ func (t *EntityServiceTransitioner) ResolveEntityID(ctx context.Context, entityT
 // rework_outcomes route and verifies parent authority in the child transaction.
 // This ordinary transition path cannot reopen a terminal target.
 func (t *EntityServiceTransitioner) Transition(ctx context.Context, entityType models.EntityType, entityKey, targetStatus, reason, agent string, guard TransitionGuard) (string, bool, error) {
-	opts := services.TransitionOptions{
+	opts := transitionOptionsForGuard(reason, agent, guard)
+	result, err := t.applyTransition(ctx, entityType, entityKey, targetStatus, opts)
+	if err != nil {
+		return "", false, err
+	}
+	return result.FromStatus, result.Transitioned, nil
+}
+
+// TransitionWithTx implements TransitionerTx inside tx, enforcing unconditional
+// CAS via ExpectedSource and returning post-commit callbacks.
+func (t *EntityServiceTransitioner) TransitionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, targetStatus, reason, agent string, guard TransitionGuard) (string, bool, []func(), error) {
+	if tx == nil {
+		return "", false, nil, fmt.Errorf("gatepersist: transaction is required")
+	}
+	opts := transitionOptionsForGuard(reason, agent, guard)
+	result, postCommit, err := t.applyTransitionWithTx(ctx, tx, entityType, entityKey, targetStatus, opts)
+	if err != nil {
+		return "", false, nil, err
+	}
+	return result.FromStatus, result.Transitioned, postCommit, nil
+}
+
+func transitionOptionsForGuard(reason, agent string, guard TransitionGuard) services.TransitionOptions {
+	return services.TransitionOptions{
 		GateAdmissionVerified: guard.AdmissionVerified,
 		Reason:                reason,
 		Agent:                 agent,
 		SessionID:             guard.SessionID,
 		FromStatus:            guard.FromStatus,
+		ExpectedSource:        guard.FromStatus,
 		Outcome:               guard.Outcome,
 		GuardAdvance:          true,
 		ResearchRoot:          guard.ResearchRoot,
 		VerifyResearchSource:  true,
 		SuppressRejectionNote: true,
 	}
-	result, err := t.applyTransition(ctx, entityType, entityKey, targetStatus, opts)
-	if err != nil {
-		return "", false, err
-	}
-	return result.FromStatus, result.Transitioned, nil
 }
 
 // applyTransition dispatches to the entity's typed service when one is
@@ -244,4 +337,25 @@ func (t *EntityServiceTransitioner) applyTransition(ctx context.Context, entityT
 		return nil, fmt.Errorf("gatepersist: resolve repository for %s: %w", entityType, err)
 	}
 	return t.entitySvc.ForLevel(string(entityType)).TransitionStatus(ctx, repo, entityType, entityKey, targetStatus, opts, services.SimpleTransitionFeatures(), nil)
+}
+
+func (t *EntityServiceTransitioner) applyTransitionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, targetStatus string, opts services.TransitionOptions) (*services.TransitionResult, []func(), error) {
+	if t.typed != nil {
+		if svc := t.typed(entityType); svc != nil {
+			if txSvc, ok := svc.(StatusTxTransitioner); ok {
+				return txSvc.TransitionStatusWithTx(ctx, tx, entityKey, targetStatus, opts)
+			}
+		}
+	}
+	repo, err := t.registry.GetRepository(entityType)
+	if err != nil {
+		return nil, nil, fmt.Errorf("gatepersist: resolve repository for %s: %w", entityType, err)
+	}
+	features := services.SimpleTransitionFeatures()
+	features.ResolveOrchestratorAction = false
+	result, err := t.entitySvc.ForLevel(string(entityType)).TransitionStatusWithTx(ctx, tx, repo, entityType, entityKey, targetStatus, opts, features, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return result, nil, nil
 }

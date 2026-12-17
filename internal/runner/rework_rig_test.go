@@ -169,7 +169,7 @@ func newCustomBugReworkRig(t *testing.T, bugYAML, start string) *reworkRig {
 
 func (rig *reworkRig) build() {
 	transitioner := reworkTransitioner{embeddedTransitioner{fakeTransitioner: rig.items, workflowSvc: rig.service}, rig}
-	coordinator := gatepersist.NewCoordinator(rig.notes, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := gatepersist.NewCoordinator(rig.notes, rig.notes, fakeHistoryReader{},
 		embeddedStatusValidator{workflowSvc: rig.service}, transitioner, transitioner, rig.lease, transitioner)
 	dispatcher := &MockDispatcher{DispatchFunc: rig.dispatch}
 	ctrl, err := NewRunController(RunControllerDeps{

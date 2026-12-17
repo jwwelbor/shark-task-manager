@@ -152,8 +152,9 @@ func b116StructuredWith(t *testing.T, rework *b116Rework, outcome string, role g
 		outcomes:       map[string]string{"pass": "completed", outcome: "todo"},
 	}
 	gate := &b116Gate{e2eGateTransitioner: shared}
+	notes := &fakeNoteWriter{}
 	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+		notes, notes, fakeHistoryReader{},
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "completed": true}},
 		shared, shared, gate, shared,
 	)

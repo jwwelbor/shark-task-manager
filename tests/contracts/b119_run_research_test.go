@@ -193,9 +193,11 @@ func (c b119CLI) launchCWD(t *testing.T) string {
 	return strings.TrimSpace(string(data))
 }
 
-func (c b119CLI) resume(t *testing.T, key, runID, session string) ([]byte, string, error) {
+func readB119Artifact(t *testing.T, dir, file string) string {
 	t.Helper()
-	return c.command(t, "run", key, "--resume-run="+runID, "--session="+session)
+	data, err := os.ReadFile(filepath.Join(dir, file))
+	require.NoError(t, err)
+	return string(data)
 }
 
 func requireTransition(t *testing.T, data []byte, transitioned bool) {

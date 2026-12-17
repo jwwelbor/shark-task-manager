@@ -176,37 +176,3 @@ func TestRunApplyResult_NoActiveClaimProducesZeroWrites(t *testing.T) {
 		t.Fatalf("error = %v, want an authorization failure (proves the envelope file was never read and no coordinator call was made)", err)
 	}
 }
-
-// TestRunResumeRun_MismatchedSessionProducesZeroWrites mirrors the
-// --apply-result coverage above for --resume-run: authorization must run
-// (and fail closed) before resolveResumeStatusAndDecision, and long before
-// either resumeGateIngestIfConfigured or
-// resumeGateIngestForUninitializedState ever construct a
-// gatepersist.Coordinator.
-func TestRunResumeRun_MismatchedSessionProducesZeroWrites(t *testing.T) {
-	origResumeID, origSession := runResumeID, runSession
-	t.Cleanup(func() {
-		runResumeID = origResumeID
-		runSession = origSession
-	})
-
-	runResumeID = "run-session-auth-3"
-	runSession = "attacker-supplied-session"
-
-	withRunClaimSvcOverride(t, &mockRunClaimService{
-		getClaim: &models.EntityClaim{
-			EntityType:    "task",
-			EntityKey:     "E01-F01-001",
-			SessionID:     "the-real-owning-session",
-			LastHeartbeat: time.Now().UTC(),
-		},
-	})
-
-	err := runResumeRun(context.Background(), "task", "E01-F01-001")
-	if err == nil {
-		t.Fatal("runResumeRun with a mismatched session: want error, got nil")
-	}
-	if !strings.Contains(err.Error(), "authorization failed") {
-		t.Fatalf("error = %v, want an authorization failure (proves the run directory was never read and no coordinator call was made)", err)
-	}
-}

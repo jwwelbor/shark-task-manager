@@ -25,7 +25,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
@@ -129,35 +128,33 @@ func IngestSelectedGateResult(ctx context.Context, req GateIngestRequest, sel Re
 }
 
 func resolveSelectedEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection) (string, error) {
-	runDir, err := gaterun.RunDir(req.ProjectRoot, req.RunID)
-	if err != nil {
-		return "", fmt.Errorf("resolve run directory: %w", err)
+	if err := gaterun.ValidateRunID(req.RunID); err != nil {
+		return "", fmt.Errorf("validate run id %q: %w", req.RunID, err)
 	}
-	identity, exists, err := gaterun.ReadIdentity(runDir)
-	if err != nil {
-		return "", fmt.Errorf("read run identity for %s: %w", req.RunID, err)
-	}
-	if exists {
-		return verifyReplayEvidenceRoot(ctx, req, sel, identity)
-	}
-	_, accepted, err := gaterun.ReadResult(runDir)
-	if err != nil {
-		return "", fmt.Errorf("read accepted result for %s: %w", req.RunID, err)
-	}
-	if accepted && sel.Gated && req.WorkingDir != "" {
-		return "", fmt.Errorf("run %s has a durable result but no durable identity binding", req.RunID)
+	if req.Coordinator != nil && req.Coordinator.NoteReader != nil {
+		notes, err := req.Coordinator.NoteReader.ListNotes(ctx, req.EntityType, req.EntityKey, []string{"review"})
+		if err != nil {
+			return "", fmt.Errorf("read review notes for %s: %w", req.RunID, err)
+		}
+		summary, exists, err := gatepersist.FindRunSummaryNote(notes, req.RunID)
+		if err != nil {
+			return "", fmt.Errorf("read run summary for %s: %w", req.RunID, err)
+		}
+		if exists {
+			return verifyReplayEvidenceRoot(ctx, req, sel, summary.EvidenceRoot)
+		}
 	}
 	return freshEvidenceRoot(ctx, req, sel)
 }
 
-func verifyReplayEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection, identity *gaterun.RunIdentity) (string, error) {
+func verifyReplayEvidenceRoot(ctx context.Context, req GateIngestRequest, sel ResearchSelection, storedEvidenceRoot string) (string, error) {
 	if sel.ResearchRoot != "" {
-		return matchExplicitEvidenceRoot(req, sel.ResearchRoot, identity.EvidenceRoot)
+		return matchExplicitEvidenceRoot(req, sel.ResearchRoot, storedEvidenceRoot)
 	}
-	if req.WorkingDir == "" || (!sel.Gated && identity.EvidenceRoot == "") {
-		return identity.EvidenceRoot, nil
+	if req.WorkingDir == "" || (!sel.Gated && storedEvidenceRoot == "") {
+		return storedEvidenceRoot, nil
 	}
-	return matchWorkingDirEvidenceRoot(ctx, req, identity.EvidenceRoot)
+	return matchWorkingDirEvidenceRoot(ctx, req, storedEvidenceRoot)
 }
 
 func matchExplicitEvidenceRoot(req GateIngestRequest, selected, stored string) (string, error) {
@@ -263,12 +260,31 @@ func IngestGateResult(ctx context.Context, req GateIngestRequest) (*GateIngestRe
 	}); ok {
 		persisted.ToStatus = normalizer.NormalizeStatus(req.EntityType, persisted.ToStatus)
 	}
-	out := &GateIngestResult{Result: persisted, OutcomeKey: env.RecommendedOutcome, Role: role}
-	if state, exists, stateErr := gaterun.LoadOperationState(roots.runDir); stateErr == nil && exists {
-		projection := gaterun.ProjectStatus(state, time.Now())
-		out.Status = &projection
+	out := &GateIngestResult{
+		Result:     persisted,
+		OutcomeKey: env.RecommendedOutcome,
+		Role:       role,
+		Status:     projectGateStatus(req, persisted),
 	}
 	return out, nil
+}
+
+func projectGateStatus(req GateIngestRequest, persisted *gatepersist.Result) *gaterun.StatusProjection {
+	retState := gaterun.RetirementPending
+	if req.RetirementConfirmed {
+		retState = gaterun.RetirementRetired
+	}
+	pState := gaterun.PersistenceStateComplete
+	if persisted.TransitionApplied {
+		pState = gaterun.PersistenceStateTransitioned
+	}
+	return &gaterun.StatusProjection{
+		RunID:            req.RunID,
+		EntityKey:        req.EntityKey,
+		PersistenceState: pState,
+		RetirementState:  retState,
+		CompletedCount:   len(persisted.CompletedSuboperations),
+	}
 }
 
 // marshalEvidence encodes the outer envelope's common EvidenceRef collection

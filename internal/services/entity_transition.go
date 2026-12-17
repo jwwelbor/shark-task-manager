@@ -147,6 +147,7 @@ func (s *EntityService) transitionStatus(
 	parent *ParentLeaseAuthority,
 	leaseVerifier ParentLeaseTxVerifier,
 ) (*TransitionResult, error) {
+	repo = wrapEntityRepoWithTx(repo, tx)
 	// Step 1: Get entity
 	entity, err := loadTransitionEntity(ctx, repo, entityType, key)
 	if err != nil {
@@ -304,7 +305,7 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 		}
 		t.target = target
 	}
-	if err := s.validateTransitionEvidence(ctx, t.entityType, t.key, t.entity, t.source, t.target, t.opts); err != nil {
+	if err := s.validateTransitionEvidenceWithTx(ctx, t.tx, t.entityType, t.key, t.entity, t.source, t.target, t.opts); err != nil {
 		return err
 	}
 	// Step 5: Enforce reason for forced transitions

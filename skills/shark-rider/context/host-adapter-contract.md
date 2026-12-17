@@ -55,7 +55,7 @@ The parent owns the lease for the entire worker lifecycle (claim -> supervisor h
 - **`gate_result_v1`:** write the raw `kind: final` envelope to a file and invoke:
   `shark run <entity-key> --apply-result <path> --run-id <run-id> --session <session-id>`
   It validates against `outcome_roles`, persists notes/kickbacks/transition atomically, and releases the lease automatically when `to_status` is terminal (call `shark release` afterward either way; release is idempotent).
-- **Interrupted ingestion:** re-run `shark run <entity-key> --resume-run <run-id> --session <session-id>` (no new result bytes).
+- **Interrupted ingestion:** re-run `shark run <entity-key> --apply-result <result-file> --run-id <run-id> --session <session-id>` with the same result bytes (idempotent replay; conflicting payloads fail closed).
 
 ## Terminal worker policy & Resume
 

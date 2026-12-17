@@ -186,7 +186,7 @@ func b106O8GateController(t *testing.T, key, workerReply string) (*RunController
 	}
 	notes := &fakeNoteWriter{}
 	lease := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{},
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "completed": true, "in_review": true}},
 		transitioner, transitioner, lease, transitioner)
 	providerOutput, err := json.Marshal(map[string]any{
@@ -239,7 +239,7 @@ func b106InvalidGate(t *testing.T, worker string, providerError bool) {
 	shared := &e2eGateTransitioner{status: map[string]string{key: "todo"}, resultContract: "gate_result_v1", outcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess}, outcomes: map[string]string{"pass": "in_review"}, transitionErr: errAssertLegacyTransitionNotCalled}
 	notes := &fakeNoteWriter{}
 	lease := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}}, shared, shared, lease, shared)
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}}, shared, shared, lease, shared)
 	subtype := "success"
 	if providerError {
 		subtype = "error"
@@ -293,7 +293,7 @@ func TestB106_O2_UnconfiguredGateOutcomesDoNotLeak(t *testing.T) {
 			shared := &e2eGateTransitioner{status: map[string]string{key: "todo"}, resultContract: "gate_result_v1", outcomeRoles: tc.roles, outcomes: tc.outcomes}
 			notes := &fakeNoteWriter{}
 			lease := &fakeLeaseReleaser{}
-			coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{},
+			coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{},
 				fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}}, shared, shared, lease, shared)
 			worker := `{"kind":"final","recommended_outcome":"private-worker-marker","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`
 			encoded, err := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": worker})
@@ -383,7 +383,7 @@ func (w *b106FailingNoteWriter) AddNoteWithMetadata(context.Context, models.Enti
 func TestB106_A4_A6_BugGateTextTranscript(t *testing.T) {
 	key := "B001"
 	shared := &e2eGateTransitioner{status: map[string]string{key: "todo"}, resultContract: "gate_result_v1", outcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess}, outcomes: map[string]string{"pass": "in_review"}, transitionErr: errAssertLegacyTransitionNotCalled}
-	coordinator := gatepersist.NewCoordinator(&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}}, shared, shared, &fakeLeaseReleaser{}, shared)
+	coordinator := newSharedNoteCoordinator(fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}}, shared, shared, &fakeLeaseReleaser{}, shared)
 	reply := `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"all checks passed"}}`
 	actions := &MockActionService{GetStatusActionPopulatedFunc: func(_ context.Context, status string, _ map[string]string) (*config.PopulatedAction, error) {
 		if status != "todo" {

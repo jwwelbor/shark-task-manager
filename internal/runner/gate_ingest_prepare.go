@@ -12,7 +12,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
-type gateRoots struct{ runDir, evidenceRoot string }
+type gateRoots struct{ evidenceRoot string }
 
 func decodeGateEnvelope(req GateIngestRequest) (*workercontrol.Envelope, *gateresult.GateResult, error) {
 	if req.Coordinator == nil {
@@ -79,12 +79,10 @@ func bugEvidenceGate(gate string) bool {
 }
 
 func resolveGateRoots(_ context.Context, req GateIngestRequest) (gateRoots, error) {
-	var roots gateRoots
-	var err error
-	roots.runDir, err = gaterun.RunDir(req.ProjectRoot, req.RunID)
-	if err != nil {
-		return roots, fmt.Errorf("gate ingestion: resolve run directory: %w", err)
+	if err := gaterun.ValidateRunID(req.RunID); err != nil {
+		return gateRoots{}, fmt.Errorf("gate ingestion: validate run id: %w", err)
 	}
+	var roots gateRoots
 	if req.EntityType != models.EntityTypeBug {
 		roots.evidenceRoot = req.EvidenceRoot
 	}
@@ -93,8 +91,8 @@ func resolveGateRoots(_ context.Context, req GateIngestRequest) (gateRoots, erro
 
 func persistGateEnvelope(ctx context.Context, req GateIngestRequest, env *workercontrol.Envelope, result *gateresult.GateResult, role gateresult.OutcomeRole, target string, roots gateRoots, evidence []byte) (*gatepersist.Result, error) {
 	persisted, err := req.Coordinator.Persist(ctx, gatepersist.Request{
-		RunDir: roots.runDir, EvidenceRoot: roots.evidenceRoot,
-		RunID: req.RunID, EntityKey: req.EntityKey, EntityType: req.EntityType, SourceStatus: req.SourceStatus, Gate: req.Gate, Session: req.Session,
+		EvidenceRoot: roots.evidenceRoot,
+		RunID:        req.RunID, EntityKey: req.EntityKey, EntityType: req.EntityType, SourceStatus: req.SourceStatus, Gate: req.Gate, Session: req.Session,
 		EnvelopeJSON: req.EnvelopeBytes, Result: result, Role: role, OutcomeKey: env.RecommendedOutcome, Evidence: evidence, TargetStatus: target,
 		RetirementConfirmed: req.RetirementConfirmed, RunConcluded: req.RunConcluded, ParentObservationInjected: req.ParentObservationInjected,
 	})

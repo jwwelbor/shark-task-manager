@@ -28,7 +28,7 @@ func TestB116_C3_NonHoldSelfRouteRetainsLeaseAndOperations(t *testing.T) {
 			base := &e2eGateTransitioner{status: map[string]string{key: "todo", "E01-F01-002": "in_review"}, resultContract: "gate_result_v1", outcomeRoles: map[string]gateresult.OutcomeRole{tc.outcome: tc.role, "pass": gateresult.RoleSuccess}, outcomes: map[string]string{tc.outcome: "todo", "pass": "completed"}}
 			store := &b116DistinctTransitioner{e2eGateTransitioner: base}
 			lease, notes, rework := &b116IdempotentLease{}, &fakeNoteWriter{}, &b116PayloadRework{}
-			coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true, "completed": true}}, store, store, lease, store)
+			coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true, "completed": true}}, store, store, lease, store)
 			coordinator.ReworkRoutes, coordinator.QuestionBlocker, coordinator.RoutedRework = rework, rework, rework
 			calls := 0
 			dispatcher := &MockDispatcher{DispatchFunc: func(_ context.Context, input DispatchInput) (*DispatchResult, error) {

@@ -17,11 +17,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
-// The fakes below are local, minimal implementations of
-// runner.EntityTransitioner and gatepersist's injected interfaces, built for
-// exercising applyResultIngest/runner.IngestGateResult without a database
-// (the CLI-tests golden rule: never a real database in a CLI-command test —
-// see .claude/rules/testing/cli-tests.md).
+// The fakes below exercise applyResultIngest/runner.IngestGateResult without a database.
 
 type fakeParityTransitioner struct {
 	status         map[string]string
@@ -45,17 +41,27 @@ func (t *fakeParityTransitioner) TransitionStatus(_ context.Context, key string,
 	return &services.TransitionResult{FromStatus: from, ToStatus: targetStatus, Transitioned: from != targetStatus}, nil
 }
 
-type fakeParityNoteWriter struct{ count int }
-
-func (f *fakeParityNoteWriter) AddNoteWithMetadata(context.Context, models.EntityType, string, string, string, string, string) (*models.EntityNote, error) {
-	f.count++
-	return &models.EntityNote{}, nil
+type fakeParityNoteWriter struct {
+	count int
+	notes []*models.EntityNote
 }
 
-type fakeParityNoteReader struct{}
+func (f *fakeParityNoteWriter) AddNoteWithMetadata(_ context.Context, entityType models.EntityType, _ string, noteType, content, _ string, metadata string) (*models.EntityNote, error) {
+	f.count++
+	meta := metadata
+	note := &models.EntityNote{EntityType: entityType, NoteType: models.NoteType(noteType), Content: content, Metadata: &meta}
+	f.notes = append(f.notes, note)
+	return note, nil
+}
 
-func (fakeParityNoteReader) ListNotes(context.Context, models.EntityType, string, []string) ([]*models.EntityNote, error) {
-	return nil, nil
+func (f *fakeParityNoteWriter) ListNotes(_ context.Context, entityType models.EntityType, _ string, _ []string) ([]*models.EntityNote, error) {
+	var out []*models.EntityNote
+	for _, n := range f.notes {
+		if n.EntityType == entityType {
+			out = append(out, n)
+		}
+	}
+	return out, nil
 }
 
 type fakeParityHistoryReader struct{}
@@ -196,7 +202,7 @@ func TestApplyResultIngest_MalformedEnvelopeFailsClosedSameAsCore(t *testing.T) 
 
 	_, coreErr := runner.IngestGateResult(context.Background(), runner.GateIngestRequest{
 		EnvelopeBytes: malformed,
-		Coordinator:   gatepersist.NewCoordinator(&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{}, fakeParityStatusValidator{}, &fakeParityTransition{status: map[string]string{}}, &fakeParityTransition{status: map[string]string{}}, fakeParityLeaseReleaser{}, &fakeParityTransition{status: map[string]string{}}),
+		Coordinator:   newParityCoordinator(entityKey),
 		ProjectRoot:   t.TempDir(),
 		RunID:         "run-parity1234567890abcdef1234567891",
 		EntityKey:     entityKey,
@@ -213,7 +219,7 @@ func TestApplyResultIngest_MalformedEnvelopeFailsClosedSameAsCore(t *testing.T) 
 
 	_, riderErr := applyResultIngest(context.Background(), applyResultDeps{
 		Transitioner: &fakeParityTransitioner{status: map[string]string{entityKey: "todo"}, outcomes: map[string]string{"pass": "in_review"}},
-		Coordinator:  gatepersist.NewCoordinator(&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{}, fakeParityStatusValidator{}, &fakeParityTransition{status: map[string]string{}}, &fakeParityTransition{status: map[string]string{}}, fakeParityLeaseReleaser{}, &fakeParityTransition{status: map[string]string{}}),
+		Coordinator:  newParityCoordinator(entityKey),
 		ProjectRoot:  t.TempDir(),
 		RunID:        "run-parity1234567890abcdef1234567891",
 		EntityType:   "task",
@@ -268,10 +274,8 @@ func TestApplyResultIngest_ConflictingReplayFailsClosedSameAsCore(t *testing.T) 
 // entity at todo.
 func newParityCoordinator(entityKey string) *gatepersist.Coordinator {
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "todo"}}
-	return gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, fakeParityLeaseReleaser{}, transition,
-	)
+	notes := &fakeParityNoteWriter{}
+	return gatepersist.NewCoordinator(notes, notes, fakeParityHistoryReader{}, fakeParityStatusValidator{}, transition, transition, fakeParityLeaseReleaser{}, transition)
 }
 
 // assertParityResults compares the normalized results of the core and Rider
@@ -334,10 +338,8 @@ func TestApplyResultIngest_ReleasesLeaseOnTerminalOutcome(t *testing.T) {
 
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "in_review"}}
 	releaser := &trackingLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	notes := &fakeParityNoteWriter{}
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeParityHistoryReader{}, fakeParityStatusValidator{}, transition, transition, releaser, transition)
 
 	result, err := applyResultIngest(context.Background(), applyResultDeps{
 		Transitioner: &fakeParityTransitioner{status: map[string]string{entityKey: "in_review"}, outcomes: outcomes},
@@ -371,10 +373,8 @@ func TestApplyResultIngest_DoesNotReleaseLeaseOnNonTerminalOutcome(t *testing.T)
 
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "code_review"}}
 	releaser := &trackingLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	notes := &fakeParityNoteWriter{}
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeParityHistoryReader{}, fakeParityStatusValidator{}, transition, transition, releaser, transition)
 
 	result, err := applyResultIngest(context.Background(), applyResultDeps{
 		Transitioner: &fakeParityTransitioner{status: map[string]string{entityKey: "code_review"}, outcomes: outcomes},
@@ -424,10 +424,8 @@ func TestApplyResultIngest_NonTaskEntityTerminalStatusReleasesLease(t *testing.T
 
 	transition := &fakeParityTransition{status: map[string]string{entityKey: "in_progress"}}
 	releaser := &trackingLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{},
-		fakeParityStatusValidator{}, transition, transition, releaser, transition,
-	)
+	notes := &fakeParityNoteWriter{}
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeParityHistoryReader{}, fakeParityStatusValidator{}, transition, transition, releaser, transition)
 
 	result, err := applyResultIngest(context.Background(), applyResultDeps{
 		Transitioner: &fakeParityTransitioner{status: map[string]string{entityKey: "in_progress"}, outcomes: outcomes},
@@ -526,7 +524,8 @@ func TestBugReworkOutcomesUseDispatchedRoutesAndKeepParentLease(t *testing.T) {
 			}
 			transition := &fakeParityTransition{status: map[string]string{key: tc.stage}}
 			lease := &trackingLeaseReleaser{}
-			coord := gatepersist.NewCoordinator(&fakeParityNoteWriter{}, fakeParityNoteReader{}, fakeParityHistoryReader{}, fakeParityStatusValidator{}, transition, transition, lease, transition)
+			notes := &fakeParityNoteWriter{}
+			coord := gatepersist.NewCoordinator(notes, notes, fakeParityHistoryReader{}, fakeParityStatusValidator{}, transition, transition, lease, transition)
 			envelope := []byte(fmt.Sprintf(`{"kind":"final","recommended_outcome":%q,"evidence":[],"gate_result":{"schema_version":1,"summary":"rework required"}}`, tc.outcome))
 			res, err := applyResultIngest(context.Background(), applyResultDeps{
 				Transitioner: &fakeParityTransitioner{status: map[string]string{key: tc.stage}, outcomes: info.Outcomes, resultContract: info.ResultContract, outcomeRoles: info.OutcomeRoles},

@@ -109,4 +109,4 @@ Report `response.error` and stop. Do not retry blindly.
 
 ## Resuming
 
-Re-invoke `/shark-rider run {KEY}` to pick up from `shark next {KEY} --json`. For an interrupted `gate_result_v1` ingestion, pass the same `run_id` and active session to `shark run {KEY} --resume-run <run-id> --session "$SID"`.
+Re-invoke `/shark-rider run {KEY}` to pick up from `shark next {KEY} --json`. For an interrupted `gate_result_v1` ingestion, re-run `shark run {KEY} --apply-result <result-file> --run-id <run-id> --session "$SID"` with the same accepted envelope bytes.

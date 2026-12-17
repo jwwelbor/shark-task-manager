@@ -11,12 +11,11 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoutil"
 )
 
-// getByNumericKey matches features where the key ends with the numeric part
-// Example: "F11" matches "E07-F11", "E05-F11", etc.
-func (r *FeatureRepository) getByNumericKey(ctx context.Context, numericKey string) (*models.Feature, error) {
+func (r *FeatureRepository) getByNumericKeyWithExec(ctx context.Context, exec dbconn.QueryExecutor, numericKey string) (*models.Feature, error) {
 	query := `
 		SELECT id, epic_id, key, title, slug, description, status, COALESCE(status_override, 0) as status_override, progress_pct,
 		       execution_order, file_path, context_data, size, created_at, updated_at
@@ -29,7 +28,7 @@ func (r *FeatureRepository) getByNumericKey(ctx context.Context, numericKey stri
 	pattern := "%-" + numericKey
 
 	feature := &models.Feature{}
-	err := r.db.QueryRowContext(ctx, query, pattern).Scan(
+	err := exec.QueryRowContext(ctx, query, pattern).Scan(
 		&feature.ID,
 		&feature.EpicID,
 		&feature.Key,
@@ -50,9 +49,7 @@ func (r *FeatureRepository) getByNumericKey(ctx context.Context, numericKey stri
 	return feature, err
 }
 
-// getBySluggedKey matches features by parsing slugged key formats
-// Formats: "F11-slug-name", "f11-slug-name", "E07-F11-slug-name"
-func (r *FeatureRepository) getBySluggedKey(ctx context.Context, sluggedKey string) (*models.Feature, error) {
+func (r *FeatureRepository) getBySluggedKeyWithExec(ctx context.Context, exec dbconn.QueryExecutor, sluggedKey string) (*models.Feature, error) {
 	// Parse slugged key to extract numeric part and slug
 	// Possible formats:
 	// - F11-user-auth-feature
@@ -76,7 +73,7 @@ func (r *FeatureRepository) getBySluggedKey(ctx context.Context, sluggedKey stri
 		// like "E15-F11-015". Look up the parent feature instead of treating it as a slug.
 		if repoutil.IsNumeric(slugPart) {
 			featureKey := parts[0] + "-" + numericPart // e.g., "E15-F11"
-			return r.getByExactKey(ctx, featureKey)
+			return r.getByExactKeyWithExec(ctx, exec, featureKey)
 		}
 	} else if strings.HasPrefix(parts[0], "F") {
 		// Format: F11-slug-name
@@ -104,7 +101,7 @@ func (r *FeatureRepository) getBySluggedKey(ctx context.Context, sluggedKey stri
 	slugLower := strings.ToLower(slugPart)
 
 	feature := &models.Feature{}
-	err := r.db.QueryRowContext(ctx, query, pattern, slugLower).Scan(featureScanTargets(feature)...)
+	err := exec.QueryRowContext(ctx, query, pattern, slugLower).Scan(featureScanTargets(feature)...)
 
 	return feature, err
 }

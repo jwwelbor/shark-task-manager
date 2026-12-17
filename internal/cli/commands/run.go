@@ -24,7 +24,6 @@ var (
 	runVerbose  bool
 	runWorkDir  string
 	runWorktree bool
-	runResumeID string
 	runSession  string
 )
 
@@ -143,16 +142,7 @@ Examples:
   shark run E07-F01-001 --worktree   # Run agent in an isolated git worktree
 
 Research gates read the worker's report from the checkout the worker used
-(--workdir or --worktree) for non-bug entities too. If an accepted result
-cannot apply its transition, an automatically created worktree is kept and
-the entity key, per-stage run ID and checkout path are printed. Claim the
-reported entity to obtain a new active session, then run:
-
-  shark run <entity-key> --resume-run=<stage-run-id> --session=<active-session-id>
-
-The resume uses the checkout recorded in the run, so --workdir is rejected
-with --resume-run for non-bug entities. After the transition applies, only
-the checkout Shark created is removed; a --workdir you selected is untouched.`,
+(--workdir or --worktree) for non-bug entities too.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runRun,
 }
@@ -178,8 +168,7 @@ func init() {
 		"",
 		"Override the resolved harness model; wins over the active claim and SHARK_HARNESS_MODEL",
 	)
-	runCmd.Flags().StringVar(&runResumeID, "resume-run", "", "Resume an existing GateResult run using its stored result and an active session. Applies a pending transition or verifies an applied one without launching a worker. For a gate_result_v1 stage dispatched by the core runner, the run_id to pass is the PER-STAGE id from that stage's status output (GateStatus.run_id / applyResultOutput.run_id), which is <invocation run_id>-<entity-key>-g<stage-iteration> (see gateStageRunID in internal/runner/controller.go; the entity-key component keeps cascade siblings dispatching the same stage number from colliding on one run directory) — not the bare run_id `shark run` logged at invocation start. Read it back from that stage's output rather than reconstructing it (code-review round-7 Finding 1: each gate_result_v1 stage in one invocation gets its own persistence directory).")
-	runCmd.Flags().StringVar(&runSession, "session", "", "Authorized session id for --resume-run")
+	runCmd.Flags().StringVar(&runSession, "session", "", "Authorized session id for --apply-result")
 	cli.RootCmd.AddCommand(runCmd)
 }
 

@@ -66,10 +66,7 @@ func TestResultContractFor_RejectsUnknownValue(t *testing.T) {
 // controller_gate_e2e_test.go.
 func TestIngestGateResultForDispatch_ValidEnvelopeTransitions(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"E01-F01-001": "todo"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{},
-		fakeNoteReader{},
-		fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
 		transitioner,
 		transitioner,
@@ -113,8 +110,7 @@ func TestIngestGateResultForDispatch_ValidEnvelopeTransitions(t *testing.T) {
 func TestIngestGateResultForDispatch_NonTerminalTargetDoesNotReleaseLease(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"E01-F01-001": "todo"}}
 	releaser := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
 		transitioner, transitioner, releaser, transitioner,
 	)
@@ -165,8 +161,7 @@ func TestIngestGateResultForDispatch_NonTerminalTargetDoesNotReleaseLease(t *tes
 func TestIngestGateResultForDispatch_NonTaskEntityTerminalStatusReleasesLease(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"TD-001": "in_progress"}}
 	releaser := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"in_progress": true, "resolved": true}},
 		transitioner, transitioner, releaser, transitioner,
 	)
@@ -221,8 +216,7 @@ func TestIngestGateResultForDispatch_NonTaskEntityTerminalStatusReleasesLease(t 
 func TestIngestGateResultForDispatch_TerminalTargetReleasesLease(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"E01-F01-001": "in_review"}}
 	releaser := &fakeLeaseReleaser{}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"in_review": true, "completed": true}},
 		transitioner, transitioner, releaser, transitioner,
 	)
@@ -270,8 +264,7 @@ func TestIngestGateResultForDispatch_TerminalTargetReleasesLease(t *testing.T) {
 func TestIngestGateResultForDispatch_MultiStageDispatchDoesNotReuseRunID(t *testing.T) {
 	key := "E01-F01-001"
 	transitioner := &fakeTransitioner{status: map[string]string{key: "code_review"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true, "completed": true}},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)
@@ -340,8 +333,7 @@ func TestIngestGateResultForDispatch_CascadeSiblingsDoNotCollide(t *testing.T) {
 		siblingA: "code_review",
 		siblingB: "code_review",
 	}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true}},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)
@@ -395,8 +387,7 @@ func TestIngestGateResultForDispatch_CascadeSiblingsDoNotCollide(t *testing.T) {
 func TestIngestGateResultForDispatch_SameStageConflictingReplayStillFailsClosed(t *testing.T) {
 	key := "E01-F01-001"
 	transitioner := &fakeTransitioner{status: map[string]string{key: "code_review"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true}},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)
@@ -441,7 +432,7 @@ func TestIngestGateResultForDispatch_SameStageIdenticalReplayIsIdempotent(t *tes
 	transitioner := &fakeTransitioner{status: map[string]string{key: "code_review"}}
 	notes := &fakeNoteWriter{}
 	coordinator := gatepersist.NewCoordinator(
-		notes, fakeNoteReader{}, fakeHistoryReader{},
+		notes, notes, fakeHistoryReader{},
 		fakeStatusValidator{valid: map[string]bool{"code_review": true, "qa": true}},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)
@@ -489,8 +480,7 @@ func TestIngestGateResultForDispatch_SameStageIdenticalReplayIsIdempotent(t *tes
 // pass-first fallback (an unrecognized string) still errors.
 func TestIngestGateResultForDispatch_MalformedEnvelopeFailsClosed(t *testing.T) {
 	transitioner := &fakeTransitioner{status: map[string]string{"E01-F01-001": "todo"}}
-	coordinator := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+	coordinator := newSharedNoteCoordinator(
 		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)

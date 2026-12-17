@@ -17,7 +17,7 @@ func TestB116_C2_StructuredHoldTerminalAndCaseControls(t *testing.T) {
 			base := &e2eGateTransitioner{status: map[string]string{key: "todo"}, resultContract: "gate_result_v1", outcomeRoles: map[string]gateresult.OutcomeRole{"park": gateresult.RoleHold}, outcomes: map[string]string{"park": tc.target}}
 			lease := &b116IdempotentLease{}
 			notes := &fakeNoteWriter{}
-			coordinator := gatepersist.NewCoordinator(notes, fakeNoteReader{}, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "TODO": true, "completed": true}}, base, base, lease, base)
+			coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{}, fakeStatusValidator{valid: map[string]bool{"todo": true, "TODO": true, "completed": true}}, base, base, lease, base)
 			calls := 0
 			controller, err := NewRunController(RunControllerDeps{Transitioner: base, ActionSvc: &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
 				return &config.PopulatedAction{Action: config.ActionSpawnAgent, Provider: "anthropic", Instruction: "work"}, nil

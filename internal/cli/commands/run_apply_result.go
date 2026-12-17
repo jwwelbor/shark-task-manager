@@ -12,6 +12,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -93,9 +95,9 @@ func runApplyResultSet() bool {
 // from an open FIFO below the limit. See fsio_path.go's doc comment for why
 // this is a shared entry point rather than a duplicated implementation.
 func readBoundedEnvelopeFile(path string) ([]byte, error) {
-	data, err := gaterun.ReadBoundedRegularFile(path, workercontrol.MaxEnvelopeBytes)
+	data, err := ReadBoundedRegularFile(path, workercontrol.MaxEnvelopeBytes)
 	if err != nil {
-		if errors.Is(err, gaterun.ErrSizeLimitExceeded) {
+		if errors.Is(err, errSizeLimitExceeded) {
 			return nil, fmt.Errorf("exceeds the maximum envelope size of %d bytes", workercontrol.MaxEnvelopeBytes)
 		}
 		return nil, err
@@ -272,31 +274,81 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 	return retireIfTerminal(ctx, deps, baseReq, sel, result)
 }
 
-func useCompletedApplyIdentity(deps applyResultDeps, next *services.NextStatusInfo, workingDir *string) (string, error) {
-	dir, err := gaterun.RunDir(deps.ProjectRoot, deps.RunID)
+type gateStepResolver interface {
+	GetResultContract(status string) string
+	GetOutcomes(status string) map[string]string
+	GetOutcomeRoles(status string) map[string]gateresult.OutcomeRole
+}
+
+func resolveApplyGate(ctx context.Context, deps applyResultDeps, workingDir *string) (*services.NextStatusInfo, string, error) {
+	if deps.Coordinator != nil && deps.Coordinator.NoteReader != nil {
+		notes, err := deps.Coordinator.NoteReader.ListNotes(ctx, models.EntityType(deps.EntityType), deps.EntityKey, []string{"review"})
+		if err != nil {
+			return nil, "", fmt.Errorf("check replay notes for %s: %w", deps.RunID, err)
+		}
+		if summary, found, err := gatepersist.FindRunSummaryNote(notes, deps.RunID); err != nil {
+			return nil, "", err
+		} else if found {
+			next := &services.NextStatusInfo{}
+			gate, err := useCompletedApplyIdentity(deps, summary, next, workingDir)
+			return next, gate, err
+		}
+	}
+	next, err := deps.Transitioner.GetNextStatus(ctx, deps.EntityKey)
 	if err != nil {
-		return "", err
+		return nil, "", fmt.Errorf("get status for %s before --apply-result: %w", deps.EntityKey, err)
 	}
-	state, found, err := gaterun.LoadOperationState(dir)
-	if err != nil || !found || state.PersistenceState != gaterun.PersistenceStateTransitioned {
-		return next.CurrentStatus, err
-	}
+	return next, next.CurrentStatus, nil
+}
+
+func useCompletedApplyIdentity(deps applyResultDeps, summary *gatepersist.RunSummaryMeta, next *services.NextStatusInfo, workingDir *string) (string, error) {
 	resolver, ok := deps.WorkflowSvc.(gateStepResolver)
 	if !ok {
-		return "", fmt.Errorf("apply-result: cannot resolve stored gate %s", state.Gate)
+		return "", fmt.Errorf("apply-result: cannot resolve stored gate %s", summary.Gate)
 	}
 	if deps.EntityType != "bug" && *workingDir != "" {
-		if err := verifyCompletedApplySelection(dir, deps.ProjectRoot, *workingDir); err != nil {
+		if err := verifyCompletedApplySelection(summary.EvidenceRoot, deps.ProjectRoot, *workingDir); err != nil {
 			return "", err
 		}
 	}
-	next.CurrentStatus = state.SourceStatus
-	next.Outcomes = resolver.GetOutcomes(state.Gate)
-	next.OutcomeRoles = resolver.GetOutcomeRoles(state.Gate)
+	next.CurrentStatus = summary.SourceStatus
+	next.Outcomes = resolver.GetOutcomes(summary.Gate)
+	next.OutcomeRoles = resolver.GetOutcomeRoles(summary.Gate)
 	if deps.EntityType != "bug" {
 		*workingDir = "" // Completed replay verifies stored identity, not checkout availability.
 	}
-	return state.Gate, nil
+	return summary.Gate, nil
+}
+
+func verifyCompletedApplySelection(evidenceRoot, parent, requested string) error {
+	expected := parent
+	if evidenceRoot != "" {
+		expected = evidenceRoot
+	}
+	reqPath, err := replaySelectionPath(requested)
+	if err != nil {
+		return err
+	}
+	expPath, err := replaySelectionPath(expected)
+	if err != nil {
+		return err
+	}
+	if reqPath != expPath {
+		return fmt.Errorf("selected checkout conflicts with completed run identity")
+	}
+	return nil
+}
+
+func replaySelectionPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if os.IsNotExist(err) {
+		return abs, nil
+	}
+	return resolved, err
 }
 
 // retireIfTerminal re-ingests with retirement confirmed once the target is terminal.
@@ -340,9 +392,6 @@ type applyResultOutput struct {
 	ToStatus     string `json:"to_status"`
 	Transitioned bool   `json:"transitioned"`
 
-	// Status is the T-E34-F05-004 REQ-F-005 operator status projection
-	// (worker phase, nested operation, elapsed time, retirement state,
-	// result location), the same shape --resume-run reports.
 	Status *gaterun.StatusProjection `json:"status,omitempty"`
 
 	// ReworkStop is the native decision for this entity after the result
@@ -367,6 +416,10 @@ func typedGateTransitioner(entityType models.EntityType) gatepersist.StatusTrans
 // mirror of the construction run.go's runRun already uses for reachable
 // gate_result_v1 dispatch steps.
 func buildGateCoordinator(ctx context.Context) (*gatepersist.Coordinator, error) {
+	db, err := cli.GetDB(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get database: %w", err)
+	}
 	noteSvc, err := cli.GetNoteService(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get note service: %w", err)
@@ -378,25 +431,15 @@ func buildGateCoordinator(ctx context.Context) (*gatepersist.Coordinator, error)
 	transitioner.SetTypedTransitioners(typedGateTransitioner)
 	validator := gatepersist.NewWorkflowStatusValidator(workflowSvc)
 	history := cli.GetEntityHistoryService()
-	// getRunClaimService() (not cli.GetClaimService() directly) so tests can
-	// inject a mocked claim store via runClaimSvcOverride (the CLI-tests
-	// golden rule: never a real database in a CLI-command test) and so this
-	// coordinator's re-verification (ClaimVerifier, below) reads from the
-	// exact same claim state run.go's initial verifyClaimSession checked.
 	claimSvc := getRunClaimService()
 	questionBlocker := cli.GetQuestionBlocker()
 	transitioner.SetReviewReworkDependencies(cli.GetTaskService(), cli.GetFeatureService(), claimSvc, questionBlocker)
 
 	coordinator := gatepersist.NewCoordinator(noteSvc, noteSvc, history, validator, transitioner, transitioner, claimSvc, transitioner)
+	coordinator.DB = db.DB
 	coordinator.ReworkRoutes = validator
 	coordinator.QuestionBlocker = questionBlocker
 	coordinator.RoutedRework = transitioner
-	// UAT round-2 Finding 1: fold a second claim-ownership check into
-	// Persist's own critical section (the per-run lock), immediately before
-	// its mutating writes — closing the TOCTOU window between run.go's
-	// one-time verifyClaimSession call (above, before this coordinator is
-	// even built) and Persist's actual writes. See
-	// gatepersist.ClaimVerifier's doc comment.
 	coordinator.ClaimVerifier = claimSvc
 	return coordinator, nil
 }

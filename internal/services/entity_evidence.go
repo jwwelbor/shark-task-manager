@@ -4,6 +4,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,10 @@ import (
 )
 
 func (s *EntityService) validateTransitionEvidence(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, fromStatus, targetStatus string, opts TransitionOptions) error {
+	return s.validateTransitionEvidenceWithTx(ctx, nil, entityType, key, entity, fromStatus, targetStatus, opts)
+}
+
+func (s *EntityService) validateTransitionEvidenceWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, key string, entity models.Entity, fromStatus, targetStatus string, opts TransitionOptions) error {
 	if opts.Force {
 		return nil
 	}
@@ -26,7 +31,7 @@ func (s *EntityService) validateTransitionEvidence(ctx context.Context, entityTy
 			return fmt.Errorf("invalid bug workflow: %w", err)
 		}
 	}
-	source, opts, err := s.evidenceSource(ctx, entityType, key, entity, fromStatus, targetStatus, opts)
+	source, opts, err := s.evidenceSource(ctx, tx, entityType, key, entity, fromStatus, targetStatus, opts)
 	if err != nil || source == "" {
 		return err
 	}

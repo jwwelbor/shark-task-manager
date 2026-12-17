@@ -97,8 +97,7 @@ func runRun(cmd *cobra.Command, args []string) error {
 	return s.launch(cmd.Context())
 }
 
-// shortCircuit resolves the entity and handles the surfaces that never
-// dispatch: --resume-run and --apply-result.
+// shortCircuit resolves the entity and handles --apply-result.
 func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 	if err := validateRunModes(cmd); err != nil {
 		return true, err
@@ -108,9 +107,6 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 		return true, fmt.Errorf("invalid entity key %q: %w", s.args[0], err)
 	}
 	s.entityType, s.key = entityType, normalizedKey
-	if runResumeID != "" {
-		return true, runResumeRun(cmd.Context(), entityType, normalizedKey)
-	}
 	if entityType == "bug" {
 		if err := config.ValidateBugEvidenceRoutes(cli.GetWorkflowService().ForLevel("bug").GetWorkflow()); err != nil {
 			return true, fmt.Errorf("invalid bug workflow: %w", err)

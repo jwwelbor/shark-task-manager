@@ -31,8 +31,9 @@ func b099GateStep(status string, targets ...string) b099Read {
 // P5 and P7: gate ingestion failures never fall back to the text parser.
 func TestB099_P5_GateIngestFailures(t *testing.T) {
 	store := &fakeTransitioner{status: map[string]string{b099Key: "in_progress"}}
+	failingNotes := &fakeNoteWriter{}
 	failingRelease := gatepersist.NewCoordinator(
-		&fakeNoteWriter{}, fakeNoteReader{}, fakeHistoryReader{},
+		failingNotes, failingNotes, fakeHistoryReader{},
 		fakeStatusValidator{valid: map[string]bool{"in_progress": true, "completed": true}},
 		store, store, b099FailingReleaser{}, store,
 	)
