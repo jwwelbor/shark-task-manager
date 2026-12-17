@@ -1,3 +1,5 @@
+//go:build benchcontracts
+
 // Package contracts verifies the I-07 lifecycle run contract consumed by
 // E40-F09 and E40-F10.
 package contracts

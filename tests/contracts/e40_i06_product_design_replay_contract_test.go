@@ -1,6 +1,6 @@
-// TC-052 verifies the I-06 product-design replay contract E40-F07 produces
-// for E40-F08 (spec.md "Produces: I-06"). Per REQ-NF-003/ADR-F07-10, this
-// validator reads only in-repo artifacts -- bench/replay/i06-schema.yaml,
+//go:build benchcontracts
+
+// TC-052 verifies the I-06 product-design replay contract E40-F07 produces for E40-F08 (spec.md "Produces: I-06"). Per REQ-NF-003/ADR-F07-10, this validator reads only in-repo artifacts -- bench/replay/i06-schema.yaml,
 // tests/contracts/testdata/e40_i06/{valid,invalid}/**, and (T-E40-F07-008)
 // bench/evidence/i05-schema.yaml -- and never a populated fixture
 // submodule, mirroring TestTC042_I05StageEvidenceContract's own

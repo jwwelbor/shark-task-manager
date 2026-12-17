@@ -1,4 +1,4 @@
-.PHONY: help build run test clean install dev lint fmt vet test-e2e shark install-shark sync-shark-attack-skill check-file-length
+.PHONY: help build run test test-bench clean install dev lint fmt vet test-e2e shark install-shark sync-shark-attack-skill check-file-length
 
 # Default target
 help:
@@ -10,6 +10,7 @@ help:
 	@echo "  make run        - Run the application"
 	@echo "  make dev        - Run in development mode with auto-reload"
 	@echo "  make test       - Run tests"
+	@echo "  make test-bench - Run offline E40 benchmark schema contract tests"
 	@echo "  make lint       - Run linter"
 	@echo "  make check-file-length BASELINE=<commit> - Check changed files against the 500-line limit"
 	@echo "  make fmt        - Format code"
@@ -86,6 +87,11 @@ test:
 	@rm -f /tmp/shark-test-tasks.db*
 	@echo "Running tests..."
 	@export PATH=$$PATH:$$HOME/go/bin && go test -v ./...
+
+# Run offline E40 benchmark schema contract tests (gated behind benchcontracts tag)
+test-bench:
+	@echo "Running E40 benchmark schema contract tests..."
+	@export PATH=$$PATH:$$HOME/go/bin && go test -v -tags=benchcontracts ./tests/contracts/...
 
 # Run tests with coverage
 test-coverage:

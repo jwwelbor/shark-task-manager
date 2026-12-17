@@ -1,6 +1,6 @@
-// TC-042 verifies the I-05 stage evidence and evaluator isolation contract
-// E40-F06 produces for E40-F08, E40-F09, and E40-F10 (spec.md "Produces:
-// I-05"). Per REQ-NF-003/ADR-F06-09, this validator reads only in-repo
+//go:build benchcontracts
+
+// TC-042 verifies the I-05 stage evidence and evaluator isolation contract E40-F06 produces for E40-F08, E40-F09, and E40-F10 (spec.md "Produces: I-05"). Per REQ-NF-003/ADR-F06-09, this validator reads only in-repo
 // artifacts -- bench/evidence/i05-schema.yaml and
 // tests/contracts/testdata/e40_i05/{valid,invalid}/** -- and never a
 // populated fixture submodule, so its result is identical whether

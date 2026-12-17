@@ -1,6 +1,6 @@
-// TC-030 verifies the I-04 lifecycle scenario package contract E40-F05
-// produces for E40-F06, E40-F07, and E40-F08 (spec.md "Produces: I-04").
-// Per REQ-NF-003/ADR-F05-07, this validator reads only in-repo artifacts --
+//go:build benchcontracts
+
+// TC-030 verifies the I-04 lifecycle scenario package contract E40-F05 produces for E40-F06, E40-F07, and E40-F08 (spec.md "Produces: I-04"). Per REQ-NF-003/ADR-F05-07, this validator reads only in-repo artifacts --
 // bench/scenarios/scenarios.yaml, bench/scenarios/packages/*/package.yaml,
 // and bench/adapters/*/adapter.yaml -- and never bench/fixture-py or
 // bench/fixture-repo content, so its result is identical whether either

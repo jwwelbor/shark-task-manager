@@ -1,6 +1,6 @@
-// Package contracts — I-02 metric collection and artifact schema contract
-// test, shared between E40-F02 (producer, this task) and E40-F03 (consumer,
-// not yet dispatched). Shape source: architecture.md#metric-collection-and-
+//go:build benchcontracts
+
+// Package contracts — I-02 metric collection and artifact schema contract test, shared between E40-F02 (producer, this task) and E40-F03 (consumer, not yet dispatched). Shape source: architecture.md#metric-collection-and-
 // artifact-schema, field reference: bench/README.md "I-02 record schema
 // field reference" (T-E40-F02-007's authoritative enumeration, kept current
 // through T-E40-F02-001/003's code-review-round-1 rework — confirmed

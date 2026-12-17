@@ -1,3 +1,5 @@
+//go:build benchcontracts
+
 // Package contracts verifies the I-08 lifecycle evaluation record contract.
 // TC-067 is the shared contract proof consumed by E40-F10.
 package contracts

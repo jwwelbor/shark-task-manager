@@ -1,6 +1,6 @@
-// Package contracts verifies the I-01 corpus and oracle contract shared
-// between E40-F01 (producer) and E40-F02 (consumer). Per spec.md ADR-F01-05,
-// this is the one deliberate Go addition E40-F01 makes to the shark module,
+//go:build benchcontracts
+
+// Package contracts verifies the I-01 corpus and oracle contract shared between E40-F01 (producer) and E40-F02 (consumer). Per spec.md ADR-F01-05, this is the one deliberate Go addition E40-F01 makes to the shark module,
 // and E40-F02 must reuse TestTC001_I01CorpusAndOracleContract verbatim
 // rather than write a second reader.
 package contracts

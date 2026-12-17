@@ -49,6 +49,9 @@ jobs:
           flags: unittests
           fail_ci_if_error: false # Don't fail if codecov is down
 
+      - name: Run E40 benchmark schema contract tests
+        run: make test-bench
+
   # Verify build succeeds
   build:
     name: Build

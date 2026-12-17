@@ -1,6 +1,6 @@
-// TC-078 verifies F10's own schema-ownership contract (REQ-F-018):
-// bench/reports/lifecycle-baseline-schema.yaml is the single owner of the
-// aggregate.json field inventory, the retention-layout artifact inventory,
+//go:build benchcontracts
+
+// TC-078 verifies F10's own schema-ownership contract (REQ-F-018): bench/reports/lifecycle-baseline-schema.yaml is the single owner of the aggregate.json field inventory, the retention-layout artifact inventory,
 // the pilot-attestation field inventory, the refusal-reason vocabulary, the
 // noise-band derivation-rule names (including the boundary-inclusivity
 // rule), the REQ-F-011 share-partition cell names, the report view names,
