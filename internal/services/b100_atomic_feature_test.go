@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/test"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -111,4 +114,106 @@ func b100FeatureSourceRace(t *testing.T, enabled bool) {
 	require.Zero(t, count)
 	require.NoError(t, raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Zero(t, count)
+}
+
+const b100NonTxActionWorkflow = `version: "1.0"
+start: active
+steps:
+  active:
+    phase: execution
+    action: advance_status
+    outcomes: {pass: completed}
+  completed:
+    phase: done
+    action: archive
+    terminal: true
+    prompt: "Archive {key}"
+`
+
+const b100NonTxTaskWorkflow = `version: "1.0"
+start: todo
+steps:
+  todo:
+    phase: development
+    action: advance_status
+    outcomes: {pass: completed}
+    rework_outcomes: {fail: todo}
+  completed:
+    progress_weight: 1.0
+    phase: done
+    action: archive
+    terminal: true
+    rework_outcomes: {fail: todo}
+    prompt: "Archive {key}"
+`
+
+type b100NoopReworkAuthority struct{}
+
+func (b100NoopReworkAuthority) CheckWithTx(context.Context, *sql.Tx, models.EntityType, string, int64) (*QuestionBlock, error) {
+	return nil, nil
+}
+
+func (b100NoopReworkAuthority) VerifySessionWithTx(context.Context, *sql.Tx, models.EntityType, string, string) error {
+	return nil
+}
+
+func newB100MaxOpenConns1Workflow(t *testing.T) *workflow.Service {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "workflow"), 0o700))
+	for name, body := range map[string]string{
+		"epic.yaml":    b100NonTxActionWorkflow,
+		"feature.yaml": b100NonTxActionWorkflow,
+		"task.yaml":    b100NonTxTaskWorkflow,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "workflow", name), []byte(body), 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte(`{"workflow_config":"workflow"}`), 0o600))
+	config.ClearWorkflowCache()
+	t.Cleanup(config.ClearWorkflowCache)
+	return workflow.NewService(root)
+}
+
+func TestNB7_NonTxFeatureAndTaskTransitions_MaxOpenConns1(t *testing.T) {
+	ctx := context.Background()
+	wf := newB100MaxOpenConns1Workflow(t)
+	raw := test.NewIsolatedTestDB(t)
+	raw.SetMaxOpenConns(1)
+	db := repository.NewDB(raw)
+
+	epics, features, tasks := repository.NewEpicRepository(db), repository.NewFeatureRepository(db), repository.NewTaskRepository(db)
+	entity := NewEntityService(wf)
+	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
+	entity.SetNoteRepo(repository.NewEntityNoteRepository(db))
+	agg := NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), wf)
+
+	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E88", Title: "Epic"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
+	require.NoError(t, epics.Create(ctx, epic))
+	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E88-F01", Title: "Feature"}, EpicID: epic.ID, Status: models.FeatureStatusActive}
+	require.NoError(t, features.Create(ctx, feature))
+	task := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E88-F01-001", Title: "Task"}, FeatureID: feature.ID, Status: "todo", Priority: 5}
+	require.NoError(t, tasks.Create(ctx, task))
+
+	taskSvc := NewTaskService(tasks, entity, nil)
+	taskSvc.SetAggregateMutationCoordinator(agg)
+	taskRes, err := taskSvc.TransitionStatus(ctx, task.Key, "completed", TransitionOptions{Agent: "dev"})
+	require.NoError(t, err)
+	require.True(t, taskRes.Transitioned)
+	require.NotNil(t, taskRes.OrchestratorAction)
+	require.Contains(t, taskRes.OrchestratorAction.Instruction, task.Key)
+
+	taskSvc.SetReviewReworkQuestionBlocker(b100NoopReworkAuthority{})
+	parent := ParentLeaseAuthority{EntityType: models.EntityTypeFeature, EntityKey: feature.Key, SessionID: "sess-nb7"}
+	reworkRes, err := taskSvc.TransitionReviewRework(ctx, task.Key, "fail", "todo", "needs fix", "reviewer", parent, b100NoopReworkAuthority{})
+	require.NoError(t, err)
+	require.True(t, reworkRes.Transitioned)
+	require.Equal(t, "todo", reworkRes.ToStatus)
+
+	featureSvc := NewFeatureService(features, entity, NewFeatureRepositoryAdapter(features), tasks, epics)
+	featureSvc.SetAggregateMutationCoordinator(agg)
+	featureRes, err := featureSvc.TransitionStatus(ctx, feature.Key, "completed", TransitionOptions{Agent: "lead"})
+	require.NoError(t, err)
+	require.True(t, featureRes.Transitioned)
+	require.NotNil(t, featureRes.OrchestratorAction)
+	require.Contains(t, featureRes.OrchestratorAction.Instruction, feature.Key)
 }

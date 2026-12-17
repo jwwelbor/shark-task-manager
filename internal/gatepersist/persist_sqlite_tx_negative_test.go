@@ -103,3 +103,33 @@ func TestNB18_RealSQLiteMaxOpenConns1_KickbackDerivesTargetStatusWhenOmitted(t *
 	require.NoError(t, err)
 	require.Equal(t, models.TaskStatus("todo"), gotTask.Status)
 }
+
+func TestBlk1_RealSQLiteMaxOpenConns1_ReplayRejectsInvalidClaimSessions(t *testing.T) {
+	ctx := context.Background()
+	rig := newSQLiteTxRig(t)
+	rawDB, ok := rig.coord.DB.(*sql.DB)
+	require.True(t, ok)
+
+	initial := newSQLiteTxRequest(t, rig, "review failed; initial persist for replay claim test")
+	res, err := rig.coord.Persist(ctx, initial)
+	require.NoError(t, err)
+	require.True(t, res.PersistenceComplete)
+
+	mismatch := newSQLiteTxRequest(t, rig, "review failed; initial persist for replay claim test")
+	mismatch.Session.ID = "wrong-session"
+	_, err = rig.coord.Persist(ctx, mismatch)
+	require.Error(t, err, "replay must reject mismatched claim session")
+	require.Contains(t, err.Error(), "verify claim ownership")
+
+	_, err = rawDB.ExecContext(ctx, `UPDATE entity_claims SET last_heartbeat = datetime('now', '-10 minutes') WHERE entity_key = ?`, rig.featureKey)
+	require.NoError(t, err)
+	_, err = rig.coord.Persist(ctx, initial)
+	require.Error(t, err, "replay must reject expired claim session")
+	require.Contains(t, err.Error(), "verify claim ownership")
+
+	_, err = rawDB.ExecContext(ctx, `DELETE FROM entity_claims WHERE entity_key = ?`, rig.featureKey)
+	require.NoError(t, err)
+	_, err = rig.coord.Persist(ctx, initial)
+	require.Error(t, err, "replay must reject missing claim session")
+	require.Contains(t, err.Error(), "verify claim ownership")
+}

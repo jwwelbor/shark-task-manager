@@ -243,6 +243,7 @@ func GetEpicService() *services.EpicService {
 	entityRepo := GetEntityRegistry().MustGetRepository(models.EntityTypeEpic)
 	entityDocRepo := repository.NewEntityDocumentRepository(db)
 	docAdapter := repository.NewPolymorphicDocRepoAdapter(entityDocRepo)
+	// Best-effort project root lookup; fall back to "." when invoked outside a configured workspace.
 	projectRoot, _ := FindProjectRoot()
 	if projectRoot == "" {
 		projectRoot = "."
@@ -299,6 +300,7 @@ func GetFeatureService() *services.FeatureService {
 	entityDocRepo := repository.NewEntityDocumentRepository(db)
 	docAdapter := repository.NewPolymorphicDocRepoAdapter(entityDocRepo)
 	entityHistoryRepo := repository.NewEntityHistoryRepository(db)
+	// Best-effort project root lookup; fall back to "." when invoked outside a configured workspace.
 	projectRoot, _ := FindProjectRoot()
 	if projectRoot == "" {
 		projectRoot = "."
@@ -364,6 +366,7 @@ func GetDisplayService() *services.DisplayService {
 		panic(fmt.Sprintf("failed to get database: %v", err))
 	}
 	workflowSvc := GetWorkflowService()
+	// Best-effort project root lookup; fall back to "." when invoked outside a configured workspace.
 	projectRoot, _ := FindProjectRoot()
 	if projectRoot == "" {
 		projectRoot = "."

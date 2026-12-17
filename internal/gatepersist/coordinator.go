@@ -114,6 +114,9 @@ func (c *Coordinator) persistReplay(ctx context.Context, req Request, digest str
 		if err := c.verifyReplayInTx(ctx, tx, req, digest); err != nil {
 			return nil, err
 		}
+		if err := c.verifyClaimSession(ctx, tx, req); err != nil {
+			return nil, err
+		}
 	}
 	return c.finishReplay(ctx, tx, req, digest, completedSubIDs)
 }

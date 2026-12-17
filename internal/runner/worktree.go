@@ -125,6 +125,8 @@ func cleanWorktreeEphemera(path string) {
 	if path == "" {
 		return
 	}
+	// Best-effort cleanup of runner logs before `git worktree remove`; git itself
+	// remains the authoritative check if any tracked/untracked files persist.
 	_ = os.RemoveAll(filepath.Join(path, ".shark", "runs"))
 	// Remove .shark only if empty so any non-ephemeral user files are left intact.
 	_ = os.Remove(filepath.Join(path, ".shark"))

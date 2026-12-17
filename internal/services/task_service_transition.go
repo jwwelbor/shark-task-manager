@@ -62,7 +62,6 @@ func (s *TaskService) TransitionReviewReworkWithTx(ctx context.Context, tx *sql.
 func (s *TaskService) transitionStatusWithTx(ctx context.Context, tx *sql.Tx, key string, targetStatus string, opts TransitionOptions, rework *reviewReworkTransitionRequest) (*TransitionResult, []func(), error) {
 	adapter := s.makeTaskEntityAdapter(opts)
 	adapter.tx = tx
-	adapter.readInTx = true
 
 	features := DefaultTransitionFeatures()
 	features.CreateRejectionNotes = false
@@ -133,7 +132,6 @@ func (s *TaskService) transitionStatus(ctx context.Context, key string, targetSt
 		}
 		defer rollbackAfterAggregateMutation(tx)
 		adapter.tx = tx
-		adapter.readInTx = true
 	} else if rework != nil {
 		return nil, fmt.Errorf("review rework transition for task %s requires aggregate transaction support", key)
 	}

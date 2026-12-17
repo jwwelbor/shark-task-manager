@@ -87,23 +87,56 @@ func (r *b100NextRaceRepository) UpdateStatusIfCurrent(ctx context.Context, id i
 	return r.EntityRepository.UpdateStatusIfCurrent(ctx, id, source, target)
 }
 
+type b100NextFeatureRaceCase struct {
+	action     string
+	target     string
+	beforeRead bool
+	guard      bool
+	competing  string
+	aggregate  bool
+}
+
+var b100NextFeatureRaceCases = []b100NextFeatureRaceCase{
+	{action: "advance_status", target: "code_review", beforeRead: true, guard: false, competing: "parked", aggregate: false},
+	{action: "advance_status", target: "code_review", beforeRead: true, guard: false, competing: "parked", aggregate: true},
+	{action: "advance_status", target: "code_review", beforeRead: true, guard: false, competing: "code_review", aggregate: false},
+	{action: "advance_status", target: "code_review", beforeRead: true, guard: false, competing: "code_review", aggregate: true},
+	{action: "advance_status", target: "code_review", beforeRead: true, guard: true, competing: "parked", aggregate: false},
+	{action: "advance_status", target: "code_review", beforeRead: true, guard: true, competing: "parked", aggregate: true},
+	{action: "advance_status", target: "code_review", beforeRead: true, guard: true, competing: "code_review", aggregate: false},
+	{action: "advance_status", target: "code_review", beforeRead: true, guard: true, competing: "code_review", aggregate: true},
+	{action: "advance_status", target: "code_review", beforeRead: false, guard: false, competing: "parked", aggregate: false},
+	{action: "advance_status", target: "code_review", beforeRead: false, guard: false, competing: "parked", aggregate: true},
+	{action: "advance_status", target: "code_review", beforeRead: false, guard: false, competing: "code_review", aggregate: false},
+	{action: "advance_status", target: "code_review", beforeRead: false, guard: false, competing: "code_review", aggregate: true},
+	{action: "advance_status", target: "code_review", beforeRead: false, guard: true, competing: "parked", aggregate: false},
+	{action: "advance_status", target: "code_review", beforeRead: false, guard: true, competing: "parked", aggregate: true},
+	{action: "advance_status", target: "code_review", beforeRead: false, guard: true, competing: "code_review", aggregate: false},
+	{action: "advance_status", target: "code_review", beforeRead: false, guard: true, competing: "code_review", aggregate: true},
+	{action: "cascade", target: "alpha", beforeRead: true, guard: false, competing: "parked", aggregate: false},
+	{action: "cascade", target: "alpha", beforeRead: true, guard: false, competing: "parked", aggregate: true},
+	{action: "cascade", target: "alpha", beforeRead: true, guard: false, competing: "alpha", aggregate: false},
+	{action: "cascade", target: "alpha", beforeRead: true, guard: false, competing: "alpha", aggregate: true},
+	{action: "cascade", target: "alpha", beforeRead: true, guard: true, competing: "parked", aggregate: false},
+	{action: "cascade", target: "alpha", beforeRead: true, guard: true, competing: "parked", aggregate: true},
+	{action: "cascade", target: "alpha", beforeRead: true, guard: true, competing: "alpha", aggregate: false},
+	{action: "cascade", target: "alpha", beforeRead: true, guard: true, competing: "alpha", aggregate: true},
+	{action: "cascade", target: "alpha", beforeRead: false, guard: false, competing: "parked", aggregate: false},
+	{action: "cascade", target: "alpha", beforeRead: false, guard: false, competing: "parked", aggregate: true},
+	{action: "cascade", target: "alpha", beforeRead: false, guard: false, competing: "alpha", aggregate: false},
+	{action: "cascade", target: "alpha", beforeRead: false, guard: false, competing: "alpha", aggregate: true},
+	{action: "cascade", target: "alpha", beforeRead: false, guard: true, competing: "parked", aggregate: false},
+	{action: "cascade", target: "alpha", beforeRead: false, guard: true, competing: "parked", aggregate: true},
+	{action: "cascade", target: "alpha", beforeRead: false, guard: true, competing: "alpha", aggregate: false},
+	{action: "cascade", target: "alpha", beforeRead: false, guard: true, competing: "alpha", aggregate: true},
+}
+
 func TestB100KeyedNextRejectsCompetingParkingThroughFeatureService(t *testing.T) {
-	for _, action := range []string{"advance_status", "cascade"} {
-		target := "alpha"
-		if action == "advance_status" {
-			target = "code_review"
-		}
-		for _, beforeRead := range []bool{true, false} {
-			for _, guard := range []bool{false, true} {
-				for _, competing := range []string{"parked", target} {
-					for _, aggregate := range []bool{false, true} {
-						t.Run(fmt.Sprintf("%s/before_read=%t/guard=%t/competing=%s/aggregate=%t", action, beforeRead, guard, competing, aggregate), func(t *testing.T) {
-							b100NextFeatureRace(t, action, beforeRead, guard, competing, aggregate)
-						})
-					}
-				}
-			}
-		}
+	for _, tc := range b100NextFeatureRaceCases {
+		name := fmt.Sprintf("%s/before_read=%t/guard=%t/competing=%s/aggregate=%t", tc.action, tc.beforeRead, tc.guard, tc.competing, tc.aggregate)
+		t.Run(name, func(t *testing.T) {
+			b100NextFeatureRace(t, tc.action, tc.beforeRead, tc.guard, tc.competing, tc.aggregate)
+		})
 	}
 }
 

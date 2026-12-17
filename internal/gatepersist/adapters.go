@@ -342,9 +342,11 @@ func (t *EntityServiceTransitioner) applyTransition(ctx context.Context, entityT
 func (t *EntityServiceTransitioner) applyTransitionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, targetStatus string, opts services.TransitionOptions) (*services.TransitionResult, []func(), error) {
 	if t.typed != nil {
 		if svc := t.typed(entityType); svc != nil {
-			if txSvc, ok := svc.(StatusTxTransitioner); ok {
-				return txSvc.TransitionStatusWithTx(ctx, tx, entityKey, targetStatus, opts)
+			txSvc, ok := svc.(StatusTxTransitioner)
+			if !ok {
+				return nil, nil, fmt.Errorf("gatepersist: %s service %T does not support transactions", entityType, svc)
 			}
+			return txSvc.TransitionStatusWithTx(ctx, tx, entityKey, targetStatus, opts)
 		}
 	}
 	repo, err := t.registry.GetRepository(entityType)

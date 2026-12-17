@@ -61,7 +61,14 @@ func (s *FeatureService) featureTxEntityRepo(tx *sql.Tx) EntityRepository {
 		return wrapEntityRepoWithTx(s.entityRepo, tx)
 	}
 	trepo := s.featureTransactionRepository(txRepo, tx)
-	if txReader, ok := txRepo.(featureTxReader); ok {
+	if tx != nil {
+		txReader, ok := txRepo.(featureTxReader)
+		if !ok {
+			txErr := fmt.Errorf("feature repository %T does not support transactional reads", s.repo)
+			trepo.getByKey = func(context.Context, string) (models.Entity, error) { return nil, txErr }
+			trepo.getByID = func(context.Context, int64) (models.Entity, error) { return nil, txErr }
+			return trepo
+		}
 		trepo.getByKey = func(ctx context.Context, key string) (models.Entity, error) {
 			return txReader.GetByKeyTx(ctx, tx, key)
 		}
@@ -115,6 +122,11 @@ type featureTxReader interface {
 func (s *FeatureService) loadFeatureInTx(ctx context.Context, tx *sql.Tx, repo EntityRepository, key string, id int64) (*models.Feature, error) {
 	if txReader, ok := s.repo.(featureTxReader); ok {
 		return txReader.GetByIDTx(ctx, tx, id)
+	}
+	if tx != nil {
+		if _, isAggTx := s.repo.(featureAggregateTxRepository); isAggTx {
+			return nil, fmt.Errorf("feature repository %T does not support transactional reads", s.repo)
+		}
 	}
 	entity, err := repo.GetByKey(ctx, key)
 	if err != nil {

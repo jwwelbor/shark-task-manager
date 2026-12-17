@@ -76,6 +76,9 @@ func (r *EntityNoteRepository) CreateRejectionNoteWithTx(
 	rejectedBy string,
 	documentPath *string,
 ) (*models.EntityNote, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("create rejection note: transaction is required")
+	}
 	return createRejectionNoteWithExec(ctx, tx, entityType, entityID, historyID, fromStatus, toStatus, reason, rejectedBy, documentPath)
 }
 

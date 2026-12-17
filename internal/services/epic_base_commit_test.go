@@ -3,12 +3,15 @@ package services
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -172,4 +175,53 @@ func TestEpicService_ApplyBaseCommitPlaceholder_NoActiveHistoryStaysBlank(t *tes
 	placeholders := map[string]string{"base_commit": ""}
 	svc.ApplyBaseCommitPlaceholder(context.Background(), &models.Epic{}, placeholders)
 	assert.Empty(t, strings.TrimSpace(placeholders["base_commit"]))
+}
+
+func initTestGitRepo(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	run("init")
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "Test User")
+	run("commit", "--allow-empty", "-m", "initial")
+	return dir, run("rev-parse", "HEAD")
+}
+
+func TestDisplayService_ResolveEpicAction_PopulatesBaseCommitFromHistory(t *testing.T) {
+	gitDir, headSHA := initTestGitRepo(t)
+	wf := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{
+		Epic: &config.WorkflowConfig{
+			Version: "1.0",
+			StatusMetadata: map[string]config.StatusMetadata{
+				"integration_review": {
+					Phase: "review",
+					OrchestratorAction: &config.OrchestratorAction{
+						Action:              config.ActionSpawnAgent,
+						AgentType:           "reviewer",
+						InstructionTemplate: "Inspect git diff {base_commit}..HEAD for {id}",
+					},
+				},
+			},
+		},
+	})
+	svc := NewDisplayService(DisplayServiceDeps{
+		HistoryRepo: fakeEpicHistory{rows: []*models.EntityHistory{
+			{ToStatus: "active", ChangedAt: time.Now().Add(time.Minute)},
+		}},
+		ProjectRoot: gitDir,
+	}, wf)
+
+	action := svc.ResolveEpicAction(context.Background(), &models.Epic{
+		BaseEntity: models.BaseEntity{ID: 1, Key: "E16", Title: "Legacy Epic"},
+		Status:     "integration_review",
+	})
+	require.NotNil(t, action)
+	assert.Contains(t, action.Instruction, headSHA)
 }
