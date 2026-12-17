@@ -86,9 +86,14 @@ func (t cascadeTally) parkedBlock() *services.QuestionBlock {
 func (c *RunController) runCascadeChildren(ctx context.Context, stage stageRun, children []services.CascadeChild) (cascadeTally, bool) {
 	var tally cascadeTally
 	for _, child := range children {
+		if stage.opts.dispatchBudget.exhausted() {
+			break
+		}
 		childOpts := stage.opts
 		childOpts.EntityType = string(child.EntityType)
+		usedBefore := stage.opts.dispatchBudget.usedCount()
 		childResult, err := c.runChild(ctx, string(child.EntityType), child.Key, childOpts)
+		recordStubbedChildDispatch(stage.opts.dispatchBudget, usedBefore, childResult)
 		if childResult != nil && childResult.Outstanding != nil {
 			stage.result.Outstanding = childResult.Outstanding
 		}
@@ -122,6 +127,26 @@ func (c *RunController) runCascadeChildren(ctx context.Context, stage stageRun, 
 		}
 	}
 	return tally, true
+}
+
+// recordStubbedChildDispatch supports test RunChild stubs that report a
+// dispatched worker stage without running RunController.Run directly.
+func recordStubbedChildDispatch(budget *dispatchBudget, usedBefore int, result *RunResult) {
+	if budget != nil && budget.usedCount() == usedBefore && resultDispatchedWorker(result) {
+		budget.record()
+	}
+}
+
+func resultDispatchedWorker(r *RunResult) bool {
+	if r == nil {
+		return false
+	}
+	for _, s := range r.Stages {
+		if s.Action == config.ActionSpawnAgent || s.Action == config.ActionCheckOrResume {
+			return true
+		}
+	}
+	return false
 }
 
 // park counts a Question-blocked child.

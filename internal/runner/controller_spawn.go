@@ -49,11 +49,16 @@ func (c *RunController) handleSpawnAgent(
 		action:   action, stageN: stageN, transcriptDisabled: transcriptDisabled,
 	}
 
+	if opts.dispatchBudget.exhausted() {
+		return finishRun(result, currentStatus, "completed", startTime)
+	}
+
 	dispatcher, input, ok := c.prepareDispatch(ctx, stage, stepInfo, vars)
 	if !ok {
 		return stageOutcome{done: true}
 	}
 	if opts.DryRun {
+		opts.dispatchBudget.record()
 		return c.dryRunAction(ctx, stage.stageRun, nextInfo, action, "post_dispatch")
 	}
 	run, ok := c.dispatchAgent(ctx, stage, dispatcher, input)
@@ -182,6 +187,7 @@ func (c *RunController) dispatchAgent(ctx context.Context, stage spawnStage, dis
 
 	run := dispatched{}
 	run.started = time.Now()
+	stage.opts.dispatchBudget.record()
 	result, err := dispatcher.Dispatch(ctx, input)
 	if err != nil {
 		c.recordDispatchError(ctx, stage, err, result, dispatchCmd)

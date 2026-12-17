@@ -43,6 +43,10 @@ func (c *RunController) Run(ctx context.Context, key string, opts RunOptions) (*
 		Stages:    make([]StageLog, 0),
 	}
 
+	if opts.dispatchBudget == nil && opts.MaxDispatches > 0 {
+		opts.dispatchBudget = newDispatchBudget(opts.MaxDispatches)
+	}
+
 	nextInfo, done, err := c.openRun(ctx, key, opts, result, startTime)
 	if err != nil {
 		return nil, err
@@ -137,6 +141,9 @@ func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		stage.fail(ctx, "context", ctxErr.Error())
 		return false
+	}
+	if loop.opts.dispatchBudget.exhausted() {
+		return c.stopAtDispatchBudget(ctx, loop)
 	}
 
 	loop.iteration++
@@ -333,6 +340,20 @@ func (c *RunController) advanceLoop(ctx context.Context, loop *runLoop, outcome 
 	}
 	loop.nextInfo = refreshed
 	return true
+}
+
+// stopAtDispatchBudget ends the loop cleanly once MaxDispatches is reached,
+// preserving paused outcome semantics when the landing status is a pause/wait
+// stage.
+func (c *RunController) stopAtDispatchBudget(ctx context.Context, loop *runLoop) bool {
+	outcome := "completed"
+	if action, err := c.actionSvc.GetStatusAction(ctx, loop.status); err == nil && action != nil {
+		if action.Action == config.ActionPause || action.Action == config.ActionWaitForTriage {
+			outcome = "paused"
+		}
+	}
+	finishRun(loop.result, loop.status, outcome, loop.startTime)
+	return false
 }
 
 // isQuestionResponderPauseCheckpoint identifies Question states where the

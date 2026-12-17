@@ -47,10 +47,15 @@ func (s *runInvocation) launch(ctx context.Context) error {
 // runOptions builds the top-level run options and the context the controller
 // runs under (the lease's, so a lost heartbeat cancels the run).
 func (s *runInvocation) runOptions(ctx context.Context, projectRoot, workingDir string) (runner.RunOptions, context.Context) {
+	maxDispatches := 0
+	if runOnce {
+		maxDispatches = 1
+	}
 	opts := runner.RunOptions{
 		DryRun: runDryRun, Verbose: runVerbose, WorkingDir: workingDir, RunID: s.runID,
 		ProjectRoot: projectRoot, EntityType: s.entityType, Observability: s.obs,
 		HarnessOverride: s.harness, Progress: s.rec.Observe,
+		MaxDispatches: maxDispatches,
 	}
 	if s.checkout != nil && s.entityType != "bug" {
 		opts.CreatedWorktree = &s.checkout.binding

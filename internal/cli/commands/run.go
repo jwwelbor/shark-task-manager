@@ -20,6 +20,7 @@ import (
 
 var (
 	runDryRun   bool
+	runOnce     bool
 	runVerbose  bool
 	runWorkDir  string
 	runWorktree bool
@@ -158,6 +159,7 @@ the checkout Shark created is removed; a --workdir you selected is untouched.`,
 
 func init() {
 	runCmd.Flags().BoolVar(&runDryRun, "dry-run", false, "Preview actions without dispatching agents or advancing status")
+	runCmd.Flags().BoolVar(&runOnce, "once", false, "Stop after dispatching at most one worker (permits leading advance_status and trailing cascade auto-advance)")
 	runCmd.Flags().BoolVar(&runVerbose, "verbose", false, "Show detailed stage progress")
 	runCmd.Flags().StringVar(&runWorkDir, "workdir", "", "Working directory override for agent processes")
 	runCmd.Flags().BoolVar(&runWorktree, "worktree", false, "Create an isolated git worktree for agent dispatch; bug worktrees are retained for evidence")

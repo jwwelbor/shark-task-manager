@@ -101,6 +101,46 @@ type RunOptions struct {
 	// controller visits during this run, including cascade children copied by
 	// runCascadeChildren.
 	HarnessOverride services.HarnessIdentity
+
+	// MaxDispatches limits the total number of worker dispatches across a Run
+	// invocation, including nested cascade children (0 = unlimited).
+	MaxDispatches int
+
+	// dispatchBudget shares the invocation-wide worker dispatch budget across
+	// parent and nested cascade child controllers.
+	dispatchBudget *dispatchBudget
+}
+
+// dispatchBudget tracks worker dispatches across one invocation so --once
+// (MaxDispatches: 1) stops after a single worker dispatch without blocking
+// leading advance_status steps or trailing cascade auto-advance.
+type dispatchBudget struct {
+	limit int
+	used  int
+}
+
+func newDispatchBudget(limit int) *dispatchBudget {
+	if limit <= 0 {
+		return nil
+	}
+	return &dispatchBudget{limit: limit}
+}
+
+func (b *dispatchBudget) exhausted() bool {
+	return b != nil && b.limit > 0 && b.used >= b.limit
+}
+
+func (b *dispatchBudget) record() {
+	if b != nil {
+		b.used++
+	}
+}
+
+func (b *dispatchBudget) usedCount() int {
+	if b == nil {
+		return 0
+	}
+	return b.used
 }
 
 // RunProgress carries coarse-grained run-loop state for progress callbacks.
