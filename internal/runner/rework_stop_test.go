@@ -245,6 +245,59 @@ steps:
 	}
 }
 
+func TestNB19_PlanningGateReworkStopEvaluateBoundary(t *testing.T) {
+	root := t.TempDir()
+	yaml := "version: \"1.0\"\nstart: task_generation\nsteps:\n" +
+		"  task_generation:\n    phase: decomposition\n    is_planning: true\n    action: spawn_agent\n    agent: developer\n    outcomes: {pass: task_review, fail: task_generation, blocked: on_hold}\n" +
+		"  task_review:\n    phase: review\n    is_planning: true\n    rework_limit: 6\n    action: spawn_agent\n    agent: developer\n    result_contract: gate_result_v1\n    outcomes: {pass: completed, fail: task_generation, blocked: on_hold}\n    outcome_roles: {pass: success, fail: route_rework, blocked: blocked}\n" +
+		"  on_hold:\n    phase: paused\n    parking: true\n  completed:\n    phase: done\n    terminal: true\n"
+	if err := os.MkdirAll(filepath.Join(root, "workflow"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "workflow", "feature.yaml"), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte(`{"workflow_config": "workflow"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.ClearWorkflowCache()
+	t.Cleanup(config.ClearWorkflowCache)
+	svc := workflow.NewService(root)
+
+	eval := ReworkStopEvaluator{Workflow: svc}
+	assertPlanningGateStop(t, eval, 2, false, "", 2, 3)
+	assertPlanningGateStop(t, eval, 3, false, "", 3, 3)
+	assertPlanningGateStop(t, eval, 4, true, PauseReasonReworkLimit, 4, 3)
+}
+
+func assertPlanningGateStop(t *testing.T, eval ReworkStopEvaluator, rounds int, wantPause bool, wantReason string, wantCount, wantLimit int) {
+	t.Helper()
+	eval.History = GateResultHistoryReader{Notes: planningGateReworkNotes(rounds)}
+	got, err := eval.Evaluate(context.Background(), models.EntityTypeFeature, "E01-F01")
+	if err != nil {
+		t.Fatalf("%d trailing reworks: unexpected err: %v", rounds, err)
+	}
+	if got.ShouldPause != wantPause || got.Reason != wantReason || got.ReworkCount != wantCount || got.ReworkLimit != wantLimit {
+		t.Fatalf("%d trailing reworks: got %+v, want pause=%v reason=%q count=%d limit=%d", rounds, got, wantPause, wantReason, wantCount, wantLimit)
+	}
+}
+
+func planningGateReworkNotes(rounds int) windowNotes {
+	blockers := []string{"b1", "b2", "b3", "b4"}
+	var notes windowNotes
+	for i := 0; i < rounds; i++ {
+		id := int64(i + 1)
+		runID := fmt.Sprintf("plan-run-%d", id)
+		notes = append(notes, windowNote(id*10, models.NoteType("review"), fmt.Sprintf(`{"record_kind":"gate_summary","gate":"task_review","outcome_key":"fail","run_id":%q,"role":"route_rework"}`, runID)))
+		for j := 0; j < len(blockers)-i; j++ {
+			b := blockers[j]
+			notes = append(notes, windowNote(id*10+int64(j+1), models.NoteType("review-finding"),
+				fmt.Sprintf(`{"record_kind":"finding","gate":"task_review","run_id":%q,"severity":"blocker","class_key":%q,"fingerprint":%q,"disposition":"open"}`, runID, b, b)))
+		}
+	}
+	return notes
+}
+
 // assertUnknownEvidence requires a bounded unknown_evidence pause and verifies
 // that logs retain only the fixed classification, never source error text.
 func assertUnknownEvidence(t *testing.T, root string, notes windowNotes, sourceError string) {
@@ -313,7 +366,7 @@ func TestTC006DecisionBoundsBlockerIdentities(t *testing.T) {
 
 type failingGateReworkWindow struct{ err error }
 
-func (w failingGateReworkWindow) ReadGateReworkWindow(context.Context, string, models.EntityType, string, string) ([]GateReworkEntry, error) {
+func (w failingGateReworkWindow) ReadGateReworkWindow(context.Context, models.EntityType, string, string) ([]GateReworkEntry, error) {
 	return nil, w.err
 }
 

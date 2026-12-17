@@ -86,9 +86,14 @@ func NewClaimService(repo ClaimRepository, ttl *time.Duration) *ClaimService {
 // TTL returns the configured lease time-to-live.
 func (s *ClaimService) TTL() time.Duration { return s.ttl }
 
+func normalizeClaimKey(entityKey string) string {
+	return strings.ToUpper(strings.TrimSpace(entityKey))
+}
+
 // VerifySessionWithTx verifies and locks a live parent claim in the caller's
 // transaction. The transaction must also contain the derived child mutation.
 func (s *ClaimService) VerifySessionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, sessionID string) error {
+	entityKey = normalizeClaimKey(entityKey)
 	if tx == nil {
 		return fmt.Errorf("verify parent claim %s/%s: transaction is required", entityType, entityKey)
 	}
@@ -132,6 +137,7 @@ type ClaimInput struct {
 // Returns the resulting claim (including the session id to use for heartbeats
 // and release).
 func (s *ClaimService) Claim(ctx context.Context, in ClaimInput) (*models.EntityClaim, error) {
+	in.EntityKey = normalizeClaimKey(in.EntityKey)
 	// Always sweep expired leases first so a dead holder never wedges an entity.
 	if s.ttl > 0 {
 		if _, err := s.repo.ReclaimExpired(ctx, s.ttl); err != nil {
@@ -139,24 +145,7 @@ func (s *ClaimService) Claim(ctx context.Context, in ClaimInput) (*models.Entity
 		}
 	}
 
-	by := in.ClaimedBy
-	if by == "" {
-		by = actorIdentity()
-	}
-	session := in.SessionID
-	if session == "" {
-		session = newSessionID()
-	}
-
-	c := &models.EntityClaim{
-		EntityType:     in.EntityType,
-		EntityKey:      in.EntityKey,
-		ClaimedBy:      by,
-		SessionID:      session,
-		Harness:        in.Harness,
-		HarnessVersion: in.HarnessVersion,
-		HarnessModel:   in.HarnessModel,
-	}
+	c := newClaimRecord(in)
 	// Validate before the claim insert (REQ-NF-004, AC-10 / TC-013): an
 	// oversized harness field must reject the claim with no partial row ever
 	// written. The expired-lease reclaim above is an independent TTL sweep.
@@ -172,7 +161,30 @@ func (s *ClaimService) Claim(ctx context.Context, in ClaimInput) (*models.Entity
 	if !errors.Is(err, claimrepo.ErrAlreadyClaimed) {
 		return nil, err
 	}
-	// Already claimed and not expired.
+	return s.handleClaimConflict(ctx, c, in)
+}
+
+func newClaimRecord(in ClaimInput) *models.EntityClaim {
+	by := in.ClaimedBy
+	if by == "" {
+		by = actorIdentity()
+	}
+	session := in.SessionID
+	if session == "" {
+		session = newSessionID()
+	}
+	return &models.EntityClaim{
+		EntityType:     in.EntityType,
+		EntityKey:      in.EntityKey,
+		ClaimedBy:      by,
+		SessionID:      session,
+		Harness:        in.Harness,
+		HarnessVersion: in.HarnessVersion,
+		HarnessModel:   in.HarnessModel,
+	}
+}
+
+func (s *ClaimService) handleClaimConflict(ctx context.Context, c *models.EntityClaim, in ClaimInput) (*models.EntityClaim, error) {
 	if !in.Force {
 		// A Get error here only costs us the richer "claimed by …" detail; fall
 		// back to the bare ErrAlreadyClaimed sentinel rather than masking the
@@ -191,7 +203,7 @@ func (s *ClaimService) Claim(ctx context.Context, in ClaimInput) (*models.Entity
 	if _, err := s.repo.Release(ctx, in.EntityType, in.EntityKey); err != nil {
 		return nil, fmt.Errorf("force-release existing claim: %w", err)
 	}
-	claimed, err = s.repo.Claim(ctx, c)
+	claimed, err := s.repo.Claim(ctx, c)
 	if err != nil {
 		return nil, fmt.Errorf("lost steal race after releasing existing claim on %s %s: %w",
 			in.EntityType, in.EntityKey, err)
@@ -206,6 +218,7 @@ func (s *ClaimService) Claim(ctx context.Context, in ClaimInput) (*models.Entity
 // (typically the semantic outcome the worker released — pass/fail/blocked) is
 // stamped on the work session being closed; empty defaults to "released".
 func (s *ClaimService) Release(ctx context.Context, entityType, entityKey, sessionID, outcome string, force bool) (bool, error) {
+	entityKey = normalizeClaimKey(entityKey)
 	var released bool
 	var err error
 	if sessionID != "" {
@@ -268,6 +281,7 @@ func (s *ClaimService) closeSessions(ctx context.Context, entityType, entityKey,
 // update (lease + progress + telemetry) returns an error if no live lease for
 // the session exists.
 func (s *ClaimService) Heartbeat(ctx context.Context, entityType, entityKey, sessionID string, progress *float64, note string) error {
+	entityKey = normalizeClaimKey(entityKey)
 	ok, err := s.repo.Renew(ctx, entityType, entityKey, sessionID, progress, note, s.ttl)
 	if err != nil {
 		return err
@@ -280,14 +294,14 @@ func (s *ClaimService) Heartbeat(ctx context.Context, entityType, entityKey, ses
 
 // Get returns the current claim for an entity, or nil when unclaimed.
 func (s *ClaimService) Get(ctx context.Context, entityType, entityKey string) (*models.EntityClaim, error) {
-	return s.repo.Get(ctx, entityType, entityKey)
+	return s.repo.Get(ctx, entityType, normalizeClaimKey(entityKey))
 }
 
 // IsClaimable reports whether an entity can currently be picked up: unclaimed,
 // or claimed by an expired lease. Used by `shark next` to hand out only
 // unclaimed entities.
 func (s *ClaimService) IsClaimable(ctx context.Context, entityType, entityKey string) (bool, error) {
-	c, err := s.repo.Get(ctx, entityType, entityKey)
+	c, err := s.repo.Get(ctx, entityType, normalizeClaimKey(entityKey))
 	if err != nil {
 		return false, err
 	}

@@ -37,6 +37,10 @@ func (p *parkedBug) GetByKey(_ context.Context, key string) (models.Entity, erro
 		Status: models.BugStatus(p.status), Severity: models.BugSeverityHigh}, nil
 }
 
+func (p *parkedBug) GetByKeyTx(ctx context.Context, _ *sql.Tx, key string) (models.Entity, error) {
+	return p.GetByKey(ctx, key)
+}
+
 // parkedReader counts history reads over the rows it is given.
 type parkedReader struct {
 	*preservationHistory

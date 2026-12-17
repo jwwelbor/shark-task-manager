@@ -275,7 +275,6 @@ func applyResultIngest(ctx context.Context, deps applyResultDeps, envelopeBytes 
 }
 
 type gateStepResolver interface {
-	GetResultContract(status string) string
 	GetOutcomes(status string) map[string]string
 	GetOutcomeRoles(status string) map[string]gateresult.OutcomeRole
 }

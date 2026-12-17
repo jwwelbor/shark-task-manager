@@ -70,7 +70,7 @@ Inspect live host workers and `shark claims --json` before claiming, and never d
      ```bash
      shark run {response.entity_key} --apply-result "$RESULT_FILE" --run-id "$RUN_ID" --session "$SID" [--workdir "$WORKDIR"]
      ```
-     Apply structured review kickbacks through the coordinator. The coordinator validates findings/kickbacks and then applies the parent outcome transition. A `fail` outcome whose response names no kickbacks is suspicious — record a blocker note and surface it to the user.
+     Apply structured review kickbacks through the coordinator. The coordinator validates findings and role-specific kickback rules deterministically (`kickback_rework` requires non-empty `kickbacks`; `route_rework` forbids `kickbacks`), then applies the parent outcome transition. If `--apply-result` rejects a malformed result, record a blocker note and surface the error to the user.
    - **Legacy steps:** resolve the workflow-configured outcome (`RECOMMENDED OUTCOME: <key>`; No outcome at all → treat as `blocked` and record a blocker note; persist `PARENT NOTE:`/`COMPLEXITY NOTE:` via `shark create note --session "$SID"`), then advance:
      ```bash
      shark status advance {response.entity_key} --outcome "$OUTCOME" --session "$SID" --from-status "{response.status}" [--workdir "$WORKDIR"]

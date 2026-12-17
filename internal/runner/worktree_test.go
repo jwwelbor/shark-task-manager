@@ -263,6 +263,66 @@ func TestGitWorktreeCreator_RemoveCleansCleanWorktreeWithSharkEphemera(t *testin
 	}
 }
 
+func TestGitWorktreeCreator_RemoveRelativePathAndPreserveUserFiles(t *testing.T) {
+	ctx := context.Background()
+	parent := initTestGitRepo(t)
+	creator := NewGitWorktreeCreator()
+
+	base := t.TempDir()
+	relName := "rel-wt"
+	wtAbs := filepath.Join(base, relName)
+	if err := creator.CreateWorktree(ctx, parent, wtAbs, "rel-branch"); err != nil {
+		t.Fatalf("CreateWorktree rel: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(wtAbs, ".shark", "runs", "r3", "run.log"), "log")
+
+	origWd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(base); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWd) })
+
+	if err := creator.RemoveWorktree(ctx, relName); err != nil {
+		t.Fatalf("RemoveWorktree relative path failed: %v", err)
+	}
+	if _, err := os.Stat(wtAbs); !os.IsNotExist(err) {
+		t.Fatalf("expected relative worktree to be removed, stat err=%v", err)
+	}
+}
+
+func TestGitWorktreeCreator_PreservesUserSharkFileAndPropagatesNonDirtyError(t *testing.T) {
+	ctx := context.Background()
+	parent := initTestGitRepo(t)
+	creator := NewGitWorktreeCreator()
+
+	wtPath := filepath.Join(t.TempDir(), "user-wt")
+	if err := creator.CreateWorktree(ctx, parent, wtPath, "user-branch"); err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(wtPath, ".shark", "runs", "r4", "run.log"), "log")
+	mustWriteFile(t, filepath.Join(wtPath, ".shark", "user.txt"), "keep user note")
+
+	// Untracked .shark/user.txt triggers dirty-worktree preservation while runs/ is cleaned.
+	if err := creator.RemoveWorktree(ctx, wtPath); err != nil {
+		t.Fatalf("RemoveWorktree with user file failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wtPath, ".shark", "runs")); !os.IsNotExist(err) {
+		t.Fatalf("expected .shark/runs to be removed, err=%v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(wtPath, ".shark", "user.txt")); err != nil || string(got) != "keep user note" {
+		t.Fatalf("expected .shark/user.txt preserved, got=%q err=%v", string(got), err)
+	}
+
+	// Non-dirty removal error (non-worktree path) must propagate.
+	notWorktree := filepath.Join(t.TempDir(), "does-not-exist")
+	if err := creator.RemoveWorktree(ctx, notWorktree); err == nil {
+		t.Fatal("expected error removing nonexistent non-worktree path")
+	}
+}
+
 // ─── DefaultWorktreeBaseDir constant ─────────────────────────────────────────
 
 func TestDefaultWorktreeBaseDir_Value(t *testing.T) {

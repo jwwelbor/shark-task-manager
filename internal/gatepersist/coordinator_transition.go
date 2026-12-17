@@ -64,8 +64,19 @@ func (c *Coordinator) verifyReplayInTx(ctx context.Context, tx *sql.Tx, req Requ
 	return nil
 }
 
-func (c *Coordinator) verifyPendingSourceStatus(ctx context.Context, req Request) error {
-	current, err := c.Status.CurrentStatus(ctx, req.EntityType, req.EntityKey)
+func (c *Coordinator) currentStatus(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey string) (string, error) {
+	if tx == nil {
+		return c.Status.CurrentStatus(ctx, entityType, entityKey)
+	}
+	txStatus, ok := c.Status.(StatusTxReader)
+	if !ok {
+		return "", fmt.Errorf("status reader does not support transactions")
+	}
+	return txStatus.CurrentStatusWithTx(ctx, tx, entityType, entityKey)
+}
+
+func (c *Coordinator) verifyPendingSourceStatus(ctx context.Context, tx *sql.Tx, req Request) error {
+	current, err := c.currentStatus(ctx, tx, req.EntityType, req.EntityKey)
 	if err != nil {
 		return fmt.Errorf("gatepersist: verify source status before main transition: %w", err)
 	}
@@ -75,23 +86,8 @@ func (c *Coordinator) verifyPendingSourceStatus(ctx context.Context, req Request
 	return nil
 }
 
-func (c *Coordinator) verifyPendingSourceStatusWithTx(ctx context.Context, tx *sql.Tx, req Request) error {
-	txStatus, ok := c.Status.(StatusTxReader)
-	if !ok {
-		return fmt.Errorf("gatepersist: status reader does not support transactions")
-	}
-	current, err := txStatus.CurrentStatusWithTx(ctx, tx, req.EntityType, req.EntityKey)
-	if err != nil {
-		return fmt.Errorf("gatepersist: verify source status before main transition: %w", err)
-	}
-	if !c.sameStatus(req.EntityType, current, req.SourceStatus) {
-		return fmt.Errorf("gatepersist: entity %s is recorded at source status %q but is currently at %q; refusing to transition from an unrecorded source", req.EntityKey, req.SourceStatus, current)
-	}
-	return nil
-}
-
-func (c *Coordinator) verifyTargetStatus(ctx context.Context, req Request) error {
-	current, err := c.Status.CurrentStatus(ctx, req.EntityType, req.EntityKey)
+func (c *Coordinator) verifyTargetStatus(ctx context.Context, tx *sql.Tx, req Request) error {
+	current, err := c.currentStatus(ctx, tx, req.EntityType, req.EntityKey)
 	if err != nil {
 		return fmt.Errorf("gatepersist: verify already-applied transition target: %w", err)
 	}
@@ -101,22 +97,7 @@ func (c *Coordinator) verifyTargetStatus(ctx context.Context, req Request) error
 	return nil
 }
 
-func (c *Coordinator) verifyTargetStatusWithTx(ctx context.Context, tx *sql.Tx, req Request) error {
-	txStatus, ok := c.Status.(StatusTxReader)
-	if !ok {
-		return fmt.Errorf("gatepersist: status reader does not support transactions")
-	}
-	current, err := txStatus.CurrentStatusWithTx(ctx, tx, req.EntityType, req.EntityKey)
-	if err != nil {
-		return fmt.Errorf("gatepersist: verify already-applied transition target: %w", err)
-	}
-	if !c.sameStatus(req.EntityType, current, req.TargetStatus) {
-		return fmt.Errorf("gatepersist: entity %s is recorded transition_applied to %q but is currently at %q; refusing to repeat or silently diverge from the recorded transition", req.EntityKey, req.TargetStatus, current)
-	}
-	return nil
-}
-
-func (c *Coordinator) applyMainTransition(ctx context.Context, req Request, result *Result) error {
+func (c *Coordinator) applyMainTransition(ctx context.Context, tx *sql.Tx, req Request, result *Result) ([]func(), error) {
 	reason := fmt.Sprintf("gate %s outcome %s", req.Gate, req.OutcomeKey)
 	guard := TransitionGuard{
 		SessionID:         req.Session.ID,
@@ -125,34 +106,23 @@ func (c *Coordinator) applyMainTransition(ctx context.Context, req Request, resu
 		AdmissionVerified: true,
 		ResearchRoot:      req.EvidenceRoot,
 	}
-	from, transitioned, err := c.Transition.Transition(ctx, req.EntityType, req.EntityKey, req.TargetStatus, reason, req.Session.Agent, guard)
-	if err != nil {
-		return fmt.Errorf("gatepersist: apply main transition: %w", err)
+	if tx == nil {
+		from, transitioned, err := c.Transition.Transition(ctx, req.EntityType, req.EntityKey, req.TargetStatus, reason, req.Session.Agent, guard)
+		if err != nil {
+			return nil, fmt.Errorf("gatepersist: apply main transition: %w", err)
+		}
+		result.FromStatus, result.Transitioned = from, transitioned
+		return nil, nil
 	}
-	result.FromStatus = from
-	result.Transitioned = transitioned
-	return nil
-}
-
-func (c *Coordinator) applyMainTransitionWithTx(ctx context.Context, tx *sql.Tx, req Request, result *Result) ([]func(), error) {
 	txTrans, ok := c.Transition.(TransitionerTx)
 	if !ok {
 		return nil, fmt.Errorf("gatepersist: transitioner does not support transactions")
-	}
-	reason := fmt.Sprintf("gate %s outcome %s", req.Gate, req.OutcomeKey)
-	guard := TransitionGuard{
-		SessionID:         req.Session.ID,
-		FromStatus:        req.SourceStatus,
-		Outcome:           req.OutcomeKey,
-		AdmissionVerified: true,
-		ResearchRoot:      req.EvidenceRoot,
 	}
 	from, transitioned, hooks, err := txTrans.TransitionWithTx(ctx, tx, req.EntityType, req.EntityKey, req.TargetStatus, reason, req.Session.Agent, guard)
 	if err != nil {
 		return nil, fmt.Errorf("gatepersist: apply main transition: %w", err)
 	}
-	result.FromStatus = from
-	result.Transitioned = transitioned
+	result.FromStatus, result.Transitioned = from, transitioned
 	return hooks, nil
 }
 
@@ -170,7 +140,7 @@ func (c *Coordinator) retire(ctx context.Context, req Request, result *Result) e
 	return nil
 }
 
-func (c *Coordinator) verifyClaimSession(ctx context.Context, req Request) error {
+func (c *Coordinator) verifyClaimSession(ctx context.Context, tx *sql.Tx, req Request) error {
 	if c.ClaimVerifier == nil {
 		return nil
 	}
@@ -178,6 +148,20 @@ func (c *Coordinator) verifyClaimSession(ctx context.Context, req Request) error
 	if sessionID == "" {
 		return fmt.Errorf("gatepersist: re-verify claim session: a session id is required")
 	}
+	if tx != nil {
+		txVerifier, ok := c.ClaimVerifier.(ClaimTxVerifier)
+		if !ok {
+			return fmt.Errorf("gatepersist: claim verifier does not support transactions")
+		}
+		if err := txVerifier.VerifySessionWithTx(ctx, tx, req.EntityType, req.EntityKey, sessionID); err != nil {
+			return fmt.Errorf("gatepersist: verify claim ownership in tx for %s %s: %w", req.EntityType, req.EntityKey, err)
+		}
+		return nil
+	}
+	return c.verifyClaimSessionNonTx(ctx, req, sessionID)
+}
+
+func (c *Coordinator) verifyClaimSessionNonTx(ctx context.Context, req Request, sessionID string) error {
 	claim, err := c.ClaimVerifier.Get(ctx, string(req.EntityType), req.EntityKey)
 	if err != nil {
 		return fmt.Errorf("gatepersist: re-verify claim ownership for %s %s: %w", req.EntityType, req.EntityKey, err)
@@ -194,36 +178,11 @@ func (c *Coordinator) verifyClaimSession(ctx context.Context, req Request) error
 	return nil
 }
 
-func (c *Coordinator) verifyClaimSessionWithTx(ctx context.Context, tx *sql.Tx, req Request) error {
-	if c.ClaimVerifier == nil {
-		return nil
-	}
-	sessionID := strings.TrimSpace(req.Session.ID)
-	if sessionID == "" {
-		return fmt.Errorf("gatepersist: re-verify claim session: a session id is required")
-	}
-	txVerifier, ok := c.ClaimVerifier.(ClaimTxVerifier)
-	if !ok {
-		return fmt.Errorf("gatepersist: claim verifier does not support transactions")
-	}
-	if err := txVerifier.VerifySessionWithTx(ctx, tx, req.EntityType, req.EntityKey, sessionID); err != nil {
-		return fmt.Errorf("gatepersist: verify claim ownership in tx for %s %s: %w", req.EntityType, req.EntityKey, err)
-	}
-	return nil
-}
-
-func (c *Coordinator) applyOperation(ctx context.Context, op operation, subID, digest string, req Request) error {
+func (c *Coordinator) applyOperation(ctx context.Context, tx *sql.Tx, op operation, subID, digest string, req Request) ([]func(), error) {
 	if op.kind == kindKickback {
-		return c.applyKickback(ctx, op, subID, req)
+		return c.applyKickback(ctx, tx, op, subID, req)
 	}
-	return c.writeNote(ctx, op, subID, digest, req)
-}
-
-func (c *Coordinator) applyOperationWithTx(ctx context.Context, tx *sql.Tx, op operation, subID, digest string, req Request) ([]func(), error) {
-	if op.kind == kindKickback {
-		return c.applyKickbackWithTx(ctx, tx, op, subID, req)
-	}
-	hook, err := c.writeNoteWithTx(ctx, tx, op, subID, digest, req)
+	hook, err := c.writeNote(ctx, tx, op, subID, digest, req)
 	if err != nil {
 		return nil, err
 	}
@@ -267,48 +226,46 @@ func buildNoteMetadata(op operation, subID, digest string, req Request) (string,
 	return string(encoded), nil
 }
 
-func (c *Coordinator) writeNote(ctx context.Context, op operation, subID, digest string, req Request) error {
-	encoded, err := buildNoteMetadata(op, subID, digest, req)
-	if err != nil {
-		return err
-	}
-	if _, err := c.Notes.AddNoteWithMetadata(ctx, req.EntityType, req.EntityKey, op.noteType, op.content, req.Session.Agent, encoded); err != nil {
-		return fmt.Errorf("gatepersist: write %s note for %q: %w", op.kind, op.itemIdentity, err)
-	}
-	return nil
-}
-
-func (c *Coordinator) writeNoteWithTx(ctx context.Context, tx *sql.Tx, op operation, subID, digest string, req Request) (func(), error) {
-	txWriter, ok := c.Notes.(NoteTxWriter)
-	if !ok {
-		return nil, fmt.Errorf("gatepersist: note writer does not support transactions")
-	}
+func (c *Coordinator) writeNote(ctx context.Context, tx *sql.Tx, op operation, subID, digest string, req Request) (func(), error) {
 	encoded, err := buildNoteMetadata(op, subID, digest, req)
 	if err != nil {
 		return nil, err
 	}
-	if c.ClaimVerifier != nil {
-		_, hook, err := txWriter.AddNoteForSessionWithTx(ctx, tx, req.EntityType, req.EntityKey, op.noteType, op.content, req.Session.Agent, encoded, req.Session.ID, c.ClaimVerifier.TTL())
-		if err != nil {
+	if tx == nil {
+		if _, err := c.Notes.AddNoteWithMetadata(ctx, req.EntityType, req.EntityKey, op.noteType, op.content, req.Session.Agent, encoded); err != nil {
 			return nil, fmt.Errorf("gatepersist: write %s note for %q: %w", op.kind, op.itemIdentity, err)
 		}
-		return hook, nil
+		return nil, nil
 	}
-	_, hook, err := txWriter.AddNoteWithMetadataWithTx(ctx, tx, req.EntityType, req.EntityKey, op.noteType, op.content, req.Session.Agent, encoded)
+	return c.writeNoteTx(ctx, tx, op, encoded, req)
+}
+
+func (c *Coordinator) writeNoteTx(ctx context.Context, tx *sql.Tx, op operation, encoded string, req Request) (func(), error) {
+	txWriter, ok := c.Notes.(NoteTxWriter)
+	if !ok {
+		return nil, fmt.Errorf("gatepersist: note writer does not support transactions")
+	}
+	var hook func()
+	var err error
+	if c.ClaimVerifier != nil {
+		_, hook, err = txWriter.AddNoteForSessionWithTx(ctx, tx, req.EntityType, req.EntityKey, op.noteType, op.content, req.Session.Agent, encoded, req.Session.ID, c.ClaimVerifier.TTL())
+	} else {
+		_, hook, err = txWriter.AddNoteWithMetadataWithTx(ctx, tx, req.EntityType, req.EntityKey, op.noteType, op.content, req.Session.Agent, encoded)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("gatepersist: write %s note for %q: %w", op.kind, op.itemIdentity, err)
 	}
 	return hook, nil
 }
 
-func (c *Coordinator) applyKickback(ctx context.Context, op operation, subID string, req Request) error {
+func (c *Coordinator) applyKickback(ctx context.Context, tx *sql.Tx, op operation, subID string, req Request) ([]func(), error) {
 	k := op.kickback
 	entityType, err := kickbackEntityType(k.EntityKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := c.checkKickbackQuestion(ctx, entityType, k.EntityKey); err != nil {
-		return err
+	if err := c.checkKickbackQuestionForTx(ctx, tx, entityType, k.EntityKey); err != nil {
+		return nil, err
 	}
 	reason := buildKickbackReason(k.Reason, subID, op.contentDigest(), req.RunID)
 	parent := services.ParentLeaseAuthority{
@@ -316,34 +273,26 @@ func (c *Coordinator) applyKickback(ctx context.Context, op operation, subID str
 		EntityKey:  req.EntityKey,
 		SessionID:  req.Session.ID,
 	}
-	if _, _, err := c.RoutedRework.TransitionReviewRework(ctx, entityType, k.EntityKey, req.OutcomeKey, k.TargetStatus, reason, req.Session.Agent, parent); err != nil {
-		return fmt.Errorf("gatepersist: apply kickback to %s: %w", k.EntityKey, err)
+	if tx == nil {
+		if _, _, err := c.RoutedRework.TransitionReviewRework(ctx, entityType, k.EntityKey, req.OutcomeKey, k.TargetStatus, reason, req.Session.Agent, parent); err != nil {
+			return nil, fmt.Errorf("gatepersist: apply kickback to %s: %w", k.EntityKey, err)
+		}
+		return nil, nil
 	}
-	return nil
-}
-
-func (c *Coordinator) applyKickbackWithTx(ctx context.Context, tx *sql.Tx, op operation, subID string, req Request) ([]func(), error) {
 	txRework, ok := c.RoutedRework.(RoutedReworkTxTransitioner)
 	if !ok {
 		return nil, fmt.Errorf("gatepersist: routed rework transitioner does not support transactions")
-	}
-	k := op.kickback
-	entityType, err := kickbackEntityType(k.EntityKey)
-	if err != nil {
-		return nil, err
-	}
-	if err := c.checkKickbackQuestionWithTx(ctx, tx, entityType, k.EntityKey); err != nil {
-		return nil, err
-	}
-	reason := buildKickbackReason(k.Reason, subID, op.contentDigest(), req.RunID)
-	parent := services.ParentLeaseAuthority{
-		EntityType: req.EntityType,
-		EntityKey:  req.EntityKey,
-		SessionID:  req.Session.ID,
 	}
 	_, _, hooks, err := txRework.TransitionReviewReworkWithTx(ctx, tx, entityType, k.EntityKey, req.OutcomeKey, k.TargetStatus, reason, req.Session.Agent, parent)
 	if err != nil {
 		return nil, fmt.Errorf("gatepersist: apply kickback to %s: %w", k.EntityKey, err)
 	}
 	return hooks, nil
+}
+
+func (c *Coordinator) checkKickbackQuestionForTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey string) error {
+	if tx == nil {
+		return c.checkKickbackQuestion(ctx, entityType, entityKey)
+	}
+	return c.checkKickbackQuestionWithTx(ctx, tx, entityType, entityKey)
 }

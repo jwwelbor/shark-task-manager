@@ -85,10 +85,17 @@ func (s *EpicService) stampBaseCommit(ctx context.Context, epicID int64) error {
 // ApplyBaseCommitPlaceholder fills the {{.base_commit}} placeholder when the
 // stored value did not (epics that were activated before stamping existed).
 func (s *EpicService) ApplyBaseCommitPlaceholder(ctx context.Context, epic *models.Epic, placeholders map[string]string) {
-	if s.baseCommit == nil || epic == nil || placeholders["base_commit"] != "" {
+	if s.baseCommit == nil {
 		return
 	}
-	if sha := s.baseCommit.fromHistory(ctx, epic.ID); sha != "" {
+	s.baseCommit.applyPlaceholder(ctx, epic, placeholders)
+}
+
+func (b *epicBaseCommit) applyPlaceholder(ctx context.Context, epic *models.Epic, placeholders map[string]string) {
+	if b == nil || epic == nil || placeholders["base_commit"] != "" {
+		return
+	}
+	if sha := b.fromHistory(ctx, epic.ID); sha != "" {
 		placeholders["base_commit"] = sha
 	}
 }

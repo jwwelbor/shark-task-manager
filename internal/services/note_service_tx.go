@@ -33,8 +33,9 @@ func (s *NoteService) AddNoteForSessionWithTx(ctx context.Context, tx *sql.Tx, e
 	if !ok {
 		return nil, nil, fmt.Errorf("create session note: note repository does not support transactions")
 	}
-	return s.addNoteTx(ctx, tx, entityType, entityKey, noteType, content, createdBy, metadata, func(ctx context.Context, note *models.EntityNote) error {
-		return txRepo.CreateForSessionWithTx(ctx, tx, note, strings.ToUpper(strings.TrimSpace(entityKey)), sessionID, ttl)
+	normalizedKey := strings.ToUpper(strings.TrimSpace(entityKey))
+	return s.addNoteTx(ctx, tx, entityType, normalizedKey, noteType, content, createdBy, metadata, func(ctx context.Context, note *models.EntityNote) error {
+		return txRepo.CreateForSessionWithTx(ctx, tx, note, normalizedKey, sessionID, ttl)
 	})
 }
 

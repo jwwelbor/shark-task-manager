@@ -14,6 +14,37 @@ func txFeaturesNoResolve(base TransitionFeatures) TransitionFeatures {
 	return base
 }
 
+func transitionSimpleEntityWithTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	entitySvc *EntityService,
+	entityRepo EntityRepository,
+	entityType models.EntityType,
+	key, targetStatus string,
+	opts TransitionOptions,
+	indexer SearchIndexer,
+) (*TransitionResult, []func(), error) {
+	if tx == nil {
+		return nil, nil, fmt.Errorf("transition %s %s: transaction is required", entityType, key)
+	}
+	result, err := entitySvc.TransitionStatusWithTx(
+		ctx, tx, entityRepo, entityType, key, targetStatus, opts,
+		txFeaturesNoResolve(SimpleTransitionFeatures()), nil,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	if indexer == nil {
+		return result, nil, nil
+	}
+	postCommit := []func(){
+		func() {
+			_ = indexEntityIfConfigured(ctx, indexer, entityType, result.EntityID)
+		},
+	}
+	return result, postCommit, nil
+}
+
 // TransitionStatusWithTx validates and performs an epic status transition
 // inside caller-owned tx without touching *sql.DB, returning post-commit
 // callbacks for base_commit stamping, child count, and FTS5 indexing.
@@ -45,64 +76,19 @@ func (s *EpicService) TransitionStatusWithTx(ctx context.Context, tx *sql.Tx, ep
 // TransitionStatusWithTx validates and performs a bug status transition inside
 // caller-owned tx without touching *sql.DB, returning post-commit FTS5 callbacks.
 func (s *BugService) TransitionStatusWithTx(ctx context.Context, tx *sql.Tx, key string, targetStatus string, opts TransitionOptions) (*TransitionResult, []func(), error) {
-	if tx == nil {
-		return nil, nil, fmt.Errorf("transition bug %s: transaction is required", key)
-	}
-	result, err := s.entitySvc.TransitionStatusWithTx(
-		ctx, tx, s.entityRepo, models.EntityTypeBug, key, targetStatus, opts,
-		txFeaturesNoResolve(SimpleTransitionFeatures()), nil,
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-	postCommit := []func(){
-		func() {
-			_ = indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeBug, result.EntityID)
-		},
-	}
-	return result, postCommit, nil
+	return transitionSimpleEntityWithTx(ctx, tx, s.entitySvc, s.entityRepo, models.EntityTypeBug, key, targetStatus, opts, s.searchIndexer)
 }
 
 // TransitionStatusWithTx validates and performs a change-card status transition
 // inside caller-owned tx without touching *sql.DB, returning post-commit FTS5 callbacks.
 func (s *ChangeCardService) TransitionStatusWithTx(ctx context.Context, tx *sql.Tx, key string, targetStatus string, opts TransitionOptions) (*TransitionResult, []func(), error) {
-	if tx == nil {
-		return nil, nil, fmt.Errorf("transition change-card %s: transaction is required", key)
-	}
-	result, err := s.entitySvc.TransitionStatusWithTx(
-		ctx, tx, s.entityRepo, models.EntityTypeChange, key, targetStatus, opts,
-		txFeaturesNoResolve(SimpleTransitionFeatures()), nil,
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-	postCommit := []func(){
-		func() {
-			_ = indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeChange, result.EntityID)
-		},
-	}
-	return result, postCommit, nil
+	return transitionSimpleEntityWithTx(ctx, tx, s.entitySvc, s.entityRepo, models.EntityTypeChange, key, targetStatus, opts, s.searchIndexer)
 }
 
 // TransitionStatusWithTx validates and performs a tech-debt status transition
 // inside caller-owned tx without touching *sql.DB, returning post-commit FTS5 callbacks.
 func (s *TechDebtService) TransitionStatusWithTx(ctx context.Context, tx *sql.Tx, key string, targetStatus string, opts TransitionOptions) (*TransitionResult, []func(), error) {
-	if tx == nil {
-		return nil, nil, fmt.Errorf("transition tech-debt %s: transaction is required", key)
-	}
-	result, err := s.entitySvc.TransitionStatusWithTx(
-		ctx, tx, s.entityRepo, models.EntityTypeTechDebt, key, targetStatus, opts,
-		txFeaturesNoResolve(SimpleTransitionFeatures()), nil,
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-	postCommit := []func(){
-		func() {
-			_ = indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeTechDebt, result.EntityID)
-		},
-	}
-	return result, postCommit, nil
+	return transitionSimpleEntityWithTx(ctx, tx, s.entitySvc, s.entityRepo, models.EntityTypeTechDebt, key, targetStatus, opts, s.searchIndexer)
 }
 
 // TransitionStatusWithTx validates and performs a question status transition
@@ -125,17 +111,9 @@ func (s *QuestionService) TransitionStatusWithTx(ctx context.Context, tx *sql.Tx
 		return nil, nil, ValidateQuestionTransitionTarget(key, entity.GetStatus(), targetStatus)
 	}
 
-	result, err := s.entitySvc.TransitionStatusWithTx(
-		ctx, tx, s.entityRepo, models.EntityTypeQuestion, key, targetStatus, opts,
-		txFeaturesNoResolve(SimpleTransitionFeatures()), nil,
-	)
+	result, postCommit, err := transitionSimpleEntityWithTx(ctx, tx, s.entitySvc, s.entityRepo, models.EntityTypeQuestion, key, targetStatus, opts, s.searchIndexer)
 	if err != nil {
 		return nil, nil, fmt.Errorf("transition question %s: %w", key, err)
-	}
-	postCommit := []func(){
-		func() {
-			_ = indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeQuestion, result.EntityID)
-		},
 	}
 	return result, postCommit, nil
 }
@@ -149,12 +127,5 @@ func (s *SprintService) TransitionStatusWithTx(ctx context.Context, tx *sql.Tx, 
 	if s.entitySvc == nil || s.entityRepo == nil {
 		return nil, nil, fmt.Errorf("sprint workflow dispatch not configured: EnableWorkflowDispatch was not called")
 	}
-	result, err := s.entitySvc.TransitionStatusWithTx(
-		ctx, tx, s.entityRepo, models.EntityTypeSprint, key, targetStatus, opts,
-		txFeaturesNoResolve(SimpleTransitionFeatures()), nil,
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-	return result, nil, nil
+	return transitionSimpleEntityWithTx(ctx, tx, s.entitySvc, s.entityRepo, models.EntityTypeSprint, key, targetStatus, opts, nil)
 }

@@ -174,17 +174,23 @@ type entityStatusTxCAS[S ~string] interface {
 }
 
 func (a *entityAdapter[PT, S]) GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (models.Entity, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("%sRepositoryAdapter.GetByKeyTx: transaction is required", a.kind)
+	}
 	if txReader, ok := a.repo.(entityTxReader[PT]); ok {
 		return txReader.GetByKeyTx(ctx, tx, key)
 	}
-	return a.repo.GetByKey(ctx, key)
+	return nil, fmt.Errorf("%sRepositoryAdapter.GetByKeyTx: repository does not support transactional read", a.kind)
 }
 
 func (a *entityAdapter[PT, S]) GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (models.Entity, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("%sRepositoryAdapter.GetByIDTx: transaction is required", a.kind)
+	}
 	if txReader, ok := a.repo.(entityTxReader[PT]); ok {
 		return txReader.GetByIDTx(ctx, tx, id)
 	}
-	return a.repo.GetByID(ctx, id)
+	return nil, fmt.Errorf("%sRepositoryAdapter.GetByIDTx: repository does not support transactional read", a.kind)
 }
 
 func (a *entityAdapter[PT, S]) UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string) error {

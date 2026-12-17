@@ -182,17 +182,31 @@ func sectionHasContent(body, section string) bool {
 }
 
 func extractSectionBody(body, section string) (string, bool) {
-	needle := "## " + strings.ToLower(section)
-	lower := strings.ToLower(body)
-	start := strings.Index(lower, needle)
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	want := strings.ToLower(strings.TrimSpace(section))
+	start := -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "## ") {
+			continue
+		}
+		heading := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmed, "## ")))
+		if heading == want {
+			start = i + 1
+			break
+		}
+	}
 	if start < 0 {
 		return "", false
 	}
-	rest := body[start+len(needle):]
-	if next := strings.Index(strings.ToLower(rest), "\n## "); next >= 0 {
-		rest = rest[:next]
+	end := len(lines)
+	for i := start; i < len(lines); i++ {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "## ") {
+			end = i
+			break
+		}
 	}
-	return rest, true
+	return strings.Join(lines[start:end], "\n"), true
 }
 
 func contains(values []string, want string) bool {

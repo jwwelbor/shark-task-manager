@@ -169,3 +169,13 @@ func researchEntities() []models.Entity {
 }
 
 func stringPtr(value string) *string { return &value }
+
+func TestNB4_ExtractSectionBodyExactHeadingMatch(t *testing.T) {
+	body := "Inline mention of ## Scope should not match.\n\n### Research checklist\n- [ ] ignored h3\n\n## Scope extra\nWrong prefix.\n\n## Scope\nReal scope content.\n\n## Findings\nReal findings.\n"
+	got, ok := extractSectionBody(body, "Scope")
+	require.True(t, ok)
+	require.Equal(t, "Real scope content.\n", got)
+
+	_, ok = extractSectionBody(body, "Research checklist")
+	require.False(t, ok, "h3 subsection must not satisfy h2 Research checklist lookup")
+}

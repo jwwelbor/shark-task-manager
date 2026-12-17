@@ -86,34 +86,33 @@ re-review, then search again for a second.
 1. For each entry in `search_scope`, search for the pattern the class
    statement describes (grep/glob for the language construct or schema
    shape; read decision sources for text matches on the class statement).
-2. Record every candidate site checked in `searched_count`, whether or not it
-   matched.
-3. For every site that matches the class, add one entry to `instances` (see
-   Instance evidence, below) and increment `matching_count`.
-4. For each matched instance, disposition it immediately as one of: fixed
-   (repaired in this pass), dispositioned (already covered by a cited prior
-   decision — cite the pointer), or open (matches but not yet resolved).
-   `fixed_count + dispositioned_count + open_count = matching_count`.
+2. Evaluate every candidate site checked across `search_scope`, whether or not
+   it matched.
+3. For every site that matches the class, add one entry to `swept_sites` (see
+   Instance evidence, below).
+4. For each matched site, disposition it immediately as one of: `fixed`
+   (repaired in this pass), `dispositioned` (already covered by a cited prior
+   decision — cite the pointer), or `open` (matches but not yet resolved).
 
-Enumerate, don't iterate: report every matching instance found in this pass,
+Enumerate, don't iterate: report every matching site found in this pass,
 not the first one. A partial sweep that stops after the first fix produces
 another rejection round when the next sibling instance surfaces.
 
 ## Zero-result reporting
 
-A pass that finds no additional instances is a normal, reportable outcome —
-never an omitted or empty result. Report `searched_count` (the real number of
-candidates checked) and explicit `matching_count: 0`, `open_count: 0`. A
-missing or blank instance list is indistinguishable from "the sweep was never
-run" — always emit the counts, even when they are all zero.
+A pass that finds no additional sites is a normal, reportable outcome —
+never an omitted or empty result. Record the declared `search_scope` checked
+and state explicitly that zero additional matching sites were found (`0` open).
+A missing or blank sweep summary is indistinguishable from "the sweep was never
+run" — always report the sweep outcome, even when zero additional sites match.
 
 ## Instance evidence
 
-Every entry in `instances` carries:
+Every entry in `swept_sites` carries:
 
 - `fingerprint`: a stable identity for this specific occurrence (e.g. a
   normalized `file:construct` key) — used to detect recurrence later.
-- `site_pointer`: the file/line, doc section, or record where the instance
+- `site_pointer`: the file/line, doc section, or record where the site
   was found.
 - `disposition`: `fixed`, `dispositioned`, or `open` (see Enumeration
   procedure).
@@ -121,9 +120,8 @@ Every entry in `instances` carries:
   `fixed`, the decision pointer for `dispositioned`, or the reproduction
   detail for `open`.
 
-An instance without a fingerprint or evidence pointer cannot be told apart
-from a future recurrence — do not close a class on instances missing either
-field.
+A swept site without a fingerprint or evidence pointer cannot be told apart
+from a future recurrence — do not close a class on sites missing either field.
 
 ## Backward-looking rework
 
@@ -188,7 +186,7 @@ requiring a separate recurrence or sweep envelope.
 matches a fingerprint already covered by a dated, owner-grounded acceptance
 decision, and no material new evidence changes the risk since that decision:
 mark the instance `dispositioned` (not `open`, not `severity_conflict`) with
-`evidence_pointers` citing the accepting decision's pointer. Report it in `instances`
+`evidence_pointers` citing the accepting decision's pointer. Report it in `swept_sites`
 so it stays visible to reviewers, but it does not block advancement and does
 not route through Question or council — the decision already stands. This is
 the disposition-preservation default; only escalate when new evidence
@@ -221,8 +219,8 @@ constraint, or an equivalent automated check discovered from the project's
 own toolchain and standards inputs (never a hardcoded tool name; use the
 guard commands already available to the calling gate's render context).
 Prefer the narrowest guard that actually exercises the defect shape over a
-broad rule that happens to also cover it. Record the guard object with
-`kind`, `implementation_pointer`, `counterfactual_pointer`, and `status`.
+broad rule that happens to also cover it. Record the guard's
+`kind`, `implementation_pointer`, and `counterfactual_pointer`.
 
 A craft defect class is one whose `rule` category, as listed in
 `skills/quality/workflows/review-code.md`, is one of these craft categories:
@@ -241,18 +239,14 @@ replaces the verified guard that Structural guard closure requires.
 
 ## Structural guard closure
 
-A class may only report `status: complete` when all of the following hold:
+A class may only close when all of the following hold:
 
-- Every instance in `instances` is `fixed` or `dispositioned` — `open_count`
-  is exactly `0`.
-- `matching_count = fixed_count + dispositioned_count`.
-- The selected guard has passed a counterfactual verification: it catches
-  (flags, fails the build, or otherwise blocks) the class when the defect is
-  deliberately re-introduced, and it does not flag/fail when the defect is
-  absent. A guard that misses the reintroduced defect, or that false-positives
-  when the defect is absent, is not verified. Set `guard.status = verified`
-  only after both directions of that counterfactual are actually observed —
-  an unverified or merely-plausible guard does not count.
+- Every entry in `swept_sites` is `fixed` or `dispositioned` — zero `open` sites remain.
+- The selected guard has passed red-before-fix TDD / counterfactual test
+  verification: the new or updated guard test/rule fails against a negative or
+  pre-fix fixture/input reproducing the defect class, and passes once the fix is
+  in place without false-positives on valid inputs. An unverified or
+  merely-plausible guard does not count.
 
 If no feasible guard exists for this class, keep the finding open and file or
 link a follow-up work item tracking the gap — never mark the class closed on
@@ -304,6 +298,6 @@ completion note: `class_key`, `class_statement`, `search_scope`,
       multi-specialist council deliberation workflow (not resolved
       unilaterally) and recorded as `GateResult.Finding.disposition =
       severity_conflict` with a `disposition_pointer`.
-- [ ] The guard's counterfactual was verified in the correct direction: it
-      catches the class when the defect is deliberately re-introduced, and
-      does not flag when the defect is absent.
+- [ ] The guard was verified in both directions via red-before-fix TDD /
+      counterfactual test verification: it fails on a negative/pre-fix case
+      reproducing the class and passes with the fix in place.

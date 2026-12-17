@@ -193,7 +193,7 @@ func (e ReworkStopEvaluator) evaluate(ctx context.Context, entityType models.Ent
 	if phaseChanged {
 		return ReworkStop{Gate: latest.Gate, Status: target}.paused(PauseReasonGoalPhaseChange), nil
 	}
-	window, err := e.History.ReadGateReworkWindow(ctx, e.ProjectRoot, entityType, key, latest.Gate)
+	window, err := e.History.ReadGateReworkWindow(ctx, entityType, key, latest.Gate)
 	if err != nil {
 		return ReworkStop{Gate: latest.Gate, Status: target}, &evidenceError{"persisted blocker history is unreadable or malformed",
 			fmt.Errorf("read persisted blocker history: %w", err)}

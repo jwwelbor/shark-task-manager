@@ -19,7 +19,7 @@ type GateReworkEntry struct {
 
 // GateReworkWindowReader reads the persisted rework window of one gate.
 type GateReworkWindowReader interface {
-	ReadGateReworkWindow(ctx context.Context, projectRoot string, entityType models.EntityType, entityKey, gate string) ([]GateReworkEntry, error)
+	ReadGateReworkWindow(ctx context.Context, entityType models.EntityType, entityKey, gate string) ([]GateReworkEntry, error)
 }
 
 // ReadGateReworkWindow returns the gate's persisted summaries whose note ID is
@@ -27,7 +27,7 @@ type GateReworkWindowReader interface {
 // no marker the window is the whole history and must not be empty; a valid
 // marker followed by nothing is an empty window. Malformed or ambiguous
 // markers fail closed.
-func (r GateResultHistoryReader) ReadGateReworkWindow(ctx context.Context, _ string, entityType models.EntityType, entityKey, gate string) ([]GateReworkEntry, error) {
+func (r GateResultHistoryReader) ReadGateReworkWindow(ctx context.Context, entityType models.EntityType, entityKey, gate string) ([]GateReworkEntry, error) {
 	if gate == "" {
 		return nil, fmt.Errorf("rework blocker history is not configured")
 	}

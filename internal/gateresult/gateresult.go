@@ -55,6 +55,34 @@ const (
 // Non-blocking findings (e.g. "non-blocker") are excluded from rework blocker sets.
 const SeverityBlocker = "blocker"
 
+var nonBlockingSeverities = map[string]struct{}{
+	"non-blocker":   {},
+	"non_blocker":   {},
+	"nonblocker":    {},
+	"medium":        {},
+	"moderate":      {},
+	"minor":         {},
+	"low":           {},
+	"nit":           {},
+	"info":          {},
+	"informational": {},
+	"warning":       {},
+}
+
+// IsBlockingSeverity reports whether severity represents a blocking finding.
+// Empty/whitespace values return false (and are rejected upstream by Finding
+// validation and note decoding). Recognized non-blocking severities return
+// false; canonical blocking values ("blocker", "blocking", "critical", "high",
+// "major") and any unrecognized non-empty value fail closed by returning true.
+func IsBlockingSeverity(severity string) bool {
+	s := strings.ToLower(strings.TrimSpace(severity))
+	if s == "" {
+		return false
+	}
+	_, nonBlocking := nonBlockingSeverities[s]
+	return !nonBlocking
+}
+
 // Disposition is the closed set of Finding disposition values.
 type Disposition string
 

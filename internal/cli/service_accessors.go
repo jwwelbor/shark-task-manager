@@ -364,6 +364,10 @@ func GetDisplayService() *services.DisplayService {
 		panic(fmt.Sprintf("failed to get database: %v", err))
 	}
 	workflowSvc := GetWorkflowService()
+	projectRoot, _ := FindProjectRoot()
+	if projectRoot == "" {
+		projectRoot = "."
+	}
 	deps := services.DisplayServiceDeps{
 		EpicRepo:               repository.NewEpicRepository(db),
 		FeatureRepo:            repository.NewFeatureRepository(db),
@@ -372,6 +376,8 @@ func GetDisplayService() *services.DisplayService {
 		NoteRepo:               repository.NewEntityNoteRepository(db),
 		TaskRelRepo:            repository.NewEntityRelTaskKeyAdapter(db),
 		TemplateEnrichmentRepo: repository.NewTemplateEnrichmentRepository(db),
+		HistoryRepo:            repository.NewEntityHistoryRepository(db),
+		ProjectRoot:            projectRoot,
 	}
 	return services.NewDisplayService(deps, workflowSvc)
 }

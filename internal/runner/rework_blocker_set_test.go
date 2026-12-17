@@ -10,7 +10,7 @@ import (
 
 type fixedGateReworkWindow []GateReworkEntry
 
-func (w fixedGateReworkWindow) ReadGateReworkWindow(context.Context, string, models.EntityType, string, string) ([]GateReworkEntry, error) {
+func (w fixedGateReworkWindow) ReadGateReworkWindow(context.Context, models.EntityType, string, string) ([]GateReworkEntry, error) {
 	return w, nil
 }
 

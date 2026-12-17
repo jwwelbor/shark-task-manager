@@ -131,3 +131,19 @@ func assertSlogWarnHasErrorAttr(t *testing.T, handler *capturingSlogHandler) {
 		t.Error("B006 regression: rejection note error was silently discarded (not logged via slog.Warn with 'error' attribute)")
 	}
 }
+
+func (m *mockEntityRepo) GetByKeyTx(ctx context.Context, _ *sql.Tx, key string) (models.Entity, error) {
+	return m.GetByKey(ctx, key)
+}
+
+func (m *mockEntityRepo) GetByIDTx(ctx context.Context, _ *sql.Tx, id int64) (models.Entity, error) {
+	return m.GetByID(ctx, id)
+}
+
+func (m *mockEntityRepo) UpdateStatusTx(ctx context.Context, _ *sql.Tx, id int64, status string) error {
+	return m.UpdateStatus(ctx, id, status)
+}
+
+func (m *mockEntityRepo) UpdateStatusIfCurrentTx(ctx context.Context, _ *sql.Tx, id int64, expected, next string) (bool, error) {
+	return m.UpdateStatusIfCurrent(ctx, id, expected, next)
+}

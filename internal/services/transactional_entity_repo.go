@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
@@ -53,7 +54,16 @@ func wrapEntityRepoWithTx(repo EntityRepository, tx *sql.Tx) EntityRepository {
 	}
 	txRepo, ok := repo.(EntityTxRepository)
 	if !ok {
-		return repo
+		txErr := fmt.Errorf("entity repository %T does not support transactions", repo)
+		return &transactionalEntityRepo{
+			EntityRepository: repo,
+			getByKey:         func(context.Context, string) (models.Entity, error) { return nil, txErr },
+			getByID:          func(context.Context, int64) (models.Entity, error) { return nil, txErr },
+			updateStatus:     func(context.Context, int64, string) error { return txErr },
+			updateStatusIfCurrent: func(context.Context, int64, string, string) (bool, error) {
+				return false, txErr
+			},
+		}
 	}
 	return &transactionalEntityRepo{
 		EntityRepository: repo,

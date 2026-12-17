@@ -144,7 +144,7 @@ negative_items: []
 // Caller-Path Contracts) and proves the REQ-F-002 field inventory (AC-002)
 // and the base-SHA cross-encoding agreement (AC-013). E40-F02 reuses this
 // exact function name rather than writing a second reader.
-func TestTC001_I01CorpusAndOracleContract(t *testing.T) {
+func TestTC001_I01CorpusAndOracleContract(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
@@ -297,7 +297,7 @@ func e40ValidateManifest(manifest *e40CorpusManifest, corpusRoot string) []strin
 // seed spec itself is well-typed, p2p_set resolves, and fixture_base_sha
 // agrees with the manifest's top-level pin (the corpus.yaml header comment's
 // stated invariant).
-func e40ValidateItem(group string, item e40CorpusItem, manifest *e40CorpusManifest, corpusRoot string) []string {
+func e40ValidateItem(group string, item e40CorpusItem, manifest *e40CorpusManifest, corpusRoot string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	addf := func(format string, args ...interface{}) {
 		label := fmt.Sprintf("%s[%s]", group, item.ID)
@@ -489,7 +489,7 @@ func e40ReadLedger(t *testing.T, path string) e40LedgerDoc {
 // stronger check — that the fixture's own go.mod is present at the pinned
 // submodule path — only runs when the submodule is actually populated; it
 // must never run, let alone fail, when it is gitlink-only.
-func TestTC002_I01FixturePackageVisibilityContract(t *testing.T) {
+func TestTC002_I01FixturePackageVisibilityContract(t *testing.T) { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)

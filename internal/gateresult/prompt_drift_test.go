@@ -66,3 +66,18 @@ func undocumentedFields(doc string, value any) []string {
 func TestUndocumentedFields_ReportsMissingTag(t *testing.T) {
 	assert.Equal(t, []string{"target_status", "reason"}, undocumentedFields("only `entity_key` and reason,", Kickback{}))
 }
+
+func TestBundleDocumentsSeverityVocabulary(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "sharkdata", "default_data", "prompts/_partials/_gate_result_directive.md"))
+	require.NoError(t, err)
+	doc := stripYAMLFrontmatter(string(body))
+
+	for _, sev := range []string{"blocker", "critical", "high", "major"} {
+		assert.Contains(t, doc, "`"+sev+"`", "directive must document blocking severity %q", sev)
+		assert.True(t, IsBlockingSeverity(sev), "blocking severity %q must classify true", sev)
+	}
+	for _, sev := range []string{"non-blocker", "medium", "minor", "low", "info", "warning"} {
+		assert.Contains(t, doc, "`"+sev+"`", "directive must document non-blocking severity %q", sev)
+		assert.False(t, IsBlockingSeverity(sev), "non-blocking severity %q must classify false", sev)
+	}
+}

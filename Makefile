@@ -111,6 +111,11 @@ lint:
 	fi
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --config=.golangci-limits.yml --whole-files
+	@$(MAKE) lint-bench
+
+lint-bench:
+	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=benchcontracts ./tests/contracts/...
+	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=benchcontracts --config=.golangci-limits.yml --whole-files ./tests/contracts/...
 
 # Format code
 fmt:

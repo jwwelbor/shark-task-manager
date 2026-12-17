@@ -7,28 +7,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// validateRunModes prevents malformed or conflicting special operations from
-// falling through into the ordinary run lifecycle.
+// validateRunModes prevents malformed special operation flags from falling
+// through into the ordinary run lifecycle.
 func validateRunModes(cmd *cobra.Command) error {
-	modes := []struct {
-		name, value string
-		active      bool
-	}{
-		{"apply-result", runApplyResultPath, cmd.Flags().Changed("apply-result") || runApplyResultPath != ""},
-	}
-	count := 0
-	for _, mode := range modes {
-		if mode.active {
-			count++
-		}
-	}
-	if count > 1 {
-		return fmt.Errorf("conflicting run operation flags")
-	}
-	for _, mode := range modes {
-		if mode.active && strings.TrimSpace(mode.value) == "" {
-			return fmt.Errorf("--%s requires a nonempty value", mode.name)
-		}
+	if (cmd.Flags().Changed("apply-result") || runApplyResultPath != "") && strings.TrimSpace(runApplyResultPath) == "" {
+		return fmt.Errorf("--apply-result requires a nonempty value")
 	}
 	return nil
 }

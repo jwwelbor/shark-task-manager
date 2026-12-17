@@ -189,7 +189,8 @@ func TestRunInvocationRunOptionsCarryHarnessOverrideAndLease(t *testing.T) {
 
 	prevOnce := runOnce
 	t.Cleanup(func() { runOnce = prevOnce })
-	runOnce = true
+	require.NoError(t, runCmd.Flags().Parse([]string{"--once"}))
+	require.True(t, runOnce)
 	onceOpts, _ := s.runOptions(context.Background(), "/p", "/w")
 	require.Equal(t, 1, onceOpts.MaxDispatches)
 }

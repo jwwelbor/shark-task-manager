@@ -17,12 +17,10 @@ var b119ResumeOutcomes = map[string]string{"pass": "specification"}
 var b119ResumeRoles = map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess}
 
 type fakeGateStepResolver struct {
-	resultContract string
-	outcomes       map[string]string
-	outcomeRoles   map[string]gateresult.OutcomeRole
+	outcomes     map[string]string
+	outcomeRoles map[string]gateresult.OutcomeRole
 }
 
-func (f *fakeGateStepResolver) GetResultContract(string) string      { return f.resultContract }
 func (f *fakeGateStepResolver) GetOutcomes(string) map[string]string { return f.outcomes }
 func (f *fakeGateStepResolver) GetOutcomeRoles(string) map[string]gateresult.OutcomeRole {
 	return f.outcomeRoles

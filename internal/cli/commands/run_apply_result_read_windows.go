@@ -22,5 +22,14 @@ func openRegularNoFollow(path string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("stat opened %s: %w", path, err)
+	}
+	if !fi.Mode().IsRegular() || !os.SameFile(info, fi) {
+		_ = f.Close()
+		return nil, &UnsafePathError{Path: path, Reason: "file changed or is not regular after open"}
+	}
 	return f, nil
 }

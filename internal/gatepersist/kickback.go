@@ -295,7 +295,7 @@ func (c *Coordinator) checkKickbackQuestionWithTx(ctx context.Context, tx *sql.T
 	}
 	txChecker, ok := c.QuestionBlocker.(questionTxChecker)
 	if !ok {
-		return c.checkKickbackQuestion(ctx, entityType, entityKey)
+		return fmt.Errorf("gatepersist: QuestionBlocker does not support transactions")
 	}
 	id, err := resolveEntityID(ctx, tx, c.Identity, entityType, entityKey)
 	if err != nil {

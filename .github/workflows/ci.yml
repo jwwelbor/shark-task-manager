@@ -139,6 +139,16 @@ jobs:
           args: --config=.golangci-limits.yml --whole-files
           skip-cache: true # the step above already restored the cache
 
+      - name: golangci-lint (benchcontracts)
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+          args: --build-tags=benchcontracts ./tests/contracts/...
+          skip-cache: true # the step above already restored the cache
+
+      - name: golangci-lint (benchcontracts quality limits)
+        run: golangci-lint run --build-tags=benchcontracts --config=.golangci-limits.yml --whole-files ./tests/contracts/...
+
   # Summary job that requires all other jobs to pass
   ci-success:
     name: CI Passed

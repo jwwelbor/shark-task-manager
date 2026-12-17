@@ -40,7 +40,7 @@ host dispatch exists, Runner 1 is mandatory; do not use Runner 2 instead.
 ## Integrated workflow review
 
 For a dispatched code-review gate, use the rendered prompt unchanged. For bug reviews, pass the
-accepted plan and revision, research, coverage evidence and prior findings as `repair_context`
+bug description, research report (`<KEY>.research-report.md`), decision notes, and prior findings
 to every angle and the consolidator. Apply the portable craft criteria included from
 `skills/quality/workflows/review-code.md`, with the shared limits, edited-code rule, Severity
 table and checklist in `skills/quality/context/craft-rubric.md`, as the canonical craft rubric

@@ -127,18 +127,7 @@ func (r *QuestionRepository) GenerateNextKey(ctx context.Context) (string, error
 // GetByKey returns the canonical Question key. Parsing/normalization belongs to
 // keys.Service; this persistence seam accepts only the stored canonical key.
 func (r *QuestionRepository) GetByKey(ctx context.Context, key string) (*models.Question, error) {
-	if err := models.ValidateQuestionKey(key); err != nil {
-		return nil, fmt.Errorf("get question by key: %w", err)
-	}
-	question, err := scanQuestion(r.db.QueryRowContext(ctx,
-		fmt.Sprintf("SELECT %s FROM questions WHERE key = ?", questionSelectColumns), key))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("question not found with key %q: %w", key, repoerr.ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get question by key: %w", err)
-	}
-	return question, nil
+	return r.getByKeyWithExec(ctx, r.db, key)
 }
 
 // GetByID returns a Question by database ID.
@@ -340,15 +329,41 @@ func (r *QuestionRepository) close(ctx context.Context, id int64, expected, stat
 
 // List returns the finite Question page in canonical key order.
 func (r *QuestionRepository) List(ctx context.Context, filter QuestionListFilter) ([]*models.Question, error) {
+	query, args, err := buildQuestionListQuery(filter)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list questions: %w", err)
+	}
+	defer rows.Close()
+
+	questions := make([]*models.Question, 0)
+	for rows.Next() {
+		question, scanErr := scanQuestion(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan question list row: %w", scanErr)
+		}
+		questions = append(questions, question)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate question list: %w", err)
+	}
+	return questions, nil
+}
+
+func buildQuestionListQuery(filter QuestionListFilter) (string, []any, error) {
 	limit := filter.Limit
 	if limit == 0 {
 		limit = 50
 	}
 	if limit < 1 || limit > 100 {
-		return nil, fmt.Errorf("list questions: limit must be between 1 and 100, got %d", limit)
+		return "", nil, fmt.Errorf("list questions: limit must be between 1 and 100, got %d", limit)
 	}
 	if filter.Offset < 0 {
-		return nil, fmt.Errorf("list questions: offset must be zero or greater, got %d", filter.Offset)
+		return "", nil, fmt.Errorf("list questions: offset must be zero or greater, got %d", filter.Offset)
 	}
 
 	query := fmt.Sprintf("SELECT %s FROM questions", questionSelectColumns)
@@ -371,25 +386,7 @@ func (r *QuestionRepository) List(ctx context.Context, filter QuestionListFilter
 	}
 	query += " ORDER BY key ASC LIMIT ? OFFSET ?"
 	args = append(args, limit, filter.Offset)
-
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list questions: %w", err)
-	}
-	defer rows.Close()
-
-	questions := make([]*models.Question, 0)
-	for rows.Next() {
-		question, scanErr := scanQuestion(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan question list row: %w", scanErr)
-		}
-		questions = append(questions, question)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate question list: %w", err)
-	}
-	return questions, nil
+	return query, args, nil
 }
 
 // ListOpenCandidates returns the bounded persisted candidates for the focused

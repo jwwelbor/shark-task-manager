@@ -167,7 +167,7 @@ const e40I02ErrorMissingDetailJSON = `{"schema_version":"1.0","manifest":{"item_
 // malformed-fixture negative subtests fed through the same decode+validate
 // path. CI-safe: no submodule, no scratch project, no network, no API
 // spend (ADR-F02-10 / matching F01's ADR-F01-05).
-func TestTC001_I02ArtifactContract(t *testing.T) {
+func TestTC001_I02ArtifactContract(t *testing.T) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
@@ -368,7 +368,7 @@ func e40I02Validate(rec map[string]interface{}) []string {
 	return errs
 }
 
-func e40I02ValidateErrors(rec map[string]interface{}) []string {
+func e40I02ValidateErrors(rec map[string]interface{}) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	raw, ok := rec["errors"]
 	if !ok {
@@ -437,7 +437,7 @@ func e40I02ValidateSources(rec map[string]interface{}) []string {
 // completeness gap" resolution: runresult.* is required exactly when
 // outcome != "timeout"; timeout_detail is required exactly when
 // outcome == "timeout" — never both, never neither.
-func e40I02ValidateOutcomeConditional(rec map[string]interface{}, outcome string) []string {
+func e40I02ValidateOutcomeConditional(rec map[string]interface{}, outcome string) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	_, hasRunresult := rec["runresult"]
 	tdRaw, hasTimeoutDetail := rec["timeout_detail"]
@@ -512,7 +512,7 @@ func e40I02ValidateOutcomeConditional(rec map[string]interface{}, outcome string
 	return errs
 }
 
-func e40I02ValidateManifest(rec map[string]interface{}) []string {
+func e40I02ValidateManifest(rec map[string]interface{}) []string { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	raw, ok := rec["manifest"]
 	if !ok {
@@ -640,7 +640,7 @@ func e40I02ValidateManifest(rec map[string]interface{}) []string {
 	return errs
 }
 
-func e40I02ValidateStages(rec map[string]interface{}) []string {
+func e40I02ValidateStages(rec map[string]interface{}) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	raw, ok := rec["stages"]
 	if !ok {
@@ -683,7 +683,7 @@ func e40I02ValidateStages(rec map[string]interface{}) []string {
 	return errs
 }
 
-func e40I02ValidateUsage(stageIdx int, raw interface{}) []string {
+func e40I02ValidateUsage(stageIdx int, raw interface{}) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	obj, ok := raw.(map[string]interface{})
 	if !ok {
@@ -716,7 +716,7 @@ func e40I02ValidateUsage(stageIdx int, raw interface{}) []string {
 	return errs
 }
 
-func e40I02ValidateRejections(rec map[string]interface{}) []string {
+func e40I02ValidateRejections(rec map[string]interface{}) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	raw, ok := rec["rejections"]
 	if !ok {
@@ -761,7 +761,7 @@ func e40I02ValidateRejections(rec map[string]interface{}) []string {
 	return errs
 }
 
-func e40I02ValidateOracle(rec map[string]interface{}) []string {
+func e40I02ValidateOracle(rec map[string]interface{}) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	raw, ok := rec["oracle"]
 	if !ok {
@@ -793,7 +793,7 @@ func e40I02ValidateOracle(rec map[string]interface{}) []string {
 	return errs
 }
 
-func e40I02ValidateQuality(rec map[string]interface{}) []string {
+func e40I02ValidateQuality(rec map[string]interface{}) []string { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-279)
 	var errs []string
 	raw, ok := rec["quality"]
 	if !ok {

@@ -69,7 +69,7 @@ func (r *b100NextAggregateRaceRepository) UpdateStatusIfCurrentTx(ctx context.Co
 	r.called = true
 	r.source = string(source)
 	if r.race {
-		if _, err := r.db.ExecContext(ctx, "UPDATE features SET status=? WHERE id=?", r.competing, id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE features SET status=? WHERE id=?", r.competing, id); err != nil {
 			return false, err
 		}
 	}
@@ -144,18 +144,24 @@ func b100NextFeatureRace(t *testing.T, action string, beforeRead, guard bool, co
 	}
 	require.False(t, transitioner.options.GuardAdvance, "keyed next retains ordinary guard options")
 	require.Equal(t, "active", transitioner.options.ExpectedSource)
-	if aggregate {
-		require.Equal(t, !beforeRead, txRacing.called)
-		if !beforeRead {
-			require.Equal(t, "active", txRacing.source)
-		}
-	} else {
-		require.Equal(t, !beforeRead, racing.called)
-		if !beforeRead {
-			require.Equal(t, "active", racing.source)
-		}
+	b100AssertRaceRepoCalled(t, aggregate, beforeRead, txRacing, racing)
+	wantStatus := competing
+	if aggregate && !beforeRead {
+		wantStatus = "active"
 	}
-	b100AssertFeatureRaceState(t, raw, feature, competing)
+	b100AssertFeatureRaceState(t, raw, feature, wantStatus)
+}
+
+func b100AssertRaceRepoCalled(t *testing.T, aggregate, beforeRead bool, txRacing *b100NextAggregateRaceRepository, racing *b100NextRaceRepository) {
+	t.Helper()
+	called, source := racing.called, racing.source
+	if aggregate {
+		called, source = txRacing.called, txRacing.source
+	}
+	require.Equal(t, !beforeRead, called)
+	if !beforeRead {
+		require.Equal(t, "active", source)
+	}
 }
 
 func b100AssertFeatureRaceState(t *testing.T, raw *sql.DB, feature *models.Feature, competing string) {

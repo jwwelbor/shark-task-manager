@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
+
+var baseCommitHexSHARe = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 
 // Bug is an alias to avoid import issues - the actual type comes from models.
 type Bug = models.Bug
@@ -52,6 +55,9 @@ func (s *ContextService) SetContextField(ctx context.Context, entityType models.
 	// Validate field name
 	if !isValidContextField(field) {
 		return fmt.Errorf("invalid context field: %s", field)
+	}
+	if field == "base_commit" && entityType != models.EntityTypeEpic {
+		return fmt.Errorf("context field base_commit is only supported for epic entities, got %s", entityType)
 	}
 
 	// Get current context data
@@ -258,7 +264,11 @@ func updateContextField(cd *models.ContextData, field, value string) error {
 	case "blockers":
 		return setJSONContextField(field, value, &cd.Blockers)
 	case "base_commit":
-		cd.BaseCommit = strings.TrimSpace(value)
+		trimmed := strings.TrimSpace(value)
+		if !baseCommitHexSHARe.MatchString(trimmed) {
+			return fmt.Errorf("invalid base_commit: must be a 7-64 character hexadecimal SHA")
+		}
+		cd.BaseCommit = trimmed
 	default:
 		return fmt.Errorf("unsupported context field: %s", field)
 	}

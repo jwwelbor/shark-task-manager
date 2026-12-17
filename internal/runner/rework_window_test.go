@@ -42,7 +42,7 @@ func resumeNote(id, through int64, key string) *models.EntityNote {
 
 func readWindow(t *testing.T, notes windowNotes) ([]GateReworkEntry, error) {
 	t.Helper()
-	return GateResultHistoryReader{Notes: notes}.ReadGateReworkWindow(context.Background(), "", models.EntityTypeBug, "B001", "review")
+	return GateResultHistoryReader{Notes: notes}.ReadGateReworkWindow(context.Background(), models.EntityTypeBug, "B001", "review")
 }
 
 // TestTC005WindowStartsAfterLatestMarkerInNoteIDOrder pins that a resume marker

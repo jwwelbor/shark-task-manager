@@ -2,19 +2,13 @@ package commands
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
-	"github.com/stretchr/testify/require"
-
-	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
-	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
-	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 // The fakes below exercise applyResultIngest/runner.IngestGateResult without a database.
@@ -395,146 +389,5 @@ func TestApplyResultIngest_DoesNotReleaseLeaseOnNonTerminalOutcome(t *testing.T)
 	}
 	if releaser.released {
 		t.Fatal("expected --apply-result to leave the lease held on a non-terminal outcome, but it was released")
-	}
-}
-
-// TestApplyResultIngest_NonTaskEntityTerminalStatusReleasesLease is the
-// code-review round-8 regression guard for run_apply_result.go's half of the
-// task-level-vs-entity-level IsTerminalStatus gap: runApplyResult (the
-// production `shark run --apply-result` command handler) previously wired
-// applyResultDeps.WorkflowSvc from the UNSCOPED cli.GetWorkflowService()
-// instead of scoping it to the dispatched entity's own type via
-// .ForLevel(entityType). That unscoped default only recognizes task's
-// "completed"/"cancelled" as terminal, so a tech_debt entity resolving to
-// "resolved" (tech-debt's own terminal name, wired by this same feature's
-// T-E34-F05-005) never released its lease via --apply-result — the same
-// defect class as the core runner's ingestGateResultForDispatch gap, for the
-// CLI ingestion path instead.
-//
-// applyResultIngest itself is a pure function of whatever WorkflowSvc it is
-// given (per the CLI-tests golden rule, no real database/command dispatch
-// here), so this test builds deps.WorkflowSvc the same way the fixed
-// runApplyResult now does — a real *workflow.Service scoped with
-// .ForLevel("tech_debt") — and proves the lease is actually released once
-// the tech_debt-scoped terminal status ("resolved") is reached.
-func TestApplyResultIngest_NonTaskEntityTerminalStatusReleasesLease(t *testing.T) {
-	entityKey := "TD-001"
-	outcomeRoles := map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess}
-	outcomes := map[string]string{"pass": "resolved"}
-
-	transition := &fakeParityTransition{status: map[string]string{entityKey: "in_progress"}}
-	releaser := &trackingLeaseReleaser{}
-	notes := &fakeParityNoteWriter{}
-	coordinator := gatepersist.NewCoordinator(notes, notes, fakeParityHistoryReader{}, fakeParityStatusValidator{}, transition, transition, releaser, transition)
-
-	result, err := applyResultIngest(context.Background(), applyResultDeps{
-		Transitioner: &fakeParityTransitioner{status: map[string]string{entityKey: "in_progress"}, outcomes: outcomes},
-		Coordinator:  coordinator,
-		ProjectRoot:  t.TempDir(),
-		RunID:        "run-techdebt1234567890abcdef1234567892",
-		EntityType:   "tech_debt",
-		EntityKey:    entityKey,
-		SessionID:    "sess-rider",
-		OutcomeRoles: outcomeRoles,
-		// Mirrors the fixed production wiring in runApplyResult:
-		// cli.GetWorkflowService().ForLevel(entityType). A real, tech_debt-
-		// scoped workflow.Service — not a mock — is the object under test
-		// here: the bug was in scoping this dependency, not in
-		// applyResultIngest's own logic.
-		WorkflowSvc: workflow.NewService(t.TempDir()).ForLevel("tech_debt"),
-	}, []byte(parityEnvelope))
-	if err != nil {
-		t.Fatalf("expected ingestion to succeed: %v", err)
-	}
-	if result.ToStatus != "resolved" {
-		t.Fatalf("expected ToStatus=resolved, got %q", result.ToStatus)
-	}
-	if !releaser.released {
-		t.Fatal("expected --apply-result to release the lease once the tech_debt-scoped terminal status (resolved) is reached, but it was not — WorkflowSvc must be scoped via .ForLevel(entityType), not the unscoped task-level default")
-	}
-}
-
-// TestResolveApplyResultWorkflowService_ScopesToEntityLevel closes the
-// code-review round-9 Finding 2 gap: TestApplyResultIngest_
-// NonTaskEntityTerminalStatusReleasesLease above only proves
-// applyResultIngest behaves correctly when handed an already-.ForLevel-
-// scoped WorkflowSvc built inline by the test — it never calls
-// resolveApplyResultWorkflowService (the actual runApplyResult production
-// wiring statement, run_apply_result.go), so reverting that statement back
-// to the unscoped `cli.GetWorkflowService()` left the whole suite green (the
-// reviewer verified this by A/B test execution against run_apply_result.go
-// at commit 55b9753f~1).
-//
-// This test calls resolveApplyResultWorkflowService itself — the exact
-// production statement, not a hand-built substitute — so it fails the same
-// way a real `shark run --apply-result` against a tech_debt entity would if
-// the .ForLevel(entityType) scoping regressed: task-level's embedded
-// workflow (internal/sharkdata/default_data/workflow/task.yaml) has no
-// "resolved" status at all, so an unscoped
-// cli.GetWorkflowService().IsTerminalStatus("resolved") silently returns
-// false, while tech-debt's own workflow (workflow/tech-debt.yaml) marks
-// "resolved" terminal: true. Verified by reverting
-// resolveApplyResultWorkflowService's body to `return
-// cli.GetWorkflowService()` (dropping .ForLevel(entityType)): this test then
-// fails on the tech_debt assertion below, exactly like the reviewer's A/B
-// check.
-//
-// cli.GetWorkflowService() reads only .sharkconfig.json/embedded workflow
-// YAML — never the database — so calling it here does not violate the
-// CLI-tests golden rule (never a real database in a CLI-command test); see
-// aliases_test.go/feature_helpers_test.go/status_priority_test.go for
-// existing precedent of CLI-command tests calling it directly. This repo's
-// .sharkconfig.json sets no workflow_config, so GetWorkflowService() resolves
-// the embedded default bundle — stable, compiled-in content, not runtime
-// repo state.
-func TestResolveApplyResultWorkflowService_ScopesToEntityLevel(t *testing.T) {
-	defer cli.ResetWorkflowService()
-
-	techDebtSvc := resolveApplyResultWorkflowService("tech_debt")
-	if !techDebtSvc.IsTerminalStatus("resolved") {
-		t.Fatal("expected resolveApplyResultWorkflowService(\"tech_debt\").IsTerminalStatus(\"resolved\") to be true — tech-debt's own workflow marks resolved terminal: true")
-	}
-
-	taskSvc := resolveApplyResultWorkflowService("task")
-	if taskSvc.IsTerminalStatus("resolved") {
-		t.Fatal("expected resolveApplyResultWorkflowService(\"task\").IsTerminalStatus(\"resolved\") to be false — task's workflow has no \"resolved\" status at all; a true result here means .ForLevel(entityType) scoping regressed to an unscoped/shared resolver")
-	}
-}
-
-// The configured default bug routes must survive the same dispatch metadata and
-// structured ingestion used by the parent, with the lease retained for rework.
-func TestBugReworkOutcomesUseDispatchedRoutesAndKeepParentLease(t *testing.T) {
-	cases := []struct{ stage, outcome, target string }{
-		{"development", "needs_research", "research"},
-		{"code_review", "needs_research", "research"},
-		{"code_review", "fail", "development"},
-		{"qa", "needs_research", "research"},
-		{"qa", "fail", "development"},
-		{"qa", "review_code", "code_review"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.stage+"/"+tc.outcome, func(t *testing.T) {
-			key := "B001"
-			wf := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Bug: config.DefaultBugWorkflow()}).ForLevel(workflow.LevelBug)
-			entitySvc := services.NewEntityService(wf).ForLevel(workflow.LevelBug)
-			bug := &models.Bug{BaseEntity: models.BaseEntity{ID: 1, Key: key}, Status: models.BugStatus(tc.stage)}
-			info := entitySvc.GetNextStatusForEntity(models.EntityTypeBug, key, bug, nil)
-			if info.ResultContract != "gate_result_v1" || info.Outcomes[tc.outcome] != tc.target || info.OutcomeRoles[tc.outcome] != gateresult.RoleRouteRework {
-				require.FailNowf(t, "assertion failed", "unexpected dispatch contract: %+v", info)
-			}
-			transition := &fakeParityTransition{status: map[string]string{key: tc.stage}}
-			lease := &trackingLeaseReleaser{}
-			notes := &fakeParityNoteWriter{}
-			coord := gatepersist.NewCoordinator(notes, notes, fakeParityHistoryReader{}, fakeParityStatusValidator{}, transition, transition, lease, transition)
-			envelope := []byte(fmt.Sprintf(`{"kind":"final","recommended_outcome":%q,"evidence":[],"gate_result":{"schema_version":1,"summary":"rework required"}}`, tc.outcome))
-			res, err := applyResultIngest(context.Background(), applyResultDeps{
-				Transitioner: &fakeParityTransitioner{status: map[string]string{key: tc.stage}, outcomes: info.Outcomes, resultContract: info.ResultContract, outcomeRoles: info.OutcomeRoles},
-				Coordinator:  coord, ProjectRoot: t.TempDir(), RunID: "cc044-" + tc.stage + "-" + tc.outcome,
-				EntityType: "bug", EntityKey: key, SessionID: "parent-session", WorkflowSvc: fakeTerminalStatusChecker{},
-			}, envelope)
-			if err != nil || res.ToStatus != tc.target || lease.released {
-				require.FailNowf(t, "assertion failed", "result=%+v err=%v lease released=%v", res, err, lease.released)
-			}
-		})
 	}
 }

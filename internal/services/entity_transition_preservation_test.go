@@ -45,6 +45,22 @@ func (r *preservationRig) UpdateStatusIfCurrent(_ context.Context, _ int64, from
 	return !r.stale, r.updateErr
 }
 
+func (r *preservationRig) GetByKeyTx(ctx context.Context, _ *sql.Tx, key string) (models.Entity, error) {
+	return r.GetByKey(ctx, key)
+}
+
+func (r *preservationRig) GetByIDTx(ctx context.Context, _ *sql.Tx, id int64) (models.Entity, error) {
+	return r.GetByID(ctx, id)
+}
+
+func (r *preservationRig) UpdateStatusTx(ctx context.Context, _ *sql.Tx, id int64, status string) error {
+	return r.UpdateStatus(ctx, id, status)
+}
+
+func (r *preservationRig) UpdateStatusIfCurrentTx(ctx context.Context, _ *sql.Tx, id int64, from, status string) (bool, error) {
+	return r.UpdateStatusIfCurrent(ctx, id, from, status)
+}
+
 // requireNoWrite asserts no status, history, note or ledger write.
 func (r *preservationRig) requireNoWrite(t *testing.T) {
 	t.Helper()

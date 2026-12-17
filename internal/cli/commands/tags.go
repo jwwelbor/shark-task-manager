@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,9 +83,7 @@ func newTagsListCmd(svc tagServiceIface) *cobra.Command {
 				for i, t := range tags {
 					items[i] = tagJSON{Name: t.Name}
 				}
-				data, _ := json.Marshal(items)
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data)
-				return nil
+				return writeTagsJSON(cmd.OutOrStdout(), items)
 			}
 
 			// Plain text
@@ -130,9 +129,7 @@ match ^[a-z0-9][a-z0-9-]{0,63}$ — lowercase letters, digits, and hyphens only.
 				type addJSON struct {
 					Name string `json:"name"`
 				}
-				data, _ := json.Marshal(addJSON{Name: tag.Name})
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data)
-				return nil
+				return writeTagsJSON(cmd.OutOrStdout(), addJSON{Name: tag.Name})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Added tag %s\n", tag.Name)
 			return nil
@@ -180,9 +177,7 @@ entity associations. Requires --yes or --force when run non-interactively.`,
 					Name    string `json:"name"`
 					Removed bool   `json:"removed"`
 				}
-				data, _ := json.Marshal(rmJSON{Name: name, Removed: true})
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data)
-				return nil
+				return writeTagsJSON(cmd.OutOrStdout(), rmJSON{Name: name, Removed: true})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Removed tag %s\n", name)
 			return nil
@@ -232,9 +227,7 @@ conflict error. Requires --yes or --force when run non-interactively.`,
 					Old string `json:"old"`
 					New string `json:"new"`
 				}
-				data, _ := json.Marshal(renameJSON{Old: oldName, New: tag.Name})
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data)
-				return nil
+				return writeTagsJSON(cmd.OutOrStdout(), renameJSON{Old: oldName, New: tag.Name})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Renamed %s to %s\n", oldName, tag.Name)
 			return nil
@@ -248,9 +241,11 @@ conflict error. Requires --yes or --force when run non-interactively.`,
 
 var tagInteractiveModeFn = func(cmd *cobra.Command) bool {
 	if f, ok := cmd.InOrStdin().(*os.File); ok {
-		if fi, err := f.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
-			return true
+		fi, err := f.Stat()
+		if err != nil {
+			return false
 		}
+		return (fi.Mode() & os.ModeCharDevice) != 0
 	}
 	if root, err := cli.FindProjectRoot(); err == nil && root != "" {
 		if cfg, err := config.NewManager(filepath.Join(root, ".sharkconfig.json")).Load(); err == nil {
@@ -271,12 +266,25 @@ func confirmTagAction(cmd *cobra.Command, yes, force bool, action string) error 
 		return fmt.Errorf("exit code 3: %s", msg)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Confirm %s? [y/N] ", action)
-	line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		writeTagsError(cmd, "io_error", fmt.Sprintf("read confirmation input: %v", err))
+		return fmt.Errorf("exit code 2: read confirmation input: %w", err)
+	}
 	if ans := strings.ToLower(strings.TrimSpace(line)); ans == "y" || ans == "yes" {
 		return nil
 	}
 	writeTagsError(cmd, "cancelled", "cancelled")
 	return fmt.Errorf("exit code 3: cancelled")
+}
+
+func writeTagsJSON(w io.Writer, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("marshal tags JSON: %w", err)
+	}
+	_, err = fmt.Fprintf(w, "%s\n", data)
+	return err
 }
 
 // tagsErrorCode maps a service error to (jsonCode, exitCode).
@@ -327,6 +335,7 @@ func writeTagsError(cmd *cobra.Command, code, message string) {
 			Error   string `json:"error"`
 			Message string `json:"message"`
 		}
+		// errJSON has only flat string fields so json.Marshal cannot fail.
 		data, _ := json.Marshal(errJSON{Error: code, Message: message})
 		fmt.Fprintf(cmd.ErrOrStderr(), "%s\n", data)
 	} else {

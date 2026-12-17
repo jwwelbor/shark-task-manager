@@ -74,22 +74,28 @@ func (g *GitWorktreeCreator) CreateWorktree(ctx context.Context, repoRoot, path,
 // user work, it logs a non-fatal warning and returns nil so dirty work is
 // preserved.
 func (g *GitWorktreeCreator) RemoveWorktree(ctx context.Context, path string) error {
-	cleanWorktreeEphemera(path)
+	target := path
+	if path != "" {
+		if abs, err := filepath.Abs(path); err == nil {
+			target = abs
+		}
+	}
+	cleanWorktreeEphemera(target)
 
 	factory := g.cmdFactory
 	if factory == nil {
 		factory = worktreeGitCommand
 	}
 
-	cmd := factory(ctx, "git", "worktree", "remove", path)
-	if repoDir := worktreeRepoDir(ctx, path); repoDir != "" {
+	cmd := factory(ctx, "git", "worktree", "remove", target)
+	if repoDir := worktreeRepoDir(ctx, target); repoDir != "" {
 		cmd.Dir = repoDir
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if isDirtyWorktreeError(msg) {
-			slog.Warn("retaining dirty git worktree", "path", path, "reason", msg)
+			slog.Warn("retaining dirty git worktree", "path", target, "reason", msg)
 			return nil
 		}
 		return fmt.Errorf("git worktree remove failed: %w\noutput: %s", err, msg)

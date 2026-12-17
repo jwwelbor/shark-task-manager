@@ -81,10 +81,7 @@ func (s *TaskService) transitionStatusWithTx(ctx context.Context, tx *sql.Tx, ke
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(adapter.unblockedKeys) > 0 {
-		result.Message = fmt.Sprintf("Transitioned: %s -> %s (auto-unblocked: %s)",
-			result.FromStatus, result.ToStatus, strings.Join(adapter.unblockedKeys, ", "))
-	}
+	setTaskUnblockedMessage(result, adapter.unblockedKeys)
 
 	var aggregateChanges []taskAggregateIndexChange
 	if s.aggregateCoordinator != nil && result.Transitioned {
@@ -136,23 +133,24 @@ func (s *TaskService) transitionStatus(ctx context.Context, key string, targetSt
 		}
 		defer rollbackAfterAggregateMutation(tx)
 		adapter.tx = tx
+		adapter.readInTx = true
 	} else if rework != nil {
 		return nil, fmt.Errorf("review rework transition for task %s requires aggregate transaction support", key)
 	}
 
 	result, err := s.applyTaskTransition(ctx, adapter, key, targetStatus, opts, rework)
 	if err != nil {
-		return nil, recordSpanError(span, err)
+		return nil, recordSpanError(span, s.classifyTaskTransitionError(ctx, adapter, key, err))
 	}
-	if len(adapter.unblockedKeys) > 0 {
-		result.Message = fmt.Sprintf("Transitioned: %s -> %s (auto-unblocked: %s)",
-			result.FromStatus, result.ToStatus, strings.Join(adapter.unblockedKeys, ", "))
-	}
+	setTaskUnblockedMessage(result, adapter.unblockedKeys)
 	var aggregateChanges []taskAggregateIndexChange
 	if s.aggregateCoordinator != nil {
 		aggregateChanges, err = s.commitTaskTransition(ctx, adapter, key, result)
 		if err != nil {
 			return nil, recordSpanError(span, err)
+		}
+		if result.Transitioned && adapter.lastTask != nil {
+			result.OrchestratorAction = s.makeResolveActionFn(ctx)(adapter.lastTask, result.ToStatus)
 		}
 	} else {
 		s.refreshLegacyTaskTransition(ctx, adapter.lastTask, key, result)
@@ -165,22 +163,29 @@ func (s *TaskService) transitionStatus(ctx context.Context, key string, targetSt
 	return result, nil
 }
 
+func setTaskUnblockedMessage(result *TransitionResult, unblockedKeys []string) {
+	if result != nil && len(unblockedKeys) > 0 {
+		result.Message = fmt.Sprintf("Transitioned: %s -> %s (auto-unblocked: %s)",
+			result.FromStatus, result.ToStatus, strings.Join(unblockedKeys, ", "))
+	}
+}
+
 func (s *TaskService) applyTaskTransition(ctx context.Context, adapter *taskEntityRepoAdapter, key, targetStatus string, opts TransitionOptions, rework *reviewReworkTransitionRequest) (*TransitionResult, error) {
 	features := DefaultTransitionFeatures()
-	resolve := s.makeResolveActionFn(ctx)
 	if adapter.tx == nil {
-		return s.entitySvc.TransitionStatus(ctx, adapter, models.EntityTypeTask, key, targetStatus, opts, features, resolve)
+		return s.entitySvc.TransitionStatus(ctx, adapter, models.EntityTypeTask, key, targetStatus, opts, features, s.makeResolveActionFn(ctx))
 	}
 
 	// StatusUpdateRawWithTx writes the rejection note in the same transaction.
 	features.CreateRejectionNotes = false
+	features.ResolveOrchestratorAction = false
 	if rework != nil {
 		return s.entitySvc.TransitionReviewReworkWithTx(ctx, adapter.tx, adapter,
 			models.EntityTypeTask, key, rework.outcomeKey, targetStatus, opts,
-			features, resolve, rework.parent, rework.leaseVerifier)
+			features, nil, rework.parent, rework.leaseVerifier)
 	}
 	return s.entitySvc.TransitionStatusWithTx(ctx, adapter.tx, adapter,
-		models.EntityTypeTask, key, targetStatus, opts, features, resolve)
+		models.EntityTypeTask, key, targetStatus, opts, features, nil)
 }
 
 func (s *TaskService) commitTaskTransition(ctx context.Context, adapter *taskEntityRepoAdapter, key string, result *TransitionResult) ([]taskAggregateIndexChange, error) {
@@ -351,4 +356,30 @@ func legacyTaskReopenTarget(featureWf *workflow.Service) (string, error) {
 		return featureWf.GetInitialStatusString(), nil
 	}
 	return target, err
+}
+
+func (s *TaskService) classifyTaskTransitionError(ctx context.Context, adapter *taskEntityRepoAdapter, key string, err error) error {
+	if adapter.tx != nil && isSQLiteBusySnapshot(err) {
+		rollbackAfterAggregateMutation(adapter.tx)
+		if s.taskStatusMovedConcurrently(ctx, key, adapter.lastTask) {
+			return ErrAdvanceGuardStaleFromStatus
+		}
+	}
+	return err
+}
+
+func isSQLiteBusySnapshot(err error) bool {
+	var coded interface{ Code() int }
+	return errors.As(err, &coded) && coded.Code() == 517
+}
+
+func (s *TaskService) taskStatusMovedConcurrently(ctx context.Context, key string, expected *models.Task) bool {
+	if expected == nil {
+		return false
+	}
+	current, err := s.repo.GetByKey(ctx, key)
+	if err != nil || current == nil {
+		return false
+	}
+	return !strings.EqualFold(string(current.Status), string(expected.Status))
 }

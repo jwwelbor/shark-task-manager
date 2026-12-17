@@ -77,18 +77,17 @@ type runClaimServicer interface {
 	TTL() time.Duration
 }
 
-// verifyClaimSession is the sole authorization gate for a Rider coordinator
-// surface (--apply-result, --resume-run): per REQ-F-002 ("a gate worker
-// cannot claim, advance, release, or force-set workflow state through this
-// coordinator's surface"), a caller must hold the ACTIVE claim/lease on the
-// target entity under the exact session id it supplies. Before this fix,
-// run_apply_result.go and run_resume.go only checked --session for
-// non-emptiness — any caller could durably mutate workflow state (notes,
-// kickbacks, transitions) for any entity by supplying an arbitrary non-empty
-// string, without ever having claimed it. This performs the real check
-// (existing claim, matching session, not TTL-expired) and fails closed with
-// zero writes on any mismatch — callers MUST call this before constructing a
-// gatepersist.Coordinator or touching runner.IngestGateResult at all.
+// verifyClaimSession is the sole authorization gate for the Rider coordinator
+// surface (--apply-result): per REQ-F-002 ("a gate worker cannot claim,
+// advance, release, or force-set workflow state through this coordinator's
+// surface"), a caller must hold the ACTIVE claim/lease on the target entity
+// under the exact session id it supplies. Before this fix, run_apply_result.go
+// only checked --session for non-emptiness — any caller could durably mutate
+// workflow state (notes, kickbacks, transitions) for any entity by supplying an
+// arbitrary non-empty string, without ever having claimed it. This performs the
+// real check (existing claim, matching session, not TTL-expired) and fails
+// closed with zero writes on any mismatch — callers MUST call this before
+// constructing a gatepersist.Coordinator or touching runner.IngestGateResult.
 func verifyClaimSession(ctx context.Context, entityType, entityKey, sessionID string) error {
 	if strings.TrimSpace(sessionID) == "" {
 		return fmt.Errorf("--session=<authorized-session-id> is required")

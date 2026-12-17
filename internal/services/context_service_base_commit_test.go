@@ -74,3 +74,19 @@ func TestContextService_SetContextField_BaseCommit(t *testing.T) {
 	require.NotNil(t, cd.Progress)
 	assert.Equal(t, "keep", *cd.Progress.CurrentStep, "setting base_commit must merge, not replace")
 }
+
+func TestNB24_SetContextField_BaseCommitValidation(t *testing.T) {
+	svc, _, _ := newBaseCommitContextService(t, "", "")
+	ctx := context.Background()
+
+	err := svc.SetContextField(ctx, models.EntityTypeFeature, "E16-F01", "base_commit", "418c25fd")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "epic")
+
+	for _, bad := range []string{"", "abc123", "not-a-sha", "418c25fd; rm -rf /", "418c25fd$(id)", string(make([]byte, 65))} {
+		err := svc.SetContextField(ctx, models.EntityTypeEpic, "E16", "base_commit", bad)
+		require.Error(t, err, "expected rejection for base_commit=%q", bad)
+	}
+
+	require.NoError(t, svc.SetContextField(ctx, models.EntityTypeEpic, "E16", "base_commit", "0123456789abcdef0123456789abcdef01234567"))
+}

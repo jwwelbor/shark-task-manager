@@ -232,7 +232,7 @@ func (t *EntityServiceTransitioner) CurrentStatusWithTx(ctx context.Context, tx 
 		}
 		return t.workflowSvc.ForLevel(string(entityType)).NormalizeStatus(entity.GetStatus()), nil
 	}
-	return t.CurrentStatus(ctx, entityType, entityKey)
+	return "", fmt.Errorf("gatepersist: %s repository does not support transactions", entityType)
 }
 
 // ResolveEntityID implements IdentityResolver, reusing the same registry
@@ -269,7 +269,7 @@ func (t *EntityServiceTransitioner) ResolveEntityIDWithTx(ctx context.Context, t
 		}
 		return entity.GetID(), nil
 	}
-	return t.ResolveEntityID(ctx, entityType, entityKey)
+	return 0, fmt.Errorf("gatepersist: %s repository does not support transactions", entityType)
 }
 
 // Transition implements Transitioner. guard's SessionID/FromStatus/Outcome

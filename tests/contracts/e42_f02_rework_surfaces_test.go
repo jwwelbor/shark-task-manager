@@ -429,7 +429,7 @@ func (f reworkStopFixture) readReworkWindow(t *testing.T) []runner.GateReworkEnt
 	t.Helper()
 	notes := reworkStopCLINotes{fixture: f}
 	reader := runner.GateResultHistoryReader{Notes: notes}
-	window, err := reader.ReadGateReworkWindow(context.Background(), f.project, models.EntityTypeBug, f.key, "review")
+	window, err := reader.ReadGateReworkWindow(context.Background(), models.EntityTypeBug, f.key, "review")
 	require.NoError(t, err)
 	return window
 }

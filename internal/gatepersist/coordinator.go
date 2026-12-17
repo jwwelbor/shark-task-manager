@@ -90,23 +90,38 @@ func (c *Coordinator) Persist(ctx context.Context, req Request) (*Result, error)
 	if err := c.preTxValidate(ctx, req); err != nil {
 		return nil, err
 	}
-	if c.DB != nil {
-		return c.persistFreshWithTx(ctx, req, digest, ops, completedSubIDs)
+	return c.persistFresh(ctx, req, digest, ops, completedSubIDs)
+}
+
+func (c *Coordinator) beginOptionalTx(ctx context.Context, kind string) (*sql.Tx, error) {
+	if c.DB == nil {
+		return nil, nil
 	}
-	return c.persistFreshNoTx(ctx, req, digest, ops, completedSubIDs)
+	tx, err := c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("gatepersist: begin %s transaction: %w", kind, err)
+	}
+	return tx, nil
 }
 
 func (c *Coordinator) persistReplay(ctx context.Context, req Request, digest string, completedSubIDs []string) (*Result, error) {
-	if c.DB != nil {
-		return c.persistReplayWithTx(ctx, req, digest, completedSubIDs)
+	tx, err := c.beginOptionalTx(ctx, "replay")
+	if err != nil {
+		return nil, err
 	}
-	return c.persistReplayNoTx(ctx, req, digest, completedSubIDs)
+	if tx != nil {
+		defer func() { _ = tx.Rollback() }()
+		if err := c.verifyReplayInTx(ctx, tx, req, digest); err != nil {
+			return nil, err
+		}
+	}
+	return c.finishReplay(ctx, tx, req, digest, completedSubIDs)
 }
 
 // preTxValidate runs claim, admission, kickback, source-status, and evidence
 // checks before BeginTx so filesystem/git operations never hold a SQLite lock.
 func (c *Coordinator) preTxValidate(ctx context.Context, req Request) error {
-	if err := c.verifyClaimSession(ctx, req); err != nil {
+	if err := c.verifyClaimSession(ctx, nil, req); err != nil {
 		return err
 	}
 	if err := c.runAdmissionCheck(ctx, req); err != nil {
@@ -119,7 +134,7 @@ func (c *Coordinator) preTxValidate(ctx context.Context, req Request) error {
 	if err := c.preflightKickbacks(ctx, req, kickbackTypes); err != nil {
 		return err
 	}
-	if err := c.verifyPendingSourceStatus(ctx, req); err != nil {
+	if err := c.verifyPendingSourceStatus(ctx, nil, req); err != nil {
 		return err
 	}
 	if c.BeforeTransition != nil {
@@ -158,25 +173,30 @@ func (c *Coordinator) checkPreTxReplay(ctx context.Context, req Request, digest 
 	return true, nil
 }
 
-func (c *Coordinator) persistReplayWithTx(ctx context.Context, req Request, digest string, completedSubIDs []string) (*Result, error) {
-	tx, err := c.DB.BeginTx(ctx, nil)
+func (c *Coordinator) persistFresh(ctx context.Context, req Request, digest string, ops []operation, completedSubIDs []string) (*Result, error) {
+	tx, err := c.beginOptionalTx(ctx, "persistence")
 	if err != nil {
-		return nil, fmt.Errorf("gatepersist: begin replay transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := c.verifyReplayInTx(ctx, tx, req, digest); err != nil {
 		return nil, err
 	}
-	if err := c.verifyClaimSessionWithTx(ctx, tx, req); err != nil {
+	if tx != nil {
+		defer func() { _ = tx.Rollback() }()
+		alreadyApplied, err := c.prepareFreshInTx(ctx, tx, req, digest)
+		if err != nil {
+			return nil, err
+		}
+		if alreadyApplied {
+			return c.finishReplay(ctx, tx, req, digest, completedSubIDs)
+		}
+	}
+	result, postCommit, err := c.applyFresh(ctx, tx, req, digest, ops, completedSubIDs)
+	if err != nil {
 		return nil, err
 	}
-	result := replayResult(digest, completedSubIDs, req)
-	if err := c.verifyTargetStatusWithTx(ctx, tx, req); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("gatepersist: commit replay transaction: %w", err)
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("gatepersist: commit persistence transaction: %w", err)
+		}
+		runPostCommitHooks(postCommit)
 	}
 	if err := c.retire(ctx, req, result); err != nil {
 		return nil, err
@@ -184,75 +204,51 @@ func (c *Coordinator) persistReplayWithTx(ctx context.Context, req Request, dige
 	return result, nil
 }
 
-func (c *Coordinator) persistReplayNoTx(ctx context.Context, req Request, digest string, completedSubIDs []string) (*Result, error) {
-	if err := c.verifyClaimSession(ctx, req); err != nil {
-		return nil, err
-	}
-	result := replayResult(digest, completedSubIDs, req)
-	if err := c.verifyTargetStatus(ctx, req); err != nil {
-		return nil, err
-	}
-	if err := c.retire(ctx, req, result); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-func (c *Coordinator) persistFreshWithTx(ctx context.Context, req Request, digest string, ops []operation, completedSubIDs []string) (*Result, error) {
-	tx, err := c.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("gatepersist: begin persistence transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func (c *Coordinator) prepareFreshInTx(ctx context.Context, tx *sql.Tx, req Request, digest string) (bool, error) {
 	alreadyApplied, err := c.checkInTxReplay(ctx, tx, req, digest)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	if err := c.verifyClaimSessionWithTx(ctx, tx, req); err != nil {
-		return nil, err
+	if err := c.verifyClaimSession(ctx, tx, req); err != nil {
+		return false, err
 	}
 	if alreadyApplied {
-		return c.finishReplayInTx(ctx, tx, req, digest, completedSubIDs)
+		return true, nil
 	}
-	result, postCommit, err := c.applyFreshInTx(ctx, tx, req, digest, ops, completedSubIDs)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("gatepersist: commit persistence transaction: %w", err)
-	}
-	runPostCommitHooks(postCommit)
-	if err := c.retire(ctx, req, result); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-func (c *Coordinator) finishReplayInTx(ctx context.Context, tx *sql.Tx, req Request, digest string, completedSubIDs []string) (*Result, error) {
-	result := replayResult(digest, completedSubIDs, req)
-	if err := c.verifyTargetStatusWithTx(ctx, tx, req); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("gatepersist: commit replay transaction: %w", err)
-	}
-	if err := c.retire(ctx, req, result); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-func (c *Coordinator) applyFreshInTx(ctx context.Context, tx *sql.Tx, req Request, digest string, ops []operation, completedSubIDs []string) (*Result, []func(), error) {
 	if _, err := validateKickbacksWithTx(ctx, tx, req.Result.Kickbacks, req.EntityType, req.EntityKey, c.Validator, c.Identity); err != nil {
-		return nil, nil, err
+		return false, err
 	}
-	if err := c.verifyPendingSourceStatusWithTx(ctx, tx, req); err != nil {
-		return nil, nil, err
+	if err := c.verifyPendingSourceStatus(ctx, tx, req); err != nil {
+		return false, err
 	}
+	return false, nil
+}
+
+func (c *Coordinator) finishReplay(ctx context.Context, tx *sql.Tx, req Request, digest string, completedSubIDs []string) (*Result, error) {
+	if tx == nil {
+		if err := c.verifyClaimSession(ctx, nil, req); err != nil {
+			return nil, err
+		}
+	}
+	result := replayResult(digest, completedSubIDs, req)
+	if err := c.verifyTargetStatus(ctx, tx, req); err != nil {
+		return nil, err
+	}
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("gatepersist: commit replay transaction: %w", err)
+		}
+	}
+	if err := c.retire(ctx, req, result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (c *Coordinator) applyFresh(ctx context.Context, tx *sql.Tx, req Request, digest string, ops []operation, completedSubIDs []string) (*Result, []func(), error) {
 	var postCommit []func()
 	for _, op := range ops {
-		hooks, err := c.applyOperationWithTx(ctx, tx, op, op.suboperationID(digest), digest, req)
+		hooks, err := c.applyOperation(ctx, tx, op, op.suboperationID(digest), digest, req)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -264,7 +260,7 @@ func (c *Coordinator) applyFreshInTx(ctx context.Context, tx *sql.Tx, req Reques
 		PersistenceComplete:    true,
 		ToStatus:               req.TargetStatus,
 	}
-	hooks, err := c.applyMainTransitionWithTx(ctx, tx, req, result)
+	hooks, err := c.applyMainTransition(ctx, tx, req, result)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -278,29 +274,6 @@ func runPostCommitHooks(hooks []func()) {
 			fn()
 		}
 	}
-}
-
-func (c *Coordinator) persistFreshNoTx(ctx context.Context, req Request, digest string, ops []operation, completedSubIDs []string) (*Result, error) {
-	for _, op := range ops {
-		subID := op.suboperationID(digest)
-		if err := c.applyOperation(ctx, op, subID, digest, req); err != nil {
-			return nil, err
-		}
-	}
-	result := &Result{
-		OperationDigest:        digest,
-		CompletedSuboperations: completedSubIDs,
-		PersistenceComplete:    true,
-		ToStatus:               req.TargetStatus,
-	}
-	if err := c.applyMainTransition(ctx, req, result); err != nil {
-		return nil, err
-	}
-	result.TransitionApplied = true
-	if err := c.retire(ctx, req, result); err != nil {
-		return nil, err
-	}
-	return result, nil
 }
 
 func suboperationIDs(ops []operation, digest string) []string {

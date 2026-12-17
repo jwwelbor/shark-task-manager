@@ -90,12 +90,16 @@ func (s *FeatureService) maintainFeatureAggregatesTx(ctx context.Context, tx *sq
 	if err != nil {
 		return fmt.Errorf("failed to load feature %s for aggregate maintenance: %w", featureKey, err)
 	}
+	return s.refreshFeatureEpicAggregateTx(ctx, tx, feature.EpicID, featureKey, result)
+}
+
+func (s *FeatureService) refreshFeatureEpicAggregateTx(ctx context.Context, tx *sql.Tx, epicID int64, featureKey string, result *TransitionResult) error {
 	triggerKind := "transition"
 	featureWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature)
 	if featureWf.IsTerminalStatus(result.FromStatus) && !featureWf.IsTerminalStatus(result.ToStatus) {
 		triggerKind = "regression"
 	}
-	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{
+	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, epicID, cascadeTrigger{
 		triggerKey: featureKey, triggerKind: triggerKind, triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic,
 	}); err != nil {
 		return fmt.Errorf("failed to maintain feature aggregates: %w", err)
@@ -216,13 +220,18 @@ func (s *FeatureService) transitionFeatureWithAggregates(ctx context.Context, fe
 		return nil, fmt.Errorf("failed to begin feature transition transaction: %w", err)
 	}
 	defer rollbackAfterAggregateMutation(tx)
-	txEntityRepo := s.featureTransactionRepository(txRepo, tx)
+	txEntityRepo := s.featureTxEntityRepo(tx)
 	result, err = s.applyFeatureTransitionTx(ctx, tx, txEntityRepo, featureKey, targetStatus, opts, rework)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.finishFeatureTransitionTx(ctx, tx, featureForAggregate, featureKey, result); err != nil {
 		return nil, err
+	}
+	if result.Transitioned {
+		if refreshed, getErr := s.repo.GetByKey(ctx, featureKey); getErr == nil && refreshed != nil {
+			result.OrchestratorAction = s.makeResolveActionFn(ctx)(refreshed, result.ToStatus)
+		}
 	}
 	return result, nil
 }
@@ -239,27 +248,22 @@ func (s *FeatureService) featureTransactionRepository(txRepo featureAggregateTxR
 	}
 }
 
-func (s *FeatureService) applyFeatureTransitionTx(ctx context.Context, tx *sql.Tx, txEntityRepo *transactionalEntityRepo, featureKey, targetStatus string, opts TransitionOptions, rework *reviewReworkTransitionRequest) (*TransitionResult, error) {
+func (s *FeatureService) applyFeatureTransitionTx(ctx context.Context, tx *sql.Tx, txEntityRepo EntityRepository, featureKey, targetStatus string, opts TransitionOptions, rework *reviewReworkTransitionRequest) (*TransitionResult, error) {
+	features := DefaultTransitionFeatures()
+	features.ResolveOrchestratorAction = false
 	if rework != nil {
 		return s.entitySvc.TransitionReviewReworkWithTx(ctx, tx, txEntityRepo,
 			models.EntityTypeFeature, featureKey, rework.outcomeKey, targetStatus, opts,
-			DefaultTransitionFeatures(), s.makeResolveActionFn(ctx), rework.parent, rework.leaseVerifier)
+			features, nil, rework.parent, rework.leaseVerifier)
 	}
 	return s.entitySvc.TransitionStatusWithTx(ctx, tx, txEntityRepo, models.EntityTypeFeature, featureKey, targetStatus, opts,
-		DefaultTransitionFeatures(), s.makeResolveActionFn(ctx))
+		features, nil)
 }
 
 func (s *FeatureService) finishFeatureTransitionTx(ctx context.Context, tx *sql.Tx, featureForAggregate *models.Feature, featureKey string, result *TransitionResult) error {
-	triggerKind := "transition"
-	featureWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature)
-	if result.Transitioned && featureWf.IsTerminalStatus(result.FromStatus) && !featureWf.IsTerminalStatus(result.ToStatus) {
-		triggerKind = "regression"
-	}
 	if result.Transitioned {
-		if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, featureForAggregate.EpicID, cascadeTrigger{
-			triggerKey: featureKey, triggerKind: triggerKind, triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic,
-		}); err != nil {
-			return fmt.Errorf("failed to maintain feature aggregates: %w", err)
+		if err := s.refreshFeatureEpicAggregateTx(ctx, tx, featureForAggregate.EpicID, featureKey, result); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {

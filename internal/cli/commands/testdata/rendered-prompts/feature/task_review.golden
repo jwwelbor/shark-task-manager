@@ -204,7 +204,7 @@ The empty arrays above are illustrative. If this prompt requires outer
 | result | `schema_version` | `1` |
 | result | `summary` | required, 1000 B max |
 | result | `no_kickback_reason` | 1000 B max |
-| `findings[]` | `severity` | required, 256 B max |
+| `findings[]` | `severity` | required, 256 B max; blocking: `blocker`, `critical`, `high`, `major`; non-blocking: `non-blocker`, `medium`, `minor`, `low`, `info`, `warning` |
 | `findings[]` | `class_key` | required, 256 B max |
 | `findings[]` | `class_statement` | required, 1000 B max |
 | `findings[]` | `fingerprint` | required, 256 B max |

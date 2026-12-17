@@ -2,8 +2,8 @@
 
 READ:
 (1) Entity specification at {{.file_path}} for acceptance criteria and scope
-(2) Applicable feature test plan or accepted repair coverage index for test cases
-(3) Applicable feature spec or accepted repair plan for intent
+(2) Applicable feature test plan or regression test expectations for test cases
+(3) Applicable feature spec or bug research report for intent
 (4) Code review report from {{.review_base}}code-review-*-{{.id}}.md
 (5) Implementation code and existing test results
 (6) The complete changed scope, inspected directly from Git: `git status --short`,
@@ -44,7 +44,7 @@ The full integration suite may have pre-existing failures unrelated to any singl
 VALIDATE:
 - Quality gates pass (fmt, lint)
 - All targeted tests pass (zero failures introduced by this change)
-- Acceptance criteria from the applicable test plan or coverage index are exercised by the tests you ran (cite test names)
+- Acceptance criteria from the applicable test plan or regression test expectations are exercised by the tests you ran (cite test names)
 - Edge cases identified in the test plan are covered
 - No regressions in the targeted scope
 

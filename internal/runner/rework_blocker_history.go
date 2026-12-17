@@ -12,8 +12,7 @@ import (
 // GateResultHistoryReader reads persisted GateResult summary and finding notes
 // directly from SQLite entity_notes.
 type GateResultHistoryReader struct {
-	Notes       gatepersist.NoteReader
-	ProjectRoot string
+	Notes gatepersist.NoteReader
 }
 
 type gateSummaryNote struct {
@@ -82,7 +81,7 @@ func decodeGateFinding(note *models.EntityNote) (gateFindingNote, bool, error) {
 
 // collectRunBlockers builds each run's open blocker set from persisted finding
 // notes after the active resume marker. Only findings with disposition=="open"
-// and severity=="blocker" enter the blocker set; non-blockers are excluded.
+// and IsBlockingSeverity(severity) enter the blocker set; non-blockers are excluded.
 func collectRunBlockers(notes []*models.EntityNote, after int64) (map[string]map[string]struct{}, error) {
 	byRun := make(map[string]map[string]struct{})
 	for _, note := range notes {
@@ -96,7 +95,7 @@ func collectRunBlockers(notes []*models.EntityNote, after int64) (map[string]map
 		if !include {
 			continue
 		}
-		if finding.Disposition != string(gateresult.DispositionOpen) || finding.Severity != gateresult.SeverityBlocker {
+		if finding.Disposition != string(gateresult.DispositionOpen) || !gateresult.IsBlockingSeverity(finding.Severity) {
 			continue
 		}
 		identity := findingBlockerIdentity(finding.Fingerprint, finding.ClassKey)
@@ -130,7 +129,7 @@ func openGateBlockerSet(result *gateresult.GateResult) (map[string]struct{}, err
 		return nil, fmt.Errorf("GateResult is missing")
 	}
 	for _, finding := range result.Findings {
-		if finding.Disposition != gateresult.DispositionOpen || finding.Severity != gateresult.SeverityBlocker {
+		if finding.Disposition != gateresult.DispositionOpen || !gateresult.IsBlockingSeverity(finding.Severity) {
 			continue
 		}
 		identity := gateFindingBlockerIdentity(finding)

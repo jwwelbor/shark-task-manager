@@ -4,8 +4,8 @@
 
 READ:
 (1) Entity specification at {{.file_path}} for acceptance criteria
-(2) Applicable feature spec or accepted repair plan for architecture decisions and requirements
-(3) Applicable test plan or coverage index for expected assertions
+(2) Applicable feature spec or bug research report for architecture decisions and requirements
+(3) Applicable test plan or regression test expectations for expected assertions
 (4) The complete review scope. Review the scope directly from Git: `git status --short`, `git diff` (working tree, staged and unstaged) and `git diff <merge-base>..HEAD` (the merge base is the accepted baseline named in the plan or specification, otherwise the base branch), plus relevant untracked files. Uncommitted worker edits in an in-place checkout are in scope; never assume the last commit is the whole scope. Hand every reviewer the same command output, base commit and changed-file list.
 (5) CLAUDE.md for coding standards
 
@@ -17,7 +17,7 @@ REVIEW:
 - [ ] Error handling follows project conventions
 - [ ] No security vulnerabilities (injection, XSS, etc.)
 - [ ] Acceptance criteria from the entity specification verified against implementation
-- [ ] TDD compliance — tests from the applicable test plan or coverage index are implemented and passing
+- [ ] TDD compliance — tests from the applicable test plan or regression test expectations are implemented and passing
 
 PROMPT-ONLY SCOPE:
 - For embedded prompt, skill, template, or documentation-only changes, verify

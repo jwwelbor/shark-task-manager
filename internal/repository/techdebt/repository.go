@@ -3,7 +3,6 @@ package techdebt
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -120,53 +119,12 @@ func (r *TechDebtRepository) Create(ctx context.Context, td *models.TechDebt) er
 
 // GetByKey retrieves a tech-debt item by its key (case-insensitive).
 func (r *TechDebtRepository) GetByKey(ctx context.Context, key string) (*models.TechDebt, error) {
-	normalizedKey := strings.ToUpper(strings.TrimSpace(key))
-
-	// Direct comparison: keys are stored uppercase (model validation enforces ^TD-\d{3}$),
-	// and normalizedKey is already uppercased. This lets the query use the key index.
-	query := fmt.Sprintf(`SELECT %s FROM tech_debts WHERE key = ?`, techDebtSelectColumns)
-
-	td, err := scanTechDebt(r.db.QueryRowContext(ctx, query, normalizedKey))
-	if err == nil {
-		return td, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("failed to get tech-debt: %w: %w", repoerr.ErrDatabaseFailure, err)
-	}
-
-	// If not found and input might contain a slug suffix (e.g., TD-001-some-slug),
-	// try slug-based lookup
-	parts := strings.SplitN(normalizedKey, "-", 3)
-	if len(parts) >= 3 {
-		numericKey := parts[0] + "-" + parts[1] // TD-001
-		slug := strings.ToLower(normalizedKey[len(numericKey)+1:])
-
-		slugQuery := fmt.Sprintf(`SELECT %s FROM tech_debts WHERE key = ? AND slug = ?`, techDebtSelectColumns)
-		td, scanErr := scanTechDebt(r.db.QueryRowContext(ctx, slugQuery, numericKey, slug))
-		if scanErr == nil {
-			return td, nil
-		}
-		if !errors.Is(scanErr, sql.ErrNoRows) {
-			return nil, fmt.Errorf("failed to get tech-debt by key and slug: %w: %w", repoerr.ErrDatabaseFailure, scanErr)
-		}
-	}
-
-	return nil, fmt.Errorf("tech-debt not found with key %q: %w", key, repoerr.ErrNotFound)
+	return r.getByKeyWithExec(ctx, r.db, key)
 }
 
 // GetByID retrieves a tech-debt item by its database ID.
 func (r *TechDebtRepository) GetByID(ctx context.Context, id int64) (*models.TechDebt, error) {
-	query := fmt.Sprintf(`SELECT %s FROM tech_debts WHERE id = ?`, techDebtSelectColumns)
-
-	td, err := scanTechDebt(r.db.QueryRowContext(ctx, query, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("tech-debt not found with id %d: %w", id, repoerr.ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get tech-debt: %w", err)
-	}
-
-	return td, nil
+	return r.getByIDWithExec(ctx, r.db, id)
 }
 
 // Update updates an existing tech-debt record (title, description, category, severity,
@@ -238,23 +196,7 @@ func (r *TechDebtRepository) Delete(ctx context.Context, id int64) error {
 // not on the row itself, so this function intentionally takes no notes parameter —
 // matching the BugRepository.UpdateStatus signature.
 func (r *TechDebtRepository) UpdateStatus(ctx context.Context, id int64, status models.TechDebtStatus) error {
-	query := `UPDATE tech_debts SET status = ? WHERE id = ?`
-
-	result, err := r.db.ExecContext(ctx, query, status, id)
-	if err != nil {
-		return fmt.Errorf("failed to update tech-debt status: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
-
-	if rowsAffected == 0 {
-		return fmt.Errorf("tech-debt not found with id %d: %w", id, repoerr.ErrNotFound)
-	}
-
-	return nil
+	return r.updateStatusWithExec(ctx, r.db, id, status)
 }
 
 // UpdateStatusIfCurrent atomically updates tech-debt status only when the
@@ -328,8 +270,32 @@ func (r *TechDebtRepository) ListAll(ctx context.Context) ([]*models.TechDebt, e
 
 // ListWithFilters retrieves tech-debt items matching the provided filters.
 func (r *TechDebtRepository) ListWithFilters(ctx context.Context, filters TechDebtFilters) ([]*models.TechDebt, error) {
-	query := fmt.Sprintf(`SELECT %s FROM tech_debts`, techDebtSelectColumns)
+	query, args := buildTechDebtFilterQuery(filters)
 
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list tech-debts with filters: %w", err)
+	}
+	defer rows.Close()
+
+	var items []*models.TechDebt
+	for rows.Next() {
+		td, scanErr := scanTechDebt(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("failed to scan tech-debt: %w", scanErr)
+		}
+		items = append(items, td)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating tech-debts: %w", err)
+	}
+
+	return items, nil
+}
+
+func buildTechDebtFilterQuery(filters TechDebtFilters) (string, []interface{}) {
+	query := fmt.Sprintf(`SELECT %s FROM tech_debts`, techDebtSelectColumns)
 	var conditions []string
 	var args []interface{}
 
@@ -356,28 +322,7 @@ func (r *TechDebtRepository) ListWithFilters(ctx context.Context, filters TechDe
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
 
-	query += " ORDER BY key ASC"
-
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list tech-debts with filters: %w", err)
-	}
-	defer rows.Close()
-
-	var items []*models.TechDebt
-	for rows.Next() {
-		td, scanErr := scanTechDebt(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("failed to scan tech-debt: %w", scanErr)
-		}
-		items = append(items, td)
-	}
-
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating tech-debts: %w", err)
-	}
-
-	return items, nil
+	return query + " ORDER BY key ASC", args
 }
 
 // ListByStatus retrieves tech-debt items with the specified status.
