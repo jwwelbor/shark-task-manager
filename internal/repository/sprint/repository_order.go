@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	repoerr "github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 )
 
@@ -85,8 +86,21 @@ func (r *SprintRepository) RenumberAssignmentsTx(ctx context.Context, tx *sql.Tx
 // MaxSprintOrder returns the current maximum sprint_order value for active
 // (removed_at IS NULL) assignments in the sprint, or 0 if no ordered items exist.
 func (r *SprintRepository) MaxSprintOrder(ctx context.Context, sprintID int64) (int, error) {
+	return r.maxSprintOrderWithExec(ctx, r.db, sprintID)
+}
+
+// MaxSprintOrderTx returns the current maximum sprint_order value for active
+// assignments in the sprint inside tx, or 0 if no ordered items exist.
+func (r *SprintRepository) MaxSprintOrderTx(ctx context.Context, tx *sql.Tx, sprintID int64) (int, error) {
+	if tx == nil {
+		return 0, fmt.Errorf("get max sprint_order: transaction is required")
+	}
+	return r.maxSprintOrderWithExec(ctx, tx, sprintID)
+}
+
+func (r *SprintRepository) maxSprintOrderWithExec(ctx context.Context, exec dbconn.QueryExecutor, sprintID int64) (int, error) {
 	var max sql.NullInt64
-	err := r.db.QueryRowContext(ctx,
+	err := exec.QueryRowContext(ctx,
 		`SELECT MAX(sprint_order) FROM sprint_assignments
 		 WHERE sprint_id = ? AND removed_at IS NULL AND sprint_order IS NOT NULL`,
 		sprintID,
@@ -261,6 +275,9 @@ func (r *SprintRepository) GetLatestGoalReview(ctx context.Context, sprintID int
 // GetLatestGoalReviewTx reads close-authorizing evidence through the caller's
 // transaction so the review check and completion write share one boundary.
 func (r *SprintRepository) GetLatestGoalReviewTx(ctx context.Context, tx *sql.Tx, sprintID int64) (*models.SprintGoalReview, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("get latest sprint goal review: transaction is required")
+	}
 	return getLatestGoalReview(ctx, tx, sprintID)
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -20,7 +22,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 )
 
 const (
@@ -56,11 +58,22 @@ func InitProviderWithRoot(cfg config.ObservabilityConfig, projectRoot string) (S
 		return NoopProvider(), fmt.Errorf("failed to create OTel resource: %w", err)
 	}
 
+	tp, mp, err := buildProviders(cfg, res, projectRoot)
+	if err != nil {
+		return NoopProvider(), err
+	}
+
+	registerGlobalProviders(tp, mp)
+	return buildShutdownFunc(tp, mp), nil
+}
+
+func buildProviders(cfg config.ObservabilityConfig, res *resource.Resource, projectRoot string) (*sdktrace.TracerProvider, *sdkmetric.MeterProvider, error) {
 	var tp *sdktrace.TracerProvider
+	var err error
 	if cfg.TracingEnabled {
 		tp, err = buildTracerProvider(cfg, res, projectRoot)
 		if err != nil {
-			return NoopProvider(), fmt.Errorf("failed to create tracer provider: %w", err)
+			return nil, nil, fmt.Errorf("failed to create tracer provider: %w", err)
 		}
 	}
 
@@ -68,31 +81,32 @@ func InitProviderWithRoot(cfg config.ObservabilityConfig, projectRoot string) (S
 	if cfg.MetricsEnabled {
 		mp, err = buildMeterProvider(cfg, res)
 		if err != nil {
-			// Clean up tracer provider if meter provider fails
 			if tp != nil {
+				// Best-effort cleanup; return the meter provider initialization error.
 				_ = tp.Shutdown(context.Background())
 			}
-			return NoopProvider(), fmt.Errorf("failed to create meter provider: %w", err)
+			return nil, nil, fmt.Errorf("failed to create meter provider: %w", err)
 		}
 	}
+	return tp, mp, nil
+}
 
-	// Set global providers
+func registerGlobalProviders(tp *sdktrace.TracerProvider, mp *sdkmetric.MeterProvider) {
 	if tp != nil {
 		otel.SetTracerProvider(tp)
 	}
 	if mp != nil {
 		otel.SetMeterProvider(mp)
 	}
-
-	// Set W3C trace context propagator
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
 		propagation.Baggage{},
 	))
+}
 
-	// Build idempotent shutdown function
+func buildShutdownFunc(tp *sdktrace.TracerProvider, mp *sdkmetric.MeterProvider) ShutdownFunc {
 	var shutdownOnce sync.Once
-	shutdown := func(ctx context.Context) error {
+	return func(ctx context.Context) error {
 		var errs []error
 		shutdownOnce.Do(func() {
 			if tp != nil {
@@ -108,35 +122,35 @@ func InitProviderWithRoot(cfg config.ObservabilityConfig, projectRoot string) (S
 		})
 		return errors.Join(errs...)
 	}
-
-	return shutdown, nil
 }
 
 // ApplyEnvOverrides applies environment variable overrides on top of the config struct values.
 // Should be called once before passing cfg to InitLogger and InitProvider.
 func ApplyEnvOverrides(cfg *config.ObservabilityConfig) {
-	if v := os.Getenv("SHARK_OTEL_ENABLED"); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			cfg.Enabled = b
+	applyEnvBool("SHARK_OTEL_ENABLED", &cfg.Enabled)
+	applyEnvBool("SHARK_OTEL_INSECURE", &cfg.OTLPInsecure)
+	applyEnvString("OTEL_EXPORTER_OTLP_ENDPOINT", &cfg.OTLPEndpoint)
+	applyEnvString("OTEL_EXPORTER_OTLP_PROTOCOL", &cfg.OTLPProtocol)
+	applyEnvString("OTEL_SERVICE_NAME", &cfg.ServiceName)
+	applyEnvString("SHARK_LOG_LEVEL", &cfg.LogLevel)
+	applyEnvString("SHARK_LOG_FORMAT", &cfg.LogFormat)
+	applyEnvString("SHARK_LOG_FILE", &cfg.LogFile)
+}
+
+func applyEnvBool(envKey string, target *bool) {
+	if v := os.Getenv(envKey); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			slog.Warn("ignoring invalid boolean environment override", "env", envKey, "error", err)
+			return
 		}
+		*target = b
 	}
-	if v := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"); v != "" {
-		cfg.OTLPEndpoint = v
-	}
-	if v := os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL"); v != "" {
-		cfg.OTLPProtocol = v
-	}
-	if v := os.Getenv("OTEL_SERVICE_NAME"); v != "" {
-		cfg.ServiceName = v
-	}
-	if v := os.Getenv("SHARK_LOG_LEVEL"); v != "" {
-		cfg.LogLevel = v
-	}
-	if v := os.Getenv("SHARK_LOG_FORMAT"); v != "" {
-		cfg.LogFormat = v
-	}
-	if v := os.Getenv("SHARK_LOG_FILE"); v != "" {
-		cfg.LogFile = v
+}
+
+func applyEnvString(envKey string, target *string) {
+	if v := os.Getenv(envKey); v != "" {
+		*target = v
 	}
 }
 
@@ -172,6 +186,70 @@ func resolveOTLPEndpoint(endpoint string) string {
 	return endpoint
 }
 
+// isLoopbackEndpoint reports whether an OTLP endpoint resolves to localhost,
+// 127.0.0.0/8, or ::1 (stripping optional scheme, path, port, and brackets).
+// Explicit TLS schemes ("https", "grpcs") always return false so callers do
+// not silently downgrade encrypted loopback endpoints to plaintext.
+func isLoopbackEndpoint(endpoint string) bool {
+	host := strings.TrimSpace(endpoint)
+	if scheme, rest, ok := strings.Cut(host, "://"); ok {
+		if strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "grpcs") {
+			return false
+		}
+		host = rest
+	}
+	if before, _, ok := strings.Cut(host, "/"); ok {
+		host = before
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// shouldUseInsecureOTLP permits plaintext OTLP gRPC only for non-TLS loopback
+// endpoints or explicit opt-in via OTLPInsecure / SHARK_OTEL_INSECURE.
+// Remote endpoints and explicit https/grpcs loopback endpoints default to TLS.
+func shouldUseInsecureOTLP(cfg config.ObservabilityConfig, endpoint string) bool {
+	return cfg.OTLPInsecure || isLoopbackEndpoint(endpoint)
+}
+
+func resolveOTLPGRPCConfig(cfg config.ObservabilityConfig) (endpoint string, insecure bool) {
+	endpoint = resolveOTLPEndpoint(cfg.OTLPEndpoint)
+	return endpoint, shouldUseInsecureOTLP(cfg, endpoint)
+}
+
+func otlpTraceGRPCOptions(cfg config.ObservabilityConfig) []otlptracegrpc.Option {
+	endpoint, insecure := resolveOTLPGRPCConfig(cfg)
+	opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
+	if insecure {
+		opts = append(opts, otlptracegrpc.WithInsecure())
+	}
+	return opts
+}
+
+func otlpMetricGRPCOptions(cfg config.ObservabilityConfig) []otlpmetricgrpc.Option {
+	endpoint, insecure := resolveOTLPGRPCConfig(cfg)
+	opts := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(endpoint)}
+	if insecure {
+		opts = append(opts, otlpmetricgrpc.WithInsecure())
+	}
+	return opts
+}
+
+func newOTLPTraceExporter(cfg config.ObservabilityConfig) (sdktrace.SpanExporter, error) {
+	return otlptracegrpc.New(context.Background(), otlpTraceGRPCOptions(cfg)...)
+}
+
+func newOTLPMetricExporter(cfg config.ObservabilityConfig) (sdkmetric.Exporter, error) {
+	return otlpmetricgrpc.New(context.Background(), otlpMetricGRPCOptions(cfg)...)
+}
+
 func buildTracerProvider(cfg config.ObservabilityConfig, res *resource.Resource, projectRoot string) (*sdktrace.TracerProvider, error) {
 	exporter := resolveExporter(cfg.Exporter)
 
@@ -196,12 +274,7 @@ func buildTracerProvider(cfg config.ObservabilityConfig, res *resource.Resource,
 		opts = append(opts, sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exp)))
 
 	case "otlp":
-		endpoint := resolveOTLPEndpoint(cfg.OTLPEndpoint)
-		exp, err := otlptracegrpc.New(
-			context.Background(),
-			otlptracegrpc.WithEndpoint(endpoint),
-			otlptracegrpc.WithInsecure(), // Allow non-TLS for local dev; production should use TLS
-		)
+		exp, err := newOTLPTraceExporter(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("otlp trace exporter: %w", err)
 		}
@@ -238,12 +311,7 @@ func buildMeterProvider(cfg config.ObservabilityConfig, res *resource.Resource) 
 		opts = append(opts, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)))
 
 	case "otlp":
-		endpoint := resolveOTLPEndpoint(cfg.OTLPEndpoint)
-		exp, err := otlpmetricgrpc.New(
-			context.Background(),
-			otlpmetricgrpc.WithEndpoint(endpoint),
-			otlpmetricgrpc.WithInsecure(),
-		)
+		exp, err := newOTLPMetricExporter(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("otlp metric exporter: %w", err)
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
@@ -165,7 +166,8 @@ func TestApplyEnvOverrides(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Clear and set env vars
 			envKeys := []string{
-				"SHARK_OTEL_ENABLED", "OTEL_EXPORTER_OTLP_ENDPOINT",
+				"SHARK_OTEL_ENABLED", "SHARK_OTEL_INSECURE",
+				"OTEL_EXPORTER_OTLP_ENDPOINT",
 				"OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_SERVICE_NAME",
 				"SHARK_LOG_LEVEL", "SHARK_LOG_FORMAT", "SHARK_LOG_FILE",
 			}
@@ -268,6 +270,24 @@ var overrideEnvCases = []struct {
 		initial:  config.ObservabilityConfig{Enabled: false},
 		expected: config.ObservabilityConfig{Enabled: false},
 	},
+	{
+		name:     "SHARK_OTEL_INSECURE enables insecure OTLP override",
+		envVars:  map[string]string{"SHARK_OTEL_INSECURE": "true"},
+		initial:  config.ObservabilityConfig{OTLPInsecure: false},
+		expected: config.ObservabilityConfig{OTLPInsecure: true},
+	},
+	{
+		name:     "SHARK_OTEL_INSECURE false disables insecure OTLP override",
+		envVars:  map[string]string{"SHARK_OTEL_INSECURE": "false"},
+		initial:  config.ObservabilityConfig{OTLPInsecure: true},
+		expected: config.ObservabilityConfig{OTLPInsecure: false},
+	},
+	{
+		name:     "invalid SHARK_OTEL_INSECURE keeps existing value",
+		envVars:  map[string]string{"SHARK_OTEL_INSECURE": "notabool"},
+		initial:  config.ObservabilityConfig{OTLPInsecure: true},
+		expected: config.ObservabilityConfig{OTLPInsecure: true},
+	},
 }
 
 func TestBuildResource_DefaultServiceName(t *testing.T) {
@@ -323,4 +343,79 @@ func TestInitProviderWithRoot_FileJSONLExporter_EmptyRootSucceeds(t *testing.T) 
 	require.NotNil(t, shutdown)
 
 	assert.NoError(t, shutdown(context.Background()))
+}
+
+func TestIsLoopbackEndpoint(t *testing.T) {
+	cases := []struct {
+		endpoint string
+		want     bool
+	}{
+		{"localhost:4317", true},
+		{"LOCALHOST:4317", true},
+		{"127.0.0.1:4317", true},
+		{"127.0.0.2:4317", true},
+		{"[::1]:4317", true},
+		{"::1", true},
+		{"http://localhost:4317", true},
+		{"http://127.0.0.1:4317/v1/traces", true},
+		{"https://localhost:4317", false},
+		{"https://127.0.0.1:4317", false},
+		{"https://[::1]:4317", false},
+		{"grpcs://localhost:4317", false},
+		{"otel.example.com:4317", false},
+		{"https://collector.prod:4317", false},
+		{"10.0.0.1:4317", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, isLoopbackEndpoint(tc.endpoint), "endpoint=%q", tc.endpoint)
+	}
+}
+
+func TestShouldUseInsecureOTLP(t *testing.T) {
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "localhost:4317"))
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "127.0.0.1:4317"))
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "[::1]:4317"))
+	assert.False(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "https://localhost:4317"))
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{OTLPInsecure: true}, "https://localhost:4317"))
+	assert.False(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "otel.example.com:4317"))
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{OTLPInsecure: true}, "otel.example.com:4317"))
+}
+
+func TestOTLPExporters_RemoteTLSEndpointInitializes(t *testing.T) {
+	cfg := config.ObservabilityConfig{
+		Enabled:        true,
+		TracingEnabled: true,
+		MetricsEnabled: true,
+		Exporter:       "otlp",
+		OTLPEndpoint:   "otel.example.com:4317",
+	}
+	traceEndpoint, traceInsecure := resolveOTLPGRPCConfig(cfg)
+	assert.Equal(t, "otel.example.com:4317", traceEndpoint)
+	assert.False(t, traceInsecure, "remote OTLP must default to TLS")
+	assert.Len(t, otlpTraceGRPCOptions(cfg), 1, "remote trace options must omit WithInsecure")
+	assert.Len(t, otlpMetricGRPCOptions(cfg), 1, "remote metric options must omit WithInsecure")
+
+	optIn := cfg
+	optIn.OTLPInsecure = true
+	_, optInInsecure := resolveOTLPGRPCConfig(optIn)
+	assert.True(t, optInInsecure)
+	assert.Len(t, otlpTraceGRPCOptions(optIn), 2, "opt-in trace options must include WithInsecure")
+	assert.Len(t, otlpMetricGRPCOptions(optIn), 2, "opt-in metric options must include WithInsecure")
+
+	res, err := buildResource(cfg)
+	require.NoError(t, err)
+	tp, err := buildTracerProvider(cfg, res, "")
+	require.NoError(t, err)
+	require.NotNil(t, tp)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	// Best-effort shutdown: remote collector is unreachable in unit tests.
+	_ = tp.Shutdown(shutdownCtx)
+
+	mp, err := buildMeterProvider(cfg, res)
+	require.NoError(t, err)
+	require.NotNil(t, mp)
+	// Best-effort shutdown: remote collector is unreachable in unit tests.
+	_ = mp.Shutdown(shutdownCtx)
 }

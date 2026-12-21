@@ -1,7 +1,7 @@
 # Coding Standards
 
 **Project**: Shark Task Manager
-**Stack**: Go 1.23.4, SQLite3/libsql, Cobra CLI, Viper config
+**Stack**: Go 1.26.0, SQLite3/libsql, Cobra CLI, Viper config
 **Priorities**: Correctness > Maintainability > Security > Performance
 
 This file is the index and core Go coding standard for the codebase. It covers rules that apply to code quality independent of Shark workflow or agent behavior.
@@ -109,6 +109,19 @@ The measuring command is `make lint`. It measures only the tool-enforced limits,
 | `tests/contracts/e40_i07_lifecycle_run_contract_test.go:TestTC061_I07LifecycleRunContract` | Cyclomatic complexity, Function length | gocyclo 11, funlen 131 | Pre-existing `benchcontracts` oracle function capped with inline `//nolint` post-TD-279. | Architect, 2026-12-17, TD-279 decision note 8091. Growth requires a new decision. |
 | `tests/contracts/e40_i08_lifecycle_evaluation_contract_test.go:TestTC067_I08LifecycleEvaluationContract` | Cyclomatic complexity, Function length | gocyclo 32, funlen 103 | Pre-existing `benchcontracts` oracle function capped with inline `//nolint` post-TD-279. | Architect, 2026-12-17, TD-279 decision note 8091. Growth requires a new decision. |
 | `tests/contracts/e40_i08_lifecycle_evaluation_contract_test.go:validateI08Record` | Cyclomatic complexity, Function length, Nesting depth | gocyclo 32, funlen 67, depth 5 | Pre-existing `benchcontracts` oracle function capped with inline `//nolint` post-TD-279. | Architect, 2026-12-17, TD-279 decision note 8091. Growth requires a new decision. |
+| `internal/services/viewer_service.go` | File length | 2,867 lines | Pre-existing `ViewerService` file capped pre-E44 decomposition; TD-286 shrinks the file and extracts new scope code into `file_scope_policy.go` and `viewer_file_scope.go`. Superseded when Epic E44 decomposes `viewer_service.go`. | Architect, 2026-12-21, TD-286 decision note 8539. Growth requires a new decision. |
+| `internal/services/viewer_service.go:Hierarchy` | Cyclomatic complexity, Function length | gocyclo 45, funlen 238 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-286 decision note 8539. Growth requires a new decision. |
+| `internal/services/viewer_service.go:applyTagsToHierarchy` | Cyclomatic complexity, Function length | gocyclo 27, funlen 76 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-286 decision note 8539. Growth requires a new decision. |
+| `internal/services/viewer_service.go:pruneHierarchy` | Cyclomatic complexity, Function length | gocyclo 27, funlen 93 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-286 decision note 8539. Growth requires a new decision. |
+| `internal/services/viewer_service.go:resolveEntityID` | Cyclomatic complexity, Function length | gocyclo 23, funlen 77 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-286 decision note 8539. Growth requires a new decision. |
+| `internal/services/viewer_service.go:resolveFilePath` | Cyclomatic complexity, Function length | gocyclo 31, funlen 98 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-286 decision note 8539. Growth requires a new decision. |
+| `internal/services/viewer_service.go:FeatureTasks` | Cyclomatic complexity, Function length | gocyclo 34, funlen 125 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-286 decision note 8539. Growth requires a new decision. |
+| `internal/services/sprint_service.go` | File length | 3,831 lines | Pre-existing `SprintService` file capped pre-E44 decomposition (shrunk from 3,941 lines); TD-287 extracts new atomic TX logic into `sprint_atomic_tx.go`. Superseded when Epic E44 decomposes `sprint_service.go`. | Architect, 2026-12-21, TD-287 decision note 8540. Growth requires a new decision. |
+| `internal/services/sprint_service.go:AddEntityToSprint` | Cyclomatic complexity, Function length | gocyclo 29, funlen 131 | Touched TX caller shrunk from baseline (gocyclo 39, 212 raw lines) by delegating override/shift TX logic to `sprint_atomic_tx.go`; full decomposition deferred to E44. | Architect, 2026-12-21, TD-287 decision note 8540. Growth requires a new decision. |
+| `internal/services/sprint_service.go:buildOrderedView` | Cyclomatic complexity | gocyclo 18 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-287 decision note 8540. Growth requires a new decision. |
+| `internal/services/sprint_service.go:ReorderAssignment` | Cyclomatic complexity, Function length | gocyclo 21, funlen 113 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-287 decision note 8540. Growth requires a new decision. |
+| `internal/services/sprint_service.go:BulkAddToSprint` | Cyclomatic complexity, Function length | gocyclo 42, funlen 168 | Untouched pre-existing function capped with inline `//nolint` pre-E44 decomposition. | Architect, 2026-12-21, TD-287 decision note 8540. Growth requires a new decision. |
+| `internal/services/sprint_service.go:CloseSprintWithCarryover` | Cyclomatic complexity, Function length | gocyclo 27, funlen 130 | Touched TX caller shrunk from baseline (gocyclo 38, 190 raw lines) by delegating `nextPlanningSprintTx` and carryover append/renumber logic to `sprint_atomic_tx.go`; full decomposition deferred to E44. | Architect, 2026-12-21, TD-287 decision note 8540. Growth requires a new decision. |
 
 ## Related Project Guidance
 

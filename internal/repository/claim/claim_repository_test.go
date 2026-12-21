@@ -212,32 +212,179 @@ func TestHeartbeatOnUnsweptLease(t *testing.T) {
 func TestClaim_ReclaimExpired(t *testing.T) {
 	repo, db := setup(t)
 	ctx := context.Background()
-	if _, err := repo.Claim(ctx, newClaim("E01-F01-005")); err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	// Backdate the heartbeat well into the past.
-	if _, err := db.ExecContext(ctx,
-		`UPDATE entity_claims SET last_heartbeat = ? WHERE entity_key = ?`,
-		time.Now().UTC().Add(-2*time.Hour), "E01-F01-005"); err != nil {
-		t.Fatalf("backdate: %v", err)
-	}
+	_, err := repo.Claim(ctx, newClaim("E01-F01-005"))
+	require.NoError(t, err)
+	// Backdate the heartbeat well into the past using SQLite's clock format.
+	_, err = db.ExecContext(ctx,
+		`UPDATE entity_claims SET last_heartbeat = datetime(unixepoch(CURRENT_TIMESTAMP) - 7200, 'unixepoch') WHERE entity_key = ?`,
+		"E01-F01-005")
+	require.NoError(t, err)
 
 	// TTL of 1h reclaims the stale lease.
 	n, err := repo.ReclaimExpired(ctx, time.Hour)
-	if err != nil || n != 1 {
-		t.Fatalf("reclaim: n=%d err=%v", n, err)
-	}
-	if c, _ := repo.Get(ctx, "task", "E01-F01-005"); c != nil {
-		t.Error("expired claim should have been reclaimed")
-	}
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+	c, err := repo.Get(ctx, "task", "E01-F01-005")
+	require.NoError(t, err)
+	require.Nil(t, c, "expired claim should have been reclaimed")
+
+	// Live lease written with CURRENT_TIMESTAMP must NOT be reclaimed.
+	_, err = repo.Claim(ctx, newClaim("E01-F01-006"))
+	require.NoError(t, err)
+	n, err = repo.ReclaimExpired(ctx, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), n, "live lease must not be reclaimed prematurely")
+	c, err = repo.Get(ctx, "task", "E01-F01-006")
+	require.NoError(t, err)
+	require.NotNil(t, c, "live claim must remain")
 
 	// ttl<=0 is a no-op.
-	if _, err := repo.Claim(ctx, newClaim("E01-F01-006")); err != nil {
-		t.Fatalf("claim: %v", err)
+	n, err = repo.ReclaimExpired(ctx, 0)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), n, "ttl=0 should reclaim nothing")
+
+	// Legacy Go time.Time formatted backdated lease is also reclaimed.
+	_, err = db.ExecContext(ctx,
+		`UPDATE entity_claims SET last_heartbeat = ? WHERE entity_key = ?`,
+		time.Now().UTC().Add(-2*time.Hour), "E01-F01-006")
+	require.NoError(t, err)
+	n, err = repo.ReclaimExpired(ctx, time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n, "legacy Go time.Time backdated lease should be reclaimed")
+}
+
+func TestClaim_ReclaimExpired_Boundary(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ageSec    int64
+		ttl       time.Duration
+		reclaimed bool
+	}{
+		{"fresh live lease", 0, 15 * time.Minute, false},
+		{"just within ttl", 59, time.Minute, false},
+		{"exact ttl boundary", 60, time.Minute, false},
+		{"one second past ttl", 61, time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, db := setup(t)
+			ctx := context.Background()
+			_, err := repo.Claim(ctx, newClaim("E01-F01-010"))
+			require.NoError(t, err)
+			// Pin claim age and reclaim to the same DB clock second.
+			for attempt := 0; attempt < 3; attempt++ {
+				var started, ended int64
+				require.NoError(t, db.QueryRowContext(ctx, "SELECT unixepoch()").Scan(&started))
+				_, err = db.ExecContext(ctx,
+					`UPDATE entity_claims SET last_heartbeat = datetime(?, 'unixepoch') WHERE entity_key = ?`,
+					started-tc.ageSec, "E01-F01-010")
+				require.NoError(t, err)
+				n, reclaimErr := repo.ReclaimExpired(ctx, tc.ttl)
+				require.NoError(t, reclaimErr)
+				require.NoError(t, db.QueryRowContext(ctx, "SELECT unixepoch()").Scan(&ended))
+				if started != ended {
+					continue
+				}
+				wantN := int64(0)
+				if tc.reclaimed {
+					wantN = 1
+				}
+				require.Equal(t, wantN, n)
+				return
+			}
+			t.Fatal("could not pin both observations to the same database clock second")
+		})
 	}
-	if n, _ := repo.ReclaimExpired(ctx, 0); n != 0 {
-		t.Errorf("ttl=0 should reclaim nothing, got %d", n)
-	}
+}
+
+func TestClaim_ForceClaim(t *testing.T) {
+	repo, _ := setup(t)
+	ctx := context.Background()
+
+	// ForceClaim on an unclaimed entity inserts a fresh lease.
+	progress := 0.65
+	first, err := repo.ForceClaim(ctx, &models.EntityClaim{
+		EntityType:     "task",
+		EntityKey:      "e01-f01-020",
+		ClaimedBy:      "agent-1",
+		SessionID:      "sess-1",
+		Progress:       &progress,
+		Note:           "initial",
+		Harness:        "claude",
+		HarnessVersion: "2.1.0",
+		HarnessModel:   "opus",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "E01-F01-020", first.EntityKey)
+	require.Equal(t, "agent-1", first.ClaimedBy)
+	require.Equal(t, "sess-1", first.SessionID)
+	require.NotNil(t, first.Progress)
+	require.Equal(t, 0.65, *first.Progress)
+	require.Equal(t, "2.1.0", first.HarnessVersion)
+	require.Equal(t, "opus", first.HarnessModel)
+
+	// ForceClaim on a live lease atomically replaces owner/session, updates provided fields, and clears omitted fields.
+	stolen, err := repo.ForceClaim(ctx, &models.EntityClaim{
+		EntityType:   "task",
+		EntityKey:    "E01-F01-020",
+		ClaimedBy:    "agent-2",
+		SessionID:    "sess-2",
+		Note:         "taken",
+		Harness:      "codex",
+		HarnessModel: "gpt-5",
+	})
+	require.NoError(t, err)
+	require.Equal(t, first.ID, stolen.ID)
+	require.Equal(t, "agent-2", stolen.ClaimedBy)
+	require.Equal(t, "sess-2", stolen.SessionID)
+	require.Equal(t, "codex", stolen.Harness)
+	require.Equal(t, "taken", stolen.Note)
+	require.Equal(t, "gpt-5", stolen.HarnessModel)
+	require.Nil(t, stolen.Progress)
+	require.Equal(t, "", stolen.HarnessVersion)
+
+	got, err := repo.Get(ctx, "task", "E01-F01-020")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, "sess-2", got.SessionID)
+}
+
+func TestClaim_LegacyHeartbeatFormatConsistentAcrossTTLChecks(t *testing.T) {
+	repo, db := setup(t)
+	ctx := context.Background()
+	_, err := repo.Claim(ctx, newClaim("E01-F01-021"))
+	require.NoError(t, err)
+
+	legacyLive := time.Now().UTC().Format("2006-01-02 15:04:05.999999 -0700 MST")
+	_, err = db.ExecContext(ctx, `UPDATE entity_claims SET last_heartbeat = ? WHERE entity_key = ?`, legacyLive, "E01-F01-021")
+	require.NoError(t, err)
+
+	n, err := repo.ReclaimExpired(ctx, 10*time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), n)
+
+	tx, err := db.BeginTx()
+	require.NoError(t, err)
+	ok, err := repo.VerifySessionWithTx(ctx, tx, "task", "E01-F01-021", "sess-abc", 10*time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, tx.Rollback())
+
+	renewed, err := repo.Renew(ctx, "task", "E01-F01-021", "sess-abc", nil, "alive", 10*time.Minute)
+	require.NoError(t, err)
+	require.True(t, renewed)
+
+	legacyExpired := time.Now().UTC().Add(-1 * time.Hour).Format("2006-01-02 15:04:05.999999 -0700 MST")
+	_, err = db.ExecContext(ctx, `UPDATE entity_claims SET last_heartbeat = ? WHERE entity_key = ?`, legacyExpired, "E01-F01-021")
+	require.NoError(t, err)
+	tx2, err := db.BeginTx()
+	require.NoError(t, err)
+	okExpired, err := repo.VerifySessionWithTx(ctx, tx2, "task", "E01-F01-021", "sess-abc", 10*time.Minute)
+	require.NoError(t, err)
+	require.False(t, okExpired)
+	require.NoError(t, tx2.Rollback())
+	renewedExpired, err := repo.Renew(ctx, "task", "E01-F01-021", "sess-abc", nil, "late", 10*time.Minute)
+	require.NoError(t, err)
+	require.False(t, renewedExpired)
 }
 
 func TestClaim_List(t *testing.T) {
@@ -257,6 +404,14 @@ func TestClaim_List(t *testing.T) {
 	}
 }
 
+func assertHarnessFields(t *testing.T, got *models.EntityClaim, wantHarness, wantVersion, wantModel string) {
+	t.Helper()
+	require.NotNil(t, got)
+	require.Equal(t, wantHarness, got.Harness)
+	require.Equal(t, wantVersion, got.HarnessVersion)
+	require.Equal(t, wantModel, got.HarnessModel)
+}
+
 // TestClaim_HarnessFieldsRoundTrip is T-E34-F01-002's AC-T1: the three
 // harness columns must flow through the real Claim insert, and back out of
 // Get/List/getByID, via parameterized placeholders (spec.md §3.3). This is
@@ -272,39 +427,24 @@ func TestClaim_HarnessFieldsRoundTrip(t *testing.T) {
 	c.HarnessModel = "opus"
 
 	created, err := repo.Claim(ctx, c)
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	if created.Harness != "claude" || created.HarnessVersion != "2.1.0" || created.HarnessModel != "opus" {
-		t.Fatalf("Claim() return value harness fields = %+v", created)
-	}
+	require.NoError(t, err)
+	assertHarnessFields(t, created, "claude", "2.1.0", "opus")
 
 	// getByID path (exercised internally by Claim's return, but assert Get too).
 	got, err := repo.Get(ctx, "task", "E01-F01-009")
-	if err != nil || got == nil {
-		t.Fatalf("get: %v claim=%v", err, got)
-	}
-	if got.Harness != "claude" || got.HarnessVersion != "2.1.0" || got.HarnessModel != "opus" {
-		t.Errorf("Get() harness fields = %+v, want claude/2.1.0/opus", got)
-	}
+	require.NoError(t, err)
+	assertHarnessFields(t, got, "claude", "2.1.0", "opus")
 
 	claims, err := repo.List(ctx)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	found := false
+	require.NoError(t, err)
+	var listed *models.EntityClaim
 	for _, lc := range claims {
-		if lc.EntityKey != "E01-F01-009" {
-			continue
-		}
-		found = true
-		if lc.Harness != "claude" || lc.HarnessVersion != "2.1.0" || lc.HarnessModel != "opus" {
-			t.Errorf("List() harness fields = %+v, want claude/2.1.0/opus", lc)
+		if lc.EntityKey == "E01-F01-009" {
+			listed = lc
 		}
 	}
-	if !found {
-		t.Fatal("List() did not return the claimed entity")
-	}
+	require.NotNil(t, listed, "List() did not return the claimed entity")
+	assertHarnessFields(t, listed, "claude", "2.1.0", "opus")
 }
 
 // TestClaim_HarnessFieldsUnsetMapToEmptyString covers AC-11/D-F01-03's "NULL

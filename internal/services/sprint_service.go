@@ -350,18 +350,7 @@ func (s *SprintService) CreateSprint(ctx context.Context, input CreateSprintInpu
 		return nil, recordSpanError(span, fmt.Errorf("failed to create sprint: %w", err))
 	}
 
-	// Apply sprint_defaults.capacity if configured and capacityRepo is available.
-	// Per spec §2.8: non-fatal — log but do NOT fail sprint creation if capacity insert fails.
-	if s.cfg != nil && s.cfg.SprintDefaults != nil &&
-		len(s.cfg.SprintDefaults.Capacity) > 0 && s.capacityRepo != nil {
-		for agentType, points := range s.cfg.SprintDefaults.Capacity {
-			_ = s.capacityRepo.SetCapacity(ctx, &models.SprintCapacity{
-				SprintID:       newSprint.ID,
-				AgentType:      agentType,
-				CapacityPoints: points,
-			})
-		}
-	}
+	s.applyDefaultSprintCapacity(ctx, newSprint.ID)
 
 	slog.Info("sprint created", "key", newSprint.Key, "name", newSprint.Name, "status", newSprint.Status)
 	return newSprint, nil
@@ -744,72 +733,46 @@ type CapacityWarning struct {
 // keys.KeyService.Parse — IsTechDebtKey is used as a fallback.
 // ---------------------------------------------------------------------------
 
-func resolveEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKey string) (entityType string, entityID int64, err error) {
-	keySvc := keys.NewKeyService()
-	parsed := keySvc.Parse(entityKey)
-
-	switch parsed.EntityType {
-	case keys.EntityTypeTask:
-		entityID, err = repo.GetTaskIDByKey(ctx, parsed.Normalized)
-		if err != nil {
-			return "", 0, fmt.Errorf("task %q not found: %w", entityKey, err)
-		}
-		return "task", entityID, nil
-
-	case keys.EntityTypeBug:
-		entityID, err = repo.GetBugIDByKey(ctx, parsed.Normalized)
-		if err != nil {
-			return "", 0, fmt.Errorf("bug %q not found: %w", entityKey, err)
-		}
-		return "bug", entityID, nil
-
-	case keys.EntityTypeChange:
-		entityID, err = repo.GetChangeCardIDByKey(ctx, parsed.Normalized)
-		if err != nil {
-			return "", 0, fmt.Errorf("change_card %q not found: %w", entityKey, err)
-		}
-		return "change_card", entityID, nil
-
-	case keys.EntityTypeEpic:
-		entityID, err = repo.GetEpicIDByKey(ctx, parsed.Normalized)
-		if err != nil {
-			return "", 0, fmt.Errorf("epic %q not found: %w", entityKey, err)
-		}
-		return "epic", entityID, nil
-
-	case keys.EntityTypeFeature:
-		entityID, err = repo.GetFeatureIDByKey(ctx, parsed.Normalized)
-		if err != nil {
-			return "", 0, fmt.Errorf("feature %q not found: %w", entityKey, err)
-		}
-		return "feature", entityID, nil
-
-	default:
-		// Tech-debt keys (TD-###) are not handled by KeyService.Parse.
-		// Fall back to IsTechDebtKey before returning an unsupported-type error.
-		if keys.IsTechDebtKey(entityKey) {
-			normalized := strings.ToUpper(strings.TrimSpace(entityKey))
-			entityID, err = repo.GetTechDebtIDByKey(ctx, normalized)
-			if err != nil {
-				return "", 0, fmt.Errorf("tech_debt %q not found: %w", entityKey, err)
-			}
-			return "tech_debt", entityID, nil
-		}
-		// Keep the legacy predicate as a defensive fallback for older callers
-		// even though KeyService.Parse now handles the accepted change aliases.
-		if keys.IsChangeCardKey(entityKey) {
-			normalized := strings.ToUpper(strings.TrimSpace(entityKey))
-			entityID, err = repo.GetChangeCardIDByKey(ctx, normalized)
-			if err != nil {
-				return "", 0, fmt.Errorf("change_card %q not found: %w", entityKey, err)
-			}
-			return "change_card", entityID, nil
-		}
-		return "", 0, fmt.Errorf(
-			"unsupported entity type %q for sprint assignment: entity key %q must be a task, bug, change-card (canonical CC-###; C###/CC### aliases accepted), or tech-debt (TD-###) key",
-			parsed.EntityType, entityKey,
-		)
+func resolveEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKey string) (string, int64, error) {
+	parsed := keys.NewKeyService().Parse(entityKey)
+	type lookup struct {
+		name string
+		fn   func(context.Context, string) (int64, error)
 	}
+	byType := map[keys.EntityType]lookup{
+		keys.EntityTypeTask:    {"task", repo.GetTaskIDByKey},
+		keys.EntityTypeBug:     {"bug", repo.GetBugIDByKey},
+		keys.EntityTypeChange:  {"change_card", repo.GetChangeCardIDByKey},
+		keys.EntityTypeEpic:    {"epic", repo.GetEpicIDByKey},
+		keys.EntityTypeFeature: {"feature", repo.GetFeatureIDByKey},
+	}
+	if spec, ok := byType[parsed.EntityType]; ok {
+		return lookupEntityID(ctx, spec.name, entityKey, parsed.Normalized, spec.fn)
+	}
+	return resolveFallbackEntityTypeAndID(ctx, repo, entityKey, parsed.EntityType)
+}
+
+func lookupEntityID(ctx context.Context, entityType, rawKey, normalized string, fn func(context.Context, string) (int64, error)) (string, int64, error) {
+	id, err := fn(ctx, normalized)
+	if err != nil {
+		return "", 0, fmt.Errorf("%s %q not found: %w", entityType, rawKey, err)
+	}
+	return entityType, id, nil
+}
+
+func resolveFallbackEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKey string, parsedType keys.EntityType) (string, int64, error) {
+	normalized := strings.ToUpper(strings.TrimSpace(entityKey))
+	// Tech-debt keys (TD-###) are not handled by KeyService.Parse.
+	if keys.IsTechDebtKey(entityKey) {
+		return lookupEntityID(ctx, "tech_debt", entityKey, normalized, repo.GetTechDebtIDByKey)
+	}
+	if keys.IsChangeCardKey(entityKey) {
+		return lookupEntityID(ctx, "change_card", entityKey, normalized, repo.GetChangeCardIDByKey)
+	}
+	return "", 0, fmt.Errorf(
+		"unsupported entity type %q for sprint assignment: entity key %q must be a task, bug, change-card (canonical CC-###; C###/CC### aliases accepted), or tech-debt (TD-###) key",
+		parsedType, entityKey,
+	)
 }
 
 // ---------------------------------------------------------------------------
@@ -835,7 +798,7 @@ func resolveEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKe
 //
 // Returns the created SprintAssignment and an optional CapacityWarning.
 // A non-nil CapacityWarning does NOT indicate failure; the assignment was created.
-func (s *SprintService) AddEntityToSprint(ctx context.Context, input AddEntityInput) (*models.SprintAssignment, *CapacityWarning, error) {
+func (s *SprintService) AddEntityToSprint(ctx context.Context, input AddEntityInput) (*models.SprintAssignment, *CapacityWarning, error) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-287 note 8540)
 	// Step 1: Resolve sprint and validate its status.
 	// Per spec §4.2.1 step 1, only sprints in the planning or execution phases
 	// may accept new entity assignments. We delegate phase membership to
@@ -983,59 +946,17 @@ func (s *SprintService) AddEntityToSprint(ctx context.Context, input AddEntityIn
 		AssignedAt:  time.Now().UTC(),
 		SprintOrder: insertOrder,
 	}
-	if admissionDecision.State == SprintAdmissionBlocked {
-		if s.db == nil {
-			return nil, nil, fmt.Errorf("roadmap override persistence is not configured")
-		}
-		tx, txErr := s.db.BeginTxContext(ctx)
-		if txErr != nil {
-			return nil, nil, fmt.Errorf("begin roadmap override transaction: %w", txErr)
-		}
-		defer tx.Rollback() //nolint:errcheck
-		if txErr = s.repo.AddAssignmentTx(ctx, tx, assignment); txErr != nil {
-			return nil, nil, fmt.Errorf("failed to add overridden assignment for %q to sprint %s: %w", input.EntityKey, input.SprintKey, txErr)
-		}
-		override := &models.SprintAdmissionOverride{
-			SprintID: sprintEntity.ID, EntityType: entityType, EntityID: entityID,
-			Reason: strings.TrimSpace(input.OverrideReason), RequestedBy: "cli",
-			ReasonCode: string(admissionDecision.ReasonCode),
-		}
-		if txErr = s.repo.CreateAdmissionOverrideTx(ctx, tx, override); txErr != nil {
-			return nil, nil, fmt.Errorf("persist roadmap override for %q: %w", input.EntityKey, txErr)
-		}
-		if txErr = tx.Commit(); txErr != nil {
-			return nil, nil, fmt.Errorf("commit roadmap override for %q: %w", input.EntityKey, txErr)
-		}
-	} else if err := s.repo.AddAssignment(ctx, assignment); err != nil {
-		return nil, nil, fmt.Errorf("failed to add assignment for %q to sprint %s: %w",
-			input.EntityKey, input.SprintKey, err)
-	}
-
-	// Step 9: For the shift path, NULL-clear the siblings, then apply final
-	// positions (target + shifted siblings) in one renumber statement.
-	if len(shiftOps) > 0 {
-		clearOps := make([]sprint.RenumberOp, 0, len(shiftOps))
-		for _, op := range shiftOps {
-			clearOps = append(clearOps, sprint.RenumberOp{AssignmentID: op.AssignmentID, NewPosition: nil})
-		}
-
-		finalOps := make([]sprint.RenumberOp, 0, len(shiftOps)+1)
-		finalOps = append(finalOps, sprint.RenumberOp{AssignmentID: assignment.ID, NewPosition: &targetOrder})
-		finalOps = append(finalOps, shiftOps...)
-
-		// TD-9: AddAssignment doesn't accept a *sql.Tx today, so we can't make
-		// this fully atomic without expanding the repo API. The worst-case
-		// mid-failure leaves the new row with sprint_order=NULL (unordered),
-		// which is recoverable via a subsequent reorder.
-		if err := s.repo.RenumberAssignmentsTx(ctx, nil, sprintEntity.ID, clearOps); err != nil {
-			return nil, nil, fmt.Errorf("failed to clear sprint_order for insert at position %d in sprint %s: %w",
-				*input.Position, input.SprintKey, err)
-		}
-		if err := s.repo.RenumberAssignmentsTx(ctx, nil, sprintEntity.ID, finalOps); err != nil {
-			return nil, nil, fmt.Errorf("failed to shift sprint order for insert at position %d in sprint %s: %w",
-				*input.Position, input.SprintKey, err)
-		}
-		assignment.SprintOrder = &targetOrder
+	if err := s.addEntityAssignmentWithShift(ctx, addAssignmentTxParams{
+		input:             input,
+		sprintEntity:      sprintEntity,
+		entityType:        entityType,
+		entityID:          entityID,
+		assignment:        assignment,
+		shiftOps:          shiftOps,
+		targetOrder:       targetOrder,
+		admissionDecision: admissionDecision,
+	}); err != nil {
+		return nil, nil, err
 	}
 
 	// Step 9: Advisory capacity warning (never blocks)
@@ -1397,72 +1318,28 @@ func (s *SprintService) GetSprintBacklog(ctx context.Context, sprintKey string, 
 	}
 
 	// Step 2: Resolve effective view mode.
-	// Default: "ordered" for execution-phase sprints; "grouped" for all other statuses.
-	effectiveView := opts.View
-	if effectiveView == "" {
-		executionStatuses := s.workflowSvc.GetStatusesByPhase("execution")
-		isExecution := workflowStatusMatchesAny(s.workflowSvc, string(sprintEntity.Status), executionStatuses)
-		if isExecution {
-			effectiveView = "ordered"
-		} else {
-			effectiveView = "grouped"
-		}
-	}
+	effectiveView := s.resolveBacklogViewMode(opts.View, string(sprintEntity.Status))
 
 	// Step 3: Validate entity type filter
-	var entityTypeFilter *string
-	if opts.EntityType != "" {
-		normalizedEntityType := normalizeBacklogEntityType(opts.EntityType)
-		if !validBacklogEntityTypes[normalizedEntityType] {
-			return nil, fmt.Errorf(
-				"invalid entity type %q: must be one of task, bug, change, change_card, tech_debt",
-				opts.EntityType,
-			)
-		}
-		entityTypeFilter = &normalizedEntityType
+	entityTypeFilter, err := validateBacklogEntityTypeFilter(opts.EntityType)
+	if err != nil {
+		return nil, err
 	}
 
 	// Step 4: Determine blocked statuses from workflow service (never hardcode "blocked")
 	entityWorkflowIndex := newSprintEntityWorkflowIndex(s.workflowSvc)
-	var blockedStatuses []string
-	if opts.BlockedOnly {
-		blockedStatuses = entityWorkflowIndex.blockedStatusVocabulary()
-		if len(blockedStatuses) == 0 {
-			// Fallback: use "blocked" as the default if the workflow has no "blocked" phase
-			blockedStatuses = []string{"blocked"}
-		}
-	}
+	blockedStatuses := resolveBacklogBlockedStatuses(entityWorkflowIndex, opts.BlockedOnly)
 
 	// Step 5: Fetch raw backlog items from repository
 	items, err := s.repo.ListBacklog(ctx, sprintEntity.ID, entityTypeFilter, opts.BlockedOnly, blockedStatuses...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list backlog for sprint %s: %w", sprintKey, err)
 	}
-	if opts.BlockedOnly {
-		filtered := make([]*sprint.BacklogItem, 0, len(items))
-		for _, item := range items {
-			if entityWorkflowIndex.isBlocked(item.EntityType, item.Status) {
-				filtered = append(filtered, item)
-			}
-		}
-		items = filtered
-	}
+	items = filterBlockedBacklogItems(items, entityWorkflowIndex, opts.BlockedOnly)
 
 	totalCount := len(items)
-	completedCount := 0
-
-	// Count completed items across both view modes.
-	for _, item := range items {
-		if entityWorkflowIndex.isSuccessfulCompletion(item.EntityType, item.Status) {
-			completedCount++
-		}
-	}
-
-	// Step 6: Compute CompletionPercent using float64 division (never integer)
-	var completionPercent float64
-	if totalCount > 0 {
-		completionPercent = float64(completedCount) / float64(totalCount) * 100.0
-	}
+	completedCount := countCompletedBacklogItems(items, entityWorkflowIndex)
+	completionPercent := computeCompletionPercent(completedCount, totalCount)
 
 	backlog := &SprintBacklog{
 		SprintKey:         sprintKey,
@@ -1486,7 +1363,7 @@ func (s *SprintService) GetSprintBacklog(ctx context.Context, sprintKey string, 
 // Sorting: sprint_order ASC NULLS LAST, then execution_order ASC NULLS LAST, priority ASC, assigned_at ASC.
 // Each item receives a 1-based dense-rank Position field. Items with nil sprint_order receive a Position
 // but their SprintOrder field remains nil (the two fields diverge — spec §3.2, TC-019).
-func buildOrderedView(items []*sprint.BacklogItem) []*BacklogItemView {
+func buildOrderedView(items []*sprint.BacklogItem) []*BacklogItemView { //nolint:gocyclo // coding-standards.md §Limit exceptions (TD-287 note 8540)
 	views := make([]*BacklogItemView, 0, len(items))
 	for _, item := range items {
 		v := backlogItemToView(item)
@@ -1785,30 +1662,10 @@ func (s *SprintService) SelectSprint(ctx context.Context, input SprintSelectionI
 	if err != nil {
 		return nil, fmt.Errorf("get sprint %s backlog for selection: %w", sprintEntity.Key, err)
 	}
-	workflowIndex := newSprintPullWorkflowIndex(s.workflowSvc, input.AgentType)
-	candidates := make([]*BacklogItemView, 0)
-	for _, group := range backlog.Groups {
-		for _, item := range group.Items {
-			if workflowIndex.allows(item.EntityType, item.Status) {
-				item.SprintKey = sprintEntity.Key
-				item.RequiresExpansion = isSprintExpansionCandidate(item.EntityType)
-				candidates = append(candidates, item)
-			}
-		}
-	}
-	if err := s.filterSprintSelectionClaims(ctx, &candidates); err != nil {
-		return nil, err
-	}
-	if err := s.filterSprintSelectionQuestions(ctx, &candidates); err != nil {
-		return nil, err
-	}
-	portfolioEpicKey, excludedByReason, err := s.filterSprintSelectionAdmission(ctx, sprintEntity.ID, &candidates)
+	candidates := collectSprintSelectionCandidates(backlog, sprintEntity.Key, newSprintPullWorkflowIndex(s.workflowSvc, input.AgentType))
+	portfolioEpicKey, excludedByReason, err := s.filterAndSortSelection(ctx, sprintEntity.ID, &candidates, input.Limit)
 	if err != nil {
 		return nil, err
-	}
-	sortSprintSelection(candidates)
-	if input.Limit > 0 && len(candidates) > input.Limit {
-		candidates = candidates[:input.Limit]
 	}
 	return &SprintSelection{
 		SprintKey:        sprintEntity.Key,
@@ -1817,6 +1674,38 @@ func (s *SprintService) SelectSprint(ctx context.Context, input SprintSelectionI
 		PortfolioEpicKey: portfolioEpicKey,
 		ExcludedByReason: excludedByReason,
 	}, nil
+}
+
+func collectSprintSelectionCandidates(backlog *SprintBacklog, sprintKey string, workflowIndex sprintPullWorkflowIndex) []*BacklogItemView {
+	candidates := make([]*BacklogItemView, 0)
+	for _, group := range backlog.Groups {
+		for _, item := range group.Items {
+			if workflowIndex.allows(item.EntityType, item.Status) {
+				item.SprintKey = sprintKey
+				item.RequiresExpansion = isSprintExpansionCandidate(item.EntityType)
+				candidates = append(candidates, item)
+			}
+		}
+	}
+	return candidates
+}
+
+func (s *SprintService) filterAndSortSelection(ctx context.Context, sprintID int64, candidates *[]*BacklogItemView, limit int) (string, map[string]int, error) {
+	if err := s.filterSprintSelectionClaims(ctx, candidates); err != nil {
+		return "", nil, err
+	}
+	if err := s.filterSprintSelectionQuestions(ctx, candidates); err != nil {
+		return "", nil, err
+	}
+	portfolioEpicKey, excludedByReason, err := s.filterSprintSelectionAdmission(ctx, sprintID, candidates)
+	if err != nil {
+		return "", nil, err
+	}
+	sortSprintSelection(*candidates)
+	if limit > 0 && len(*candidates) > limit {
+		*candidates = (*candidates)[:limit]
+	}
+	return portfolioEpicKey, excludedByReason, nil
 }
 
 func isSprintExpansionCandidate(entityType string) bool {
@@ -1892,25 +1781,7 @@ func (s *SprintService) filterSprintSelectionClaims(ctx context.Context, candida
 		return nil
 	}
 	if reader, ok := s.claimReader.(SprintActiveClaimReader); ok {
-		activeClaims, err := reader.ListActiveReadOnly(ctx, time.Now().UTC())
-		if err != nil {
-			return fmt.Errorf("list active claims for sprint selection: %w", err)
-		}
-		active := make(map[string]struct{}, len(activeClaims))
-		for _, claim := range activeClaims {
-			if claim != nil {
-				active[claim.EntityType+"\x00"+claim.EntityKey] = struct{}{}
-			}
-		}
-		unclaimed := make([]*BacklogItemView, 0, len(*candidates))
-		for _, candidate := range *candidates {
-			key := entitytype.WorkflowLevelOrSelf(candidate.EntityType) + "\x00" + candidate.Key
-			if _, claimed := active[key]; !claimed {
-				unclaimed = append(unclaimed, candidate)
-			}
-		}
-		*candidates = unclaimed
-		return nil
+		return filterClaimsWithActiveReader(ctx, reader, candidates)
 	}
 	unclaimed := make([]*BacklogItemView, 0, len(*candidates))
 	for _, candidate := range *candidates {
@@ -1919,6 +1790,28 @@ func (s *SprintService) filterSprintSelectionClaims(ctx context.Context, candida
 			return fmt.Errorf("check claim for %s %s: %w", candidate.EntityType, candidate.Key, err)
 		}
 		if claimable {
+			unclaimed = append(unclaimed, candidate)
+		}
+	}
+	*candidates = unclaimed
+	return nil
+}
+
+func filterClaimsWithActiveReader(ctx context.Context, reader SprintActiveClaimReader, candidates *[]*BacklogItemView) error {
+	activeClaims, err := reader.ListActiveReadOnly(ctx, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("list active claims for sprint selection: %w", err)
+	}
+	active := make(map[string]struct{}, len(activeClaims))
+	for _, claim := range activeClaims {
+		if claim != nil {
+			active[claim.EntityType+"\x00"+claim.EntityKey] = struct{}{}
+		}
+	}
+	unclaimed := make([]*BacklogItemView, 0, len(*candidates))
+	for _, candidate := range *candidates {
+		key := entitytype.WorkflowLevelOrSelf(candidate.EntityType) + "\x00" + candidate.Key
+		if _, claimed := active[key]; !claimed {
 			unclaimed = append(unclaimed, candidate)
 		}
 	}
@@ -2011,26 +1904,33 @@ func (s *SprintService) evaluateAndOverride(ctx context.Context, sprintID int64,
 	return decisions, nil
 }
 
+func compareOptionalIntAscNullsLast(a, b *int) (cmp int, decided bool) {
+	if a == nil && b == nil {
+		return 0, false
+	}
+	if a != nil && b == nil {
+		return -1, true
+	}
+	if a == nil {
+		return 1, true
+	}
+	if *a != *b {
+		if *a < *b {
+			return -1, true
+		}
+		return 1, true
+	}
+	return 0, false
+}
+
 func sortSprintSelection(candidates []*BacklogItemView) {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
-		if a.SprintOrder != nil && b.SprintOrder == nil {
-			return true
+		if cmp, ok := compareOptionalIntAscNullsLast(a.SprintOrder, b.SprintOrder); ok {
+			return cmp < 0
 		}
-		if a.SprintOrder == nil && b.SprintOrder != nil {
-			return false
-		}
-		if a.SprintOrder != nil && b.SprintOrder != nil && *a.SprintOrder != *b.SprintOrder {
-			return *a.SprintOrder < *b.SprintOrder
-		}
-		if a.ExecutionOrder != nil && b.ExecutionOrder == nil {
-			return true
-		}
-		if a.ExecutionOrder == nil && b.ExecutionOrder != nil {
-			return false
-		}
-		if a.ExecutionOrder != nil && b.ExecutionOrder != nil && *a.ExecutionOrder != *b.ExecutionOrder {
-			return *a.ExecutionOrder < *b.ExecutionOrder
+		if cmp, ok := compareOptionalIntAscNullsLast(a.ExecutionOrder, b.ExecutionOrder); ok {
+			return cmp < 0
 		}
 		if a.Priority != b.Priority {
 			return a.Priority < b.Priority
@@ -2046,36 +1946,17 @@ func sortSprintSelection(candidates []*BacklogItemView) {
 // Returns exactly one of: "sprint_order", "execution_order", "priority", "assigned_at".
 func computeSelectionReason(top, runnerUp *BacklogItemView) string {
 	if runnerUp == nil {
-		// Single candidate — default to "assigned_at" (AC-T2)
 		return "assigned_at"
 	}
-
-	// Tier 1: sprint_order
-	aHasOrder := top.SprintOrder != nil
-	bHasOrder := runnerUp.SprintOrder != nil
-	if aHasOrder != bHasOrder {
+	if _, ok := compareOptionalIntAscNullsLast(top.SprintOrder, runnerUp.SprintOrder); ok {
 		return "sprint_order"
 	}
-	if aHasOrder && bHasOrder && *top.SprintOrder != *runnerUp.SprintOrder {
-		return "sprint_order"
-	}
-
-	// Tier 2: execution_order
-	aHasExec := top.ExecutionOrder != nil
-	bHasExec := runnerUp.ExecutionOrder != nil
-	if aHasExec != bHasExec {
+	if _, ok := compareOptionalIntAscNullsLast(top.ExecutionOrder, runnerUp.ExecutionOrder); ok {
 		return "execution_order"
 	}
-	if aHasExec && bHasExec && *top.ExecutionOrder != *runnerUp.ExecutionOrder {
-		return "execution_order"
-	}
-
-	// Tier 3: priority
 	if top.Priority != runnerUp.Priority {
 		return "priority"
 	}
-
-	// Tier 4: assigned_at (FIFO — also the default when all else ties)
 	return "assigned_at"
 }
 
@@ -2093,7 +1974,7 @@ func computeSelectionReason(top, runnerUp *BacklogItemView) string {
 //   - target.Position must be in range [1, orderedCount+1].
 //
 // AC-T4: entity-level repo methods (TaskService.Update etc.) are NOT called.
-func (s *SprintService) ReorderAssignment(
+func (s *SprintService) ReorderAssignment( //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-287 note 8540)
 	ctx context.Context,
 	sprintKey, entityKey string,
 	target ReorderTarget,
@@ -2394,7 +2275,7 @@ type BulkAddResult struct {
 //
 // Returns a BulkAddResult with per-type counts. A nil assignmentRepo is
 // a configuration error and returns an error immediately.
-func (s *SprintService) BulkAddToSprint(ctx context.Context, input BulkAddInput) (*BulkAddResult, error) {
+func (s *SprintService) BulkAddToSprint(ctx context.Context, input BulkAddInput) (*BulkAddResult, error) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-287 note 8540)
 	// Require assignmentRepo: BulkAddToSprint cannot work without it.
 	if s.assignmentRepo == nil {
 		return nil, fmt.Errorf("BulkAddToSprint requires assignmentRepo; service was constructed without one")
@@ -2673,6 +2554,18 @@ type SubmitSprintGoalReviewInput struct {
 	Outcome      models.SprintGoalReviewOutcome
 }
 
+func validateGoalReviewInput(input SubmitSprintGoalReviewInput) error {
+	for _, field := range []string{input.Goal, input.BeforeResult, input.AfterResult, input.Reviewer} {
+		if strings.TrimSpace(field) == "" {
+			return errors.New("sprint goal review requires goal, before result, after result, and reviewer")
+		}
+	}
+	if input.Outcome != models.SprintGoalReviewAccepted && input.Outcome != models.SprintGoalReviewRejected {
+		return errors.New("sprint goal review outcome must be accepted or rejected")
+	}
+	return nil
+}
+
 // SubmitSprintGoalReview persists the explicit, reviewer-attributed evidence
 // that a later close attempt consults. It never changes sprint status.
 func (s *SprintService) SubmitSprintGoalReview(ctx context.Context, input SubmitSprintGoalReviewInput) (*models.SprintGoalReview, error) {
@@ -2680,11 +2573,8 @@ func (s *SprintService) SubmitSprintGoalReview(ctx context.Context, input Submit
 	if err != nil {
 		return nil, fmt.Errorf("resolve sprint goal review: %w", err)
 	}
-	if strings.TrimSpace(input.Goal) == "" || strings.TrimSpace(input.BeforeResult) == "" || strings.TrimSpace(input.AfterResult) == "" || strings.TrimSpace(input.Reviewer) == "" {
-		return nil, errors.New("sprint goal review requires goal, before result, after result, and reviewer")
-	}
-	if input.Outcome != models.SprintGoalReviewAccepted && input.Outcome != models.SprintGoalReviewRejected {
-		return nil, errors.New("sprint goal review outcome must be accepted or rejected")
+	if err := validateGoalReviewInput(input); err != nil {
+		return nil, err
 	}
 	if s.db == nil {
 		return nil, errors.New("sprint goal review persistence is not configured")
@@ -2717,7 +2607,7 @@ func (s *SprintService) SubmitSprintGoalReview(ctx context.Context, input Submit
 //  6. Advances sprint status to "completed" via UpdateStatusTx (inside transaction).
 //  7. Inserts a sprint_completions row via CreateCompletionTx (inside transaction).
 //  8. Commits. Any failure causes a full rollback via defer tx.Rollback() (TC-C11).
-func (s *SprintService) CloseSprintWithCarryover(ctx context.Context, sprintKey string, carryoverMode CarryoverMode) (*SprintCloseResult, error) {
+func (s *SprintService) CloseSprintWithCarryover(ctx context.Context, sprintKey string, carryoverMode CarryoverMode) (*SprintCloseResult, error) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-287 note 8540)
 	// Step 1: Resolve sprint and validate it is active — TC-C12
 	sprintEntity, err := s.GetSprint(ctx, sprintKey)
 	if err != nil {
@@ -2808,7 +2698,7 @@ func (s *SprintService) CloseSprintWithCarryover(ctx context.Context, sprintKey 
 
 	switch resolvedMode {
 	case CarryoverNext:
-		nextSprint, nextErr := s.nextPlanningSprint(ctx, sprintEntity)
+		nextSprint, nextErr := s.nextPlanningSprintTx(ctx, tx, sprintEntity)
 		if nextErr != nil {
 			return nil, nextErr
 		}
@@ -2823,49 +2713,8 @@ func (s *SprintService) CloseSprintWithCarryover(ctx context.Context, sprintKey 
 		}
 		carriedOverCount = len(incompleteIDs)
 
-		// Append carried-over items after existing ordered items in the receiving sprint (TC-021).
-		// Sort carried assignments by (sprint_order ASC NULLS LAST, assigned_at ASC, id ASC) so that
-		// items that had an explicit pull priority in the closed sprint are appended in that order.
-		if len(incompleteAssignments) > 0 {
-			maxOrder, maxErr := s.repo.MaxSprintOrder(ctx, nextSprint.ID)
-			if maxErr != nil {
-				return nil, fmt.Errorf("failed to get max sprint_order for receiving sprint %s: %w", nextSprintKey, maxErr)
-			}
-
-			// Sort carried assignments for deterministic append order.
-			sortedCarried := make([]*models.SprintAssignment, len(incompleteAssignments))
-			copy(sortedCarried, incompleteAssignments)
-			sort.SliceStable(sortedCarried, func(i, j int) bool {
-				a, b := sortedCarried[i], sortedCarried[j]
-				// Tier 1: sprint_order ASC NULLS LAST
-				switch {
-				case a.SprintOrder != nil && b.SprintOrder == nil:
-					return true
-				case a.SprintOrder == nil && b.SprintOrder != nil:
-					return false
-				case a.SprintOrder != nil && b.SprintOrder != nil && *a.SprintOrder != *b.SprintOrder:
-					return *a.SprintOrder < *b.SprintOrder
-				}
-				// Tier 2: assigned_at ASC
-				if !a.AssignedAt.Equal(b.AssignedAt) {
-					return a.AssignedAt.Before(b.AssignedAt)
-				}
-				// Tier 3: id ASC (stable tiebreaker)
-				return a.ID < b.ID
-			})
-
-			// Build renumber ops: assign positions maxOrder+1, maxOrder+2, ...
-			ops := make([]sprint.RenumberOp, 0, len(sortedCarried))
-			for k, a := range sortedCarried {
-				pos := maxOrder + k + 1
-				ops = append(ops, sprint.RenumberOp{
-					AssignmentID: a.ID,
-					NewPosition:  &pos,
-				})
-			}
-			if renumErr := s.repo.RenumberAssignmentsTx(ctx, tx, nextSprint.ID, ops); renumErr != nil {
-				return nil, fmt.Errorf("failed to renumber carried-over assignments in sprint %s: %w", nextSprintKey, renumErr)
-			}
+		if err := s.appendCarriedAssignmentsTx(ctx, tx, nextSprint.ID, nextSprintKey, incompleteAssignments); err != nil {
+			return nil, err
 		}
 		carryoverPreserved = true
 
@@ -2905,42 +2754,6 @@ func (s *SprintService) CloseSprintWithCarryover(ctx context.Context, sprintKey 
 		NextSprintKey:      nextSprintKey,
 		CarryoverPreserved: carryoverPreserved,
 	}, nil
-}
-
-// nextPlanningSprint finds the next planning sprint or creates the next
-// date-contiguous one. It intentionally runs before reassignment so failures
-// leave the close transaction untouched.
-func (s *SprintService) nextPlanningSprint(ctx context.Context, closed *models.Sprint) (*models.Sprint, error) {
-	planningStatus, err := s.statusInPhase("planning", "planning")
-	if err != nil {
-		return nil, fmt.Errorf("failed to find next planning sprint: %w", err)
-	}
-	planningSprints, err := s.listSprintsByWorkflowStatuses(ctx, []string{planningStatus})
-	if err != nil {
-		return nil, fmt.Errorf("failed to find next planning sprint: %w", err)
-	}
-	if len(planningSprints) > 0 {
-		return planningSprints[0], nil
-	}
-
-	nextKey, err := s.repo.GetNextKey(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate key for auto-created sprint: %w", err)
-	}
-	duration := closed.EndDate.Sub(closed.StartDate)
-	start := closed.EndDate.AddDate(0, 0, 1)
-	next := &models.Sprint{
-		Key:       nextKey,
-		Name:      "Sprint " + nextKey,
-		StartDate: start,
-		EndDate:   start.Add(duration),
-		Status:    models.SprintStatus(s.workflowSvc.NormalizeStatus(s.workflowSvc.GetInitialStatusString())),
-		Slug:      utils.GenerateSlug("Sprint " + nextKey),
-	}
-	if err := s.repo.Create(ctx, next); err != nil {
-		return nil, fmt.Errorf("failed to auto-create next sprint: %w", err)
-	}
-	return next, nil
 }
 
 // recordSprintCloseTx performs the terminal status write and completion
@@ -3298,63 +3111,56 @@ func (s *SprintService) computeExternalDependencyTerminalStatus(
 	if s.db == nil {
 		return extDepTerminal, nil
 	}
+	externalDeps := collectExternalDepKeys(assignments, assignedKeys)
+	if len(externalDeps) == 0 {
+		return extDepTerminal, nil
+	}
+	tasks, err := s.batchLookupExternalTasks(ctx, externalDeps)
+	if err != nil {
+		return nil, err
+	}
+	taskLevelWf := s.workflowSvc.ForLevel(workflow.LevelTask)
+	for depKey, task := range tasks {
+		if task != nil && taskLevelWf.IsTerminalStatus(string(task.Status)) && !taskLevelWf.GetStatusMetadata(string(task.Status)).ExcludeFromProgress {
+			extDepTerminal[strings.ToUpper(depKey)] = true
+		}
+	}
+	return extDepTerminal, nil
+}
 
+func collectExternalDepKeys(assignments []sprint.AssignmentWithSize, assignedKeys map[string]bool) []string {
 	var externalDeps []string
 	seen := make(map[string]bool)
 	for _, a := range assignments {
 		deps, ok, err := parseAssignmentDependsOn(a)
-		if !ok {
-			continue
-		}
-		if err != nil {
-			// Malformed JSON is surfaced separately by computeDependencySatisfactionFactor.
+		if !ok || err != nil {
 			continue
 		}
 		for _, dep := range deps {
 			depUpper := strings.ToUpper(dep)
-			if assignedKeys[depUpper] || seen[depUpper] {
-				continue
+			if !assignedKeys[depUpper] && !seen[depUpper] {
+				seen[depUpper] = true
+				externalDeps = append(externalDeps, depUpper)
 			}
-			seen[depUpper] = true
-			externalDeps = append(externalDeps, depUpper)
 		}
 	}
+	return externalDeps
+}
 
-	if len(externalDeps) == 0 {
-		return extDepTerminal, nil
-	}
-
+func (s *SprintService) batchLookupExternalTasks(ctx context.Context, keys []string) (map[string]*models.Task, error) {
 	taskRepo := repository.NewTaskRepository(s.db)
-	tasks := make(map[string]*models.Task, len(externalDeps))
-	for i := 0; i < len(externalDeps); i += externalDepBatchSize {
-		end := i + externalDepBatchSize
-		if end > len(externalDeps) {
-			end = len(externalDeps)
-		}
-		batch, err := taskRepo.GetByKeys(ctx, externalDeps[i:end])
+	tasks := make(map[string]*models.Task, len(keys))
+	for i := 0; i < len(keys); i += externalDepBatchSize {
+		end := min(i+externalDepBatchSize, len(keys))
+		batch, err := taskRepo.GetByKeys(ctx, keys[i:end])
 		if err != nil {
-			return nil, fmt.Errorf("failed to batch-lookup external dependency tasks (keys %d-%d of %d): %w", i, end-1, len(externalDeps), err)
+			return nil, fmt.Errorf("failed to batch-lookup external dependency tasks (keys %d-%d of %d): %w", i, end-1, len(keys), err)
 		}
 		for k, v := range batch {
 			tasks[k] = v
 		}
 	}
-
-	taskLevelWf := s.workflowSvc.ForLevel(workflow.LevelTask)
-	for depKey, task := range tasks {
-		if task == nil {
-			continue
-		}
-		status := string(task.Status)
-		// Only credit a dependency that is terminal AND successful. A status can be
-		// terminal without being a success (e.g. "cancelled" is terminal but abandoned
-		// work); such statuses are marked ExcludeFromProgress in the workflow config,
-		// so that flag — not a hardcoded status name — is the discriminator.
-		if taskLevelWf.IsTerminalStatus(status) && !taskLevelWf.GetStatusMetadata(status).ExcludeFromProgress {
-			extDepTerminal[strings.ToUpper(depKey)] = true
-		}
-	}
-	return extDepTerminal, nil
+	return tasks, nil
 }
 
 // externalDepBatchSize is the maximum number of keys per GetByKeys batch in
@@ -3627,75 +3433,83 @@ type SprintPlanView struct {
 // When assignmentRepo or capacityRepo is nil, the corresponding sections
 // degrade gracefully to empty slices and a score-0 readiness.
 func (s *SprintService) PlanSprint(ctx context.Context, key string) (*SprintPlanView, error) {
-	// Step 1: Resolve sprint key → entity.
 	sprintEntity, err := s.repo.GetByKey(ctx, key)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve sprint %q for plan: %w", key, err)
 	}
-
-	// Step 2: Fetch unassigned backlog (all entity types).
-	var backlog []sprint.BacklogItem
-	if s.assignmentRepo != nil {
-		allTypes := make([]string, 0, len(sprintAssignableWorkflowLevels))
-		for _, level := range sprintAssignableWorkflowLevels {
-			allTypes = append(allTypes, normalizeBacklogEntityType(level))
-		}
-		backlog, err = s.assignmentRepo.ListUnassignedBacklog(ctx, allTypes, s.assignmentOccupyingSprintStatuses()...)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list unassigned backlog for sprint %s plan: %w", key, err)
-		}
-		backlog = newSprintEntityWorkflowIndex(s.workflowSvc).openBacklogItems(backlog)
-	}
-	if backlog == nil {
-		backlog = []sprint.BacklogItem{}
+	backlog, err := s.loadPlanBacklog(ctx, key)
+	if err != nil {
+		return nil, err
 	}
 	portfolioEpicKey, excludedByReason, err := s.filterSprintPlanAdmission(ctx, sprintEntity.ID, &backlog)
 	if err != nil {
 		return nil, fmt.Errorf("failed to evaluate roadmap admission for sprint %s plan: %w", key, err)
 	}
+	assignments, capacityModels, err := s.loadPlanAssignmentsAndCapacity(ctx, sprintEntity.ID, key)
+	if err != nil {
+		return nil, err
+	}
+	readiness, err := s.buildPlanReadiness(ctx, sprintEntity.ID, key, assignments, capacityModels)
+	if err != nil {
+		return nil, err
+	}
+	return &SprintPlanView{
+		Sprint:           sprintEntity,
+		Backlog:          backlog,
+		Capacity:         buildCapacityRows(assignments, capacityModels),
+		Readiness:        readiness,
+		PortfolioEpicKey: portfolioEpicKey,
+		ExcludedByReason: excludedByReason,
+	}, nil
+}
 
-	// Step 3: Fetch assignments with size (shared by capacity computation and readiness).
+func (s *SprintService) loadPlanBacklog(ctx context.Context, key string) ([]sprint.BacklogItem, error) {
+	if s.assignmentRepo == nil {
+		return []sprint.BacklogItem{}, nil
+	}
+	allTypes := make([]string, 0, len(sprintAssignableWorkflowLevels))
+	for _, level := range sprintAssignableWorkflowLevels {
+		allTypes = append(allTypes, normalizeBacklogEntityType(level))
+	}
+	backlog, err := s.assignmentRepo.ListUnassignedBacklog(ctx, allTypes, s.assignmentOccupyingSprintStatuses()...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list unassigned backlog for sprint %s plan: %w", key, err)
+	}
+	backlog = newSprintEntityWorkflowIndex(s.workflowSvc).openBacklogItems(backlog)
+	if backlog == nil {
+		return []sprint.BacklogItem{}, nil
+	}
+	return backlog, nil
+}
+
+func (s *SprintService) loadPlanAssignmentsAndCapacity(ctx context.Context, sprintID int64, key string) ([]sprint.AssignmentWithSize, []*models.SprintCapacity, error) {
 	var assignments []sprint.AssignmentWithSize
+	var err error
 	if s.assignmentRepo != nil {
-		assignments, err = s.assignmentRepo.GetAssignmentsWithSize(ctx, sprintEntity.ID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get assignments for sprint %s plan: %w", key, err)
+		if assignments, err = s.assignmentRepo.GetAssignmentsWithSize(ctx, sprintID); err != nil {
+			return nil, nil, fmt.Errorf("failed to get assignments for sprint %s plan: %w", key, err)
 		}
 	}
-
-	// Step 4: Fetch capacity rows (shared by capacity computation and readiness).
 	var capacityModels []*models.SprintCapacity
 	if s.capacityRepo != nil {
-		capacityModels, err = s.capacityRepo.GetCapacity(ctx, sprintEntity.ID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get capacity for sprint %s plan: %w", key, err)
+		if capacityModels, err = s.capacityRepo.GetCapacity(ctx, sprintID); err != nil {
+			return nil, nil, fmt.Errorf("failed to get capacity for sprint %s plan: %w", key, err)
 		}
 	}
+	return assignments, capacityModels, nil
+}
 
-	// Step 5: Compute CapacityRow slice in-memory.
-	capacity := buildCapacityRows(assignments, capacityModels)
-
-	// Step 6: Compute SprintReadiness in-memory (uses the same factor algorithms as GetSprintReadiness),
-	// including the same external-dependency terminal-status enrichment (B058) so
-	// `shark sprint plan` and `shark sprint readiness` agree on Factor 2 for identical inputs.
+func (s *SprintService) buildPlanReadiness(ctx context.Context, sprintID int64, key string, assignments []sprint.AssignmentWithSize, capacityModels []*models.SprintCapacity) (*SprintReadiness, error) {
 	assignedKeys := buildAssignedKeys(assignments)
 	extDepTerminal, err := s.computeExternalDependencyTerminalStatus(ctx, assignments, assignedKeys)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compute external dependency terminal status for sprint %s plan: %w", key, err)
 	}
 	readiness := computeReadinessFromData(assignments, capacityModels, extDepTerminal, assignedKeys)
-	if err := s.applyReadinessAdmission(ctx, sprintEntity.ID, assignments, readiness); err != nil {
+	if err := s.applyReadinessAdmission(ctx, sprintID, assignments, readiness); err != nil {
 		return nil, fmt.Errorf("failed to evaluate roadmap admission for sprint %s plan: %w", key, err)
 	}
-
-	return &SprintPlanView{
-		Sprint:           sprintEntity,
-		Backlog:          backlog,
-		Capacity:         capacity,
-		Readiness:        readiness,
-		PortfolioEpicKey: portfolioEpicKey,
-		ExcludedByReason: excludedByReason,
-	}, nil
+	return readiness, nil
 }
 
 func (s *SprintService) filterSprintPlanAdmission(ctx context.Context, sprintID int64, backlog *[]sprint.BacklogItem) (string, map[string]int, error) {
@@ -3798,33 +3612,8 @@ func computeReadinessFromData(assignments []sprint.AssignmentWithSize, capacitie
 	}
 
 	totalEntities := len(assignments)
-
-	// Aggregate capacity totals for Factor 1.
-	var totalCapacity, totalAllocated float64
-	for _, c := range capacities {
-		totalCapacity += c.CapacityPoints
-	}
-	for _, a := range assignments {
-		if a.Size != nil {
-			totalAllocated += float64(*a.Size)
-		}
-	}
-
-	// Build UnsizedEntities and OversizedEntities lists (for JSON output).
-	var unsized, oversized []sprint.BacklogItem
-	for _, a := range assignments {
-		if a.Size == nil {
-			unsized = append(unsized, sprint.BacklogItem{Key: a.Key, Title: a.Title})
-		} else if *a.Size >= 8 {
-			oversized = append(oversized, sprint.BacklogItem{Key: a.Key, Title: a.Title})
-		}
-	}
-	if unsized == nil {
-		unsized = []sprint.BacklogItem{}
-	}
-	if oversized == nil {
-		oversized = []sprint.BacklogItem{}
-	}
+	totalCapacity, totalAllocated := aggregateCapacityTotals(assignments, capacities)
+	unsized, oversized := collectSizedAnomalies(assignments)
 
 	// ─── Factor 1: Capacity utilization (0-25) ─────────────────────────────
 	f1 := computeCapacityUtilizationFactor(totalCapacity, totalAllocated)
@@ -3938,4 +3727,92 @@ func successfulTerminalSet(svc *workflow.Service) map[string]bool {
 		}
 	}
 	return normalizedStatusSet(svc, statuses)
+}
+
+func (s *SprintService) resolveBacklogViewMode(requestedView, status string) string {
+	if requestedView != "" {
+		return requestedView
+	}
+	executionStatuses := s.workflowSvc.GetStatusesByPhase("execution")
+	if workflowStatusMatchesAny(s.workflowSvc, status, executionStatuses) {
+		return "ordered"
+	}
+	return "grouped"
+}
+
+func validateBacklogEntityTypeFilter(entityType string) (*string, error) {
+	if entityType == "" {
+		return nil, nil
+	}
+	normalized := normalizeBacklogEntityType(entityType)
+	if !validBacklogEntityTypes[normalized] {
+		return nil, fmt.Errorf("invalid entity type %q: must be one of task, bug, change, change_card, tech_debt", entityType)
+	}
+	return &normalized, nil
+}
+
+func resolveBacklogBlockedStatuses(idx sprintEntityWorkflowIndex, blockedOnly bool) []string {
+	if !blockedOnly {
+		return nil
+	}
+	statuses := idx.blockedStatusVocabulary()
+	if len(statuses) == 0 {
+		return []string{"blocked"}
+	}
+	return statuses
+}
+
+func filterBlockedBacklogItems(items []*sprint.BacklogItem, idx sprintEntityWorkflowIndex, blockedOnly bool) []*sprint.BacklogItem {
+	if !blockedOnly {
+		return items
+	}
+	filtered := make([]*sprint.BacklogItem, 0, len(items))
+	for _, item := range items {
+		if idx.isBlocked(item.EntityType, item.Status) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}
+
+func countCompletedBacklogItems(items []*sprint.BacklogItem, idx sprintEntityWorkflowIndex) int {
+	count := 0
+	for _, item := range items {
+		if idx.isSuccessfulCompletion(item.EntityType, item.Status) {
+			count++
+		}
+	}
+	return count
+}
+
+func computeCompletionPercent(completed, total int) float64 {
+	if total <= 0 {
+		return 0
+	}
+	return float64(completed) / float64(total) * 100.0
+}
+
+func aggregateCapacityTotals(assignments []sprint.AssignmentWithSize, capacities []*models.SprintCapacity) (totalCapacity, totalAllocated float64) {
+	for _, c := range capacities {
+		totalCapacity += c.CapacityPoints
+	}
+	for _, a := range assignments {
+		if a.Size != nil {
+			totalAllocated += float64(*a.Size)
+		}
+	}
+	return totalCapacity, totalAllocated
+}
+
+func collectSizedAnomalies(assignments []sprint.AssignmentWithSize) (unsized, oversized []sprint.BacklogItem) {
+	unsized = []sprint.BacklogItem{}
+	oversized = []sprint.BacklogItem{}
+	for _, a := range assignments {
+		if a.Size == nil {
+			unsized = append(unsized, sprint.BacklogItem{Key: a.Key, Title: a.Title})
+		} else if *a.Size >= 8 {
+			oversized = append(oversized, sprint.BacklogItem{Key: a.Key, Title: a.Title})
+		}
+	}
+	return unsized, oversized
 }

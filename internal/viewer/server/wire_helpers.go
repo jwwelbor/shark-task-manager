@@ -287,6 +287,8 @@ func (d *wireDeps) newViewerService(sprintSvc *services.SprintService, sprintAna
 	viewerService.WithSprintService(sprintSvc)
 	viewerService.WithSprintAnalyticsService(sprintAnalyticsSvc)
 	viewerService.WithBrowsableFolders(loadBrowsableFoldersConfig(d.projectRoot))
+	authTokenFile := loadAuthTokenFileConfig(d.projectRoot)
+	viewerService.WithAuthTokenFile(authTokenFile)
 	// Wire tag service for decoration and filtering (REQ-F-015, T-E28-F06-002).
 	viewerService.WithTagService(d.tagSvc)
 	return viewerService
@@ -296,6 +298,6 @@ func (d *wireDeps) newViewerService(sprintSvc *services.SprintService, sprintAna
 // SearchService with TagService wired for the tag post-filter (REQ-F-011,
 // spec §2.8.3).
 func (d *wireDeps) wireEditAndSearch(c *ServiceContainer) {
-	c.EditSvc = services.NewEditService(d.projectRoot)
+	c.EditSvc = services.NewEditService(d.projectRoot).WithAuthTokenFile(loadAuthTokenFileConfig(d.projectRoot))
 	c.SearchService = services.NewSearchService(d.searchRepo, d.tagSvc)
 }

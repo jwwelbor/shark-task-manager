@@ -96,3 +96,30 @@ func questionErrorStatus(err error) (int, bool) {
 func pathParam(r *http.Request, name string) string {
 	return r.PathValue(name)
 }
+
+// MaxRequestBodyBytes is the maximum allowed JSON request body size (2 MiB)
+// for core /api/v1/ handlers, matching the viewer mutation and edit handlers.
+const MaxRequestBodyBytes = 2 * 1024 * 1024
+
+// decodeJSONBody enforces MaxRequestBodyBytes via http.MaxBytesReader and
+// decodes a JSON request body into dst. It writes 413 on overflow or 400 on
+// malformed JSON and returns false when the caller should return early.
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		respondDecodeError(w, err, "invalid request body")
+		return false
+	}
+	return true
+}
+
+// respondDecodeError writes 413 Request Entity Too Large for MaxBytesReader
+// overflows and 400 Bad Request for all other decode errors.
+func respondDecodeError(w http.ResponseWriter, err error, badRequestMsg string) {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		respondError(w, http.StatusRequestEntityTooLarge, "request body exceeds 2 MiB limit")
+		return
+	}
+	respondError(w, http.StatusBadRequest, badRequestMsg)
+}

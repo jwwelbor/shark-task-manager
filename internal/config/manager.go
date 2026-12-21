@@ -122,6 +122,7 @@ func parseObservabilityConfig(rawData map[string]interface{}) *ObservabilityConf
 	rawStringInto(obsRaw, "exporter", &obs.Exporter)
 	rawStringInto(obsRaw, "otlp_endpoint", &obs.OTLPEndpoint)
 	rawStringInto(obsRaw, "otlp_protocol", &obs.OTLPProtocol)
+	rawBoolInto(obsRaw, "otlp_insecure", &obs.OTLPInsecure)
 	rawStringInto(obsRaw, "service_name", &obs.ServiceName)
 	rawFloatInto(obsRaw, "sample_rate", &obs.SampleRate)
 	rawBoolInto(obsRaw, "capture_agent_transcripts", &obs.CaptureAgentTranscripts)

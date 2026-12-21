@@ -174,7 +174,7 @@ func TestTechDebtService_Create_ForceReusesExactDocumentWithoutWriting(t *testin
 	assertTechDebtDocument(t, path, b112Placeholder)
 }
 
-func TestTechDebtService_Create_WritesCompleteDocumentBeforePersistingPath(t *testing.T) {
+func TestTechDebtService_Create_WritesCompleteDocumentAfterPersistingPath(t *testing.T) {
 	for _, pathKind := range []string{"default", "relative", "absolute"} {
 		t.Run(pathKind, func(t *testing.T) {
 			root := t.TempDir()
@@ -197,7 +197,8 @@ func TestTechDebtService_Create_WritesCompleteDocumentBeforePersistingPath(t *te
 					createCalls++
 					require.NotNil(t, td.FilePath)
 					assert.Equal(t, path, *td.FilePath)
-					assertTechDebtDocument(t, fullPath, b112Placeholder)
+					_, statErr := os.Stat(fullPath)
+					assert.ErrorIs(t, statErr, os.ErrNotExist, "DB insert must precede file write")
 					return nil
 				},
 			})
@@ -289,20 +290,15 @@ func TestTechDebtService_Create_WriteFailureDoesNotCreateOrDeleteRecord(t *testi
 	assertTechDebtDocument(t, blocker, "PRESERVE-PARENT-FILE")
 }
 
-func TestTechDebtService_Create_CommittedInsertErrorRequiresPersistenceCheckBeforeRetry(t *testing.T) {
+func TestTechDebtService_Create_InsertErrorDoesNotLeaveOrphanDocument(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "docs", "plan", "tech-debt", "TD-001.md")
 	insertErr := errors.New("last insert ID unavailable after commit")
-	nextKey := "TD-001"
 	createCalls, deleteCalls := 0, 0
 	svc := newTechDebtService(&mockTechDebtRepo{
-		generateNextKeyFn: func(context.Context) (string, error) { return nextKey, nil },
 		createFn: func(_ context.Context, td *models.TechDebt) error {
 			createCalls++
 			assert.Equal(t, "TD-001", td.Key)
-			// The insert committed even though the repository could not report success.
-			// Re-entering create would now allocate a different key.
-			nextKey = "TD-002"
 			return insertErr
 		},
 		deleteFn: func(context.Context, int64) error { deleteCalls++; return nil },
@@ -316,32 +312,22 @@ func TestTechDebtService_Create_CommittedInsertErrorRequiresPersistenceCheckBefo
 	assert.Nil(t, created)
 	assert.False(t, linked)
 	assert.Contains(t, err.Error(), "TD-001")
-	assert.Contains(t, err.Error(), "docs/plan/tech-debt/TD-001.md")
-	assert.Contains(t, err.Error(), "check whether TD-001 was persisted before retrying")
-	assert.Contains(t, err.Error(), "a blind retry can create a second item")
-	assert.NotContains(t, err.Error(), "retry the unchanged request with --force")
-	assert.Equal(t, "TD-002", nextKey)
 	assert.Equal(t, 1, createCalls)
 	assert.Zero(t, deleteCalls)
-	assertTechDebtDocument(t, path, b112Placeholder)
+	_, statErr := os.Stat(path)
+	assert.ErrorIs(t, statErr, os.ErrNotExist, "DB-first insert error must not write a document")
 }
 
-func TestTechDebtService_Create_UncommittedInsertRetainsDocumentForVerifiedExactRetry(t *testing.T) {
+func TestTechDebtService_Create_CanceledInsertLeavesNoDocumentAndAllowsCleanRetry(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "docs", "plan", "tech-debt", "TD-001.md")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	createCalls, deleteCalls, persistedRows := 0, 0, 0
 	svc := newTechDebtService(&mockTechDebtRepo{
-		generateNextKeyFn: func(context.Context) (string, error) {
-			if persistedRows == 0 {
-				return "TD-001", nil
-			}
-			return "TD-002", nil
-		},
+		generateNextKeyFn: func(context.Context) (string, error) { return "TD-001", nil },
 		createFn: func(ctx context.Context, td *models.TechDebt) error {
 			createCalls++
-			assertTechDebtDocument(t, path, b112Placeholder)
 			if createCalls == 1 {
 				cancel()
 				return ctx.Err()
@@ -359,25 +345,20 @@ func TestTechDebtService_Create_UncommittedInsertRetainsDocumentForVerifiedExact
 	}
 	_, _, err := svc.CreateTechDebt(ctx, input)
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Contains(t, err.Error(), "docs/plan/tech-debt/TD-001.md")
-	assert.Contains(t, err.Error(), "check whether TD-001 was persisted before retrying")
-	// This mock confirms that no row persisted and the next key remains TD-001.
-	// Only after that verification is exact-content reuse a safe retry.
-	require.Zero(t, persistedRows)
-	assertTechDebtDocument(t, path, b112Placeholder)
-	input.Force = true
+	_, statErr := os.Stat(path)
+	assert.ErrorIs(t, statErr, os.ErrNotExist)
 	created, linked, err := svc.CreateTechDebt(context.Background(), input)
 	require.NoError(t, err)
 	require.NotNil(t, created)
 	assert.Equal(t, int64(23), created.ID)
-	assert.True(t, linked)
+	assert.False(t, linked)
 	assert.Equal(t, 2, createCalls)
 	assert.Zero(t, deleteCalls)
 	assert.Equal(t, 1, persistedRows)
 	assertTechDebtDocument(t, path, b112Placeholder)
 }
 
-func TestTechDebtService_Create_ConcurrentCollisionPersistsOnlyDocumentOwner(t *testing.T) {
+func TestTechDebtService_Create_ConcurrentCollisionRollsBackLoser(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "docs", "plan", "tech-debt", "TD-001.md")
 	expected := map[string]string{
@@ -387,33 +368,30 @@ func TestTechDebtService_Create_ConcurrentCollisionPersistsOnlyDocumentOwner(t *
 	var ready sync.WaitGroup
 	ready.Add(2)
 	start := make(chan struct{})
-	created := make(chan string, 2)
+	var mu sync.Mutex
+	var nextID int64
+	titlesByID := make(map[int64]string)
 	deleted := make(chan int64, 2)
 	svc := newTechDebtService(&mockTechDebtRepo{
-		generateNextKeyFn: func(context.Context) (string, error) {
-			ready.Done()
-			<-start
-			return "TD-001", nil
-		},
+		generateNextKeyFn: func(context.Context) (string, error) { ready.Done(); <-start; return "TD-001", nil },
 		createFn: func(_ context.Context, td *models.TechDebt) error {
-			got, err := os.ReadFile(path)
-			assert.NoError(t, err, "read complete document before insert")
-			assert.Equal(t, expected[td.Title], string(got), "insert for %q must follow its complete document", td.Title)
-			created <- td.Title
+			mu.Lock()
+			nextID++
+			td.ID, titlesByID[nextID] = nextID, td.Title
+			mu.Unlock()
 			return nil
 		},
 		deleteFn: func(_ context.Context, id int64) error { deleted <- id; return nil },
 	})
 	svc.projectRoot = root
 	results := make(chan error, 2)
-	for _, input := range []CreateTechDebtInput{
-		{Title: "First debt", Category: models.TechDebtCategoryArchitecture, Severity: models.TechDebtSeverityHigh, Body: "FIRST-BODY", Force: true},
-		{Title: "Second debt", Category: models.TechDebtCategoryArchitecture, Severity: models.TechDebtSeverityHigh, Body: "SECOND-BODY", Force: true},
-	} {
-		go func(input CreateTechDebtInput) {
-			_, _, err := svc.CreateTechDebt(context.Background(), input)
+	for _, pair := range [][2]string{{"First debt", "FIRST-BODY"}, {"Second debt", "SECOND-BODY"}} {
+		go func(title, body string) {
+			_, _, err := svc.CreateTechDebt(context.Background(), CreateTechDebtInput{
+				Title: title, Category: models.TechDebtCategoryArchitecture, Severity: models.TechDebtSeverityHigh, Body: body, Force: true,
+			})
 			results <- err
-		}(input)
+		}(pair[0], pair[1])
 	}
 	ready.Wait()
 	close(start)
@@ -424,9 +402,12 @@ func TestTechDebtService_Create_ConcurrentCollisionPersistsOnlyDocumentOwner(t *
 		}
 	}
 	require.Equal(t, 1, successes)
-	require.Len(t, created, 1)
-	assert.Empty(t, deleted)
-	assertTechDebtDocument(t, path, expected[<-created])
+	require.Len(t, deleted, 1)
+	winnerTitle := "First debt"
+	if titlesByID[<-deleted] == "First debt" {
+		winnerTitle = "Second debt"
+	}
+	assertTechDebtDocument(t, path, expected[winnerTitle])
 }
 
 func TestTechDebtService_Create_ContentKeepsSingleFrontmatterBlock(t *testing.T) {

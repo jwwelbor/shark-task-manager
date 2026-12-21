@@ -267,6 +267,7 @@ type ObservabilityConfig struct {
 	Exporter     string  `json:"exporter"`
 	OTLPEndpoint string  `json:"otlp_endpoint"`
 	OTLPProtocol string  `json:"otlp_protocol"`
+	OTLPInsecure bool    `json:"otlp_insecure,omitempty"`
 	ServiceName  string  `json:"service_name"`
 	SampleRate   float64 `json:"sample_rate,omitempty"`
 

@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	viewerapi "github.com/jwwelbor/shark-task-manager/internal/api/viewer"
@@ -395,4 +398,27 @@ func loadBrowsableFoldersConfig(projectRoot string) []config.BrowsableFolder {
 		return nil
 	}
 	return cfg.GetBrowsableFolders()
+}
+
+// loadAuthTokenFileConfig returns the expanded database.auth_token_file path
+// from .sharkconfig.json so ViewerService and EditService can block it if it
+// resolves inside projectRoot. Empty values and direct JWT tokens are skipped.
+func loadAuthTokenFileConfig(projectRoot string) string {
+	data, err := os.ReadFile(filepath.Join(projectRoot, ".sharkconfig.json"))
+	if err != nil {
+		return ""
+	}
+	var raw struct {
+		Database *struct {
+			AuthTokenFile string `json:"auth_token_file"`
+		} `json:"database"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil || raw.Database == nil {
+		return ""
+	}
+	tokenFile := os.ExpandEnv(raw.Database.AuthTokenFile)
+	if strings.HasPrefix(strings.TrimSpace(tokenFile), "eyJ") {
+		return ""
+	}
+	return tokenFile
 }

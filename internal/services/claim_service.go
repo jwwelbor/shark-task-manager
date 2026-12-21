@@ -38,6 +38,10 @@ type claimSessionTxVerifier interface {
 	VerifySessionWithTx(ctx context.Context, tx *sql.Tx, entityType, entityKey, sessionID string, ttl time.Duration) (bool, error)
 }
 
+type claimForceClaimer interface {
+	ForceClaim(ctx context.Context, c *models.EntityClaim) (*models.EntityClaim, error)
+}
+
 // WorkSessionLog is the optional session-journal surface ClaimService writes
 // to: a session opens when an entity is claimed and closes when the lease is
 // released (or superseded by the next claim). It provides the
@@ -196,10 +200,17 @@ func (s *ClaimService) handleClaimConflict(ctx context.Context, c *models.Entity
 		}
 		return nil, claimrepo.ErrAlreadyClaimed
 	}
-	// Force: release the existing claim and re-claim. The release+claim pair is
-	// not atomic, so a concurrent claimant can grab the lease in the gap; wrap
-	// that loss with race context so the caller gets an actionable message
-	// instead of a bare ErrAlreadyClaimed.
+	// Prefer single-statement atomic upsert when the repository supports it so
+	// concurrent claimants cannot grab the lease between release and re-claim.
+	if fc, ok := s.repo.(claimForceClaimer); ok {
+		claimed, err := fc.ForceClaim(ctx, c)
+		if err != nil {
+			return nil, fmt.Errorf("force-claim %s %s: %w", in.EntityType, in.EntityKey, err)
+		}
+		s.openSession(ctx, claimed)
+		return claimed, nil
+	}
+	// Fallback for repositories without ForceClaim (e.g. unit-test mocks).
 	if _, err := s.repo.Release(ctx, in.EntityType, in.EntityKey); err != nil {
 		return nil, fmt.Errorf("force-release existing claim: %w", err)
 	}

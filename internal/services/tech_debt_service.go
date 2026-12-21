@@ -103,12 +103,21 @@ func (s *TechDebtService) CreateTechDebt(ctx context.Context, input CreateTechDe
 	if err := td.Validate(); err != nil {
 		return nil, false, fmt.Errorf("invalid tech-debt: %w", err)
 	}
-	fileWasLinked, err := s.writeTechDebtDocument(td, input)
+	content := s.renderTechDebtDocument(td, input)
+	fileWasLinked, err := s.inspectTechDebtTarget(*td.FilePath, content, input.Force)
 	if err != nil {
 		return nil, false, err
 	}
 	if err := s.repo.Create(ctx, td); err != nil {
-		return nil, false, fmt.Errorf("failed to create tech-debt %s: %w; document retained at %q; check whether %s was persisted before retrying, because a blind retry can create a second item", td.Key, err, *td.FilePath, td.Key)
+		// Ambiguous post-commit insert failures can leave the row persisted even when returning an error.
+		return nil, false, fmt.Errorf("failed to create tech-debt %s: %w; check whether %s was persisted before retrying, because a blind retry can create a second item", td.Key, err, td.Key)
+	}
+	if !fileWasLinked {
+		linked, writeErr := s.publishTechDebtDocument(ctx, td, content, input.Force)
+		if writeErr != nil {
+			return nil, false, writeErr
+		}
+		fileWasLinked = linked
 	}
 
 	// Attach tags after insert so td.ID is valid. On failure the row and
@@ -176,39 +185,68 @@ func (s *TechDebtService) prepareTechDebt(key string, input CreateTechDebtInput)
 	return td
 }
 
-func (s *TechDebtService) writeTechDebtDocument(td *models.TechDebt, input CreateTechDebtInput) (bool, error) {
+func (s *TechDebtService) renderTechDebtDocument(td *models.TechDebt, input CreateTechDebtInput) []byte {
 	content := s.generateMarkdown(td)
 	if input.Body != "" {
 		content = fileops.ReplaceBodyAfterFrontmatter(content, input.Body)
 	}
+	return []byte(content)
+}
+
+func (s *TechDebtService) resolveTechDebtPath(filePath string) string {
+	if filepath.IsAbs(filePath) {
+		return filePath
+	}
+	return filepath.Join(s.projectRoot, filePath)
+}
+
+func (s *TechDebtService) inspectTechDebtTarget(filePath string, expected []byte, force bool) (bool, error) {
+	info, err := os.Lstat(s.resolveTechDebtPath(filePath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to inspect tech-debt file %q: %w", filePath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("tech-debt file collision at %q: existing path is not a regular file", filePath)
+	}
+	if !force {
+		return false, fmt.Errorf("tech-debt file collision at %q", filePath)
+	}
+	if err := s.compareTechDebtDocument(filePath, expected); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *TechDebtService) publishTechDebtDocument(ctx context.Context, td *models.TechDebt, content []byte, force bool) (bool, error) {
 	writer := fileops.NewEntityFileWriter()
 	writeResult, writeErr := writer.WriteEntityFile(fileops.WriteOptions{
-		Content:        []byte(content),
+		Content:        content,
 		ProjectRoot:    s.projectRoot,
 		FilePath:       *td.FilePath,
 		EntityType:     "tech_debt",
 		UseAtomicWrite: true,
 	})
 	if writeErr != nil {
-		return false, fmt.Errorf("failed to write tech-debt file %q: %w", *td.FilePath, writeErr)
+		return false, rollbackPublication(ctx, s.repo.Delete, td.ID, "tech-debt", "tech-debt row", writeErr)
 	}
 	if writeResult.Written {
 		return false, nil
 	}
-	if !input.Force {
-		return false, fmt.Errorf("tech-debt file collision at %q", *td.FilePath)
+	if !force {
+		colErr := fmt.Errorf("tech-debt file collision at %q", *td.FilePath)
+		return false, rollbackPublication(ctx, s.repo.Delete, td.ID, "tech-debt", "tech-debt row", colErr)
 	}
-	if err := s.reuseTechDebtDocument(*td.FilePath, []byte(content)); err != nil {
-		return false, err
+	if err := s.reuseTechDebtDocument(*td.FilePath, content); err != nil {
+		return false, rollbackPublication(ctx, s.repo.Delete, td.ID, "tech-debt", "tech-debt row", err)
 	}
 	return true, nil
 }
 
 func (s *TechDebtService) reuseTechDebtDocument(filePath string, expected []byte) error {
-	fullPath := filePath
-	if !filepath.IsAbs(fullPath) {
-		fullPath = filepath.Join(s.projectRoot, fullPath)
-	}
+	fullPath := s.resolveTechDebtPath(filePath)
 
 	info, err := os.Lstat(fullPath)
 	if err != nil {
@@ -218,7 +256,11 @@ func (s *TechDebtService) reuseTechDebtDocument(filePath string, expected []byte
 		return fmt.Errorf("tech-debt file collision at %q: existing path is not a regular file", filePath)
 	}
 
-	content, err := os.ReadFile(fullPath)
+	return s.compareTechDebtDocument(filePath, expected)
+}
+
+func (s *TechDebtService) compareTechDebtDocument(filePath string, expected []byte) error {
+	content, err := os.ReadFile(s.resolveTechDebtPath(filePath))
 	if err != nil {
 		return fmt.Errorf("failed to read existing tech-debt file %q: %w", filePath, err)
 	}

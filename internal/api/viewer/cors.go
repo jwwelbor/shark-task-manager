@@ -1,73 +1,90 @@
 package viewer
 
 import (
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
-// WithLocalCORS is a middleware that adds CORS headers only for requests
-// originating from localhost or 127.0.0.1 (any port). It is applied only to
-// viewer routes — not globally (ADR-E27-007).
+// WithLocalCORS restricts CORS access to exact-origin loopback requests whose
+// port matches the request Host header (superseding ADR-E27-007's any-port
+// trust and external-origin pass-through).
 //
 // Behavior:
-//   - No Origin header → call next normally (no CORS headers added).
-//   - Origin from localhost or 127.0.0.1 → echo Origin as
-//     Access-Control-Allow-Origin + set Vary: Origin.
-//   - OPTIONS request from local origin → respond 204 with preflight headers,
-//     do NOT call next.
-//   - OPTIONS request from any other origin → respond 204, do NOT call next
-//     (no CORS headers set; browser blocks the request).
-//   - Non-OPTIONS, non-local origin → call next without CORS headers (browser
-//     blocks the request due to missing Access-Control-Allow-Origin).
+//   - Sec-Fetch-Site: cross-site → 403 Forbidden (next NOT called).
+//   - Non-matching Origin (external, wrong scheme, or different port) → 403
+//     Forbidden (next NOT called).
+//   - Matching loopback Origin → echo Origin, set Vary: Origin, Allow-Methods,
+//     and Allow-Headers (Content-Type, X-Shark-Token).
+//   - OPTIONS with matching or empty Origin → 204 No Content (next NOT called).
+//   - Empty Origin (non-OPTIONS) → call next normally without CORS headers.
 func WithLocalCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// BUG-002 fix: OPTIONS must short-circuit with 204 regardless of
-		// Origin, so check method before the empty-origin early return.
+		if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+			return
+		}
+
 		origin := r.Header.Get("Origin")
+		if origin != "" && !isExactLoopbackOrigin(origin, r.Host) {
+			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+			return
+		}
 
 		if r.Method == http.MethodOptions {
-			if isLocalOrigin(origin) {
-				// Handle preflight request from a local origin.
-				w.Header().Set("Access-Control-Allow-Origin", origin)
-				w.Header().Add("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, PATCH, POST, PUT, DELETE, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-				w.Header().Set("Access-Control-Max-Age", "86400")
+			if origin != "" {
+				writeCORSHeaders(w, origin, true)
 			}
-			// For all OPTIONS requests (local or not, with or without Origin)
-			// short-circuit with 204. Do NOT call next.
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 
-		if origin == "" {
-			// No Origin header — not a CORS request; pass through.
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		if isLocalOrigin(origin) {
-			// Echo the origin so that credentials work correctly with
-			// a wildcard-equivalent response.
-			// BUG-001 fix: set Allow-Methods and Allow-Headers for ALL
-			// local-origin requests, not just OPTIONS preflights.
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Add("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, PATCH, POST, PUT, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if origin != "" {
+			writeCORSHeaders(w, origin, false)
 		}
 
 		next.ServeHTTP(w, r)
 	})
 }
 
-// isLocalOrigin reports whether the given origin URL has a host of
-// "localhost" or "127.0.0.1". The port is ignored per ADR-E27-007.
-func isLocalOrigin(origin string) bool {
-	u, err := url.Parse(origin)
-	if err != nil {
+// isExactLoopbackOrigin reports whether origin is an HTTP loopback origin
+// whose port matches the request's loopback Host header port.
+func isExactLoopbackOrigin(origin, reqHost string) bool {
+	originPort, ok := parseLoopbackOriginPort(origin)
+	if !ok {
 		return false
 	}
-	host := u.Hostname()
-	return host == "localhost" || host == "127.0.0.1"
+	hostPort, ok := parseLoopbackHostPort(reqHost)
+	if !ok {
+		return false
+	}
+	return originPort == hostPort
+}
+
+func parseLoopbackOriginPort(origin string) (string, bool) {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" || u.User != nil {
+		return "", false
+	}
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	if !isLoopbackHost(u.Hostname()) {
+		return "", false
+	}
+	if port := u.Port(); port != "" {
+		return port, true
+	}
+	return "80", true
+}
+
+func parseLoopbackHostPort(reqHost string) (string, bool) {
+	if host, port, err := net.SplitHostPort(reqHost); err == nil {
+		return port, isLoopbackHost(host)
+	}
+	if reqHost == "[::1]" || isLoopbackHost(reqHost) {
+		return "80", true
+	}
+	return "", false
 }

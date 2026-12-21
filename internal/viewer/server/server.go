@@ -7,12 +7,17 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/api"
@@ -24,9 +29,25 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
+// defaultListenAddr restricts StartServer to loopback by default.
+const defaultListenAddr = "127.0.0.1:8080"
+
 // shutdownTimeout is the maximum time the server waits for in-flight requests
 // to complete before forcibly closing connections on shutdown.
 const shutdownTimeout = 30 * time.Second
+
+// HTTP server timeouts protecting against slowloris and unbounded connections.
+const (
+	serverReadHeaderTimeout = 10 * time.Second
+	serverReadTimeout       = 30 * time.Second
+	serverWriteTimeout      = 60 * time.Second
+	serverIdleTimeout       = 120 * time.Second
+)
+
+// viewerCSP is a defense-in-depth Content-Security-Policy for viewer.html.
+// 'unsafe-inline' remains until E45 modularizes the single-file SPA;
+// DOMPurify is the primary XSS mitigation for rendered Markdown.
+const viewerCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 // Options configures StartServer behaviour.
 type Options struct {
@@ -36,7 +57,7 @@ type Options struct {
 	Listener net.Listener
 
 	// Addr is the TCP address to bind when Listener is nil.
-	// Defaults to ":8080" when both Listener and Addr are unset.
+	// Defaults to "127.0.0.1:8080" when both Listener and Addr are unset.
 	Addr string
 
 	// ProjectRoot overrides the auto-detected project root used for loading
@@ -60,122 +81,216 @@ type Options struct {
 // Behaviour summary:
 //
 //  1. If opts.DB is nil:  call dbinit.Init to obtain *repository.DB.
-//
-//  2. Call WireServices(db, projectRoot) to build the service graph.
-//
-//  3. Build http.ServeMux: SPA at GET /, health, CRUD routes, viewer routes.
-//
-//  4. Wrap mux in otelhttp.NewHandler.
-//
-//  5. Bind listener (opts.Listener if provided, else opts.Addr / ":8080").
-//
-//  6. Close opts.Ready (if non-nil) after binding, before blocking on Serve.
-//
-//  7. On ctx.Done(): call srv.Shutdown with 30-second timeout.
-//
-//  8. Translate http.ErrServerClosed → nil.
-//
-//  9. When opts.DB was non-nil (caller-provided): do NOT call db.Close().
+//  2. Bind listener (opts.Listener if provided, else opts.Addr / "127.0.0.1:8080").
+//  3. Generate a 32-byte per-session CSRF token and derive allowed origins from the bound port.
+//  4. Call WireServices(db, projectRoot) to build the service graph.
+//  5. Build http.ServeMux: SPA at GET / (with CSRF meta + security headers), vendored JS, health,
+//     and /api/v1/* wrapped in WithAPISecurity.
+//  6. Wrap otelhttp.NewHandler(mux) in outermost WithHostAllowlist(boundPort).
+//  7. Close opts.Ready (if non-nil) after binding, before blocking on Serve.
+//  8. On ctx.Done(): call srv.Shutdown with 30-second timeout.
+//  9. Translate http.ErrServerClosed → nil.
+//  10. When opts.DB was non-nil (caller-provided): do NOT call db.Close().
 func StartServer(ctx context.Context, opts Options) error {
-	// --- Step 1: Resolve/initialize DB ----------------------------------------
-
-	callerOwnedDB := opts.DB != nil
-
-	repoDB := opts.DB
-	if !callerOwnedDB {
-		var err error
-		repoDB, err = dbinit.Init(ctx, dbinit.Options{ProjectRoot: opts.ProjectRoot})
-		if err != nil {
-			return fmt.Errorf("failed to initialize database: %w", err)
-		}
-		// Only close the DB if we opened it.
+	repoDB, closeDB, err := resolveDB(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if closeDB {
 		defer repoDB.Close()
 	}
-
-	// --- Step 2: Wire services -------------------------------------------------
 
 	projectRoot := opts.ProjectRoot
 	if projectRoot == "" {
 		projectRoot = "."
 	}
 
-	svcs := WireServices(repoDB, projectRoot)
-
-	// --- Step 4: Build mux -----------------------------------------------------
-
-	mux := http.NewServeMux()
-
-	// SPA: serve the embedded viewer.html at GET /.
-	// Use method-qualified patterns consistently to avoid conflicts with other routes.
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(viewerassets.ViewerHTML)
-	})
-
-	// Health endpoint.
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if err := repoDB.Ping(); err != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = fmt.Fprintf(w, "Database unavailable: %v", err)
-			return
+	ln, ownsListener, err := listenOrDefault(opts)
+	if err != nil {
+		return err
+	}
+	closeOwnedListener := func() {
+		if ownsListener {
+			// Best-effort close on startup failure; return the primary error.
+			_ = ln.Close()
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprint(w, "OK")
-	})
-
-	// CRUD routes for tasks, features, and epics.
-	api.NewTaskHandler(svcs.TaskService).RegisterRoutes(mux)
-	api.NewFeatureHandler(svcs.FeatureService).RegisterRoutes(mux)
-	api.NewEpicHandler(svcs.EpicService).RegisterRoutes(mux)
-	api.NewQuestionHandler(svcs.QuestionService).RegisterRoutes(mux)
-
-	// Read-only viewer dashboard routes under /api/v1/viewer/ (with CORS).
-	viewer.NewViewerHandler(svcs.ViewerService).RegisterRoutes(mux, "/api/v1/viewer")
-
-	// Viewer mutation routes under /api/v1/viewer/ (with CORS).
-	mutationHandler := viewer.NewMutationHandler(svcs.MutationService)
-	mutationHandler.RegisterRoutes(mux, "/api/v1/viewer")
-
-	// Edit routes (file write) under /api/v1/edit/ (with CORS).
-	editHandler := viewer.NewEditHandler(svcs.EditSvc)
-	mux.Handle("PUT /api/v1/edit/file", viewer.WithLocalCORS(http.HandlerFunc(editHandler.PutFile)))
-	// OPTIONS preflight for edit routes.
-	mux.Handle("OPTIONS /api/v1/edit/file", viewer.WithLocalCORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})))
-
-	slog.Info("API routes registered", "prefix", "/api/v1")
-
-	// --- Step 5: Wrap with otelhttp --------------------------------------------
-
-	handler := otelhttp.NewHandler(mux, "shark-api")
-
-	// --- Step 6: Bind listener -------------------------------------------------
-
-	ln := opts.Listener
-	if ln == nil {
-		addr := opts.Addr
-		if addr == "" {
-			addr = ":8080"
-		}
-		var err error
-		ln, err = net.Listen("tcp", addr)
-		if err != nil {
-			return fmt.Errorf("failed to listen on %s: %w", addr, err)
-		}
-		// Only close the listener on error paths; srv.Serve takes ownership.
+	}
+	boundPort, err := listenerPort(ln)
+	if err != nil {
+		closeOwnedListener()
+		return err
+	}
+	sessionToken, err := generateSessionToken()
+	if err != nil {
+		closeOwnedListener()
+		return err
 	}
 
-	srv := &http.Server{Handler: handler}
+	mux, err := buildMux(repoDB, WireServices(repoDB, projectRoot), boundPort, sessionToken)
+	if err != nil {
+		closeOwnedListener()
+		return err
+	}
 
-	// --- Step 7: Signal readiness BEFORE blocking on Serve --------------------
-
+	srv := newHTTPServer(mux, boundPort)
 	if opts.Ready != nil {
 		close(opts.Ready)
 	}
 
-	// --- Step 8: Serve + graceful shutdown on ctx cancellation ----------------
+	return serveUntilDone(ctx, srv, ln)
+}
 
+func newHTTPServer(mux http.Handler, boundPort string) *http.Server {
+	return &http.Server{
+		Handler:           viewer.WithHostAllowlist(boundPort, otelhttp.NewHandler(mux, "shark-api")),
+		ReadHeaderTimeout: serverReadHeaderTimeout,
+		ReadTimeout:       serverReadTimeout,
+		WriteTimeout:      serverWriteTimeout,
+		IdleTimeout:       serverIdleTimeout,
+	}
+}
+
+func listenerPort(ln net.Listener) (string, error) {
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return "", fmt.Errorf("extract bound port from %q: %w", ln.Addr().String(), err)
+	}
+	return port, nil
+}
+
+func generateSessionToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate session CSRF token: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func injectCSRFToken(html []byte, token string) []byte {
+	meta := []byte(`<meta name="shark-csrf-token" content="` + token + `">` + "\n")
+	if idx := bytes.Index(html, []byte("</head>")); idx >= 0 {
+		out := make([]byte, 0, len(html)+len(meta))
+		out = append(out, html[:idx]...)
+		out = append(out, meta...)
+		out = append(out, html[idx:]...)
+		return out
+	}
+	return html
+}
+
+func resolveDB(ctx context.Context, opts Options) (*repository.DB, bool, error) {
+	if opts.DB != nil {
+		return opts.DB, false, nil
+	}
+	repoDB, err := dbinit.Init(ctx, dbinit.Options{ProjectRoot: opts.ProjectRoot})
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to initialize database: %w", err)
+	}
+	return repoDB, true, nil
+}
+
+func buildMux(repoDB *repository.DB, svcs *ServiceContainer, boundPort, sessionToken string) (*http.ServeMux, error) {
+	mux := http.NewServeMux()
+	if err := registerStaticRoutes(mux, sessionToken); err != nil {
+		return nil, err
+	}
+	registerHealthRoute(mux, repoDB)
+	registerAPIRoutes(mux, svcs, boundPort, sessionToken)
+	slog.Info("API routes registered", "prefix", "/api/v1")
+	return mux, nil
+}
+
+func registerStaticRoutes(mux *http.ServeMux, sessionToken string) error {
+	vendorSub, err := fs.Sub(viewerassets.VendorFS, "assets/vendor")
+	if err != nil {
+		return fmt.Errorf("mount vendor assets: %w", err)
+	}
+
+	viewerHTML := injectCSRFToken(viewerassets.ViewerHTML, sessionToken)
+
+	// SPA: serve the embedded viewer.html at GET / with defense-in-depth headers.
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("Content-Security-Policy", viewerCSP)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		// Headers and status are committed; client disconnects cannot be recovered here.
+		_, _ = w.Write(viewerHTML)
+	})
+
+	// Vendored JS assets: allowlist top-level .js files only (no directory listings).
+	mux.HandleFunc("GET /assets/vendor/{file}", func(w http.ResponseWriter, r *http.Request) {
+		serveVendorJS(w, r, vendorSub, r.PathValue("file"))
+	})
+	return nil
+}
+
+func serveVendorJS(w http.ResponseWriter, r *http.Request, vendorSub fs.FS, name string) {
+	if name == "" || !strings.HasSuffix(name, ".js") || strings.Contains(name, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	info, err := fs.Stat(vendorSub, name)
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	http.ServeFileFS(w, r, vendorSub, name)
+}
+
+func registerHealthRoute(mux *http.ServeMux, repoDB *repository.DB) {
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		if err := repoDB.Ping(); err != nil {
+			slog.Warn("health check database ping failed", "error", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			// Headers/status are committed; do not expose internal DB errors to HTTP callers.
+			_, _ = fmt.Fprint(w, "Database unavailable")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		// Best-effort write after status 200 is committed.
+		_, _ = fmt.Fprint(w, "OK")
+	})
+}
+
+func registerAPIRoutes(mux *http.ServeMux, svcs *ServiceContainer, boundPort, sessionToken string) {
+	apiMux := http.NewServeMux()
+	api.NewTaskHandler(svcs.TaskService).RegisterRoutes(apiMux)
+	api.NewFeatureHandler(svcs.FeatureService).RegisterRoutes(apiMux)
+	api.NewEpicHandler(svcs.EpicService).RegisterRoutes(apiMux)
+	api.NewQuestionHandler(svcs.QuestionService).RegisterRoutes(apiMux)
+
+	viewer.NewViewerHandler(svcs.ViewerService).RegisterRoutes(apiMux, "/api/v1/viewer")
+	viewer.NewMutationHandler(svcs.MutationService).RegisterRoutes(apiMux, "/api/v1/viewer")
+
+	editHandler := viewer.NewEditHandler(svcs.EditSvc)
+	// WithAPISecurity below is the single CORS/preflight/CSRF boundary for /api/v1/*.
+	apiMux.HandleFunc("PUT /api/v1/edit/file", editHandler.PutFile)
+
+	allowedOrigins := viewer.AllowedLoopbackOrigins(boundPort)
+	mux.Handle("/api/v1/", viewer.WithAPISecurity(allowedOrigins, sessionToken, apiMux))
+}
+
+func listenOrDefault(opts Options) (net.Listener, bool, error) {
+	if opts.Listener != nil {
+		return opts.Listener, false, nil
+	}
+	addr := opts.Addr
+	if addr == "" {
+		addr = defaultListenAddr
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to listen on %s: %w", addr, err)
+	}
+	return ln, true, nil
+}
+
+func serveUntilDone(ctx context.Context, srv *http.Server, ln net.Listener) error {
 	srvErr := make(chan error, 1)
 	go func() {
 		slog.Info("Starting server", "addr", ln.Addr().String())
@@ -188,14 +303,10 @@ func StartServer(ctx context.Context, opts Options) error {
 
 	select {
 	case err := <-srvErr:
-		// Server stopped before ctx was cancelled (likely a bind/accept error).
 		return err
-
 	case <-ctx.Done():
 		slog.Info("Shutdown signal received; stopping server")
 	}
-
-	// --- Step 9: Graceful shutdown ---------------------------------------------
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -203,8 +314,6 @@ func StartServer(ctx context.Context, opts Options) error {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("server shutdown error: %w", err)
 	}
-
-	// Drain srvErr so the goroutine exits cleanly.
 	if err := <-srvErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("server error during shutdown: %w", err)
 	}
