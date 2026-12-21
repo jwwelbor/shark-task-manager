@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // ClaudeDispatcher implements AgentDispatcher by invoking the claude CLI tool
@@ -116,6 +117,10 @@ func buildClaudeArgs(input DispatchInput) []string {
 	// Model override (REQ-F01-004)
 	if input.Model != "" {
 		args = append(args, "--model", input.Model)
+	}
+
+	if effort := strings.TrimSpace(input.Effort); effort != "" {
+		args = append(args, "--effort", effort)
 	}
 
 	// Max turns (REQ-F01-004)

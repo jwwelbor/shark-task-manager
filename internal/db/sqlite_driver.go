@@ -19,17 +19,8 @@ func NewSQLiteDriver() *SQLiteDriver {
 
 // Connect opens a connection to a SQLite database
 func (s *SQLiteDriver) Connect(ctx context.Context, dsn string) error {
-	// Add foreign_keys parameter if not present
-	if dsn != "" && !contains(dsn, "?") {
-		dsn += "?_foreign_keys=on"
-	} else if dsn != "" && !contains(dsn, "_foreign_keys") {
-		dsn += "&_foreign_keys=on"
-	}
-	// Write time.Time params in SQLite's canonical text layout instead of
-	// Go's debug format (time.Time.String()), which neither SQLite datetime()
-	// nor the driver's own read path can parse.
-	if dsn != "" && !contains(dsn, "_time_format") {
-		dsn += "&_time_format=sqlite"
+	if dsn != "" {
+		dsn = SQLiteImmediateDSN(dsn)
 	}
 
 	db, err := sql.Open("sqlite", dsn)
@@ -48,8 +39,8 @@ func (s *SQLiteDriver) Connect(ctx context.Context, dsn string) error {
 	}
 
 	// Configure SQLite for optimal performance
-	if err := s.configureSQLite(db); err != nil {
-		db.Close()
+	if err := configureSQLite(db); err != nil {
+		_ = db.Close() // best-effort cleanup; return configure error
 		return err
 	}
 
@@ -132,36 +123,6 @@ func (s *SQLiteDriver) GetSQLDB() (*sql.DB, error) {
 	return s.db, nil
 }
 
-// configureSQLite sets SQLite PRAGMA settings for optimal operation
-func (s *SQLiteDriver) configureSQLite(db *sql.DB) error {
-	pragmas := []string{
-		"PRAGMA foreign_keys = ON;",       // Enable foreign key constraints
-		"PRAGMA journal_mode = WAL;",      // Use Write-Ahead Logging for better concurrency
-		"PRAGMA busy_timeout = 5000;",     // 5 second timeout for locks
-		"PRAGMA synchronous = NORMAL;",    // Balance safety and performance
-		"PRAGMA cache_size = -64000;",     // 64MB cache
-		"PRAGMA temp_store = MEMORY;",     // Store temp tables in memory
-		"PRAGMA mmap_size = 30000000000;", // Use memory-mapped I/O
-	}
-
-	for _, pragma := range pragmas {
-		if _, err := db.Exec(pragma); err != nil {
-			return err
-		}
-	}
-
-	// Verify foreign keys are enabled
-	var fkEnabled int
-	if err := db.QueryRow("PRAGMA foreign_keys;").Scan(&fkEnabled); err != nil {
-		return err
-	}
-	if fkEnabled != 1 {
-		return sql.ErrConnDone // Use existing error type
-	}
-
-	return nil
-}
-
 // Adapter types that wrap sql.* types to implement our interfaces
 
 type sqlRows struct {
@@ -242,13 +203,3 @@ func (c *sqlColumnType) Length() (int64, bool)             { return c.ct.Length(
 func (c *sqlColumnType) DecimalSize() (int64, int64, bool) { return c.ct.DecimalSize() }
 func (c *sqlColumnType) Nullable() (bool, bool)            { return c.ct.Nullable() }
 func (c *sqlColumnType) ScanType() interface{}             { return c.ct.ScanType() }
-
-// Helper function
-func contains(s, substr string) bool {
-	for i := 0; i < len(s)-len(substr)+1; i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
-}

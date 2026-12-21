@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // CodexDispatcher implements AgentDispatcher by invoking the codex CLI tool
 // via os/exec. It validates tool availability at dispatch time (lazy), not at
 // construction time.
 //
-// Command format: codex exec -m {model} --full-auto --skip-git-repo-check "{instruction}"
+// Command format: codex exec [-m {model}] [-c model_reasoning_effort="{effort}"] --full-auto --skip-git-repo-check "{instruction}"
 //
 // Testing: The cmdFactory and lookPathFunc fields can be replaced in tests to
 // capture command arguments without executing a real subprocess.
@@ -110,7 +111,7 @@ func (d *CodexDispatcher) Dispatch(ctx context.Context, input DispatchInput) (*D
 
 // buildCodexArgs constructs the argument slice for the codex CLI invocation.
 //
-// Command structure: codex exec [-m model] --full-auto --skip-git-repo-check "instruction"
+// Command structure: codex exec [-m model] [-c model_reasoning_effort="effort"] --full-auto --skip-git-repo-check "instruction"
 //
 // Disallowed tools are not passed to codex (codex does not support the same
 // flag conventions as claude). The instruction is always the last argument,
@@ -121,6 +122,10 @@ func buildCodexArgs(input DispatchInput) []string {
 	// Model override
 	if input.Model != "" {
 		args = append(args, "-m", input.Model)
+	}
+
+	if effort := strings.TrimSpace(input.Effort); effort != "" {
+		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 	}
 
 	// Codex-specific flags for autonomous operation

@@ -157,9 +157,31 @@ func (c b119CLI) requireLaunchArguments(t *testing.T, a b119Attempt) {
 	} else {
 		require.Equal(t, 1, flags, "literal configured model must reach the executable once")
 	}
-	require.NotContains(t, options, "--effort")
-	require.NotContains(t, options, "-c")
-	require.NotContains(t, options, "--config", "the core caller leaves provider effort defaults intact")
+	requireEffortLaunchArguments(t, a, options)
+}
+
+func requireEffortLaunchArguments(t *testing.T, a b119Attempt, options []string) {
+	t.Helper()
+	require.NotContains(t, options, "--config")
+	if a.effort == "" {
+		require.NotContains(t, options, "--effort")
+		require.NotContains(t, options, "-c", "omitted effort leaves provider effort defaults intact")
+		return
+	}
+	wantFlag, wantVal, forbidFlag := "--effort", a.effort, "-c"
+	if a.executable == "codex" {
+		wantFlag, wantVal, forbidFlag = "-c", fmt.Sprintf("model_reasoning_effort=%q", a.effort), "--effort"
+	}
+	require.NotContains(t, options, forbidFlag)
+	matches := 0
+	for i := 0; i < len(options); i++ {
+		if options[i] == wantFlag {
+			require.Less(t, i+1, len(options), "missing value for %s in %v", wantFlag, options)
+			require.Equal(t, wantVal, options[i+1], "unexpected value for %s in %v", wantFlag, options)
+			matches++
+		}
+	}
+	require.Equal(t, 1, matches, "expected %s %s once in %v", wantFlag, wantVal, options)
 }
 
 func b119UsageEnvelope(t *testing.T, a b119Attempt) string {
@@ -216,22 +238,21 @@ func (c b119CLI) requireAttemptTranscript(t *testing.T, a b119Attempt, events st
 	require.Equal(t, a.cost, receipt.Cost, "an absent cost stays unknown")
 }
 
-func requireAttemptEvents(t *testing.T, stderr string, a b119Attempt, command, transcript string) {
-	t.Helper()
-	type event struct {
-		Message    string `json:"msg"`
-		RunID      string `json:"run_id"`
-		Entity     string `json:"entity_key"`
-		Provider   string `json:"provider"`
-		Command    string `json:"command"`
-		Transcript string `json:"transcript_path"`
-		Phase      string `json:"phase"`
-		ExitCode   int    `json:"exit_code"`
-	}
-	var starts, finishes []event
+type b119StageEvent struct {
+	Message    string `json:"msg"`
+	RunID      string `json:"run_id"`
+	Entity     string `json:"entity_key"`
+	Provider   string `json:"provider"`
+	Command    string `json:"command"`
+	Transcript string `json:"transcript_path"`
+	Phase      string `json:"phase"`
+	ExitCode   int    `json:"exit_code"`
+}
+
+func parseB119StageEvents(stderr, entityKey string) (starts, finishes []b119StageEvent) {
 	for _, line := range strings.Split(stderr, "\n") {
-		var e event
-		if json.Unmarshal([]byte(line), &e) != nil || e.Entity != researchrig.Key {
+		var e b119StageEvent
+		if json.Unmarshal([]byte(line), &e) != nil || e.Entity != entityKey {
 			continue
 		}
 		switch e.Message {
@@ -241,6 +262,12 @@ func requireAttemptEvents(t *testing.T, stderr string, a b119Attempt, command, t
 			finishes = append(finishes, e)
 		}
 	}
+	return starts, finishes
+}
+
+func requireAttemptEvents(t *testing.T, stderr string, a b119Attempt, command, transcript string) {
+	t.Helper()
+	starts, finishes := parseB119StageEvents(stderr, researchrig.Key)
 	require.Len(t, starts, 1, stderr)
 	require.Len(t, finishes, 1, stderr)
 	require.NotEmpty(t, starts[0].RunID)
@@ -253,9 +280,9 @@ func requireAttemptEvents(t *testing.T, stderr string, a b119Attempt, command, t
 	if a.exit == 0 {
 		require.Equal(t, "run.stage.complete", finishes[0].Message)
 		require.Equal(t, a.provider, finishes[0].Provider)
-	} else {
-		require.Equal(t, "run.stage.error", finishes[0].Message)
-		require.Equal(t, "dispatch", finishes[0].Phase)
-		require.Equal(t, command, finishes[0].Command)
+		return
 	}
+	require.Equal(t, "run.stage.error", finishes[0].Message)
+	require.Equal(t, "dispatch", finishes[0].Phase)
+	require.Equal(t, command, finishes[0].Command)
 }

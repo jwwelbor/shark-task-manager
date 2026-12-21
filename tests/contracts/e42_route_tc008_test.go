@@ -38,7 +38,7 @@ func TestTC008_RunRoutePreflightThroughCLI(t *testing.T) {
 			require.Len(t, claims, 1, string(data))
 			require.Equal(t, "T-E01-F01-001", claims[0].EntityKey)
 			require.Equal(t, 1, tc008Claims(t, db))
-			c.requireLaunchArguments(t, b119Attempt{executable: tc.executable, model: tc.model})
+			c.requireLaunchArguments(t, b119Attempt{executable: tc.executable, model: tc.model, effort: "high"})
 		})
 	}
 }
