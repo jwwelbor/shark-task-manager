@@ -4,9 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Shark Status Viewer</title>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.2/dist/svg-pan-zoom.min.js"></script>
+  <script src="/assets/vendor/marked.min.js"></script>
+  <script src="/assets/vendor/purify.min.js"></script>
+  <script src="/assets/vendor/mermaid.min.js"></script>
+  <script src="/assets/vendor/svg-pan-zoom.min.js"></script>
   <style>
     /* ============================================================
        CSS CUSTOM PROPERTIES — Dark Slate Palette
@@ -5820,26 +5821,33 @@ function renderMarkdownFromString(rawContent, paneEl) {
   const contentWrapper = document.createElement('div');
   contentWrapper.className = 'edit-content-wrapper';
 
-  if (typeof marked !== 'undefined') {
+  if (typeof marked === 'undefined') {
+    // Fallback: Markdown renderer unavailable — show escaped raw text with warning banner.
+    contentWrapper.innerHTML = `
+      <div class="error-banner" style="margin-bottom:12px">
+        <span class="error-banner-msg">Markdown renderer unavailable. Showing raw content.</span>
+      </div>
+      <pre class="markdown-body" style="white-space:pre-wrap">${escapeHtml(rawContent)}</pre>`;
+  } else if (typeof DOMPurify === 'undefined') {
+    // Fail closed: refuse to render HTML when DOMPurify is missing.
+    contentWrapper.innerHTML = `
+      <div class="error-banner" style="margin-bottom:12px">
+        <span class="error-banner-msg">HTML sanitizer unavailable (DOMPurify missing). Refusing to render Markdown content.</span>
+      </div>`;
+  } else {
     const mdDiv = document.createElement('div');
     mdDiv.className = 'markdown-body';
+    const sanitizeOpts = { USE_PROFILES: { html: true } };
     if (frontmatter) {
-      mdDiv.innerHTML = renderFrontmatterTable(frontmatter) + marked.parse(body);
+      mdDiv.innerHTML = renderFrontmatterTable(frontmatter) + DOMPurify.sanitize(marked.parse(body), sanitizeOpts);
     } else {
-      mdDiv.innerHTML = marked.parse(rawContent);
+      mdDiv.innerHTML = DOMPurify.sanitize(marked.parse(rawContent), sanitizeOpts);
     }
     contentWrapper.appendChild(mdDiv);
     // E27-F12: post-process mermaid fences after marked has produced
     // <pre><code class="language-mermaid"> blocks. Async, fire-and-forget;
     // failures are isolated per block (REQ-F-002, REQ-F-003).
     renderMermaidIn(mdDiv);
-  } else {
-    // Fallback: CDN blocked — show raw content as <pre> with warning banner
-    contentWrapper.innerHTML = `
-      <div class="error-banner" style="margin-bottom:12px">
-        <span class="error-banner-msg">Markdown renderer unavailable (CDN blocked). Showing raw content.</span>
-      </div>
-      <pre class="markdown-body" style="white-space:pre-wrap">${escapeHtml(rawContent)}</pre>`;
   }
 
   // Populate pane with content.
