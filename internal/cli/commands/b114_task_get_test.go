@@ -174,15 +174,15 @@ func TestB114A4_TaskGetErrorBoundaries(t *testing.T) {
 				if scenario == "lookup" {
 					require.ErrorIs(t, err, cause)
 					require.Len(t, f.calls, 1)
-				} else {
-					require.NoError(t, err)
-					require.Len(t, f.calls, 5)
-					if scenario == "display" {
-						require.Equal(t, "null", b114JSONMember(t, out, "dependencies"))
-					}
-					if scenario == "context" {
-						require.Equal(t, "null", b114JSONMember(t, out, "context_data"))
-					}
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, f.calls, 5)
+				if scenario == "display" {
+					require.Equal(t, "null", b114JSONMember(t, out, "dependencies"))
+				}
+				if scenario == "context" {
+					require.Equal(t, "null", b114JSONMember(t, out, "context_data"))
 				}
 			})
 		}
@@ -226,9 +226,13 @@ func b114RegisteredGet(t *testing.T, unified bool) func() error {
 
 func b114TextRows(output string) []string {
 	var rows []string
+	tableSep := strings.TrimSpace(pterm.DefaultTable.Separator)
 	for _, line := range strings.Split(output, "\n") {
 		line = pterm.RemoveColorFromString(line)
-		label, value, ok := strings.Cut(line, "|")
+		label, value, ok := strings.Cut(line, tableSep)
+		if !ok {
+			label, value, ok = strings.Cut(line, "|")
+		}
 		if !ok {
 			label, value, ok = strings.Cut(line, "=")
 		}

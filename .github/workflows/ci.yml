@@ -43,7 +43,7 @@ jobs:
           go test -v -coverprofile=coverage.out $pkgs
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v4
         with:
           files: ./coverage.out
           flags: unittests
@@ -127,6 +127,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Positional selection lint
+        run: ./scripts/lint-positional-selection.sh
+
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
@@ -149,10 +152,29 @@ jobs:
       - name: golangci-lint (benchcontracts quality limits)
         run: golangci-lint run --build-tags=benchcontracts --config=.golangci-limits.yml --whole-files ./tests/contracts/...
 
+  # Vulnerability scanning
+  govulncheck:
+    name: Govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
   # Summary job that requires all other jobs to pass
   ci-success:
     name: CI Passed
-    needs: [test, build, lint]
+    needs: [test, build, lint, govulncheck]
     runs-on: ubuntu-latest
     if: always()
 
@@ -161,7 +183,8 @@ jobs:
         run: |
           if [ "${{ needs.test.result }}" != "success" ] || \
              [ "${{ needs.build.result }}" != "success" ] || \
-             [ "${{ needs.lint.result }}" != "success" ]; then
+             [ "${{ needs.lint.result }}" != "success" ] || \
+             [ "${{ needs.govulncheck.result }}" != "success" ]; then
             echo "❌ CI Failed"
             exit 1
           fi

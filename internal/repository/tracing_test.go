@@ -79,7 +79,7 @@ func setupTracingTest(t *testing.T) *tracetest.InMemoryExporter {
 func stubAttrMap(stub tracetest.SpanStub) map[string]string {
 	result := make(map[string]string)
 	for _, attr := range stub.Attributes {
-		result[string(attr.Key)] = attr.Value.Emit()
+		result[string(attr.Key)] = attr.Value.String()
 	}
 	return result
 }
