@@ -189,3 +189,62 @@ func TestSprintService_CloseSprintWithCarryover_AutoCreateCommitsAtomically(t *t
 	require.NotNil(t, ordered[0].SprintOrder)
 	assert.Equal(t, 1, *ordered[0].SprintOrder)
 }
+
+func TestSprintService_CloseSprintWithCarryover_AppendsToExistingPlanningSprint(t *testing.T) {
+	ctx := context.Background()
+	f := newSprintTxFixture(t)
+	s1 := f.seedSprint(t, "S001", "active")
+	s2 := f.seedSprint(t, "S002", "planning")
+	f.seedTasks(t, "T-E01-F01-001", "T-E01-F01-002", "T-E01-F01-003")
+	f.seedAcceptedReview(t, s1.ID)
+
+	pos1 := 1
+	_, _, err := f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S002", EntityKey: "T-E01-F01-001", Position: &pos1})
+	require.NoError(t, err)
+	_, _, err = f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-002", Position: &pos1})
+	require.NoError(t, err)
+	pos2 := 2
+	_, _, err = f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-003", Position: &pos2})
+	require.NoError(t, err)
+
+	res, err := f.svc.CloseSprintWithCarryover(ctx, "S001", CarryoverNext)
+	require.NoError(t, err)
+	require.Equal(t, "S002", res.NextSprintKey)
+	require.Equal(t, 2, res.CarriedOverCount)
+
+	ordered, err := f.repo.ListOrderedAssignments(ctx, s2.ID)
+	require.NoError(t, err)
+	require.Len(t, ordered, 3)
+	assert.Equal(t, 1, *ordered[0].SprintOrder)
+	assert.Equal(t, 2, *ordered[1].SprintOrder)
+	assert.Equal(t, 3, *ordered[2].SprintOrder)
+}
+
+func TestSprintService_AddEntityToSprint_OverrideRollsBackOnShiftFailure(t *testing.T) {
+	ctx := context.Background()
+	f := newSprintTxFixture(t)
+	s := f.seedSprint(t, "S001", "planning")
+	f.seedTasks(t, "T-E01-F01-001", "T-E01-F01-002")
+
+	pos1 := 1
+	_, _, err := f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-001", Position: &pos1})
+	require.NoError(t, err)
+
+	_, err = f.db.ExecContext(ctx, `
+		CREATE TRIGGER fail_shift_ovr BEFORE UPDATE OF sprint_order ON sprint_assignments
+		WHEN NEW.sprint_order = 2
+		BEGIN
+			SELECT RAISE(ABORT, 'injected override shift failure');
+		END`)
+	require.NoError(t, err)
+
+	_, _, err = f.svc.AddEntityToSprint(ctx, AddEntityInput{
+		SprintKey: "S001", EntityKey: "T-E01-F01-002", Position: &pos1, OverrideReason: "urgent override",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "injected override shift failure")
+
+	ordered, err := f.repo.ListOrderedAssignments(ctx, s.ID)
+	require.NoError(t, err)
+	require.Len(t, ordered, 1)
+}

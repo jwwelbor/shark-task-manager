@@ -166,7 +166,8 @@ func TestApplyEnvOverrides(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Clear and set env vars
 			envKeys := []string{
-				"SHARK_OTEL_ENABLED", "OTEL_EXPORTER_OTLP_ENDPOINT",
+				"SHARK_OTEL_ENABLED", "SHARK_OTEL_INSECURE",
+				"OTEL_EXPORTER_OTLP_ENDPOINT",
 				"OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_SERVICE_NAME",
 				"SHARK_LOG_LEVEL", "SHARK_LOG_FORMAT", "SHARK_LOG_FILE",
 			}
@@ -345,6 +346,10 @@ func TestIsLoopbackEndpoint(t *testing.T) {
 		{"::1", true},
 		{"http://localhost:4317", true},
 		{"http://127.0.0.1:4317/v1/traces", true},
+		{"https://localhost:4317", false},
+		{"https://127.0.0.1:4317", false},
+		{"https://[::1]:4317", false},
+		{"grpcs://localhost:4317", false},
 		{"otel.example.com:4317", false},
 		{"https://collector.prod:4317", false},
 		{"10.0.0.1:4317", false},
@@ -359,6 +364,8 @@ func TestShouldUseInsecureOTLP(t *testing.T) {
 	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "localhost:4317"))
 	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "127.0.0.1:4317"))
 	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "[::1]:4317"))
+	assert.False(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "https://localhost:4317"))
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{OTLPInsecure: true}, "https://localhost:4317"))
 	assert.False(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "otel.example.com:4317"))
 	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{OTLPInsecure: true}, "otel.example.com:4317"))
 }
@@ -371,6 +378,21 @@ func TestOTLPExporters_RemoteTLSEndpointInitializes(t *testing.T) {
 		Exporter:       "otlp",
 		OTLPEndpoint:   "otel.example.com:4317",
 	}
+	_, traceEndpoint, traceInsecure := otlpTraceGRPCOptions(cfg)
+	assert.Equal(t, "otel.example.com:4317", traceEndpoint)
+	assert.False(t, traceInsecure, "remote trace exporter must default to TLS")
+
+	_, metricEndpoint, metricInsecure := otlpMetricGRPCOptions(cfg)
+	assert.Equal(t, "otel.example.com:4317", metricEndpoint)
+	assert.False(t, metricInsecure, "remote metric exporter must default to TLS")
+
+	optIn := cfg
+	optIn.OTLPInsecure = true
+	_, _, traceOptIn := otlpTraceGRPCOptions(optIn)
+	_, _, metricOptIn := otlpMetricGRPCOptions(optIn)
+	assert.True(t, traceOptIn)
+	assert.True(t, metricOptIn)
+
 	res, err := buildResource(cfg)
 	require.NoError(t, err)
 	tp, err := buildTracerProvider(cfg, res, "")
@@ -378,10 +400,12 @@ func TestOTLPExporters_RemoteTLSEndpointInitializes(t *testing.T) {
 	require.NotNil(t, tp)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
+	// Best-effort shutdown: remote collector is unreachable in unit tests.
 	_ = tp.Shutdown(shutdownCtx)
 
 	mp, err := buildMeterProvider(cfg, res)
 	require.NoError(t, err)
 	require.NotNil(t, mp)
+	// Best-effort shutdown: remote collector is unreachable in unit tests.
 	_ = mp.Shutdown(shutdownCtx)
 }

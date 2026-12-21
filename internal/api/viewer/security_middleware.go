@@ -199,8 +199,8 @@ func isAllowedHost(rawHost, boundPort string) bool {
 	if err == nil {
 		return isLoopbackHost(host) && port == boundPort
 	}
-	// No port in Host header: only allowed for standard HTTP(S) ports.
-	if boundPort != "80" && boundPort != "443" {
+	// No port in Host header: only allowed for standard HTTP port 80 (matching cors.go).
+	if boundPort != "80" {
 		return false
 	}
 	if rawHost == "[::1]" {

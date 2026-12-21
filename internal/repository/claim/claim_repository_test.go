@@ -301,20 +301,28 @@ func TestClaim_ForceClaim(t *testing.T) {
 	ctx := context.Background()
 
 	// ForceClaim on an unclaimed entity inserts a fresh lease.
+	progress := 0.65
 	first, err := repo.ForceClaim(ctx, &models.EntityClaim{
-		EntityType: "task",
-		EntityKey:  "e01-f01-020",
-		ClaimedBy:  "agent-1",
-		SessionID:  "sess-1",
-		Note:       "initial",
-		Harness:    "claude",
+		EntityType:     "task",
+		EntityKey:      "e01-f01-020",
+		ClaimedBy:      "agent-1",
+		SessionID:      "sess-1",
+		Progress:       &progress,
+		Note:           "initial",
+		Harness:        "claude",
+		HarnessVersion: "2.1.0",
+		HarnessModel:   "opus",
 	})
 	require.NoError(t, err)
 	require.Equal(t, "E01-F01-020", first.EntityKey)
 	require.Equal(t, "agent-1", first.ClaimedBy)
 	require.Equal(t, "sess-1", first.SessionID)
+	require.NotNil(t, first.Progress)
+	require.Equal(t, 0.65, *first.Progress)
+	require.Equal(t, "2.1.0", first.HarnessVersion)
+	require.Equal(t, "opus", first.HarnessModel)
 
-	// ForceClaim on a live lease atomically replaces owner/session and clears stale progress/note.
+	// ForceClaim on a live lease atomically replaces owner/session and clears stale fields.
 	stolen, err := repo.ForceClaim(ctx, &models.EntityClaim{
 		EntityType: "task",
 		EntityKey:  "E01-F01-020",
@@ -329,11 +337,39 @@ func TestClaim_ForceClaim(t *testing.T) {
 	require.Equal(t, "codex", stolen.Harness)
 	require.Nil(t, stolen.Progress)
 	require.Equal(t, "", stolen.Note)
+	require.Equal(t, "", stolen.HarnessVersion)
+	require.Equal(t, "", stolen.HarnessModel)
 
 	got, err := repo.Get(ctx, "task", "E01-F01-020")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Equal(t, "sess-2", got.SessionID)
+}
+
+func TestClaim_LegacyHeartbeatFormatConsistentAcrossTTLChecks(t *testing.T) {
+	repo, db := setup(t)
+	ctx := context.Background()
+	_, err := repo.Claim(ctx, newClaim("E01-F01-021"))
+	require.NoError(t, err)
+
+	legacyLive := time.Now().UTC().Format("2006-01-02 15:04:05.999999 -0700 MST")
+	_, err = db.ExecContext(ctx, `UPDATE entity_claims SET last_heartbeat = ? WHERE entity_key = ?`, legacyLive, "E01-F01-021")
+	require.NoError(t, err)
+
+	n, err := repo.ReclaimExpired(ctx, 10*time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), n)
+
+	tx, err := db.BeginTx()
+	require.NoError(t, err)
+	ok, err := repo.VerifySessionWithTx(ctx, tx, "task", "E01-F01-021", "sess-abc", 10*time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, tx.Rollback())
+
+	renewed, err := repo.Renew(ctx, "task", "E01-F01-021", "sess-abc", nil, "alive", 10*time.Minute)
+	require.NoError(t, err)
+	require.True(t, renewed)
 }
 
 func TestClaim_List(t *testing.T) {

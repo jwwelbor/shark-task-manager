@@ -237,8 +237,9 @@ func TestStartServer_MutationRoute_ReachableWithLocalCORS(t *testing.T) {
 	token := fetchTestServerCSRFToken(t, client, baseURL)
 
 	assertMutationRouteWithToken(t, client, http.MethodPatch, baseURL+"/api/v1/viewer/epics/E07", baseURL, token, http.StatusBadRequest)
-	assertMutationRouteWithToken(t, client, http.MethodPost, baseURL+"/api/v1/viewer/epics/E07/notes", baseURL, token, -1)
-	assertMutationRouteWithToken(t, client, http.MethodDelete, baseURL+"/api/v1/viewer/tasks/T-E07-F01-001/relationships/depends_on/E07-F01", baseURL, token, -1)
+	assertMutationRouteWithToken(t, client, http.MethodPost, baseURL+"/api/v1/viewer/epics/E07/notes", baseURL, token, http.StatusBadRequest)
+	assertMutationRouteWithToken(t, client, http.MethodDelete, baseURL+"/api/v1/viewer/tasks/T-E07-F01-001/relationships/depends_on/E07-F01", baseURL, token, http.StatusNotFound)
+	assertMutationRouteWithoutToken(t, client, http.MethodPost, baseURL+"/api/v1/viewer/epics/E07/notes", baseURL)
 
 	cancel()
 	select {
@@ -291,6 +292,23 @@ func assertMutationRouteWithToken(t *testing.T, client *http.Client, method, url
 	}
 	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != origin {
 		t.Fatalf("mutation route test: expected %s ACAO %q, got %q", method, origin, got)
+	}
+}
+
+func assertMutationRouteWithoutToken(t *testing.T, client *http.Client, method, url, origin string) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		t.Fatalf("mutation route test: failed to create unauthenticated %s request: %v", method, err)
+	}
+	req.Header.Set("Origin", origin)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("mutation route test: unauthenticated %s failed: %v", method, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("mutation route test: expected 403 without CSRF token for %s, got %d", method, resp.StatusCode)
 	}
 }
 

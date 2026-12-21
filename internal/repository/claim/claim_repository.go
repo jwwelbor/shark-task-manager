@@ -63,9 +63,15 @@ func (r *Repository) Claim(ctx context.Context, c *models.EntityClaim) (*models.
 	return r.getByID(ctx, id)
 }
 
+// heartbeatAgeSecondsExpr computes claim age in integer seconds using the
+// database clock. Falling back to the leading 19-char prefix preserves live
+// leases written with legacy Go time.Time strings (e.g. "... +0000 UTC")
+// where SQLite unixepoch() returns NULL.
+const heartbeatAgeSecondsExpr = `unixepoch(CURRENT_TIMESTAMP) - COALESCE(unixepoch(last_heartbeat), unixepoch(substr(last_heartbeat, 1, 19)))`
+
 // ForceClaim atomically acquires or steals the claim on (entityType, entityKey)
-// using a single SQLite upsert. Unlike Release followed by Claim, there is no
-// race window where another claimant can grab the lease between delete and insert.
+// using a single SQLite upsert and returns the resulting row directly without a
+// second SELECT that could race a concurrent Release or ForceClaim.
 func (r *Repository) ForceClaim(ctx context.Context, c *models.EntityClaim) (*models.EntityClaim, error) {
 	if c != nil {
 		c.EntityKey = normalizeClaimEntityKey(c.EntityKey)
@@ -86,15 +92,14 @@ func (r *Repository) ForceClaim(ctx context.Context, c *models.EntityClaim) (*mo
 			harness = excluded.harness,
 			harness_version = excluded.harness_version,
 			harness_model = excluded.harness_model
-		RETURNING id
+		RETURNING id, entity_type, entity_key, claimed_by, session_id, claimed_at, last_heartbeat, progress, note, harness, harness_version, harness_model
 	`
-	var id int64
-	err := r.db.QueryRowContext(ctx, q, c.EntityType, c.EntityKey, c.ClaimedBy, c.SessionID, c.Progress, nullString(c.Note),
-		nullString(c.Harness), nullString(c.HarnessVersion), nullString(c.HarnessModel)).Scan(&id)
+	claim, err := r.scanOne(r.db.QueryRowContext(ctx, q, c.EntityType, c.EntityKey, c.ClaimedBy, c.SessionID, c.Progress, nullString(c.Note),
+		nullString(c.Harness), nullString(c.HarnessVersion), nullString(c.HarnessModel)))
 	if err != nil {
 		return nil, fmt.Errorf("force claim %s/%s: %w", c.EntityType, c.EntityKey, err)
 	}
-	return r.getByID(ctx, id)
+	return claim, nil
 }
 
 // Get returns the claim for an entity, or (nil, nil) when unclaimed.
@@ -119,7 +124,7 @@ func (r *Repository) VerifySessionWithTx(ctx context.Context, tx *sql.Tx, entity
 	const q = `
 		UPDATE entity_claims SET session_id = session_id
 		WHERE entity_type = ? AND entity_key = ? AND session_id = ?
-		  AND (? <= 0 OR unixepoch(CURRENT_TIMESTAMP) - unixepoch(last_heartbeat) <= ?)
+		  AND (? <= 0 OR ` + heartbeatAgeSecondsExpr + ` <= ?)
 	`
 	res, err := tx.ExecContext(ctx, q, entityType, entityKey, sessionID, ttl.Seconds(), ttl.Seconds())
 	if err != nil {
@@ -177,7 +182,7 @@ func (r *Repository) Renew(ctx context.Context, entityType, entityKey, sessionID
 		    progress = COALESCE(?, progress),
 		    note = COALESCE(?, note)
 		WHERE entity_type = ? AND entity_key = ? AND session_id = ?
-		  AND (? <= 0 OR unixepoch(CURRENT_TIMESTAMP) - unixepoch(last_heartbeat) <= ?)
+		  AND (? <= 0 OR ` + heartbeatAgeSecondsExpr + ` <= ?)
 	`
 	// Use the database clock in the write itself so waiting for a writer
 	// cannot make a previously calculated cutoff authorize a late renewal.
@@ -200,14 +205,8 @@ func (r *Repository) ReclaimExpired(ctx context.Context, ttl time.Duration) (int
 	if ttl <= 0 {
 		return 0, nil
 	}
-	// Use the database clock with integer-second comparison so live CURRENT_TIMESTAMP
-	// leases are never reclaimed early due to string formatting differences. Fall back
-	// to the leading 19-char timestamp prefix only when a legacy Go time.Time string
-	// (e.g. "... +0000 UTC") causes SQLite's unixepoch() to return NULL.
-	res, err := r.db.ExecContext(ctx,
-		`DELETE FROM entity_claims
-		 WHERE unixepoch(CURRENT_TIMESTAMP) - COALESCE(unixepoch(last_heartbeat), unixepoch(substr(last_heartbeat, 1, 19))) > ?`,
-		ttl.Seconds())
+	const q = `DELETE FROM entity_claims WHERE ` + heartbeatAgeSecondsExpr + ` > ?`
+	res, err := r.db.ExecContext(ctx, q, ttl.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("reclaim expired: %w", err)
 	}

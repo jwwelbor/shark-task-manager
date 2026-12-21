@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"strconv"
@@ -81,6 +82,7 @@ func buildProviders(cfg config.ObservabilityConfig, res *resource.Resource, proj
 		mp, err = buildMeterProvider(cfg, res)
 		if err != nil {
 			if tp != nil {
+				// Best-effort cleanup; return the meter provider initialization error.
 				_ = tp.Shutdown(context.Background())
 			}
 			return nil, nil, fmt.Errorf("failed to create meter provider: %w", err)
@@ -137,9 +139,12 @@ func ApplyEnvOverrides(cfg *config.ObservabilityConfig) {
 
 func applyEnvBool(envKey string, target *bool) {
 	if v := os.Getenv(envKey); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			*target = b
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			slog.Warn("ignoring invalid boolean environment override", "env", envKey, "error", err)
+			return
 		}
+		*target = b
 	}
 }
 
@@ -183,9 +188,14 @@ func resolveOTLPEndpoint(endpoint string) string {
 
 // isLoopbackEndpoint reports whether an OTLP endpoint resolves to localhost,
 // 127.0.0.0/8, or ::1 (stripping optional scheme, path, port, and brackets).
+// Explicit TLS schemes ("https", "grpcs") always return false so callers do
+// not silently downgrade encrypted loopback endpoints to plaintext.
 func isLoopbackEndpoint(endpoint string) bool {
 	host := strings.TrimSpace(endpoint)
-	if _, rest, ok := strings.Cut(host, "://"); ok {
+	if scheme, rest, ok := strings.Cut(host, "://"); ok {
+		if strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "grpcs") {
+			return false
+		}
 		host = rest
 	}
 	if before, _, ok := strings.Cut(host, "/"); ok {
@@ -202,28 +212,40 @@ func isLoopbackEndpoint(endpoint string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// shouldUseInsecureOTLP permits plaintext OTLP gRPC only for loopback
+// shouldUseInsecureOTLP permits plaintext OTLP gRPC only for non-TLS loopback
 // endpoints or explicit opt-in via OTLPInsecure / SHARK_OTEL_INSECURE.
-// Remote endpoints default to TLS.
+// Remote endpoints and explicit https/grpcs loopback endpoints default to TLS.
 func shouldUseInsecureOTLP(cfg config.ObservabilityConfig, endpoint string) bool {
 	return cfg.OTLPInsecure || isLoopbackEndpoint(endpoint)
 }
 
-func newOTLPTraceExporter(cfg config.ObservabilityConfig) (sdktrace.SpanExporter, error) {
+func otlpTraceGRPCOptions(cfg config.ObservabilityConfig) ([]otlptracegrpc.Option, string, bool) {
 	endpoint := resolveOTLPEndpoint(cfg.OTLPEndpoint)
+	insecure := shouldUseInsecureOTLP(cfg, endpoint)
 	opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
-	if shouldUseInsecureOTLP(cfg, endpoint) {
+	if insecure {
 		opts = append(opts, otlptracegrpc.WithInsecure())
 	}
+	return opts, endpoint, insecure
+}
+
+func otlpMetricGRPCOptions(cfg config.ObservabilityConfig) ([]otlpmetricgrpc.Option, string, bool) {
+	endpoint := resolveOTLPEndpoint(cfg.OTLPEndpoint)
+	insecure := shouldUseInsecureOTLP(cfg, endpoint)
+	opts := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(endpoint)}
+	if insecure {
+		opts = append(opts, otlpmetricgrpc.WithInsecure())
+	}
+	return opts, endpoint, insecure
+}
+
+func newOTLPTraceExporter(cfg config.ObservabilityConfig) (sdktrace.SpanExporter, error) {
+	opts, _, _ := otlpTraceGRPCOptions(cfg)
 	return otlptracegrpc.New(context.Background(), opts...)
 }
 
 func newOTLPMetricExporter(cfg config.ObservabilityConfig) (sdkmetric.Exporter, error) {
-	endpoint := resolveOTLPEndpoint(cfg.OTLPEndpoint)
-	opts := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(endpoint)}
-	if shouldUseInsecureOTLP(cfg, endpoint) {
-		opts = append(opts, otlpmetricgrpc.WithInsecure())
-	}
+	opts, _, _ := otlpMetricGRPCOptions(cfg)
 	return otlpmetricgrpc.New(context.Background(), opts...)
 }
 

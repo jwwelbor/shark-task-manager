@@ -40,12 +40,13 @@ func newRotatingFileWriter(path string, maxBytes int64, maxBackups int) (*rotati
 }
 
 func (w *rotatingFileWriter) openLocked() error {
-	f, err := os.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	info, err := f.Stat()
 	if err != nil {
+		// Best-effort close; return the primary stat error.
 		_ = f.Close()
 		return err
 	}

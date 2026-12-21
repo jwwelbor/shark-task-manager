@@ -109,7 +109,8 @@ func (s *TechDebtService) CreateTechDebt(ctx context.Context, input CreateTechDe
 		return nil, false, err
 	}
 	if err := s.repo.Create(ctx, td); err != nil {
-		return nil, false, fmt.Errorf("failed to create tech-debt %s: %w", td.Key, err)
+		// Ambiguous post-commit insert failures can leave the row persisted even when returning an error.
+		return nil, false, fmt.Errorf("failed to create tech-debt %s: %w; check whether %s was persisted before retrying, because a blind retry can create a second item", td.Key, err, td.Key)
 	}
 	if !fileWasLinked {
 		linked, writeErr := s.publishTechDebtDocument(ctx, td, content, input.Force)
@@ -213,7 +214,7 @@ func (s *TechDebtService) inspectTechDebtTarget(filePath string, expected []byte
 	if !force {
 		return false, fmt.Errorf("tech-debt file collision at %q", filePath)
 	}
-	if err := s.reuseTechDebtDocument(filePath, expected); err != nil {
+	if err := s.compareTechDebtDocument(filePath, expected); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -256,6 +257,17 @@ func (s *TechDebtService) reuseTechDebtDocument(filePath string, expected []byte
 	}
 
 	content, err := os.ReadFile(fullPath)
+	if err != nil {
+		return fmt.Errorf("failed to read existing tech-debt file %q: %w", filePath, err)
+	}
+	if !bytes.Equal(content, expected) {
+		return fmt.Errorf("tech-debt file collision at %q: --force only reuses a document with exactly matching content", filePath)
+	}
+	return nil
+}
+
+func (s *TechDebtService) compareTechDebtDocument(filePath string, expected []byte) error {
+	content, err := os.ReadFile(s.resolveTechDebtPath(filePath))
 	if err != nil {
 		return fmt.Errorf("failed to read existing tech-debt file %q: %w", filePath, err)
 	}

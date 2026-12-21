@@ -122,6 +122,7 @@ func TestFileScope_PutFile(t *testing.T) {
 		{"deny sharkconfig", ".sharkconfig.json", http.StatusForbidden},
 		{"deny env", ".env", http.StatusForbidden},
 		{"deny sqlite db", "shark-tasks.db", http.StatusForbidden},
+		{"deny sqlite journal", "shark-tasks.db-journal", http.StatusForbidden},
 		{"deny Makefile", "Makefile", http.StatusForbidden},
 		{"deny go source", "main.go", http.StatusForbidden},
 		{"allow markdown doc", "docs/plan/test.md", http.StatusOK},
@@ -133,6 +134,11 @@ func TestFileScope_PutFile(t *testing.T) {
 			writeScopeFixtureFile(t, root, tc.path, "seed\n")
 			rec := putEditRequest(t, h, tc.path, "updated\n")
 			assert.Equal(t, tc.wantStatus, rec.Code, "path=%s body=%s", tc.path, rec.Body.String())
+			if tc.wantStatus == http.StatusForbidden {
+				got, err := os.ReadFile(filepath.Join(root, tc.path))
+				require.NoError(t, err)
+				assert.Equal(t, "seed\n", string(got), "denied write must not mutate %s", tc.path)
+			}
 		})
 	}
 }
@@ -153,6 +159,8 @@ func TestFileScope_GetFile(t *testing.T) {
 		{"deny env local", ".env.local", http.StatusForbidden},
 		{"deny db", "shark-tasks.db", http.StatusForbidden},
 		{"deny db wal", "shark-tasks.db-wal", http.StatusForbidden},
+		{"deny db journal", "shark-tasks.db-journal", http.StatusForbidden},
+		{"deny outside root missing", "../nonexistent-outside-s005.md", http.StatusForbidden},
 		{"deny sharkconfig", ".sharkconfig.json", http.StatusForbidden},
 		{"deny key", "certs/server.key", http.StatusForbidden},
 		{"deny pem", "certs/ca.pem", http.StatusForbidden},

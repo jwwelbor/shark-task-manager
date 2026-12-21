@@ -1,7 +1,7 @@
 # Coding Standards
 
 **Project**: Shark Task Manager
-**Stack**: Go 1.23.4, SQLite3/libsql, Cobra CLI, Viper config
+**Stack**: Go 1.26.0, SQLite3/libsql, Cobra CLI, Viper config
 **Priorities**: Correctness > Maintainability > Security > Performance
 
 This file is the index and core Go coding standard for the codebase. It covers rules that apply to code quality independent of Shark workflow or agent behavior.

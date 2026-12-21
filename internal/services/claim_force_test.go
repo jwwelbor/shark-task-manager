@@ -44,6 +44,11 @@ func TestClaimService_ForceClaim_RealRepoAtomicSteal(t *testing.T) {
 	// Previous holder can no longer heartbeat or release.
 	err = svc.Heartbeat(ctx, "task", "E01-F01-099", "sess-1", nil, "late")
 	require.Error(t, err)
+	require.Contains(t, err.Error(), "held by session sess-1")
+
+	released, err := svc.Release(ctx, "task", "E01-F01-099", "sess-1", "done", false)
+	require.NoError(t, err)
+	require.False(t, released)
 
 	got, err := svc.Get(ctx, "task", "E01-F01-099")
 	require.NoError(t, err)

@@ -2645,15 +2645,12 @@ func readFolderEntries(canonicalPath string) ([]os.DirEntry, bool, error) {
 	return nil, false, fmt.Errorf("read directory %q: %w", canonicalPath, err)
 }
 
-// folderFileEntries converts directory entries into the viewer response DTOs,
-// omitting entries blocked by the sensitive-path denylist.
+// folderFileEntries converts pre-filtered directory entries into viewer response DTOs.
+// Sensitive paths and denied symlinks are filtered by filterDeniedDirEntries before calling this.
 func folderFileEntries(relDir string, entries []os.DirEntry) []*FolderFileEntry {
 	result := make([]*FolderFileEntry, 0, len(entries))
 	for _, entry := range entries {
 		entryPath := filepath.ToSlash(filepath.Join(relDir, entry.Name()))
-		if isDeniedPath(entryPath) {
-			continue
-		}
 		response := &FolderFileEntry{
 			Name:  entry.Name(),
 			Path:  entryPath,

@@ -19,7 +19,7 @@
 | **Persistence** | Dual backend: `modernc.org/sqlite v1.47.0` (WAL/IMMEDIATE) & Turso `libsql-client-go` · Schema **v36** (25 tables + FTS5 + 9 views) |
 | **Build & Release** | `Makefile`, GitHub Actions (`ci.yml`, `release.yml`), GoReleaser v2 (`.deb`, `.rpm`, Homebrew, Scoop), `golangci-lint` v2 |
 | **Observability** | OpenTelemetry Go SDK `v1.42.0` (`otlp` / `stdout` / `file_jsonl`) + `log/slog` + `.shark/runs/<id>/run.log` |
-| **Debt & Security Summary** | **24 items:** 3 Critical · 9 High · 8 Medium · 4 Low |
+| **Debt & Security Summary** | **24 items:** 3 Critical · 8 High · 8 Medium · 5 Low |
 
 ---
 

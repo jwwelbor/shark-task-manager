@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -234,15 +235,25 @@ func sortCarriedAssignments(assignments []*models.SprintAssignment) []*models.Sp
 	return sorted
 }
 
+func (s *SprintService) applyDefaultSprintCapacity(ctx context.Context, sprintID int64) {
+	if s.cfg == nil || s.cfg.SprintDefaults == nil || len(s.cfg.SprintDefaults.Capacity) == 0 || s.capacityRepo == nil {
+		return
+	}
+	for agentType, points := range s.cfg.SprintDefaults.Capacity {
+		// Capacity seeding is non-fatal so sprint creation still succeeds if a default row fails.
+		if err := s.capacityRepo.SetCapacity(ctx, &models.SprintCapacity{
+			SprintID:       sprintID,
+			AgentType:      agentType,
+			CapacityPoints: points,
+		}); err != nil {
+			slog.Warn("failed to seed default sprint capacity", "sprint_id", sprintID, "agent_type", agentType, "error", err)
+		}
+	}
+}
+
 func carriedAssignmentBefore(a, b *models.SprintAssignment) bool {
-	if a.SprintOrder != nil && b.SprintOrder == nil {
-		return true
-	}
-	if a.SprintOrder == nil && b.SprintOrder != nil {
-		return false
-	}
-	if a.SprintOrder != nil && b.SprintOrder != nil && *a.SprintOrder != *b.SprintOrder {
-		return *a.SprintOrder < *b.SprintOrder
+	if cmp, ok := compareOptionalIntAscNullsLast(a.SprintOrder, b.SprintOrder); ok {
+		return cmp < 0
 	}
 	if !a.AssignedAt.Equal(b.AssignedAt) {
 		return a.AssignedAt.Before(b.AssignedAt)

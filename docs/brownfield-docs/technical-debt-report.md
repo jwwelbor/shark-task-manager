@@ -16,9 +16,9 @@ Shark Task Manager has an exceptionally strong architectural foundation — an a
 | Severity | Count | Business & Operational Exposure |
 |---|---:|---|
 | **Critical** | **3** | Local Remote Code Execution chain via Web Viewer markdown rendering + unrestricted file overwrite; silent cross-origin web attacks against running `shark web` / `server` instances |
-| **High** | **9** | Slow/risky database evolution, silent orphan data records, lost error telemetry, runaway 145 MB+ log files, non-atomic sprint/claim writes, and fragile god modules slowing feature velocity |
+| **High** | **8** | Slow/risky database evolution, silent orphan data records, lost error telemetry, runaway 145 MB+ log files, non-atomic sprint/claim writes, and fragile god modules slowing feature velocity |
 | **Medium** | **8** | Double/triple maintenance of overlapping legacy and modern paths, outdated core SQLite/telemetry libraries, incomplete HTTP API parity, and hardcoded workflow status assumptions |
-| **Low** | **4** | Heavy unused/deprecated transitive dependencies, dead config flags, and ~243 MB of stray build binaries in the workspace root |
+| **Low** | **5** | Retracted `TD-11` setter note, test helpers in production `idea.go`, heavy unused/deprecated transitive dependencies, dead config flags, and ~243 MB of stray build binaries in the workspace root |
 | **Total** | **24** | See [Technical Debt Summary](technical-debt/summary.md) for all item IDs (`TD-01`–`TD-24`) |
 
 ---
@@ -43,15 +43,15 @@ Shark Task Manager has an exceptionally strong architectural foundation — an a
 - **What is wrong:** The CLI entry point (`cmd/shark/main.go`) bypasses its own cleanup wrapper (`cli.Execute()`), skipping telemetry flush and DB closure whenever a command returns an error. Separately, `./shark.log` has no log rotation and grew to **145.9 MB** (98% debug stage-start events from runaway loops).
 - **Business impact:** Production errors are invisible in OpenTelemetry dashboards, and long-running agent loops quietly consume workstation disk space.
 
-### 5. Concentrated Maintainability Bottlenecks (**High** — `TD-08`, `TD-11`, `TD-12`)
-- **What is wrong:** Four grandfathered monoliths (`viewer.html` 8,841 LOC, `db.go` 5,379 LOC, `sprint_service.go` 3,941 LOC, `viewer_service.go` 2,867 LOC), 60+ direct `os.Exit` calls in CLI commands, and a silent setter-ordering bug in `TaskService` create recurring change friction and block clean in-process testing.
+### 5. Concentrated Maintainability Bottlenecks (**High** — `TD-08`, `TD-12`)
+- **What is wrong:** Four grandfathered monoliths (`viewer.html` 8,841 LOC, `db.go` 5,379 LOC, `sprint_service.go` 3,941 LOC, `viewer_service.go` 2,867 LOC) and 60+ direct `os.Exit` calls in CLI commands create recurring change friction and block clean in-process testing. (`TD-11` was retracted on review to Low — not a bug.)
 
 ---
 
 ## Recommended Immediate Actions (Next 10 Business Days)
 
 1. **Ship Security Containment Patch (Days 1–3):** Close all 3 Critical vulnerabilities (`TD-01`, `TD-02`, `TD-03`) and vendor CDN scripts (`TD-10`). Add Playwright XSS and Go CSRF regression tests.
-2. **Fix Active Reliability & Hygiene Leaks (Days 4–7):** Route `cmd/shark/main.go` through `cli.Execute()` (`TD-06`), add bounded log rotation (`TD-07`), fix `TaskService` setter ordering (`TD-11`), wrap non-atomic sprint/claim/tech-debt writes in transactions (`TD-09`), and remove ~388 MB of stray root binaries & debug logs (`TD-24`).
+2. **Fix Active Reliability & Hygiene Leaks (Days 4–7):** Route `cmd/shark/main.go` through `cli.Execute()` (`TD-06`), add bounded log rotation (`TD-07`), wrap non-atomic sprint/claim/tech-debt writes in transactions (`TD-09`), and remove ~388 MB of stray root binaries & debug logs (`TD-24`).
 3. **Refresh Dependencies & CI Guardrails (Days 8–10):** Bump `modernc.org/sqlite` (`v1.47 → v1.64`), `go.opentelemetry.io/otel` (`v1.42 → v1.48`), and `libsql-client-go` (`TD-14`), add `govulncheck` to CI, and archive or replace stale `docs/architecture/` docs with this verified baseline.
 
 ---

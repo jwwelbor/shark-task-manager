@@ -68,11 +68,11 @@ func resolveReadTarget(projectRoot, filePath, op string, rejectAbs bool, authTok
 func checkPreflightReadScope(absRoot, absPath string, denied []string) error {
 	cleanAbs := filepath.Clean(absPath)
 	if !isContained(absRoot, cleanAbs) {
-		return nil
+		return &SecurityError{Path: cleanAbs}
 	}
 	cleanRel, err := filepath.Rel(absRoot, cleanAbs)
 	if err != nil {
-		return nil
+		return &SecurityError{Path: cleanAbs}
 	}
 	if validateReadFileScope(cleanRel, denied...) != nil {
 		return &SecurityError{Path: cleanAbs}
@@ -157,11 +157,11 @@ func (s *ViewerService) listScopedFolderFiles(relPath string) (*FolderFilesRespo
 func checkFolderPreflightScope(absRoot, relPath string, denied []string) error {
 	cleanAbs := filepath.Clean(filepath.Join(absRoot, relPath))
 	if !isContained(absRoot, cleanAbs) {
-		return nil
+		return &SecurityError{Path: relPath}
 	}
 	cleanRel, err := filepath.Rel(absRoot, cleanAbs)
 	if err != nil {
-		return nil
+		return &SecurityError{Path: relPath}
 	}
 	if validateReadFileScope(cleanRel, denied...) != nil {
 		return &SecurityError{Path: relPath}
@@ -186,12 +186,15 @@ func filterDeniedDirEntries(rootCanon, dirCanon, relDir string, entries []os.Dir
 
 func isSymlinkToDeniedPath(rootCanon, entryAbs string, denied []string) bool {
 	targetCanon, err := filepath.EvalSymlinks(entryAbs)
-	if err != nil || !isContained(rootCanon, targetCanon) {
+	if err != nil {
 		return false
+	}
+	if !isContained(rootCanon, targetCanon) {
+		return true
 	}
 	rel, err := filepath.Rel(rootCanon, targetCanon)
 	if err != nil {
-		return false
+		return true
 	}
 	return isDeniedPath(rel, denied...)
 }

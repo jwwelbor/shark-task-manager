@@ -28,7 +28,7 @@ func TestWithHostAllowlist(t *testing.T) {
 		{name: "missing port on non-standard port", boundPort: "8080", host: "127.0.0.1", wantCode: http.StatusForbidden},
 		{name: "unported localhost allowed on port 80", boundPort: "80", host: "localhost", wantCode: http.StatusOK},
 		{name: "unported ipv6 allowed on port 80", boundPort: "80", host: "[::1]", wantCode: http.StatusOK},
-		{name: "unported 127.0.0.1 allowed on port 443", boundPort: "443", host: "127.0.0.1", wantCode: http.StatusOK},
+		{name: "unported 127.0.0.1 rejected on port 443", boundPort: "443", host: "127.0.0.1", wantCode: http.StatusForbidden},
 		{name: "empty host rejected", boundPort: "8080", host: "", wantCode: http.StatusForbidden},
 		{name: "empty bound port rejected", boundPort: "", host: "127.0.0.1:8080", wantCode: http.StatusForbidden},
 		{name: "userinfo prefix rejected", boundPort: "8080", host: "user@127.0.0.1:8080", wantCode: http.StatusForbidden},
@@ -193,6 +193,10 @@ func TestWithAPISecurity_CSRFAndContentType(t *testing.T) {
 		{name: "browser PUT valid token allowed", method: http.MethodPut, body: `{"a":1}`, origin: "http://127.0.0.1:8080", contentType: "application/json", csrfToken: token, wantCode: http.StatusOK, wantCalled: true},
 		{name: "browser PATCH valid token allowed", method: http.MethodPatch, body: `{"a":1}`, origin: "http://127.0.0.1:8080", contentType: "application/json", csrfToken: token, wantCode: http.StatusOK, wantCalled: true},
 		{name: "browser DELETE missing token rejected 403", method: http.MethodDelete, origin: "http://127.0.0.1:8080", wantCode: http.StatusForbidden},
+		{name: "browser PUT missing token rejected 403", method: http.MethodPut, body: `{"a":1}`, origin: "http://127.0.0.1:8080", contentType: "application/json", wantCode: http.StatusForbidden},
+		{name: "browser PATCH wrong token rejected 403", method: http.MethodPatch, body: `{"a":1}`, origin: "http://127.0.0.1:8080", contentType: "application/json", csrfToken: "wrong", wantCode: http.StatusForbidden},
+		{name: "origin null rejected 403", method: http.MethodPost, body: `{"a":1}`, origin: "null", contentType: "application/json", csrfToken: token, wantCode: http.StatusForbidden},
+		{name: "browser POST cors mode valid token allowed", method: http.MethodPost, body: `{"a":1}`, origin: "http://127.0.0.1:8080", fetchMode: "cors", contentType: "application/json", csrfToken: token, wantCode: http.StatusOK, wantCalled: true},
 		{name: "browser DELETE valid token no CT allowed", method: http.MethodDelete, origin: "http://127.0.0.1:8080", csrfToken: token, wantCode: http.StatusOK, wantCalled: true},
 		{name: "headless DELETE no body no CT allowed", method: http.MethodDelete, wantCode: http.StatusOK, wantCalled: true},
 	}
@@ -201,6 +205,30 @@ func TestWithAPISecurity_CSRFAndContentType(t *testing.T) {
 			runCSRFCase(t, allowed, token, tc)
 		})
 	}
+}
+
+func TestWithAPISecurity_EmptyTokenAndCrossSiteWithOrigin(t *testing.T) {
+	allowed := AllowedLoopbackOrigins("8080")
+	t.Run("empty session token fails closed for browser mutation", func(t *testing.T) {
+		runCSRFCase(t, allowed, "", csrfCase{
+			name:        "empty session token",
+			method:      http.MethodPost,
+			body:        `{"a":1}`,
+			origin:      "http://127.0.0.1:8080",
+			contentType: "application/json",
+			wantCode:    http.StatusForbidden,
+		})
+	})
+
+	t.Run("cross-site fetch metadata blocks even with allowed origin", func(t *testing.T) {
+		runAPISecurityCase(t, allowed, "secret-session-token", apiSecurityCase{
+			name:      "cross-site with allowed origin",
+			method:    http.MethodPost,
+			origin:    "http://127.0.0.1:8080",
+			fetchSite: "cross-site",
+			wantCode:  http.StatusForbidden,
+		})
+	})
 }
 
 type failingReadCloser struct {

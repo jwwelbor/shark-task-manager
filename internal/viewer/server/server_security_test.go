@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -23,6 +25,11 @@ var csrfMetaRe = regexp.MustCompile(`<meta name="shark-csrf-token" content="([0-
 
 func startSecurityTestServer(t *testing.T) (string, string, func()) {
 	t.Helper()
+	return startSecurityTestServerWithRoot(t, t.TempDir())
+}
+
+func startSecurityTestServerWithRoot(t *testing.T, root string) (string, string, func()) {
+	t.Helper()
 	sqlDB, err := db.InitDB(":memory:")
 	require.NoError(t, err)
 	repoDB := repository.NewDB(sqlDB)
@@ -35,7 +42,7 @@ func startSecurityTestServer(t *testing.T) (string, string, func()) {
 	ready := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- StartServer(ctx, Options{Listener: ln, DB: repoDB, Ready: ready})
+		done <- StartServer(ctx, Options{Listener: ln, DB: repoDB, ProjectRoot: root, Ready: ready})
 	}()
 	select {
 	case <-ready:
@@ -46,7 +53,7 @@ func startSecurityTestServer(t *testing.T) (string, string, func()) {
 	cleanup := func() {
 		cancel()
 		require.NoError(t, <-done)
-		_ = repoDB.Close()
+		assert.NoError(t, repoDB.Close())
 	}
 	return "http://" + ln.Addr().String(), port, cleanup
 }
@@ -108,7 +115,8 @@ func doSecurityRequest(t *testing.T, client *http.Client, method, url, body stri
 }
 
 func TestStartServer_ExactOriginCSRFAndContentType(t *testing.T) {
-	baseURL, _, cleanup := startSecurityTestServer(t)
+	root := t.TempDir()
+	baseURL, _, cleanup := startSecurityTestServerWithRoot(t, root)
 	defer cleanup()
 	client := &http.Client{Timeout: 5 * time.Second}
 	token := fetchCSRFToken(t, client, baseURL)
@@ -131,6 +139,18 @@ func TestStartServer_ExactOriginCSRFAndContentType(t *testing.T) {
 
 	editCode := doSecurityRequest(t, client, http.MethodPut, baseURL+"/api/v1/edit/file", `{"path":"a.md","content":"x"}`, map[string]string{"Origin": baseURL, "Content-Type": "application/json"})
 	assert.Equal(t, http.StatusForbidden, editCode)
+
+	target := filepath.Join(root, "docs", "note.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+	require.NoError(t, os.WriteFile(target, []byte("old\n"), 0o644))
+	editOK := doSecurityRequest(t, client, http.MethodPut, baseURL+"/api/v1/edit/file", `{"path":"docs/note.md","content":"new\n"}`, map[string]string{"Origin": baseURL, "Content-Type": "application/json", "X-Shark-Token": token})
+	assert.Equal(t, http.StatusOK, editOK)
+	updated, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "new\n", string(updated))
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm(), "atomic edit must preserve existing file mode")
 }
 
 func TestStartServer_OversizedBodiesReturn413(t *testing.T) {
@@ -146,7 +166,7 @@ func TestStartServer_OversizedBodiesReturn413(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(req)
 			require.NoError(t, err)
-			resp.Body.Close()
+			assert.NoError(t, resp.Body.Close())
 			assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 		})
 	}
@@ -154,6 +174,16 @@ func TestStartServer_OversizedBodiesReturn413(t *testing.T) {
 
 func TestServerSecurityDefaults(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:8080", defaultListenAddr)
+
+	ln, owns, err := listenOrDefault(Options{})
+	if err == nil {
+		defer func() { assert.NoError(t, ln.Close()) }()
+		assert.True(t, owns)
+		host, port, splitErr := net.SplitHostPort(ln.Addr().String())
+		require.NoError(t, splitErr)
+		assert.Equal(t, "127.0.0.1", host)
+		assert.Equal(t, "8080", port)
+	}
 
 	srv := newHTTPServer(http.NewServeMux(), "8080")
 	assert.Equal(t, 10*time.Second, srv.ReadHeaderTimeout)
@@ -169,4 +199,32 @@ func TestServerSecurityDefaults(t *testing.T) {
 	raw, err := hex.DecodeString(tok1)
 	require.NoError(t, err)
 	assert.Len(t, raw, 32)
+}
+
+type badAddrListener struct {
+	net.Listener
+	closed bool
+}
+
+func (b *badAddrListener) Addr() net.Addr { return badAddr{} }
+func (b *badAddrListener) Close() error {
+	b.closed = true
+	return nil
+}
+
+type badAddr struct{}
+
+func (badAddr) Network() string { return "tcp" }
+func (badAddr) String() string  { return "no-port-here" }
+
+func TestStartServer_DoesNotCloseCallerOwnedListenerOnError(t *testing.T) {
+	sqlDB, err := db.InitDB(":memory:")
+	require.NoError(t, err)
+	repoDB := repository.NewDB(sqlDB)
+	t.Cleanup(func() { assert.NoError(t, repoDB.Close()) })
+
+	ln := &badAddrListener{}
+	err = StartServer(context.Background(), Options{Listener: ln, DB: repoDB})
+	require.Error(t, err)
+	assert.False(t, ln.closed, "StartServer must not close a caller-supplied Listener on setup error")
 }

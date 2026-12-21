@@ -356,19 +356,6 @@ func (s *SprintService) CreateSprint(ctx context.Context, input CreateSprintInpu
 	return newSprint, nil
 }
 
-func (s *SprintService) applyDefaultSprintCapacity(ctx context.Context, sprintID int64) {
-	if s.cfg == nil || s.cfg.SprintDefaults == nil || len(s.cfg.SprintDefaults.Capacity) == 0 || s.capacityRepo == nil {
-		return
-	}
-	for agentType, points := range s.cfg.SprintDefaults.Capacity {
-		_ = s.capacityRepo.SetCapacity(ctx, &models.SprintCapacity{
-			SprintID:       sprintID,
-			AgentType:      agentType,
-			CapacityPoints: points,
-		})
-	}
-}
-
 // GetSprint retrieves a sprint by key.
 //
 // Parameters:

@@ -129,24 +129,37 @@ func canonicalizeWriteTarget(absPath string) (string, error) {
 func writeAtomicFile(targetCanon, content string) error {
 	dir := filepath.Dir(targetCanon)
 	base := filepath.Base(targetCanon)
+	mode := os.FileMode(0o644)
+	if info, statErr := os.Stat(targetCanon); statErr == nil {
+		mode = info.Mode().Perm()
+	}
 	tmpFile, err := os.CreateTemp(dir, base+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("edit service: failed to create temp file for %q: %w", targetCanon, err)
 	}
 	tmpPath := tmpFile.Name()
+	removeTmp := func() {
+		// Best-effort temp cleanup; the caller receives the primary write/chmod/close/rename error.
+		_ = os.Remove(tmpPath)
+	}
 
+	if err := tmpFile.Chmod(mode); err != nil {
+		_ = tmpFile.Close() // Best-effort close before removing temp file.
+		removeTmp()
+		return fmt.Errorf("edit service: failed to set mode on temp file %q: %w", tmpPath, err)
+	}
 	_, writeErr := tmpFile.WriteString(content)
 	closeErr := tmpFile.Close()
 	if writeErr != nil {
-		_ = os.Remove(tmpPath)
+		removeTmp()
 		return fmt.Errorf("edit service: failed to write to temp file %q: %w", tmpPath, writeErr)
 	}
 	if closeErr != nil {
-		_ = os.Remove(tmpPath)
+		removeTmp()
 		return fmt.Errorf("edit service: failed to close temp file %q: %w", tmpPath, closeErr)
 	}
 	if err := os.Rename(tmpPath, targetCanon); err != nil {
-		_ = os.Remove(tmpPath)
+		removeTmp()
 		return fmt.Errorf("edit service: failed to rename %q to %q: %w", tmpPath, targetCanon, err)
 	}
 	return nil

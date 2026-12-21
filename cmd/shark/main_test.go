@@ -14,6 +14,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	"path/filepath"
 )
 
 func TestExtractExitCodeUsesDatabaseFailureMarker(t *testing.T) {
@@ -36,15 +37,24 @@ func TestRunCLI_ErrorPathRunsExecuteCleanup(t *testing.T) {
 	require.NoError(t, err)
 	cli.InitCommandMetrics()
 
+	dbPath := filepath.Join(t.TempDir(), "cleanup.db")
+	var openedDB interface{ Ping() error }
 	failingCmd := &cobra.Command{
 		Use:               "td287-fail-test",
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
-		RunE:              func(*cobra.Command, []string) error { return errors.New("boom") },
-		SilenceUsage:      true,
-		SilenceErrors:     true,
+		RunE: func(*cobra.Command, []string) error {
+			db, dbErr := cli.GetDB(t.Context())
+			if dbErr != nil {
+				return dbErr
+			}
+			openedDB = db
+			return errors.New("boom")
+		},
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
 	cli.RootCmd.AddCommand(failingCmd)
-	cli.RootCmd.SetArgs([]string{"td287-fail-test"})
+	cli.RootCmd.SetArgs([]string{"--db", dbPath, "td287-fail-test"})
 	t.Cleanup(func() {
 		cli.RootCmd.RemoveCommand(failingCmd)
 		cli.RootCmd.SetArgs(nil)
@@ -52,6 +62,8 @@ func TestRunCLI_ErrorPathRunsExecuteCleanup(t *testing.T) {
 
 	runErr := runCLI()
 	require.EqualError(t, runErr, "boom")
+	require.NotNil(t, openedDB)
+	require.Error(t, openedDB.Ping(), "CloseDB must close the global DB handle on CLI error")
 	require.NoError(t, w.Close())
 	os.Stderr = origStderr
 	var buf bytes.Buffer

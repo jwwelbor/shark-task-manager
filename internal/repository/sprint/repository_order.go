@@ -275,6 +275,9 @@ func (r *SprintRepository) GetLatestGoalReview(ctx context.Context, sprintID int
 // GetLatestGoalReviewTx reads close-authorizing evidence through the caller's
 // transaction so the review check and completion write share one boundary.
 func (r *SprintRepository) GetLatestGoalReviewTx(ctx context.Context, tx *sql.Tx, sprintID int64) (*models.SprintGoalReview, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("get latest sprint goal review: transaction is required")
+	}
 	return getLatestGoalReview(ctx, tx, sprintID)
 }
 

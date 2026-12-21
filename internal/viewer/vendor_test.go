@@ -89,5 +89,32 @@ func TestVendorHTMLMermaidStrictSecurityLevel(t *testing.T) {
 func TestRenderMarkdownFromString_SanitizesAndFailsClosed(t *testing.T) {
 	content := string(viewer.ViewerHTML)
 	fn := extractJSFunction(t, content, "function renderMarkdownFromString(")
-	assert.Contains(t, strings.ReplaceAll(fn, " ", ""), "DOMPurify.sanitize(marked.parse(")
+	compact := strings.ReplaceAll(fn, " ", "")
+	assert.Contains(t, compact, "DOMPurify.sanitize(marked.parse(body),sanitizeOpts)", "frontmatter branch must sanitize parsed markdown body")
+	assert.Contains(t, compact, "DOMPurify.sanitize(marked.parse(rawContent),sanitizeOpts)", "non-frontmatter branch must sanitize parsed markdown")
+	assert.Contains(t, compact, "typeofDOMPurify==='undefined'", "must check DOMPurify availability explicitly")
+	assert.Contains(t, fn, "Refusing to render Markdown content.", "fail-closed branch must refuse rendering without DOMPurify")
+}
+
+func TestViewerHTML_AllMutatingFetchesAttachCSRFToken(t *testing.T) {
+	content := string(viewer.ViewerHTML)
+	headerFn := extractJSFunction(t, content, "function mutationHeaders(")
+	assert.Contains(t, headerFn, "getSharkCSRFToken()")
+	assert.Contains(t, headerFn, "headers['X-Shark-Token'] = token")
+	assert.Contains(t, headerFn, "headers['Content-Type'] = 'application/json'")
+
+	metaFn := extractJSFunction(t, content, "function getSharkCSRFToken()")
+	assert.Contains(t, metaFn, `meta[name="shark-csrf-token"]`)
+
+	for _, name := range []string{
+		"function apiPatchViewerEntity(",
+		"function apiTransitionViewerEntity(",
+		"function apiCreateViewerNote(",
+		"function apiCreateViewerRelationship(",
+		"function apiDeleteViewerRelationship(",
+		"function saveEdit(",
+	} {
+		fn := extractJSFunction(t, content, name)
+		assert.Contains(t, fn, "mutationHeaders(", "%s must attach CSRF headers via mutationHeaders", name)
+	}
 }

@@ -19,7 +19,7 @@ func TestRotatingFileWriter_RotatesAndCapsBackups(t *testing.T) {
 
 	w, err := newRotatingFileWriter(path, 10, 3)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = w.Close() })
+	t.Cleanup(func() { assert.NoError(t, w.Close()) })
 
 	for i := 1; i <= 5; i++ {
 		_, err := w.Write([]byte(fmt.Sprintf("entry-%d!\n", i)))
@@ -52,7 +52,7 @@ func TestRotatingFileWriter_ZeroBackupsTruncates(t *testing.T) {
 
 	w, err := newRotatingFileWriter(path, 10, 0)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = w.Close() })
+	t.Cleanup(func() { assert.NoError(t, w.Close()) })
 
 	_, err = w.Write([]byte("12345678\n"))
 	require.NoError(t, err)
@@ -124,4 +124,42 @@ func TestFileJSONLExporter_RotatesAndShutsDownCleanly(t *testing.T) {
 	// ExportSpans after Shutdown reopens lazily without error.
 	require.NoError(t, exp.ExportSpans(context.Background(), spans[:1]))
 	require.NoError(t, exp.Shutdown(context.Background()))
+}
+
+func TestRotatingFileWriter_OversizedReopenAndSingleLargeWrite(t *testing.T) {
+	dir := t.TempDir()
+	preexisting := filepath.Join(dir, "existing.log")
+	require.NoError(t, os.WriteFile(preexisting, []byte(strings.Repeat("x", 30)), 0o600))
+
+	w, err := newRotatingFileWriter(preexisting, 20, 2)
+	require.NoError(t, err)
+	_, err = w.Write([]byte("new\n"))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	backup, err := os.ReadFile(preexisting + ".1")
+	require.NoError(t, err)
+	assert.Len(t, backup, 30)
+	active, err := os.ReadFile(preexisting)
+	require.NoError(t, err)
+	assert.Equal(t, "new\n", string(active))
+
+	// A single write larger than maxBytes into an empty file must not emit an empty .1 backup.
+	empty := filepath.Join(dir, "single.log")
+	w2, err := newRotatingFileWriter(empty, 10, 2)
+	require.NoError(t, err)
+	_, err = w2.Write([]byte("0123456789abcdef\n"))
+	require.NoError(t, err)
+	require.NoError(t, w2.Close())
+	_, err = os.Stat(empty + ".1")
+	assert.True(t, os.IsNotExist(err))
+}
+
+func TestResolveWriter_FileReturnsRotatingWriter(t *testing.T) {
+	dir := t.TempDir()
+	w, closer := resolveWriter("logger.log", dir)
+	require.NotNil(t, closer)
+	t.Cleanup(func() { assert.NoError(t, closer.Close()) })
+	_, ok := w.(*rotatingFileWriter)
+	assert.True(t, ok, "expected *rotatingFileWriter from resolveWriter")
 }

@@ -105,24 +105,30 @@ func StartServer(ctx context.Context, opts Options) error {
 		projectRoot = "."
 	}
 
-	ln, err := listenOrDefault(opts)
+	ln, ownsListener, err := listenOrDefault(opts)
 	if err != nil {
 		return err
 	}
+	closeOwnedListener := func() {
+		if ownsListener {
+			// Best-effort close on startup failure; return the primary error.
+			_ = ln.Close()
+		}
+	}
 	boundPort, err := listenerPort(ln)
 	if err != nil {
-		_ = ln.Close()
+		closeOwnedListener()
 		return err
 	}
 	sessionToken, err := generateSessionToken()
 	if err != nil {
-		_ = ln.Close()
+		closeOwnedListener()
 		return err
 	}
 
 	mux, err := buildMux(repoDB, WireServices(repoDB, projectRoot), boundPort, sessionToken)
 	if err != nil {
-		_ = ln.Close()
+		closeOwnedListener()
 		return err
 	}
 
@@ -210,6 +216,7 @@ func registerStaticRoutes(mux *http.ServeMux, sessionToken string) error {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		// Headers and status are committed; client disconnects cannot be recovered here.
 		_, _ = w.Write(viewerHTML)
 	})
 
@@ -238,11 +245,14 @@ func serveVendorJS(w http.ResponseWriter, r *http.Request, vendorSub fs.FS, name
 func registerHealthRoute(mux *http.ServeMux, repoDB *repository.DB) {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		if err := repoDB.Ping(); err != nil {
+			slog.Warn("health check database ping failed", "error", err)
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = fmt.Fprintf(w, "Database unavailable: %v", err)
+			// Headers/status are committed; do not expose internal DB errors to HTTP callers.
+			_, _ = fmt.Fprint(w, "Database unavailable")
 			return
 		}
 		w.WriteHeader(http.StatusOK)
+		// Best-effort write after status 200 is committed.
 		_, _ = fmt.Fprint(w, "OK")
 	})
 }
@@ -258,18 +268,16 @@ func registerAPIRoutes(mux *http.ServeMux, svcs *ServiceContainer, boundPort, se
 	viewer.NewMutationHandler(svcs.MutationService).RegisterRoutes(apiMux, "/api/v1/viewer")
 
 	editHandler := viewer.NewEditHandler(svcs.EditSvc)
-	apiMux.Handle("PUT /api/v1/edit/file", viewer.WithLocalCORS(http.HandlerFunc(editHandler.PutFile)))
-	apiMux.Handle("OPTIONS /api/v1/edit/file", viewer.WithLocalCORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})))
+	// WithAPISecurity below is the single CORS/preflight/CSRF boundary for /api/v1/*.
+	apiMux.HandleFunc("PUT /api/v1/edit/file", editHandler.PutFile)
 
 	allowedOrigins := viewer.AllowedLoopbackOrigins(boundPort)
 	mux.Handle("/api/v1/", viewer.WithAPISecurity(allowedOrigins, sessionToken, apiMux))
 }
 
-func listenOrDefault(opts Options) (net.Listener, error) {
+func listenOrDefault(opts Options) (net.Listener, bool, error) {
 	if opts.Listener != nil {
-		return opts.Listener, nil
+		return opts.Listener, false, nil
 	}
 	addr := opts.Addr
 	if addr == "" {
@@ -277,9 +285,9 @@ func listenOrDefault(opts Options) (net.Listener, error) {
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("failed to listen on %s: %w", addr, err)
+		return nil, false, fmt.Errorf("failed to listen on %s: %w", addr, err)
 	}
-	return ln, nil
+	return ln, true, nil
 }
 
 func serveUntilDone(ctx context.Context, srv *http.Server, ln net.Listener) error {
