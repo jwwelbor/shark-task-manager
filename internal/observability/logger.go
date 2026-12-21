@@ -102,14 +102,14 @@ func resolveWriter(logFile, projectRoot string) (io.Writer, io.Closer) {
 		return os.Stderr, nil
 	}
 
-	// Open file in append mode; create if missing.
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	// Open rotating file writer (10 MiB x 3 backups) in append mode.
+	rw, err := newRotatingFileWriter(path, defaultLogMaxBytes, defaultLogMaxBackups)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "shark warn: failed to open log file, falling back to stderr:", err)
 		return os.Stderr, nil
 	}
 
-	return f, f
+	return rw, rw
 }
 
 // parseLogLevel converts a string log level to slog.Level.

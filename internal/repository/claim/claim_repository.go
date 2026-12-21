@@ -63,6 +63,40 @@ func (r *Repository) Claim(ctx context.Context, c *models.EntityClaim) (*models.
 	return r.getByID(ctx, id)
 }
 
+// ForceClaim atomically acquires or steals the claim on (entityType, entityKey)
+// using a single SQLite upsert. Unlike Release followed by Claim, there is no
+// race window where another claimant can grab the lease between delete and insert.
+func (r *Repository) ForceClaim(ctx context.Context, c *models.EntityClaim) (*models.EntityClaim, error) {
+	if c != nil {
+		c.EntityKey = normalizeClaimEntityKey(c.EntityKey)
+	}
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	const q = `
+		INSERT INTO entity_claims (entity_type, entity_key, claimed_by, session_id, progress, note, harness, harness_version, harness_model)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(entity_type, entity_key) DO UPDATE SET
+			claimed_by = excluded.claimed_by,
+			session_id = excluded.session_id,
+			claimed_at = CURRENT_TIMESTAMP,
+			last_heartbeat = CURRENT_TIMESTAMP,
+			progress = excluded.progress,
+			note = excluded.note,
+			harness = excluded.harness,
+			harness_version = excluded.harness_version,
+			harness_model = excluded.harness_model
+		RETURNING id
+	`
+	var id int64
+	err := r.db.QueryRowContext(ctx, q, c.EntityType, c.EntityKey, c.ClaimedBy, c.SessionID, c.Progress, nullString(c.Note),
+		nullString(c.Harness), nullString(c.HarnessVersion), nullString(c.HarnessModel)).Scan(&id)
+	if err != nil {
+		return nil, fmt.Errorf("force claim %s/%s: %w", c.EntityType, c.EntityKey, err)
+	}
+	return r.getByID(ctx, id)
+}
+
 // Get returns the claim for an entity, or (nil, nil) when unclaimed.
 func (r *Repository) Get(ctx context.Context, entityType, entityKey string) (*models.EntityClaim, error) {
 	entityKey = normalizeClaimEntityKey(entityKey)
@@ -166,9 +200,14 @@ func (r *Repository) ReclaimExpired(ctx context.Context, ttl time.Duration) (int
 	if ttl <= 0 {
 		return 0, nil
 	}
-	cutoff := time.Now().UTC().Add(-ttl)
+	// Use the database clock with integer-second comparison so live CURRENT_TIMESTAMP
+	// leases are never reclaimed early due to string formatting differences. Fall back
+	// to the leading 19-char timestamp prefix only when a legacy Go time.Time string
+	// (e.g. "... +0000 UTC") causes SQLite's unixepoch() to return NULL.
 	res, err := r.db.ExecContext(ctx,
-		`DELETE FROM entity_claims WHERE last_heartbeat < ?`, cutoff)
+		`DELETE FROM entity_claims
+		 WHERE unixepoch(CURRENT_TIMESTAMP) - COALESCE(unixepoch(last_heartbeat), unixepoch(substr(last_heartbeat, 1, 19))) > ?`,
+		ttl.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("reclaim expired: %w", err)
 	}

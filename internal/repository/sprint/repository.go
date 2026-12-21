@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
@@ -50,38 +49,7 @@ func scanSprint(scanner interface {
 
 // Create creates a new sprint record.
 func (r *SprintRepository) Create(ctx context.Context, sprint *models.Sprint) error {
-	if err := sprint.Validate(); err != nil {
-		return fmt.Errorf("validation failed: %w", err)
-	}
-
-	query := `
-		INSERT INTO sprints (
-			key, name, goal, start_date, end_date, status, slug, file_path
-		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`
-
-	result, err := r.db.ExecContext(ctx, query,
-		sprint.Key,
-		sprint.Name,
-		sprint.Goal,
-		sprint.StartDate,
-		sprint.EndDate,
-		sprint.Status,
-		sprint.Slug,
-		sprint.FilePath,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to create sprint: %w", err)
-	}
-
-	id, err := result.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("failed to get last insert id: %w", err)
-	}
-
-	sprint.ID = id
-	return nil
+	return r.createWithExec(ctx, r.db, sprint)
 }
 
 // GetByKey retrieves a sprint by its key (case-insensitive).
@@ -212,16 +180,7 @@ func (r *SprintRepository) UpdateStatusTx(ctx context.Context, tx *sql.Tx, id in
 
 // GetNextKey returns the next available sprint key (e.g., S001, S002, ...).
 func (r *SprintRepository) GetNextKey(ctx context.Context) (string, error) {
-	query := `SELECT COALESCE(MAX(CAST(SUBSTR(key, 2) AS INTEGER)), 0) FROM sprints`
-
-	var maxNum int
-	err := r.db.QueryRowContext(ctx, query).Scan(&maxNum)
-	if err != nil {
-		return "", fmt.Errorf("failed to get next sprint key: %w", err)
-	}
-
-	nextKey := fmt.Sprintf("S%03d", maxNum+1)
-	return nextKey, nil
+	return r.getNextKeyWithExec(ctx, r.db)
 }
 
 // SprintListFilters defines filter options for listing sprints.
@@ -231,42 +190,5 @@ type SprintListFilters struct {
 
 // List retrieves all sprints, optionally filtered.
 func (r *SprintRepository) List(ctx context.Context, filters *SprintListFilters) ([]*models.Sprint, error) {
-	query := fmt.Sprintf(`SELECT %s FROM sprints`, sprintSelectColumns)
-
-	var conditions []string
-	var args []interface{}
-
-	if filters != nil {
-		if filters.Status != nil {
-			conditions = append(conditions, "status = ?")
-			args = append(args, *filters.Status)
-		}
-	}
-
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
-	}
-
-	query += " ORDER BY created_at DESC"
-
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list sprints: %w", err)
-	}
-	defer rows.Close()
-
-	var sprints []*models.Sprint
-	for rows.Next() {
-		sprint, err := scanSprint(rows)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan sprint: %w", err)
-		}
-		sprints = append(sprints, sprint)
-	}
-
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating sprints: %w", err)
-	}
-
-	return sprints, nil
+	return r.listWithExec(ctx, r.db, filters)
 }

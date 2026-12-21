@@ -104,10 +104,14 @@ func handleExecuteError(err error) int {
 	return exitCode
 }
 
+func runCLI() error {
+	return cli.Execute()
+}
+
 func main() {
 	cli.SetVersion(buildVersionString())
 
-	if err := cli.RootCmd.Execute(); err != nil {
+	if err := runCLI(); err != nil {
 		os.Exit(handleExecuteError(err))
 	}
 }

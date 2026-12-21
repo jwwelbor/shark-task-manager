@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
@@ -268,6 +269,12 @@ var overrideEnvCases = []struct {
 		initial:  config.ObservabilityConfig{Enabled: false},
 		expected: config.ObservabilityConfig{Enabled: false},
 	},
+	{
+		name:     "SHARK_OTEL_INSECURE enables insecure OTLP override",
+		envVars:  map[string]string{"SHARK_OTEL_INSECURE": "true"},
+		initial:  config.ObservabilityConfig{OTLPInsecure: false},
+		expected: config.ObservabilityConfig{OTLPInsecure: true},
+	},
 }
 
 func TestBuildResource_DefaultServiceName(t *testing.T) {
@@ -323,4 +330,58 @@ func TestInitProviderWithRoot_FileJSONLExporter_EmptyRootSucceeds(t *testing.T) 
 	require.NotNil(t, shutdown)
 
 	assert.NoError(t, shutdown(context.Background()))
+}
+
+func TestIsLoopbackEndpoint(t *testing.T) {
+	cases := []struct {
+		endpoint string
+		want     bool
+	}{
+		{"localhost:4317", true},
+		{"LOCALHOST:4317", true},
+		{"127.0.0.1:4317", true},
+		{"127.0.0.2:4317", true},
+		{"[::1]:4317", true},
+		{"::1", true},
+		{"http://localhost:4317", true},
+		{"http://127.0.0.1:4317/v1/traces", true},
+		{"otel.example.com:4317", false},
+		{"https://collector.prod:4317", false},
+		{"10.0.0.1:4317", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, isLoopbackEndpoint(tc.endpoint), "endpoint=%q", tc.endpoint)
+	}
+}
+
+func TestShouldUseInsecureOTLP(t *testing.T) {
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "localhost:4317"))
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "127.0.0.1:4317"))
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "[::1]:4317"))
+	assert.False(t, shouldUseInsecureOTLP(config.ObservabilityConfig{}, "otel.example.com:4317"))
+	assert.True(t, shouldUseInsecureOTLP(config.ObservabilityConfig{OTLPInsecure: true}, "otel.example.com:4317"))
+}
+
+func TestOTLPExporters_RemoteTLSEndpointInitializes(t *testing.T) {
+	cfg := config.ObservabilityConfig{
+		Enabled:        true,
+		TracingEnabled: true,
+		MetricsEnabled: true,
+		Exporter:       "otlp",
+		OTLPEndpoint:   "otel.example.com:4317",
+	}
+	res, err := buildResource(cfg)
+	require.NoError(t, err)
+	tp, err := buildTracerProvider(cfg, res, "")
+	require.NoError(t, err)
+	require.NotNil(t, tp)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_ = tp.Shutdown(shutdownCtx)
+
+	mp, err := buildMeterProvider(cfg, res)
+	require.NoError(t, err)
+	require.NotNil(t, mp)
+	_ = mp.Shutdown(shutdownCtx)
 }

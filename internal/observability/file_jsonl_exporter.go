@@ -3,9 +3,11 @@ package observability
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -22,7 +24,11 @@ import (
 // The zero value is safe to use; ExportSpans and Shutdown are both no-ops when
 // the path field is empty (mirrors the nil-check pattern in CommandMetrics).
 type FileJSONLExporter struct {
-	path string // resolved once at construction time; empty means skip writes
+	mu         sync.Mutex
+	path       string // resolved once at construction time; empty means skip writes
+	maxBytes   int64
+	maxBackups int
+	writer     *rotatingFileWriter
 }
 
 // NewFileJSONLExporter constructs a FileJSONLExporter whose output file is
@@ -36,7 +42,9 @@ func NewFileJSONLExporter(projectRoot string) *FileJSONLExporter {
 		return &FileJSONLExporter{}
 	}
 	return &FileJSONLExporter{
-		path: filepath.Join(projectRoot, "shark-data", ".stats", "events.jsonl"),
+		path:       filepath.Join(projectRoot, "shark-data", ".stats", "events.jsonl"),
+		maxBytes:   defaultJSONLMaxBytes,
+		maxBackups: defaultJSONLMaxBackups,
 	}
 }
 
@@ -51,49 +59,73 @@ type spanRecord struct {
 	Attrs      map[string]interface{} `json:"attrs"`
 }
 
-// ExportSpans appends one JSON line per span to the events.jsonl file.
+// ExportSpans appends one JSON line per span to the rotating events.jsonl file.
 // Errors are logged at slog.Debug level and swallowed — they are never returned.
 func (e *FileJSONLExporter) ExportSpans(_ context.Context, spans []sdktrace.ReadOnlySpan) error {
-	if e == nil || e.path == "" {
-		return nil
-	}
-	if len(spans) == 0 {
+	if e == nil || e.path == "" || len(spans) == 0 {
 		return nil
 	}
 
-	// Ensure the parent directory exists (fail-soft on error).
-	dir := filepath.Dir(e.path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		slog.Debug("file_jsonl_exporter: failed to create stats dir", "dir", dir, "err", err)
-		return nil
-	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
 
-	// Open for append (create if missing).
-	f, err := os.OpenFile(e.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	w, err := e.ensureWriterLocked()
 	if err != nil {
-		slog.Debug("file_jsonl_exporter: failed to open events file", "path", e.path, "err", err)
 		return nil
 	}
-	defer func() {
-		if cerr := f.Close(); cerr != nil {
-			slog.Debug("file_jsonl_exporter: failed to close events file", "path", e.path, "err", cerr)
-		}
-	}()
 
-	enc := json.NewEncoder(f)
+	enc := json.NewEncoder(w)
 	for _, span := range spans {
 		rec := toRecord(span)
 		if err := enc.Encode(rec); err != nil {
 			slog.Debug("file_jsonl_exporter: failed to encode span", "span_name", span.Name(), "err", err)
-			// continue to next span
 		}
 	}
 	return nil
 }
 
-// Shutdown is a no-op; there are no resources to release.
+func (e *FileJSONLExporter) ensureWriterLocked() (*rotatingFileWriter, error) {
+	if e.writer != nil {
+		return e.writer, nil
+	}
+	dir := filepath.Dir(e.path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		slog.Debug("file_jsonl_exporter: failed to create stats dir", "dir", dir, "err", err)
+		return nil, err
+	}
+	maxBytes, maxBackups := e.maxBytes, e.maxBackups
+	if maxBytes <= 0 {
+		maxBytes = defaultJSONLMaxBytes
+	}
+	if maxBackups <= 0 {
+		maxBackups = defaultJSONLMaxBackups
+	}
+	rw, err := newRotatingFileWriter(e.path, maxBytes, maxBackups)
+	if err != nil {
+		slog.Debug("file_jsonl_exporter: failed to open events file", "path", e.path, "err", err)
+		return nil, err
+	}
+	e.writer = rw
+	return rw, nil
+}
+
+// Shutdown closes the underlying rotating writer if one was opened.
 func (e *FileJSONLExporter) Shutdown(_ context.Context) error {
-	return nil
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if e.writer == nil {
+		return nil
+	}
+	err := e.writer.Close()
+	e.writer = nil
+	if errors.Is(err, os.ErrClosed) {
+		return nil
+	}
+	return err
 }
 
 // toRecord converts a ReadOnlySpan into the JSON-serialisable spanRecord shape.

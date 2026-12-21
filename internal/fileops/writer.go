@@ -85,91 +85,112 @@ func NewEntityFileWriter() *EntityFileWriter {
 // WriteEntityFile writes an entity file according to the provided options
 // Returns WriteResult with operation details and any error encountered
 func (w *EntityFileWriter) WriteEntityFile(opts WriteOptions) (*WriteResult, error) {
-	// 1. Validate file path
 	if opts.FilePath == "" {
 		return nil, fmt.Errorf("file path cannot be empty")
 	}
 
-	// 2. Resolve absolute path
 	absPath, relPath, err := w.resolvePaths(opts.FilePath, opts.ProjectRoot)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve file path: %w", err)
 	}
+	result := &WriteResult{AbsolutePath: absPath, RelativePath: relPath}
 
-	result := &WriteResult{
-		AbsolutePath: absPath,
-		RelativePath: relPath,
-	}
-
-	// 3. Check if file exists
 	fileExists, statErr := w.checkFileExists(absPath, opts.UseAtomicWrite)
 	if statErr != nil {
-		// Permission denied or other stat error
 		return nil, fmt.Errorf("failed to check file status for %s: %w", relPath, statErr)
 	}
 
-	// 4. Handle existing file case
-	if fileExists {
-		// If Force is set, we should overwrite
-		if opts.Force {
-			// Delete existing file and continue to write
-			if err := os.Remove(absPath); err != nil {
-				return nil, fmt.Errorf("failed to remove existing file: %w", err)
-			}
-			fileExists = false
-		} else {
-			// Link to existing file
-			if opts.Verbose && opts.Logger != nil {
-				opts.Logger(fmt.Sprintf("File already exists, linking to existing %s file: %s",
-					opts.EntityType, absPath))
-			}
-			result.Linked = true
-			result.Written = false
-			return result, nil
-		}
+	replaceAtomically, linked, err := w.prepareExistingTarget(opts, absPath, fileExists)
+	if err != nil {
+		return nil, err
 	}
-
-	// 5. Handle missing file case
+	if linked {
+		result.Linked = true
+		return result, nil
+	}
 	if !fileExists && !opts.CreateIfMissing && opts.EntityType == "task" {
-		// Task-specific behavior: require --create flag for custom files
 		return nil, fmt.Errorf("file %q does not exist. Use --create flag to create it", relPath)
 	}
-
-	// 6. Create parent directories
 	if err := w.ensureParentDir(absPath); err != nil {
 		return nil, fmt.Errorf("failed to create parent directories for %s: %w", relPath, err)
 	}
 
-	// 7. Write file
+	return w.publishEntityFile(opts, result, replaceAtomically)
+}
+
+func (w *EntityFileWriter) prepareExistingTarget(opts WriteOptions, absPath string, fileExists bool) (replaceAtomically, linked bool, err error) {
+	if !fileExists {
+		return false, false, nil
+	}
+	if !opts.Force {
+		logVerbose(opts, fmt.Sprintf("File already exists, linking to existing %s file: %s", opts.EntityType, absPath))
+		return false, true, nil
+	}
 	if opts.UseAtomicWrite {
-		// Stage the complete file, then publish it without replacing a raced-in path.
-		fileInfo, linked, err := w.writeFileExclusive(absPath, opts.Content)
-		if err != nil {
+		// Stage and atomically rename over absPath without pre-deleting it.
+		return true, false, nil
+	}
+	if err := os.Remove(absPath); err != nil {
+		return false, false, fmt.Errorf("failed to remove existing file: %w", err)
+	}
+	return false, false, nil
+}
+
+func (w *EntityFileWriter) publishEntityFile(opts WriteOptions, result *WriteResult, replaceAtomically bool) (*WriteResult, error) {
+	if !opts.UseAtomicWrite {
+		if err := os.WriteFile(result.AbsolutePath, opts.Content, 0644); err != nil {
 			return nil, fmt.Errorf("failed to write %s file: %w", opts.EntityType, err)
 		}
-		if linked {
-			if opts.Verbose && opts.Logger != nil {
-				opts.Logger(fmt.Sprintf("File already exists, linking to existing %s file: %s",
-					opts.EntityType, absPath))
-			}
-			result.Linked = true
-			return result, nil
-		}
-		result.CreatedFileInfo = fileInfo
+		return markWritten(opts, result, nil), nil
+	}
+
+	var fileInfo os.FileInfo
+	var linked bool
+	var err error
+	if replaceAtomically {
+		fileInfo, err = w.writeFileAtomicReplace(result.AbsolutePath, opts.Content)
 	} else {
-		// Simple write (backward compatible with epic/feature behavior)
-		if err := os.WriteFile(absPath, opts.Content, 0644); err != nil {
-			return nil, fmt.Errorf("failed to write %s file: %w", opts.EntityType, err)
-		}
+		fileInfo, linked, err = w.writeFileExclusive(result.AbsolutePath, opts.Content)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to write %s file: %w", opts.EntityType, err)
+	}
+	if linked {
+		logVerbose(opts, fmt.Sprintf("File already exists, linking to existing %s file: %s", opts.EntityType, result.AbsolutePath))
+		result.Linked = true
+		return result, nil
+	}
+	return markWritten(opts, result, fileInfo), nil
+}
 
+func (w *EntityFileWriter) writeFileAtomicReplace(path string, data []byte) (os.FileInfo, error) {
+	tempPath, fileInfo, err := w.stageEntityFile(filepath.Dir(path), data)
+	if err != nil {
+		return nil, err
+	}
+	rename := os.Rename
+	if w.ioHooks != nil && w.ioHooks.rename != nil {
+		rename = w.ioHooks.rename
+	}
+	if err := rename(tempPath, path); err != nil {
+		cleanupErr := removeStagedFile(tempPath)
+		return nil, errors.Join(fmt.Errorf("failed to publish staged file: %w", err), cleanupErr)
+	}
+	return fileInfo, nil
+}
+
+func logVerbose(opts WriteOptions, msg string) {
 	if opts.Verbose && opts.Logger != nil {
-		opts.Logger(fmt.Sprintf("Created %s file: %s", opts.EntityType, absPath))
+		opts.Logger(msg)
 	}
+}
 
+func markWritten(opts WriteOptions, result *WriteResult, fileInfo os.FileInfo) *WriteResult {
+	logVerbose(opts, fmt.Sprintf("Created %s file: %s", opts.EntityType, result.AbsolutePath))
+	result.CreatedFileInfo = fileInfo
 	result.Written = true
 	result.Linked = false
-	return result, nil
+	return result
 }
 
 // resolvePaths converts a file path to both absolute and relative forms
