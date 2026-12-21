@@ -2757,6 +2757,19 @@ async function apiGetTags() {
   }
 }
 
+function getSharkCSRFToken() {
+  const meta = document.querySelector('meta[name="shark-csrf-token"]');
+  return meta ? meta.getAttribute('content') || '' : '';
+}
+
+function mutationHeaders(includeJSON = true) {
+  const headers = {};
+  if (includeJSON) headers['Content-Type'] = 'application/json';
+  const token = getSharkCSRFToken();
+  if (token) headers['X-Shark-Token'] = token;
+  return headers;
+}
+
 async function apiPatchViewerEntity(entityType, key, payload) {
   let url = '';
   switch (entityType) {
@@ -2774,7 +2787,7 @@ async function apiPatchViewerEntity(entityType, key, payload) {
   }
   const resp = await fetch(url, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: mutationHeaders(),
     body: JSON.stringify(payload),
   });
   if (!resp.ok) {
@@ -2808,7 +2821,7 @@ async function apiTransitionViewerEntity(entityType, key, payload) {
   }
   const resp = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: mutationHeaders(),
     body: JSON.stringify(payload),
   });
   if (!resp.ok) {
@@ -2842,7 +2855,7 @@ async function apiCreateViewerNote(entityType, key, payload) {
   }
   const resp = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: mutationHeaders(),
     body: JSON.stringify(payload),
   });
   if (!resp.ok) {
@@ -2879,7 +2892,7 @@ async function apiCreateViewerRelationship(entityType, key, payload) {
   }
   const resp = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: mutationHeaders(),
     body: JSON.stringify(payload),
   });
   if (!resp.ok) {
@@ -2914,7 +2927,7 @@ async function apiDeleteViewerRelationship(entityType, key, relType, toKey) {
     default:
       throw new Error('unsupported entity type');
   }
-  const resp = await fetch(url, { method: 'DELETE' });
+  const resp = await fetch(url, { method: 'DELETE', headers: mutationHeaders(false) });
   if (!resp.ok) {
     let message = `relationship delete failed with HTTP ${resp.status}`;
     try {
@@ -5937,7 +5950,7 @@ async function saveEdit() {
   try {
     const resp = await fetch('/api/v1/edit/file', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(),
       body: JSON.stringify({ path: editFilePath, content: content }),
     });
 

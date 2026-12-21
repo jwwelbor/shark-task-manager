@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,8 @@ import (
 	viewerassets "github.com/jwwelbor/shark-task-manager/internal/viewer"
 	viewerserver "github.com/jwwelbor/shark-task-manager/internal/viewer/server"
 )
+
+var csrfMetaTagPattern = regexp.MustCompile(`<meta name="shark-csrf-token" content="[0-9a-f]{64}">` + "\n")
 
 const expectedCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -74,10 +77,13 @@ func TestStartServer_RootSecurityHeaders(t *testing.T) {
 	assert.Equal(t, expectedCSP, resp.Header.Get("Content-Security-Policy"))
 	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 	assert.Equal(t, "no-referrer", resp.Header.Get("Referrer-Policy"))
+	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
 
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	assert.Equal(t, viewerassets.ViewerHTML, body)
+	assert.True(t, csrfMetaTagPattern.Match(body), "expected injected 64-hex shark-csrf-token meta tag")
+	stripped := csrfMetaTagPattern.ReplaceAll(body, nil)
+	assert.Equal(t, viewerassets.ViewerHTML, stripped)
 }
 
 func TestStartServer_VendorAssetsServed(t *testing.T) {

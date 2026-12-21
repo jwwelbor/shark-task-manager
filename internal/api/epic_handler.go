@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -96,8 +95,7 @@ type CreateEpicRequest struct {
 // POST /api/v1/epics
 func (h *EpicHandler) CreateEpic(w http.ResponseWriter, r *http.Request) {
 	var req CreateEpicRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 
@@ -136,8 +134,7 @@ func (h *EpicHandler) UpdateEpic(w http.ResponseWriter, r *http.Request) {
 	key := pathParam(r, "key")
 
 	var req UpdateEpicRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 
@@ -188,8 +185,7 @@ func (h *EpicHandler) TransitionStatus(w http.ResponseWriter, r *http.Request) {
 	key := pathParam(r, "key")
 
 	var req TransitionStatusRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 

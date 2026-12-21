@@ -2,8 +2,10 @@ package server_test
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"testing"
 	"time"
 
@@ -230,63 +232,13 @@ func TestStartServer_MutationRoute_ReachableWithLocalCORS(t *testing.T) {
 		t.Fatal("mutation route test: server not ready within 500ms")
 	}
 
-	req, err := http.NewRequest(http.MethodPatch, "http://"+ln.Addr().String()+"/api/v1/viewer/epics/E07", nil)
-	if err != nil {
-		t.Fatalf("mutation route test: failed to create request: %v", err)
-	}
-	origin := "http://localhost:3000"
-	req.Header.Set("Origin", origin)
-
+	baseURL := "http://" + ln.Addr().String()
 	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("mutation route test: PATCH request failed: %v", err)
-	}
-	defer resp.Body.Close()
+	token := fetchTestServerCSRFToken(t, client, baseURL)
 
-	if resp.StatusCode == http.StatusInternalServerError {
-		t.Fatalf("mutation route test: expected non-5xx response, got %d", resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("mutation route test: expected 400 for empty PATCH body, got %d", resp.StatusCode)
-	}
-	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != origin {
-		t.Fatalf("mutation route test: expected Access-Control-Allow-Origin %q, got %q", origin, got)
-	}
-
-	noteReq, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+"/api/v1/viewer/epics/E07/notes", nil)
-	if err != nil {
-		t.Fatalf("mutation route test: failed to create POST note request: %v", err)
-	}
-	noteReq.Header.Set("Origin", origin)
-	noteResp, err := client.Do(noteReq)
-	if err != nil {
-		t.Fatalf("mutation route test: POST note request failed: %v", err)
-	}
-	defer noteResp.Body.Close()
-	if noteResp.StatusCode == http.StatusInternalServerError {
-		t.Fatalf("mutation route test: expected non-5xx response for note route, got %d", noteResp.StatusCode)
-	}
-	if got := noteResp.Header.Get("Access-Control-Allow-Origin"); got != origin {
-		t.Fatalf("mutation route test: expected note ACAO %q, got %q", origin, got)
-	}
-
-	deleteReq, err := http.NewRequest(http.MethodDelete, "http://"+ln.Addr().String()+"/api/v1/viewer/tasks/T-E07-F01-001/relationships/depends_on/E07-F01", nil)
-	if err != nil {
-		t.Fatalf("mutation route test: failed to create DELETE request: %v", err)
-	}
-	deleteReq.Header.Set("Origin", origin)
-	deleteResp, err := client.Do(deleteReq)
-	if err != nil {
-		t.Fatalf("mutation route test: DELETE request failed: %v", err)
-	}
-	defer deleteResp.Body.Close()
-	if deleteResp.StatusCode == http.StatusInternalServerError {
-		t.Fatalf("mutation route test: expected non-5xx response for delete route, got %d", deleteResp.StatusCode)
-	}
-	if got := deleteResp.Header.Get("Access-Control-Allow-Origin"); got != origin {
-		t.Fatalf("mutation route test: expected delete ACAO %q, got %q", origin, got)
-	}
+	assertMutationRouteWithToken(t, client, http.MethodPatch, baseURL+"/api/v1/viewer/epics/E07", baseURL, token, http.StatusBadRequest)
+	assertMutationRouteWithToken(t, client, http.MethodPost, baseURL+"/api/v1/viewer/epics/E07/notes", baseURL, token, -1)
+	assertMutationRouteWithToken(t, client, http.MethodDelete, baseURL+"/api/v1/viewer/tasks/T-E07-F01-001/relationships/depends_on/E07-F01", baseURL, token, -1)
 
 	cancel()
 	select {
@@ -299,13 +251,56 @@ func TestStartServer_MutationRoute_ReachableWithLocalCORS(t *testing.T) {
 	}
 }
 
+func fetchTestServerCSRFToken(t *testing.T, client *http.Client, baseURL string) string {
+	t.Helper()
+	resp, err := client.Get(baseURL + "/") //nolint:noctx
+	if err != nil {
+		t.Fatalf("mutation route test: GET / failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("mutation route test: read GET / failed: %v", err)
+	}
+	re := regexp.MustCompile(`<meta name="shark-csrf-token" content="([0-9a-f]{64})">`)
+	match := re.FindSubmatch(body)
+	if len(match) != 2 {
+		t.Fatalf("mutation route test: missing shark-csrf-token meta tag")
+	}
+	return string(match[1])
+}
+
+func assertMutationRouteWithToken(t *testing.T, client *http.Client, method, url, origin, token string, wantStatus int) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		t.Fatalf("mutation route test: failed to create %s request: %v", method, err)
+	}
+	req.Header.Set("Origin", origin)
+	req.Header.Set("X-Shark-Token", token)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("mutation route test: %s request failed: %v", method, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusInternalServerError {
+		t.Fatalf("mutation route test: expected non-5xx response for %s, got %d", method, resp.StatusCode)
+	}
+	if wantStatus >= 0 && resp.StatusCode != wantStatus {
+		t.Fatalf("mutation route test: expected %d for %s, got %d", wantStatus, method, resp.StatusCode)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != origin {
+		t.Fatalf("mutation route test: expected %s ACAO %q, got %q", method, origin, got)
+	}
+}
+
 // TestStartServer_DefaultAddr verifies that when no Listener and no Addr is
-// provided, StartServer binds to ":8080" by default.
+// provided, StartServer binds to "127.0.0.1:8080" by default.
 // NOTE: This test is skipped if port 8080 is already in use to avoid flakiness
 // in CI environments.
 func TestStartServer_DefaultAddr(t *testing.T) {
-	// Pre-check: if :8080 is already in use, skip.
-	probe, err := net.Listen("tcp", ":8080")
+	// Pre-check: if 127.0.0.1:8080 is already in use, skip.
+	probe, err := net.Listen("tcp", "127.0.0.1:8080")
 	if err != nil {
 		t.Skip("port 8080 already in use; skipping default-addr test")
 	}
