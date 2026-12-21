@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -574,6 +573,7 @@ type ViewerService struct {
 	statusCalc         *status.CalculationService // optional; reserved for future use
 	projectRoot        string
 	browsableFolders   []config.BrowsableFolder
+	authTokenFile      string
 }
 
 // NewViewerService constructs a ViewerService.
@@ -694,6 +694,13 @@ func (s *ViewerService) WithSprintAnalyticsService(r ViewerSprintAnalyticsServic
 // current project root immediately before exposure.
 func (s *ViewerService) WithBrowsableFolders(folders []config.BrowsableFolder) *ViewerService {
 	s.browsableFolders = append([]config.BrowsableFolder(nil), folders...)
+	return s
+}
+
+// WithAuthTokenFile configures an optional auth_token_file path to exclude
+// from viewer read and folder-browse operations when inside projectRoot.
+func (s *ViewerService) WithAuthTokenFile(path string) *ViewerService {
+	s.authTokenFile = path
 	return s
 }
 
@@ -930,141 +937,127 @@ func (s *ViewerService) Summary(ctx context.Context) (*SummaryResponse, error) {
 	if err != nil {
 		return nil, fmt.Errorf("viewer summary: failed to count epics: %w", err)
 	}
-
 	featureCounts, err := s.featureRepo.CountByStatus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("viewer summary: failed to count features: %w", err)
 	}
-
 	taskCounts, err := s.taskRepo.CountByStatus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("viewer summary: failed to count tasks: %w", err)
 	}
-
 	blockedCount, err := s.taskRepo.CountBlocked(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("viewer summary: failed to count blocked tasks: %w", err)
 	}
-
-	bugCounts, err := s.bugRepo.CountByStatus(ctx)
+	bugCounts, bugSeverity, err := s.summarizeBugs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("viewer summary: failed to count bugs by status: %w", err)
+		return nil, err
 	}
-
-	bugSeverity, err := s.bugRepo.CountBySeverity(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("viewer summary: failed to count bugs by severity: %w", err)
-	}
-
 	ccCounts, err := s.changeCardRepo.CountByStatus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("viewer summary: failed to count change cards by status: %w", err)
 	}
-
-	var techDebtCounts map[string]int
-	if s.techDebtRepo != nil {
-		techDebtCounts, err = s.techDebtRepo.CountByStatus(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("viewer summary: failed to count tech debts by status: %w", err)
-		}
+	techDebtCounts, err := s.summarizeTechDebts(ctx)
+	if err != nil {
+		return nil, err
 	}
-
-	epicSvc := s.workflowSvc.ForLevel(workflow.LevelEpic)
-	featureSvc := s.workflowSvc.ForLevel(workflow.LevelFeature)
-	taskSvc := s.workflowSvc.ForLevel(workflow.LevelTask)
-	bugSvc := s.workflowSvc.ForLevel(workflow.LevelBug)
-	ccSvc := s.workflowSvc.ForLevel(workflow.LevelChange)
-	techDebtSvc := s.workflowSvc.ForLevel(workflow.LevelTechDebt)
-
-	var ideaCounts *SummaryEntityCounts
-	if s.ideaRepo != nil {
-		ideas, err := s.ideaRepo.ListAll(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("viewer summary: failed to list ideas: %w", err)
-		}
-		raw := make(map[string]int, len(ideas))
-		for _, i := range ideas {
-			raw[string(i.Status)]++
-		}
-		ic := enrichIdeaCounts(raw)
-		ideaCounts = &ic
+	ideaCounts, err := s.summarizeIdeas(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	return &SummaryResponse{
-		Epics:    enrichEntityCounts(epicCounts, epicSvc),
-		Features: enrichEntityCounts(featureCounts, featureSvc),
+		Epics:    enrichEntityCounts(epicCounts, s.workflowSvc.ForLevel(workflow.LevelEpic)),
+		Features: enrichEntityCounts(featureCounts, s.workflowSvc.ForLevel(workflow.LevelFeature)),
 		Tasks: SummaryTaskCounts{
-			SummaryEntityCounts: enrichEntityCounts(taskCounts, taskSvc),
+			SummaryEntityCounts: enrichEntityCounts(taskCounts, s.workflowSvc.ForLevel(workflow.LevelTask)),
 			BlockedCount:        blockedCount,
 		},
 		Bugs: SummaryBugCounts{
-			SummaryEntityCounts: enrichEntityCounts(bugCounts, bugSvc),
+			SummaryEntityCounts: enrichEntityCounts(bugCounts, s.workflowSvc.ForLevel(workflow.LevelBug)),
 			BySeverity:          bugSeverity,
 		},
-		ChangeCards: enrichEntityCounts(ccCounts, ccSvc),
-		TechDebts: func() *SummaryEntityCounts {
-			if s.techDebtRepo == nil {
-				return nil
-			}
-			counts := enrichEntityCounts(techDebtCounts, techDebtSvc)
-			return &counts
-		}(),
-		Ideas: ideaCounts,
+		ChangeCards: enrichEntityCounts(ccCounts, s.workflowSvc.ForLevel(workflow.LevelChange)),
+		TechDebts:   techDebtCounts,
+		Ideas:       ideaCounts,
 	}, nil
+}
+
+func (s *ViewerService) summarizeBugs(ctx context.Context) (map[string]int, map[string]int, error) {
+	bugCounts, err := s.bugRepo.CountByStatus(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("viewer summary: failed to count bugs by status: %w", err)
+	}
+	bugSeverity, err := s.bugRepo.CountBySeverity(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("viewer summary: failed to count bugs by severity: %w", err)
+	}
+	return bugCounts, bugSeverity, nil
+}
+
+func (s *ViewerService) summarizeTechDebts(ctx context.Context) (*SummaryEntityCounts, error) {
+	if s.techDebtRepo == nil {
+		return nil, nil
+	}
+	techDebtCounts, err := s.techDebtRepo.CountByStatus(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("viewer summary: failed to count tech debts by status: %w", err)
+	}
+	counts := enrichEntityCounts(techDebtCounts, s.workflowSvc.ForLevel(workflow.LevelTechDebt))
+	return &counts, nil
+}
+
+func (s *ViewerService) summarizeIdeas(ctx context.Context) (*SummaryEntityCounts, error) {
+	if s.ideaRepo == nil {
+		return nil, nil
+	}
+	ideas, err := s.ideaRepo.ListAll(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("viewer summary: failed to list ideas: %w", err)
+	}
+	raw := make(map[string]int, len(ideas))
+	for _, i := range ideas {
+		raw[string(i.Status)]++
+	}
+	ic := enrichIdeaCounts(raw)
+	return &ic, nil
 }
 
 // enrichEntityCounts converts a raw status→count map into a SummaryEntityCounts
 // with workflow-derived color, phase, and progress_weight fields.
 func enrichEntityCounts(counts map[string]int, svc *workflow.Service) SummaryEntityCounts {
-	result := SummaryEntityCounts{}
-	ordered := svc.GetAllStatusesOrdered()
-
-	// Build a set of statuses we actually have counts for.
-	seen := make(map[string]bool)
+	result := SummaryEntityCounts{ByStatus: []StatusColorInfo{}}
+	seen := make(map[string]bool, len(counts))
 	for status := range counts {
 		seen[status] = true
 	}
-
-	// Emit in workflow order first, then any remaining unknown statuses.
 	emit := func(st string, count int) {
-		meta := svc.GetStatusMetadata(st)
-		color := meta.Color
-		phase := meta.Phase
-		if color == "" {
-			color = "gray"
-		}
-		if phase == "" {
-			phase = "unknown"
-		}
-		pw := getProgressWeight(svc, st)
-		result.ByStatus = append(result.ByStatus, StatusColorInfo{
-			Status:         st,
-			Count:          count,
-			Color:          color,
-			Phase:          phase,
-			ProgressWeight: pw,
-		})
+		result.ByStatus = append(result.ByStatus, buildStatusColorInfo(st, count, svc))
 		result.Total += count
 	}
-
-	for _, st := range ordered {
+	for _, st := range svc.GetAllStatusesOrdered() {
 		if c, ok := counts[st]; ok && c > 0 {
 			emit(st, c)
-			seen[st] = false // mark emitted
+			seen[st] = false
 		}
 	}
-	// Any statuses returned by the DB that aren't in the workflow config.
 	for st, c := range counts {
 		if seen[st] && c > 0 {
 			emit(st, c)
 		}
 	}
-
-	if result.ByStatus == nil {
-		result.ByStatus = []StatusColorInfo{}
-	}
-
 	return result
+}
+
+func buildStatusColorInfo(st string, count int, svc *workflow.Service) StatusColorInfo {
+	meta := svc.GetStatusMetadata(st)
+	return StatusColorInfo{
+		Status:         st,
+		Count:          count,
+		Color:          colorOrGray(meta.Color),
+		Phase:          phaseOrUnknown(meta.Phase),
+		ProgressWeight: getProgressWeight(svc, st),
+	}
 }
 
 // ideaStatusOrder defines the display order for idea status buckets.
@@ -1174,7 +1167,7 @@ func parseViewerRelationships(jsonStr string) []ViewerRelatedEntity {
 // Tag decoration (REQ-F-004): at most one call to tagSvc.AttachedTagNamesByIDs
 // per entity type present (epic, feature, task, question, bug, change, tech debt,
 // idea).
-func (s *ViewerService) Hierarchy(ctx context.Context, opts HierarchyOptions) (*HierarchyResponse, error) {
+func (s *ViewerService) Hierarchy(ctx context.Context, opts HierarchyOptions) (*HierarchyResponse, error) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-286 note 8539)
 	// ── Step 1: Build the unfiltered tree and flat lists ──
 
 	// Bulk-load all three entity types. Tasks include pre-resolved relationship JSON
@@ -1538,53 +1531,29 @@ func (s *ViewerService) fetchTagsForHierarchy(ctx context.Context, resp *Hierarc
 	fetch(models.EntityTypeFeature, featureIDs)
 
 	// Flat entities — IDs come from the unexported dbID field set during construction.
-	questionIDs := make([]int64, 0, len(resp.Questions))
-	for _, question := range resp.Questions {
-		if question.dbID != 0 {
-			questionIDs = append(questionIDs, question.dbID)
-		}
-	}
-	fetch(models.EntityTypeQuestion, questionIDs)
-
-	bugIDs := make([]int64, 0, len(resp.Bugs))
-	for _, b := range resp.Bugs {
-		if b.dbID != 0 {
-			bugIDs = append(bugIDs, b.dbID)
-		}
-	}
-	fetch(models.EntityTypeBug, bugIDs)
-
-	ccIDs := make([]int64, 0, len(resp.ChangeCards))
-	for _, cc := range resp.ChangeCards {
-		if cc.dbID != 0 {
-			ccIDs = append(ccIDs, cc.dbID)
-		}
-	}
-	fetch(models.EntityTypeChange, ccIDs)
-
-	tdIDs := make([]int64, 0, len(resp.TechDebts))
-	for _, td := range resp.TechDebts {
-		if td.dbID != 0 {
-			tdIDs = append(tdIDs, td.dbID)
-		}
-	}
-	fetch(models.EntityTypeTechDebt, tdIDs)
-
-	ideaIDs := make([]int64, 0, len(resp.Ideas))
-	for _, idea := range resp.Ideas {
-		if idea.dbID != 0 {
-			ideaIDs = append(ideaIDs, idea.dbID)
-		}
-	}
-	fetch(models.EntityTypeIdea, ideaIDs)
+	fetch(models.EntityTypeQuestion, flatEntityIDs(resp.Questions))
+	fetch(models.EntityTypeBug, flatEntityIDs(resp.Bugs))
+	fetch(models.EntityTypeChange, flatEntityIDs(resp.ChangeCards))
+	fetch(models.EntityTypeTechDebt, flatEntityIDs(resp.TechDebts))
+	fetch(models.EntityTypeIdea, flatEntityIDs(resp.Ideas))
 
 	return result
+}
+
+func flatEntityIDs(items []*FlatEntity) []int64 {
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		if item.dbID != 0 {
+			ids = append(ids, item.dbID)
+		}
+	}
+	return ids
 }
 
 // applyTagsToHierarchy walks the result tree and assigns Tags to every DTO
 // from the tagsByEntity lookup map. Always assigns []string{} when no tags
 // are present (never nil) — ADR-F06-2.
-func applyTagsToHierarchy(resp *HierarchyResponse, tagsByEntity map[models.EntityType]map[int64][]string) {
+func applyTagsToHierarchy(resp *HierarchyResponse, tagsByEntity map[models.EntityType]map[int64][]string) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-286 note 8539)
 	epicMap := tagsByEntity[models.EntityTypeEpic]
 	featureMap := tagsByEntity[models.EntityTypeFeature]
 
@@ -1680,7 +1649,7 @@ func applyTagsToHierarchy(resp *HierarchyResponse, tagsByEntity map[models.Entit
 // /features/{key}/tasks endpoint applies the same tag filter when fetching
 // task rows.
 // (ADR-F06-4, REQ-F-010, TC-AC06-1 through TC-AC06-5)
-func pruneHierarchy(resp *HierarchyResponse, idSets map[models.EntityType]map[int64]struct{}, featuresWithTaggedTasks map[int64]struct{}) {
+func pruneHierarchy(resp *HierarchyResponse, idSets map[models.EntityType]map[int64]struct{}, featuresWithTaggedTasks map[int64]struct{}) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-286 note 8539)
 	epicMatchIDs := idSets[models.EntityTypeEpic]
 	featureMatchIDs := idSets[models.EntityTypeFeature]
 
@@ -1984,7 +1953,7 @@ func detectEntityType(key string) (models.EntityType, error) {
 }
 
 // resolveEntityID looks up the entity by key and returns its database ID.
-func (s *ViewerService) resolveEntityID(ctx context.Context, entityType models.EntityType, key string) (int64, error) {
+func (s *ViewerService) resolveEntityID(ctx context.Context, entityType models.EntityType, key string) (int64, error) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-286 note 8539)
 	switch entityType {
 	case models.EntityTypeEpic:
 		epics, err := s.epicRepo.List(ctx, nil)
@@ -2091,68 +2060,7 @@ func (s *ViewerService) File(ctx context.Context, key string) (*FileResponse, er
 		return &FileResponse{Exists: false}, nil
 	}
 
-	// Resolve project root to an absolute path so that EvalSymlinks produces
-	// absolute canonical paths (necessary when projectRoot is "." or similar).
-	absRoot, err := filepath.Abs(s.projectRoot)
-	if err != nil {
-		return nil, fmt.Errorf("viewer file: failed to resolve project root: %w", err)
-	}
-
-	// Make the stored path absolute relative to project root.
-	absPath := filePath
-	if !filepath.IsAbs(filePath) {
-		absPath = filepath.Join(absRoot, filePath)
-	}
-
-	// Canonicalize project root.
-	rootCanon, err := filepath.EvalSymlinks(absRoot)
-	if err != nil {
-		return nil, fmt.Errorf("viewer file: failed to canonicalize project root: %w", err)
-	}
-
-	// Canonicalize the target path.
-	targetCanon, err := filepath.EvalSymlinks(absPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &FileResponse{Exists: false}, nil
-		}
-		return nil, fmt.Errorf("viewer file: failed to canonicalize file path: %w", err)
-	}
-
-	if !isContained(rootCanon, targetCanon) {
-		return nil, &SecurityError{Path: targetCanon}
-	}
-
-	// Open and read with size limit.
-	f, err := os.Open(targetCanon)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &FileResponse{Exists: false}, nil
-		}
-		return nil, fmt.Errorf("viewer file: failed to open %q: %w", targetCanon, err)
-	}
-	defer f.Close()
-
-	limited := io.LimitReader(f, int64(viewerFileSizeLimit)+1)
-	raw, err := io.ReadAll(limited)
-	if err != nil {
-		return nil, fmt.Errorf("viewer file: failed to read %q: %w", targetCanon, err)
-	}
-
-	if len(raw) > viewerFileSizeLimit {
-		return nil, &FileTooLargeError{Path: targetCanon, LimitMiB: 2}
-	}
-
-	relPath, err := filepath.Rel(rootCanon, targetCanon)
-	if err != nil {
-		relPath = filePath
-	}
-
-	return &FileResponse{
-		Exists:  true,
-		Content: string(raw),
-		Path:    relPath,
-	}, nil
+	return readScopedFile(s.projectRoot, filePath, "viewer file", false, s.authTokenFile)
 }
 
 // FileByPath reads an arbitrary file within the project root by its relative path.
@@ -2160,78 +2068,17 @@ func (s *ViewerService) File(ctx context.Context, key string) (*FileResponse, er
 //
 // Returns:
 //   - FileResponse{Exists:false} (no error) when the file does not exist.
-//   - SecurityError when the resolved path lies outside the project root.
+//   - SecurityError when the resolved path escapes projectRoot or is denied.
 //   - FileTooLargeError when the file exceeds 2 MiB.
 //   - FileResponse{Exists:true, Content:..., Path:relPath} on success.
 func (s *ViewerService) FileByPath(ctx context.Context, filePath string) (*FileResponse, error) {
-	// Reject absolute paths and obvious traversal.
-	if filepath.IsAbs(filePath) {
-		return nil, &SecurityError{Path: filePath}
-	}
-
-	// Resolve project root to an absolute path so that EvalSymlinks produces
-	// absolute canonical paths (necessary when projectRoot is "." or similar).
-	absRoot, err := filepath.Abs(s.projectRoot)
-	if err != nil {
-		return nil, fmt.Errorf("viewer file by path: failed to resolve project root: %w", err)
-	}
-
-	absPath := filepath.Join(absRoot, filePath)
-
-	// Canonicalize project root.
-	rootCanon, err := filepath.EvalSymlinks(absRoot)
-	if err != nil {
-		return nil, fmt.Errorf("viewer file by path: failed to canonicalize project root: %w", err)
-	}
-
-	// Canonicalize the target path.
-	targetCanon, err := filepath.EvalSymlinks(absPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &FileResponse{Exists: false}, nil
-		}
-		return nil, fmt.Errorf("viewer file by path: failed to canonicalize file path: %w", err)
-	}
-
-	if !isContained(rootCanon, targetCanon) {
-		return nil, &SecurityError{Path: targetCanon}
-	}
-
-	// Open and read with size limit.
-	f, err := os.Open(targetCanon)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &FileResponse{Exists: false}, nil
-		}
-		return nil, fmt.Errorf("viewer file by path: failed to open %q: %w", targetCanon, err)
-	}
-	defer f.Close()
-
-	limited := io.LimitReader(f, int64(viewerFileSizeLimit)+1)
-	raw, err := io.ReadAll(limited)
-	if err != nil {
-		return nil, fmt.Errorf("viewer file by path: failed to read %q: %w", targetCanon, err)
-	}
-
-	if len(raw) > viewerFileSizeLimit {
-		return nil, &FileTooLargeError{Path: targetCanon, LimitMiB: 2}
-	}
-
-	relPath, err := filepath.Rel(rootCanon, targetCanon)
-	if err != nil {
-		relPath = filePath
-	}
-
-	return &FileResponse{
-		Exists:  true,
-		Content: string(raw),
-		Path:    relPath,
-	}, nil
+	_ = ctx
+	return readScopedFile(s.projectRoot, filePath, "viewer file by path", true, s.authTokenFile)
 }
 
 // resolveFilePath retrieves the file_path stored on the entity.
 // Returns empty string if the entity has no associated file.
-func (s *ViewerService) resolveFilePath(ctx context.Context, entityType models.EntityType, key string) (string, error) {
+func (s *ViewerService) resolveFilePath(ctx context.Context, entityType models.EntityType, key string) (string, error) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-286 note 8539)
 	switch entityType {
 	case models.EntityTypeEpic:
 		epics, err := s.epicRepo.List(ctx, nil)
@@ -2342,7 +2189,7 @@ func (s *ViewerService) resolveFilePath(ctx context.Context, entityType models.E
 // Tag decoration (REQ-F-005): one AttachedTagNamesByIDs call after pagination covers
 // only the IDs in the returned page.  When tagSvc is nil, opts.Tags is silently
 // ignored and every ViewerTask carries Tags: []string{} (REQ-F-015, ADR-F06-2).
-func (s *ViewerService) FeatureTasks(ctx context.Context, featureKey string, opts FeatureTaskOptions) (*FeatureTasksResponse, error) {
+func (s *ViewerService) FeatureTasks(ctx context.Context, featureKey string, opts FeatureTaskOptions) (*FeatureTasksResponse, error) { //nolint:gocyclo,funlen // coding-standards.md §Limit exceptions (TD-286 note 8539)
 	// Clamp limit: 0 or negative → 200; >500 → 500.
 	limit := opts.Limit
 	if limit <= 0 {
@@ -2531,65 +2378,62 @@ func (s *ViewerService) WorkflowMeta(_ context.Context) (*WorkflowMetaResponse, 
 		workflow.LevelChange,
 		workflow.LevelTechDebt,
 	}
-
 	response := &WorkflowMetaResponse{
 		Levels: make(map[string]*WorkflowLevelMeta, len(levels)),
 	}
-
 	for _, levelName := range levels {
-		svc := s.workflowSvc.ForLevel(levelName)
-		statuses := svc.GetAllStatusesOrdered()
+		response.Levels[levelName] = buildWorkflowLevelMeta(levelName, s.workflowSvc.ForLevel(levelName))
+	}
+	return response, nil
+}
 
-		// Build ordinal map for direction computation.
-		ordinal := make(map[string]int, len(statuses))
-		for i, st := range statuses {
-			ordinal[st] = i
-		}
-
-		statusMetas := make([]WorkflowStatusMeta, 0, len(statuses))
-		for _, st := range statuses {
-			meta := svc.GetStatusMetadata(st)
-			pw := getProgressWeight(svc, st)
-			statusMetas = append(statusMetas, WorkflowStatusMeta{
-				Name:           st,
-				Color:          colorOrGray(meta.Color),
-				Phase:          phaseOrUnknown(meta.Phase),
-				ProgressWeight: pw,
-				SprintBucket:   meta.SprintBucket,
+func buildWorkflowLevelMeta(levelName string, svc *workflow.Service) *WorkflowLevelMeta {
+	statuses := svc.GetAllStatusesOrdered()
+	ordinal := make(map[string]int, len(statuses))
+	for i, st := range statuses {
+		ordinal[st] = i
+	}
+	statusMetas := make([]WorkflowStatusMeta, 0, len(statuses))
+	for _, st := range statuses {
+		meta := svc.GetStatusMetadata(st)
+		statusMetas = append(statusMetas, WorkflowStatusMeta{
+			Name:           st,
+			Color:          colorOrGray(meta.Color),
+			Phase:          phaseOrUnknown(meta.Phase),
+			ProgressWeight: getProgressWeight(svc, st),
+			SprintBucket:   meta.SprintBucket,
+		})
+	}
+	transitions := make([]WorkflowTransitionMeta, 0)
+	for _, from := range statuses {
+		for _, to := range svc.GetValidTransitions(from) {
+			transitions = append(transitions, WorkflowTransitionMeta{
+				From:      from,
+				To:        to,
+				Direction: transitionDirection(ordinal, from, to),
 			})
 		}
-
-		transitions := make([]WorkflowTransitionMeta, 0)
-		for _, from := range statuses {
-			targets := svc.GetValidTransitions(from)
-			for _, to := range targets {
-				fromOrd, fromKnown := ordinal[from]
-				toOrd, toKnown := ordinal[to]
-				direction := "lateral"
-				if fromKnown && toKnown {
-					switch {
-					case toOrd > fromOrd:
-						direction = "forward"
-					case toOrd < fromOrd:
-						direction = "backward"
-					}
-				}
-				transitions = append(transitions, WorkflowTransitionMeta{
-					From:      from,
-					To:        to,
-					Direction: direction,
-				})
-			}
-		}
-
-		response.Levels[levelName] = &WorkflowLevelMeta{
-			Level:       levelName,
-			Statuses:    statusMetas,
-			Transitions: transitions,
-		}
 	}
+	return &WorkflowLevelMeta{
+		Level:       levelName,
+		Statuses:    statusMetas,
+		Transitions: transitions,
+	}
+}
 
-	return response, nil
+func transitionDirection(ordinal map[string]int, from, to string) string {
+	fromOrd, fromKnown := ordinal[from]
+	toOrd, toKnown := ordinal[to]
+	if !fromKnown || !toKnown {
+		return "lateral"
+	}
+	if toOrd > fromOrd {
+		return "forward"
+	}
+	if toOrd < fromOrd {
+		return "backward"
+	}
+	return "lateral"
 }
 
 // projectNameFromRoot returns the folder name from projectRoot.
@@ -2770,6 +2614,10 @@ func (s *ViewerService) NavFolders(ctx context.Context) (*NavFoldersResponse, er
 	}
 	for _, folder := range s.browsableFolders {
 		candidate := navFolder{id: filepath.ToSlash(filepath.Clean(strings.TrimSpace(folder.Path))), label: folder.Label, path: folder.Path, source: "config"}
+		if isDeniedNavFolder(root, candidate.path, s.authTokenFile) {
+			slog.Warn("viewer nav folder rejected", "path", folder.Path, "reason", "path is denied by scope policy")
+			continue
+		}
 		responseFolder, rejected, err := buildNavFolder(root, candidate)
 		if err != nil {
 			slog.Warn("viewer nav folder rejected", "path", folder.Path, "reason", err.Error())
@@ -2797,13 +2645,18 @@ func readFolderEntries(canonicalPath string) ([]os.DirEntry, bool, error) {
 	return nil, false, fmt.Errorf("read directory %q: %w", canonicalPath, err)
 }
 
-// folderFileEntries converts directory entries into the viewer response DTOs.
+// folderFileEntries converts directory entries into the viewer response DTOs,
+// omitting entries blocked by the sensitive-path denylist.
 func folderFileEntries(relDir string, entries []os.DirEntry) []*FolderFileEntry {
 	result := make([]*FolderFileEntry, 0, len(entries))
 	for _, entry := range entries {
+		entryPath := filepath.ToSlash(filepath.Join(relDir, entry.Name()))
+		if isDeniedPath(entryPath) {
+			continue
+		}
 		response := &FolderFileEntry{
 			Name:  entry.Name(),
-			Path:  filepath.ToSlash(filepath.Join(relDir, entry.Name())),
+			Path:  entryPath,
 			IsDir: entry.IsDir(),
 		}
 		if !response.IsDir {
@@ -2827,41 +2680,9 @@ func emptyFolderFiles(relPath string) *FolderFilesResponse {
 }
 
 // FolderFiles lists the immediate children of the directory at relPath within the project root.
-// It performs the same path-containment security check as FileByPath.
-// Hidden files (starting with ".") and common noise entries are included.
-// Returns a SecurityError if relPath escapes the project root.
+// It performs root containment and sensitive-path denylist enforcement.
+// Returns a SecurityError if relPath escapes projectRoot or matches a denied path.
 func (s *ViewerService) FolderFiles(ctx context.Context, relPath string) (*FolderFilesResponse, error) {
-	if filepath.IsAbs(relPath) {
-		return nil, &SecurityError{Path: relPath}
-	}
-
-	root, err := s.canonicalProjectRoot("folder files")
-	if err != nil {
-		return nil, err
-	}
-	resolved, err := root.resolveRelativePath(relPath)
-	if err != nil {
-		return nil, fmt.Errorf("folder files: resolve directory path: %w", err)
-	}
-	if !isContained(root.canonical, resolved.canonical) {
-		return nil, &SecurityError{Path: resolved.canonical}
-	}
-	if !resolved.exists {
-		return emptyFolderFiles(relPath), nil
-	}
-
-	entries, exists, err := readFolderEntries(resolved.canonical)
-	if err != nil {
-		return nil, fmt.Errorf("folder files: %w", err)
-	}
-	if !exists {
-		return emptyFolderFiles(relPath), nil
-	}
-
-	relDir, err := filepath.Rel(root.canonical, resolved.canonical)
-	if err != nil {
-		relDir = relPath
-	}
-
-	return &FolderFilesResponse{DirPath: relDir, Entries: folderFileEntries(relDir, entries)}, nil
+	_ = ctx
+	return s.listScopedFolderFiles(relPath)
 }
