@@ -19,17 +19,8 @@ func NewSQLiteDriver() *SQLiteDriver {
 
 // Connect opens a connection to a SQLite database
 func (s *SQLiteDriver) Connect(ctx context.Context, dsn string) error {
-	// Add foreign_keys parameter if not present
-	if dsn != "" && !contains(dsn, "?") {
-		dsn += "?_foreign_keys=on"
-	} else if dsn != "" && !contains(dsn, "_foreign_keys") {
-		dsn += "&_foreign_keys=on"
-	}
-	// Write time.Time params in SQLite's canonical text layout instead of
-	// Go's debug format (time.Time.String()), which neither SQLite datetime()
-	// nor the driver's own read path can parse.
-	if dsn != "" && !contains(dsn, "_time_format") {
-		dsn += "&_time_format=sqlite"
+	if dsn != "" {
+		dsn = SQLiteImmediateDSN(dsn)
 	}
 
 	db, err := sql.Open("sqlite", dsn)
@@ -242,13 +233,3 @@ func (c *sqlColumnType) Length() (int64, bool)             { return c.ct.Length(
 func (c *sqlColumnType) DecimalSize() (int64, int64, bool) { return c.ct.DecimalSize() }
 func (c *sqlColumnType) Nullable() (bool, bool)            { return c.ct.Nullable() }
 func (c *sqlColumnType) ScanType() interface{}             { return c.ct.ScanType() }
-
-// Helper function
-func contains(s, substr string) bool {
-	for i := 0; i < len(s)-len(substr)+1; i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
-}

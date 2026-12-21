@@ -47,7 +47,7 @@ func GetTestDB() *sql.DB {
 		dbPath := filepath.Join(dbDir, "test-shark-tasks.db")
 
 		var err error
-		testDB, err = db.InitDB(dbPath)
+		testDB, err = db.InitImmediateDB(dbPath)
 		if err != nil {
 			panic("Failed to initialize test database: " + err.Error())
 		}
@@ -67,43 +67,43 @@ func SeedTestData() (int64, int64) {
 	_, _ = database.Exec("DELETE FROM epics WHERE key = 'E99'")
 
 	// Create epic via SQL to avoid import cycle
-	result, err := database.Exec(`
+	epicID := mustInsertSeedRow(database, `
 		INSERT INTO epics (key, title, description, status, priority)
 		VALUES ('E99', 'Test Epic', 'Test epic', 'active', 'high')
-	`)
-	if err != nil {
-		panic(fmt.Sprintf("Failed to insert epic: %v", err))
-	}
-
-	epicID, err := result.LastInsertId()
-	if err != nil {
-		panic(fmt.Sprintf("Failed to get epic LastInsertId: %v", err))
-	}
-
-	if epicID == 0 {
-		panic("Failed to get valid epic ID after insert")
-	}
+	`, "epic")
 
 	// Create feature
-	result, err = database.Exec(`
+	featureID := mustInsertSeedRow(database, `
 		INSERT INTO features (epic_id, key, title, slug, description, status)
 		VALUES (?, 'E99-F99', 'Test Feature', 'test-feature', 'Test feature', 'active')
-	`, epicID)
-	if err != nil {
-		panic(fmt.Sprintf("Failed to insert feature: %v", err))
-	}
-
-	featureID, err := result.LastInsertId()
-	if err != nil {
-		panic(fmt.Sprintf("Failed to get feature LastInsertId: %v", err))
-	}
-
-	if featureID == 0 {
-		panic("Failed to get valid feature ID after insert")
-	}
+	`, "feature", epicID)
 
 	// Create test tasks
-	_, err = database.Exec(`
+	seedE99Tasks(database, featureID)
+
+	// Create E04 epic and feature for sync tests
+	seedE04Fixtures(database)
+
+	return epicID, featureID
+}
+
+func mustInsertSeedRow(database *sql.DB, query, label string, args ...any) int64 {
+	result, err := database.Exec(query, args...)
+	if err != nil {
+		panic(fmt.Sprintf("Failed to insert %s: %v", label, err))
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		panic(fmt.Sprintf("Failed to get %s LastInsertId: %v", label, err))
+	}
+	if id == 0 {
+		panic(fmt.Sprintf("Failed to get valid %s ID after insert", label))
+	}
+	return id
+}
+
+func seedE99Tasks(database *sql.DB, featureID int64) {
+	_, err := database.Exec(`
 		INSERT OR IGNORE INTO tasks (feature_id, key, title, status, agent_type, priority, depends_on)
 		VALUES
 			(?, 'T-E99-F99-001', 'Completed Task', 'completed', 'backend', 1, '[]'),
@@ -111,45 +111,30 @@ func SeedTestData() (int64, int64) {
 			(?, 'T-E99-F99-003', 'Task with Dependency', 'todo', 'backend', 3, '["T-E99-F99-001"]'),
 			(?, 'T-E99-F99-004', 'Task with Incomplete Dependency', 'todo', 'backend', 4, '["T-E99-F99-002"]')
 	`, featureID, featureID, featureID, featureID)
-	if err != nil {
-		// In parallel tests, E99-F99 feature might be deleted by another test between our INSERT and this point
-		// FK constraint errors are acceptable here since tests that need this data will fail anyway
-		// Don't panic on FK errors, just skip the task creation
-		if !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
-			panic(fmt.Sprintf("Failed to insert test tasks: %v", err))
-		}
+	if err != nil && !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		panic(fmt.Sprintf("Failed to insert test tasks: %v", err))
 	}
+}
 
-	// Create E04 epic and feature for sync tests
-	result, err = database.Exec(`INSERT OR IGNORE INTO epics (key, title, description, status, priority) VALUES ('E04', 'Task Management CLI Core', 'Core CLI functionality', 'active', 'high')`)
+func seedE04Fixtures(database *sql.DB) {
+	result, err := database.Exec(`INSERT OR IGNORE INTO epics (key, title, description, status, priority) VALUES ('E04', 'Task Management CLI Core', 'Core CLI functionality', 'active', 'high')`)
 	if err != nil {
 		panic(fmt.Sprintf("Failed to insert E04 epic: %v", err))
 	}
-
 	e04ID, err := result.LastInsertId()
 	if err != nil {
 		panic(fmt.Sprintf("Failed to get E04 epic LastInsertId: %v", err))
 	}
-
-	// If INSERT OR IGNORE didn't insert (already exists), query for existing ID
 	if e04ID == 0 {
 		err = database.QueryRow("SELECT id FROM epics WHERE key = 'E04'").Scan(&e04ID)
 		if err != nil {
 			panic(fmt.Sprintf("Failed to find epic E04: %v", err))
 		}
 	}
-
 	_, err = database.Exec(`INSERT OR IGNORE INTO features (epic_id, key, title, description, status) VALUES (?, 'E04-F05', 'Task File Management', 'Task CRUD operations', 'active')`, e04ID)
-	if err != nil {
-		// In parallel tests, E04 epic might be deleted by another test between our INSERT and this point
-		// FK constraint errors are acceptable here since E04-F05 is optional test data
-		// Don't panic on FK errors, just skip the feature creation
-		if !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
-			panic(fmt.Sprintf("Failed to insert E04-F05 feature: %v", err))
-		}
+	if err != nil && !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		panic(fmt.Sprintf("Failed to insert E04-F05 feature: %v", err))
 	}
-
-	return epicID, featureID
 }
 
 // NewIsolatedTestDB creates a per-test isolated SQLite database in a temp directory.
@@ -177,7 +162,7 @@ func NewIsolatedTestDB(t *testing.T) *sql.DB {
 	dir := t.TempDir() // automatically removed by t.Cleanup
 	dbFile := filepath.Join(dir, "test-isolated.db")
 
-	database, err := db.InitDB(dbFile)
+	database, err := db.InitImmediateDB(dbFile)
 	if err != nil {
 		t.Fatalf("NewIsolatedTestDB: failed to initialise database: %v", err)
 	}

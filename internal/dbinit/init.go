@@ -2,6 +2,7 @@ package dbinit
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -132,37 +133,33 @@ func loadDatabaseConfig(configPath, projectRoot string) (db.DatabaseConfig, erro
 		return db.DatabaseConfig{}, fmt.Errorf("invalid database config format in %s", configPath)
 	}
 
-	dbConfig := db.DatabaseConfig{}
+	return populateDBConfigFields(dbConfigMap, configDir), nil
+}
 
+func populateDBConfigFields(dbConfigMap map[string]interface{}, configDir string) db.DatabaseConfig {
+	dbConfig := db.DatabaseConfig{}
 	if backend, ok := dbConfigMap["backend"].(string); ok {
 		dbConfig.Backend = os.ExpandEnv(backend)
 	}
-
 	if url, ok := dbConfigMap["url"].(string); ok {
 		dbConfig.URL = os.ExpandEnv(url)
 	}
-
 	if authTokenFile, ok := dbConfigMap["auth_token_file"].(string); ok {
 		dbConfig.AuthTokenFile = os.ExpandEnv(authTokenFile)
 	}
-
 	if embeddedReplica, ok := dbConfigMap["embedded_replica"].(bool); ok {
 		dbConfig.EmbeddedReplica = embeddedReplica
 	}
-
 	if skipMigrations, ok := dbConfigMap["skip_migrations"].(bool); ok {
 		dbConfig.SkipMigrations = skipMigrations
 	}
-
-	// Apply defaults when fields are missing.
 	if dbConfig.Backend == "" {
 		dbConfig.Backend = "sqlite"
 	}
 	if dbConfig.URL == "" {
 		dbConfig.URL = filepath.Join(configDir, "shark-tasks.db")
 	}
-
-	return dbConfig, nil
+	return dbConfig
 }
 
 // initLocal initialises a local SQLite database and wraps it in *repository.DB.
@@ -171,7 +168,7 @@ func initLocal(dbConfig db.DatabaseConfig, backupPolicy BackupPolicy) (*reposito
 	if err := ensureLocalBackup(dbPath, backupPolicy); err != nil {
 		return nil, fmt.Errorf("failed to prepare local database backup for %q: %w", dbPath, err)
 	}
-	sqlDB, err := db.InitDB(dbPath)
+	sqlDB, err := db.InitImmediateDB(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize local database at %q: %w", dbPath, err)
 	}
@@ -181,16 +178,11 @@ func initLocal(dbConfig db.DatabaseConfig, backupPolicy BackupPolicy) (*reposito
 // initTurso initialises a Turso cloud database, applies schema/migrations
 // (honouring skip_migrations), and wraps the result in *repository.DB.
 func initTurso(ctx context.Context, dbConfig db.DatabaseConfig) (*repository.DB, error) {
-	// Load auth token from file or env var before dialling.
-	if dbConfig.AuthTokenFile != "" {
-		authToken, err := db.LoadAuthToken(dbConfig.AuthTokenFile)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load Turso auth token: %w", err)
-		}
-		dbConfig.URL = db.BuildTursoConnectionString(dbConfig.URL, authToken)
-	} else if token := os.Getenv("TURSO_AUTH_TOKEN"); token != "" {
-		dbConfig.URL = db.BuildTursoConnectionString(dbConfig.URL, token)
+	urlWithToken, err := resolveTursoURL(dbConfig)
+	if err != nil {
+		return nil, err
 	}
+	dbConfig.URL = urlWithToken
 
 	if err := dbConfig.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid Turso database config: %w", err)
@@ -211,15 +203,35 @@ func initTurso(ctx context.Context, dbConfig db.DatabaseConfig) (*repository.DB,
 		return nil, fmt.Errorf("failed to get sql.DB from Turso driver: %w", err)
 	}
 
-	if dbConfig.SkipMigrations {
-		if _, err := db.ApplySchemaIfNeeded(sqlDB); err != nil {
-			return nil, fmt.Errorf("failed to apply schema (fast-path): %w", err)
-		}
-	} else {
-		if err := db.ApplySchemaAndMigrations(sqlDB); err != nil {
-			return nil, fmt.Errorf("failed to apply schema and migrations: %w", err)
-		}
+	if err := applyTursoSchema(sqlDB, dbConfig.SkipMigrations); err != nil {
+		return nil, err
 	}
-
 	return repository.NewDB(sqlDB), nil
+}
+
+func resolveTursoURL(dbConfig db.DatabaseConfig) (string, error) {
+	if dbConfig.AuthTokenFile != "" {
+		authToken, err := db.LoadAuthToken(dbConfig.AuthTokenFile)
+		if err != nil {
+			return "", fmt.Errorf("failed to load Turso auth token: %w", err)
+		}
+		return db.BuildTursoConnectionString(dbConfig.URL, authToken), nil
+	}
+	if token := os.Getenv("TURSO_AUTH_TOKEN"); token != "" {
+		return db.BuildTursoConnectionString(dbConfig.URL, token), nil
+	}
+	return dbConfig.URL, nil
+}
+
+func applyTursoSchema(sqlDB *sql.DB, skipMigrations bool) error {
+	if skipMigrations {
+		if _, err := db.ApplySchemaIfNeeded(sqlDB); err != nil {
+			return fmt.Errorf("failed to apply schema (fast-path): %w", err)
+		}
+		return nil
+	}
+	if err := db.ApplySchemaAndMigrations(sqlDB); err != nil {
+		return fmt.Errorf("failed to apply schema and migrations: %w", err)
+	}
+	return nil
 }

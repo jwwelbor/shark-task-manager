@@ -106,6 +106,10 @@ type DispatchInput struct {
 	// the agent uses its default model.
 	Model string
 
+	// Effort is an optional reasoning-effort override (e.g. "low", "medium",
+	// "high", "xhigh"). When empty, the CLI uses its default effort.
+	Effort string
+
 	// MaxTurns is an optional limit on the number of turns the agent may take.
 	// When 0, no limit is imposed.
 	MaxTurns int

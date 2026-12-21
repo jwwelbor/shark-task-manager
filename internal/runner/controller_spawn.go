@@ -133,6 +133,7 @@ func (c *RunController) prepareDispatch(ctx context.Context, stage spawnStage, s
 		Status:         stage.status,
 		AgentType:      stage.action.AgentType,
 		Model:          stage.action.Model,
+		Effort:         stage.action.Effort,
 	}, true
 }
 
