@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -200,4 +201,34 @@ func TestWithAPISecurity_CSRFAndContentType(t *testing.T) {
 			runCSRFCase(t, allowed, token, tc)
 		})
 	}
+}
+
+type failingReadCloser struct {
+	err error
+}
+
+func (f failingReadCloser) Read([]byte) (int, error) { return 0, f.err }
+func (f failingReadCloser) Close() error             { return nil }
+
+func TestHasNonEmptyBody_ChunkedEOFAndReadError(t *testing.T) {
+	t.Run("chunked empty body returns false on EOF", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/epics", io.NopCloser(strings.NewReader("")))
+		req.ContentLength = -1
+		if hasNonEmptyBody(req) {
+			t.Fatal("hasNonEmptyBody = true for empty chunked EOF body, want false")
+		}
+	})
+
+	t.Run("chunked non-EOF error preserved on body", func(t *testing.T) {
+		wantErr := errors.New("stream reset")
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/epics", failingReadCloser{err: wantErr})
+		req.ContentLength = -1
+		if !hasNonEmptyBody(req) {
+			t.Fatal("hasNonEmptyBody = false on non-EOF error, want true")
+		}
+		_, gotErr := io.ReadAll(req.Body)
+		if !errors.Is(gotErr, wantErr) {
+			t.Fatalf("read error = %v, want %v", gotErr, wantErr)
+		}
+	})
 }

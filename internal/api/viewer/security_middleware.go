@@ -3,6 +3,7 @@ package viewer
 import (
 	"bytes"
 	"crypto/subtle"
+	"errors"
 	"io"
 	"mime"
 	"net"
@@ -160,9 +161,13 @@ func hasNonEmptyBody(r *http.Request) bool {
 	}
 	// ContentLength < 0 (chunked/unknown): peek 1 byte and restore the body.
 	var buf [1]byte
-	n, _ := io.ReadFull(r.Body, buf[:])
+	n, readErr := io.ReadFull(r.Body, buf[:])
 	if n == 0 {
-		return false
+		if readErr == nil || errors.Is(readErr, io.EOF) {
+			return false
+		}
+		r.Body = errReadCloser{err: readErr, Closer: r.Body}
+		return true
 	}
 	r.Body = struct {
 		io.Reader
@@ -172,6 +177,15 @@ func hasNonEmptyBody(r *http.Request) bool {
 		Closer: r.Body,
 	}
 	return true
+}
+
+type errReadCloser struct {
+	err error
+	io.Closer
+}
+
+func (e errReadCloser) Read([]byte) (int, error) {
+	return 0, e.err
 }
 
 func isAllowedHost(rawHost, boundPort string) bool {

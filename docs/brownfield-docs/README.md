@@ -2,6 +2,7 @@
 
 > Part of the Shark Task Manager Brownfield Analysis
 > Generated: 2026-12-20T18:10:00-06:00
+> **Snapshot Note:** Captured against local `E41` branch commit `c2099442` (unmerged onto `main` at the time of Sprint `S005` delivery). Package/LOC counts and `E41`-specific routing/attestation notes reflect that snapshot rather than `main`.
 
 **Shark Task Manager** (`github.com/jwwelbor/shark-task-manager`) is a Go-based modular monolith CLI, local HTTP API, and embedded single-page web viewer for managing software engineering work across Epics, Features, Tasks, Bugs, Change-Cards, Tech-Debt, Ideas, Questions, and Sprints using route-based YAML workflows, work leases, multi-harness AI agent routing, and dual SQLite/Turso persistence. This fresh comprehensive brownfield documentation suite (41 documents across all 10 analysis areas, including 25 Mermaid diagrams) was verified directly from source code at commit `c2099442` under the **`modernize`** initiative posture.
 

@@ -8,7 +8,7 @@ name: CI
 
 on:
   push:
-    branches: ['*'] # Run on all branches
+    branches: ['**'] # Run on all branches (including slash-named branches)
   pull_request:
     branches: ['main'] # Also run on PRs to main
 
