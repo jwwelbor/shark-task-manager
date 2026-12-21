@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -142,15 +143,42 @@ func TestStartServer_ExactOriginCSRFAndContentType(t *testing.T) {
 
 	target := filepath.Join(root, "docs", "note.md")
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
-	require.NoError(t, os.WriteFile(target, []byte("old\n"), 0o644))
+	require.NoError(t, os.WriteFile(target, []byte("old\n"), 0o640))
 	editOK := doSecurityRequest(t, client, http.MethodPut, baseURL+"/api/v1/edit/file", `{"path":"docs/note.md","content":"new\n"}`, map[string]string{"Origin": baseURL, "Content-Type": "application/json", "X-Shark-Token": token})
 	assert.Equal(t, http.StatusOK, editOK)
 	updated, err := os.ReadFile(target)
 	require.NoError(t, err)
 	assert.Equal(t, "new\n", string(updated))
-	info, err := os.Stat(target)
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(target)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o640), info.Mode().Perm(), "atomic edit must preserve existing file mode")
+	}
+	assert.Equal(t, http.StatusNoContent, doSecurityRequest(t, client, http.MethodOptions, baseURL+"/api/v1/edit/file", "", map[string]string{"Origin": baseURL}))
+	assert.Equal(t, http.StatusForbidden, doSecurityRequest(t, client, http.MethodOptions, baseURL+"/api/v1/edit/file", "", map[string]string{"Origin": "http://localhost:3000"}))
+}
+
+func TestStartServer_HealthRedactsDatabaseErrors(t *testing.T) {
+	sqlDB, err := db.InitDB(":memory:")
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm(), "atomic edit must preserve existing file mode")
+	repoDB := repository.NewDB(sqlDB)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- StartServer(ctx, Options{Listener: ln, DB: repoDB, Ready: ready}) }()
+	<-ready
+	require.NoError(t, repoDB.Close())
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + ln.Addr().String() + "/health") //nolint:noctx
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Equal(t, "Database unavailable", string(body))
+	cancel()
+	require.NoError(t, <-done)
 }
 
 func TestStartServer_OversizedBodiesReturn413(t *testing.T) {
@@ -183,6 +211,8 @@ func TestServerSecurityDefaults(t *testing.T) {
 		require.NoError(t, splitErr)
 		assert.Equal(t, "127.0.0.1", host)
 		assert.Equal(t, "8080", port)
+	} else {
+		t.Logf("default bind port 8080 unavailable in this environment: %v", err)
 	}
 
 	srv := newHTTPServer(http.NewServeMux(), "8080")

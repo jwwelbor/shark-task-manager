@@ -152,32 +152,76 @@ func TestFileScope_GetFile(t *testing.T) {
 		name       string
 		path       string
 		wantStatus int
+		skipSeed   bool
 	}{
-		{"deny git config", ".git/config", http.StatusForbidden},
-		{"deny shark dir", ".shark/state.json", http.StatusForbidden},
-		{"deny env", ".env", http.StatusForbidden},
-		{"deny env local", ".env.local", http.StatusForbidden},
-		{"deny db", "shark-tasks.db", http.StatusForbidden},
-		{"deny db wal", "shark-tasks.db-wal", http.StatusForbidden},
-		{"deny db journal", "shark-tasks.db-journal", http.StatusForbidden},
-		{"deny outside root missing", "../nonexistent-outside-s005.md", http.StatusForbidden},
-		{"deny sharkconfig", ".sharkconfig.json", http.StatusForbidden},
-		{"deny key", "certs/server.key", http.StatusForbidden},
-		{"deny pem", "certs/ca.pem", http.StatusForbidden},
-		{"allow markdown", "docs/plan/test.md", http.StatusOK},
-		{"allow json", "docs/plan/data.json", http.StatusOK},
-		{"allow mermaid", "docs/plan/flow.mmd", http.StatusOK},
-		{"allow svg", "docs/plan/diagram.svg", http.StatusOK},
-		{"allow go source", "main.go", http.StatusOK},
+		{"deny git config", ".git/config", http.StatusForbidden, false},
+		{"deny shark dir", ".shark/state.json", http.StatusForbidden, false},
+		{"deny env", ".env", http.StatusForbidden, false},
+		{"deny env local", ".env.local", http.StatusForbidden, false},
+		{"deny db", "shark-tasks.db", http.StatusForbidden, false},
+		{"deny db wal", "shark-tasks.db-wal", http.StatusForbidden, false},
+		{"deny db journal", "shark-tasks.db-journal", http.StatusForbidden, false},
+		{"deny sqlite journal", "copy.sqlite-journal", http.StatusForbidden, false},
+		{"deny sqlite3 wal", "copy.sqlite3-wal", http.StatusForbidden, false},
+		{"deny outside root missing", "../nonexistent-outside-s005.md", http.StatusForbidden, true},
+		{"deny sharkconfig", ".sharkconfig.json", http.StatusForbidden, false},
+		{"deny key", "certs/server.key", http.StatusForbidden, false},
+		{"deny pem", "certs/ca.pem", http.StatusForbidden, false},
+		{"allow markdown", "docs/plan/test.md", http.StatusOK, false},
+		{"allow json", "docs/plan/data.json", http.StatusOK, false},
+		{"allow mermaid", "docs/plan/flow.mmd", http.StatusOK, false},
+		{"allow svg", "docs/plan/diagram.svg", http.StatusOK, false},
+		{"allow go source", "main.go", http.StatusOK, false},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			writeScopeFixtureFile(t, root, tc.path, "content\n")
+			if tc.skipSeed {
+				_, statErr := os.Stat(filepath.Join(root, tc.path))
+				require.True(t, os.IsNotExist(statErr), "missing outside-root path must not exist")
+			} else {
+				writeScopeFixtureFile(t, root, tc.path, "content\n")
+			}
 			rec := getViewerFile(h, tc.path)
 			assert.Equal(t, tc.wantStatus, rec.Code, "path=%s body=%s", tc.path, rec.Body.String())
 		})
 	}
+}
+
+func TestFileScope_MissingOutsideFolderAndDeniedSymlinks(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeScopeFixtureFile(t, root, ".env", "SECRET=1\n")
+	writeScopeFixtureFile(t, outside, "ext.md", "external\n")
+	require.NoError(t, os.Symlink(filepath.Join(outside, "ext.md"), filepath.Join(root, "escape-link.md")))
+	require.NoError(t, os.Symlink(filepath.Join(root, ".env"), filepath.Join(root, "env-link.md")))
+
+	h := newRealViewerHandler(t, root, nil)
+	rec := getViewerFolder(h, "../nonexistent-folder-s005")
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	listRec := getViewerFolder(h, ".")
+	require.Equal(t, http.StatusOK, listRec.Code)
+	var resp services.FolderFilesResponse
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &resp))
+	for _, e := range resp.Entries {
+		assert.NotEqual(t, "escape-link.md", e.Name)
+		assert.NotEqual(t, "env-link.md", e.Name)
+	}
+}
+
+func TestFileScope_SymlinkedRootAllowsCanonicalAbsDBPath(t *testing.T) {
+	realRoot := t.TempDir()
+	linkParent := t.TempDir()
+	linkRoot := filepath.Join(linkParent, "link-root")
+	require.NoError(t, os.Symlink(realRoot, linkRoot))
+	writeScopeFixtureFile(t, realRoot, "docs/ok.md", "# ok\n")
+	canonFile, err := filepath.EvalSymlinks(filepath.Join(realRoot, "docs/ok.md"))
+	require.NoError(t, err)
+	task := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E01-F01-002", FilePath: &canonFile}}
+	h := newRealViewerHandler(t, linkRoot, task)
+	rec := getViewerFile(h, "T-E01-F01-002")
+	assert.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
 }
 
 // TestFileScope_FolderFiles verifies TD-286 AC3 through ViewerHandler.FolderFiles + real ViewerService.

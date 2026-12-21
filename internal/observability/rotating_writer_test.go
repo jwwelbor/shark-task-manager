@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,11 @@ func TestRotatingFileWriter_RotatesAndCapsBackups(t *testing.T) {
 	w, err := newRotatingFileWriter(path, 10, 3)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, w.Close()) })
+	if runtime.GOOS != "windows" {
+		info, statErr := os.Stat(path)
+		require.NoError(t, statErr)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 
 	for i := 1; i <= 5; i++ {
 		_, err := w.Write([]byte(fmt.Sprintf("entry-%d!\n", i)))

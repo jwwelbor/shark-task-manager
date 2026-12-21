@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
@@ -14,12 +15,21 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
-	"path/filepath"
 )
 
 func TestExtractExitCodeUsesDatabaseFailureMarker(t *testing.T) {
 	err := fmt.Errorf("lookup failed: %w", repoerr.ErrDatabaseFailure)
 	require.Equal(t, 2, extractExitCode(err, 1), "repository database failures use exit code 2")
+}
+
+func saveAndRestoreDBFlag(t *testing.T) {
+	t.Helper()
+	dbFlag := cli.RootCmd.PersistentFlags().Lookup("db")
+	origVal, origChanged := dbFlag.Value.String(), dbFlag.Changed
+	t.Cleanup(func() {
+		_ = dbFlag.Value.Set(origVal) // Restoring original default flag value in cleanup.
+		dbFlag.Changed = origChanged
+	})
 }
 
 func TestRunCLI_ErrorPathRunsExecuteCleanup(t *testing.T) {
@@ -53,6 +63,7 @@ func TestRunCLI_ErrorPathRunsExecuteCleanup(t *testing.T) {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	saveAndRestoreDBFlag(t)
 	cli.RootCmd.AddCommand(failingCmd)
 	cli.RootCmd.SetArgs([]string{"--db", dbPath, "td287-fail-test"})
 	t.Cleanup(func() {

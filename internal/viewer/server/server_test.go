@@ -306,7 +306,11 @@ func assertMutationRouteWithoutToken(t *testing.T, client *http.Client, method, 
 	if err != nil {
 		t.Fatalf("mutation route test: unauthenticated %s failed: %v", method, err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf("mutation route test: close response body failed: %v", closeErr)
+		}
+	}()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("mutation route test: expected 403 without CSRF token for %s, got %d", method, resp.StatusCode)
 	}

@@ -106,6 +106,7 @@ func TestViewerHTML_AllMutatingFetchesAttachCSRFToken(t *testing.T) {
 	metaFn := extractJSFunction(t, content, "function getSharkCSRFToken()")
 	assert.Contains(t, metaFn, `meta[name="shark-csrf-token"]`)
 
+	assert.GreaterOrEqual(t, strings.Count(content, "headers: mutationHeaders("), 6, "all 6 mutating fetch calls must pass headers: mutationHeaders(...)")
 	for _, name := range []string{
 		"function apiPatchViewerEntity(",
 		"function apiTransitionViewerEntity(",
@@ -115,6 +116,6 @@ func TestViewerHTML_AllMutatingFetchesAttachCSRFToken(t *testing.T) {
 		"function saveEdit(",
 	} {
 		fn := extractJSFunction(t, content, name)
-		assert.Contains(t, fn, "mutationHeaders(", "%s must attach CSRF headers via mutationHeaders", name)
+		assert.Contains(t, fn, "headers: mutationHeaders(", "%s must pass CSRF headers via mutationHeaders", name)
 	}
 }

@@ -48,7 +48,7 @@ func resolveReadTarget(projectRoot, filePath, op string, rejectAbs bool, authTok
 		absPath = filepath.Join(absRoot, filePath)
 	}
 	denied := resolveDeniedPaths(absRoot, rootCanon, authTokenFile)
-	if err := checkPreflightReadScope(absRoot, absPath, denied); err != nil {
+	if err := checkPreflightReadScope(absRoot, rootCanon, absPath, denied); err != nil {
 		return "", "", false, err
 	}
 	targetCanon, err := filepath.EvalSymlinks(absPath)
@@ -65,12 +65,18 @@ func resolveReadTarget(projectRoot, filePath, op string, rejectAbs bool, authTok
 	return targetCanon, relPath, true, nil
 }
 
-func checkPreflightReadScope(absRoot, absPath string, denied []string) error {
+func checkPreflightReadScope(absRoot, rootCanon, absPath string, denied []string) error {
 	cleanAbs := filepath.Clean(absPath)
-	if !isContained(absRoot, cleanAbs) {
+	baseRoot := ""
+	switch {
+	case isContained(absRoot, cleanAbs):
+		baseRoot = absRoot
+	case isContained(rootCanon, cleanAbs):
+		baseRoot = rootCanon
+	default:
 		return &SecurityError{Path: cleanAbs}
 	}
-	cleanRel, err := filepath.Rel(absRoot, cleanAbs)
+	cleanRel, err := filepath.Rel(baseRoot, cleanAbs)
 	if err != nil {
 		return &SecurityError{Path: cleanAbs}
 	}
@@ -187,7 +193,8 @@ func filterDeniedDirEntries(rootCanon, dirCanon, relDir string, entries []os.Dir
 func isSymlinkToDeniedPath(rootCanon, entryAbs string, denied []string) bool {
 	targetCanon, err := filepath.EvalSymlinks(entryAbs)
 	if err != nil {
-		return false
+		// Dangling ENOENT symlinks have no target; permission/loop errors fail closed.
+		return !os.IsNotExist(err)
 	}
 	if !isContained(rootCanon, targetCanon) {
 		return true

@@ -322,23 +322,25 @@ func TestClaim_ForceClaim(t *testing.T) {
 	require.Equal(t, "2.1.0", first.HarnessVersion)
 	require.Equal(t, "opus", first.HarnessModel)
 
-	// ForceClaim on a live lease atomically replaces owner/session and clears stale fields.
+	// ForceClaim on a live lease atomically replaces owner/session, updates provided fields, and clears omitted fields.
 	stolen, err := repo.ForceClaim(ctx, &models.EntityClaim{
-		EntityType: "task",
-		EntityKey:  "E01-F01-020",
-		ClaimedBy:  "agent-2",
-		SessionID:  "sess-2",
-		Harness:    "codex",
+		EntityType:   "task",
+		EntityKey:    "E01-F01-020",
+		ClaimedBy:    "agent-2",
+		SessionID:    "sess-2",
+		Note:         "taken",
+		Harness:      "codex",
+		HarnessModel: "gpt-5",
 	})
 	require.NoError(t, err)
 	require.Equal(t, first.ID, stolen.ID)
 	require.Equal(t, "agent-2", stolen.ClaimedBy)
 	require.Equal(t, "sess-2", stolen.SessionID)
 	require.Equal(t, "codex", stolen.Harness)
+	require.Equal(t, "taken", stolen.Note)
+	require.Equal(t, "gpt-5", stolen.HarnessModel)
 	require.Nil(t, stolen.Progress)
-	require.Equal(t, "", stolen.Note)
 	require.Equal(t, "", stolen.HarnessVersion)
-	require.Equal(t, "", stolen.HarnessModel)
 
 	got, err := repo.Get(ctx, "task", "E01-F01-020")
 	require.NoError(t, err)
@@ -370,6 +372,19 @@ func TestClaim_LegacyHeartbeatFormatConsistentAcrossTTLChecks(t *testing.T) {
 	renewed, err := repo.Renew(ctx, "task", "E01-F01-021", "sess-abc", nil, "alive", 10*time.Minute)
 	require.NoError(t, err)
 	require.True(t, renewed)
+
+	legacyExpired := time.Now().UTC().Add(-1 * time.Hour).Format("2006-01-02 15:04:05.999999 -0700 MST")
+	_, err = db.ExecContext(ctx, `UPDATE entity_claims SET last_heartbeat = ? WHERE entity_key = ?`, legacyExpired, "E01-F01-021")
+	require.NoError(t, err)
+	tx2, err := db.BeginTx()
+	require.NoError(t, err)
+	okExpired, err := repo.VerifySessionWithTx(ctx, tx2, "task", "E01-F01-021", "sess-abc", 10*time.Minute)
+	require.NoError(t, err)
+	require.False(t, okExpired)
+	require.NoError(t, tx2.Rollback())
+	renewedExpired, err := repo.Renew(ctx, "task", "E01-F01-021", "sess-abc", nil, "late", 10*time.Minute)
+	require.NoError(t, err)
+	require.False(t, renewedExpired)
 }
 
 func TestClaim_List(t *testing.T) {

@@ -276,6 +276,18 @@ var overrideEnvCases = []struct {
 		initial:  config.ObservabilityConfig{OTLPInsecure: false},
 		expected: config.ObservabilityConfig{OTLPInsecure: true},
 	},
+	{
+		name:     "SHARK_OTEL_INSECURE false disables insecure OTLP override",
+		envVars:  map[string]string{"SHARK_OTEL_INSECURE": "false"},
+		initial:  config.ObservabilityConfig{OTLPInsecure: true},
+		expected: config.ObservabilityConfig{OTLPInsecure: false},
+	},
+	{
+		name:     "invalid SHARK_OTEL_INSECURE keeps existing value",
+		envVars:  map[string]string{"SHARK_OTEL_INSECURE": "notabool"},
+		initial:  config.ObservabilityConfig{OTLPInsecure: true},
+		expected: config.ObservabilityConfig{OTLPInsecure: true},
+	},
 }
 
 func TestBuildResource_DefaultServiceName(t *testing.T) {
@@ -378,20 +390,18 @@ func TestOTLPExporters_RemoteTLSEndpointInitializes(t *testing.T) {
 		Exporter:       "otlp",
 		OTLPEndpoint:   "otel.example.com:4317",
 	}
-	_, traceEndpoint, traceInsecure := otlpTraceGRPCOptions(cfg)
+	traceEndpoint, traceInsecure := resolveOTLPGRPCConfig(cfg)
 	assert.Equal(t, "otel.example.com:4317", traceEndpoint)
-	assert.False(t, traceInsecure, "remote trace exporter must default to TLS")
-
-	_, metricEndpoint, metricInsecure := otlpMetricGRPCOptions(cfg)
-	assert.Equal(t, "otel.example.com:4317", metricEndpoint)
-	assert.False(t, metricInsecure, "remote metric exporter must default to TLS")
+	assert.False(t, traceInsecure, "remote OTLP must default to TLS")
+	assert.Len(t, otlpTraceGRPCOptions(cfg), 1, "remote trace options must omit WithInsecure")
+	assert.Len(t, otlpMetricGRPCOptions(cfg), 1, "remote metric options must omit WithInsecure")
 
 	optIn := cfg
 	optIn.OTLPInsecure = true
-	_, _, traceOptIn := otlpTraceGRPCOptions(optIn)
-	_, _, metricOptIn := otlpMetricGRPCOptions(optIn)
-	assert.True(t, traceOptIn)
-	assert.True(t, metricOptIn)
+	_, optInInsecure := resolveOTLPGRPCConfig(optIn)
+	assert.True(t, optInInsecure)
+	assert.Len(t, otlpTraceGRPCOptions(optIn), 2, "opt-in trace options must include WithInsecure")
+	assert.Len(t, otlpMetricGRPCOptions(optIn), 2, "opt-in metric options must include WithInsecure")
 
 	res, err := buildResource(cfg)
 	require.NoError(t, err)

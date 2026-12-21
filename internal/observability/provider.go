@@ -219,34 +219,35 @@ func shouldUseInsecureOTLP(cfg config.ObservabilityConfig, endpoint string) bool
 	return cfg.OTLPInsecure || isLoopbackEndpoint(endpoint)
 }
 
-func otlpTraceGRPCOptions(cfg config.ObservabilityConfig) ([]otlptracegrpc.Option, string, bool) {
-	endpoint := resolveOTLPEndpoint(cfg.OTLPEndpoint)
-	insecure := shouldUseInsecureOTLP(cfg, endpoint)
+func resolveOTLPGRPCConfig(cfg config.ObservabilityConfig) (endpoint string, insecure bool) {
+	endpoint = resolveOTLPEndpoint(cfg.OTLPEndpoint)
+	return endpoint, shouldUseInsecureOTLP(cfg, endpoint)
+}
+
+func otlpTraceGRPCOptions(cfg config.ObservabilityConfig) []otlptracegrpc.Option {
+	endpoint, insecure := resolveOTLPGRPCConfig(cfg)
 	opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
 	if insecure {
 		opts = append(opts, otlptracegrpc.WithInsecure())
 	}
-	return opts, endpoint, insecure
+	return opts
 }
 
-func otlpMetricGRPCOptions(cfg config.ObservabilityConfig) ([]otlpmetricgrpc.Option, string, bool) {
-	endpoint := resolveOTLPEndpoint(cfg.OTLPEndpoint)
-	insecure := shouldUseInsecureOTLP(cfg, endpoint)
+func otlpMetricGRPCOptions(cfg config.ObservabilityConfig) []otlpmetricgrpc.Option {
+	endpoint, insecure := resolveOTLPGRPCConfig(cfg)
 	opts := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(endpoint)}
 	if insecure {
 		opts = append(opts, otlpmetricgrpc.WithInsecure())
 	}
-	return opts, endpoint, insecure
+	return opts
 }
 
 func newOTLPTraceExporter(cfg config.ObservabilityConfig) (sdktrace.SpanExporter, error) {
-	opts, _, _ := otlpTraceGRPCOptions(cfg)
-	return otlptracegrpc.New(context.Background(), opts...)
+	return otlptracegrpc.New(context.Background(), otlpTraceGRPCOptions(cfg)...)
 }
 
 func newOTLPMetricExporter(cfg config.ObservabilityConfig) (sdkmetric.Exporter, error) {
-	opts, _, _ := otlpMetricGRPCOptions(cfg)
-	return otlpmetricgrpc.New(context.Background(), opts...)
+	return otlpmetricgrpc.New(context.Background(), otlpMetricGRPCOptions(cfg)...)
 }
 
 func buildTracerProvider(cfg config.ObservabilityConfig, res *resource.Resource, projectRoot string) (*sdktrace.TracerProvider, error) {

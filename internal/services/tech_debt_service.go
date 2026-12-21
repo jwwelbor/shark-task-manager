@@ -256,14 +256,7 @@ func (s *TechDebtService) reuseTechDebtDocument(filePath string, expected []byte
 		return fmt.Errorf("tech-debt file collision at %q: existing path is not a regular file", filePath)
 	}
 
-	content, err := os.ReadFile(fullPath)
-	if err != nil {
-		return fmt.Errorf("failed to read existing tech-debt file %q: %w", filePath, err)
-	}
-	if !bytes.Equal(content, expected) {
-		return fmt.Errorf("tech-debt file collision at %q: --force only reuses a document with exactly matching content", filePath)
-	}
-	return nil
+	return s.compareTechDebtDocument(filePath, expected)
 }
 
 func (s *TechDebtService) compareTechDebtDocument(filePath string, expected []byte) error {

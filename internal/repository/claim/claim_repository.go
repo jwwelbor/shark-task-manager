@@ -94,7 +94,7 @@ func (r *Repository) ForceClaim(ctx context.Context, c *models.EntityClaim) (*mo
 			harness_model = excluded.harness_model
 		RETURNING id, entity_type, entity_key, claimed_by, session_id, claimed_at, last_heartbeat, progress, note, harness, harness_version, harness_model
 	`
-	claim, err := r.scanOne(r.db.QueryRowContext(ctx, q, c.EntityType, c.EntityKey, c.ClaimedBy, c.SessionID, c.Progress, nullString(c.Note),
+	claim, err := scanRow(r.db.QueryRowContext(ctx, q, c.EntityType, c.EntityKey, c.ClaimedBy, c.SessionID, c.Progress, nullString(c.Note),
 		nullString(c.Harness), nullString(c.HarnessVersion), nullString(c.HarnessModel)))
 	if err != nil {
 		return nil, fmt.Errorf("force claim %s/%s: %w", c.EntityType, c.EntityKey, err)

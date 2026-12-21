@@ -199,12 +199,12 @@ func TestSprintService_CloseSprintWithCarryover_AppendsToExistingPlanningSprint(
 	f.seedAcceptedReview(t, s1.ID)
 
 	pos1 := 1
-	_, _, err := f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S002", EntityKey: "T-E01-F01-001", Position: &pos1})
+	a1, _, err := f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S002", EntityKey: "T-E01-F01-001", Position: &pos1})
 	require.NoError(t, err)
-	_, _, err = f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-002", Position: &pos1})
+	a2, _, err := f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-002", Position: &pos1})
 	require.NoError(t, err)
 	pos2 := 2
-	_, _, err = f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-003", Position: &pos2})
+	a3, _, err := f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-003", Position: &pos2})
 	require.NoError(t, err)
 
 	res, err := f.svc.CloseSprintWithCarryover(ctx, "S001", CarryoverNext)
@@ -215,9 +215,17 @@ func TestSprintService_CloseSprintWithCarryover_AppendsToExistingPlanningSprint(
 	ordered, err := f.repo.ListOrderedAssignments(ctx, s2.ID)
 	require.NoError(t, err)
 	require.Len(t, ordered, 3)
-	assert.Equal(t, 1, *ordered[0].SprintOrder)
-	assert.Equal(t, 2, *ordered[1].SprintOrder)
-	assert.Equal(t, 3, *ordered[2].SprintOrder)
+	for i, want := range []int64{a1.EntityID, a2.EntityID, a3.EntityID} {
+		require.NotNil(t, ordered[i].SprintOrder)
+		assert.Equal(t, i+1, *ordered[i].SprintOrder)
+		assert.Equal(t, want, ordered[i].EntityID)
+	}
+}
+
+type staticAdmissionReader struct{ evidence *SprintAdmissionEvidence }
+
+func (r staticAdmissionReader) ReadSprintAdmissionEvidence(context.Context) (*SprintAdmissionEvidence, error) {
+	return r.evidence, nil
 }
 
 func TestSprintService_AddEntityToSprint_OverrideRollsBackOnShiftFailure(t *testing.T) {
@@ -227,9 +235,15 @@ func TestSprintService_AddEntityToSprint_OverrideRollsBackOnShiftFailure(t *test
 	f.seedTasks(t, "T-E01-F01-001", "T-E01-F01-002")
 
 	pos1 := 1
-	_, _, err := f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-001", Position: &pos1})
+	a1, _, err := f.svc.AddEntityToSprint(ctx, AddEntityInput{SprintKey: "S001", EntityKey: "T-E01-F01-001", Position: &pos1})
 	require.NoError(t, err)
 
+	f.svc.SetAdmissionService(NewSprintAdmissionService(staticAdmissionReader{
+		evidence: &SprintAdmissionEvidence{
+			PortfolioEpicKey: "E99",
+			Candidates:       map[string]SprintAdmissionCandidate{"T-E01-F01-002": {Key: "T-E01-F01-002", EpicKey: "E01"}},
+		},
+	}))
 	_, err = f.db.ExecContext(ctx, `
 		CREATE TRIGGER fail_shift_ovr BEFORE UPDATE OF sprint_order ON sprint_assignments
 		WHEN NEW.sprint_order = 2
@@ -239,7 +253,7 @@ func TestSprintService_AddEntityToSprint_OverrideRollsBackOnShiftFailure(t *test
 	require.NoError(t, err)
 
 	_, _, err = f.svc.AddEntityToSprint(ctx, AddEntityInput{
-		SprintKey: "S001", EntityKey: "T-E01-F01-002", Position: &pos1, OverrideReason: "urgent override",
+		SprintKey: "S001", EntityKey: "T-E01-F01-002", Position: &pos1, OverrideReason: "urgent sprint priority override reason",
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected override shift failure")
@@ -247,4 +261,19 @@ func TestSprintService_AddEntityToSprint_OverrideRollsBackOnShiftFailure(t *test
 	ordered, err := f.repo.ListOrderedAssignments(ctx, s.ID)
 	require.NoError(t, err)
 	require.Len(t, ordered, 1)
+	assert.Equal(t, a1.ID, ordered[0].ID)
+	require.NotNil(t, ordered[0].SprintOrder)
+	assert.Equal(t, 1, *ordered[0].SprintOrder)
+
+	var overrideCount int
+	require.NoError(t, f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sprint_admission_overrides`).Scan(&overrideCount))
+	assert.Equal(t, 0, overrideCount)
+}
+
+func TestSprintRepository_GetLatestGoalReviewTx_NilTxReturnsError(t *testing.T) {
+	f := newSprintTxFixture(t)
+	s := f.seedSprint(t, "S001", "active")
+	review, err := f.repo.GetLatestGoalReviewTx(context.Background(), nil, s.ID)
+	require.Error(t, err)
+	assert.Nil(t, review)
 }

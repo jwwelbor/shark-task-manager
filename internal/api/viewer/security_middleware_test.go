@@ -223,7 +223,7 @@ func TestWithAPISecurity_EmptyTokenAndCrossSiteWithOrigin(t *testing.T) {
 	t.Run("cross-site fetch metadata blocks even with allowed origin", func(t *testing.T) {
 		runAPISecurityCase(t, allowed, "secret-session-token", apiSecurityCase{
 			name:      "cross-site with allowed origin",
-			method:    http.MethodPost,
+			method:    http.MethodGet,
 			origin:    "http://127.0.0.1:8080",
 			fetchSite: "cross-site",
 			wantCode:  http.StatusForbidden,

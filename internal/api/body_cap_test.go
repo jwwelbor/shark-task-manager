@@ -22,52 +22,47 @@ func exactLimitJSONPayload() []byte {
 	return append(append([]byte(prefix), bytes.Repeat([]byte("a"), pad)...), []byte(suffix)...)
 }
 
-func TestCoreHandlers_RejectOversizedBodyWith413(t *testing.T) {
-	payload := oversizedJSONPayload()
+func assertOversized413(t *testing.T, handler http.HandlerFunc, target string, called *bool) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	handler(rec, httptest.NewRequest(http.MethodPost, target, bytes.NewReader(oversizedJSONPayload())))
+	if rec.Code != http.StatusRequestEntityTooLarge || *called {
+		t.Fatalf("status=%d called=%v, want 413 and called=false", rec.Code, *called)
+	}
+}
 
+func TestCoreHandlers_RejectOversizedBodyWith413(t *testing.T) {
 	t.Run("epic create", func(t *testing.T) {
 		called := false
-		h := NewEpicHandler(&mockEpicService{
-			createEpicFn: func(context.Context, services.CreateEpicInput) (*models.Epic, error) {
-				called = true
-				return &models.Epic{}, nil
-			},
-		})
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/epics", bytes.NewReader(payload))
-		h.CreateEpic(rec, req)
-		if rec.Code != http.StatusRequestEntityTooLarge || called {
-			t.Fatalf("status=%d called=%v, want 413 and called=false", rec.Code, called)
-		}
+		h := NewEpicHandler(&mockEpicService{createEpicFn: func(context.Context, services.CreateEpicInput) (*models.Epic, error) {
+			called = true
+			return &models.Epic{}, nil
+		}})
+		assertOversized413(t, h.CreateEpic, "/api/v1/epics", &called)
 	})
-
 	t.Run("feature create", func(t *testing.T) {
-		h := NewFeatureHandler(&mockFeatureService{})
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/features", bytes.NewReader(payload))
-		h.CreateFeature(rec, req)
-		if rec.Code != http.StatusRequestEntityTooLarge {
-			t.Fatalf("status = %d, want 413", rec.Code)
-		}
+		called := false
+		h := NewFeatureHandler(&mockFeatureService{createFeatureFn: func(context.Context, services.CreateFeatureInput) (*models.Feature, error) {
+			called = true
+			return &models.Feature{}, nil
+		}})
+		assertOversized413(t, h.CreateFeature, "/api/v1/features", &called)
 	})
-
 	t.Run("task create", func(t *testing.T) {
-		h := NewTaskHandler(&mockTaskService{})
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/tasks", bytes.NewReader(payload))
-		h.CreateTask(rec, req)
-		if rec.Code != http.StatusRequestEntityTooLarge {
-			t.Fatalf("status = %d, want 413", rec.Code)
-		}
+		called := false
+		h := NewTaskHandler(&mockTaskService{createTaskFn: func(context.Context, services.CreateTaskInput) (*models.Task, bool, error) {
+			called = true
+			return &models.Task{}, false, nil
+		}})
+		assertOversized413(t, h.CreateTask, "/api/v1/tasks", &called)
 	})
-
 	t.Run("question create", func(t *testing.T) {
-		h := NewQuestionHandler(&mockQuestionService{})
+		mockSvc := &mockQuestionService{}
+		h := NewQuestionHandler(mockSvc)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/questions", bytes.NewReader(payload))
-		h.CreateQuestion(rec, req)
-		if rec.Code != http.StatusRequestEntityTooLarge {
-			t.Fatalf("status = %d, want 413", rec.Code)
+		h.CreateQuestion(rec, httptest.NewRequest(http.MethodPost, "/api/v1/questions", bytes.NewReader(oversizedJSONPayload())))
+		if rec.Code != http.StatusRequestEntityTooLarge || mockSvc.createCalls != 0 {
+			t.Fatalf("status=%d createCalls=%d, want 413 and 0", rec.Code, mockSvc.createCalls)
 		}
 	})
 }
@@ -91,16 +86,18 @@ func TestEpicHandler_BodyCapBoundaryAndUpdate(t *testing.T) {
 	})
 
 	t.Run("epic exact 2MiB accepted", func(t *testing.T) {
+		called := false
 		h := NewEpicHandler(&mockEpicService{
 			createEpicFn: func(context.Context, services.CreateEpicInput) (*models.Epic, error) {
+				called = true
 				return &models.Epic{BaseEntity: models.BaseEntity{Key: "E01"}}, nil
 			},
 		})
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/epics", bytes.NewReader(exactLimitJSONPayload()))
 		h.CreateEpic(rec, req)
-		if rec.Code == http.StatusRequestEntityTooLarge {
-			t.Fatalf("exact %d-byte body unexpectedly returned 413", MaxRequestBodyBytes)
+		if rec.Code != http.StatusCreated || !called {
+			t.Fatalf("exact %d-byte body: status=%d called=%v, want 201 and called=true", MaxRequestBodyBytes, rec.Code, called)
 		}
 	})
 }

@@ -132,6 +132,8 @@ func writeAtomicFile(targetCanon, content string) error {
 	mode := os.FileMode(0o644)
 	if info, statErr := os.Stat(targetCanon); statErr == nil {
 		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("edit service: failed to stat %q: %w", targetCanon, statErr)
 	}
 	tmpFile, err := os.CreateTemp(dir, base+".*.tmp")
 	if err != nil {
