@@ -174,8 +174,10 @@ func requireEffortLaunchArguments(t *testing.T, a b119Attempt, options []string)
 	}
 	require.NotContains(t, options, forbidFlag)
 	matches := 0
-	for i := 0; i < len(options)-1; i++ {
-		if options[i] == wantFlag && options[i+1] == wantVal {
+	for i := 0; i < len(options); i++ {
+		if options[i] == wantFlag {
+			require.Less(t, i+1, len(options), "missing value for %s in %v", wantFlag, options)
+			require.Equal(t, wantVal, options[i+1], "unexpected value for %s in %v", wantFlag, options)
 			matches++
 		}
 	}

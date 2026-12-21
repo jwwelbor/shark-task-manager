@@ -32,7 +32,7 @@ type Options struct {
 // choose between a local SQLite backend and a Turso cloud backend.
 //
 // It honours the following settings in the database section of .sharkconfig.json:
-//   - backend: "sqlite" | "local" | "" → local SQLite via db.InitDB
+//   - backend: "sqlite" | "local" | "" → local SQLite via db.InitImmediateDB
 //   - backend: "turso"                 → Turso cloud via the driver registry
 //   - skip_migrations: true            → uses db.ApplySchemaIfNeeded (fast path)
 //   - auth_token_file                  → loaded via db.LoadAuthToken
@@ -192,6 +192,12 @@ func initTurso(ctx context.Context, dbConfig db.DatabaseConfig) (*repository.DB,
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize Turso database: %w", err)
 	}
+	initialized := false
+	defer func() {
+		if !initialized {
+			_ = database.Close() // best-effort cleanup; return init error
+		}
+	}()
 
 	tursoDriver, ok := database.(*db.TursoDriver)
 	if !ok {
@@ -206,6 +212,7 @@ func initTurso(ctx context.Context, dbConfig db.DatabaseConfig) (*repository.DB,
 	if err := applyTursoSchema(sqlDB, dbConfig.SkipMigrations); err != nil {
 		return nil, err
 	}
+	initialized = true
 	return repository.NewDB(sqlDB), nil
 }
 

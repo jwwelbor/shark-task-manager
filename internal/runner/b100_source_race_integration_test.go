@@ -64,15 +64,17 @@ func newB100RaceFixture(t *testing.T, enabled bool) b100RaceFixture {
 	return b100RaceFixture{raw: raw, tasks: tasks, entity: entity, wf: wf, task: task}
 }
 
-func assertB100NoHistoryOrGuard(t *testing.T, raw *sql.DB, taskID int64) {
+func assertB100NoHistoryOrGuard(t *testing.T, raw *sql.DB, _ int64) {
 	t.Helper()
 	var count int
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", taskID).Scan(&count))
-	require.Zero(t, count)
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&count))
-	require.Zero(t, count)
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
-	require.Zero(t, count)
+	for _, query := range []string{
+		"SELECT COUNT(*) FROM entity_history",
+		"SELECT COUNT(*) FROM task_history",
+		"SELECT COUNT(*) FROM advance_guard_consumptions",
+	} {
+		require.NoError(t, raw.QueryRow(query).Scan(&count))
+		require.Zero(t, count, query)
+	}
 }
 
 func b100AdvanceSourceRace(t *testing.T, enabled, aggregate bool) {
@@ -184,23 +186,10 @@ func TestB100CascadeRejectsCompetingParkingThroughTaskService(t *testing.T) {
 
 func b100CascadeSourceRace(t *testing.T, enabled bool) {
 	t.Helper()
-	ctx := context.Background()
-	wf := workflow.NewService(b117WorkflowRoot(t, false))
-	raw := test.NewIsolatedTestDB(t)
-	db := repository.NewDB(raw)
-	epics, features, tasks := repository.NewEpicRepository(db), repository.NewFeatureRepository(db), repository.NewTaskRepository(db)
-	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E01", Title: "Epic"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
-	require.NoError(t, epics.Create(ctx, epic))
-	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E01-F01", Title: "Feature"}, EpicID: epic.ID, Status: models.FeatureStatusActive}
-	require.NoError(t, features.Create(ctx, feature))
-	task := &models.Task{BaseEntity: models.BaseEntity{Key: b117RunKey, Title: "Task"}, FeatureID: feature.ID, Status: "development", Priority: 5}
-	require.NoError(t, tasks.Create(ctx, task))
-	entity := services.NewEntityService(wf)
-	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
-	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
-	adapter := &b100InterleavedTask{TaskService: services.NewTaskService(tasks, entity, nil), db: raw}
+	fx := newB100RaceFixture(t, enabled)
+	adapter := &b100InterleavedTask{TaskService: services.NewTaskService(fx.tasks, fx.entity, nil), db: fx.raw}
 	deps := b099Deps(adapter, b099Actions(map[string]string{"development": config.ActionCascade}))
-	deps.WorkflowSvc = wf
+	deps.WorkflowSvc = fx.wf
 	deps.ChildrenSvc = b100Children{state: services.CascadeChildrenState{TotalChildren: 1}}
 	deps.RunChild = func(context.Context, string, string, RunOptions) (*RunResult, error) {
 		t.Fatal("terminal child must not dispatch")
@@ -208,22 +197,16 @@ func b100CascadeSourceRace(t *testing.T, enabled bool) {
 	}
 	ctrl, err := NewRunController(deps)
 	require.NoError(t, err)
-	result, err := ctrl.Run(ctx, b117RunKey, RunOptions{EntityType: "task", SessionID: "s"})
+	result, err := ctrl.Run(context.Background(), b117RunKey, RunOptions{EntityType: "task", SessionID: "s"})
 	require.NoError(t, err)
 	require.Equal(t, "failed", result.Outcome, "%+v", result)
 	require.Contains(t, result.Error, services.ErrAdvanceGuardStaleFromStatus.Error())
 	require.Equal(t, 1, adapter.calls)
 	require.Zero(t, result.StagesCompleted)
 	var status string
-	require.NoError(t, raw.QueryRow("SELECT status FROM tasks WHERE key=?", b117RunKey).Scan(&status))
+	require.NoError(t, fx.raw.QueryRow("SELECT status FROM tasks WHERE key=?", b117RunKey).Scan(&status))
 	require.Equal(t, "blocked", status)
-	var count int
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
-	require.Zero(t, count)
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", task.ID).Scan(&count))
-	require.Zero(t, count)
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
-	require.Zero(t, count)
+	assertB100NoHistoryOrGuard(t, fx.raw, fx.task.ID)
 }
 
 type b100LegacyInterleavedTask struct{ *b100InterleavedTask }
@@ -246,43 +229,24 @@ func TestB100LegacyFallbackRejectsCompetingParkingThroughTaskService(t *testing.
 
 func b100LegacyFallbackSourceRace(t *testing.T, enabled bool) {
 	t.Helper()
-	ctx := context.Background()
-	wf := workflow.NewService(b117WorkflowRoot(t, false))
-	raw := test.NewIsolatedTestDB(t)
-	db := repository.NewDB(raw)
-	epics, features, tasks := repository.NewEpicRepository(db), repository.NewFeatureRepository(db), repository.NewTaskRepository(db)
-	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E01", Title: "Epic"}, Status: models.EpicStatusActive, Priority: models.PriorityMedium}
-	require.NoError(t, epics.Create(ctx, epic))
-	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E01-F01", Title: "Feature"}, EpicID: epic.ID, Status: models.FeatureStatusActive}
-	require.NoError(t, features.Create(ctx, feature))
-	task := &models.Task{BaseEntity: models.BaseEntity{Key: b117RunKey, Title: "Task"}, FeatureID: feature.ID, Status: "development", Priority: 5}
-	require.NoError(t, tasks.Create(ctx, task))
-	entity := services.NewEntityService(wf)
-	entity.SetHistoryRepo(repository.NewEntityHistoryRepository(db))
-	entity.SetAdvanceGuard(config.AdvanceGuardConfig{Enabled: enabled}, repository.NewAdvanceGuardRepository(db))
-	interleaved := &b100InterleavedTask{TaskService: services.NewTaskService(tasks, entity, nil), db: raw}
+	fx := newB100RaceFixture(t, enabled)
+	interleaved := &b100InterleavedTask{TaskService: services.NewTaskService(fx.tasks, fx.entity, nil), db: fx.raw}
 	adapter := b100LegacyInterleavedTask{interleaved}
 	deps := b099Deps(adapter, b099Actions(map[string]string{"development": config.ActionSpawnAgent}))
-	deps.WorkflowSvc = wf
+	deps.WorkflowSvc = fx.wf
 	deps.Dispatchers = b099Dispatch(&DispatchResult{Stdout: "no outcome"}, nil)
 	ctrl, err := NewRunController(deps)
 	require.NoError(t, err)
-	result, err := ctrl.Run(ctx, b117RunKey, RunOptions{EntityType: "task", SessionID: "s"})
+	result, err := ctrl.Run(context.Background(), b117RunKey, RunOptions{EntityType: "task", SessionID: "s"})
 	require.NoError(t, err)
 	require.Equal(t, "failed", result.Outcome, "%+v", result)
 	require.Contains(t, result.Error, services.ErrAdvanceGuardStaleFromStatus.Error())
 	require.Equal(t, 1, interleaved.calls)
 	require.Equal(t, 1, result.StagesCompleted, "the worker dispatch itself completed")
 	var status string
-	require.NoError(t, raw.QueryRow("SELECT status FROM tasks WHERE key=?", b117RunKey).Scan(&status))
+	require.NoError(t, fx.raw.QueryRow("SELECT status FROM tasks WHERE key=?", b117RunKey).Scan(&status))
 	require.Equal(t, "blocked", status)
-	var count int
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task.ID).Scan(&count))
-	require.Zero(t, count)
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", task.ID).Scan(&count))
-	require.Zero(t, count)
-	require.NoError(t, raw.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
-	require.Zero(t, count)
+	assertB100NoHistoryOrGuard(t, fx.raw, fx.task.ID)
 }
 
 type b100LegacyTransitioner struct{ EntityTransitioner }

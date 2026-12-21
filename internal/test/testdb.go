@@ -202,41 +202,13 @@ func SeedTestDataWithKeys(epicKey, featureKey string) (int64, int64) {
 	_, _ = database.Exec("DELETE FROM features WHERE key = ?", featureKey)
 	_, _ = database.Exec("DELETE FROM epics WHERE key = ?", epicKey)
 
-	// Create epic
-	result, err := database.Exec(`
+	epicID := mustInsertSeedRow(database, `
 		INSERT INTO epics (key, title, description, status, priority)
 		VALUES (?, 'Test Epic', 'Test epic', 'active', 'high')
-	`, epicKey)
-	if err != nil {
-		panic(fmt.Sprintf("Failed to insert epic with key %s: %v", epicKey, err))
-	}
-
-	epicID, err := result.LastInsertId()
-	if err != nil {
-		panic(fmt.Sprintf("Failed to get epic LastInsertId: %v", err))
-	}
-
-	if epicID == 0 {
-		panic("Failed to get valid epic ID after insert")
-	}
-
-	// Create feature
-	result, err = database.Exec(`
+	`, "epic", epicKey)
+	featureID := mustInsertSeedRow(database, `
 		INSERT INTO features (epic_id, key, title, slug, description, status)
 		VALUES (?, ?, 'Test Feature', 'test-feature', 'Test feature', 'active')
-	`, epicID, featureKey)
-	if err != nil {
-		panic(fmt.Sprintf("Failed to insert feature with key %s: %v", featureKey, err))
-	}
-
-	featureID, err := result.LastInsertId()
-	if err != nil {
-		panic(fmt.Sprintf("Failed to get feature LastInsertId: %v", err))
-	}
-
-	if featureID == 0 {
-		panic("Failed to get valid feature ID after insert")
-	}
-
+	`, "feature", epicID, featureKey)
 	return epicID, featureID
 }

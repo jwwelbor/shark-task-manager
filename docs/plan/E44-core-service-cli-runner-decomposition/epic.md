@@ -29,7 +29,7 @@ Decompose and consolidate the Go application core after `E43` (`depends_on E43`)
 ### Impact
 - Eliminates all remaining >1,000-LOC Go monoliths across `internal/services/`, `internal/cli/`, and `internal/sharkdata/`.
 - Removes `"unsafe"` from `internal/cli/` and makes all CLI handlers cleanly unit-testable in-process.
-- Eliminates triple-maintenance bugs across parent-reopen, task transitions, and custom workflows while preserving `make test-bench` contracts (`X-07`–`X-16`).
+- Eliminates triple-maintenance bugs across parent-reopen, task transitions, and custom workflows while preserving `make test-bench` contracts (`X-07`–`X-14`).
 
 ---
 

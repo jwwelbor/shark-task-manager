@@ -39,8 +39,8 @@ func (s *SQLiteDriver) Connect(ctx context.Context, dsn string) error {
 	}
 
 	// Configure SQLite for optimal performance
-	if err := s.configureSQLite(db); err != nil {
-		db.Close()
+	if err := configureSQLite(db); err != nil {
+		_ = db.Close() // best-effort cleanup; return configure error
 		return err
 	}
 
@@ -121,36 +121,6 @@ func (s *SQLiteDriver) GetSQLDB() (*sql.DB, error) {
 		return nil, sql.ErrConnDone
 	}
 	return s.db, nil
-}
-
-// configureSQLite sets SQLite PRAGMA settings for optimal operation
-func (s *SQLiteDriver) configureSQLite(db *sql.DB) error {
-	pragmas := []string{
-		"PRAGMA foreign_keys = ON;",       // Enable foreign key constraints
-		"PRAGMA journal_mode = WAL;",      // Use Write-Ahead Logging for better concurrency
-		"PRAGMA busy_timeout = 5000;",     // 5 second timeout for locks
-		"PRAGMA synchronous = NORMAL;",    // Balance safety and performance
-		"PRAGMA cache_size = -64000;",     // 64MB cache
-		"PRAGMA temp_store = MEMORY;",     // Store temp tables in memory
-		"PRAGMA mmap_size = 30000000000;", // Use memory-mapped I/O
-	}
-
-	for _, pragma := range pragmas {
-		if _, err := db.Exec(pragma); err != nil {
-			return err
-		}
-	}
-
-	// Verify foreign keys are enabled
-	var fkEnabled int
-	if err := db.QueryRow("PRAGMA foreign_keys;").Scan(&fkEnabled); err != nil {
-		return err
-	}
-	if fkEnabled != 1 {
-		return sql.ErrConnDone // Use existing error type
-	}
-
-	return nil
 }
 
 // Adapter types that wrap sql.* types to implement our interfaces
