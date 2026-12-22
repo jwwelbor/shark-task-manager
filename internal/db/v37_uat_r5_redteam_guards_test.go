@@ -2,7 +2,6 @@ package db
 
 import (
 	"database/sql"
-	"sort"
 	"strings"
 	"testing"
 
@@ -193,14 +192,7 @@ func checkR5StaleV36TaskHistoryFK(t *testing.T, fast bool) {
 	fresh := openRawTempSQLite(t)
 	require.NoError(t, ApplySchemaAndMigrations(fresh))
 	a, b := readSQLiteMasterEntries(t, d), readSQLiteMasterEntries(t, fresh)
-	keys := make([]string, 0, len(a))
-	for k := range a {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		assert.Equal(t, b[k], a[k], "sqlite_master mismatch on %s", k)
-	}
+	assert.Equal(t, b, a, "sqlite_master parity mismatch vs fresh v37")
 }
 
 func checkR5EpicsOnlyStatusCheck(t *testing.T) {

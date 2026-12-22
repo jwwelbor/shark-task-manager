@@ -115,8 +115,6 @@ func lookupAliasParentKey(ctx context.Context, exec dbconn.QueryExecutor, entity
 		return lookupEpicAliasKey(ctx, exec, raw)
 	case "feature":
 		return lookupFeatureAliasKey(ctx, exec, origKey, raw)
-	case "change":
-		return lookupChangeAliasKey(ctx, exec, raw)
 	case "bug", "question", "sprint", "tech_debt":
 		return lookupMiscSlugAliasKey(ctx, exec, entityType, raw)
 	default:
@@ -308,10 +306,6 @@ func lookupChangeSlugFallback(ctx context.Context, exec dbconn.QueryExecutor, ra
 		return "", false, nil
 	}
 	return "", false, nil
-}
-
-func lookupChangeAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
-	return lookupChangeParentKey(ctx, exec, raw)
 }
 
 func lookupMiscSlugAliasKey(ctx context.Context, exec dbconn.QueryExecutor, entityType, raw string) (string, bool, error) {

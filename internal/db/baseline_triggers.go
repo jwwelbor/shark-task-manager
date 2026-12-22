@@ -99,7 +99,8 @@ func entityKeyCascadePredicate(ent cascadeEntityDef) string {
 	base := "UPPER(entity_key) = UPPER(OLD.key) OR (COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(OLD.key || '-' || OLD.slug) AND NOT EXISTS (SELECT 1 FROM " + ent.table + " p2 WHERE UPPER(p2.key) = UPPER(entity_key)))"
 	switch ent.entityType {
 	case models.EntityTypeTask:
-		base += " OR (UPPER(OLD.key) LIKE 'T-%' AND (UPPER(entity_key) = UPPER(SUBSTR(OLD.key, 3)) OR (COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, 3) || '-' || OLD.slug))))"
+		base += " OR (UPPER(OLD.key) LIKE 'T-%' AND (UPPER(entity_key) = UPPER(SUBSTR(OLD.key, 3)) OR (COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, 3) || '-' || OLD.slug)))" +
+			" AND NOT EXISTS (SELECT 1 FROM tasks t2 WHERE UPPER(t2.key) = UPPER(entity_key) OR (COALESCE(t2.slug, '') != '' AND UPPER(t2.key || '-' || t2.slug) = UPPER(entity_key))))"
 	case models.EntityTypeFeature:
 		// AFTER DELETE runs after OLD is removed from features, so NOT EXISTS
 		// deletes shorthand F## / F##-slug only when no sibling epic shares it.

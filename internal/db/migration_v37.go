@@ -135,7 +135,7 @@ func ensureTaskHistoryV37(tx *sql.Tx) error {
 }
 
 func isValidTaskHistoryFK(from, tbl, onDelete string, to sql.NullString) bool {
-	return from == "task_id" &&
+	return strings.EqualFold(from, "task_id") &&
 		strings.EqualFold(tbl, "tasks") &&
 		(!to.Valid || strings.EqualFold(to.String, "id")) &&
 		strings.EqualFold(onDelete, "CASCADE")
