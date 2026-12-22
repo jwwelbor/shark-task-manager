@@ -170,9 +170,9 @@ var questionProducerCases = []struct {
 		cue:  "epic scope or requirement decision",
 	},
 	{
-		name: "write feature PRD",
-		path: "internal/sharkdata/default_data/skills/specification-writing/workflows/write-feature-prd.md",
-		cue:  "feature scope or requirement decision",
+		name: "feature specification",
+		path: "internal/sharkdata/default_data/prompts/feature/specification.md",
+		cue:  "requirement or architecture decision",
 	},
 	{
 		name: "refine task requirements",

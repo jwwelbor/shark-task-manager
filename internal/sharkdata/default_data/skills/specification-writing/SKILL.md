@@ -1,6 +1,6 @@
 ---
 name: specification-writing
-description: Authoritative source for all specification document generation workflows (Epics, Feature PRDs, Tasks). Provides standardized templates, procedures, and naming conventions for consistent documentation across all projects.
+description: Authoritative source for all specification document generation workflows (Epics, Tasks). Provides standardized templates, procedures, and naming conventions for consistent documentation across all projects.
 version: 2.0.0
 inputs:
   - parent_spec_path: absolute path to parent spec (epic for feature, feature for task)
@@ -9,7 +9,7 @@ inputs:
   - design_docs_paths: list of design document paths (optional)
   - previous_spec_path: absolute path to a previous version for comparison (optional)
 outputs:
-  - selected_workflow: one of {write-epic, write-feature-prd, write-task, refine-task-requirements}
+  - selected_workflow: one of {write-epic, write-task, refine-task-requirements}
   - specification_document: created or updated specification markdown
   - acceptance_criteria: structured list of acceptance criteria
   - dependencies: identified dependencies on other epics/features/tasks
@@ -19,11 +19,10 @@ outputs:
 
 # Specification Writing Skill
 
-This skill provides technical product management and specification writing capabilities with standardized workflows and templates for creating three types of specification documents:
+This skill provides technical product management and specification writing capabilities with standardized workflows and templates for creating two types of specification documents:
 
 1. **Epic PRDs** — High-level product requirements for major initiatives
-2. **Feature PRDs** — Detailed requirements for individual features within epics
-3. **Implementation Tasks** — Agent-executable work items that implement features
+2. **Implementation Tasks** — Agent-executable work items that implement features
 
 ## Suggested Upstream Input
 
@@ -36,11 +35,11 @@ If upstream artifacts are missing, **suggest** the user produce them first — b
 The canonical SDLC feature sequence is:
 
 ```
-feature.md (PRD)  →  wireframes.md  →  [prototype.md — optional]  →  architecture (02-…07-)  →  tasks  →  build
+feature spec  →  wireframes.md  →  [prototype.md — optional]  →  architecture (02-…07-)  →  tasks  →  build
 ```
 
-- **Feature PRD** is produced by `workflows/write-feature-prd.md` in this skill (business-analyst). User stories live as a section inside this file.
-- **Wireframes** and **prototype** are produced by the **`feature-design` skill** (ux-designer, with cx-designer reviewing). Invoked **after the PRD is approved** and **before architecture/tasks** so wireframes shape downstream design.
+- **Feature spec** (`spec.md`) covers requirements and architecture together. The feature specification step defines its sections, so this skill has no workflow for it.
+- **Wireframes** and **prototype** are produced by the **`feature-design` skill** (ux-designer, with cx-designer reviewing). Invoked **after the feature requirements are approved** and **before architecture/tasks** so wireframes shape downstream design.
 - **Tasks** are produced by `workflows/write-task.md` (business-analyst). They MUST cite the wireframes (and prototype if present) by canonical path in their Design References sections — see `context/task-template.md`.
 
 If a feature touches frontend code and wireframes are missing, `workflows/write-task.md` will stop and recommend running the feature-design workflow first.
@@ -59,11 +58,6 @@ Based on what the user needs, invoke the appropriate workflow:
 **Invoke**: `workflows/write-epic.md`
 **Output**: Multi-file epic documentation.
 
-### Feature PRD Creation
-**When**: User wants to document a feature within an existing epic.
-**Invoke**: `workflows/write-feature-prd.md`
-**Output**: Feature PRD.
-
 ### Task Generation
 **When**: Feature has completed architecture phase and needs implementation tasks.
 **Invoke**: `workflows/write-task.md`
@@ -74,7 +68,6 @@ Based on what the user needs, invoke the appropriate workflow:
 All workflows reference these template files for consistent structure:
 
 - `context/epic-template.md` — Epic document structure and sections
-- `context/prd-template.md` — Feature PRD structure and sections
 - `context/task-template.md` — Task structure and frontmatter
 - `context/naming-conventions.md` — File and directory naming standards
 

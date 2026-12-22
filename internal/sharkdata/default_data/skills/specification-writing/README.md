@@ -14,13 +14,7 @@ The specification-writing skill is the authoritative source for all product spec
    - User personas and journeys
    - Comprehensive requirements and metrics
 
-2. **Feature PRDs** - Detailed requirements for individual features
-   - Scaled to feature complexity
-   - User stories and acceptance criteria
-   - Integration with parent epic
-   - Scoped to prevent feature creep
-
-3. **Implementation Tasks** - Agent-executable work items
+2. **Implementation Tasks** - Agent-executable work items
    - High-level directives, not code tutorials
    - Reference design documents
    - Clear dependencies and validation gates
@@ -42,11 +36,9 @@ specification-writing/
 ├── README.md                   # This file
 ├── workflows/
 │   ├── write-epic.md          # Epic PRD creation workflow
-│   ├── write-feature-prd.md   # Feature PRD creation workflow
 │   └── write-task.md          # Task generation workflow
 └── context/
     ├── epic-template.md       # Epic structure and sections
-    ├── prd-template.md        # Feature PRD structure
     ├── task-template.md       # Task structure and frontmatter
     └── naming-conventions.md  # File naming standards
 ```
@@ -69,15 +61,13 @@ Reference workflows in your agent instructions:
 
 Agents will automatically invoke this skill when you request:
 - "Create an epic PRD for..."
-- "Write a feature PRD for..."
 - "Generate tasks for this feature"
 
 ## Migration Notes
 
-This skill was extracted from three agents:
+This skill was extracted from these agents:
 
 - **epic-prd-writer** (880 lines) → `workflows/write-epic.md` + `context/epic-template.md`
-- **prd-writer** (175 lines) → `workflows/write-feature-prd.md` + `context/prd-template.md`
 - **task-generator** (665 lines) → `workflows/write-task.md` + `context/task-template.md`
 
 The original agents now serve as lightweight coordinators that invoke this skill.
@@ -86,7 +76,6 @@ The original agents now serve as lightweight coordinators that invoke this skill
 
 Agents that use this skill:
 - epic-prd-writer (immediate consumer)
-- prd-writer (immediate consumer)
 - task-generator (immediate consumer)
 - architect (may invoke for documentation)
 - Any future documentation agents

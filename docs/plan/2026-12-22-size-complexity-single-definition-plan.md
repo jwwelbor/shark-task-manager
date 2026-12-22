@@ -123,4 +123,4 @@ Skipped for now, at your request. Task 005 goes on hold and the approved design 
 - An ordinary transition writes the tier just before the status, not in one transaction. If the status write fails, the feature stays in research with the report's tier stored. A caller that supplies a transaction gets both writes in it.
 - The fallback for features that left research earlier is in the prompt partial, not in Go.
 - `sprint_analytics_service.go` keeps its own size label map. Editing that file means refactoring two unrelated functions that are over the complexity limit.
-- `write-feature-prd.md` is no longer included by any prompt. It is kept, because its deletion was not part of this plan.
+- `write-feature-prd.md`, its `prd-template.md` and the old `assessment.skill` archive are also deleted, at the owner's request. No prompt used them, and the feature specification prompt covers the same rules.
