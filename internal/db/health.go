@@ -21,10 +21,22 @@ var schemaHealthKeys = []string{
 	"unmigrated_task_history",
 }
 
+// retiredLegacyHealthTablesSQL builds the single-quoted SQL IN list for all
+// retired legacy tables tracked in legacyV36TablesToDrop plus task_search_fts
+// so schemaHealthQuery never drifts from the retirement contract.
+func retiredLegacyHealthTablesSQL() string {
+	tables := append(append([]string(nil), legacyV36TablesToDrop...), "task_search_fts")
+	quoted := make([]string, len(tables))
+	for i, tbl := range tables {
+		quoted[i] = "'" + strings.ReplaceAll(tbl, "'", "''") + "'"
+	}
+	return strings.Join(quoted, ", ")
+}
+
 // schemaHealthQuery evaluates every structural and history reconciliation check
 // ApplySchemaIfNeeded needs in a single round trip: presence of
 // task_history/rejection_reason, the four built-in views, the search FTS
-// table, legacy relationship tables, advance_guard_consumptions, and any
+// table, all retired legacy tables, advance_guard_consumptions, and any
 // unmatched task_history row (via UnmatchedTaskHistoryQuery).
 //
 // Kept separate from the schema_version read so a transient query/network error
@@ -38,7 +50,7 @@ var schemaHealthQuery = `
 	UNION ALL
 	SELECT 'fts_exists', name FROM sqlite_master WHERE type='table' AND name='entity_search_fts'
 	UNION ALL
-	SELECT 'legacy_rel_exists', name FROM sqlite_master WHERE type='table' AND name IN ('task_relationships', 'feature_relationships', 'epic_relationships')
+	SELECT 'legacy_rel_exists', name FROM sqlite_master WHERE type='table' AND name IN (` + retiredLegacyHealthTablesSQL() + `)
 	UNION ALL
 	SELECT 'advance_guard_exists', name FROM sqlite_master WHERE type='table' AND name='advance_guard_consumptions'
 	UNION ALL

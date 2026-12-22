@@ -9,7 +9,7 @@ import (
 
 // baselineTableIntroducedVersion maps every baselineTableStatements() entry
 // (except the derived entity_search_fts virtual table, which is owned solely
-// by migrateSearchFTSExec / ensureSearchFTSRebuiltIfMissing) to the migration
+// by migrateSearchFTSExec) to the migration
 // version that introduced it.
 var baselineTableIntroducedVersion = map[string]int{
 	"table epics":          0,
@@ -217,7 +217,7 @@ func repairV37StructureTx(tx *sql.Tx) error {
 			{"repair v37 views", func() error { return ensureAllV37Views(tx, false) }},
 			{"repair v37 triggers", func() error { return ensureAllV37Triggers(tx) }},
 			{"canonicalize claim and session keys", func() error { return canonicalizePersistedClaimAndSessionKeysTx(tx) }},
-			{"repair entity_search_fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
+			{"refresh entity_search_fts", func() error { return migrateSearchFTSExec(tx) }},
 			{"verify canonical v37 parity", func() error { return verifyAllBaselineMasterParityTx(tx) }},
 			{"verify foreign_key_check", func() error { return verifyForeignKeyCheckCleanExec(tx) }},
 		}

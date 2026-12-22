@@ -21,8 +21,8 @@ var legacyV36TablesToDrop = []string{
 // migrateV37 upgrades a pre-v37 database atomically inside the caller's
 // active transaction: reconciles and drops retired legacy tables, converges
 // every non-FTS baseline table/index/view/trigger to canonical Schema v37 DDL,
-// canonicalizes persisted claim/session keys, rebuilds entity_search_fts if
-// absent or stale, backfills unmatched task_history rows, verifies full
+// canonicalizes persisted claim/session keys, refreshes entity_search_fts
+// transactionally, backfills unmatched task_history rows, verifies full
 // baseline sqlite_master parity and PRAGMA foreign_key_check, and publishes
 // schema_version = 37 before commit.
 func migrateV37(tx *sql.Tx) error {
@@ -41,7 +41,7 @@ func migrateV37(tx *sql.Tx) error {
 		{"ensure baseline views", func() error { return ensureAllV37Views(tx, false) }},
 		{"ensure baseline triggers", func() error { return ensureAllV37Triggers(tx) }},
 		{"canonicalize claim and session keys", func() error { return canonicalizePersistedClaimAndSessionKeysTx(tx) }},
-		{"ensure search fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
+		{"refresh search fts", func() error { return migrateSearchFTSExec(tx) }},
 		{"backfill task_history", func() error {
 			_, err := backfillTaskHistoryToEntityHistoryTx(tx)
 			return err

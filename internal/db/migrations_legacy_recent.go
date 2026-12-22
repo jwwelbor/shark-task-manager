@@ -62,22 +62,6 @@ func migrateSearchFTSExec(exec sqlExecutor) error {
 	})
 }
 
-// ensureSearchFTSRebuiltIfMissing creates and repopulates entity_search_fts
-// whenever it is absent or uses the stale "key unindexed" schema.
-func ensureSearchFTSRebuiltIfMissing(exec sqlExecutor) error {
-	if _, err := exec.Exec(`DROP TABLE IF EXISTS task_search_fts`); err != nil {
-		return fmt.Errorf("failed to drop legacy task_search_fts table: %w", err)
-	}
-	tableSQL, err := readTableCreateSQL(exec, "entity_search_fts")
-	if err != nil {
-		return fmt.Errorf("failed to inspect entity_search_fts schema: %w", err)
-	}
-	if tableSQL == "" || normalizeCanonicalMasterSQL(tableSQL) != normalizeCanonicalMasterSQL(searchindex.CreateTableSQL()) {
-		return migrateSearchFTSExec(exec)
-	}
-	return nil
-}
-
 func workSessionsIndexStatements() []namedSQL {
 	return []namedSQL{
 		{"index idx_work_sessions_task_id", `CREATE INDEX IF NOT EXISTS idx_work_sessions_task_id ON work_sessions(task_id)`},

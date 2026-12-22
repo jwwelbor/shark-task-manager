@@ -171,7 +171,7 @@ func collectBaselineParityDiffs(live map[string]masterObjEntry, expected map[str
 			diffs = append(diffs, "drifted "+key)
 		}
 	}
-	for _, tbl := range legacyV36TablesToDrop {
+	for _, tbl := range append(append([]string(nil), legacyV36TablesToDrop...), "task_search_fts") {
 		if _, exists := live["table:"+strings.ToLower(tbl)]; exists {
 			diffs = append(diffs, "retired legacy table still present: "+tbl)
 		}

@@ -288,4 +288,7 @@ func assertBaselineArtifactTargetsExhaustive(t *testing.T) {
 		ok := baselineTbls[tbl] || (strings.HasPrefix(key, "trigger:") && compatViews[tbl])
 		assert.True(t, ok, "artifact %s maps to non-baseline target %q", key, tbl)
 	}
+	for _, tbl := range append(append([]string(nil), legacyV36TablesToDrop...), "task_search_fts") {
+		assert.Contains(t, schemaHealthQuery, "'"+tbl+"'", "schemaHealthQuery missing retired table %q", tbl)
+	}
 }
