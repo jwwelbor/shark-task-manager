@@ -36,15 +36,18 @@ func taskNotesAllowsRejectionTx(tx *sql.Tx) (bool, error) {
 	)
 	// Always roll back AND release the savepoint so the probe never persists
 	// or leaves an open savepoint frame on the enclosing migration transaction.
-	_, _ = tx.Exec(`ROLLBACK TO SAVEPOINT probe_task_notes_rejection`)
-	_, _ = tx.Exec(`RELEASE SAVEPOINT probe_task_notes_rejection`)
-	if insertErr == nil {
-		return true, nil
+	_, rbErr := tx.Exec(`ROLLBACK TO SAVEPOINT probe_task_notes_rejection`)
+	_, relErr := tx.Exec(`RELEASE SAVEPOINT probe_task_notes_rejection`)
+	if insertErr != nil && !strings.Contains(strings.ToLower(insertErr.Error()), "check constraint") {
+		return false, fmt.Errorf("failed to probe task_notes rejection constraint: %w", insertErr)
 	}
-	if strings.Contains(strings.ToLower(insertErr.Error()), "check constraint") {
-		return false, nil
+	if rbErr != nil {
+		return false, fmt.Errorf("rollback task_notes rejection savepoint: %w", rbErr)
 	}
-	return false, fmt.Errorf("failed to probe task_notes rejection constraint: %w", insertErr)
+	if relErr != nil {
+		return false, fmt.Errorf("release task_notes rejection savepoint: %w", relErr)
+	}
+	return insertErr == nil, nil
 }
 
 func rebuildTaskNotesWithRejectionTx(tx *sql.Tx) error {

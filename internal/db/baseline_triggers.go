@@ -108,11 +108,12 @@ func entityKeyCascadePredicate(ent cascadeEntityDef) string {
 			" OR (INSTR(OLD.key, '-') > 0 AND COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1) || '-' || OLD.slug)" +
 			" AND NOT EXISTS (SELECT 1 FROM features f2 WHERE UPPER(SUBSTR(f2.key, INSTR(f2.key, '-') + 1)) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1)) AND LOWER(COALESCE(f2.slug, '')) = LOWER(OLD.slug)))"
 	case models.EntityTypeChange:
-		base += " OR EXISTS (SELECT 1 FROM (" +
+		base += " OR (NOT EXISTS (SELECT 1 FROM change_cards c2 WHERE UPPER(c2.key) = UPPER(entity_key) OR (COALESCE(c2.slug, '') != '' AND UPPER(c2.key || '-' || c2.slug) = UPPER(entity_key)))" +
+			" AND EXISTS (SELECT 1 FROM (" +
 			"SELECT CASE WHEN s GLOB 'CC-[0-9]*' THEN SUBSTR(s, 4) WHEN s GLOB 'CC[0-9]*' THEN SUBSTR(s, 3) WHEN s GLOB 'C-[0-9]*' THEN SUBSTR(s, 3) WHEN s GLOB 'C[0-9]*' THEN SUBSTR(s, 2) ELSE '' END AS d " +
 			"FROM (SELECT CASE WHEN COALESCE(OLD.slug, '') != '' AND LENGTH(entity_key) > LENGTH(OLD.slug) + 1 AND SUBSTR(UPPER(entity_key), -LENGTH(OLD.slug) - 1) = '-' || UPPER(OLD.slug) " +
 			"THEN SUBSTR(UPPER(entity_key), 1, LENGTH(entity_key) - LENGTH(OLD.slug) - 1) ELSE UPPER(entity_key) END AS s)) " +
-			"WHERE d != '' AND d NOT GLOB '*[^0-9]*' AND ('CC-' || CASE WHEN LENGTH(d) = 1 THEN '00' || d WHEN LENGTH(d) = 2 THEN '0' || d ELSE d END) = UPPER(OLD.key))"
+			"WHERE d != '' AND d NOT GLOB '*[^0-9]*' AND ('CC-' || CASE WHEN LENGTH(d) = 1 THEN '00' || d WHEN LENGTH(d) = 2 THEN '0' || d ELSE d END) = UPPER(OLD.key)))"
 	}
 	return fmt.Sprintf("entity_type = '%s' AND (%s)", et, base)
 }

@@ -179,6 +179,9 @@ func (s *NoteService) resolveEntityIdentity(ctx context.Context, entityType mode
 	if err != nil {
 		return 0, "", fmt.Errorf("%s not found: %s: %w", entityType, key, err)
 	}
+	if entity == nil {
+		return 0, "", fmt.Errorf("%s not found: %s", entityType, key)
+	}
 	canonical := strings.ToUpper(strings.TrimSpace(entity.GetKey()))
 	if canonical == "" {
 		canonical = strings.ToUpper(strings.TrimSpace(key))

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strings"
 )
@@ -148,12 +149,12 @@ func withDisabledFKTx(db *sql.DB, strictRestore bool, fn func(tx *sql.Tx) error)
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 	if strictRestore {
+		fkRestored = true
 		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
-			// Evict connection so the pool never reuses FK=OFF after restore failure.
-			restoreForeignKeysOrEvict(ctx, conn)
+			// Evict directly so the pool never reuses FK=OFF without retrying the failing PRAGMA.
+			_ = conn.Raw(func(_ any) error { return driver.ErrBadConn })
 			return fmt.Errorf("failed to re-enable foreign keys: %w", err)
 		}
-		fkRestored = true
 	}
 	return nil
 }

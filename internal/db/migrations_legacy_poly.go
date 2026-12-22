@@ -36,10 +36,13 @@ func migrateToPolymorphicTablesExec(exec sqlExecutor) error {
 			if err := createPolymorphicTables(exec); err != nil {
 				return fmt.Errorf("create polymorphic tables: %w", err)
 			}
-			// Also backfill task_history when entity_documents was pre-created
+			// Also backfill and verify task_history when entity_documents was pre-created
 			// before v12 ran (R4-F4 destination-existence sibling sweep).
 			if err := migrateHistoryDataToPolymorphic(exec); err != nil {
 				return fmt.Errorf("migrate history data: %w", err)
+			}
+			if err := verifyTaskHistoryCount(exec); err != nil {
+				return fmt.Errorf("verify polymorphic migration: %w", err)
 			}
 			return createPolymorphicCompatibilityViews(exec)
 		}
@@ -115,19 +118,68 @@ func migrateHistoryDataToPolymorphic(exec sqlExecutor) error {
 	if err != nil || !exists {
 		return err
 	}
+	hasRej, err := columnExists(exec, "task_history", "rejection_reason")
+	if err != nil {
+		return fmt.Errorf("failed to inspect task_history.rejection_reason: %w", err)
+	}
+	rejExpr := "NULL"
+	rejNorm := "''"
+	if hasRej {
+		rejExpr = "rejection_reason"
+		rejNorm = "COALESCE(rejection_reason, '')"
+	}
 	var existingCount int
 	if err := exec.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task'`).Scan(&existingCount); err != nil {
 		return fmt.Errorf("failed to check existing entity_history data: %w", err)
 	}
-	if existingCount > 0 {
+	if existingCount == 0 {
+		q := fmt.Sprintf(`INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, rejection_reason, changed_at)
+			SELECT 'task', task_id, old_status, new_status, agent, notes, COALESCE(forced, 0), %s, timestamp FROM task_history`, rejExpr)
+		if _, err := exec.Exec(q); err != nil {
+			return fmt.Errorf("failed to copy task_history data: %w", err)
+		}
 		return nil
 	}
-	_, err = exec.Exec(`INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, rejection_reason, changed_at)
-		SELECT 'task', task_id, old_status, new_status, agent, notes, COALESCE(forced, 0), rejection_reason, timestamp FROM task_history`)
-	if err != nil {
-		return fmt.Errorf("failed to copy task_history data: %w", err)
+	if _, err := exec.Exec(reconcileRemainingTaskHistorySQL(rejExpr, rejNorm)); err != nil {
+		return fmt.Errorf("failed to reconcile remaining task_history data: %w", err)
 	}
 	return nil
+}
+
+func reconcileRemainingTaskHistorySQL(rejExpr, rejNorm string) string {
+	return fmt.Sprintf(`WITH th_rows AS (
+		SELECT id, task_id, old_status, new_status, agent, notes, COALESCE(forced, 0) AS forced, %s AS rej_val, timestamp,
+			COALESCE(old_status, '') AS norm_from, COALESCE(CAST(timestamp AS TEXT), '') AS norm_ts,
+			COALESCE(agent, '') AS norm_by, COALESCE(notes, '') AS norm_notes,
+			COALESCE(forced, 0) AS norm_forced, %s AS norm_rej,
+			ROW_NUMBER() OVER (
+				PARTITION BY task_id, COALESCE(old_status, ''), new_status, COALESCE(CAST(timestamp AS TEXT), ''),
+					COALESCE(agent, ''), COALESCE(notes, ''), COALESCE(forced, 0), %s
+				ORDER BY id ASC
+			) AS rn
+		FROM task_history
+	),
+	eh_rows AS (
+		SELECT entity_id, COALESCE(from_status, '') AS norm_from, to_status,
+			COALESCE(CAST(changed_at AS TEXT), '') AS norm_ts, COALESCE(changed_by, '') AS norm_by,
+			COALESCE(notes, '') AS norm_notes, COALESCE(forced, 0) AS norm_forced, %s AS norm_rej,
+			ROW_NUMBER() OVER (
+				PARTITION BY entity_id, COALESCE(from_status, ''), to_status, COALESCE(CAST(changed_at AS TEXT), ''),
+					COALESCE(changed_by, ''), COALESCE(notes, ''), COALESCE(forced, 0), %s
+				ORDER BY id ASC
+			) AS rn
+		FROM entity_history
+		WHERE entity_type = 'task'
+	)
+	INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, rejection_reason, changed_at)
+	SELECT 'task', t.task_id, t.old_status, t.new_status, t.agent, t.notes, t.forced, t.rej_val, t.timestamp
+	FROM th_rows t
+	LEFT JOIN eh_rows e
+		ON e.entity_id = t.task_id AND e.norm_from = t.norm_from AND e.to_status = t.new_status
+	   AND e.norm_ts = t.norm_ts AND e.norm_by = t.norm_by AND e.norm_notes = t.norm_notes
+	   AND e.norm_forced = t.norm_forced AND e.norm_rej = t.norm_rej AND e.rn = t.rn
+	WHERE e.entity_id IS NULL
+	ORDER BY t.id ASC`, rejExpr, rejNorm, rejNorm, rejNorm, rejNorm)
 }
 
 func verifyPolymorphicMigration(exec sqlExecutor) error {

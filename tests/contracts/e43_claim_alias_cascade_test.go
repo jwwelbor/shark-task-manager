@@ -164,3 +164,45 @@ func TestE43_R4_F2_AmbiguousFeatureShorthandRejected(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, repoerr.ErrAmbiguousKey)
 }
+
+func TestE43_R4_F2_DigitLeadingSlugAliases(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		entityType, alias, want string
+	}{
+		{"task", "T-E01-F01-001-2FA-LOGIN", "T-E01-F01-001"},
+		{"task", "E01-F01-001-2FA-LOGIN", "T-E01-F01-001"},
+		{"epic", "E01-2FA-LOGIN", "E01"},
+		{"feature", "E01-F01-2FA-LOGIN", "E01-F01"},
+		{"feature", "F01-2FA-LOGIN", "E01-F01"},
+		{"change", "C1-2FA-LOGIN", "CC-001"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.alias, func(t *testing.T) {
+			sqlDB, err := db.InitImmediateDB(filepath.Join(t.TempDir(), "digit-slug.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			for _, q := range []string{
+				`INSERT INTO epics (key, title, status, priority, slug) VALUES ('E01', '2FA', 'active', 'medium', '2fa-login')`,
+				`INSERT INTO features (epic_id, key, title, status, slug) VALUES (1, 'E01-F01', '2FA', 'active', '2fa-login')`,
+				`INSERT INTO tasks (feature_id, key, title, status, slug) VALUES (1, 'T-E01-F01-001', '2FA', 'development', '2fa-login')`,
+				`INSERT INTO change_cards (key, title, slug) VALUES ('CC-001', '2FA', '2fa-login')`,
+			} {
+				_, err = sqlDB.Exec(q)
+				require.NoError(t, err)
+			}
+			conn := dbconn.NewDB(sqlDB)
+			ttl := time.Hour
+			svc := services.NewClaimService(claim.NewRepository(conn), &ttl)
+			c, err := svc.Claim(ctx, services.ClaimInput{
+				EntityType: tc.entityType, EntityKey: tc.alias, ClaimedBy: "uat", SessionID: "s-2fa",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, c.EntityKey)
+			require.NoError(t, deleteEntityForAliasTest(ctx, conn, tc.entityType))
+			var remaining int
+			require.NoError(t, conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM entity_claims`).Scan(&remaining))
+			assert.Zero(t, remaining)
+		})
+	}
+}

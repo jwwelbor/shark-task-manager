@@ -311,7 +311,8 @@ func finishPinnedFKRestore(ctx context.Context, conn *sql.Conn, strictRestore bo
 		return nil
 	}
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
-		restoreForeignKeysOrEvict(ctx, conn)
+		// Evict directly instead of retrying PRAGMA foreign_keys = ON on a broken conn.
+		_ = conn.Raw(func(_ any) error { return driver.ErrBadConn })
 		return fmt.Errorf("re-enable foreign_keys after migration: %w", err)
 	}
 	return nil

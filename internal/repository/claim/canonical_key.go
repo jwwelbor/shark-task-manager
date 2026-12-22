@@ -43,7 +43,7 @@ func resolveCanonicalEntityKeyWithExec(ctx context.Context, exec dbconn.QueryExe
 		return raw, false, nil
 	}
 	if canonical, found, err := lookupExactParentKey(ctx, exec, table, raw); err != nil {
-		if isMissingParentTableError(err) {
+		if isMissingParentTableError(err, table) {
 			return raw, false, nil
 		}
 		return "", false, fmt.Errorf("resolve canonical %s key %q: %w", entityType, entityKey, err)
@@ -52,7 +52,7 @@ func resolveCanonicalEntityKeyWithExec(ctx context.Context, exec dbconn.QueryExe
 	}
 	canonical, found, err := lookupAliasParentKey(ctx, exec, entityType, entityKey, raw)
 	if err != nil {
-		if isMissingParentTableError(err) {
+		if isMissingParentTableError(err, table) {
 			return raw, false, nil
 		}
 		return "", false, err
@@ -63,8 +63,13 @@ func resolveCanonicalEntityKeyWithExec(ctx context.Context, exec dbconn.QueryExe
 	return raw, false, nil
 }
 
-func isMissingParentTableError(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such table: ")
+func isMissingParentTableError(err error, table string) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	t := strings.ToLower(table)
+	return strings.Contains(msg, "no such table: "+t) || strings.Contains(msg, "no such table: main."+t)
 }
 
 func lookupExactParentKey(ctx context.Context, exec dbconn.QueryExecutor, table, upperKey string) (string, bool, error) {
@@ -113,37 +118,68 @@ func lookupAliasParentKey(ctx context.Context, exec dbconn.QueryExecutor, entity
 	}
 }
 
+func splitAtNthHyphen(s string, n int) (prefix, rest string, ok bool) {
+	if n <= 0 {
+		return "", "", false
+	}
+	count := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] != '-' {
+			continue
+		}
+		count++
+		if count == n {
+			if i == 0 || i+1 >= len(s) {
+				return "", "", false
+			}
+			return s[:i], s[i+1:], true
+		}
+	}
+	return "", "", false
+}
+
 func lookupTaskAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
-	parsed := keys.NewKeyService().Parse(raw)
-	if parsed.EntityType != keys.EntityTypeTask {
+	if keys.IsShortTaskKey(raw) {
+		return lookupExactParentKey(ctx, exec, "tasks", "T-"+raw)
+	}
+	if strings.HasPrefix(raw, "T-") {
+		prefix, slug, ok := splitAtNthHyphen(raw, 4)
+		if !ok || !keys.IsTaskKey(prefix) {
+			return "", false, nil
+		}
+		return lookupSluggedParentKey(ctx, exec, "tasks", prefix, strings.ToLower(slug))
+	}
+	prefix, slug, ok := splitAtNthHyphen(raw, 3)
+	if !ok || !keys.IsShortTaskKey(prefix) {
 		return "", false, nil
 	}
-	if parsed.Slug == "" {
-		return lookupExactParentKey(ctx, exec, "tasks", parsed.Normalized)
-	}
-	return lookupSluggedParentKey(ctx, exec, "tasks", parsed.Normalized, parsed.Slug)
+	return lookupSluggedParentKey(ctx, exec, "tasks", "T-"+prefix, strings.ToLower(slug))
 }
 
 func lookupEpicAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
-	parsed := keys.NewKeyService().Parse(raw)
-	if parsed.EntityType != keys.EntityTypeEpic || parsed.Slug == "" {
+	prefix, slug, ok := splitAtNthHyphen(raw, 1)
+	if !ok || !keys.IsEpicKey(prefix) {
 		return "", false, nil
 	}
-	return lookupSluggedParentKey(ctx, exec, "epics", parsed.Normalized, parsed.Slug)
+	return lookupSluggedParentKey(ctx, exec, "epics", prefix, strings.ToLower(slug))
 }
 
 func lookupFeatureAliasKey(ctx context.Context, exec dbconn.QueryExecutor, origKey, raw string) (string, bool, error) {
-	parsed := keys.NewKeyService().Parse(raw)
-	if parsed.EntityType != keys.EntityTypeFeature {
-		return "", false, nil
-	}
-	if parsed.EpicNum != "" {
-		if parsed.Slug == "" {
+	if strings.HasPrefix(raw, "E") {
+		prefix, slug, ok := splitAtNthHyphen(raw, 2)
+		if !ok || !keys.IsFeatureKey(prefix) {
 			return "", false, nil
 		}
-		return lookupSluggedParentKey(ctx, exec, "features", parsed.Normalized, parsed.Slug)
+		return lookupSluggedParentKey(ctx, exec, "features", prefix, strings.ToLower(slug))
 	}
-	return lookupUniqueFeatureShorthand(ctx, exec, origKey, "%-F"+parsed.FeatureNum, parsed.Slug)
+	if keys.IsFeatureKeySuffix(raw) {
+		return lookupUniqueFeatureShorthand(ctx, exec, origKey, "%-"+raw, "")
+	}
+	prefix, slug, ok := splitAtNthHyphen(raw, 1)
+	if !ok || !keys.IsFeatureKeySuffix(prefix) {
+		return "", false, nil
+	}
+	return lookupUniqueFeatureShorthand(ctx, exec, origKey, "%-"+prefix, strings.ToLower(slug))
 }
 
 func lookupUniqueFeatureShorthand(ctx context.Context, exec dbconn.QueryExecutor, origKey, likePattern, lowerSlug string) (string, bool, error) {

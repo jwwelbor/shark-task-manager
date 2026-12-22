@@ -336,3 +336,82 @@ func TestUATGuard_R4_F4_SprintOrderRetryAndMaterializedBackfill(t *testing.T) {
 	assert.Equal(t, 6, ord1, "NULL active row must backfill after MAX(existing)=5")
 	assert.False(t, ord3.Valid, "completed sprint row must remain NULL")
 }
+
+func TestCRGuard_R6_MixedHeartbeatOrderAndChangeSibling(t *testing.T) {
+	sqlDB := openRawTempSQLite(t)
+	seedPopulatedV36Fixture(t, sqlDB)
+	_, err := sqlDB.Exec(`INSERT INTO change_cards (key, title, status, slug) VALUES ('CC-001', 'alpha', 'proposed', 'alpha'), ('CC-1', 'legacy', 'proposed', 'legacy')`)
+	require.NoError(t, err)
+	// Older RFC3339 ('T') must lose to newer SQLite CURRENT_TIMESTAMP (' ').
+	_, err = sqlDB.Exec(`INSERT INTO entity_claims (entity_type, entity_key, claimed_by, session_id, claimed_at, last_heartbeat) VALUES ('change', 'C1', 'old', 's-old-t', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO entity_claims (entity_type, entity_key, claimed_by, session_id, claimed_at, last_heartbeat) VALUES ('change', 'CC-001', 'new', 's-new-sp', '2026-01-01 00:05:00', '2026-01-01 00:05:00')`)
+	require.NoError(t, err)
+	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
+
+	var winner string
+	require.NoError(t, sqlDB.QueryRow(`SELECT session_id FROM entity_claims WHERE entity_type='change' AND entity_key='CC-001'`).Scan(&winner))
+	assert.Equal(t, "s-new-sp", winner)
+
+	// Re-insert distinct claim on legacy sibling CC-1; deleting CC-001 must not delete CC-1.
+	_, err = sqlDB.Exec(`INSERT INTO entity_claims (entity_type, entity_key, claimed_by, session_id) VALUES ('change', 'CC-1', 'leg', 's-leg')`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`DELETE FROM change_cards WHERE key='CC-001'`)
+	require.NoError(t, err)
+	var cc001Count, cc1Count int
+	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM entity_claims WHERE entity_type='change' AND entity_key='CC-001'`).Scan(&cc001Count))
+	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM entity_claims WHERE entity_type='change' AND entity_key='CC-1'`).Scan(&cc1Count))
+	assert.Zero(t, cc001Count)
+	assert.Equal(t, 1, cc1Count)
+}
+
+func TestCRGuard_R6_V12PartialHistoryAndV8SavepointRollbackError(t *testing.T) {
+	t.Run("v12_old_doc_tables_zero_reconciles_partial_task_history", func(t *testing.T) {
+		d := openRawTempSQLite(t)
+		require.NoError(t, createLegacyPreQuestionBaseSchema(d))
+		require.NoError(t, runVersionedMigrationsUpTo(d, 0, 11))
+		_, err := d.Exec(`INSERT INTO epics (key, title, status, priority) VALUES ('E01', 'e', 'active', 'medium')`)
+		require.NoError(t, err)
+		_, err = d.Exec(`INSERT INTO features (epic_id, key, title, status) VALUES (1, 'E01-F01', 'f', 'active')`)
+		require.NoError(t, err)
+		_, err = d.Exec(`INSERT INTO tasks (feature_id, key, title, status) VALUES (1, 'T-E01-F01-001', 't', 'development')`)
+		require.NoError(t, err)
+		_, err = d.Exec(`INSERT INTO task_history (task_id, old_status, new_status, agent, notes, timestamp) VALUES (1, 'todo', 'development', 'dev', 'n1', '2026-01-01 00:00:01'), (1, 'development', 'review', 'dev', 'n2', '2026-01-01 00:00:02')`)
+		require.NoError(t, err)
+		_, err = d.Exec(`INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, changed_at) VALUES ('task', 1, 'todo', 'development', 'dev', 'n1', '2026-01-01 00:00:01')`)
+		require.NoError(t, err)
+		require.NoError(t, runVersionedMigrationsUpTo(d, 11, 12))
+		var count int
+		require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task'`).Scan(&count))
+		assert.Equal(t, 2, count)
+	})
+	t.Run("v8_savepoint_rollback_failure_returns_error", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "v7.db")
+		d := openRawTempSQLiteAtPath(t, dbPath)
+		require.NoError(t, createLegacyPreQuestionBaseSchema(d))
+		require.NoError(t, runVersionedMigrationsUpTo(d, 0, 7))
+		require.NoError(t, setSchemaVersion(d, 7))
+		_, err := d.Exec(`INSERT INTO epics (key, title, status, priority) VALUES ('E01', 'e', 'active', 'medium')`)
+		require.NoError(t, err)
+		_, err = d.Exec(`INSERT INTO features (epic_id, key, title, status) VALUES (1, 'E01-F01', 'f', 'active')`)
+		require.NoError(t, err)
+		_, err = d.Exec(`INSERT INTO tasks (feature_id, key, title, status) VALUES (1, 'T-E01-F01-001', 't', 'development')`)
+		require.NoError(t, err)
+		_, err = d.Exec(`CREATE TABLE task_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, note_type TEXT NOT NULL, content TEXT NOT NULL, created_by TEXT, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, metadata TEXT)`)
+		require.NoError(t, err)
+		require.NoError(t, d.Close())
+
+		faultDB, _ := openInterceptedSQLite(t, dbPath, func(q string) error {
+			if strings.Contains(q, "ROLLBACK TO SAVEPOINT probe_task_notes_rejection") {
+				return context.DeadlineExceeded
+			}
+			return nil
+		})
+		err = runVersionedMigrationsUpTo(faultDB, 7, 8)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "rollback task_notes rejection savepoint")
+		var rows int
+		require.NoError(t, faultDB.QueryRow(`SELECT COUNT(*) FROM task_notes`).Scan(&rows))
+		assert.Zero(t, rows)
+	})
+}

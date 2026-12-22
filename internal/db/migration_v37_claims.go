@@ -176,7 +176,7 @@ func resolveChangeFromIndex(upper string, idx *parentKeyIndex) (parentKeyEntry, 
 }
 
 func readClaimRowsForCanonicalizationTx(tx *sql.Tx) ([]claimRowMeta, error) {
-	rows, err := tx.Query(`SELECT id, entity_type, entity_key, COALESCE(CAST(last_heartbeat AS TEXT), ''), COALESCE(CAST(claimed_at AS TEXT), '') FROM entity_claims ORDER BY last_heartbeat DESC, claimed_at DESC, id DESC`)
+	rows, err := tx.Query(`SELECT id, entity_type, entity_key, COALESCE(CAST(last_heartbeat AS TEXT), ''), COALESCE(CAST(claimed_at AS TEXT), '') FROM entity_claims ORDER BY COALESCE(unixepoch(last_heartbeat), unixepoch(substr(last_heartbeat, 1, 19))) DESC, COALESCE(unixepoch(claimed_at), unixepoch(substr(claimed_at, 1, 19))) DESC, last_heartbeat DESC, claimed_at DESC, id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("read entity_claims for canonicalization: %w", err)
 	}
