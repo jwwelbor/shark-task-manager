@@ -133,7 +133,7 @@ func migrateSprintAdmissionEvidenceTables(exec sqlExecutor) error {
 	})
 }
 
-const sprintOrderBackfillSQL = `WITH sprint_max AS MATERIALIZED (
+var sprintOrderBackfillSQL = `WITH sprint_max AS MATERIALIZED (
 	SELECT
 		sa.sprint_id,
 		CASE WHEN COALESCE(MAX(sa.sprint_order), 0) > 0 THEN MAX(sa.sprint_order) ELSE 0 END AS max_order
@@ -146,7 +146,7 @@ ranked AS MATERIALIZED (
 		sa.id,
 		COALESCE(sm.max_order, 0) + ROW_NUMBER() OVER (
 			PARTITION BY sa.sprint_id
-			ORDER BY sa.assigned_at ASC, sa.id ASC
+			ORDER BY ` + epochSecondsExpr("sa.assigned_at") + ` ASC, sa.id ASC
 		) AS new_order
 	FROM sprint_assignments sa
 	INNER JOIN sprints sp ON sp.id = sa.sprint_id

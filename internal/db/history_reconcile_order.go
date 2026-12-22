@@ -16,14 +16,21 @@ type unmatchedTHRef struct {
 type ehOrderRow struct {
 	id         int64
 	ms         sql.NullInt64
+	sec        sql.NullInt64
+	normFrom   string
+	toStatus   string
 	sortMS     sql.NullInt64
+	isCreation bool
 	anchorRank int
 	subEHID    int64
 }
 
-type thRankRow struct {
-	id int64
-	ms sql.NullInt64
+type thRankMeta struct {
+	id        int64
+	rank      int
+	sec       sql.NullInt64
+	normFrom  string
+	newStatus string
 }
 
 // BackfillTaskHistoryToEntityHistory copies unmatched task_history rows into
@@ -218,7 +225,7 @@ func reorderAffectedTaskHistories(
 		pairedByEH[id] = unmatched[i].thID
 	}
 	for _, taskID := range affectedTasks {
-		if err := reorderOneTaskHistory(tx, taskID, pairedByEH); err != nil {
+		if err := reorderOneTaskHistory(tx, taskID, prevMaxEHID, pairedByEH); err != nil {
 			return err
 		}
 	}
@@ -246,7 +253,7 @@ func readInsertedEHIDs(tx *sql.Tx, prevMaxEHID int64) ([]int64, error) {
 	return ids, nil
 }
 
-func reorderOneTaskHistory(tx *sql.Tx, taskID int64, pairedByEH map[int64]int64) error {
+func reorderOneTaskHistory(tx *sql.Tx, taskID, prevMaxEHID int64, pairedByEH map[int64]int64) error {
 	origRows, err := readTaskHistoryOrderRows(tx, taskID)
 	if err != nil {
 		return err
@@ -254,13 +261,25 @@ func reorderOneTaskHistory(tx *sql.Tx, taskID int64, pairedByEH map[int64]int64)
 	if len(origRows) < 2 {
 		return nil
 	}
-	thRankByID, maxRank, err := readTaskHistoryCausalRanks(tx, taskID)
+	thByID, byRank, err := readTaskHistoryCausalRanks(tx, taskID)
+	if err != nil {
+		return err
+	}
+	taskStatus, hasTaskStatus, err := readCurrentTaskStatusTx(tx, taskID)
 	if err != nil {
 		return err
 	}
 	origIDs := make([]int64, len(origRows))
-	effByRank := buildMonotonicRankMillis(origRows, pairedByEH, thRankByID, maxRank)
-	assignCausalAnchors(origRows, pairedByEH, thRankByID, effByRank)
+	effByRank := buildCausalRankMillis(causalRankContext{
+		rows:          origRows,
+		prevMaxEHID:   prevMaxEHID,
+		pairedByEH:    pairedByEH,
+		thByID:        thByID,
+		byRank:        byRank,
+		taskStatus:    taskStatus,
+		hasTaskStatus: hasTaskStatus,
+	})
+	assignCausalAnchors(origRows, pairedByEH, thByID, effByRank)
 	for i, r := range origRows {
 		origIDs[i] = r.id
 	}
@@ -272,78 +291,58 @@ func reorderOneTaskHistory(tx *sql.Tx, taskID int64, pairedByEH map[int64]int64)
 	return applyIDPermutation(tx, sorted, origIDs)
 }
 
-func readTaskHistoryCausalRanks(tx *sql.Tx, taskID int64) (map[int64]int, int, error) {
-	q := `SELECT id, ` + epochMillisExpr("timestamp") + ` FROM task_history WHERE task_id = ? ORDER BY id ASC`
+func readCurrentTaskStatusTx(tx *sql.Tx, taskID int64) (string, bool, error) {
+	var status string
+	err := tx.QueryRow(`SELECT status FROM tasks WHERE id = ?`, taskID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read current status for task %d: %w", taskID, err)
+	}
+	return status, true, nil
+}
+
+func readTaskHistoryCausalRanks(tx *sql.Tx, taskID int64) (map[int64]thRankMeta, []thRankMeta, error) {
+	q := `SELECT id, ` + epochSecondsExpr("timestamp") + `, COALESCE(NULLIF(old_status, ''), ''), new_status FROM task_history WHERE task_id = ? ORDER BY id ASC`
 	rows, err := tx.Query(q, taskID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read task_history causal ranks for task %d: %w", taskID, err)
+		return nil, nil, fmt.Errorf("read task_history causal ranks for task %d: %w", taskID, err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	var thRows []thRankRow
+	var thRows []thRankMeta
 	for rows.Next() {
-		var r thRankRow
-		if err := rows.Scan(&r.id, &r.ms); err != nil {
-			return nil, 0, fmt.Errorf("scan task_history causal rank row for task %d: %w", taskID, err)
+		var r thRankMeta
+		if err := rows.Scan(&r.id, &r.sec, &r.normFrom, &r.newStatus); err != nil {
+			return nil, nil, fmt.Errorf("scan task_history causal rank row for task %d: %w", taskID, err)
 		}
 		thRows = append(thRows, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("iterate task_history causal rank rows for task %d: %w", taskID, err)
+		return nil, nil, fmt.Errorf("iterate task_history causal rank rows for task %d: %w", taskID, err)
 	}
 	sort.SliceStable(thRows, func(i, j int) bool {
-		if thRows[i].ms.Valid != thRows[j].ms.Valid {
-			return !thRows[i].ms.Valid
+		if thRows[i].sec.Valid != thRows[j].sec.Valid {
+			return !thRows[i].sec.Valid
 		}
-		if thRows[i].ms.Valid && thRows[i].ms.Int64 != thRows[j].ms.Int64 {
-			return thRows[i].ms.Int64 < thRows[j].ms.Int64
+		if thRows[i].sec.Valid && thRows[i].sec.Int64 != thRows[j].sec.Int64 {
+			return thRows[i].sec.Int64 < thRows[j].sec.Int64
 		}
 		return thRows[i].id < thRows[j].id
 	})
-	ranks := make(map[int64]int, len(thRows))
+	byTHID := make(map[int64]thRankMeta, len(thRows))
+	byRank := make([]thRankMeta, len(thRows)+1)
 	for i, r := range thRows {
-		ranks[r.id] = i + 1
+		r.rank = i + 1
+		byTHID[r.id] = r
+		byRank[r.rank] = r
 	}
-	return ranks, len(thRows), nil
-}
-
-func maxNullMillis(a, b sql.NullInt64) sql.NullInt64 {
-	if !a.Valid {
-		return b
-	}
-	if !b.Valid || a.Int64 >= b.Int64 {
-		return a
-	}
-	return b
-}
-
-func buildMonotonicRankMillis(
-	rows []ehOrderRow,
-	pairedByEH map[int64]int64,
-	thRankByID map[int64]int,
-	maxRank int,
-) []sql.NullInt64 {
-	effByRank := make([]sql.NullInt64, maxRank+1)
-	for _, r := range rows {
-		thID, ok := pairedByEH[r.id]
-		if !ok {
-			continue
-		}
-		rank := thRankByID[thID]
-		if rank > 0 && rank <= maxRank {
-			effByRank[rank] = r.ms
-		}
-	}
-	var hw sql.NullInt64
-	for rank := 1; rank <= maxRank; rank++ {
-		effByRank[rank] = maxNullMillis(effByRank[rank], hw)
-		hw = effByRank[rank]
-	}
-	return effByRank
+	return byTHID, byRank, nil
 }
 
 func readTaskHistoryOrderRows(tx *sql.Tx, taskID int64) ([]ehOrderRow, error) {
-	q := `SELECT id, ` + epochMillisExpr("changed_at") + ` FROM entity_history WHERE entity_type = 'task' AND entity_id = ? ORDER BY id ASC`
+	q := `SELECT id, ` + epochMillisExpr("changed_at") + `, ` + epochSecondsExpr("changed_at") + `, COALESCE(NULLIF(from_status, ''), ''), to_status FROM entity_history WHERE entity_type = 'task' AND entity_id = ? ORDER BY id ASC`
 	rows, err := tx.Query(q, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("read entity_history order rows for task %d: %w", taskID, err)
@@ -353,7 +352,7 @@ func readTaskHistoryOrderRows(tx *sql.Tx, taskID int64) ([]ehOrderRow, error) {
 	var out []ehOrderRow
 	for rows.Next() {
 		var r ehOrderRow
-		if err := rows.Scan(&r.id, &r.ms); err != nil {
+		if err := rows.Scan(&r.id, &r.ms, &r.sec, &r.normFrom, &r.toStatus); err != nil {
 			return nil, fmt.Errorf("scan entity_history order row for task %d: %w", taskID, err)
 		}
 		out = append(out, r)
@@ -362,49 +361,6 @@ func readTaskHistoryOrderRows(tx *sql.Tx, taskID int64) ([]ehOrderRow, error) {
 		return nil, fmt.Errorf("iterate entity_history order rows for task %d: %w", taskID, err)
 	}
 	return out, nil
-}
-
-func assignCausalAnchors(
-	rows []ehOrderRow,
-	pairedByEH map[int64]int64,
-	thRankByID map[int64]int,
-	effByRank []sql.NullInt64,
-) {
-	type msKey struct {
-		valid bool
-		ms    int64
-	}
-	maxRankAtMS := make(map[msKey]int)
-	for i := range rows {
-		k := msKey{valid: rows[i].ms.Valid, ms: rows[i].ms.Int64}
-		if thID, ok := pairedByEH[rows[i].id]; ok {
-			rank := thRankByID[thID]
-			rows[i].sortMS = effByRank[rank]
-			rows[i].anchorRank = rank
-			rows[i].subEHID = 0
-			if rank > maxRankAtMS[k] {
-				maxRankAtMS[k] = rank
-			}
-			continue
-		}
-		anchor := maxRankAtMS[k]
-		rows[i].anchorRank = anchor
-		rows[i].sortMS = maxNullMillis(rows[i].ms, effByRank[anchor])
-		rows[i].subEHID = rows[i].id
-	}
-}
-
-func compareEHOrderRows(a, b ehOrderRow) bool {
-	if a.sortMS.Valid != b.sortMS.Valid {
-		return !a.sortMS.Valid
-	}
-	if a.sortMS.Valid && a.sortMS.Int64 != b.sortMS.Int64 {
-		return a.sortMS.Int64 < b.sortMS.Int64
-	}
-	if a.anchorRank != b.anchorRank {
-		return a.anchorRank < b.anchorRank
-	}
-	return a.subEHID < b.subEHID
 }
 
 func applyIDPermutation(tx *sql.Tx, sorted []ehOrderRow, origIDs []int64) error {

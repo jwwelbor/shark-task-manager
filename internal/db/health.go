@@ -54,7 +54,7 @@ var schemaHealthQuery = `
 	UNION ALL
 	SELECT 'advance_guard_exists', name FROM sqlite_master WHERE type='table' AND name='advance_guard_consumptions'
 	UNION ALL
-	SELECT 'stale_old_fk_exists', name FROM sqlite_master WHERE type='table' AND LOWER(sql) LIKE '%references%_old%'` + baselineTableShapeHealthSQL() + `
+	SELECT 'stale_old_fk_exists', m.name FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' AND m.name IN (` + baselineHealthTableNamesSQL() + `) AND LOWER(f."table") LIKE '%\_old' ESCAPE '\'` + baselineTableShapeHealthSQL() + `
 	UNION ALL
 	SELECT 'unmigrated_task_history', CAST(th_id AS TEXT) FROM (
 		SELECT th_id FROM (` + UnmatchedTaskHistoryQuery + `) LIMIT 1

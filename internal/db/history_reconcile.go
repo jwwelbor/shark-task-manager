@@ -1,7 +1,11 @@
 package db
 
 func epochMillisExpr(col string) string {
-	return "CAST(round(unixepoch(" + col + ", 'subsec') * 1000.0) AS INTEGER)"
+	return "CAST(round(unixepoch(replace(CAST(" + col + " AS TEXT), ' +0000 UTC', 'Z'), 'subsec') * 1000.0) AS INTEGER)"
+}
+
+func epochSecondsExpr(col string) string {
+	return "CAST(unixepoch(replace(CAST(" + col + " AS TEXT), ' +0000 UTC', 'Z')) AS INTEGER)"
 }
 
 // taskHistoryPairMatchExpr is the single canonical 1-to-1 causal pairing
@@ -45,10 +49,11 @@ th_base AS MATERIALIZED (
 		COALESCE(forced, 0) AS norm_forced,
 		COALESCE(rejection_reason, '') AS norm_rej,
 		th_ms,
+		th_sec,
 		CASE
 			WHEN ROW_NUMBER() OVER (
 				PARTITION BY task_id
-				ORDER BY th_ms DESC, id DESC
+				ORDER BY th_sec DESC, id DESC
 			) = 1 THEN 1
 			ELSE 0
 		END AS th_is_last
@@ -63,7 +68,8 @@ th_base AS MATERIALIZED (
 			notes,
 			forced,
 			task_history.rejection_reason AS rejection_reason,
-			` + epochMillisExpr("timestamp") + ` AS th_ms
+			` + epochMillisExpr("timestamp") + ` AS th_ms,
+			` + epochSecondsExpr("timestamp") + ` AS th_sec
 		FROM task_history
 	)
 ),
@@ -79,14 +85,19 @@ eh_base AS MATERIALIZED (
 		COALESCE(forced, 0) AS norm_forced,
 		COALESCE(rejection_reason, '') AS norm_rej,
 		eh_ms,
+		eh_sec,
 		LAST_VALUE(to_status) OVER (
 			PARTITION BY entity_id
-			ORDER BY eh_ms, id
+			ORDER BY CASE WHEN COALESCE(NULLIF(from_status, ''), '') = '' THEN eh_sec * 1000 ELSE eh_ms END,
+				CASE WHEN COALESCE(NULLIF(from_status, ''), '') = '' THEN 0 ELSE 1 END,
+				id
 			ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
 		) AS eh_last_to_status,
 		LAST_VALUE(id) OVER (
 			PARTITION BY entity_id
-			ORDER BY eh_ms, id
+			ORDER BY CASE WHEN COALESCE(NULLIF(from_status, ''), '') = '' THEN eh_sec * 1000 ELSE eh_ms END,
+				CASE WHEN COALESCE(NULLIF(from_status, ''), '') = '' THEN 0 ELSE 1 END,
+				id
 			ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
 		) AS eh_last_id
 	FROM (
@@ -100,7 +111,8 @@ eh_base AS MATERIALIZED (
 			notes,
 			forced,
 			entity_history.rejection_reason AS rejection_reason,
-			` + epochMillisExpr("changed_at") + ` AS eh_ms
+			` + epochMillisExpr("changed_at") + ` AS eh_ms,
+			` + epochSecondsExpr("changed_at") + ` AS eh_sec
 		FROM entity_history
 		WHERE entity_type = 'task'
 	)
@@ -196,10 +208,11 @@ th_ord AS MATERIALIZED (
 		tb.new_status,
 		tb.timestamp,
 		tb.th_ms,
+		tb.th_sec,
 		tb.th_is_last,
 		ROW_NUMBER() OVER (
 			PARTITION BY tb.task_id, tb.norm_from, tb.new_status
-			ORDER BY tb.th_ms, tb.th_id
+			ORDER BY tb.th_sec, tb.th_id
 		) AS th_rn
 	FROM th_base tb
 	LEFT JOIN matched_exact_th mt ON mt.th_id = tb.th_id

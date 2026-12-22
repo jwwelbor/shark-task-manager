@@ -90,6 +90,14 @@ func baselineTableShapeArmSQL(ts tableColumnSig) string {
 	)
 }
 
+func baselineHealthTableNamesSQL() string {
+	quoted := make([]string, len(baselineTableColumnSignatures))
+	for i, ts := range baselineTableColumnSignatures {
+		quoted[i] = "'" + strings.ReplaceAll(ts.table, "'", "''") + "'"
+	}
+	return strings.Join(quoted, ", ")
+}
+
 // baselineTableShapeHealthSQL appends UNION ALL arms to schemaHealthQuery so
 // warm opens detect known column-order/nullability/PK drift across existing
 // non-FTS baseline tables (without triggering on missing tables or unknown /
@@ -108,7 +116,7 @@ func baselineTableShapeHealthSQL() string {
 	  AND (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('epics','features','tasks')) = 3
 	  AND NOT EXISTS (SELECT 1 FROM pragma_foreign_key_list('change_cards')
 	       WHERE LOWER("table") NOT IN ('epics','features','tasks')
-	         AND LOWER("table") NOT LIKE '%_old')
+	         AND LOWER("table") NOT LIKE '%\_old' ESCAPE '\')
 	  AND (SELECT COUNT(*) FROM pragma_foreign_key_list('change_cards')
 	       WHERE ((LOWER("from")='epic_id' AND LOWER("table")='epics')
 	           OR (LOWER("from")='feature_id' AND LOWER("table")='features')
@@ -127,7 +135,7 @@ func baselineTableShapeHealthSQL() string {
 	  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='%s')
 	  AND NOT EXISTS (SELECT 1 FROM pragma_foreign_key_list('%s')
 	       WHERE LOWER("table") <> '%s'
-	         AND LOWER("table") NOT LIKE '%%_old')
+	         AND LOWER("table") NOT LIKE '%%\_old' ESCAPE '\')
 	  AND NOT EXISTS (SELECT 1 FROM pragma_foreign_key_list('%s')
 	       WHERE LOWER("from")='%s' AND LOWER("table")='%s' AND LOWER(on_delete)='cascade')`,
 			fk.table, fk.table, fk.parent, fk.table, fk.parent, fk.table, fk.col, fk.parent,
