@@ -24,7 +24,7 @@ var knownRetiredColumnsByTable = map[string][]string{
 // baselineTableStatements() to canonical Schema v37 DDL in dependency order.
 // Already-canonical tables are skipped with zero rebuilds; unknown extra
 // columns fail closed before any source table is dropped.
-func ensureAllBaselineTableShapesV37Tx(tx *sql.Tx) error {
+func createMissingBaselineTablesTx(tx *sql.Tx) error {
 	for _, stmt := range baselineTableStatements() {
 		if stmt.name == "table entity_search_fts" {
 			continue
@@ -38,7 +38,26 @@ func ensureAllBaselineTableShapesV37Tx(tx *sql.Tx) error {
 			if _, err := tx.Exec(stmt.sql); err != nil {
 				return fmt.Errorf("create baseline %s: %w", tbl, err)
 			}
+		}
+	}
+	return nil
+}
+
+func ensureAllBaselineTableShapesV37Tx(tx *sql.Tx) error {
+	// Pass 1: create all missing non-FTS baseline tables before any table swap
+	// so cross-table triggers referencing another missing table cannot break rename.
+	if err := createMissingBaselineTablesTx(tx); err != nil {
+		return err
+	}
+	// Pass 2: converge any existing drifted table in dependency order.
+	for _, stmt := range baselineTableStatements() {
+		if stmt.name == "table entity_search_fts" {
 			continue
+		}
+		tbl := strings.TrimPrefix(stmt.name, "table ")
+		liveSQL, err := readTableCreateSQL(tx, tbl)
+		if err != nil {
+			return fmt.Errorf("read %s schema: %w", tbl, err)
 		}
 		if normalizeCanonicalMasterSQL(liveSQL) == normalizeCanonicalMasterSQL(stmt.sql) {
 			continue
@@ -68,16 +87,52 @@ func preserveRetiredColumnsBeforeSwapTx(tx *sql.Tx, table string) error {
 
 func preserveIdeasOrderBeforeSwapTx(tx *sql.Tx) error {
 	cols, err := readTableColumnSet(tx, "ideas")
-	if err != nil || !cols["order"] || !cols["display_order"] {
+	if err != nil || !cols["order"] {
 		return err
+	}
+	if !cols["display_order"] {
+		if err := addColumnsIfMissing(tx, []columnMigrationSpec{
+			{"ideas", "display_order", "display_order INTEGER"},
+		}); err != nil {
+			return err
+		}
 	}
 	_, err = tx.Exec(`UPDATE ideas SET display_order = "order" WHERE display_order IS NULL AND "order" IS NOT NULL`)
 	return err
 }
 
+func verifyNoNonDefaultRetiredBugDataTx(tx *sql.Tx, cols map[string]bool) error {
+	if cols["priority"] {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM bugs WHERE priority IS NOT NULL AND priority <> 5`).Scan(&n); err != nil {
+			return fmt.Errorf("check bugs.priority: %w", err)
+		}
+		if n > 0 {
+			return fmt.Errorf("cannot drop legacy bugs.priority: %d row(s) have non-default values", n)
+		}
+	}
+	for _, col := range []string{"reported_by", "assigned_to", "steps_to_reproduce", "expected_behavior", "actual_behavior", "environment"} {
+		if !cols[col] {
+			continue
+		}
+		qCol := quoteSQLiteIdent(col)
+		var n int
+		if err := tx.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM bugs WHERE %s IS NOT NULL AND TRIM(%s) != ''`, qCol, qCol)).Scan(&n); err != nil {
+			return fmt.Errorf("check bugs.%s: %w", col, err)
+		}
+		if n > 0 {
+			return fmt.Errorf("cannot drop legacy bugs.%s: %d row(s) have non-empty values", col, n)
+		}
+	}
+	return nil
+}
+
 func preserveBugsLinksBeforeSwapTx(tx *sql.Tx) error {
 	cols, err := readTableColumnSet(tx, "bugs")
 	if err != nil {
+		return err
+	}
+	if err := verifyNoNonDefaultRetiredBugDataTx(tx, cols); err != nil {
 		return err
 	}
 	if err := addColumnsIfMissing(tx, []columnMigrationSpec{
@@ -115,7 +170,8 @@ func backfillOneBugLegacyLinkTx(tx *sql.Tx, fkCol, targetType, parentTbl string,
 	updQ := fmt.Sprintf(
 		`UPDATE bugs SET linked_entity_type = ?, linked_entity_key = (SELECT p.key FROM %s p WHERE p.id = bugs.%s)
 		 WHERE bugs.%s IS NOT NULL
-		   AND (COALESCE(bugs.linked_entity_type, '') = '' OR COALESCE(bugs.linked_entity_key, '') = '')
+		   AND COALESCE(bugs.linked_entity_type, '') = ''
+		   AND COALESCE(bugs.linked_entity_key, '') = ''
 		   AND EXISTS (SELECT 1 FROM %s p WHERE p.id = bugs.%s)`,
 		qParent, qFK, qFK, qParent, qFK,
 	)
@@ -186,6 +242,13 @@ func withStashedReferencingTriggersTx(tx *sql.Tx, table string, fn func() error)
 }
 
 func rebuildBaselineTableSwapWithAllowedDropsV37Tx(tx *sql.Tx, table, baselineSQL string, allowedDrops []string) error {
+	var fkEnabled int
+	if err := tx.QueryRow(`PRAGMA foreign_keys`).Scan(&fkEnabled); err != nil {
+		return fmt.Errorf("check PRAGMA foreign_keys before swapping %s: %w", table, err)
+	}
+	if fkEnabled != 0 {
+		return fmt.Errorf("refusing to drop/swap %s while PRAGMA foreign_keys = %d", table, fkEnabled)
+	}
 	newTable := table + "_new"
 	newCreateSQL := strings.Replace(baselineSQL, "CREATE TABLE IF NOT EXISTS "+table, "CREATE TABLE "+newTable, 1)
 	if newCreateSQL == baselineSQL {

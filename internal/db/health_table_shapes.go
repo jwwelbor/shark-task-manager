@@ -40,8 +40,9 @@ var baselineTableColumnSignatures = []tableColumnSig{
 }
 
 // baselineTableShapeHealthSQL appends UNION ALL arms to schemaHealthQuery so
-// warm opens detect column-order, nullability, PK, or FK drift across all 26
-// non-FTS baseline tables within the single health round trip (<= 2 queries).
+// warm opens detect column-order/nullability/PK drift across all 26 non-FTS
+// baseline tables plus FK drift on change_cards, features, tasks, task_history,
+// and work_sessions within the single health round trip (<= 2 queries).
 func baselineTableShapeHealthSQL() string {
 	var b strings.Builder
 	for _, ts := range baselineTableColumnSignatures {

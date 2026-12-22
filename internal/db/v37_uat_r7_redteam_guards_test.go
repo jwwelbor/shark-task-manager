@@ -144,7 +144,7 @@ func runR7HistoricalSchemaParityMatrix(t *testing.T, open func(*testing.T) *sql.
 			_, err := d.Exec(`CREATE INDEX idx_bugs_epic_id ON bugs(epic_id)`)
 			require.NoError(t, err)
 			seedPopulatedV36Fixture(t, d)
-			_, err = d.Exec(`UPDATE bugs SET priority = 2, epic_id = 1, linked_entity_type = NULL, linked_entity_key = NULL WHERE id = 1`)
+			_, err = d.Exec(`UPDATE bugs SET priority = 5, epic_id = 1, linked_entity_type = NULL, linked_entity_key = NULL WHERE id = 1`)
 			require.NoError(t, err)
 			beforeTH := readR7HistoryRows(t, d)
 
@@ -178,48 +178,93 @@ func TestUATGuard_R7_HistoricalSchemaParity(t *testing.T) {
 }
 
 func TestUATGuard_R7_WarmDriftRepairAndUnknownColGuard(t *testing.T) {
-	t.Run("v37_warm_health_repairs_drifted_table_ddl", func(t *testing.T) {
-		fresh := openRawTempSQLite(t)
-		require.NoError(t, ApplySchemaAndMigrations(fresh))
-		fm := readSQLiteMasterEntries(t, fresh)
+	t.Run("v37_warm_health_repairs_drifted_table_ddl", checkR7WarmDriftRepair)
+	t.Run("unknown_custom_column_fails_closed", checkR7UnknownCustomColumn)
+	t.Run("non_default_retired_bug_priority_fails_closed", checkR7NonDefaultBugPriority)
+	t.Run("drifted_fts_tokenizer_converges_to_canonical", checkR7DriftedFTSTokenizer)
+	t.Run("future_v38_schema_skips_strict_shape_repair", checkR7FutureV38SkipsStrictRepair)
+}
 
-		d := openRawTempSQLite(t)
-		require.NoError(t, ApplySchemaAndMigrations(d))
-		require.NoError(t, withDisabledFKTx(d, true, func(tx *sql.Tx) error {
-			for _, q := range []string{
-				`DROP TABLE task_history`,
-				r7HistoricTaskHistoryDDL,
-				`DROP TABLE epics`,
-				r7HistoricEpicDDL,
-			} {
-				if _, err := tx.Exec(q); err != nil {
-					return err
-				}
+func checkR7WarmDriftRepair(t *testing.T) {
+	fresh := openRawTempSQLite(t)
+	require.NoError(t, ApplySchemaAndMigrations(fresh))
+	fm := readSQLiteMasterEntries(t, fresh)
+
+	d := openRawTempSQLite(t)
+	require.NoError(t, ApplySchemaAndMigrations(d))
+	require.NoError(t, withDisabledFKTx(d, true, func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`DROP TABLE task_history`,
+			r7HistoricTaskHistoryDDL,
+			`DROP TABLE epics`,
+			r7HistoricEpicDDL,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
 			}
-			return nil
-		}))
-		applied, err := ApplySchemaIfNeeded(d)
-		require.NoError(t, err)
-		assert.True(t, applied)
-		assertIntegrityAndFKClean(t, d)
-		assertMasterMapsIdentical(t, fm, readSQLiteMasterEntries(t, d))
+		}
+		return nil
+	}))
+	applied, err := ApplySchemaIfNeeded(d)
+	require.NoError(t, err)
+	assert.True(t, applied)
+	assertIntegrityAndFKClean(t, d)
+	assertMasterMapsIdentical(t, fm, readSQLiteMasterEntries(t, d))
 
-		warmApplied, err := ApplySchemaIfNeeded(d)
-		require.NoError(t, err)
-		assert.False(t, warmApplied)
-	})
+	warmApplied, err := ApplySchemaIfNeeded(d)
+	require.NoError(t, err)
+	assert.False(t, warmApplied)
+}
 
-	t.Run("unknown_custom_column_fails_closed", func(t *testing.T) {
-		d := openRawTempSQLite(t)
-		seedPopulatedV36Fixture(t, d)
-		_, err := d.Exec(`ALTER TABLE epics ADD COLUMN unexpected_user_col TEXT`)
-		require.NoError(t, err)
-		err = ApplySchemaAndMigrations(d)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unexpected_user_col")
-		var exists bool
-		exists, err = columnExists(d, "epics", "unexpected_user_col")
-		require.NoError(t, err)
-		assert.True(t, exists, "source table must remain intact on unexpected column failure")
-	})
+func checkR7UnknownCustomColumn(t *testing.T) {
+	d := openRawTempSQLite(t)
+	seedPopulatedV36Fixture(t, d)
+	_, err := d.Exec(`ALTER TABLE epics ADD COLUMN unexpected_user_col TEXT`)
+	require.NoError(t, err)
+	err = ApplySchemaAndMigrations(d)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unexpected_user_col")
+	exists, colErr := columnExists(d, "epics", "unexpected_user_col")
+	require.NoError(t, colErr)
+	assert.True(t, exists, "source table must remain intact on unexpected column failure")
+}
+
+func checkR7NonDefaultBugPriority(t *testing.T) {
+	d := openRawTempSQLite(t)
+	_, err := d.Exec(r7PreE07BugsDDL)
+	require.NoError(t, err)
+	seedPopulatedV36Fixture(t, d)
+	_, err = d.Exec(`UPDATE bugs SET priority = 2 WHERE id = 1`)
+	require.NoError(t, err)
+	err = ApplySchemaAndMigrations(d)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bugs.priority")
+}
+
+func checkR7DriftedFTSTokenizer(t *testing.T) {
+	fresh := openRawTempSQLite(t)
+	require.NoError(t, ApplySchemaAndMigrations(fresh))
+	fm := readSQLiteMasterEntries(t, fresh)
+
+	d := openRawTempSQLite(t)
+	seedPopulatedV36Fixture(t, d)
+	_, err := d.Exec(`DROP TABLE entity_search_fts`)
+	require.NoError(t, err)
+	_, err = d.Exec(`CREATE VIRTUAL TABLE entity_search_fts USING fts5(entity_type UNINDEXED, entity_id UNINDEXED, key, title, body, note_text, metadata_text, status UNINDEXED, severity UNINDEXED, tokenize='unicode61')`)
+	require.NoError(t, err)
+	require.NoError(t, ApplySchemaAndMigrations(d))
+	assertMasterMapsIdentical(t, fm, readSQLiteMasterEntries(t, d))
+}
+
+func checkR7FutureV38SkipsStrictRepair(t *testing.T) {
+	d := openRawTempSQLite(t)
+	require.NoError(t, ApplySchemaAndMigrations(d))
+	_, err := d.Exec(`ALTER TABLE epics ADD COLUMN future_v38_col TEXT`)
+	require.NoError(t, err)
+	require.NoError(t, setSchemaVersion(d, CurrentSchemaVersion+1))
+
+	applied, err := ApplySchemaIfNeeded(d)
+	require.NoError(t, err)
+	assert.False(t, applied)
+	require.NoError(t, ApplySchemaAndMigrations(d))
 }

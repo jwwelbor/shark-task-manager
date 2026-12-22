@@ -106,6 +106,11 @@ func ApplySchemaAndMigrations(db *sql.DB) error {
 		if err != nil {
 			return fmt.Errorf("failed to inspect schema health: %w", err)
 		}
+		if currentVersion > CurrentSchemaVersion {
+			// Avoid strict v37 shape checks/rebuilds when an N-1 binary opens a newer schema (e.g. v38+).
+			state.driftedTableDDL = false
+			state.staleOldFKExists = false
+		}
 		if !missingTable && !state.needsRepair() {
 			return nil
 		}
@@ -178,6 +183,11 @@ func ApplySchemaIfNeeded(db *sql.DB) (bool, error) {
 		state, missingTable, err := inspectSchemaHealth(db)
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect schema health: %w", err)
+		}
+		if version > CurrentSchemaVersion {
+			// Avoid strict v37 shape checks/rebuilds when an N-1 binary opens a newer schema (e.g. v38+).
+			state.driftedTableDDL = false
+			state.staleOldFKExists = false
 		}
 		if !missingTable && !state.needsRepair() {
 			return false, nil

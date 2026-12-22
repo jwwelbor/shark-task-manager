@@ -45,9 +45,9 @@ func migrateSearchFTSExec(exec sqlExecutor) error {
 	if err != nil {
 		return fmt.Errorf("failed to inspect entity_search_fts schema: %w", err)
 	}
-	if tableSQL != "" && strings.Contains(strings.ToLower(tableSQL), "key unindexed") {
+	if tableSQL != "" && normalizeCanonicalMasterSQL(tableSQL) != normalizeCanonicalMasterSQL(searchindex.CreateTableSQL()) {
 		if _, err := exec.Exec(`DROP TABLE entity_search_fts`); err != nil {
-			return fmt.Errorf("failed to replace entity_search_fts with key-indexed schema: %w", err)
+			return fmt.Errorf("failed to replace entity_search_fts with canonical schema: %w", err)
 		}
 		tableSQL = ""
 	}
