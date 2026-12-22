@@ -1,4 +1,4 @@
-.PHONY: help build run test test-bench clean install dev lint fmt vet test-e2e shark install-shark check-file-length
+.PHONY: help build run test test-bench test-sqld clean install dev lint fmt vet test-e2e shark install-shark check-file-length
 
 # Default target
 help:
@@ -11,6 +11,7 @@ help:
 	@echo "  make dev        - Run in development mode with auto-reload"
 	@echo "  make test       - Run tests"
 	@echo "  make test-bench - Run offline E40 benchmark schema contract tests"
+	@echo "  make test-sqld  - Run live dual-backend sqld 0.24.32 verification tests"
 	@echo "  make lint       - Run linter"
 	@echo "  make check-file-length BASELINE=<commit> - Check changed files against the 500-line limit"
 	@echo "  make fmt        - Format code"
@@ -91,6 +92,31 @@ test:
 test-bench:
 	@echo "Running E40 benchmark schema contract tests..."
 	@export PATH=$$PATH:$$HOME/go/bin && go test -v -tags=benchcontracts ./tests/contracts/...
+
+# Run live dual-backend sqld 0.24.32 verification tests (no skip fallback)
+test-sqld:
+	@echo "Resolving sqld binary..."
+	@BIN=""; \
+	if [ -n "$$SHARK_SQLD_BIN" ]; then \
+		if [ -x "$$SHARK_SQLD_BIN" ]; then \
+			BIN="$$SHARK_SQLD_BIN"; \
+		else \
+			echo "Error: SHARK_SQLD_BIN='$$SHARK_SQLD_BIN' is not executable (checked: SHARK_SQLD_BIN, /home/jwwel/.turso/sqld, PATH)" >&2; \
+			exit 1; \
+		fi; \
+	elif [ -x "/home/jwwel/.turso/sqld" ]; then \
+		BIN="/home/jwwel/.turso/sqld"; \
+	elif command -v sqld >/dev/null 2>&1; then \
+		BIN="$$(command -v sqld)"; \
+	else \
+		echo "Error: sqld 0.24.32 binary not found (checked: SHARK_SQLD_BIN, /home/jwwel/.turso/sqld, PATH)" >&2; \
+		exit 1; \
+	fi; \
+	echo "Using sqld: $$BIN"; \
+	export PATH=$$PATH:$$HOME/go/bin && \
+	env -u SHARK_DB_BACKEND -u SHARK_DB_URL -u SHARK_DB_AUTH_TOKEN -u TURSO_DATABASE_URL -u TURSO_AUTH_TOKEN \
+		SHARK_SQLD_BIN="$$BIN" \
+		go test -tags=sqld -v ./internal/db -run '^TestSQLD_' -count=1
 
 # Run tests with coverage
 test-coverage:
