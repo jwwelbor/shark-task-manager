@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // baselineTableIntroducedVersion maps every baselineTableStatements() entry
@@ -74,49 +75,70 @@ func isUninitializedDatabase(db *sql.DB) (bool, error) {
 }
 
 // ensureUpgradeBaseTables creates only missing baseline tables introduced at or
-// before currentVersion. It never pre-creates entity_search_fts (derived data
-// owned by migrateSearchFTSExec) or tables whose legacy migrations gate index
-// and trigger creation on table existence.
-func ensureUpgradeBaseTables(db *sql.DB, currentVersion int) error {
+// before currentVersion and returns the names of tables it newly created so
+// callers can clean them up if a subsequent migration fails. It never
+// pre-creates entity_search_fts (derived data owned by migrateSearchFTSExec) or
+// tables whose legacy migrations gate index and trigger creation on existence.
+func ensureUpgradeBaseTables(db *sql.DB, currentVersion int) ([]string, error) {
+	var created []string
 	for _, stmt := range baselineTableStatements() {
 		if stmt.name == "table entity_search_fts" {
 			continue
 		}
 		introVer, ok := tableIntroducedVersion(stmt.name)
 		if !ok {
-			return fmt.Errorf("unmapped baseline table %q in tableIntroducedVersion", stmt.name)
+			return created, fmt.Errorf("unmapped baseline table %q in tableIntroducedVersion", stmt.name)
 		}
 		if currentVersion < introVer {
 			continue
 		}
-		if _, err := db.Exec(stmt.sql); err != nil {
-			return fmt.Errorf("ensure base %s: %w", stmt.name, err)
+		tblName := strings.TrimPrefix(stmt.name, "table ")
+		exists, err := tableExists(db, tblName)
+		if err != nil {
+			return created, fmt.Errorf("check base %s: %w", stmt.name, err)
 		}
+		if exists {
+			continue
+		}
+		if _, err := db.Exec(stmt.sql); err != nil {
+			return created, fmt.Errorf("ensure base %s: %w", stmt.name, err)
+		}
+		created = append(created, tblName)
 	}
-	return nil
+	return created, nil
 }
 
-// repairV37StructureIfNeeded restores missing tables, columns, indexes, views,
-// triggers, and populated FTS on an already-v37 database flagged by
-// schemaHealthQuery, and drops any stray legacy v36 tables. When
-// healthAlreadyChecked is true, the caller already confirmed repair is needed.
-func repairV37StructureIfNeeded(db *sql.DB, healthAlreadyChecked bool) error {
-	if !healthAlreadyChecked {
-		needsRepair, err := needsSchemaRepair(db)
-		if err != nil {
-			return fmt.Errorf("inspect v37 schema health: %w", err)
-		}
-		if !needsRepair {
-			return nil
-		}
+func cleanupPrecreatedTables(db *sql.DB, created []string) {
+	for i := len(created) - 1; i >= 0; i-- {
+		_, _ = db.Exec("DROP TABLE IF EXISTS " + quoteSQLiteIdent(created[i]))
 	}
+}
+
+// repairAndReconcileV37 applies structural repair (when drifted or when a
+// reconciliation source table is missing), task_history -> entity_history
+// backfill, and post-repair parity validation inside a single transaction so
+// partial DDL can never commit when backfill fails.
+func repairAndReconcileV37(db *sql.DB, state schemaHealthState, missingTable bool) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin v37 repair transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := repairV37StructureTx(tx); err != nil {
-		return err
+
+	if missingTable || state.needsStructuralRepair() {
+		if err := repairV37StructureTx(tx); err != nil {
+			return fmt.Errorf("failed to repair schema: %w", err)
+		}
+	}
+	if _, err := backfillTaskHistoryToEntityHistoryTx(tx); err != nil {
+		return fmt.Errorf("failed to reconcile task_history: %w", err)
+	}
+	stillUnmatched, err := hasUnmatchedTaskHistory(tx)
+	if err != nil {
+		return fmt.Errorf("failed to verify task_history parity: %w", err)
+	}
+	if stillUnmatched {
+		return fmt.Errorf("failed to reconcile task_history: unmatched rows remain")
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit v37 repair transaction: %w", err)
@@ -125,26 +147,28 @@ func repairV37StructureIfNeeded(db *sql.DB, healthAlreadyChecked bool) error {
 }
 
 func repairV37StructureTx(tx *sql.Tx) error {
-	steps := []struct {
-		label string
-		fn    func() error
-	}{
-		{"repair v37 tables", func() error {
-			return execStatements(tx, baselineTablesExcept("table entity_search_fts", "table task_history"))
-		}},
-		{"repair task_history", func() error { return ensureTaskHistoryV37(tx) }},
-		{"drop legacy tables during v37 repair", func() error { return dropLegacyV36Tables(tx) }},
-		{"repair entity_search_fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
-		{"repair v37 indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},
-		{"repair v37 views", func() error { return ensureAllV37Views(tx, false) }},
-		{"repair v37 triggers", func() error { return ensureAllV37Triggers(tx) }},
-	}
-	for _, s := range steps {
-		if err := s.fn(); err != nil {
-			return fmt.Errorf("%s: %w", s.label, err)
+	return withStashedViewsTx(tx, func() error {
+		steps := []struct {
+			label string
+			fn    func() error
+		}{
+			{"repair v37 tables", func() error {
+				return execStatements(tx, baselineTablesExcept("table entity_search_fts", "table task_history"))
+			}},
+			{"repair task_history", func() error { return ensureTaskHistoryV37(tx) }},
+			{"drop legacy tables during v37 repair", func() error { return dropLegacyV36Tables(tx) }},
+			{"repair entity_search_fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
+			{"repair v37 indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},
+			{"repair v37 views", func() error { return ensureAllV37Views(tx, false) }},
+			{"repair v37 triggers", func() error { return ensureAllV37Triggers(tx) }},
 		}
-	}
-	return nil
+		for _, s := range steps {
+			if err := s.fn(); err != nil {
+				return fmt.Errorf("%s: %w", s.label, err)
+			}
+		}
+		return nil
+	})
 }
 
 var legacyPreQuestionBaseTables = []namedSQL{

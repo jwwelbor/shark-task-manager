@@ -101,10 +101,20 @@ func ApplySchemaAndMigrations(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	return applySchemaWithVersion(db, currentVersion, hasVersion, false)
+	if hasVersion && currentVersion >= CurrentSchemaVersion {
+		state, missingTable, err := inspectSchemaHealth(db)
+		if err != nil {
+			return fmt.Errorf("failed to inspect schema health: %w", err)
+		}
+		if !missingTable && !state.needsRepair() {
+			return nil
+		}
+		return repairAndReconcileV37(db, state, missingTable)
+	}
+	return applySchemaWithVersion(db, currentVersion, hasVersion)
 }
 
-func applySchemaWithVersion(db *sql.DB, currentVersion int, hasVersion, healthChecked bool) error {
+func applySchemaWithVersion(db *sql.DB, currentVersion int, hasVersion bool) error {
 	if !hasVersion {
 		empty, err := isUninitializedDatabase(db)
 		if err != nil {
@@ -116,21 +126,19 @@ func applySchemaWithVersion(db *sql.DB, currentVersion int, hasVersion, healthCh
 		currentVersion = 0
 	}
 
-	if currentVersion < CurrentSchemaVersion {
-		if err := ensureUpgradeBaseTables(db, currentVersion); err != nil {
+	if currentVersion < CurrentSchemaVersion-1 {
+		created, err := ensureUpgradeBaseTables(db, currentVersion)
+		if err != nil {
 			return fmt.Errorf("failed to ensure base tables: %w", err)
 		}
 		if err := runVersionedMigrations(db, currentVersion); err != nil {
+			cleanupPrecreatedTables(db, created)
 			return fmt.Errorf("failed to run migrations: %w", err)
 		}
 		return nil
 	}
-
-	if err := repairV37StructureIfNeeded(db, healthChecked); err != nil {
-		return fmt.Errorf("failed to repair schema: %w", err)
-	}
-	if _, err := reconcileTaskHistoryIfNeeded(db); err != nil {
-		return fmt.Errorf("failed to reconcile task_history: %w", err)
+	if err := runVersionedMigrations(db, currentVersion); err != nil {
+		return fmt.Errorf("failed to run migrations: %w", err)
 	}
 	return nil
 }
@@ -164,19 +172,21 @@ func ApplySchemaIfNeeded(db *sql.DB) (bool, error) {
 		return false, err
 	}
 
-	healthChecked := false
 	if hasVersion && version >= CurrentSchemaVersion {
-		needsRepair, err := needsSchemaRepair(db)
+		state, missingTable, err := inspectSchemaHealth(db)
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect schema health: %w", err)
 		}
-		if !needsRepair {
+		if !missingTable && !state.needsRepair() {
 			return false, nil
 		}
-		healthChecked = true
+		if err := repairAndReconcileV37(db, state, missingTable); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 
-	if err := applySchemaWithVersion(db, version, hasVersion, healthChecked); err != nil {
+	if err := applySchemaWithVersion(db, version, hasVersion); err != nil {
 		return false, err
 	}
 	return true, nil

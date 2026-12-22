@@ -118,7 +118,11 @@ func rebuildEntityNotesExpandTypes(db *sql.DB) error {
 		{"index idx_entity_notes_type_entity", `CREATE INDEX IF NOT EXISTS idx_entity_notes_type_entity ON entity_notes(note_type, entity_type, entity_id)`},
 	}
 	stmts = append(stmts, entityNotesCascadeTriggerStmts("task", "feature", "epic", "bug", "change")...)
-	if err := execStatements(tx, stmts); err != nil {
+	if err := withStashedViewsTx(tx, func() error {
+		return withPreservedSequenceTx(tx, "entity_notes", func() error {
+			return execStatements(tx, stmts)
+		})
+	}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

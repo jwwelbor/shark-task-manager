@@ -6,26 +6,42 @@ import (
 )
 
 func migrateToPolymorphicTables(db *sql.DB) error {
-	exists, err := tableExists(db, "entity_documents")
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin polymorphic tables migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := migrateToPolymorphicTablesExec(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit polymorphic tables migration: %w", err)
+	}
+	return nil
+}
+
+func migrateToPolymorphicTablesExec(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "entity_documents")
 	if err != nil {
 		return fmt.Errorf("failed to check entity_documents existence: %w", err)
 	}
 	if exists {
 		var oldDocTablesExist int
-		err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('epic_documents','feature_documents','task_documents','bug_documents','change_card_documents')`).Scan(&oldDocTablesExist)
+		err := exec.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('epic_documents','feature_documents','task_documents','bug_documents','change_card_documents')`).Scan(&oldDocTablesExist)
 		if err != nil {
 			return fmt.Errorf("failed to check old table existence: %w", err)
 		}
 		if oldDocTablesExist == 0 {
-			if err := createPolymorphicTables(db); err != nil {
+			if err := createPolymorphicTables(exec); err != nil {
 				return fmt.Errorf("create polymorphic tables: %w", err)
 			}
-			return createPolymorphicCompatibilityViews(db)
+			return createPolymorphicCompatibilityViews(exec)
 		}
 	}
 	steps := []struct {
 		label string
-		fn    func(*sql.DB) error
+		fn    func(sqlExecutor) error
 	}{
 		{"create polymorphic tables", createPolymorphicTables},
 		{"migrate document data", migrateDocumentDataToPolymorphic},
@@ -34,15 +50,15 @@ func migrateToPolymorphicTables(db *sql.DB) error {
 		{"drop old document tables", dropOldDocumentAndHistoryTables},
 	}
 	for _, s := range steps {
-		if err := s.fn(db); err != nil {
+		if err := s.fn(exec); err != nil {
 			return fmt.Errorf("%s: %w", s.label, err)
 		}
 	}
 	return nil
 }
 
-func createPolymorphicTables(db *sql.DB) error {
-	return execStatements(db, []namedSQL{
+func createPolymorphicTables(exec sqlExecutor) error {
+	return execStatements(exec, []namedSQL{
 		{"table entity_documents", `CREATE TABLE IF NOT EXISTS entity_documents (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
 			entity_id INTEGER NOT NULL,
@@ -65,9 +81,9 @@ func createPolymorphicTables(db *sql.DB) error {
 	})
 }
 
-func migrateDocumentDataToPolymorphic(db *sql.DB) error {
+func migrateDocumentDataToPolymorphic(exec sqlExecutor) error {
 	for _, m := range compatDocumentViews {
-		exists, err := tableExists(db, m.viewName)
+		exists, err := tableExists(exec, m.viewName)
 		if err != nil {
 			return err
 		}
@@ -82,26 +98,26 @@ func migrateDocumentDataToPolymorphic(db *sql.DB) error {
 			SELECT '%s', %s, document_id, %s, created_at
 			FROM %s WHERE document_id IN (SELECT id FROM documents)`,
 			m.entityType, m.idColumn, linkExpr, m.viewName)
-		if _, err := db.Exec(query); err != nil {
+		if _, err := exec.Exec(query); err != nil {
 			return fmt.Errorf("failed to migrate %s data: %w", m.viewName, err)
 		}
 	}
 	return nil
 }
 
-func migrateHistoryDataToPolymorphic(db *sql.DB) error {
-	exists, err := tableExists(db, "task_history")
+func migrateHistoryDataToPolymorphic(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "task_history")
 	if err != nil || !exists {
 		return err
 	}
 	var existingCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task'`).Scan(&existingCount); err != nil {
+	if err := exec.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task'`).Scan(&existingCount); err != nil {
 		return fmt.Errorf("failed to check existing entity_history data: %w", err)
 	}
 	if existingCount > 0 {
 		return nil
 	}
-	_, err = db.Exec(`INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, rejection_reason, changed_at)
+	_, err = exec.Exec(`INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, rejection_reason, changed_at)
 		SELECT 'task', task_id, old_status, new_status, agent, notes, COALESCE(forced, 0), rejection_reason, timestamp FROM task_history`)
 	if err != nil {
 		return fmt.Errorf("failed to copy task_history data: %w", err)
@@ -109,25 +125,25 @@ func migrateHistoryDataToPolymorphic(db *sql.DB) error {
 	return nil
 }
 
-func verifyPolymorphicMigration(db *sql.DB) error {
+func verifyPolymorphicMigration(exec sqlExecutor) error {
 	for _, m := range compatDocumentViews {
-		if err := verifyDocTableCount(db, m.viewName, m.entityType); err != nil {
+		if err := verifyDocTableCount(exec, m.viewName, m.entityType); err != nil {
 			return err
 		}
 	}
-	return verifyTaskHistoryCount(db)
+	return verifyTaskHistoryCount(exec)
 }
 
-func verifyDocTableCount(db *sql.DB, oldTable, entityType string) error {
-	exists, err := tableExists(db, oldTable)
+func verifyDocTableCount(exec sqlExecutor, oldTable, entityType string) error {
+	exists, err := tableExists(exec, oldTable)
 	if err != nil || !exists {
 		return err
 	}
 	var oldCount, newCount int
-	if err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE document_id IN (SELECT id FROM documents)`, oldTable)).Scan(&oldCount); err != nil {
+	if err := exec.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE document_id IN (SELECT id FROM documents)`, oldTable)).Scan(&oldCount); err != nil {
 		return fmt.Errorf("failed to count %s rows: %w", oldTable, err)
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM entity_documents WHERE entity_type=?`, entityType).Scan(&newCount); err != nil {
+	if err := exec.QueryRow(`SELECT COUNT(*) FROM entity_documents WHERE entity_type=?`, entityType).Scan(&newCount); err != nil {
 		return fmt.Errorf("failed to count entity_documents rows for %s: %w", entityType, err)
 	}
 	if newCount < oldCount {
@@ -136,16 +152,16 @@ func verifyDocTableCount(db *sql.DB, oldTable, entityType string) error {
 	return nil
 }
 
-func verifyTaskHistoryCount(db *sql.DB) error {
-	exists, err := tableExists(db, "task_history")
+func verifyTaskHistoryCount(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "task_history")
 	if err != nil || !exists {
 		return err
 	}
 	var oldCount, newCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&oldCount); err != nil {
+	if err := exec.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&oldCount); err != nil {
 		return fmt.Errorf("failed to count task_history rows: %w", err)
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task'`).Scan(&newCount); err != nil {
+	if err := exec.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task'`).Scan(&newCount); err != nil {
 		return fmt.Errorf("failed to count entity_history rows for task: %w", err)
 	}
 	if newCount < oldCount {
@@ -154,18 +170,18 @@ func verifyTaskHistoryCount(db *sql.DB) error {
 	return nil
 }
 
-func dropOldDocumentAndHistoryTables(db *sql.DB) error {
+func dropOldDocumentAndHistoryTables(exec sqlExecutor) error {
 	for _, m := range compatDocumentViews {
-		if _, err := db.Exec("DROP TABLE IF EXISTS " + m.viewName); err != nil {
+		if _, err := exec.Exec("DROP TABLE IF EXISTS " + m.viewName); err != nil {
 			return fmt.Errorf("failed to drop %s: %w", m.viewName, err)
 		}
 	}
-	return createPolymorphicCompatibilityViews(db)
+	return createPolymorphicCompatibilityViews(exec)
 }
 
-func createPolymorphicCompatibilityViews(db *sql.DB) error {
-	if err := execStatements(db, baselineCompatViewStatements()); err != nil {
+func createPolymorphicCompatibilityViews(exec sqlExecutor) error {
+	if err := execStatements(exec, baselineCompatViewStatements()); err != nil {
 		return err
 	}
-	return execStatements(db, baselineCompatTriggerStatements())
+	return execStatements(exec, baselineCompatTriggerStatements())
 }

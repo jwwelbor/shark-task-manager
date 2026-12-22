@@ -58,13 +58,15 @@ func runDropPolymorphicEntityTypeChecksTx(db *sql.DB, notesNeed, relNeed, tagsNe
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := dropFourDisplayViews(tx); err != nil {
-		return err
-	}
-	if err := applyPolymorphicRebuilds(tx, notesNeed, relNeed, tagsNeed); err != nil {
-		return err
-	}
-	if err := recreateFourDisplayViews(tx); err != nil {
+	if err := withStashedViewsTx(tx, func() error {
+		if err := dropFourDisplayViews(tx); err != nil {
+			return err
+		}
+		if err := applyPolymorphicRebuilds(tx, notesNeed, relNeed, tagsNeed); err != nil {
+			return err
+		}
+		return recreateFourDisplayViews(tx)
+	}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -119,13 +121,15 @@ func rebuildEntityNotesTableWithDDL(db *sql.DB, createNewSQL string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := dropFourDisplayViews(tx); err != nil {
-		return err
-	}
-	if err := rebuildEntityNotesCommonTx(tx, createNewSQL); err != nil {
-		return err
-	}
-	if err := recreateFourDisplayViews(tx); err != nil {
+	if err := withStashedViewsTx(tx, func() error {
+		if err := dropFourDisplayViews(tx); err != nil {
+			return err
+		}
+		if err := rebuildEntityNotesCommonTx(tx, createNewSQL); err != nil {
+			return err
+		}
+		return recreateFourDisplayViews(tx)
+	}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -152,7 +156,9 @@ func rebuildEntityNotesCommonTx(tx *sql.Tx, createNewSQL string) error {
 		namedSQL{"index idx_entity_notes_type_entity", `CREATE INDEX IF NOT EXISTS idx_entity_notes_type_entity ON entity_notes(note_type, entity_type, entity_id)`},
 	)
 	stmts = append(stmts, entityNotesCascadeTriggerStmts(types...)...)
-	return execStatements(tx, stmts)
+	return withPreservedSequenceTx(tx, "entity_notes", func() error {
+		return execStatements(tx, stmts)
+	})
 }
 
 func rebuildEntityNotesTx(tx *sql.Tx) error {
@@ -215,7 +221,9 @@ func rebuildEntityRelationshipsTx(tx *sql.Tx) error {
 		namedSQL{"index idx_er_type", `CREATE INDEX IF NOT EXISTS idx_er_type ON entity_relationships(relationship_type)`},
 	)
 	stmts = append(stmts, recreateTrigs...)
-	return execStatements(tx, stmts)
+	return withPreservedSequenceTx(tx, "entity_relationships", func() error {
+		return execStatements(tx, stmts)
+	})
 }
 
 func rebuildEntityTagsTx(tx *sql.Tx) error {
@@ -249,5 +257,7 @@ func rebuildEntityTagsTx(tx *sql.Tx) error {
 			fmt.Sprintf("DELETE FROM entity_tags WHERE entity_type = '%s' AND entity_id = OLD.id;", e.et),
 		))
 	}
-	return execStatements(tx, stmts)
+	return withPreservedSequenceTx(tx, "entity_tags", func() error {
+		return execStatements(tx, stmts)
+	})
 }

@@ -147,16 +147,22 @@ func withDisabledFKTx(db *sql.DB, strictRestore bool, fn func(tx *sql.Tx) error)
 }
 
 func rebuildTableInTx(tx *sql.Tx, spec tableRebuildSpec) error {
-	if err := rebuildTableWithoutDrop(tx, spec); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(fmt.Sprintf(`DROP TABLE %s;`, spec.oldTable)); err != nil {
-		return fmt.Errorf("failed to drop old %s table: %w", spec.table, err)
-	}
-	return nil
+	return withStashedViewsTx(tx, func() error {
+		if err := rebuildTableWithoutDrop(tx, spec); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`DROP TABLE %s;`, spec.oldTable)); err != nil {
+			return fmt.Errorf("failed to drop old %s table: %w", spec.table, err)
+		}
+		return nil
+	})
 }
 
 func rebuildTableWithoutDrop(tx *sql.Tx, spec tableRebuildSpec) error {
+	prevSeq, hadSeq, err := readSqliteSequenceTx(tx, spec.table)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(fmt.Sprintf(`ALTER TABLE %s RENAME TO %s;`, spec.table, spec.oldTable)); err != nil {
 		return fmt.Errorf("failed to rename %s table: %w", spec.table, err)
 	}
@@ -165,6 +171,11 @@ func rebuildTableWithoutDrop(tx *sql.Tx, spec tableRebuildSpec) error {
 	}
 	if _, err := tx.Exec(spec.copySQL); err != nil {
 		return fmt.Errorf("failed to copy %s data: %w", spec.table, err)
+	}
+	if hadSeq {
+		if err := restoreSqliteSequenceTx(tx, spec.table, prevSeq); err != nil {
+			return err
+		}
 	}
 	for _, idx := range spec.indexes {
 		if _, err := tx.Exec(idx); err != nil {

@@ -174,13 +174,12 @@ func migrateStatusOverrideColumn(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	if exists {
-		return nil
+	var stmts []namedSQL
+	if !exists {
+		stmts = append(stmts, namedSQL{"add features.status_override", `ALTER TABLE features ADD COLUMN status_override BOOLEAN DEFAULT 0`})
 	}
-	return execStatements(db, []namedSQL{
-		{"add features.status_override", `ALTER TABLE features ADD COLUMN status_override BOOLEAN DEFAULT 0`},
-		{"index idx_features_status_override", `CREATE INDEX IF NOT EXISTS idx_features_status_override ON features(status_override)`},
-	})
+	stmts = append(stmts, namedSQL{"index idx_features_status_override", `CREATE INDEX IF NOT EXISTS idx_features_status_override ON features(status_override)`})
+	return execStatements(db, stmts)
 }
 
 func migrateIdeasOrderColumn(db *sql.DB) error {
@@ -237,7 +236,11 @@ func rebuildIdeasWithDisplayOrder(db *sql.DB) error {
 		{"index idx_ideas_priority", `CREATE INDEX IF NOT EXISTS idx_ideas_priority ON ideas(priority)`},
 		{"trigger ideas_updated_at", updatedAtTriggerSQL("ideas")},
 	}
-	if err := execStatements(tx, stmts); err != nil {
+	if err := withStashedViewsTx(tx, func() error {
+		return withPreservedSequenceTx(tx, "ideas", func() error {
+			return execStatements(tx, stmts)
+		})
+	}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

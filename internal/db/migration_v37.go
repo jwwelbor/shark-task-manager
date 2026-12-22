@@ -23,10 +23,6 @@ var changeCardsColumns = []string{
 	"created_at", "updated_at", "context_data", "size",
 }
 
-var builtInChangeCardsViews = []string{
-	"epic_display_data", "feature_display_data", "task_display_data", "viewer_task_relationships",
-}
-
 var legacyV36TablesToDrop = []string{
 	"task_notes_backup", "task_notes", "task_relationships", "feature_relationships", "epic_relationships",
 }
@@ -34,11 +30,6 @@ var legacyV36TablesToDrop = []string{
 var changeCardsNewTableSQL = strings.Replace(
 	baselineChangeCardsTableSQL, "CREATE TABLE IF NOT EXISTS change_cards", "CREATE TABLE change_cards_new", 1,
 )
-
-type discoveredView struct {
-	name string
-	sql  string
-}
 
 // migrateV37 upgrades a pre-v37 database atomically inside the caller's
 // active transaction: drops legacy tables, ensures non-FTS baseline tables,
@@ -55,10 +46,10 @@ func migrateV37(tx *sql.Tx) error {
 		label string
 		fn    func() error
 	}{
-		{"drop legacy tables", func() error { return dropLegacyV36Tables(tx) }},
 		{"ensure baseline tables", func() error {
 			return execStatements(tx, baselineTablesExcept("table entity_search_fts", "table change_cards", "table task_history"))
 		}},
+		{"drop legacy tables", func() error { return dropLegacyV36Tables(tx) }},
 		{"ensure task_history", func() error { return ensureTaskHistoryV37(tx) }},
 		{"ensure core indexed columns", func() error { return ensureCoreIndexedColumnsTx(tx) }},
 		{"upgrade views and change_cards", func() error { return ensureChangeCardsAndViewsV37(tx) }},
@@ -103,6 +94,9 @@ func ensureChangeCardsAndViewsV37(tx *sql.Tx) error {
 }
 
 func dropLegacyV36Tables(exec sqlExecutor) error {
+	if err := reconcileLegacyTaskNotesTablesExec(exec); err != nil {
+		return fmt.Errorf("reconcile legacy task_notes before drop: %w", err)
+	}
 	stmts := make([]namedSQL, 0, len(legacyV36TablesToDrop))
 	for _, tbl := range legacyV36TablesToDrop {
 		stmts = append(stmts, namedSQL{"drop table " + tbl, "DROP TABLE IF EXISTS " + quoteSQLiteIdent(tbl)})
@@ -176,66 +170,22 @@ func changeCardsHasAllSetNullFKs(exec sqlExecutor) (bool, error) {
 	return len(matched) == len(expectedChangeCardSetNullFKs), nil
 }
 
-func discoverCustomChangeCardsViews(exec sqlExecutor) ([]discoveredView, error) {
-	rows, err := exec.Query(`SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'view' AND lower(COALESCE(sql, '')) LIKE '%change_cards%' ORDER BY name`)
-	if err != nil {
-		return nil, fmt.Errorf("discover views referencing change_cards: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	builtIn := make(map[string]bool, len(builtInChangeCardsViews))
-	for _, name := range builtInChangeCardsViews {
-		builtIn[name] = true
-	}
-	var custom []discoveredView
-	for rows.Next() {
-		var v discoveredView
-		if err := rows.Scan(&v.name, &v.sql); err != nil {
-			return nil, fmt.Errorf("scan dependent view: %w", err)
-		}
-		if !builtIn[v.name] {
-			custom = append(custom, v)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate dependent views: %w", err)
-	}
-	return custom, nil
-}
-
 func rebuildChangeCardsTable(tx *sql.Tx) error {
-	customViews, err := discoverCustomChangeCardsViews(tx)
-	if err != nil {
-		return err
-	}
-	if err := dropViewsForChangeCardsRebuild(tx, customViews); err != nil {
-		return err
-	}
-	if err := dropChangeCardsTriggers(tx); err != nil {
-		return err
-	}
-	if err := copyAndSwapChangeCardsTable(tx); err != nil {
-		return err
-	}
-	if err := ensureChangeCardsIndexesAndTrigger(tx); err != nil {
-		return err
-	}
-	if err := execStatements(tx, builtInV37DisplayViewStatements()); err != nil {
-		return fmt.Errorf("recreate built-in views: %w", err)
-	}
-	return recreateCustomViews(tx, customViews)
-}
-
-func dropViewsForChangeCardsRebuild(exec sqlExecutor, customViews []discoveredView) error {
-	stmts := make([]namedSQL, 0, len(customViews)+len(builtInChangeCardsViews))
-	for _, v := range customViews {
-		stmts = append(stmts, namedSQL{"drop view " + v.name, "DROP VIEW IF EXISTS " + quoteSQLiteIdent(v.name)})
-	}
-	for i := len(builtInChangeCardsViews) - 1; i >= 0; i-- {
-		name := builtInChangeCardsViews[i]
-		stmts = append(stmts, namedSQL{"drop view " + name, "DROP VIEW IF EXISTS " + quoteSQLiteIdent(name)})
-	}
-	return execStatements(exec, stmts)
+	return withStashedViewsTx(tx, func() error {
+		if err := dropChangeCardsTriggers(tx); err != nil {
+			return err
+		}
+		if err := copyAndSwapChangeCardsTable(tx); err != nil {
+			return err
+		}
+		if err := ensureChangeCardsIndexesAndTrigger(tx); err != nil {
+			return err
+		}
+		if err := execStatements(tx, builtInV37DisplayViewStatements()); err != nil {
+			return fmt.Errorf("recreate built-in views: %w", err)
+		}
+		return nil
+	})
 }
 
 func dropChangeCardsTriggers(exec sqlExecutor) error {
@@ -252,16 +202,18 @@ func dropChangeCardsTriggers(exec sqlExecutor) error {
 }
 
 func copyAndSwapChangeCardsTable(tx *sql.Tx) error {
-	copySQL, err := buildChangeCardsCopySQL(tx)
-	if err != nil {
-		return err
-	}
-	return execStatements(tx, []namedSQL{
-		{"drop stale change_cards_new", "DROP TABLE IF EXISTS change_cards_new"},
-		{"create change_cards_new", changeCardsNewTableSQL},
-		{"copy change_cards rows", copySQL},
-		{"drop old change_cards", "DROP TABLE change_cards"},
-		{"rename change_cards_new", "ALTER TABLE change_cards_new RENAME TO change_cards"},
+	return withPreservedSequenceTx(tx, "change_cards", func() error {
+		copySQL, err := buildChangeCardsCopySQL(tx)
+		if err != nil {
+			return err
+		}
+		return execStatements(tx, []namedSQL{
+			{"drop stale change_cards_new", "DROP TABLE IF EXISTS change_cards_new"},
+			{"create change_cards_new", changeCardsNewTableSQL},
+			{"copy change_cards rows", copySQL},
+			{"drop old change_cards", "DROP TABLE change_cards"},
+			{"rename change_cards_new", "ALTER TABLE change_cards_new RENAME TO change_cards"},
+		})
 	})
 }
 
@@ -308,14 +260,6 @@ func builtInV37DisplayViewStatements() []namedSQL {
 		{"view task_display_data", taskDisplayDataViewSQL},
 		{"view viewer_task_relationships", baselineViewerTaskRelationshipsViewSQL},
 	}
-}
-
-func recreateCustomViews(exec sqlExecutor, views []discoveredView) error {
-	stmts := make([]namedSQL, 0, len(views))
-	for _, v := range views {
-		stmts = append(stmts, namedSQL{"recreate view " + v.name, v.sql})
-	}
-	return execStatements(exec, stmts)
 }
 
 func ensureAllV37Views(exec sqlExecutor, builtInAlreadyRebuilt bool) error {

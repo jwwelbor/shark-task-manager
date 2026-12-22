@@ -77,19 +77,21 @@ func migrateTasksStatusConstraint(db *sql.DB) error {
 	}
 
 	return withDisabledFKTx(db, false, func(tx *sql.Tx) error {
-		if err := rebuildTableWithoutDrop(tx, statusConstraintTasksRebuildSpec()); err != nil {
-			return err
-		}
-		if err := rebuildTableWithoutDrop(tx, taskHistoryRebuildSpec()); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DROP TABLE task_history_old;`); err != nil {
-			return fmt.Errorf("failed to drop old task_history table: %w", err)
-		}
-		if _, err := tx.Exec(`DROP TABLE tasks_old;`); err != nil {
-			return fmt.Errorf("failed to drop old tasks table: %w", err)
-		}
-		return nil
+		return withStashedViewsTx(tx, func() error {
+			if err := rebuildTableWithoutDrop(tx, statusConstraintTasksRebuildSpec()); err != nil {
+				return err
+			}
+			if err := rebuildTableWithoutDrop(tx, taskHistoryRebuildSpec()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DROP TABLE task_history_old;`); err != nil {
+				return fmt.Errorf("failed to drop old task_history table: %w", err)
+			}
+			if _, err := tx.Exec(`DROP TABLE tasks_old;`); err != nil {
+				return fmt.Errorf("failed to drop old tasks table: %w", err)
+			}
+			return nil
+		})
 	})
 }
 

@@ -108,9 +108,6 @@ func rebuildWorkSessionsEntityGeneric(db *sql.DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := dropFourDisplayViews(tx); err != nil {
-		return err
-	}
 	stmts := []namedSQL{
 		{"create work_sessions_new", `CREATE TABLE work_sessions_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL DEFAULT 'task',
@@ -134,10 +131,17 @@ func rebuildWorkSessionsEntityGeneric(db *sql.DB) error {
 		{"index idx_work_sessions_entity", `CREATE INDEX IF NOT EXISTS idx_work_sessions_entity ON work_sessions(entity_type, entity_key)`},
 		{"index idx_work_sessions_active", `CREATE INDEX IF NOT EXISTS idx_work_sessions_active ON work_sessions(entity_type, entity_key, ended_at) WHERE ended_at IS NULL`},
 	}
-	if err := execStatements(tx, stmts); err != nil {
-		return err
-	}
-	if err := recreateFourDisplayViews(tx); err != nil {
+	if err := withStashedViewsTx(tx, func() error {
+		if err := dropFourDisplayViews(tx); err != nil {
+			return err
+		}
+		if err := withPreservedSequenceTx(tx, "work_sessions", func() error {
+			return execStatements(tx, stmts)
+		}); err != nil {
+			return err
+		}
+		return recreateFourDisplayViews(tx)
+	}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -251,6 +255,18 @@ func migrateQuestionBlocksRelationshipType(db *sql.DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := withStashedViewsTx(tx, func() error {
+		return rebuildQuestionBlocksRelationshipTx(tx)
+	}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit entity_relationships rebuild: %w", err)
+	}
+	return nil
+}
+
+func rebuildQuestionBlocksRelationshipTx(tx *sql.Tx) error {
 	if err := dropFourDisplayViews(tx); err != nil {
 		return fmt.Errorf("drop dependent view: %w", err)
 	}
@@ -269,9 +285,6 @@ func migrateQuestionBlocksRelationshipType(db *sql.DB) error {
 	)
 	if _, err := tx.Exec(qTrig.sql); err != nil {
 		return fmt.Errorf("recreate question trigger: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit entity_relationships rebuild: %w", err)
 	}
 	return nil
 }

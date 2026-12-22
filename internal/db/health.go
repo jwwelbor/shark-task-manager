@@ -74,13 +74,16 @@ func (s *schemaHealthState) record(key string) {
 	}
 }
 
-func (s schemaHealthState) needsRepair() bool {
+func (s schemaHealthState) needsStructuralRepair() bool {
 	return (s.taskHistoryExists && !s.rejectionReasonExists) ||
 		s.viewCount < 4 ||
 		!s.ftsExists ||
 		s.legacyRelExists ||
-		!s.advanceGuardExists ||
-		s.unmigratedTaskHistory
+		!s.advanceGuardExists
+}
+
+func (s schemaHealthState) needsRepair() bool {
+	return s.needsStructuralRepair() || s.unmigratedTaskHistory
 }
 
 // extractMissingTableName parses the unqualified table identifier from a
@@ -128,16 +131,16 @@ func isMissingReconcileTableError(err error) bool {
 	}
 }
 
-// needsSchemaRepair evaluates structural and history drift in a single query.
-// Missing reconciliation tables return (true, nil); all other errors are
-// returned wrapped so callers never mistake transient failures for drift.
-func needsSchemaRepair(db *sql.DB) (bool, error) {
+// inspectSchemaHealth evaluates structural and history drift in a single query.
+// Missing reconciliation tables return missingTable=true with err=nil; all other
+// errors are returned wrapped so callers never mistake transient failures for drift.
+func inspectSchemaHealth(db *sql.DB) (schemaHealthState, bool, error) {
 	rows, err := db.Query(schemaHealthQuery)
 	if err != nil {
 		if isMissingReconcileTableError(err) {
-			return true, nil
+			return schemaHealthState{}, true, nil
 		}
-		return false, fmt.Errorf("failed to read schema health: %w", err)
+		return schemaHealthState{}, false, fmt.Errorf("failed to read schema health: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -145,14 +148,25 @@ func needsSchemaRepair(db *sql.DB) (bool, error) {
 	for rows.Next() {
 		var k, name string
 		if err := rows.Scan(&k, &name); err != nil {
-			return false, fmt.Errorf("failed to scan schema health row: %w", err)
+			return schemaHealthState{}, false, fmt.Errorf("failed to scan schema health row: %w", err)
 		}
 		state.record(k)
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("error iterating schema health rows: %w", err)
+		return schemaHealthState{}, false, fmt.Errorf("error iterating schema health rows: %w", err)
 	}
-	return state.needsRepair(), nil
+	return state, false, nil
+}
+
+// needsSchemaRepair evaluates structural and history drift in a single query.
+// Missing reconciliation tables return (true, nil); all other errors are
+// returned wrapped so callers never mistake transient failures for drift.
+func needsSchemaRepair(db *sql.DB) (bool, error) {
+	state, missingTable, err := inspectSchemaHealth(db)
+	if err != nil {
+		return false, err
+	}
+	return missingTable || state.needsRepair(), nil
 }
 
 // lookupSchemaVersion distinguishes an absent or empty schema_version table
