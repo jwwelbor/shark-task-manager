@@ -125,11 +125,44 @@ func resolveFromParentIndex(entityType, rawKey string, idx *parentKeyIndex) (par
 	return resolveTypedAliasFromIndex(entityType, upper, idx)
 }
 
+func isAllDigitsDB(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isPrefixedDigitsDB(s, prefix string) bool {
+	return strings.HasPrefix(s, prefix) && isAllDigitsDB(s[len(prefix):])
+}
+
+func parseQualifiedNumericFeatureAlias(upper string) (string, bool) {
+	parts := strings.Split(upper, "-")
+	if len(parts) < 3 || !isPrefixedDigitsDB(parts[0], "E") || !isPrefixedDigitsDB(parts[1], "F") {
+		return "", false
+	}
+	rest := strings.Join(parts[2:], "-")
+	if !isAllDigitsDB(rest) {
+		return "", false
+	}
+	return parts[0] + "-" + parts[1], true
+}
+
 func resolveTypedAliasFromIndex(entityType, upper string, idx *parentKeyIndex) (parentKeyEntry, bool) {
 	switch entityType {
 	case "task":
 		return resolveTaskFromIndex(upper, idx)
 	case "feature":
+		if baseKey, ok := parseQualifiedNumericFeatureAlias(upper); ok {
+			if e, found := idx.exact[baseKey]; found {
+				return e, true
+			}
+		}
 		if matches := idx.shortFeat[upper]; len(matches) == 1 {
 			return matches[0], true
 		}
@@ -144,15 +177,28 @@ func resolveTypedAliasFromIndex(entityType, upper string, idx *parentKeyIndex) (
 	}
 }
 
+func isShortTaskPrefix(parts []string) bool {
+	return len(parts) >= 3 && isPrefixedDigitsDB(parts[0], "E") && isPrefixedDigitsDB(parts[1], "F") && isAllDigitsDB(parts[2])
+}
+
 func resolveTaskFromIndex(upper string, idx *parentKeyIndex) (parentKeyEntry, bool) {
-	norm, err := keys.NormalizeTaskKey(upper)
-	if err != nil {
+	if norm, err := keys.NormalizeTaskKey(upper); err == nil {
+		if e, ok := idx.exact[norm]; ok {
+			return e, true
+		}
+		if e, ok := idx.bySlug[norm]; ok {
+			return e, true
+		}
+	}
+	parts := strings.Split(upper, "-")
+	if !isShortTaskPrefix(parts) {
 		return parentKeyEntry{}, false
 	}
-	if e, ok := idx.exact[norm]; ok {
-		return e, true
+	if len(parts) == 3 {
+		e, ok := idx.exact["T-"+upper]
+		return e, ok
 	}
-	e, ok := idx.bySlug[norm]
+	e, ok := idx.bySlug["T-"+upper]
 	return e, ok
 }
 

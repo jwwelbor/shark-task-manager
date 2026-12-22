@@ -45,7 +45,7 @@ func needsStatusConstraintRemovalExec(exec sqlExecutor) (bool, error) {
 			return false, fmt.Errorf("failed to get schema for %s: %w", table, sql.ErrNoRows)
 		}
 		// Match "status TEXT NOT NULL CHECK" specifically to avoid matching verification_status.
-		if strings.Contains(createSQL, statusCheckPattern) {
+		if strings.Contains(createSQL, statusCheckPattern) || (table == "tasks" && strings.Contains(createSQL, "agent_type TEXT CHECK")) {
 			return true, nil
 		}
 	}
@@ -67,7 +67,11 @@ func migrateTaskHistoryForeignKeyTx(tx *sql.Tx) error {
 	if !exists {
 		return nil
 	}
-	return rebuildTableWithGuardTx(tx, "tasks_old", true, taskHistoryRebuildSpec())
+	spec, err := taskHistoryRebuildSpecForTx(tx)
+	if err != nil {
+		return err
+	}
+	return rebuildTableWithGuardTx(tx, "tasks_old", true, spec)
 }
 
 // migrateTasksStatusConstraintTx removes status CHECK constraint from tasks table
@@ -84,15 +88,19 @@ func migrateTasksStatusConstraintTx(tx *sql.Tx) error {
 	if createSQL == "" {
 		return fmt.Errorf("failed to get tasks schema: %w", sql.ErrNoRows)
 	}
-	if !strings.Contains(createSQL, statusCheckPattern) {
+	if !strings.Contains(createSQL, statusCheckPattern) && !strings.Contains(createSQL, "agent_type TEXT CHECK") {
 		return nil
 	}
 
+	thSpec, err := taskHistoryRebuildSpecForTx(tx)
+	if err != nil {
+		return err
+	}
 	return withStashedViewsTx(tx, func() error {
 		if err := rebuildTableWithoutDrop(tx, statusConstraintTasksRebuildSpec()); err != nil {
 			return err
 		}
-		if err := rebuildTableWithoutDrop(tx, taskHistoryRebuildSpec()); err != nil {
+		if err := rebuildTableWithoutDrop(tx, thSpec); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DROP TABLE task_history_old;`); err != nil {
@@ -107,18 +115,52 @@ func migrateTasksStatusConstraintTx(tx *sql.Tx) error {
 
 // migrateEpicsStatusConstraintTx removes status CHECK constraint from epics table.
 func migrateEpicsStatusConstraintTx(tx *sql.Tx) error {
-	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, statusConstraintEpicsRebuildSpec())
+	hasCustomPath, err := columnExists(tx, "epics", "custom_folder_path")
+	if err != nil {
+		return err
+	}
+	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, statusConstraintEpicsRebuildSpec(hasCustomPath))
 }
 
 // migrateFeaturesStatusConstraintTx removes status CHECK constraint from features table.
 func migrateFeaturesStatusConstraintTx(tx *sql.Tx) error {
-	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, statusConstraintFeaturesRebuildSpec())
+	hasCustomPath, err := columnExists(tx, "features", "custom_folder_path")
+	if err != nil {
+		return err
+	}
+	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, statusConstraintFeaturesRebuildSpec(hasCustomPath))
 }
 
-func taskHistoryRebuildSpec() tableRebuildSpec {
+func fixFeaturesEpicsOldFKTx(tx *sql.Tx) error {
+	exists, err := tableExists(tx, "features")
+	if err != nil || !exists {
+		return err
+	}
+	hasCustomPath, err := columnExists(tx, "features", "custom_folder_path")
+	if err != nil {
+		return err
+	}
+	return rebuildTableWithGuardTx(tx, "epics_old", false, statusConstraintFeaturesRebuildSpec(hasCustomPath))
+}
+
+func taskHistoryRebuildSpecForTx(tx *sql.Tx) (tableRebuildSpec, error) {
+	hasRej, err := columnExists(tx, "task_history", "rejection_reason")
+	if err != nil {
+		return tableRebuildSpec{}, fmt.Errorf("inspect task_history.rejection_reason: %w", err)
+	}
+	rejCol := ""
+	indexes := []string{
+		`CREATE INDEX IF NOT EXISTS idx_task_history_task_id ON task_history(task_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_task_history_timestamp ON task_history(timestamp DESC);`,
+	}
+	if hasRej {
+		rejCol = "\n    rejection_reason TEXT,"
+		indexes = append(indexes, `CREATE INDEX IF NOT EXISTS idx_task_history_rejection_reason ON task_history(rejection_reason) WHERE rejection_reason IS NOT NULL;`)
+	}
 	return tableRebuildSpec{
-		table:    "task_history",
-		oldTable: "task_history_old",
+		table:       "task_history",
+		oldTable:    "task_history_old",
+		dynamicCopy: true,
 		createSQL: `
 CREATE TABLE task_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -127,20 +169,13 @@ CREATE TABLE task_history (
     new_status TEXT NOT NULL,
     agent TEXT,
     notes TEXT,
-    forced BOOLEAN DEFAULT FALSE,
+    forced BOOLEAN DEFAULT FALSE,` + rejCol + `
     timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );`,
-		copySQL: `
-INSERT INTO task_history (id, task_id, old_status, new_status, agent, notes, forced, timestamp)
-SELECT id, task_id, old_status, new_status, agent, notes, forced, timestamp
-FROM task_history_old;`,
-		indexes: []string{
-			`CREATE INDEX IF NOT EXISTS idx_task_history_task_id ON task_history(task_id);`,
-			`CREATE INDEX IF NOT EXISTS idx_task_history_timestamp ON task_history(timestamp DESC);`,
-		},
-	}
+		indexes: indexes,
+	}, nil
 }
 
 const (
@@ -175,24 +210,14 @@ CREATE TABLE tasks (
 
     FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
 );`
-	statusConstraintTasksCopySQL = `
-INSERT INTO tasks (id, feature_id, key, title, description, status, agent_type, priority, depends_on, assigned_agent,
-                   file_path, blocked_reason, execution_order, created_at, started_at, completed_at, blocked_at, updated_at,
-                   completed_by, completion_notes, files_changed, tests_passed, verification_status, time_spent_minutes,
-                   context_data, slug)
-SELECT id, feature_id, key, title, description, status, agent_type, priority, depends_on, assigned_agent,
-       file_path, blocked_reason, execution_order, created_at, started_at, completed_at, blocked_at, updated_at,
-       completed_by, completion_notes, files_changed, tests_passed, verification_status, time_spent_minutes,
-       context_data, slug
-FROM tasks_old;`
 )
 
 func statusConstraintTasksRebuildSpec() tableRebuildSpec {
 	return tableRebuildSpec{
-		table:     "tasks",
-		oldTable:  "tasks_old",
-		createSQL: modernTasksCreateSQL,
-		copySQL:   statusConstraintTasksCopySQL,
+		table:       "tasks",
+		oldTable:    "tasks_old",
+		createSQL:   modernTasksCreateSQL,
+		dynamicCopy: true,
 		indexes: []string{
 			`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_key ON tasks(key);`,
 			`CREATE INDEX IF NOT EXISTS idx_tasks_feature_id ON tasks(feature_id);`,
@@ -210,10 +235,22 @@ func statusConstraintTasksRebuildSpec() tableRebuildSpec {
 	}
 }
 
-func statusConstraintEpicsRebuildSpec() tableRebuildSpec {
+func statusConstraintEpicsRebuildSpec(includeCustomFolderPath bool) tableRebuildSpec {
+	customCol := ""
+	indexes := []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_epics_key ON epics(key);`,
+		`CREATE INDEX IF NOT EXISTS idx_epics_status ON epics(status);`,
+		`CREATE INDEX IF NOT EXISTS idx_epics_file_path ON epics(file_path);`,
+		`CREATE INDEX IF NOT EXISTS idx_epics_slug ON epics(slug);`,
+	}
+	if includeCustomFolderPath {
+		customCol = "\n    custom_folder_path TEXT,"
+		indexes = append(indexes, `CREATE INDEX IF NOT EXISTS idx_epics_custom_folder_path ON epics(custom_folder_path);`)
+	}
 	return tableRebuildSpec{
-		table:    "epics",
-		oldTable: "epics_old",
+		table:       "epics",
+		oldTable:    "epics_old",
+		dynamicCopy: true,
 		createSQL: `
 CREATE TABLE epics (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,23 +260,12 @@ CREATE TABLE epics (
     status TEXT NOT NULL,
     priority TEXT NOT NULL CHECK (priority IN ('high', 'medium', 'low')),
     business_value TEXT CHECK (business_value IN ('high', 'medium', 'low')),
-    file_path TEXT,
-    custom_folder_path TEXT,
+    file_path TEXT,` + customCol + `
     slug TEXT,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );`,
-		copySQL: `
-INSERT INTO epics (id, key, title, description, status, priority, business_value, file_path, custom_folder_path, slug, created_at, updated_at)
-SELECT id, key, title, description, status, priority, business_value, file_path, custom_folder_path, slug, created_at, updated_at
-FROM epics_old;`,
-		indexes: []string{
-			`CREATE UNIQUE INDEX IF NOT EXISTS idx_epics_key ON epics(key);`,
-			`CREATE INDEX IF NOT EXISTS idx_epics_status ON epics(status);`,
-			`CREATE INDEX IF NOT EXISTS idx_epics_file_path ON epics(file_path);`,
-			`CREATE INDEX IF NOT EXISTS idx_epics_custom_folder_path ON epics(custom_folder_path);`,
-			`CREATE INDEX IF NOT EXISTS idx_epics_slug ON epics(slug);`,
-		},
+		indexes:        indexes,
 		dropTriggerSQL: `DROP TRIGGER IF EXISTS epics_updated_at;`,
 		createTriggerSQL: `
 CREATE TRIGGER IF NOT EXISTS epics_updated_at
@@ -251,10 +277,23 @@ END;`,
 	}
 }
 
-func statusConstraintFeaturesRebuildSpec() tableRebuildSpec {
+func statusConstraintFeaturesRebuildSpec(includeCustomFolderPath bool) tableRebuildSpec {
+	customCol := ""
+	indexes := []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_features_key ON features(key);`,
+		`CREATE INDEX IF NOT EXISTS idx_features_epic_id ON features(epic_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_features_status ON features(status);`,
+		`CREATE INDEX IF NOT EXISTS idx_features_file_path ON features(file_path);`,
+		`CREATE INDEX IF NOT EXISTS idx_features_slug ON features(slug);`,
+	}
+	if includeCustomFolderPath {
+		customCol = "\n    custom_folder_path TEXT,"
+		indexes = append(indexes, `CREATE INDEX IF NOT EXISTS idx_features_custom_folder_path ON features(custom_folder_path);`)
+	}
 	return tableRebuildSpec{
-		table:    "features",
-		oldTable: "features_old",
+		table:       "features",
+		oldTable:    "features_old",
+		dynamicCopy: true,
 		createSQL: `
 CREATE TABLE features (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -265,26 +304,14 @@ CREATE TABLE features (
     status TEXT NOT NULL,
     progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),
     execution_order INTEGER NULL,
-    file_path TEXT,
-    custom_folder_path TEXT,
+    file_path TEXT,` + customCol + `
     slug TEXT,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE CASCADE
 );`,
-		copySQL: `
-INSERT INTO features (id, epic_id, key, title, description, status, progress_pct, execution_order, file_path, custom_folder_path, slug, created_at, updated_at)
-SELECT id, epic_id, key, title, description, status, progress_pct, execution_order, file_path, custom_folder_path, slug, created_at, updated_at
-FROM features_old;`,
-		indexes: []string{
-			`CREATE UNIQUE INDEX IF NOT EXISTS idx_features_key ON features(key);`,
-			`CREATE INDEX IF NOT EXISTS idx_features_epic_id ON features(epic_id);`,
-			`CREATE INDEX IF NOT EXISTS idx_features_status ON features(status);`,
-			`CREATE INDEX IF NOT EXISTS idx_features_file_path ON features(file_path);`,
-			`CREATE INDEX IF NOT EXISTS idx_features_custom_folder_path ON features(custom_folder_path);`,
-			`CREATE INDEX IF NOT EXISTS idx_features_slug ON features(slug);`,
-		},
+		indexes:        indexes,
 		dropTriggerSQL: `DROP TRIGGER IF EXISTS features_updated_at;`,
 		createTriggerSQL: `
 CREATE TRIGGER IF NOT EXISTS features_updated_at

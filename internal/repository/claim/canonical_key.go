@@ -42,25 +42,32 @@ func resolveCanonicalEntityKeyWithExec(ctx context.Context, exec dbconn.QueryExe
 	if !ok {
 		return raw, false, nil
 	}
-	if canonical, found, err := lookupExactParentKey(ctx, exec, table, raw); err != nil {
-		if isMissingParentTableError(err, table) {
-			return raw, false, nil
-		}
-		return "", false, fmt.Errorf("resolve canonical %s key %q: %w", entityType, entityKey, err)
-	} else if found {
-		return canonical, true, nil
+	var canonical string
+	var found bool
+	var err error
+	if entityType == "change" {
+		canonical, found, err = lookupChangeParentKey(ctx, exec, raw)
+	} else {
+		canonical, found, err = lookupNonChangeParentKey(ctx, exec, entityType, table, entityKey, raw)
 	}
-	canonical, found, err := lookupAliasParentKey(ctx, exec, entityType, entityKey, raw)
 	if err != nil {
 		if isMissingParentTableError(err, table) {
 			return raw, false, nil
 		}
-		return "", false, err
+		return "", false, fmt.Errorf("resolve canonical %s key %q: %w", entityType, entityKey, err)
 	}
 	if found {
 		return canonical, true, nil
 	}
 	return raw, false, nil
+}
+
+func lookupNonChangeParentKey(ctx context.Context, exec dbconn.QueryExecutor, entityType, table, origKey, raw string) (string, bool, error) {
+	canonical, found, err := lookupExactParentKey(ctx, exec, table, raw)
+	if err != nil || found {
+		return canonical, found, err
+	}
+	return lookupAliasParentKey(ctx, exec, entityType, origKey, raw)
 }
 
 func isMissingParentTableError(err error, table string) bool {
@@ -138,48 +145,95 @@ func splitAtNthHyphen(s string, n int) (prefix, rest string, ok bool) {
 	return "", "", false
 }
 
-func lookupTaskAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
-	if keys.IsShortTaskKey(raw) {
-		return lookupExactParentKey(ctx, exec, "tasks", "T-"+raw)
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
 	}
-	if strings.HasPrefix(raw, "T-") {
-		prefix, slug, ok := splitAtNthHyphen(raw, 4)
-		if !ok || !keys.IsTaskKey(prefix) {
-			return "", false, nil
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
 		}
-		return lookupSluggedParentKey(ctx, exec, "tasks", prefix, strings.ToLower(slug))
 	}
-	prefix, slug, ok := splitAtNthHyphen(raw, 3)
-	if !ok || !keys.IsShortTaskKey(prefix) {
+	return true
+}
+
+func isPrefixedDigits(s, prefix string) bool {
+	return strings.HasPrefix(s, prefix) && isAllDigits(s[len(prefix):])
+}
+
+func isTaskTriplet(parts []string) bool {
+	return len(parts) >= 3 && isPrefixedDigits(parts[0], "E") && isPrefixedDigits(parts[1], "F") && isAllDigits(parts[2])
+}
+
+func parseTaskAliasParts(raw string) (canonical, lowerSlug string, ok bool) {
+	parts := strings.Split(raw, "-")
+	if len(parts) == 3 && isTaskTriplet(parts) {
+		return "T-" + raw, "", true
+	}
+	if len(parts) >= 5 && parts[0] == "T" && isTaskTriplet(parts[1:]) {
+		slug := strings.Join(parts[4:], "-")
+		return strings.Join(parts[:4], "-"), strings.ToLower(slug), slug != ""
+	}
+	if len(parts) >= 4 && isTaskTriplet(parts) {
+		slug := strings.Join(parts[3:], "-")
+		return "T-" + strings.Join(parts[:3], "-"), strings.ToLower(slug), slug != ""
+	}
+	return "", "", false
+}
+
+func lookupTaskAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
+	canonical, lowerSlug, ok := parseTaskAliasParts(raw)
+	if !ok {
 		return "", false, nil
 	}
-	return lookupSluggedParentKey(ctx, exec, "tasks", "T-"+prefix, strings.ToLower(slug))
+	if lowerSlug == "" {
+		return lookupExactParentKey(ctx, exec, "tasks", canonical)
+	}
+	return lookupSluggedParentKey(ctx, exec, "tasks", canonical, lowerSlug)
 }
 
 func lookupEpicAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
 	prefix, slug, ok := splitAtNthHyphen(raw, 1)
-	if !ok || !keys.IsEpicKey(prefix) {
+	if !ok || !isPrefixedDigits(prefix, "E") {
 		return "", false, nil
 	}
 	return lookupSluggedParentKey(ctx, exec, "epics", prefix, strings.ToLower(slug))
 }
 
+func isQualifiedFeaturePrefix(parts []string) bool {
+	return len(parts) >= 3 && isPrefixedDigits(parts[0], "E") && isPrefixedDigits(parts[1], "F")
+}
+
 func lookupFeatureAliasKey(ctx context.Context, exec dbconn.QueryExecutor, origKey, raw string) (string, bool, error) {
-	if strings.HasPrefix(raw, "E") {
-		prefix, slug, ok := splitAtNthHyphen(raw, 2)
-		if !ok || !keys.IsFeatureKey(prefix) {
-			return "", false, nil
-		}
-		return lookupSluggedParentKey(ctx, exec, "features", prefix, strings.ToLower(slug))
+	parts := strings.Split(raw, "-")
+	if isQualifiedFeaturePrefix(parts) {
+		return lookupQualifiedFeatureAlias(ctx, exec, parts)
 	}
-	if keys.IsFeatureKeySuffix(raw) {
-		return lookupUniqueFeatureShorthand(ctx, exec, origKey, "%-"+raw, "")
-	}
-	prefix, slug, ok := splitAtNthHyphen(raw, 1)
-	if !ok || !keys.IsFeatureKeySuffix(prefix) {
+	if !isPrefixedDigits(parts[0], "F") {
 		return "", false, nil
 	}
-	return lookupUniqueFeatureShorthand(ctx, exec, origKey, "%-"+prefix, strings.ToLower(slug))
+	if len(parts) == 1 {
+		return lookupUniqueFeatureShorthand(ctx, exec, origKey, "%-"+parts[0], "")
+	}
+	rest := strings.Join(parts[1:], "-")
+	if rest == "" {
+		return "", false, nil
+	}
+	return lookupUniqueFeatureShorthand(ctx, exec, origKey, "%-"+parts[0], strings.ToLower(rest))
+}
+
+func lookupQualifiedFeatureAlias(ctx context.Context, exec dbconn.QueryExecutor, parts []string) (string, bool, error) {
+	featureKey := parts[0] + "-" + parts[1]
+	rest := strings.Join(parts[2:], "-")
+	if rest == "" {
+		return "", false, nil
+	}
+	// Match FeatureRepository.getBySluggedKeyWithExec: purely numeric suffix
+	// on a qualified E##-F##-<digits> key resolves to the parent feature.
+	if isAllDigits(rest) {
+		return lookupExactParentKey(ctx, exec, "features", featureKey)
+	}
+	return lookupSluggedParentKey(ctx, exec, "features", featureKey, strings.ToLower(rest))
 }
 
 func lookupUniqueFeatureShorthand(ctx context.Context, exec dbconn.QueryExecutor, origKey, likePattern, lowerSlug string) (string, bool, error) {
@@ -216,10 +270,26 @@ func lookupUniqueFeatureShorthand(ctx context.Context, exec dbconn.QueryExecutor
 	return matches[0], true, nil
 }
 
-func lookupChangeAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
+// lookupChangeParentKey mirrors ChangeCardRepository.getByKeyWithExec:
+// canonical normalized keys (e.g. CC-001) take precedence over literal legacy
+// keys (e.g. CC-1) before falling back to literal or slugged lookup (R5-F4).
+func lookupChangeParentKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
 	if norm, err := keys.NormalizeChangeKey(raw); err == nil {
-		return lookupExactParentKey(ctx, exec, "change_cards", norm)
+		if canonical, found, lookupErr := lookupExactParentKey(ctx, exec, "change_cards", norm); lookupErr != nil || found {
+			return canonical, found, lookupErr
+		}
+		if norm != raw {
+			return lookupExactParentKey(ctx, exec, "change_cards", raw)
+		}
+		return "", false, nil
 	}
+	if canonical, found, err := lookupExactParentKey(ctx, exec, "change_cards", raw); err != nil || found {
+		return canonical, found, err
+	}
+	return lookupChangeSlugFallback(ctx, exec, raw)
+}
+
+func lookupChangeSlugFallback(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
 	for i := 1; i < len(raw); i++ {
 		if raw[i] != '-' || i+1 >= len(raw) {
 			continue
@@ -228,9 +298,20 @@ func lookupChangeAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw st
 		if err != nil {
 			continue
 		}
-		return lookupSluggedParentKey(ctx, exec, "change_cards", norm, strings.ToLower(raw[i+1:]))
+		slug := strings.ToLower(raw[i+1:])
+		if canonical, found, lookupErr := lookupSluggedParentKey(ctx, exec, "change_cards", norm, slug); lookupErr != nil || found {
+			return canonical, found, lookupErr
+		}
+		if raw[:i] != norm {
+			return lookupSluggedParentKey(ctx, exec, "change_cards", raw[:i], slug)
+		}
+		return "", false, nil
 	}
 	return "", false, nil
+}
+
+func lookupChangeAliasKey(ctx context.Context, exec dbconn.QueryExecutor, raw string) (string, bool, error) {
+	return lookupChangeParentKey(ctx, exec, raw)
 }
 
 func lookupMiscSlugAliasKey(ctx context.Context, exec dbconn.QueryExecutor, entityType, raw string) (string, bool, error) {
@@ -269,7 +350,7 @@ func matchesCanonicalPrefix(entityType, prefix string) bool {
 	case "sprint":
 		return keys.IsSprintKey(prefix)
 	case "tech_debt":
-		return keys.IsTechDebtKey(prefix)
+		return isPrefixedDigits(prefix, "TD-")
 	default:
 		return false
 	}

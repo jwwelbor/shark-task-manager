@@ -37,7 +37,17 @@ func migrateCorePreQuestionColumns(exec sqlExecutor) error {
 		{"tasks", "execution_order", "execution_order INTEGER NULL"},
 		{"features", "execution_order", "execution_order INTEGER NULL"},
 	}
-	return addColumnsIfMissing(exec, cols)
+	if err := addColumnsIfMissing(exec, cols); err != nil {
+		return err
+	}
+	if exists, err := tableExists(exec, "task_history"); err != nil {
+		return err
+	} else if exists {
+		return addColumnsIfMissing(exec, []columnMigrationSpec{
+			{"task_history", "forced", "forced BOOLEAN DEFAULT FALSE"},
+		})
+	}
+	return nil
 }
 
 func ensurePreQuestionIndexes(exec sqlExecutor) error {

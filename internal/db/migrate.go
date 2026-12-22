@@ -15,6 +15,7 @@ type tableRebuildSpec struct {
 	oldTable         string
 	createSQL        string
 	copySQL          string
+	dynamicCopy      bool
 	indexes          []string
 	dropTriggerSQL   string
 	createTriggerSQL string
@@ -74,17 +75,6 @@ CREATE TABLE tasks (
 
     FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
 );`
-	agentTypeTasksCopySQL = `
-INSERT INTO tasks (
-    id, feature_id, key, title, description, status, agent_type, priority,
-    depends_on, assigned_agent, file_path, blocked_reason, execution_order, created_at,
-    started_at, completed_at, blocked_at, updated_at
-)
-SELECT
-    id, feature_id, key, title, description, status, agent_type, priority,
-    depends_on, assigned_agent, file_path, blocked_reason, execution_order, created_at,
-    started_at, completed_at, blocked_at, updated_at
-FROM tasks_old;`
 	tasksUpdatedAtTriggerSQL = `
 CREATE TRIGGER IF NOT EXISTS tasks_updated_at
 AFTER UPDATE ON tasks
@@ -96,10 +86,10 @@ END;`
 
 func agentTypeTasksRebuildSpec() tableRebuildSpec {
 	return tableRebuildSpec{
-		table:     "tasks",
-		oldTable:  "tasks_old",
-		createSQL: agentTypeTasksCreateSQL,
-		copySQL:   agentTypeTasksCopySQL,
+		table:       "tasks",
+		oldTable:    "tasks_old",
+		createSQL:   agentTypeTasksCreateSQL,
+		dynamicCopy: true,
 		indexes: []string{
 			`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_key ON tasks(key);`,
 			`CREATE INDEX IF NOT EXISTS idx_tasks_feature_id ON tasks(feature_id);`,
@@ -182,7 +172,11 @@ func rebuildTableWithoutDrop(tx *sql.Tx, spec tableRebuildSpec) error {
 	if _, err := tx.Exec(spec.createSQL); err != nil {
 		return fmt.Errorf("failed to create new %s table: %w", spec.table, err)
 	}
-	if _, err := tx.Exec(spec.copySQL); err != nil {
+	copySQL, err := resolveTableCopySQL(tx, spec)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(copySQL); err != nil {
 		return fmt.Errorf("failed to copy %s data: %w", spec.table, err)
 	}
 	if hadSeq {
@@ -196,6 +190,62 @@ func rebuildTableWithoutDrop(tx *sql.Tx, spec tableRebuildSpec) error {
 		}
 	}
 	return recreateTrigger(tx, spec.dropTriggerSQL, spec.createTriggerSQL)
+}
+
+func resolveTableCopySQL(tx *sql.Tx, spec tableRebuildSpec) (string, error) {
+	if !spec.dynamicCopy && spec.copySQL != "" {
+		return spec.copySQL, nil
+	}
+	return buildIntersectingCopySQL(tx, spec.oldTable, spec.table)
+}
+
+func readTableColumnNames(exec sqlExecutor, table string) ([]string, error) {
+	// Use a single-quoted SQL string literal for libSQL/sqld (DQS_DML off).
+	lit := `'` + strings.ReplaceAll(table, `'`, `''`) + `'`
+	rows, err := exec.Query(`SELECT name FROM pragma_table_info(` + lit + `) ORDER BY cid ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("read columns for %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var cols []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("scan column for %s: %w", table, err)
+		}
+		cols = append(cols, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate columns for %s: %w", table, err)
+	}
+	return cols, nil
+}
+
+func buildIntersectingCopySQL(exec sqlExecutor, srcTable, dstTable string) (string, error) {
+	srcCols, err := readTableColumnNames(exec, srcTable)
+	if err != nil {
+		return "", err
+	}
+	dstCols, err := readTableColumnNames(exec, dstTable)
+	if err != nil {
+		return "", err
+	}
+	present := make(map[string]bool, len(srcCols))
+	for _, c := range srcCols {
+		present[strings.ToLower(c)] = true
+	}
+	var common []string
+	for _, c := range dstCols {
+		if present[strings.ToLower(c)] {
+			common = append(common, quoteSQLiteIdent(c))
+		}
+	}
+	if len(common) == 0 {
+		return "", fmt.Errorf("no common columns found between %s and %s", srcTable, dstTable)
+	}
+	colList := strings.Join(common, ", ")
+	return fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s", quoteSQLiteIdent(dstTable), colList, colList, quoteSQLiteIdent(srcTable)), nil
 }
 
 func recreateTrigger(tx *sql.Tx, dropSQL, createSQL string) error {

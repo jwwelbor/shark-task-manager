@@ -111,14 +111,20 @@ func runStatusAndFKFixes(db *sql.DB) error {
 }
 
 func runStatusAndFKFixesTx(tx *sql.Tx) error {
+	// Establish completion metadata columns BEFORE status-CHECK tasks rebuild (R5-F1).
+	if err := migrateCompletionMetadata(tx); err != nil {
+		return fmt.Errorf("failed to migrate completion metadata: %w", err)
+	}
 	if err := migrateRemoveStatusCheckConstraintsTx(tx); err != nil {
 		return fmt.Errorf("failed to remove status CHECK constraints: %w", err)
 	}
-	if err := migrateTaskHistoryForeignKeyTx(tx); err != nil {
-		return fmt.Errorf("failed to fix task_history foreign key: %w", err)
-	}
 	if err := migrateFixFeaturesOldForeignKeysTx(tx); err != nil {
 		return fmt.Errorf("failed to fix features_old foreign keys: %w", err)
+	}
+	// Repair task_history FK AFTER migrateFixFeaturesOldForeignKeysTx so a second
+	// tasks table rename cannot leave task_history.task_id -> tasks_old (R5-F2).
+	if err := migrateTaskHistoryForeignKeyTx(tx); err != nil {
+		return fmt.Errorf("failed to fix task_history foreign key: %w", err)
 	}
 	if needsFix, err := needsTaskNotesFKFixExec(tx); err != nil {
 		return err

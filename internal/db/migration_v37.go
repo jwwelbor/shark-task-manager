@@ -108,20 +108,84 @@ func dropLegacyV36Tables(exec sqlExecutor) error {
 	return execStatements(exec, stmts)
 }
 
-func ensureTaskHistoryV37(exec sqlExecutor) error {
-	if _, err := exec.Exec(taskHistoryTableSQL); err != nil {
+var taskHistoryNewTableSQL = strings.Replace(
+	taskHistoryTableSQL, "CREATE TABLE IF NOT EXISTS task_history", "CREATE TABLE task_history_new", 1,
+)
+
+func ensureTaskHistoryV37(tx *sql.Tx) error {
+	if _, err := tx.Exec(taskHistoryTableSQL); err != nil {
 		return err
 	}
-	hasRej, err := columnExists(exec, "task_history", "rejection_reason")
+	if err := addColumnsIfMissing(tx, []columnMigrationSpec{
+		{"task_history", "forced", "forced BOOLEAN DEFAULT FALSE"},
+		{"task_history", "rejection_reason", "rejection_reason TEXT"},
+	}); err != nil {
+		return err
+	}
+	needsRebuild, err := taskHistoryNeedsFKRebuild(tx)
 	if err != nil {
 		return err
 	}
-	if !hasRej {
-		if _, err := exec.Exec(`ALTER TABLE task_history ADD COLUMN rejection_reason TEXT`); err != nil {
+	if needsRebuild {
+		if err := rebuildTaskHistoryV37Tx(tx); err != nil {
 			return err
 		}
 	}
-	return execStatements(exec, taskHistoryIndexStatements())
+	return execStatements(tx, taskHistoryIndexStatements())
+}
+
+func isValidTaskHistoryFK(from, tbl, onDelete string, to sql.NullString) bool {
+	return from == "task_id" &&
+		strings.EqualFold(tbl, "tasks") &&
+		(!to.Valid || strings.EqualFold(to.String, "id")) &&
+		strings.EqualFold(onDelete, "CASCADE")
+}
+
+func taskHistoryNeedsFKRebuild(exec sqlExecutor) (bool, error) {
+	createSQL, err := readTableCreateSQL(exec, "task_history")
+	if err != nil {
+		return false, fmt.Errorf("read task_history schema: %w", err)
+	}
+	if strings.Contains(strings.ToLower(createSQL), "tasks_old") {
+		return true, nil
+	}
+	rows, err := exec.Query(`PRAGMA foreign_key_list('task_history')`)
+	if err != nil {
+		return false, fmt.Errorf("inspect task_history foreign keys: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	validFK := false
+	for rows.Next() {
+		var id, seq int
+		var tbl, from, onUpdate, onDelete, match string
+		var to sql.NullString
+		if err := rows.Scan(&id, &seq, &tbl, &from, &to, &onUpdate, &onDelete, &match); err != nil {
+			return false, fmt.Errorf("scan task_history foreign key: %w", err)
+		}
+		if isValidTaskHistoryFK(from, tbl, onDelete, to) {
+			validFK = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("iterate task_history foreign keys: %w", err)
+	}
+	return !validFK, nil
+}
+
+func rebuildTaskHistoryV37Tx(tx *sql.Tx) error {
+	return withStashedViewsTx(tx, func() error {
+		return withPreservedSequenceTx(tx, "task_history", func() error {
+			return execStatements(tx, []namedSQL{
+				{"drop stale task_history_new", "DROP TABLE IF EXISTS task_history_new"},
+				{"create task_history_new", taskHistoryNewTableSQL},
+				{"copy task_history rows", `INSERT INTO task_history_new (id, task_id, old_status, new_status, agent, notes, forced, rejection_reason, timestamp)
+					SELECT id, task_id, old_status, new_status, agent, notes, forced, rejection_reason, timestamp FROM task_history`},
+				{"drop old task_history", "DROP TABLE task_history"},
+				{"rename task_history_new", "ALTER TABLE task_history_new RENAME TO task_history"},
+			})
+		})
+	})
 }
 
 func ensureChangeCardsV37(tx *sql.Tx) (bool, error) {

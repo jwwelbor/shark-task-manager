@@ -96,7 +96,7 @@ func entityKeyCascadePredicate(ent cascadeEntityDef) string {
 	if ent.entityType == models.EntityTypeIdea {
 		return fmt.Sprintf("entity_type = '%s' AND UPPER(entity_key) = UPPER(OLD.key)", et)
 	}
-	base := "UPPER(entity_key) = UPPER(OLD.key) OR (COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(OLD.key || '-' || OLD.slug))"
+	base := "UPPER(entity_key) = UPPER(OLD.key) OR (COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(OLD.key || '-' || OLD.slug) AND NOT EXISTS (SELECT 1 FROM " + ent.table + " p2 WHERE UPPER(p2.key) = UPPER(entity_key)))"
 	switch ent.entityType {
 	case models.EntityTypeTask:
 		base += " OR (UPPER(OLD.key) LIKE 'T-%' AND (UPPER(entity_key) = UPPER(SUBSTR(OLD.key, 3)) OR (COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, 3) || '-' || OLD.slug))))"
@@ -106,7 +106,11 @@ func entityKeyCascadePredicate(ent cascadeEntityDef) string {
 		base += " OR (INSTR(OLD.key, '-') > 0 AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1))" +
 			" AND NOT EXISTS (SELECT 1 FROM features f2 WHERE UPPER(SUBSTR(f2.key, INSTR(f2.key, '-') + 1)) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1))))" +
 			" OR (INSTR(OLD.key, '-') > 0 AND COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1) || '-' || OLD.slug)" +
-			" AND NOT EXISTS (SELECT 1 FROM features f2 WHERE UPPER(SUBSTR(f2.key, INSTR(f2.key, '-') + 1)) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1)) AND LOWER(COALESCE(f2.slug, '')) = LOWER(OLD.slug)))"
+			" AND NOT EXISTS (SELECT 1 FROM features f2 WHERE UPPER(SUBSTR(f2.key, INSTR(f2.key, '-') + 1)) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1)) AND LOWER(COALESCE(f2.slug, '')) = LOWER(OLD.slug)))" +
+			// Match qualified numeric feature compatibility selectors (E##-F##-<digits>, R5-F3).
+			" OR (LENGTH(entity_key) > LENGTH(OLD.key) + 1 AND UPPER(SUBSTR(entity_key, 1, LENGTH(OLD.key) + 1)) = UPPER(OLD.key) || '-'" +
+			" AND SUBSTR(entity_key, LENGTH(OLD.key) + 2) NOT GLOB '*[^0-9]*'" +
+			" AND NOT EXISTS (SELECT 1 FROM features f2 WHERE UPPER(f2.key) = UPPER(entity_key) OR (COALESCE(f2.slug, '') != '' AND UPPER(f2.key || '-' || f2.slug) = UPPER(entity_key))))"
 	case models.EntityTypeChange:
 		base += " OR (NOT EXISTS (SELECT 1 FROM change_cards c2 WHERE UPPER(c2.key) = UPPER(entity_key) OR (COALESCE(c2.slug, '') != '' AND UPPER(c2.key || '-' || c2.slug) = UPPER(entity_key)))" +
 			" AND EXISTS (SELECT 1 FROM (" +

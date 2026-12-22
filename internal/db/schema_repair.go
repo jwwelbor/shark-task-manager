@@ -130,24 +130,22 @@ func cleanupPrecreatedTables(db *sql.DB, created []string) {
 // backfill, and post-repair parity validation inside a single transaction so
 // partial DDL can never commit when backfill fails.
 func repairAndReconcileV37(db *sql.DB, state schemaHealthState, missingTable bool) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin v37 repair transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if missingTable || state.needsStructuralRepair() {
-		if err := repairV37StructureTx(tx); err != nil {
-			return fmt.Errorf("failed to repair schema: %w", err)
+	needStructure := missingTable || state.needsStructuralRepair()
+	fn := func(tx *sql.Tx) error {
+		if needStructure {
+			if err := repairV37StructureTx(tx); err != nil {
+				return fmt.Errorf("failed to repair schema: %w", err)
+			}
 		}
+		if _, err := backfillTaskHistoryToEntityHistoryTx(tx); err != nil {
+			return fmt.Errorf("failed to reconcile task_history: %w", err)
+		}
+		return nil
 	}
-	if _, err := backfillTaskHistoryToEntityHistoryTx(tx); err != nil {
-		return fmt.Errorf("failed to reconcile task_history: %w", err)
+	if needStructure {
+		return runWithFKOffTx(db, false, fn)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit v37 repair transaction: %w", err)
-	}
-	return nil
+	return withMigrationTx(db, fn)
 }
 
 func repairV37StructureTx(tx *sql.Tx) error {

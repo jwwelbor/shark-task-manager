@@ -96,7 +96,7 @@ func rebuildEntityNotesExpandTypesTx(tx *sql.Tx) error {
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			metadata TEXT
 		)`},
-		{"copy entity_notes", `INSERT INTO entity_notes_new SELECT * FROM entity_notes`},
+		{"copy entity_notes", `INSERT INTO entity_notes_new (id, entity_type, entity_id, note_type, content, created_by, created_at, metadata) SELECT id, entity_type, entity_id, note_type, content, created_by, created_at, metadata FROM entity_notes`},
 		{"drop epic_display_data", `DROP VIEW IF EXISTS epic_display_data`},
 		{"drop feature_display_data", `DROP VIEW IF EXISTS feature_display_data`},
 		{"drop task_display_data", `DROP VIEW IF EXISTS task_display_data`},

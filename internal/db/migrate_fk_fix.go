@@ -25,6 +25,7 @@ func migrateFixFeaturesOldForeignKeysTx(tx *sql.Tx) error {
 		label string
 		fn    func(*sql.Tx) error
 	}{
+		{"features table", fixFeaturesEpicsOldFKTx},
 		{"tasks table", fixTasksFeaturesOldFKTx},
 		{"feature_documents table", fixFeatureDocumentsFeaturesOldFKTx},
 		{"epic_documents table", fixEpicDocumentsEpicsOldFKTx},
@@ -44,6 +45,7 @@ func anyLegacyOldFKFixNeededExec(exec sqlExecutor) (bool, error) {
 		label string
 		fn    func(sqlExecutor) (bool, error)
 	}{
+		{"features_epics_old", needsFeaturesEpicsOldFKFixExec},
 		{"features_old", needsFeaturesOldFKFixExec},
 		{"epic_documents", needsEpicDocumentsFKFixExec},
 		{"task_documents", needsTaskDocumentsFKFixExec},
@@ -59,6 +61,10 @@ func anyLegacyOldFKFixNeededExec(exec sqlExecutor) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func needsFeaturesEpicsOldFKFixExec(exec sqlExecutor) (bool, error) {
+	return tableHasSQLSubstring(exec, "features", "epics_old")
 }
 
 // needsFeaturesOldFKFixExec checks if tasks or feature_documents tables reference features_old.
@@ -138,22 +144,7 @@ func fixWorkSessionsTasksOldFKTx(tx *sql.Tx) error {
 }
 
 func tasksFeaturesOldRebuildSpec() tableRebuildSpec {
-	return tableRebuildSpec{
-		table:     "tasks",
-		oldTable:  "tasks_old",
-		createSQL: modernTasksCreateSQL,
-		copySQL:   `INSERT INTO tasks SELECT * FROM tasks_old;`,
-		indexes: []string{
-			`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_key ON tasks(key);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_feature_id ON tasks(feature_id);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_agent_type ON tasks(agent_type);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_file_path ON tasks(file_path);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_slug ON tasks(slug);`,
-		},
-		dropTriggerSQL:   `DROP TRIGGER IF EXISTS tasks_updated_at;`,
-		createTriggerSQL: tasksUpdatedAtTriggerSQL,
-	}
+	return statusConstraintTasksRebuildSpec()
 }
 
 func featureDocumentsRebuildSpec() tableRebuildSpec {
@@ -170,7 +161,8 @@ CREATE TABLE feature_documents (
     FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE,
     FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
 );`,
-		copySQL: `INSERT INTO feature_documents SELECT * FROM feature_documents_old;`,
+		copySQL:     "",
+		dynamicCopy: true,
 		indexes: []string{
 			`CREATE INDEX IF NOT EXISTS idx_feature_documents_feature_id ON feature_documents(feature_id);`,
 			`CREATE INDEX IF NOT EXISTS idx_feature_documents_document_id ON feature_documents(document_id);`,
@@ -192,7 +184,8 @@ CREATE TABLE epic_documents (
     FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE CASCADE,
     FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
 );`,
-		copySQL: `INSERT INTO epic_documents SELECT * FROM epic_documents_old;`,
+		copySQL:     "",
+		dynamicCopy: true,
 		indexes: []string{
 			`CREATE INDEX IF NOT EXISTS idx_epic_documents_epic_id ON epic_documents(epic_id);`,
 			`CREATE INDEX IF NOT EXISTS idx_epic_documents_document_id ON epic_documents(document_id);`,
@@ -214,7 +207,8 @@ CREATE TABLE task_documents (
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
     FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
 );`,
-		copySQL: `INSERT INTO task_documents SELECT * FROM task_documents_old;`,
+		copySQL:     "",
+		dynamicCopy: true,
 		indexes: []string{
 			`CREATE INDEX IF NOT EXISTS idx_task_documents_task_id ON task_documents(task_id);`,
 			`CREATE INDEX IF NOT EXISTS idx_task_documents_document_id ON task_documents(document_id);`,
@@ -246,7 +240,8 @@ CREATE TABLE task_relationships (
     FOREIGN KEY (to_task_id) REFERENCES tasks(id) ON DELETE CASCADE,
     UNIQUE(from_task_id, to_task_id, relationship_type)
 );`,
-		copySQL: `INSERT INTO task_relationships SELECT * FROM task_relationships_old;`,
+		copySQL:     "",
+		dynamicCopy: true,
 		indexes: []string{
 			`CREATE INDEX IF NOT EXISTS idx_task_relationships_from ON task_relationships(from_task_id);`,
 			`CREATE INDEX IF NOT EXISTS idx_task_relationships_to ON task_relationships(to_task_id);`,
@@ -281,7 +276,7 @@ CREATE TABLE task_notes (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );`,
-		copySQL: `INSERT INTO task_notes SELECT * FROM task_notes_old;`,
+		dynamicCopy: true,
 	}
 }
 
@@ -302,6 +297,6 @@ CREATE TABLE work_sessions (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );`,
-		copySQL: `INSERT INTO work_sessions SELECT * FROM work_sessions_old;`,
+		dynamicCopy: true,
 	}
 }

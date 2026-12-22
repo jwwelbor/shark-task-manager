@@ -206,3 +206,74 @@ func TestE43_R4_F2_DigitLeadingSlugAliases(t *testing.T) {
 		})
 	}
 }
+
+func TestE43_R5_F3_FeatureNumericCompatibilityAliases(t *testing.T) {
+	ctx := context.Background()
+	for _, alias := range []string{"E01-F01-7", "E01-F01-07", "E01-F01-0007"} {
+		t.Run(alias, func(t *testing.T) {
+			conn, svc, _ := seedAliasCascadeDB(t)
+			require.Equal(t, "feature", commands.DetectEntityType(alias))
+			f, err := feature.NewFeatureRepository(conn).GetByKey(ctx, alias)
+			require.NoError(t, err)
+			require.Equal(t, "E01-F01", f.Key)
+
+			// Canonical-first then alias must conflict.
+			first, err := svc.Claim(ctx, services.ClaimInput{EntityType: "feature", EntityKey: f.Key, ClaimedBy: "first", SessionID: "s1"})
+			require.NoError(t, err)
+			assert.Equal(t, "E01-F01", first.EntityKey)
+			_, err = svc.Claim(ctx, services.ClaimInput{EntityType: "feature", EntityKey: alias, ClaimedBy: "second", SessionID: "s2"})
+			require.ErrorIs(t, err, claim.ErrAlreadyClaimed)
+
+			// Alias-first then canonical must also conflict.
+			_, err = svc.Release(ctx, "feature", f.Key, "s1", "released", false)
+			require.NoError(t, err)
+			aliased, err := svc.Claim(ctx, services.ClaimInput{EntityType: "feature", EntityKey: alias, ClaimedBy: "first", SessionID: "s3"})
+			require.NoError(t, err)
+			assert.Equal(t, "E01-F01", aliased.EntityKey)
+			_, err = svc.Claim(ctx, services.ClaimInput{EntityType: "feature", EntityKey: f.Key, ClaimedBy: "second", SessionID: "s4"})
+			require.ErrorIs(t, err, claim.ErrAlreadyClaimed)
+
+			require.NoError(t, deleteEntityForAliasTest(ctx, conn, "feature"))
+			for _, table := range []string{"entity_claims", "work_sessions"} {
+				var n int
+				require.NoError(t, conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE entity_type='feature'`).Scan(&n))
+				assert.Zero(t, n, "remaining rows in %s", table)
+			}
+		})
+	}
+}
+
+func TestE43_R5_F4_ChangeAliasCanonicalPrecedence(t *testing.T) {
+	ctx := context.Background()
+	t.Run("canonical_precedence_over_legacy_sibling", func(t *testing.T) {
+		conn, svc, _ := seedAliasCascadeDB(t)
+		_, err := conn.ExecContext(ctx, `INSERT INTO change_cards (key, title, slug) VALUES ('CC-1', 'legacy sibling', 'legacy')`)
+		require.NoError(t, err)
+		require.Equal(t, "change", commands.DetectEntityType("CC-1"))
+		target, err := changecard.NewChangeCardRepository(conn).GetByKey(ctx, "CC-1")
+		require.NoError(t, err)
+		require.Equal(t, "CC-001", target.Key)
+
+		first, err := svc.Claim(ctx, services.ClaimInput{EntityType: "change", EntityKey: "CC-001", ClaimedBy: "first", SessionID: "s1"})
+		require.NoError(t, err)
+		assert.Equal(t, "CC-001", first.EntityKey)
+		_, err = svc.Claim(ctx, services.ClaimInput{EntityType: "change", EntityKey: "CC-1", ClaimedBy: "second", SessionID: "s2"})
+		require.ErrorIs(t, err, claim.ErrAlreadyClaimed)
+
+		_, err = svc.Release(ctx, "change", "CC-1", "s1", "released", false)
+		require.NoError(t, err)
+		aliased, err := svc.Claim(ctx, services.ClaimInput{EntityType: "change", EntityKey: "CC-1", ClaimedBy: "first", SessionID: "s3"})
+		require.NoError(t, err)
+		assert.Equal(t, "CC-001", aliased.EntityKey)
+	})
+	t.Run("legacy_only_fallback_when_canonical_absent", func(t *testing.T) {
+		conn, svc, _ := seedAliasCascadeDB(t)
+		_, err := conn.ExecContext(ctx, `DELETE FROM change_cards WHERE key='CC-001'`)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx, `INSERT INTO change_cards (key, title, slug) VALUES ('CC-1', 'legacy only', 'legacy')`)
+		require.NoError(t, err)
+		c, err := svc.Claim(ctx, services.ClaimInput{EntityType: "change", EntityKey: "CC-1", ClaimedBy: "first", SessionID: "s-leg"})
+		require.NoError(t, err)
+		assert.Equal(t, "CC-1", c.EntityKey)
+	})
+}
