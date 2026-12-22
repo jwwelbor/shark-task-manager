@@ -10,7 +10,7 @@ Do not leave placeholder content behind. Fill in the investigation, scope, or
 breadcrumbs you have at creation time, but do not expand the work into a full
 research or specification pass unless the current workflow explicitly calls for it.
 
-**Size and tag:** every `shark create` type except a note accepts `--size=<label>` and
+**Size and tag:** every `shark create` type except a note or a question accepts `--size=<label>` and
 `--tag=<name>`. A project can require them per type with `size_required_for` and
 `tag_required_for` in `.sharkconfig.json`; a create without them is then rejected. Sizes are
 defined by `shark skill get assessment references/work-item-sizing.md`, and registered tags are

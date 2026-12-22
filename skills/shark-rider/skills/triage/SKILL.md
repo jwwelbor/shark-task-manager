@@ -75,11 +75,10 @@ Before creating anything, search for existing coverage so you don't duplicate. I
 work item carries a `fingerprint` (a review/consolidator finding routed here as
 `<relative_file_path>#<rule>#<slug>`), search for that exact string first —
 `shark notes search "<fingerprint>"` and a grep of `docs/plan/tech-debt/`,
-`docs/plan/bugs/`, etc. for it. A match means the same recurring defect. If the
-matched entity is unfinished, link/update it instead of creating a new one, and skip the
-broader search below. If it is finished, the defect came back: use the finished column below.
-With no fingerprint (or no match), enumerate existing items of each candidate type, not just a
-keyword search. Without `--all`, these lists can hide finished work:
+`docs/plan/bugs/`, etc. for it. A match means the same defect: use
+the table below on the matched entity instead of creating a duplicate, and skip the broader
+search. With no fingerprint (or no match), enumerate existing items of each candidate type,
+not just a keyword search. Without `--all`, these lists can hide finished work:
 
 - `shark progress` to understand current shape and active work.
 - `shark list --all`, `shark list <epic> --all`, and `shark list <epic> <feature> --all` for
@@ -89,18 +88,29 @@ keyword search. Without `--all`, these lists can hide finished work:
 - `shark notes search "<terms>"` for previous observations, blockers, decisions,
   and future-work breadcrumbs.
 
-When an entity already covers the work, choose by what is being asked and whether that entity is
-in a terminal status:
+When an entity already covers the work, choose by what is being asked and by how that entity
+stands:
 
-| | Unfinished entity | Finished entity |
-|---|---|---|
-| **Observation**, no change asked | Note on that entity | Note on that entity |
-| **Change** to its scope or behavior | Requirement note on that entity | New item, linked to the finished one |
-| **Defect** in what it delivered | Note on that entity | New bug, linked to the finished one |
+- **Unfinished**: it is not in a terminal status.
+- **Delivered**: it is in a terminal status because the work was done.
+- **Declined**: it is in a terminal status without the work being done, such as cancelled,
+  rejected, or won't-fix.
+
+| | Unfinished | Delivered | Declined |
+|---|---|---|---|
+| **Observation**, no change asked | Note on it | Note on it | Note on it |
+| **Change** to its scope or behavior | Requirement note on it | New item, linked to it | Cite the decision; create only if the user still wants it |
+| **Defect** that it tracks or was meant to fix | Note on it | New item, linked to it: the defect came back | Cite the decision; create nothing without new evidence |
+
+A defect that the entity does not track is not covered work, even when it was found while
+building or reviewing that entity. Classify it in Step 4 and link it to the entity. In an
+unattended run, return a declined match to the parent with the recorded decision. When a match
+is an idea that was converted, follow it to the entity it became.
 
 Triage never reopens an entity or changes its status. A requirement note does not rerun a step
 that the entity has already passed, so name its current status in the proposal and say when the
-change affects an earlier step. Never use a finished epic or feature as the parent of new work.
+change affects an earlier step. Never use an epic or feature in a terminal status as the parent
+of new work.
 
 When creating a new entity from a fingerprinted finding, include the fingerprint verbatim in its
 description or as a note, so the next rerun's search actually finds it.
@@ -113,7 +123,7 @@ Combine the scope reference with the parents that Step 3 found:
 |------|--------|----------------|
 | Epic-sized, one epic | None | **Epic** |
 | Feature-sized | An unfinished epic fits | **Feature** under it |
-| Feature-sized | No epic fits | **Idea**, or a **Feature** under a new epic when the user wants the epic |
+| Feature-sized | No epic fits | **Idea** that names the closest epics |
 | Task-sized | An unfinished feature fits | **Task** under it |
 | Task-sized | No feature fits | **Bug**, **Tech Debt**, or **Change Card** by its nature |
 | Bug, tech debt, change card, or idea | Any or none | That type, linked to what it affects |
@@ -173,10 +183,10 @@ yourself.
   `shark create note <target-key> "<breadcrumb>" --type=<comment|blocker|question|future|reference>`.
 - **Requirement note** (a change to an unfinished entity):
   `shark create note <target-key> "<the change, in the user's words>" --type=requirement`.
-- **Link to a finished entity**, after creating the new item:
-  `shark link <new-key> <finished-key> --type=follows` for changed scope, or
-  `--type=spawned_from` for a defect. Ideas cannot be linked: name the finished key in the
-  idea's description instead.
+- **Link to the existing entity**, after creating the new item:
+  `shark link <new-key> <existing-key> --type=follows` for changed scope, or
+  `--type=spawned_from` for a defect. An idea cannot be on either side of a link: name the
+  other key in the new item's description instead.
 
 The created description or note should be a **breadcrumb, not a spec**: enough
 context to recover what was found, where it was seen, why it matters, and any
@@ -198,6 +208,7 @@ task either; fill it with the information you already have. Then **stop**.
 - Creating before the user confirms the proposal.
 - Creating an epic without a demoable result, or creating several epics.
 - Reopening finished work, or searching without `--all` and missing it.
+- Filing a declined item again without new evidence.
 - Deduplicating only by keyword search instead of enumerating each candidate entity type.
 - Proposing or reserving entity identifiers before Shark creates them.
 - Writing a full spec, plan, task tree, or design document during triage.
