@@ -33,6 +33,9 @@ Use this branch when the parent explicitly dispatches a noninteractive review or
 
 ## Step 0: Fix-Now Gate
 
+For unattended review disposition, use the **Fix** and **Defer** rules in the host procedure
+above instead of this step.
+
 Triage is for work that genuinely needs to be deferred. If the fix is trivial
 (< ~20 lines, a typo/rename/null-check, a missing test, or it lives in a file already
 edited in this branch) and it came from review/UAT of the current branch — **just fix it
@@ -74,8 +77,9 @@ For work that looks epic-sized:
 Before creating anything, search for existing coverage so you don't duplicate. If the
 work item carries a `fingerprint` (a review/consolidator finding routed here as
 `<relative_file_path>#<rule>#<slug>`), search for that exact string first —
-`shark notes search "<fingerprint>"` and a grep of `docs/plan/tech-debt/`,
-`docs/plan/bugs/`, etc. for it. A match means the same defect: use
+`shark notes search "<fingerprint>"` for notes, `shark search "<fingerprint>"` for descriptions,
+and a grep of `docs/plan/tech-debt/`, `docs/plan/bugs/`, etc. Run all three: notes search does
+not read descriptions. A match means the same defect: use
 the table below on the matched entity instead of creating a duplicate, and skip the broader
 search. With no fingerprint (or no match), enumerate existing items of each candidate type,
 not just a keyword search. Without `--all`, these lists can hide finished work:
@@ -125,7 +129,7 @@ Combine the scope reference with the parents that Step 3 found:
 | Feature-sized | An unfinished epic fits | **Feature** under it |
 | Feature-sized | No epic fits | **Idea** that names the closest epics |
 | Task-sized | An unfinished feature fits | **Task** under it |
-| Task-sized | No feature fits | **Bug**, **Tech Debt**, or **Change Card** by its nature |
+| Task-sized | No feature fits | **Bug**, **Tech Debt**, or **Change Card**, by the scope reference |
 | Bug, tech debt, change card, or idea | Any or none | That type, linked to what it affects |
 | Already tracked | That entity | The row from the Step 3 table |
 
@@ -139,13 +143,13 @@ while still exploratory.
 ```
 ## Triage Proposal
 **Description**: <your understanding>
-**Scope assessment**: <note | task | feature | epic | standalone> — size <label>, <why>
+**Scope assessment**: <note | task | feature | epic | standalone> — size <label, or none for a note>, <why>
 **Classification**: <Epic | Feature | Task | Bug | Tech Debt | Change Card | Idea | Note | Requirement note>
 **Parent/Location**: <parent key + title, or N/A for standalone>
 **Rationale**: <1–2 sentences>
 **Existing coverage**: <none, or entity key + title + status + what happens to it: note, requirement note, or link>
 **Demoable result**: <epics only: person, action, observable result, and the product outcome it serves>
-**Tag**: <only when required: registered tag>
+**Tag**: <only when required: registered tag, or "none fits" and the question which to use>
 **Proposed title**: <concise title>
 Create this? (or suggest changes)
 ```
@@ -176,7 +180,8 @@ yourself.
   `shark create feature <epic-key> "<title>" --size=<label>`.
 - **Change Card**:
   `shark create change "<title>" --size=<label> --justification="<why>" --description="<breadcrumb>"`
-  plus `--epic=<key>` or `--feature=<key>` when there is a known anchor.
+  plus `--epic=<key>` or `--feature=<key>` when a known anchor is unfinished. For a finished one,
+  use the link below.
 - **Idea**:
   `shark create idea "<title>" --size=<label> --description="<breadcrumb>"`.
 - **Note**:

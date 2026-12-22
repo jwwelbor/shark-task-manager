@@ -194,6 +194,7 @@ Note Types:
   testing        Test results, coverage
   future         Future improvements / TODO
   question       Unanswered questions
+  requirement    A requested change to scope or behavior
 
 Examples:
   shark create note E07 "Kicked off Q1 planning"
@@ -313,7 +314,7 @@ func init() {
 }
 
 func registerCreateNoteFlags() {
-	createNoteCmd.Flags().String("type", "comment", "Note type: comment, decision, blocker, solution, reference, implementation, testing, future, question")
+	createNoteCmd.Flags().String("type", "comment", "Note type: comment, decision, blocker, solution, reference, implementation, testing, future, question, requirement")
 	createNoteCmd.Flags().String("session", "", "Require this live claim session at note creation")
 	createNoteCmd.Flags().String("created-by", "", "Author name (optional)")
 	createNoteCmd.Flags().String("metadata", "", "Structured JSON object stored with the note (e.g. review-finding fields: gate, round, severity, defect_class, fingerprint)")

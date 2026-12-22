@@ -101,6 +101,7 @@ prepares the other.
 |--------|------|
 | Something that worked, or was specified, is wrong | Bug |
 | Process, infrastructure, or documentation change that adds no product capability | Change card |
+| Small product change that no open feature covers | Change card |
 | Documentation or code debt: quality, not new capability | Tech debt |
 | Not committed yet | Idea |
 | One feature-sized capability filed as an epic | Feature under a related epic |
