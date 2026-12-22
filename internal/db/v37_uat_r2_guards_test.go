@@ -94,12 +94,14 @@ func checkR2F1ReconciliationIdempotence(t *testing.T, sqlDB *sql.DB, taskID int6
 		resetHistoryTables(t, sqlDB, taskID, "development")
 		seedEH(t, sqlDB, taskID, []ehSeed{
 			{fromStatus: ns("review"), toStatus: "development", changedAt: "2026-12-22 00:00:01.000+00:00"},
+			{fromStatus: ns("development"), toStatus: "review", changedAt: "2026-12-22 00:00:01.000+00:00"},
 		})
 		seedTH(t, sqlDB, taskID, []thSeed{
-			{oldStatus: ns("todo"), newStatus: "review", timestamp: "2026-12-22 00:00:01"},
+			{oldStatus: ns("review"), newStatus: "development", timestamp: "2026-12-22 00:00:01"},
+			{oldStatus: ns("development"), newStatus: "review", timestamp: "2026-12-22 00:00:01"},
 			{oldStatus: ns("review"), newStatus: "development", timestamp: "2026-12-22 00:00:01"},
 		})
-		assertBackfillIdempotent(t, sqlDB, 1, 2)
+		assertBackfillIdempotent(t, sqlDB, 1, 3)
 	})
 }
 
@@ -250,7 +252,7 @@ func TestUATGuard_R2_F3_AtomicStartupRepairAndUpgradePrecreation(t *testing.T) {
 	t.Run("v36_upgrade_precreation_rollback", func(t *testing.T) {
 		checkR2F3UpgradePrecreationRollback(t, openRawTempSQLite(t))
 	})
-	t.Run("v28_upgrade_precreation_rollback", func(t *testing.T) {
+	t.Run("v28_upgrade_failure_stays_retryable_and_preserves_data", func(t *testing.T) {
 		sqlDB := openRawTempSQLite(t)
 		require.NoError(t, createLegacyPreQuestionBaseSchema(sqlDB))
 		require.NoError(t, runVersionedMigrationsUpTo(sqlDB, 0, 28))
@@ -270,9 +272,15 @@ func TestUATGuard_R2_F3_AtomicStartupRepairAndUpgradePrecreation(t *testing.T) {
 
 		err = ApplySchemaAndMigrations(sqlDB)
 		require.Error(t, err)
-		var guardTable int
-		require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='advance_guard_consumptions'`).Scan(&guardTable))
-		assert.Equal(t, 0, guardTable, "precreated v28 table must be dropped on failed upgrade")
+		var maxVer int
+		require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&maxVer))
+		assert.Equal(t, 28, maxVer)
+
+		_, err = sqlDB.Exec(`DROP TRIGGER abort_eh_backfill`)
+		require.NoError(t, err)
+		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
+		require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&maxVer))
+		assert.Equal(t, CurrentSchemaVersion, maxVer)
 	})
 }
 

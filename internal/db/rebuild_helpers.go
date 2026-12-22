@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 type stashedSQLObject struct {
@@ -14,7 +15,7 @@ type stashedSQLObject struct {
 func sqliteObjectExists(exec sqlExecutor, objType, name string) (bool, error) {
 	var count int
 	err := exec.QueryRow(
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = ? AND name = ?`,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = ? AND LOWER(name) = LOWER(?)`,
 		objType,
 		name,
 	).Scan(&count)
@@ -58,7 +59,7 @@ func readViewTriggersTx(tx *sql.Tx, viewSet map[string]bool) ([]stashedSQLObject
 		if err := rows.Scan(&name, &tblName, &ddl); err != nil {
 			return nil, fmt.Errorf("scan view trigger for stash: %w", err)
 		}
-		if viewSet[tblName] {
+		if viewSet[strings.ToLower(tblName)] {
 			triggers = append(triggers, stashedSQLObject{name: name, sql: ddl})
 		}
 	}
@@ -143,7 +144,7 @@ func withStashedViewsTx(tx *sql.Tx, fn func() error) error {
 	}
 	viewSet := make(map[string]bool, len(views))
 	for _, v := range views {
-		viewSet[v.name] = true
+		viewSet[strings.ToLower(v.name)] = true
 	}
 	triggers, err := readViewTriggersTx(tx, viewSet)
 	if err != nil {

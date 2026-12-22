@@ -119,7 +119,7 @@ func migrateEntityNotes(db *sql.DB) error {
 	if err := execStatements(tx, stmts); err != nil {
 		return err
 	}
-	if err := reconcileTaskNotesToEntityNotesExec(tx, "task_notes", true); err != nil {
+	if err := reconcileTaskNotesToEntityNotesTx(tx, "task_notes", true); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -141,7 +141,7 @@ func readTableColumnSet(exec sqlExecutor, table string) (map[string]bool, error)
 		if err := rows.Scan(&name); err != nil {
 			return nil, fmt.Errorf("scan %s column: %w", table, err)
 		}
-		cols[name] = true
+		cols[strings.ToLower(name)] = true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate %s columns: %w", table, err)
@@ -151,60 +151,146 @@ func readTableColumnSet(exec sqlExecutor, table string) (map[string]bool, error)
 
 func optionalColumnExpr(cols map[string]bool, name, fallback string) string {
 	if cols[name] {
-		return "tn." + name
+		return "tn." + quoteSQLiteIdent(name)
 	}
 	return fallback
 }
 
-func copyTaskNotesRowsExec(exec sqlExecutor, sourceTable string, cols map[string]bool) error {
-	qSrc := quoteSQLiteIdent(sourceTable)
+type noteFallbackRow struct {
+	taskID    int64
+	noteType  string
+	content   string
+	createdBy sql.NullString
+	createdAt string
+	metadata  sql.NullString
+}
+
+func buildTaskNotesSrcCTE(qSrc string, cols map[string]bool) string {
 	byExpr := optionalColumnExpr(cols, "created_by", "NULL")
 	createdAtExpr := "CURRENT_TIMESTAMP"
 	if cols["created_at"] {
-		createdAtExpr = "COALESCE(tn.created_at, CURRENT_TIMESTAMP)"
+		createdAtExpr = "COALESCE(tn." + quoteSQLiteIdent("created_at") + ", CURRENT_TIMESTAMP)"
 	}
 	metaExpr := optionalColumnExpr(cols, "metadata", "NULL")
-	dupMatch := fmt.Sprintf(
-		`SELECT 1 FROM entity_notes en WHERE en.entity_type = 'task' AND en.entity_id = tn.task_id AND en.note_type = tn.note_type AND en.content = tn.content AND COALESCE(en.created_by, '') = COALESCE(%s, '') AND COALESCE(en.metadata, '') = COALESCE(%s, '')`,
-		byExpr, metaExpr,
-	)
+	idExpr := "NULL"
+	idRNExpr := "1"
+	if cols["id"] {
+		idExpr = "tn." + quoteSQLiteIdent("id")
+		idRNExpr = "ROW_NUMBER() OVER (PARTITION BY tn." + quoteSQLiteIdent("id") + " ORDER BY tn.rowid)"
+	}
+	return fmt.Sprintf(`WITH src AS (
+		SELECT
+			%s AS src_id,
+			tn."task_id" AS task_id,
+			tn."note_type" AS note_type,
+			tn."content" AS content,
+			%s AS created_by,
+			%s AS created_at,
+			%s AS metadata,
+			ROW_NUMBER() OVER (
+				PARTITION BY tn."task_id", tn."note_type", tn."content", COALESCE(%s, ''), COALESCE(%s, '')
+				ORDER BY tn.rowid
+			) AS key_rn,
+			%s AS id_rn
+		FROM %s tn
+		WHERE tn."task_id" IS NOT NULL AND tn."note_type" IS NOT NULL AND tn."content" IS NOT NULL
+	), ranked AS (
+		SELECT s.*, (
+			SELECT COUNT(*) FROM entity_notes ep
+			WHERE ep.entity_type = 'task'
+			  AND ep.entity_id = s.task_id
+			  AND ep.note_type = s.note_type
+			  AND ep.content = s.content
+			  AND COALESCE(ep.created_by, '') = COALESCE(s.created_by, '')
+			  AND COALESCE(ep.metadata, '') = COALESCE(s.metadata, '')
+		) AS pre_count,
+		CASE WHEN s.src_id IS NOT NULL AND EXISTS (SELECT 1 FROM entity_notes e WHERE e.id = s.src_id) THEN 1 ELSE 0 END AS id_taken
+		FROM src s
+	)`, idExpr, byExpr, createdAtExpr, metaExpr, byExpr, metaExpr, idRNExpr, qSrc)
+}
+
+func readTaskNoteFallbackRows(exec sqlExecutor, srcCTE string) ([]noteFallbackRow, error) {
+	q := srcCTE + ` SELECT task_id, note_type, content, created_by, created_at, metadata FROM ranked WHERE key_rn > pre_count AND (src_id IS NULL OR id_rn > 1 OR id_taken = 1)`
+	rows, err := exec.Query(q)
+	if err != nil {
+		return nil, fmt.Errorf("read fallback task_notes rows: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []noteFallbackRow
+	for rows.Next() {
+		var r noteFallbackRow
+		if err := rows.Scan(&r.taskID, &r.noteType, &r.content, &r.createdBy, &r.createdAt, &r.metadata); err != nil {
+			return nil, fmt.Errorf("scan fallback task_notes row: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate fallback task_notes rows: %w", err)
+	}
+	return out, nil
+}
+
+func copyTaskNotesRowsExec(exec sqlExecutor, sourceTable string, cols map[string]bool) error {
+	srcCTE := buildTaskNotesSrcCTE(quoteSQLiteIdent(sourceTable), cols)
+	fallbacks, err := readTaskNoteFallbackRows(exec, srcCTE)
+	if err != nil {
+		return err
+	}
 	if cols["id"] {
 		preserveIDSQL := fmt.Sprintf(
-			`INSERT INTO entity_notes (id, entity_type, entity_id, note_type, content, created_by, created_at, metadata) SELECT tn.id, 'task', tn.task_id, tn.note_type, tn.content, %s, %s, %s FROM %s tn WHERE tn.id IS NOT NULL AND tn.task_id IS NOT NULL AND tn.note_type IS NOT NULL AND tn.content IS NOT NULL AND NOT EXISTS (SELECT 1 FROM entity_notes en2 WHERE en2.id = tn.id) AND NOT EXISTS (%s)`,
-			byExpr, createdAtExpr, metaExpr, qSrc, dupMatch,
+			`INSERT INTO entity_notes (id, entity_type, entity_id, note_type, content, created_by, created_at, metadata) SELECT src_id, 'task', task_id, note_type, content, created_by, created_at, metadata FROM (%s SELECT src_id, task_id, note_type, content, created_by, created_at, metadata, key_rn, pre_count, id_rn, id_taken FROM ranked) WHERE key_rn > pre_count AND src_id IS NOT NULL AND id_rn = 1 AND id_taken = 0`,
+			srcCTE,
 		)
 		if _, err := exec.Exec(preserveIDSQL); err != nil {
 			return fmt.Errorf("failed to migrate %s data to entity_notes: %w", sourceTable, err)
 		}
 	}
-	fallbackSQL := fmt.Sprintf(
-		`INSERT INTO entity_notes (entity_type, entity_id, note_type, content, created_by, created_at, metadata) SELECT 'task', tn.task_id, tn.note_type, tn.content, %s, %s, %s FROM %s tn WHERE tn.task_id IS NOT NULL AND tn.note_type IS NOT NULL AND tn.content IS NOT NULL AND NOT EXISTS (%s)`,
-		byExpr, createdAtExpr, metaExpr, qSrc, dupMatch,
-	)
-	if _, err := exec.Exec(fallbackSQL); err != nil {
-		return fmt.Errorf("failed to reconcile remaining %s rows to entity_notes: %w", sourceTable, err)
+	for _, r := range fallbacks {
+		if _, err := exec.Exec(
+			`INSERT INTO entity_notes (entity_type, entity_id, note_type, content, created_by, created_at, metadata) VALUES ('task', ?, ?, ?, ?, ?, ?)`,
+			r.taskID, r.noteType, r.content, r.createdBy, r.createdAt, r.metadata,
+		); err != nil {
+			return fmt.Errorf("failed to reconcile remaining %s rows to entity_notes: %w", sourceTable, err)
+		}
 	}
 	return nil
 }
 
-func retireLegacyTaskNotesExec(exec sqlExecutor) error {
-	backupExists, err := tableExists(exec, "task_notes_backup")
+func retireLegacyTaskNotesTx(tx *sql.Tx) error {
+	backupExists, err := tableExists(tx, "task_notes_backup")
 	if err != nil {
 		return fmt.Errorf("failed to check task_notes_backup existence: %w", err)
 	}
 	if backupExists {
-		if _, err := exec.Exec(`DROP TABLE IF EXISTS "task_notes"`); err != nil {
+		if _, err := tx.Exec(`DROP TABLE IF EXISTS "task_notes"`); err != nil {
 			return fmt.Errorf("failed to drop migrated task_notes with existing backup: %w", err)
 		}
 		return nil
 	}
-	if _, err := exec.Exec(`ALTER TABLE "task_notes" RENAME TO "task_notes_backup"`); err != nil {
-		return fmt.Errorf("failed to rename task_notes to task_notes_backup: %w", err)
+	return withStashedViewsTx(tx, func() error {
+		if _, err := tx.Exec(`ALTER TABLE "task_notes" RENAME TO "task_notes_backup"`); err != nil {
+			return fmt.Errorf("failed to rename task_notes to task_notes_backup: %w", err)
+		}
+		return nil
+	})
+}
+
+func reconcileTaskNotesToEntityNotesTx(tx *sql.Tx, sourceTable string, retireToBackup bool) error {
+	if err := reconcileTaskNotesToEntityNotesExec(tx, sourceTable, retireToBackup); err != nil {
+		return err
+	}
+	if retireToBackup {
+		srcExists, err := tableExists(tx, sourceTable)
+		if err != nil || !srcExists {
+			return err
+		}
+		return retireLegacyTaskNotesTx(tx)
 	}
 	return nil
 }
 
-func reconcileTaskNotesToEntityNotesExec(exec sqlExecutor, sourceTable string, retireToBackup bool) error {
+func reconcileTaskNotesToEntityNotesExec(exec sqlExecutor, sourceTable string, requireColumns bool) error {
 	srcExists, err := tableExists(exec, sourceTable)
 	if err != nil || !srcExists {
 		return err
@@ -214,18 +300,12 @@ func reconcileTaskNotesToEntityNotesExec(exec sqlExecutor, sourceTable string, r
 		return err
 	}
 	if !cols["task_id"] || !cols["note_type"] || !cols["content"] {
-		if !retireToBackup {
+		if !requireColumns {
 			return nil
 		}
 		return fmt.Errorf("legacy %s missing required note columns", sourceTable)
 	}
-	if err := copyTaskNotesRowsExec(exec, sourceTable, cols); err != nil {
-		return err
-	}
-	if retireToBackup {
-		return retireLegacyTaskNotesExec(exec)
-	}
-	return nil
+	return copyTaskNotesRowsExec(exec, sourceTable, cols)
 }
 
 func reconcileLegacyTaskNotesTablesExec(exec sqlExecutor) error {

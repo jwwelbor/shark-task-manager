@@ -250,11 +250,29 @@ func rebuildIdeasWithDisplayOrder(db *sql.DB) error {
 }
 
 func migrateDropCustomFolderPath(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin drop custom_folder_path migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := withStashedViewsTx(tx, func() error {
+		return dropCustomFolderPathColsTx(tx)
+	}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit drop custom_folder_path migration: %w", err)
+	}
+	return nil
+}
+
+func dropCustomFolderPathColsTx(tx *sql.Tx) error {
 	for _, spec := range []struct{ table, index string }{
 		{"epics", "idx_epics_custom_folder_path"},
 		{"features", "idx_features_custom_folder_path"},
 	} {
-		exists, err := columnExists(db, spec.table, "custom_folder_path")
+		exists, err := columnExists(tx, spec.table, "custom_folder_path")
 		if err != nil {
 			return err
 		}
@@ -265,7 +283,7 @@ func migrateDropCustomFolderPath(db *sql.DB) error {
 			{"drop " + spec.index, "DROP INDEX IF EXISTS " + spec.index},
 			{"drop custom_folder_path from " + spec.table, "ALTER TABLE " + spec.table + " DROP COLUMN custom_folder_path"},
 		}
-		if err := execStatements(db, stmts); err != nil {
+		if err := execStatements(tx, stmts); err != nil {
 			return err
 		}
 	}

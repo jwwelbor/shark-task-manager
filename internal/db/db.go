@@ -93,9 +93,9 @@ func configureSQLite(db *sql.DB) error {
 }
 
 // ApplySchemaAndMigrations applies Schema v37 baseline (on fresh databases),
-// ordered versioned migrations (version > currentVersion), structural repair
-// (when drifted at v37+), and unconditional task_history -> entity_history
-// reconciliation on every call.
+// ordered versioned migrations (version > currentVersion), and — on v37+
+// databases when inspectSchemaHealth detects structural or history drift —
+// atomic repair and task_history -> entity_history reconciliation.
 func ApplySchemaAndMigrations(db *sql.DB) error {
 	currentVersion, hasVersion, err := lookupSchemaVersion(db)
 	if err != nil {
@@ -129,10 +129,12 @@ func applySchemaWithVersion(db *sql.DB, currentVersion int, hasVersion bool) err
 	if currentVersion < CurrentSchemaVersion-1 {
 		created, err := ensureUpgradeBaseTables(db, currentVersion)
 		if err != nil {
+			cleanupPrecreatedTables(db, created)
 			return fmt.Errorf("failed to ensure base tables: %w", err)
 		}
+		// Do not drop precreated tables after runVersionedMigrations starts:
+		// earlier migrations may have committed and retired legacy sources.
 		if err := runVersionedMigrations(db, currentVersion); err != nil {
-			cleanupPrecreatedTables(db, created)
 			return fmt.Errorf("failed to run migrations: %w", err)
 		}
 		return nil

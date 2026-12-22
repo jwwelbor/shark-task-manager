@@ -11,17 +11,20 @@ import (
 // by migrateSearchFTSExec / ensureSearchFTSRebuiltIfMissing) to the migration
 // version that introduced it.
 var baselineTableIntroducedVersion = map[string]int{
-	"table epics":                      0,
-	"table features":                   0,
-	"table tasks":                      0,
-	"table ideas":                      0,
-	"table task_history":               0,
-	"table schema_version":             0,
-	"table documents":                  0,
-	"table work_sessions":              4,
-	"table entity_notes":               9,
-	"table bugs":                       11,
-	"table change_cards":               11,
+	"table epics":          0,
+	"table features":       0,
+	"table tasks":          0,
+	"table ideas":          0,
+	"table task_history":   0,
+	"table schema_version": 0,
+	"table documents":      0,
+	"table work_sessions":  4,
+	"table entity_notes":   9,
+	"table bugs":           11,
+	"table change_cards":   11,
+	// Kept at 0 so pre-v2 databases lacking legacy *_documents tables pass v2's
+	// document_tables check; cleanupPrecreatedTables never runs after
+	// runVersionedMigrations starts, so committed v12 rows can never be dropped.
 	"table entity_documents":           0,
 	"table entity_history":             0,
 	"table entity_relationships":       13,
@@ -110,7 +113,15 @@ func ensureUpgradeBaseTables(db *sql.DB, currentVersion int) ([]string, error) {
 
 func cleanupPrecreatedTables(db *sql.DB, created []string) {
 	for i := len(created) - 1; i >= 0; i-- {
-		_, _ = db.Exec("DROP TABLE IF EXISTS " + quoteSQLiteIdent(created[i]))
+		tbl := quoteSQLiteIdent(created[i])
+		var probe int
+		err := db.QueryRow("SELECT 1 FROM " + tbl + " LIMIT 1").Scan(&probe)
+		if err == nil {
+			// Never drop a table populated after precreation.
+			continue
+		}
+		// Best-effort cleanup preserves the primary error returned to the caller.
+		_, _ = db.Exec("DROP TABLE IF EXISTS " + tbl)
 	}
 }
 

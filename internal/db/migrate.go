@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -113,17 +114,26 @@ func agentTypeTasksRebuildSpec() tableRebuildSpec {
 }
 
 func withDisabledFKTx(db *sql.DB, strictRestore bool, fn func(tx *sql.Tx) error) error {
-	if _, err := db.Exec("PRAGMA foreign_keys = OFF;"); err != nil {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to acquire connection for FK-disabled migration: %w", err)
+	}
+	defer func() {
+		_ = conn.Close() // best-effort return of pinned connection to pool
+	}()
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF;"); err != nil {
 		return fmt.Errorf("failed to disable foreign keys: %w", err)
 	}
-	restoreNeeded := true
+	fkRestored := false
 	defer func() {
-		if restoreNeeded {
-			_, _ = db.Exec("PRAGMA foreign_keys = ON;") // Best-effort restore on early return or error.
+		if !fkRestored {
+			restoreForeignKeysOrEvict(ctx, conn)
 		}
 	}()
 
-	tx, err := db.Begin()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
@@ -138,10 +148,12 @@ func withDisabledFKTx(db *sql.DB, strictRestore bool, fn func(tx *sql.Tx) error)
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 	if strictRestore {
-		if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+			// Evict connection so the pool never reuses FK=OFF after restore failure.
+			restoreForeignKeysOrEvict(ctx, conn)
 			return fmt.Errorf("failed to re-enable foreign keys: %w", err)
 		}
-		restoreNeeded = false
+		fkRestored = true
 	}
 	return nil
 }

@@ -15,7 +15,7 @@ func epochMillisExpr(col string) string {
 // Uses exact 64-bit integer milliseconds from a single rounded instant
 // (unixepoch(..., 'subsec') * 1000.0) so exact +2.050s and .9995..999999999
 // UTC/Z/bare dual-write pairs are always classified consistently.
-const taskHistoryPairMatchExpr = `e.changed_at = t.timestamp
+const taskHistoryPairMatchExpr = `e.changed_at IS t.timestamp
 				OR (
 					(e.eh_ms - t.th_ms) BETWEEN 0 AND 2050
 					AND NOT (
@@ -33,7 +33,9 @@ const taskHistoryPairMatchExpr = `e.changed_at = t.timestamp
 
 // UnmatchedTaskHistoryQuery returns task_history IDs (column th_id) that lack
 // a 1-to-1 causally paired row in entity_history (entity_type = 'task').
-// Metadata columns are intentionally omitted from the pairing key because
+// Stage 0 matches exact timestamp + full metadata (ORDER BY id DESC) so a
+// backfilled row copied verbatim from task_history re-pairs with its exact
+// source on retry; Stages 1 and 2 omit metadata because
 // TaskRepository.UpdateStatusIfCurrentTx writes blank metadata to task_history
 // while EntityService populates them on entity_history.
 var UnmatchedTaskHistoryQuery = `WITH RECURSIVE
@@ -101,7 +103,6 @@ exact_meta_pairs AS MATERIALIZED (
 				ORDER BY th_id DESC
 			) AS meta_rn
 		FROM th_base
-		WHERE timestamp IS NOT NULL
 	) t
 	INNER JOIN (
 		SELECT
@@ -113,12 +114,11 @@ exact_meta_pairs AS MATERIALIZED (
 				ORDER BY eh_id DESC
 			) AS meta_rn
 		FROM eh_base
-		WHERE changed_at IS NOT NULL
 	) e
 		ON e.entity_id = t.task_id
 	   AND e.norm_from = t.norm_from
 	   AND e.to_status = t.new_status
-	   AND e.changed_at = t.timestamp
+	   AND e.changed_at IS t.timestamp
 	   AND e.norm_by = t.norm_by
 	   AND e.norm_notes = t.norm_notes
 	   AND e.norm_forced = t.norm_forced
@@ -138,7 +138,7 @@ exact_ts_pairs AS MATERIALIZED (
 			) AS ts_rn
 		FROM th_base tb
 		LEFT JOIN exact_meta_pairs mp ON mp.th_id = tb.th_id
-		WHERE mp.th_id IS NULL AND tb.timestamp IS NOT NULL
+		WHERE mp.th_id IS NULL
 	) t
 	INNER JOIN (
 		SELECT
@@ -149,12 +149,12 @@ exact_ts_pairs AS MATERIALIZED (
 			) AS ts_rn
 		FROM eh_base eb
 		LEFT JOIN exact_meta_pairs mp ON mp.eh_id = eb.eh_id
-		WHERE mp.eh_id IS NULL AND eb.changed_at IS NOT NULL
+		WHERE mp.eh_id IS NULL
 	) e
 		ON e.entity_id = t.task_id
 	   AND e.norm_from = t.norm_from
 	   AND e.to_status = t.new_status
-	   AND e.changed_at = t.timestamp
+	   AND e.changed_at IS t.timestamp
 	   AND e.ts_rn = t.ts_rn
 ),
 matched_exact_th AS MATERIALIZED (
@@ -229,12 +229,12 @@ walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id) AS (
 		w.new_status,
 		CASE
 			WHEN (` + taskHistoryPairMatchExpr + `) THEN w.th_rn + 1
-			WHEN e.eh_ms < t.th_ms THEN w.th_rn
+			WHEN e.eh_ms IS NULL OR (t.th_ms IS NOT NULL AND e.eh_ms < t.th_ms) THEN w.th_rn
 			ELSE w.th_rn + 1
 		END,
 		CASE
 			WHEN (` + taskHistoryPairMatchExpr + `) THEN w.eh_rn + 1
-			WHEN e.eh_ms < t.th_ms THEN w.eh_rn + 1
+			WHEN e.eh_ms IS NULL OR (t.th_ms IS NOT NULL AND e.eh_ms < t.th_ms) THEN w.eh_rn + 1
 			ELSE w.eh_rn
 		END,
 		CASE

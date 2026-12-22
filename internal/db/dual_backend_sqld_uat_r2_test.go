@@ -39,3 +39,12 @@ func TestSQLD_UATGuard_R2_F4_AutoincrementSequenceHighWaterMarkPreserved(t *test
 func TestSQLD_UATGuard_R2_F5_PreexistingDestinationTaskNotesReconcilesOnUpgrade(t *testing.T) {
 	checkR2F5PreexistingNotesReconcile(t, startEphemeralSQLD(t))
 }
+
+func TestSQLD_UATGuard_R4_MixedCaseViewTriggerAndBackupMultiplicity(t *testing.T) {
+	t.Run("mixed_case_view_trigger", func(t *testing.T) {
+		checkR4MixedCaseViewTrigger(t, startEphemeralSQLD(t))
+	})
+	t.Run("task_notes_backup_multiplicity", func(t *testing.T) {
+		checkR4TaskNotesBackupAndDupMultiplicity(t, startEphemeralSQLD(t))
+	})
+}
