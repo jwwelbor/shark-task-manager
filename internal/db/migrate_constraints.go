@@ -1,0 +1,285 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+)
+
+const statusCheckPattern = "status TEXT NOT NULL CHECK"
+
+// MigrateRemoveStatusCheckConstraints removes CHECK constraints on status columns
+// from epics, features, and tasks tables to allow workflow-defined statuses.
+func MigrateRemoveStatusCheckConstraints(db *sql.DB) error {
+	needsMigration, err := needsStatusConstraintRemoval(db)
+	if err != nil {
+		return fmt.Errorf("failed to check if status constraint removal needed: %w", err)
+	}
+	if !needsMigration {
+		return nil
+	}
+	if err := migrateTasksStatusConstraint(db); err != nil {
+		return fmt.Errorf("failed to migrate tasks status constraint: %w", err)
+	}
+	if err := migrateEpicsStatusConstraint(db); err != nil {
+		return fmt.Errorf("failed to migrate epics status constraint: %w", err)
+	}
+	if err := migrateFeaturesStatusConstraint(db); err != nil {
+		return fmt.Errorf("failed to migrate features status constraint: %w", err)
+	}
+	return nil
+}
+
+// needsStatusConstraintRemoval checks if any table has CHECK constraints on status column.
+func needsStatusConstraintRemoval(db *sql.DB) (bool, error) {
+	for _, table := range []string{"tasks", "epics", "features"} {
+		createSQL, err := readTableCreateSQL(db, table)
+		if err != nil {
+			return false, fmt.Errorf("failed to get schema for %s: %w", table, err)
+		}
+		if createSQL == "" {
+			return false, fmt.Errorf("failed to get schema for %s: %w", table, sql.ErrNoRows)
+		}
+		// Match "status TEXT NOT NULL CHECK" specifically to avoid matching verification_status.
+		if strings.Contains(createSQL, statusCheckPattern) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// migrateTaskHistoryForeignKey fixes the task_history foreign key reference
+// for databases where tasks was already migrated but task_history still
+// references the old "tasks_old" table.
+func migrateTaskHistoryForeignKey(db *sql.DB) error {
+	exists, err := tableExists(db, "task_history")
+	if err != nil {
+		return fmt.Errorf("failed to check task_history existence: %w", err)
+	}
+	if !exists {
+		return nil
+	}
+	return rebuildTableWithGuard(db, "tasks_old", true, false, taskHistoryRebuildSpec())
+}
+
+// migrateTasksStatusConstraint removes status CHECK constraint from tasks table
+// and rebuilds task_history so its foreign key references the new tasks table.
+func migrateTasksStatusConstraint(db *sql.DB) error {
+	createSQL, err := readTableCreateSQL(db, "tasks")
+	if err != nil {
+		return fmt.Errorf("failed to get tasks schema: %w", err)
+	}
+	if createSQL == "" {
+		return fmt.Errorf("failed to get tasks schema: %w", sql.ErrNoRows)
+	}
+	if !strings.Contains(createSQL, statusCheckPattern) {
+		return nil
+	}
+
+	return withDisabledFKTx(db, false, func(tx *sql.Tx) error {
+		if err := rebuildTableWithoutDrop(tx, statusConstraintTasksRebuildSpec()); err != nil {
+			return err
+		}
+		if err := rebuildTableWithoutDrop(tx, taskHistoryRebuildSpec()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DROP TABLE task_history_old;`); err != nil {
+			return fmt.Errorf("failed to drop old task_history table: %w", err)
+		}
+		if _, err := tx.Exec(`DROP TABLE tasks_old;`); err != nil {
+			return fmt.Errorf("failed to drop old tasks table: %w", err)
+		}
+		return nil
+	})
+}
+
+// migrateEpicsStatusConstraint removes status CHECK constraint from epics table.
+func migrateEpicsStatusConstraint(db *sql.DB) error {
+	return rebuildTableWithGuard(db, statusCheckPattern, true, false, statusConstraintEpicsRebuildSpec())
+}
+
+// migrateFeaturesStatusConstraint removes status CHECK constraint from features table.
+func migrateFeaturesStatusConstraint(db *sql.DB) error {
+	return rebuildTableWithGuard(db, statusCheckPattern, true, false, statusConstraintFeaturesRebuildSpec())
+}
+
+func taskHistoryRebuildSpec() tableRebuildSpec {
+	return tableRebuildSpec{
+		table:    "task_history",
+		oldTable: "task_history_old",
+		createSQL: `
+CREATE TABLE task_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    old_status TEXT,
+    new_status TEXT NOT NULL,
+    agent TEXT,
+    notes TEXT,
+    forced BOOLEAN DEFAULT FALSE,
+    timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);`,
+		copySQL: `
+INSERT INTO task_history (id, task_id, old_status, new_status, agent, notes, forced, timestamp)
+SELECT id, task_id, old_status, new_status, agent, notes, forced, timestamp
+FROM task_history_old;`,
+		indexes: []string{
+			`CREATE INDEX IF NOT EXISTS idx_task_history_task_id ON task_history(task_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_task_history_timestamp ON task_history(timestamp DESC);`,
+		},
+	}
+}
+
+const (
+	modernTasksCreateSQL = `
+CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    feature_id INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT,
+    status TEXT NOT NULL,
+    agent_type TEXT,
+    priority INTEGER NOT NULL DEFAULT 5 CHECK (priority >= 1 AND priority <= 10),
+    depends_on TEXT,
+    assigned_agent TEXT,
+    file_path TEXT,
+    blocked_reason TEXT,
+    execution_order INTEGER NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    started_at TIMESTAMP,
+    completed_at TIMESTAMP,
+    blocked_at TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_by TEXT,
+    completion_notes TEXT,
+    files_changed TEXT,
+    tests_passed BOOLEAN DEFAULT 0,
+    verification_status TEXT CHECK(verification_status IN ('pending', 'verified', 'needs_rework')) DEFAULT 'pending',
+    time_spent_minutes INTEGER,
+    context_data TEXT,
+    slug TEXT,
+
+    FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
+);`
+	statusConstraintTasksCopySQL = `
+INSERT INTO tasks (id, feature_id, key, title, description, status, agent_type, priority, depends_on, assigned_agent,
+                   file_path, blocked_reason, execution_order, created_at, started_at, completed_at, blocked_at, updated_at,
+                   completed_by, completion_notes, files_changed, tests_passed, verification_status, time_spent_minutes,
+                   context_data, slug)
+SELECT id, feature_id, key, title, description, status, agent_type, priority, depends_on, assigned_agent,
+       file_path, blocked_reason, execution_order, created_at, started_at, completed_at, blocked_at, updated_at,
+       completed_by, completion_notes, files_changed, tests_passed, verification_status, time_spent_minutes,
+       context_data, slug
+FROM tasks_old;`
+)
+
+func statusConstraintTasksRebuildSpec() tableRebuildSpec {
+	return tableRebuildSpec{
+		table:     "tasks",
+		oldTable:  "tasks_old",
+		createSQL: modernTasksCreateSQL,
+		copySQL:   statusConstraintTasksCopySQL,
+		indexes: []string{
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_key ON tasks(key);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_feature_id ON tasks(feature_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_agent_type ON tasks(agent_type);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_status_priority ON tasks(status, priority);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_file_path ON tasks(file_path);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_completed_by ON tasks(completed_by);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_verification_status ON tasks(verification_status);`,
+			`CREATE INDEX IF NOT EXISTS idx_tasks_slug ON tasks(slug);`,
+		},
+		dropTriggerSQL:   `DROP TRIGGER IF EXISTS tasks_updated_at;`,
+		createTriggerSQL: tasksUpdatedAtTriggerSQL,
+	}
+}
+
+func statusConstraintEpicsRebuildSpec() tableRebuildSpec {
+	return tableRebuildSpec{
+		table:    "epics",
+		oldTable: "epics_old",
+		createSQL: `
+CREATE TABLE epics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT,
+    status TEXT NOT NULL,
+    priority TEXT NOT NULL CHECK (priority IN ('high', 'medium', 'low')),
+    business_value TEXT CHECK (business_value IN ('high', 'medium', 'low')),
+    file_path TEXT,
+    custom_folder_path TEXT,
+    slug TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);`,
+		copySQL: `
+INSERT INTO epics (id, key, title, description, status, priority, business_value, file_path, custom_folder_path, slug, created_at, updated_at)
+SELECT id, key, title, description, status, priority, business_value, file_path, custom_folder_path, slug, created_at, updated_at
+FROM epics_old;`,
+		indexes: []string{
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_epics_key ON epics(key);`,
+			`CREATE INDEX IF NOT EXISTS idx_epics_status ON epics(status);`,
+			`CREATE INDEX IF NOT EXISTS idx_epics_file_path ON epics(file_path);`,
+			`CREATE INDEX IF NOT EXISTS idx_epics_custom_folder_path ON epics(custom_folder_path);`,
+			`CREATE INDEX IF NOT EXISTS idx_epics_slug ON epics(slug);`,
+		},
+		dropTriggerSQL: `DROP TRIGGER IF EXISTS epics_updated_at;`,
+		createTriggerSQL: `
+CREATE TRIGGER IF NOT EXISTS epics_updated_at
+AFTER UPDATE ON epics
+FOR EACH ROW
+BEGIN
+    UPDATE epics SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+END;`,
+	}
+}
+
+func statusConstraintFeaturesRebuildSpec() tableRebuildSpec {
+	return tableRebuildSpec{
+		table:    "features",
+		oldTable: "features_old",
+		createSQL: `
+CREATE TABLE features (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    epic_id INTEGER NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT,
+    status TEXT NOT NULL,
+    progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),
+    execution_order INTEGER NULL,
+    file_path TEXT,
+    custom_folder_path TEXT,
+    slug TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE CASCADE
+);`,
+		copySQL: `
+INSERT INTO features (id, epic_id, key, title, description, status, progress_pct, execution_order, file_path, custom_folder_path, slug, created_at, updated_at)
+SELECT id, epic_id, key, title, description, status, progress_pct, execution_order, file_path, custom_folder_path, slug, created_at, updated_at
+FROM features_old;`,
+		indexes: []string{
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_features_key ON features(key);`,
+			`CREATE INDEX IF NOT EXISTS idx_features_epic_id ON features(epic_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_features_status ON features(status);`,
+			`CREATE INDEX IF NOT EXISTS idx_features_file_path ON features(file_path);`,
+			`CREATE INDEX IF NOT EXISTS idx_features_custom_folder_path ON features(custom_folder_path);`,
+			`CREATE INDEX IF NOT EXISTS idx_features_slug ON features(slug);`,
+		},
+		dropTriggerSQL: `DROP TRIGGER IF EXISTS features_updated_at;`,
+		createTriggerSQL: `
+CREATE TRIGGER IF NOT EXISTS features_updated_at
+AFTER UPDATE ON features
+FOR EACH ROW
+BEGIN
+    UPDATE features SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+END;`,
+	}
+}
