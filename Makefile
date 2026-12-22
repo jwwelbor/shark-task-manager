@@ -86,12 +86,16 @@ test:
 	@rm -f internal/repository/test-shark-tasks.db*
 	@rm -f /tmp/shark-test-tasks.db*
 	@echo "Running tests..."
-	@export PATH=$$PATH:$$HOME/go/bin && go test -v ./...
+	@export PATH=$$PATH:$$HOME/go/bin && \
+	env -u SHARK_DB_BACKEND -u SHARK_DB_URL -u SHARK_DB_AUTH_TOKEN -u TURSO_DATABASE_URL -u TURSO_AUTH_TOKEN \
+		go test -v ./...
 
 # Run offline E40 benchmark schema contract tests (gated behind benchcontracts tag)
 test-bench:
 	@echo "Running E40 benchmark schema contract tests..."
-	@export PATH=$$PATH:$$HOME/go/bin && go test -v -tags=benchcontracts ./tests/contracts/...
+	@export PATH=$$PATH:$$HOME/go/bin && \
+	env -u SHARK_DB_BACKEND -u SHARK_DB_URL -u SHARK_DB_AUTH_TOKEN -u TURSO_DATABASE_URL -u TURSO_AUTH_TOKEN \
+		go test -v -tags=benchcontracts ./tests/contracts/...
 
 # Run live dual-backend sqld 0.24.32 verification tests (no skip fallback)
 test-sqld:

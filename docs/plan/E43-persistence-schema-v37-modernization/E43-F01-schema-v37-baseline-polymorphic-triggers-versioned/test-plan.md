@@ -334,7 +334,7 @@ All rows match [E43-cross-epic-map.md](../E43-cross-epic-map.md), [docs/product/
 - **Technique Applied:** Contract Surface Enumeration + Equivalence Partitioning (9 types × 2 directions)
 - **ISO 25010 Characteristic(s):** Functional Suitability, Performance Efficiency, Compatibility, Reliability
 - **Caller-Path Contract:** See §6 row `TC-006`.
-- **Preconditions:** Fresh v37 DB (`InitImmediateDB`) seeded with 1 epic, 1 feature, 1 hub task `T-HUB`, 1 empty task `T-EMPTY` (zero relationships), and 1 target entity for each of the 9 `models.ValidEntityTypes`: `task`, `feature`, `epic`, `bug`, `change` (`change_cards`), `tech_debt`, `question`, `idea`, `sprint` (`sprints`). Seed both outgoing (`from = T-HUB`) and incoming (`to = T-HUB`) `entity_relationships` rows covering all 9 types, including shipped `depends_on`, `blocked_by`, and `related_to` relationships (`E07-F39` AC-5 `TC-5.1`–`TC-5.4`).
+- **Preconditions:** Fresh v37 DB (`InitImmediateDB`) seeded with 1 epic, 1 feature, 1 hub task `T-HUB`, 1 empty task `T-EMPTY` (zero relationships), and 1 target entity for each of the 9 `models.ValidEntityTypes`: `task`, `feature`, `epic`, `bug`, `change` (`change_cards`), `tech_debt`, `question`, `idea`, `sprint` (`sprints`). Seed both outgoing (`from = T-HUB`) and incoming (`to = T-HUB`) `entity_relationships` rows covering all 9 types, including shipped `depends_on`, `blocks`, and `related_to` relationships (`E07-F39` AC-5 `TC-5.1`–`TC-5.4`).
 - **Input:**
   1. Call `taskrepo.NewTaskRepository(dbconn.NewDB(sqlDB)).ListWithViewerRelationships(ctx)`.
   2. Call `viewerSvc.FeatureTasks(ctx, feature.Key)` (wired to real `TaskRepository.ListByFeatureWithViewerRelationships` and real `parseViewerRelationships`).
@@ -347,7 +347,7 @@ All rows match [E43-cross-epic-map.md](../E43-cross-epic-map.md), [docs/product/
   - `T-EMPTY` serializes `"relationships": []` (non-null empty JSON array, NOT `null` and NOT omitted, `TC-5.5`).
   - `TestTaskDisplayRelationshipEntitiesMatchesLinkableInventory` passes unchanged (7 linkable types).
   - `viewer_service_test.go:3259` passes unchanged (`Hierarchy()` never calls `ListWithViewerRelationships`).
-- **Edge Cases:** Mixed `depends_on`/`blocked_by`/`related_to` on the same task; `parseViewerRelationships("")` and `parseViewerRelationships("[]")` both return non-nil `[]ViewerRelatedEntity{}`.
+- **Edge Cases:** Mixed `depends_on`/`blocks`/`related_to` on the same task; `parseViewerRelationships("")` and `parseViewerRelationships("[]")` both return non-nil `[]ViewerRelatedEntity{}`.
 - **Negative Cases:** Must NOT emit empty `entity_key` for `'change'`, `'tech_debt'`, `'question'`, `'idea'`, or `'sprint'`; must NOT resolve `'change_card'` in `viewer_task_relationships` (only `'change'`); must NOT modify `ViewerService.Hierarchy()` to call `ListWithViewerRelationships`.
 
 ### TC-007: `UnmatchedTaskHistoryQuery` Complete Counterexample Matrix (8 Cases)
