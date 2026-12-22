@@ -20,6 +20,15 @@ const maxSizeInputLen = 20
 // Exported so CLI help-text and documentation generators can iterate it.
 var CanonicalSizes = []int{1, 2, 3, 5, 8, 13}
 
+// OversizedFrom is the smallest size that sprint planning flags as oversized (XL).
+const OversizedFrom = 8
+
+// IsOversized reports whether a recorded size is large enough to flag before a
+// sprint starts. An unsized item is not oversized.
+func IsOversized(size *int) bool {
+	return size != nil && *size >= OversizedFrom
+}
+
 // sizeLabels maps numeric values to their canonical t-shirt labels.
 var sizeLabels = map[int]string{
 	1: "XS", 2: "S", 3: "M", 5: "L", 8: "XL", 13: "XXL",

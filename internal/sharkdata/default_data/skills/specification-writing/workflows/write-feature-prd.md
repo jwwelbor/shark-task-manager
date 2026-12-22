@@ -11,7 +11,7 @@ inputs:
   - feature_directory: absolute path of the feature's directory (where additional BA-tier docs may go)
   - plan_decision: object describing which BA-tier documents to include for this feature
   - plan_remaining_steps: list of document slugs still to produce (RESUME mode); empty if starting fresh
-  - complexity_tier: "snow-shoveling" | "ikea-furniture" | "heart-surgery" — determines PRD detail depth
+  - complexity_tier: "SIMPLE" | "STANDARD" | "COMPLEX" — determines PRD detail depth
 outputs:
   - created_documents: list of {slug, path, title}
   - decisions_log: list of {decision, rationale, file_referenced}
@@ -61,14 +61,12 @@ If any critical information is missing, ask specific, targeted questions. Exampl
 
 ### Step 2: Assess Complexity
 
-`complexity_tier` is supplied by the host but you re-validate during writing:
+`complexity_tier` is supplied by the host. The tiers are defined in
+`skills/assessment/references/complexity-tiers.md`. Match the PRD depth to it:
+minimal sections for SIMPLE, all standard sections for STANDARD, and full depth
+on edge cases, NFRs, and integration for COMPLEX.
 
-- The PRD detail depth must match the complexity tier.
-- **snow-shoveling** (e.g., adding a button to a UI) — short PRD, minimal sections.
-- **ikea-furniture** — medium PRD, all standard sections, modest depth.
-- **heart-surgery** (significant architectural impact) — full PRD, deep on edge cases, NFRs, and integration concerns.
-
-If the supplied tier feels miscategorized for the actual feature, flag it in `decisions_log` and proceed at the level you judge correct, with explicit rationale.
+If the tier looks wrong for this feature, record why in `decisions_log`.
 
 ### Step 3: Determine What Lives in This PRD vs Elsewhere
 

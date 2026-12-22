@@ -11,6 +11,7 @@ READ:
 (2) Feature test-plan.md for expected behavior and edge cases
 (3) Code review report: {{.review_base}}code-review-*-{{.id}}.md
 {{if eq .complexity_tier "COMPLEX"}}(4) QA report: {{.review_base}}qa-*-{{.id}}.md
+{{else if not .complexity_tier}}(4) QA report, required if `research-report.md` has `rigor: complex`: {{.review_base}}qa-*-{{.id}}.md
 {{end}}
 (5) All task specs: `{{template "list_json" .}}` → read each task's file_path
 (6) Full implementation: `git diff $(git merge-base HEAD main)..HEAD` — read the actual changed files

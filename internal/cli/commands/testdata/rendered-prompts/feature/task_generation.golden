@@ -5,7 +5,9 @@ DURABLE SOURCES: do not cite host agent memory ("see project memory", memory fil
 
 Generate tasks for feature E07-F01: "Sample feature for golden test".
 
-Check for existing tasks: shark list E07-F01 --json. If tasks exist covering all feature requirements with proper sequencing, advance immediately.
+Check for existing tasks: shark list E07-F01 --json. If tasks exist covering all feature requirements with proper sequencing, advance immediately unless the re-entry check below says otherwise.
+
+RE-ENTRY CHECK: before you advance on an existing artifact, read this item's status history and its rejection, requirement and decision notes. If any of them is newer than the artifact and changes what it must say, the artifact is out of date: update it first. An artifact that merely exists, or that passed an earlier review, is not evidence that a newer request was handled.
 
 ---
 
@@ -54,10 +56,10 @@ makes the choice for you.
 
 ## Step 0: Determine Complexity Tier
 
-Check `shark feature notes E07-F01` (or shark get E07-F01 --json) for the most recent `COMPLEXITY: <TIER>` decision note — assessment records one, and an escalation below may have added a later, superseding one. **The latest such note wins.**
+Complexity tier: not stored for this feature. Use `rigor` in its `research-report.md` (simple, standard or complex). If there is no report, treat the feature as STANDARD and say so in your final response.
 
 - **SIMPLE** -> follow "SIMPLE-lite mode" below; the spec and test-plan gates are waived, but validated research is never waived.
-- **STANDARD**, **COMPLEX**, or no COMPLEXITY note found -> the included workflow's Hard Gates apply as written.
+- **STANDARD** or **COMPLEX** -> the included workflow's Hard Gates apply as written.
 
 Required planning artifacts — SIMPLE: `feature.md`, `research-report.md`; STANDARD: `spec.md`, `test-plan.md`; COMPLEX: `spec.md`, `test-plan.md` (canonical source: `skills/quality/context/tier-matrix.md`).
 
@@ -73,15 +75,57 @@ runtime caller-path, decision-table, or wording-mutation tests.
 A SIMPLE feature does not require `spec.md` or `test-plan.md` before tasks can be written. It does require the validated unified `research-report.md` and its Capability map. Instead:
 
 - Each task file's Acceptance Criteria and Test Cases sections are written **inline and concrete** rather than by TC-ID reference: for code changes, enumerable pass/fail conditions; for doc-only tasks, verification steps (links resolve, lint/format passes, reviewer checklist).
-- Use the research report's Capability map to prevent duplicate work; do not substitute assessment grep output.
+- Use the research report's Capability map to prevent duplicate work.
 
-**Escalation valve**: if lite decomposition would need more than 3 tasks, or any task is sized 5 or larger, this feature is not actually SIMPLE. Stop immediately, explain the reason, and include BOTH of these lines in your final response so the parent loop can persist the superseding decision and route back through test_planning:
+**Escalation**: if decomposition shows that the feature is not SIMPLE, stop. Do not continue generating tasks. Use this definition, and count only a signal that the research report did not already account for:
 
-`COMPLEXITY NOTE: COMPLEXITY: STANDARD (supersedes SIMPLE; task-generation found <reason>)`
+# Complexity Tiers
 
-`RECOMMENDED OUTCOME: fail`
+The tier says how much design and checking a feature needs before and after it
+is built. Judge the kind of work and its risk. Never judge by size: a large
+mechanical job is still SIMPLE, and a small change to a payment path is not.
 
-Do not continue generating lite tasks after escalating — test_planning will produce the missing test-plan.md before task_generation runs again.
+| Tier | Kind of work | Risk if it is wrong |
+|------|--------------|---------------------|
+| SIMPLE ("snow shoveling") | Mechanical. Follows a pattern already used in this codebase | Low, and easy to see and undo |
+| STANDARD ("IKEA furniture") | Known parts, but they need design choices to fit together | Moderate. Normal review and tests catch it |
+| COMPLEX ("heart surgery") | New architecture, or work across system boundaries | High. Costly, hard to notice, or hard to undo |
+
+## Choose a tier
+
+Start at SIMPLE. Move up when any signal below is present, and name the signal
+and its source. One signal is enough. Do not count or score signals.
+
+**STANDARD**
+
+- a design decision, or a pattern this codebase does not use yet
+- a schema change or a public API change
+- a change to existing behavior that people or other code rely on
+
+**COMPLEX**
+
+- a new subsystem, or a new way for existing subsystems to work together
+- a contract that several systems must change together
+- an irreversible or destructive data change
+- a security, permission, money, or concurrency path where a mistake can go
+  unnoticed
+
+If the evidence does not settle it, choose the higher tier and say what is
+missing.
+
+## Escalate
+
+Research decides the tier. When a later step finds a signal that research did
+not account for, stop and send the feature back to research. Do not carry on at
+the lower tier, and do not change the tier yourself. More tasks or a larger size
+than expected is not a signal.
+
+
+Append a `## Tier escalation` section to `research-report.md` naming the signal and where you found it, then end with:
+
+`RECOMMENDED OUTCOME: escalate`
+
+This returns the feature to research, which decides the tier again.
 
 > Bundled `specification-writing` skill: the relative paths below are not project files. Read them with `shark skill get specification-writing <path>`. A path starting `../` is relative to `workflows/` (for example, read `../context/foo.md` with `shark skill get specification-writing context/foo.md`).
 
@@ -154,7 +198,7 @@ Several inputs must be present before tasks can be written. The host should alre
 
 ## SIMPLE-tier mode
 
-The host determines the feature's complexity tier from the latest `COMPLEXITY:` decision note and tells you when a feature is SIMPLE. When it is, the following Hard Gates above are **waived** — do not STOP on their absence:
+The host supplies the complexity tier that research decided and tells you when a feature is SIMPLE. When it is, the following Hard Gates above are **waived** — do not STOP on their absence:
 
 - **Gate 1 (Feature PRD / spec.md)** — waived. A SIMPLE feature does not require a full spec.md before tasks can be written.
 - **Gate 2 (Feature test plan / test-plan.md)** — waived, including its TC-ID, Caller-Path Contracts, ISTQB matrix, and ISO 25010 matrix requirements (BUG-7: those matrices exist to size STANDARD/COMPLEX test surfaces and do not apply to XS/SIMPLE work).
@@ -410,7 +454,7 @@ Each task must meet:
 5. **Concise**: 50–100 lines maximum (excluding frontmatter).
 6. **Agent-Appropriate**: assigned to the right specialized agent.
 7. **Dependency-Aware**: clearly states what must complete first.
-8. **Time-Bounded**: realistic effort estimate (2–12 hours typically).
+8. **Sized**: it follows the split policy in `skills/assessment/references/work-item-sizing.md`.
 9. **AC Quality**: every AC is concrete (file:line / contract / explicit I/O / enumerated set), not open-ended robustness.
 
 ## Common Mistakes to Avoid
@@ -510,15 +554,53 @@ PRODUCE tasks via shark CLI. Each task call MUST pass --size:
 shark create task E07-F01 "<title>" --order=N --size=<1|2|3|5|8|13>
 ```
 
-REQUIRED: Every task must carry a size. Pass --size=<1|2|3|5|8|13> (or XS|S|M|L|XL|XXL) on shark create task E07-F01. Aim for 1/XS – 3/M per task; if you reach 5/L or higher, decompose before creating.
+REQUIRED: every task must carry a size. Pass --size on shark create task E07-F01, as points or as a label.
 
-SIZE SCALE (Fibonacci or t-shirt — both accepted by --size):
-- 1 / XS  — trivial; <1 hour of focused work; one-line change, doc tweak
-- 2 / S   — small; a few hours; single file or small set of files
-- 3 / M   — medium; ~1 day; cohesive change across a few files, normal complexity
-- 5 / L   — large; 2-3 days; multiple components, moderate unknowns. Consider splitting.
-- 8 / XL  — very large; ~1 week; many components or significant unknowns. SHOULD be split.
-- 13 / XXL — too large; MUST be split into smaller items before work begins.
+# Work-Item Sizing
+
+Size says how much execution one item needs: implementation, investigation,
+review, and validation together. It is used to plan sprints and to catch work
+that is too big for one pass. It does not set the complexity tier.
+
+## Scale
+
+| Label | Points | What it takes | Active agent effort |
+|-------|--------|---------------|---------------------|
+| XS | 1 | Atomic update with direct verification | Under 5 minutes |
+| S | 2 | Small change using a known pattern | 5-20 minutes |
+| M | 3 | Cohesive change, bounded context, normal validation | 20-60 minutes |
+| L | 5 | Coordinated change or substantial verification | 1-2 hours |
+| XL | 8 | Broad execution that needs explicit checkpoints | 2-5 hours |
+| XXL | 13 | Too much for one context to hold reliably | Over 5 hours |
+
+Choose by what the work takes. The effort column is a calibration, not a
+promise. Do not size by file count, lines of code, or calendar time. When you
+are unsure, state your confidence instead of picking a larger size.
+
+## Guardrails
+
+- **Task**: aim for XS-M with one verifiable outcome.
+- **Feature**: aim for 2-8 tasks. One task is enough only when it is valuable on
+  its own or is an approved prototype.
+- Size a feature or an epic by its own characteristics. Do not add up the sizes
+  of its children.
+- Review the split when a feature has 9 or more tasks, or more than four times
+  the tasks of a sibling.
+
+## Split policy
+
+| Size | Required action |
+|------|-----------------|
+| XS-M | None |
+| L, XL | Review for a split. Split, or record in the item's file why it stays whole and where its checkpoints are |
+| XXL | Split before work starts. If there is no sound boundary, stop and ask the owner to reduce the scope |
+
+Split only at boundaries that deliver or verify something on their own, never by
+technical layer. Do not create tiny tasks to satisfy a number.
+
+Record the size when the item is created and review it when the scope changes.
+An item with no size is unsized, not XS.
+
 
 Then write task spec file (50 LINES MAX, not counting frontmatter):
 
@@ -607,8 +689,8 @@ EXIT GATE:
 - Every task references spec.md and test-plan.md sections
 - Every implementation task's Scope includes its own test file(s); no
   standalone "write tests for X" task follows an "implement X" task
-- Every task carries a non-empty size; no task is sized 8/XL or 13/XXL
-  (decompose first — `shark list --json | jq` to verify sizes)
+- Every task carries a size and follows the split policy above
+  (`shark list --json | jq` to verify sizes)
 - Multi-feature epic: every I-## this feature produces or consumes appears in
   the relevant task spec's "Integration Contracts > Cross-feature" subsection
 - Every X-## this feature produces, consumes, or validates appears in the

@@ -1,0 +1,2 @@
+{{/* Guard for steps that may advance when their artifact already exists. */}}
+{{define "_reentry_check"}}RE-ENTRY CHECK: before you advance on an existing artifact, read this item's status history and its rejection, requirement and decision notes. If any of them is newer than the artifact and changes what it must say, the artifact is out of date: update it first. An artifact that merely exists, or that passed an earlier review, is not evidence that a newer request was handled.{{end}}

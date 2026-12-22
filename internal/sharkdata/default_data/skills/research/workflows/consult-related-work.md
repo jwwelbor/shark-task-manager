@@ -24,7 +24,7 @@ outputs:
 
 **Purpose**: Mechanically discover and read prior art (sibling features, related epics, ADRs, prior decisions) before starting any new feature, epic refinement, or task spec — so we don't rebuild what's already been built or contradict prior decisions.
 
-**Use for**: Mandatory first step before refining or designing a new feature/epic. Also called as the input-gathering Step 1 by epic-tech-plan and feature-tech-plan workflows.
+**Use for**: Mandatory first step before refining or designing a new feature/epic.
 
 **Estimated time**: 10–20 minutes (scales with epic size).
 
@@ -197,6 +197,4 @@ This workflow is complete when:
 - `skills/research/workflows/understand-feature.md` — deeper dive into a single sibling once Step 4 flags it as critical
 - `skills/research/workflows/tracing-knowledge-lineages.md` — for "why was this decided" archaeology beyond what ADRs capture
 - `skills/specification-writing/workflows/write-feature-prd.md` — calls this workflow as Step 1
-- `skills/specification-writing/workflows/plan/feature-tech-plan.md` — calls this workflow as Step 1
-- `skills/specification-writing/workflows/plan/epic-tech-plan.md` — calls this workflow as Step 1
 - `skills/specification-writing/workflows/write-task.md` — sources Brownfield Context from the report this workflow produces

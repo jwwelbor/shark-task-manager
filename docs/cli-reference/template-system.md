@@ -379,21 +379,13 @@ READ:
 (4) Related docs: {{.related_docs}}
 {{- end}}
 
-ADAPT TO COMPLEXITY TIER:
-- SIMPLE: Lightweight PRD (1-2 pages, focus on acceptance criteria)
-- STANDARD: Full PRD per write-feature.md (all sections)
-- COMPLEX: Comprehensive PRD with detailed integration analysis
-
 PRODUCE:
 - prd.md in feature directory
 - User stories with acceptance criteria
 - API contracts (if applicable)
 - Integration points
 
-EXIT GATE varies by tier:
-- SIMPLE: Acceptance criteria clear, implementation path obvious
-- STANDARD: All PRD sections complete, no TBDs
-- COMPLEX: Full PRD checklist, cross-feature dependencies mapped
+EXIT GATE: all PRD sections complete, no TBDs.
 
 Advance: shark feature next-status {{.id}}.
 ```
@@ -673,11 +665,9 @@ Different instructions based on complexity:
 
 ```go
 {{- if eq .complexity_tier "SIMPLE"}}
-SIMPLE tier: Create 1-3 focused tasks.
-{{- else if eq .complexity_tier "STANDARD"}}
-STANDARD tier: Create 3-8 tasks with dependencies.
+SIMPLE tier: write acceptance criteria inline in each task.
 {{- else}}
-COMPLEX tier: Create comprehensive task breakdown.
+STANDARD and COMPLEX tiers: cite spec.md and test-plan.md in each task.
 {{- end}}
 ```
 

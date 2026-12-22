@@ -45,7 +45,7 @@ steps:
     phase: triage
     color: orange
     display_token: ASM
-    description: Ready for scope validation and complexity triage
+    description: "Ready for scope check: right entity type, small enough to continue"
     progress_weight: 0.02
     responsibility: agent
     is_planning: true
@@ -246,6 +246,7 @@ steps:
     prompt: feature/task_generation.md
     outcomes:
       blocked: blocked
+      escalate: research
       fail: test_planning
       on_hold: on_hold
       pass: task_review

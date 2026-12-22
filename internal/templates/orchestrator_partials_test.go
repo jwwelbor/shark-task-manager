@@ -26,23 +26,28 @@ func corePartialFiles() []string {
 
 func parseCanonicalPartials(t *testing.T) *template.Template {
 	t.Helper()
-
-	tmpl, err := template.New("partials").Funcs(orchestratorFuncs()).ParseFiles(corePartialFiles()...)
-	if err != nil {
-		t.Fatalf("Failed to load canonical partials: %v", err)
-	}
-
-	return tmpl
+	return parseCanonicalPartialsInto(t, template.New("partials"))
 }
 
+// parseCanonicalPartialsInto resolves includes before parsing, as the renderer does.
 func parseCanonicalPartialsInto(t *testing.T, tmpl *template.Template) *template.Template {
 	t.Helper()
 
-	tmpl, err := tmpl.Funcs(orchestratorFuncs()).ParseFiles(corePartialFiles()...)
-	if err != nil {
-		t.Fatalf("Failed to load canonical partials: %v", err)
+	tmpl = tmpl.Funcs(orchestratorFuncs())
+	resolver := NewIncludeResolverWithEmbed("")
+	for _, path := range corePartialFiles() {
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("Failed to read partial %s: %v", path, err)
+		}
+		resolved, err := resolver.Resolve(string(source))
+		if err != nil {
+			t.Fatalf("Failed to resolve includes in %s: %v", path, err)
+		}
+		if _, err := tmpl.New(filepath.Base(path)).Parse(resolved); err != nil {
+			t.Fatalf("Failed to load canonical partials: %v", err)
+		}
 	}
-
 	return tmpl
 }
 

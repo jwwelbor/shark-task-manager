@@ -33,6 +33,20 @@ func EpicPlaceholders(epic *models.Epic) map[string]string {
 	return m
 }
 
+// storedComplexityTier returns metadata.complexity_tier from a feature's
+// context data, or "" when it is absent or unreadable.
+func storedComplexityTier(contextData *string) string {
+	if contextData == nil || *contextData == "" {
+		return ""
+	}
+	cd, err := models.FromJSON(*contextData)
+	if err != nil {
+		return ""
+	}
+	tier, _ := cd.Metadata["complexity_tier"].(string)
+	return tier
+}
+
 // applyFeatureComplexityTier copies complexity_tier from the entity Metadata for
 // backward compatibility (never overriding a ContextData value) and guarantees
 // the key exists, as an empty string if it is not set anywhere.

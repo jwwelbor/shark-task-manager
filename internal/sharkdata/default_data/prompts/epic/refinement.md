@@ -5,7 +5,9 @@
 
 Write epic PRD for {{.id}}: "{{.title}}".
 
-Check for existing PRD at {{.file_path}}. If PRD exists with all required sections populated, advance immediately.
+Check for existing PRD at {{.file_path}}. If PRD exists with all required sections populated, advance immediately unless the re-entry check below says otherwise.
+
+{{template "_reentry_check" .}}
 
 ---
 

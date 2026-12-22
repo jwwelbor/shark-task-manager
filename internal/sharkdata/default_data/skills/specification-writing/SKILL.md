@@ -9,7 +9,7 @@ inputs:
   - design_docs_paths: list of design document paths (optional)
   - previous_spec_path: absolute path to a previous version for comparison (optional)
 outputs:
-  - selected_workflow: one of {decompose-epic, write-epic, write-feature-prd, write-task, plan-epic-ba-plan, plan-epic-tech-plan, plan-feature-ba-plan, plan-feature-tech-plan, check-ba-docs, check-tech-docs, refine-task-requirements}
+  - selected_workflow: one of {write-epic, write-feature-prd, write-task, refine-task-requirements}
   - specification_document: created or updated specification markdown
   - acceptance_criteria: structured list of acceptance criteria
   - dependencies: identified dependencies on other epics/features/tasks
@@ -63,21 +63,6 @@ Based on what the user needs, invoke the appropriate workflow:
 **When**: User wants to document a feature within an existing epic.
 **Invoke**: `workflows/write-feature-prd.md`
 **Output**: Feature PRD.
-
-### Plan-Gated Refinement (PLAN/ACT/CHECK pattern)
-**When**: Called automatically from refinement templates via PLAN GATE instruction.
-**Workflows** (in `workflows/plan/`):
-- `workflows/plan/epic-ba-plan.md` — Epic BA document selection decision tree
-- `workflows/plan/epic-tech-plan.md` — Epic tech document selection decision tree
-- `workflows/plan/feature-ba-plan.md` — Feature BA document selection (tier-aware, epic-incremental)
-- `workflows/plan/feature-tech-plan.md` — Feature tech document selection (contract-first)
-- `workflows/plan/check-ba-docs.md` — Shared BA validator: depth rules, pass/fail logic
-- `workflows/plan/check-tech-docs.md` — Shared tech validator: schema completeness, pass/fail logic
-
-### Epic Decomposition
-**When**: A refined epic must be broken into features.
-**Invoke**: `workflows/decompose-epic.md`
-**Output**: Feature set with dependency ordering and traceability matrix.
 
 ### Task Generation
 **When**: Feature has completed architecture phase and needs implementation tasks.

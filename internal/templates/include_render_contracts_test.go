@@ -147,7 +147,7 @@ func TestTierMatrixIncludeResolvesFromStalePathFails(t *testing.T) {
 // tierMatrixConsumingPrompts is the exact five-prompt set T-E34-F08-002's
 // task scope names (REQ-F-001, AC-1/AC-T2).
 var tierMatrixConsumingPrompts = []string{
-	"feature/assessment.md",
+	"feature/research.md",
 	"feature/task_generation.md",
 	"feature/code_review.md",
 	"feature/qa.md",

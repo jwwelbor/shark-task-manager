@@ -3372,15 +3372,15 @@ func computeSizingCoverageFactor(assignments []sprint.AssignmentWithSize) Readin
 
 // computeOversizedEntityFactor computes Factor 6 (Oversized-entity flag, 0-10).
 //
-// 10 pts if no assigned entity has size >= 8; 0 pts if any such entity exists.
-// Per spec §1.1.3 AC-7 and .claude/rules/development-workflows.md: L/XL/XXL = size 8+.
+// 10 pts if no assigned entity is oversized; 0 pts if any is.
+// Per spec §1.1.3 AC-7, oversized starts at models.OversizedFrom (XL).
 func computeOversizedEntityFactor(assignments []sprint.AssignmentWithSize) ReadinessFactor {
 	const maxScore = 10
 	name := "Oversized-entity flag"
 
 	oversizedCount := 0
 	for _, a := range assignments {
-		if a.Size != nil && *a.Size >= 8 {
+		if models.IsOversized(a.Size) {
 			oversizedCount++
 		}
 	}
@@ -3810,7 +3810,7 @@ func collectSizedAnomalies(assignments []sprint.AssignmentWithSize) (unsized, ov
 	for _, a := range assignments {
 		if a.Size == nil {
 			unsized = append(unsized, sprint.BacklogItem{Key: a.Key, Title: a.Title})
-		} else if *a.Size >= 8 {
+		} else if models.IsOversized(a.Size) {
 			oversized = append(oversized, sprint.BacklogItem{Key: a.Key, Title: a.Title})
 		}
 	}

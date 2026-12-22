@@ -825,35 +825,23 @@ shark feature tag rm E07-F01 auth   # idempotent no-op
 
 ### Complexity-Adaptive Workflow
 
-In the advanced workflow profile, features follow different paths based on their complexity tier:
+Research decides a feature's complexity tier, and the tier decides its path:
 
-**SIMPLE tier (complexity score 0-3):**
-```
-draft > scope_validation > triage > task_generation > ready_to_build > active > completed
-```
+| Tier | After research | Verification |
+|------|----------------|--------------|
+| SIMPLE | `task_generation` | `code_review` → `approval` |
+| STANDARD | `specification` → `test_planning` → `task_generation` | `code_review` → `approval` |
+| COMPLEX | `specification` → `test_planning` → `task_generation` | `code_review` → `qa` → `approval` |
 
-**STANDARD tier (score 4-7):**
-```
-draft > scope_validation > triage > refinement_ba > refinement_tech >
-test_planning > task_generation > ready_to_build > active > completed
-```
+When a feature leaves `research`, Shark stores the report's `rigor` as `metadata.complexity_tier` in the feature's context data. It rejects an outcome that leads to another tier's next step, such as `simple` for a report with `rigor: complex`. STANDARD and COMPLEX share a next step, so the stored tier, not the outcome, decides whether QA runs. A forced transition does not change the stored tier.
 
-**COMPLEX tier (score 8+):**
+If task generation finds that a SIMPLE feature is not simple, it ends with the `escalate` outcome. The feature returns to `research`, which decides the tier again.
+
+The tier definitions are in one place:
+
+```bash
+shark skill get assessment references/complexity-tiers.md
 ```
-draft > scope_validation > triage > research > refinement_ba > refinement_tech >
-test_planning > task_generation > ready_to_build > active > completed
-```
-
-### Complexity Scoring
-
-Features are scored across 6 dimensions (0-3 each, max 18):
-
-1. **File Impact**: 1-3 files=0, 4-10=2, 10+=3
-2. **Pattern Novelty**: existing=0, adapt=1, minor new=2, major new=3
-3. **Data Model**: no change=0, modify tables=2, new tables=3
-4. **API Surface**: no change=0, modify endpoints=2, new endpoints=3
-5. **Cross-Feature Deps**: isolated=0, 1-2 deps=1, 3+ deps=2, circular=3
-6. **UI Complexity**: modify=0, new simple=1, new complex=2, interactive=3
 
 ### Agent Routing (Advanced Profile)
 

@@ -30,7 +30,25 @@ complex also adds `cross_boundary_risks` and `alternatives`.
 The Capability map must decide REUSE, EXTEND, NEW, or CONTRADICTS for relevant
 parent, sibling, and related capabilities. Cite upstream reports rather than
 copying them, and record whether this feature extends or creates a capability.
-Route from rigor: SIMPLE ends `RECOMMENDED OUTCOME: simple`; STANDARD ends
+
+## Decide the complexity tier
+
+You decide the tier for this feature. Set `rigor` in the front matter to it in
+lowercase, and state the deciding signal and its source under Decisions. Shark
+stores the tier when the feature leaves research, and every later step uses it.
+
+{{include: skills/assessment/references/complexity-tiers.md}}
+
+If the report already has a `## Tier escalation` section, a later step found
+something this research missed. Settle that reason first: correct `rigor`, add
+the checklist evidence the new tier needs, move the reason into Decisions, and
+remove the section.
+
+The artifacts and gates each tier requires are in
+`skills/quality/context/tier-matrix.md`. Do not restate them.
+
+Route from the tier. Shark rejects an outcome that leads to
+another tier's next step. SIMPLE ends `RECOMMENDED OUTCOME: simple`; STANDARD ends
 `RECOMMENDED OUTCOME: standard`; COMPLEX ends `RECOMMENDED OUTCOME: pass`.
 
 {{template "_outcome_line_directive" .}}

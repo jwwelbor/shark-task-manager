@@ -1,9 +1,10 @@
 # Tier Matrix
 
 Canonical SIMPLE/STANDARD/COMPLEX artifact and gate contract, consumed by
-assessment, task generation, code review, QA, and UAT prompts. This is the
+feature research, task generation, code review, QA, and UAT prompts. This is the
 single source of truth for the tier contract — do not restate this table
-elsewhere; reference this file by path instead.
+elsewhere; reference this file by path instead. What each tier means is defined
+in `skills/assessment/references/complexity-tiers.md`.
 
 ## Tier contract
 

@@ -148,7 +148,8 @@ func TestTwelvePromptsInvokeProductCriticalPathGuardExactlyOnce(t *testing.T) {
 // after its quality-block change), and by B099, which adds the outcome-line
 // directive to six of these prompts and rewrites the task prompt's
 // missing-line sentence, and by TD-291 for the task_review Round 2+ funnel
-// and severity guardrails. Originally
+// and severity guardrails, and by E07-F45 for the single size, tier and scope
+// definitions and the re-entry guard. Originally
 // the values recorded content exactly as it existed before T-E34-F10-002
 // added the guard invocation (captured from the pre-edit checked-in files).
 // TestTwelvePromptsAddGuardAsPureAddition reconstructs each file's
@@ -160,14 +161,14 @@ var productCriticalPathGuardBaselineSHA256 = map[string]string{
 	"sprint/planning.md":         "e3c4533ef84d2b034269fd35e513ebc6a3713db07aa1026707760d166e0e0f20",
 	"sprint/active.md":           "53c5a726dccf182415ab1e7df850494bbc5f4563dd4d4eed94aaf36d29ed05ca",
 	"sprint/closing.md":          "7517ac01f0008edca09291f1c595adb63c16a39e9868f83d376f767a88480e1b",
-	"epic/assessment.md":         "17df72765163a155c73c07640e77d5d224069d87abd8974eca9572b09ae5a028",
-	"epic/decomposition.md":      "8e56d601f3324a0ae8eb0b17d566c338ae7af37bf4a98d70136a269d0b091fc1",
+	"epic/assessment.md":         "f97f2787acf7b57d61103a3b50f7484458db7dbec5f3fd2e58dd07a8aae4317e",
+	"epic/decomposition.md":      "e3cbf67cf5a4f894dbd1618544e69f0c7f6221f5d08218e3ef22084648fef1d4",
 	"epic/active.md":             "d821d8ffef1ed1f3422133397e318c9bb92e7be702ec2e695ce0430f04c9f23a",
-	"feature/specification.md":   "e67530f5038f72b6a50737922c8cb18912d9650b380deddb7744c4977a3835f8",
-	"feature/test_planning.md":   "2cf2ba57af7d65bb392f3af6ceb2e887134486851cd430860182a863256615c7",
-	"feature/task_generation.md": "031783ad46a3af16038ae651e57c959c24180b37e35ee710195694c0ab383e53",
-	"feature/task_review.md":     "c054ed050b74479d2efcacd42fe0480ab99554d5ff7175c1084e15dd9ece2039",
-	"feature/approval.md":        "73cc27488443f174daa25f39e33b62aefe52a2829507fdef90b36caa560f033f",
+	"feature/specification.md":   "6606ed4e39bc5bb703afd7ce1afbd6588b46e6858087189a94a5c6265616b287",
+	"feature/test_planning.md":   "52e1a5bf94a06a5db9dfda4c0d6fc899cb6244658d7e3a6c89124ae2831c6de4",
+	"feature/task_generation.md": "0395b03add95d63f7a656c5de1254422f5b577ddd2d0a85b5048f89a5a7e5f3d",
+	"feature/task_review.md":     "2de0ea34c70ad2ea698c87305d2f1c5b1425b1631a69a71efc2b998c46099dc7",
+	"feature/approval.md":        "b90810f4576f617f26e166af8fb411d99f75e3cb6f41ae2c9c36cbef35ec4346",
 	"task/development.md":        "732761b9e5217fc0b0f9cc04d8578417194c272969b92063cbfd18740595aa84",
 }
 

@@ -1,143 +1,113 @@
 Assess feature E07-F01: "Sample feature for golden test".
 
-Check feature metadata: shark get E07-F01 --json. If complexity_tier already assigned, route to research; every tier requires validated research.
-
----
-
-COMBINED SCOPE VALIDATION + COMPLEXITY TRIAGE
-
-> Bundled `assessment` skill: the relative paths below are not project files. Read them with `shark skill get assessment <path>`. A path starting `../` is relative to `workflows/` (for example, read `../context/foo.md` with `shark skill get assessment context/foo.md`).
-
-
-# Workflow: Complexity Triage
-
-**Purpose**: Assign complexity tier (SIMPLE/STANDARD/COMPLEX) to inform workflow routing decisions.
-
-**When to use**: Whenever a feature's complexity needs to be assessed at intake, after scope changes, or when deciding whether autonomous build is feasible.
-
-## Process
-
-### Step 1: Gather Context
-
-From inputs, you should have: `feature_title`, `feature_description`, `epic_context`, optionally `codebase_summary` and `existing_task_count`.
-
-If the codebase summary is missing and you need it for accurate scoring, request it from the host. The host is responsible for invoking research upstream when needed.
-
-You should leave this step with a clear understanding of what the feature is, why it exists, and where it fits in the codebase.
-
-### Step 2: Score Across 9 Dimensions
-
-Score each dimension 0-3 points. See `../references/complexity-dimensions.md` for the full rubric and worked examples.
-
-**Technical complexity (6 dimensions)**:
-
-1. File Impact
-2. Pattern Novelty
-3. Data Model
-4. API Surface
-5. Cross-Feature Dependencies
-6. UI Complexity
-
-**Execution complexity (3 dimensions)**:
-
-7. Task Estimation
-8. Regression Risk
-9. Execution Effort
-
-### Step 3: Calculate Total Score
-
-```text
-Total Score = Sum of all 9 dimensions (max 27 points)
-```
-
-### Step 4: Assign Tier
-
-Based on total score:
-
-- **0-6 points**: SIMPLE tier
-- **7-15 points**: STANDARD tier
-- **16+ points**: COMPLEX tier
-
-See `../references/tier-thresholds.md` for tier characterization and customization guidance.
-
-### Step 5: Assess Autonomous Build Feasibility
-
-Even STANDARD features may not be suitable for autonomous build. Flag `autonomous_build_feasible = false` when any of these hold:
-
-- Task count > 10
-- Regression risk >= 2
-- Execution effort >= 2
-- Circular dependencies present
-- Novel patterns combined with behavior-preserving requirement
-
-### Step 6: Generate Triage Report
-
-Produce structured markdown with feature key/title, total score, tier, per-dimension scores with rationale, technical and execution subtotals, tier rationale, autonomous-build feasibility verdict, and recommendations.
-
-Format:
-
-```markdown
-# Complexity Triage Report — {feature_title}
-
-**Score**: {total}/27
-**Tier**: {SIMPLE|STANDARD|COMPLEX}
-
-## Dimension Scores
-
-### Technical Complexity (6 dimensions)
-1. File Impact: {score}/3 — {rationale}
-2. Pattern Novelty: {score}/3 — {rationale}
-3. Data Model: {score}/3 — {rationale}
-4. API Surface: {score}/3 — {rationale}
-5. Cross-Feature Dependencies: {score}/3 — {rationale}
-6. UI Complexity: {score}/3 — {rationale}
-
-### Execution Complexity (3 dimensions)
-7. Task Estimation: {score}/3 — {count} tasks
-8. Regression Risk: {score}/3 — {additive|behavior-preserving|breaking}
-9. Execution Effort: {score}/3 — {time estimate}
-
-**Technical Total**: {sum}/18
-**Execution Total**: {sum}/9
-**Overall Total**: {sum}/27
-
-## Tier Assignment
-
-**Assigned Tier**: {tier}
-**Rationale**: {1-2 sentence explanation}
-
-## Autonomous Build Feasibility
-
-- Task count: {count} (threshold <=10)
-- Regression risk: {score} (threshold <=1)
-- Execution effort: {score} (threshold <=1)
-- Circular dependencies: {yes|no}
-
-**Recommendation**: {feasible | manual execution recommended | consider splitting}
-```
-
-### Step 7: Return Structured Output
-
-Return: `complexity_score`, `tier`, `dimension_scores`, `triage_report`, `autonomous_build_feasible`, `tier_rationale`.
-
-
-(Use complexity_triage mode.)
+This step checks scope only: is it the right type of work item, and is it small enough to continue? Research decides the complexity tier. Do not choose one here.
 
 READ:
-(1) Feature description at docs/plan/E07/E07-F01/E07-F01.md
+(1) Feature description at docs/plan/E07/E07-F01/E07-F01.md and its metadata: shark get E07-F01 --json
 (2) Parent epic PRD for context (shark get E07 --json for path)
 (3) Codebase via quick grep for related files and patterns
 
-## Step 1: Scope Validation
+# Work-Item Scope
 
-Is this properly scoped as a FEATURE or is it actually a TASK?
+Use this reference to decide whether work is an epic, a feature, or a task, and
+whether to split or merge it. How big an item may be is a separate question,
+covered by the sizing policy.
 
-FEATURE = multi-capability (3+ changes), requires design decisions, 4+ files, cross-cutting concerns.
-TASK = single atomic change, applies existing patterns, 1-3 files.
+| Level | It is one when | It is not one when |
+|-------|----------------|--------------------|
+| Epic | It needs two or more features that are each valuable on their own, and a stakeholder can see the finished result work end to end | It has one capability, or it only changes documents or process |
+| Feature | It delivers one capability that is valuable on its own | It is one step of a larger capability |
+| Task | It is one cohesive outcome that can be verified on its own | It has several outcomes, or one a stakeholder would ask for by name |
 
-IF MISCLASSIFIED AS FEATURE (actually a task):
+Do not decide by file count, number of layers touched, or lines of code. A
+one-line change can be a feature's whole value, and a change to twenty files can
+be one task.
 
-This feature already has a natural container — find or create an enhancement feature under its own parent epic: shark list E07 | grep -i enhance. Target type is Task.
+## Can someone see it working?
+
+For every epic, name a person, the real action they take, and the result they
+observe. The person can be a developer or an operator. If nobody can see the
+result until a later epic ships, the boundary is wrong.
+
+Do not create foundation-only epics or setup-only features. Put the groundwork
+in the first item that uses it, and make that item a thin path that works end to
+end.
+
+## Split
+
+Split when the parts are each valuable or verifiable on their own. Split along
+what a user can do, never by technical layer such as database, API, and UI. Keep
+code and its tests together.
+
+## Merge
+
+Merge items that share one outcome and have no value apart. Signs: neither can
+be accepted without the other, they change the same behavior, or one only
+prepares the other.
+
+## When it is none of these
+
+| Signal | Type |
+|--------|------|
+| Something that worked, or was specified, is wrong | Bug |
+| Process, infrastructure, or documentation change that adds no product capability | Change card |
+| Documentation or code debt: quality, not new capability | Tech debt |
+| Not committed yet | Idea |
+| One feature-sized capability filed as an epic | Feature under a related epic |
+| One task filed as an epic or a feature | Task under an existing feature |
+
+
+# Work-Item Sizing
+
+Size says how much execution one item needs: implementation, investigation,
+review, and validation together. It is used to plan sprints and to catch work
+that is too big for one pass. It does not set the complexity tier.
+
+## Scale
+
+| Label | Points | What it takes | Active agent effort |
+|-------|--------|---------------|---------------------|
+| XS | 1 | Atomic update with direct verification | Under 5 minutes |
+| S | 2 | Small change using a known pattern | 5-20 minutes |
+| M | 3 | Cohesive change, bounded context, normal validation | 20-60 minutes |
+| L | 5 | Coordinated change or substantial verification | 1-2 hours |
+| XL | 8 | Broad execution that needs explicit checkpoints | 2-5 hours |
+| XXL | 13 | Too much for one context to hold reliably | Over 5 hours |
+
+Choose by what the work takes. The effort column is a calibration, not a
+promise. Do not size by file count, lines of code, or calendar time. When you
+are unsure, state your confidence instead of picking a larger size.
+
+## Guardrails
+
+- **Task**: aim for XS-M with one verifiable outcome.
+- **Feature**: aim for 2-8 tasks. One task is enough only when it is valuable on
+  its own or is an approved prototype.
+- Size a feature or an epic by its own characteristics. Do not add up the sizes
+  of its children.
+- Review the split when a feature has 9 or more tasks, or more than four times
+  the tasks of a sibling.
+
+## Split policy
+
+| Size | Required action |
+|------|-----------------|
+| XS-M | None |
+| L, XL | Review for a split. Split, or record in the item's file why it stays whole and where its checkpoints are |
+| XXL | Split before work starts. If there is no sound boundary, stop and ask the owner to reduce the scope |
+
+Split only at boundaries that deliver or verify something on their own, never by
+technical layer. Do not create tiny tasks to satisfy a number.
+
+Record the size when the item is created and review it when the scope changes.
+An item with no size is unsized, not XS.
+
+
+## Step 1: Is it a feature?
+
+Apply the scope reference above. If it is a feature, go to Step 2.
+
+If it is really a task, it already has a natural container: find or create an enhancement feature under its own parent epic with shark list E07 | grep -i enhance. If it is another type, use the table in the scope reference. Then refile it:
 
 
 # Workflow: Reclassify Misfiled Entity
@@ -196,25 +166,15 @@ Return: `reclassified` (bool), `new_entity_key`, `new_entity_type`.
 
 STOP once reclassified.
 
-## Step 2: Complexity Triage
+## Step 2: Is it small enough?
 
-SCORE using 9 dimensions (max 27):
-- Technical (6): File Impact, Pattern Novelty, Data Model, API Surface, Cross-Feature Deps, UI Complexity
-- Execution (3): Task Estimation, Regression Risk, Execution Effort
+Use the recorded size. If the feature is unsized, judge it against the scale above and state the size in your final response.
 
-TIER: 0-6=SIMPLE, 7-15=STANDARD, 16+=COMPLEX
-
-Canonical per-tier artifact and gate matrix: `skills/quality/context/tier-matrix.md` — do not restate it here.
-
-STORE: include this exact line in your final response so the parent loop can persist it as the decision note:
-`COMPLEXITY NOTE: COMPLEXITY: {tier} (score: {score}/27)`
+- L, XL, or 9 or more likely tasks: add a `## Split review` section to docs/plan/E07/E07-F01/E07-F01.md with your recommended split, or the reason the feature stays whole. Then continue. Do not change feature boundaries yourself.
+- XXL: add the same section with the proposed split, then stop and end with `RECOMMENDED OUTCOME: blocked`. The owner must agree a split or a smaller scope before research starts.
 
 ## Step 3: Route
 
-Release the tier as a semantic outcome — never name a target status:
-
-- All valid tiers -> end with `RECOMMENDED OUTCOME: pass` to enter research.
-- Research selects the final SIMPLE/STANDARD/COMPLEX outcome after the report is complete.
-- Do NOT run Shark status commands yourself; the parent loop will apply the outcome.
+End with `RECOMMENDED OUTCOME: pass` to enter research, unless Step 2 blocked the feature. Do NOT run Shark status commands yourself; the parent loop will apply the outcome.
 
 End your final response with one routing line for the parent loop. Build it from the words RECOMMENDED OUTCOME, then a colon, a space and one outcome word. An outcome these instructions name for the case at hand takes precedence over pass. Otherwise use pass only when this step's exit conditions hold, and blocked when they do not. Write it once, on a line of its own as bare plain text, with no backticks, bold, quotes, list marker or trailing punctuation. Put no other text on that line, and start no other line with those words. Backticks around examples elsewhere in the instructions only quote them. Always include this line: a runner holds a reply without it as blocked.

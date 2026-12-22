@@ -5,7 +5,9 @@ DURABLE SOURCES: do not cite host agent memory ("see project memory", memory fil
 
 Write specification for feature E07-F01: "Sample feature for golden test".
 
-Check for existing spec.md in feature directory. If spec exists meeting exit gate criteria, advance immediately.
+Check for existing spec.md in feature directory. If spec exists meeting exit gate criteria, advance immediately unless the re-entry check below says otherwise.
+
+RE-ENTRY CHECK: before you advance on an existing artifact, read this item's status history and its rejection, requirement and decision notes. If any of them is newer than the artifact and changes what it must say, the artifact is out of date: update it first. An artifact that merely exists, or that passed an earlier review, is not evidence that a newer request was handled.
 
 ---
 
@@ -337,21 +339,6 @@ Based on what the user needs, invoke the appropriate workflow:
 **When**: User wants to document a feature within an existing epic.
 **Invoke**: `workflows/write-feature-prd.md`
 **Output**: Feature PRD.
-
-### Plan-Gated Refinement (PLAN/ACT/CHECK pattern)
-**When**: Called automatically from refinement templates via PLAN GATE instruction.
-**Workflows** (in `workflows/plan/`):
-- `workflows/plan/epic-ba-plan.md` — Epic BA document selection decision tree
-- `workflows/plan/epic-tech-plan.md` — Epic tech document selection decision tree
-- `workflows/plan/feature-ba-plan.md` — Feature BA document selection (tier-aware, epic-incremental)
-- `workflows/plan/feature-tech-plan.md` — Feature tech document selection (contract-first)
-- `workflows/plan/check-ba-docs.md` — Shared BA validator: depth rules, pass/fail logic
-- `workflows/plan/check-tech-docs.md` — Shared tech validator: schema completeness, pass/fail logic
-
-### Epic Decomposition
-**When**: A refined epic must be broken into features.
-**Invoke**: `workflows/decompose-epic.md`
-**Output**: Feature set with dependency ordering and traceability matrix.
 
 ### Task Generation
 **When**: Feature has completed architecture phase and needs implementation tasks.

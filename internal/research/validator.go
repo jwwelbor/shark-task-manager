@@ -33,36 +33,53 @@ func ValidateEntityAt(projectRoot, artifactRoot string, entity models.Entity) er
 
 // ValidateEntityAtContext validates research evidence with caller cancellation.
 func ValidateEntityAtContext(ctx context.Context, projectRoot, artifactRoot string, entity models.Entity) error {
+	_, err := ValidatedRigor(ctx, projectRoot, artifactRoot, entity)
+	return err
+}
+
+// ValidatedRigor validates the research report and returns its rigor.
+func ValidatedRigor(ctx context.Context, projectRoot, artifactRoot string, entity models.Entity) (string, error) {
 	catalog, err := LoadCatalogContext(ctx, projectRoot)
 	if err != nil {
-		return failure(SourceCatalog, err)
+		return "", failure(SourceCatalog, err)
 	}
 	canonicalRoot, err := filepath.EvalSymlinks(artifactRoot)
 	if err != nil {
-		return failure(SourcePath, fmt.Errorf("resolve research root: %w", err))
+		return "", failure(SourcePath, fmt.Errorf("resolve research root: %w", err))
 	}
+	report, body, err := readReport(ctx, canonicalRoot, entity)
+	if err != nil {
+		return "", err
+	}
+	if err := validateReport(catalog, entity, report, body); err != nil {
+		return "", failure(SourceValidation, err)
+	}
+	return report.Rigor, nil
+}
+
+func readReport(ctx context.Context, canonicalRoot string, entity models.Entity) (artifact, string, error) {
 	paths, err := ArtifactPaths(canonicalRoot, entity)
 	if err != nil {
-		return failure(SourcePath, err)
+		return artifact{}, "", failure(SourcePath, err)
 	}
 	relative, err := filepath.Rel(canonicalRoot, paths.Report)
 	if err != nil || !filepath.IsLocal(relative) {
-		return failure(SourceValidation, fmt.Errorf("research report %s is outside project", paths.Report))
+		return artifact{}, "", failure(SourceValidation, fmt.Errorf("research report %s is outside project", paths.Report))
 	}
 	data, err := projectdocs.ReadBounded(canonicalRoot, relative, projectdocs.MaxDocumentBytes)
 	if err != nil {
-		return fmt.Errorf("research report %s: %w", paths.Report, failure(SourceRead, err))
+		return artifact{}, "", fmt.Errorf("research report %s: %w", paths.Report, failure(SourceRead, err))
 	}
 	if entity.GetEntityType() == models.EntityTypeBug {
 		if err := projectdocs.VerifyCommitted(ctx, canonicalRoot, relative, data); err != nil {
-			return fmt.Errorf("research report: %w", failure(SourceRead, err))
+			return artifact{}, "", fmt.Errorf("research report: %w", failure(SourceRead, err))
 		}
 	}
 	report, body, err := parseArtifact(paths.Report, data)
 	if err != nil {
-		return fmt.Errorf("research report: %w", failure(SourceValidation, err))
+		return artifact{}, "", fmt.Errorf("research report: %w", failure(SourceValidation, err))
 	}
-	return failure(SourceValidation, validateReport(catalog, entity, report, body))
+	return report, body, nil
 }
 
 func validateReport(catalog *Catalog, entity models.Entity, report artifact, body string) error {

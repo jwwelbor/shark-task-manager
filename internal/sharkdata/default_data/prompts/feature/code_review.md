@@ -3,8 +3,8 @@ All tasks for feature {{.id}} ("{{.title}}") have completed development.
 Launch tech-lead with quality skill to perform the feature verification gate.
 
 TIER CHECK (determines scope of this gate):
-Read feature metadata: {{template "get_json" .}} → `complexity_tier` (also recorded as a "COMPLEXITY:" decision note from assessment).
-- **SIMPLE / STANDARD** (or tier unknown): this is the ONLY same-model verification gate — perform ALL FOUR parts below in this single pass. Do not slim it: there is no separate QA pass behind you, and tasks receive no per-task review.
+{{template "_complexity_tier" .}}
+- **SIMPLE / STANDARD**: this is the ONLY same-model verification gate — perform ALL FOUR parts below in this single pass. Do not slim it: there is no separate QA pass behind you, and tasks receive no per-task review.
 - **COMPLEX**: perform Part 1 (craft review) only; Parts 2–4 run as a separate deep QA gate next.
 
 Required gates — SIMPLE: `code_review`, `approval`; STANDARD: `code_review`, `approval`; COMPLEX: `code_review`, `qa`, `approval` (canonical source: `skills/quality/context/tier-matrix.md`).
