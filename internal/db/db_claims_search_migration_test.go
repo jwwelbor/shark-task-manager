@@ -122,6 +122,28 @@ func createLegacyTasksWithoutCompletionMetadata(t *testing.T, db *sql.DB) {
 		);
 	`)
 	require.NoError(t, err)
+	_, err = db.Exec(`
+		CREATE TABLE epics (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+			description TEXT, status TEXT NOT NULL,
+			priority TEXT NOT NULL CHECK (priority IN ('high', 'medium', 'low')),
+			business_value TEXT CHECK (business_value IN ('high', 'medium', 'low')),
+			file_path TEXT, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE TABLE features (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, epic_id INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
+			title TEXT NOT NULL, description TEXT, status TEXT NOT NULL,
+			progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),
+			execution_order INTEGER NULL, file_path TEXT,
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE CASCADE
+		);
+		INSERT INTO epics (id, key, title, status, priority) VALUES (1, 'E01', 'Epic', 'active', 'medium');
+		INSERT INTO features (id, epic_id, key, title, status) VALUES (1, 1, 'E01-F01', 'Feature', 'active');
+	`)
+	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO tasks (feature_id, key, title, status) VALUES (1, 'T-E01-F01-001', 'Legacy task', 'todo')`)
 	require.NoError(t, err)
 	_, err = db.Exec(`ALTER TABLE tasks ADD COLUMN completed_by TEXT;`)

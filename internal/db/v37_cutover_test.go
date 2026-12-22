@@ -245,4 +245,30 @@ func TestSchemaV37_ExhaustivenessGuards(t *testing.T) {
 		assert.NotEqual(t, schemaHealthState{}, state, "needsSchemaRepair state.record must handle key %q", key)
 	}
 	assert.True(t, (schemaHealthState{unmigratedTaskHistory: true}).needsRepair())
+
+	fresh := openBaselineV37DB(t)
+	sigMap := make(map[string]string, len(baselineTableColumnSignatures))
+	for _, ts := range baselineTableColumnSignatures {
+		sigMap[ts.table] = ts.sig
+	}
+	for _, stmt := range baselineTableStatements() {
+		if stmt.name == "table entity_search_fts" {
+			continue
+		}
+		tbl := strings.TrimPrefix(stmt.name, "table ")
+		want, ok := sigMap[tbl]
+		require.True(t, ok, "baselineTableColumnSignatures missing %q", tbl)
+		var got string
+		err := fresh.QueryRow(
+			`SELECT COALESCE(group_concat(cid || ':' || LOWER(name) || ':' || "notnull" || ':' || pk, ','), '')
+			 FROM (SELECT cid, name, "notnull", pk FROM pragma_table_info(?) ORDER BY cid)`, tbl,
+		).Scan(&got)
+		require.NoError(t, err, "query signature for %s", tbl)
+		assert.Equal(t, want, got, "signature drift for %s", tbl)
+	}
+	state, missingTable, err := inspectSchemaHealth(fresh)
+	require.NoError(t, err)
+	assert.False(t, missingTable, "fresh baseline v37 must not report missing table")
+	assert.False(t, state.driftedTableDDL, "fresh baseline v37 must not report drifted_table_ddl")
+	assert.False(t, state.needsRepair(), "fresh baseline v37 must be healthy")
 }

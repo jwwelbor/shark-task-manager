@@ -72,7 +72,7 @@ func ensureSearchFTSRebuiltIfMissing(exec sqlExecutor) error {
 	if err != nil {
 		return fmt.Errorf("failed to inspect entity_search_fts schema: %w", err)
 	}
-	if tableSQL == "" || strings.Contains(strings.ToLower(tableSQL), "key unindexed") {
+	if tableSQL == "" || normalizeCanonicalMasterSQL(tableSQL) != normalizeCanonicalMasterSQL(searchindex.CreateTableSQL()) {
 		return migrateSearchFTSExec(exec)
 	}
 	return nil

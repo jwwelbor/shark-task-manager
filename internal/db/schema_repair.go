@@ -48,21 +48,6 @@ func tableIntroducedVersion(stmtName string) (int, bool) {
 	return v, ok
 }
 
-func baselineTablesExcept(skip ...string) []namedSQL {
-	excluded := make(map[string]bool, len(skip))
-	for _, s := range skip {
-		excluded[s] = true
-	}
-	all := baselineTableStatements()
-	out := make([]namedSQL, 0, len(all))
-	for _, stmt := range all {
-		if !excluded[stmt.name] {
-			out = append(out, stmt)
-		}
-	}
-	return out
-}
-
 // isUninitializedDatabase reports whether no schema_version row exists AND no
 // core tables are present, identifying a fresh empty database.
 func isUninitializedDatabase(db *sql.DB) (bool, error) {
@@ -155,22 +140,15 @@ func repairV37StructureTx(tx *sql.Tx) error {
 			label string
 			fn    func() error
 		}{
-			{"repair v37 tables", func() error {
-				return execStatements(tx, baselineTablesExcept("table entity_search_fts", "table task_history"))
-			}},
-			{"ensure core indexed columns", func() error { return ensureCoreIndexedColumnsTx(tx) }},
-			{"ensure parent and session fks", func() error { return ensureParentAndSessionFKsV37Tx(tx) }},
-			{"repair task_history", func() error { return ensureTaskHistoryV37(tx) }},
-			{"repair change_cards", func() error {
-				_, err := ensureChangeCardsV37(tx)
-				return err
-			}},
+			{"ensure reconcile target tables", func() error { return ensureReconcileTargetTablesTx(tx) }},
 			{"drop legacy tables during v37 repair", func() error { return dropLegacyV36Tables(tx) }},
-			{"repair entity_search_fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
-			{"repair v37 indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},
+			{"converge baseline table shapes", func() error { return ensureAllBaselineTableShapesV37Tx(tx) }},
+			{"repair v37 indexes", func() error { return ensureAllV37Indexes(tx) }},
 			{"repair v37 views", func() error { return ensureAllV37Views(tx, false) }},
 			{"repair v37 triggers", func() error { return ensureAllV37Triggers(tx) }},
 			{"canonicalize claim and session keys", func() error { return canonicalizePersistedClaimAndSessionKeysTx(tx) }},
+			{"repair entity_search_fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
+			{"verify canonical v37 parity", func() error { return verifyAllBaselineMasterParityTx(tx) }},
 			{"verify foreign_key_check", func() error { return verifyForeignKeyCheckCleanExec(tx) }},
 		}
 		for _, s := range steps {

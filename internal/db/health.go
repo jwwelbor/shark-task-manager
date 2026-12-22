@@ -17,6 +17,7 @@ var schemaHealthKeys = []string{
 	"legacy_rel_exists",
 	"advance_guard_exists",
 	"stale_old_fk_exists",
+	"drifted_table_ddl",
 	"unmigrated_task_history",
 }
 
@@ -41,7 +42,7 @@ var schemaHealthQuery = `
 	UNION ALL
 	SELECT 'advance_guard_exists', name FROM sqlite_master WHERE type='table' AND name='advance_guard_consumptions'
 	UNION ALL
-	SELECT 'stale_old_fk_exists', name FROM sqlite_master WHERE type='table' AND LOWER(sql) LIKE '%references%_old%'
+	SELECT 'stale_old_fk_exists', name FROM sqlite_master WHERE type='table' AND LOWER(sql) LIKE '%references%_old%'` + baselineTableShapeHealthSQL() + `
 	UNION ALL
 	SELECT 'unmigrated_task_history', CAST(th_id AS TEXT) FROM (
 		SELECT th_id FROM (` + UnmatchedTaskHistoryQuery + `) LIMIT 1
@@ -56,6 +57,7 @@ type schemaHealthState struct {
 	legacyRelExists       bool
 	advanceGuardExists    bool
 	staleOldFKExists      bool
+	driftedTableDDL       bool
 	unmigratedTaskHistory bool
 }
 
@@ -75,6 +77,8 @@ func (s *schemaHealthState) record(key string) {
 		s.advanceGuardExists = true
 	case "stale_old_fk_exists":
 		s.staleOldFKExists = true
+	case "drifted_table_ddl":
+		s.driftedTableDDL = true
 	case "unmigrated_task_history":
 		s.unmigratedTaskHistory = true
 	}
@@ -86,7 +90,8 @@ func (s schemaHealthState) needsStructuralRepair() bool {
 		!s.ftsExists ||
 		s.legacyRelExists ||
 		!s.advanceGuardExists ||
-		s.staleOldFKExists
+		s.staleOldFKExists ||
+		s.driftedTableDDL
 }
 
 func (s schemaHealthState) needsRepair() bool {

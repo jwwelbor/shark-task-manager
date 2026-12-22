@@ -1,0 +1,225 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	r7HistoricEpicDDL = `CREATE TABLE epics (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		key TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL,
+		description TEXT,
+		status TEXT NOT NULL,
+		priority TEXT NOT NULL CHECK (priority IN ('high', 'medium', 'low')),
+		business_value TEXT CHECK (business_value IN ('high', 'medium', 'low')),
+		file_path TEXT,
+		slug TEXT,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		context_data TEXT,
+		size INTEGER NULL
+	)`
+	r7HistoricFeatureDDL = `CREATE TABLE features (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		epic_id INTEGER NOT NULL,
+		key TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL,
+		description TEXT,
+		status TEXT NOT NULL,
+		progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),
+		execution_order INTEGER NULL,
+		file_path TEXT,
+		slug TEXT,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		status_override BOOLEAN DEFAULT 0,
+		context_data TEXT,
+		size INTEGER NULL,
+		FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE CASCADE
+	)`
+	r7HistoricTaskDDL = `CREATE TABLE tasks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		feature_id INTEGER NOT NULL,
+		key TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL,
+		description TEXT,
+		status TEXT NOT NULL,
+		agent_type TEXT,
+		priority INTEGER NOT NULL DEFAULT 5 CHECK (priority >= 1 AND priority <= 10),
+		depends_on TEXT,
+		assigned_agent TEXT,
+		file_path TEXT,
+		blocked_reason TEXT,
+		execution_order INTEGER NULL,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		started_at TIMESTAMP,
+		completed_at TIMESTAMP,
+		blocked_at TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		completed_by TEXT,
+		completion_notes TEXT,
+		files_changed TEXT,
+		tests_passed BOOLEAN DEFAULT 0,
+		verification_status TEXT CHECK(verification_status IN ('pending', 'verified', 'needs_rework')) DEFAULT 'pending',
+		time_spent_minutes INTEGER,
+		context_data TEXT,
+		slug TEXT,
+		size INTEGER NULL,
+		FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
+	)`
+	r7HistoricTaskHistoryDDL = `CREATE TABLE task_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		task_id INTEGER NOT NULL,
+		old_status TEXT,
+		new_status TEXT NOT NULL,
+		agent TEXT,
+		notes TEXT,
+		forced BOOLEAN DEFAULT FALSE,
+		timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		rejection_reason TEXT,
+		FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+	)`
+	r7PreE07BugsDDL = `CREATE TABLE bugs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		key TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL,
+		description TEXT,
+		status TEXT NOT NULL DEFAULT 'reported',
+		severity TEXT NOT NULL CHECK (severity IN ('critical', 'high', 'medium', 'low')) DEFAULT 'medium',
+		priority INTEGER CHECK (priority >= 1 AND priority <= 10) DEFAULT 5,
+		reported_by TEXT,
+		assigned_to TEXT,
+		epic_id INTEGER REFERENCES epics(id),
+		feature_id INTEGER REFERENCES features(id),
+		related_task_id INTEGER REFERENCES tasks(id),
+		steps_to_reproduce TEXT,
+		expected_behavior TEXT,
+		actual_behavior TEXT,
+		environment TEXT,
+		slug TEXT,
+		file_path TEXT,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		linked_entity_type TEXT,
+		linked_entity_key TEXT,
+		context_data TEXT,
+		size INTEGER NULL
+	)`
+)
+
+func readR7HistoryRows(t *testing.T, d *sql.DB) []string {
+	t.Helper()
+	rows, err := d.Query(`SELECT json_array(id,task_id,old_status,new_status,agent,notes,forced,rejection_reason,CAST(timestamp AS TEXT)) FROM task_history ORDER BY id`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var s string
+		require.NoError(t, rows.Scan(&s))
+		out = append(out, s)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+func runR7HistoricalSchemaParityMatrix(t *testing.T, open func(*testing.T) *sql.DB) {
+	t.Helper()
+	fresh := open(t)
+	require.NoError(t, ApplySchemaAndMigrations(fresh))
+	fm := readSQLiteMasterEntries(t, fresh)
+
+	for _, fast := range []bool{false, true} {
+		t.Run(fmt.Sprintf("historical_fast_%t", fast), func(t *testing.T) {
+			d := open(t)
+			for _, ddl := range []string{r7HistoricEpicDDL, r7HistoricFeatureDDL, r7HistoricTaskDDL, r7HistoricTaskHistoryDDL, r7PreE07BugsDDL} {
+				_, err := d.Exec(ddl)
+				require.NoError(t, err)
+			}
+			_, err := d.Exec(`CREATE INDEX idx_bugs_epic_id ON bugs(epic_id)`)
+			require.NoError(t, err)
+			seedPopulatedV36Fixture(t, d)
+			_, err = d.Exec(`UPDATE bugs SET priority = 2, epic_id = 1, linked_entity_type = NULL, linked_entity_key = NULL WHERE id = 1`)
+			require.NoError(t, err)
+			beforeTH := readR7HistoryRows(t, d)
+
+			if fast {
+				applied, runErr := ApplySchemaIfNeeded(d)
+				require.NoError(t, runErr)
+				assert.True(t, applied)
+			} else {
+				require.NoError(t, ApplySchemaAndMigrations(d))
+			}
+
+			assert.Equal(t, beforeTH, readR7HistoryRows(t, d))
+			var wantEpicKey string
+			require.NoError(t, d.QueryRow(`SELECT key FROM epics WHERE id = 1`).Scan(&wantEpicKey))
+			var linkedType, linkedKey string
+			require.NoError(t, d.QueryRow(`SELECT linked_entity_type, linked_entity_key FROM bugs WHERE id = 1`).Scan(&linkedType, &linkedKey))
+			assert.Equal(t, "epic", linkedType)
+			assert.Equal(t, wantEpicKey, linkedKey)
+			assertIntegrityAndFKClean(t, d)
+
+			warmApplied, err := ApplySchemaIfNeeded(d)
+			require.NoError(t, err)
+			assert.False(t, warmApplied)
+			assertMasterMapsIdentical(t, fm, readSQLiteMasterEntries(t, d))
+		})
+	}
+}
+
+func TestUATGuard_R7_HistoricalSchemaParity(t *testing.T) {
+	runR7HistoricalSchemaParityMatrix(t, openRawTempSQLite)
+}
+
+func TestUATGuard_R7_WarmDriftRepairAndUnknownColGuard(t *testing.T) {
+	t.Run("v37_warm_health_repairs_drifted_table_ddl", func(t *testing.T) {
+		fresh := openRawTempSQLite(t)
+		require.NoError(t, ApplySchemaAndMigrations(fresh))
+		fm := readSQLiteMasterEntries(t, fresh)
+
+		d := openRawTempSQLite(t)
+		require.NoError(t, ApplySchemaAndMigrations(d))
+		require.NoError(t, withDisabledFKTx(d, true, func(tx *sql.Tx) error {
+			for _, q := range []string{
+				`DROP TABLE task_history`,
+				r7HistoricTaskHistoryDDL,
+				`DROP TABLE epics`,
+				r7HistoricEpicDDL,
+			} {
+				if _, err := tx.Exec(q); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+		applied, err := ApplySchemaIfNeeded(d)
+		require.NoError(t, err)
+		assert.True(t, applied)
+		assertIntegrityAndFKClean(t, d)
+		assertMasterMapsIdentical(t, fm, readSQLiteMasterEntries(t, d))
+
+		warmApplied, err := ApplySchemaIfNeeded(d)
+		require.NoError(t, err)
+		assert.False(t, warmApplied)
+	})
+
+	t.Run("unknown_custom_column_fails_closed", func(t *testing.T) {
+		d := openRawTempSQLite(t)
+		seedPopulatedV36Fixture(t, d)
+		_, err := d.Exec(`ALTER TABLE epics ADD COLUMN unexpected_user_col TEXT`)
+		require.NoError(t, err)
+		err = ApplySchemaAndMigrations(d)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unexpected_user_col")
+		var exists bool
+		exists, err = columnExists(d, "epics", "unexpected_user_col")
+		require.NoError(t, err)
+		assert.True(t, exists, "source table must remain intact on unexpected column failure")
+	})
+}

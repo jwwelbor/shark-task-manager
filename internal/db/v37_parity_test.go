@@ -5,24 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	_ "modernc.org/sqlite"
-)
-
-var (
-	lineCommentRE      = regexp.MustCompile(`--[^\n]*`)
-	whitespaceRE       = regexp.MustCompile(`\s+`)
-	ifNotExistsRE      = regexp.MustCompile(`(?i)\bIF NOT EXISTS\s+`)
-	quotedCreateTblRE  = regexp.MustCompile(`(?i)^CREATE TABLE "([^"]+)"`)
-	quotedIndexOnTblRE = regexp.MustCompile(`(?i)\bON "([^"]+)"`)
-	spaceBeforeParenRE = regexp.MustCompile(`\s+\(`)
-	spaceAfterParenRE  = regexp.MustCompile(`\(\s+`)
-	spaceBeforeCloseRE = regexp.MustCompile(`\s+\)`)
-	spaceBeforeCommaRE = regexp.MustCompile(`\s+,`)
 )
 
 func openRawTempSQLite(t *testing.T) *sql.DB {
@@ -49,16 +36,7 @@ func openBaselineV37DB(t *testing.T) *sql.DB {
 }
 
 func normalizeMasterSQL(raw string) string {
-	s := lineCommentRE.ReplaceAllString(raw, "")
-	s = ifNotExistsRE.ReplaceAllString(s, "")
-	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), ";"))
-	s = whitespaceRE.ReplaceAllString(s, " ")
-	s = quotedCreateTblRE.ReplaceAllString(s, "CREATE TABLE $1")
-	s = quotedIndexOnTblRE.ReplaceAllString(s, "ON $1")
-	s = spaceBeforeCommaRE.ReplaceAllString(s, ",")
-	s = spaceAfterParenRE.ReplaceAllString(s, "(")
-	s = spaceBeforeCloseRE.ReplaceAllString(s, ")")
-	return spaceBeforeParenRE.ReplaceAllString(s, "(")
+	return normalizeCanonicalMasterSQL(raw)
 }
 
 func readSQLiteMasterEntries(t *testing.T, sqlDB *sql.DB) map[string]string {
