@@ -652,7 +652,7 @@ Notes:
 - If you disable the flag while entities are parked at `owner_approval`,
   move them manually with `shark status set <key> <status> --force`.
 - The bundled UAT skill defers its owner-review step to this flag (v3.1.0):
-  with the flag unset, a clean Codex Accept completes the feature without
+  with the flag unset, a clean Accept from the independent assessor completes the feature without
   asking the owner; with the flag set, review happens at the `owner_approval`
   parking step instead of an in-session prompt.
 

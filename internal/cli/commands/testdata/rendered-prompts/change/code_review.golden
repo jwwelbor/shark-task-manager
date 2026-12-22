@@ -25,7 +25,7 @@ This workflow does **craft review** only. It does NOT re-verify what other phase
 | Idiomatic language patterns | Frontend visual verification |
 | Complexity, size, hotspots | Test execution (running the project's test suite, linter, or type-checker) |
 | Reuse search across codebase | E2E reachability |
-| Tests **design** review (coverage, boundaries, missing cases) | Codex red-team for spec fidelity |
+| Tests **design** review (coverage, boundaries, missing cases) | Independent red-team for spec fidelity |
 
 If you find yourself re-running tests or re-verifying ACs against the PRD, **stop** — that's QA's job. Trust the phase contract; if QA is doing its job, you don't need to re-do it.
 
@@ -165,10 +165,11 @@ For each: severity, evidence, and a concrete mitigation.
 
 Use the host's independent multi-angle review procedure and its capability ladder.
 The host runs six dispatched angle reviewers and a consolidator, or a comparable
-read-only CLI (`codex exec --sandbox read-only`) only when dispatch is unavailable.
+read-only CLI (`skills/quality/context/independent-review-cli.md`: Claude first, then
+Codex) only when dispatch is unavailable.
 A failed or partial six-angle run is INCOMPLETE and cannot be replaced by a single
 CLI pass. Manual diagnostics are not an unattended pass. Do not launch a separate
-nested Codex craft review. Angle reviewers produce evidence only; the parent
+nested craft review. Angle reviewers produce evidence only; the parent
 retains the lease, heartbeats, transitions and result ingestion.
 
 Review the active scope directly from Git: `git status --short`, `git diff HEAD`

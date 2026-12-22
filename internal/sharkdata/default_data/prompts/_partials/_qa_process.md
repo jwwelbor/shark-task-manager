@@ -50,7 +50,7 @@ VALIDATE:
 
 DO NOT RUN:
 - Full integration suite (too slow for per-task QA; may have pre-existing failures)
-- Codex red-team (UAT owns red-team; running it here is redundant)
+- Red-team review (UAT owns red-team; running it here is redundant)
 
 {{template "_review_output_policy" .}}
 

@@ -137,7 +137,7 @@ For every TC in the test plan that declares a contract (skip TCs marked `interna
 
 Any violation is a **BLOCKER naming the TC-ID**, citing the test `file:line` and the contract field it violates. Contract-compliance BLOCKERs make the verdict FAIL.
 
-Note: red-team verification is NOT run here — UAT owns the independent codex red-team; running it in QA is redundant.
+Note: red-team verification is NOT run here — UAT owns the independent red-team; running it in QA is redundant.
 
 ### Step 9: Integration Test Assertion Quality
 

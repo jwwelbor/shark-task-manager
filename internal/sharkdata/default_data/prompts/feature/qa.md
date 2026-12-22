@@ -41,7 +41,7 @@ SCOPED TEST RUN (single pass across the full feature — do NOT run per-task):
 4. **Sanity spot-check (only if changes are broad across a shared module):**
    - Run the project's unit suite using the runner documented in `CLAUDE.md`, `AGENTS.md`, `docs/architecture/tech-stack.md`, `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets
 
-DO NOT RUN: full integration suite / codex red-team (UAT owns red-team)
+DO NOT RUN: full integration suite / red-team review (UAT owns red-team)
 
 VALIDATE:
 - Quality gates pass (fmt, lint)

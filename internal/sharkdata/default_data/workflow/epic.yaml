@@ -131,14 +131,16 @@ steps:
     phase: review
     color: magenta
     display_token: FRV
-    description: Ready for codex review of features against epic requirements
+    description: Ready for independent review of features against epic requirements
     progress_weight: 0.55
     responsibility: agent
     is_planning: true
     rework_limit: 3
     action: spawn_agent
     agent: uat-agent
-    provider: openai
+    provider: anthropic
+    model: opus
+    effort: medium
     skills: [quality, specification-writing]
     prompt: epic/feature_review.md
     result_contract: gate_result_v1
@@ -161,7 +163,9 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: uat-agent
-    provider: openai
+    provider: anthropic
+    model: opus
+    effort: high
     skills: [quality, specification-writing]
     prompt: epic/integration_review.md
     result_contract: gate_result_v1
