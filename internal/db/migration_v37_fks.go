@@ -124,6 +124,38 @@ func verifyNoNonDefaultRetiredBugDataTx(tx *sql.Tx, cols map[string]bool) error 
 			return fmt.Errorf("cannot drop legacy bugs.%s: %d row(s) have non-empty values", col, n)
 		}
 	}
+	return verifyNoDanglingRetiredBugFKsTx(tx, cols)
+}
+
+func verifyNoDanglingRetiredBugFKsTx(tx *sql.Tx, cols map[string]bool) error {
+	for _, spec := range []struct{ fkCol, parentTbl string }{
+		{"related_task_id", "tasks"},
+		{"feature_id", "features"},
+		{"epic_id", "epics"},
+	} {
+		if !cols[spec.fkCol] {
+			continue
+		}
+		hasParent, err := tableExists(tx, spec.parentTbl)
+		if err != nil {
+			return fmt.Errorf("check parent table %s for bugs.%s: %w", spec.parentTbl, spec.fkCol, err)
+		}
+		qFK := quoteSQLiteIdent(spec.fkCol)
+		q := fmt.Sprintf(`SELECT COUNT(*) FROM bugs b WHERE b.%s IS NOT NULL`, qFK)
+		if hasParent {
+			q = fmt.Sprintf(
+				`SELECT COUNT(*) FROM bugs b WHERE b.%s IS NOT NULL AND NOT EXISTS (SELECT 1 FROM %s p WHERE p.id = b.%s)`,
+				qFK, quoteSQLiteIdent(spec.parentTbl), qFK,
+			)
+		}
+		var orphanCount int
+		if err := tx.QueryRow(q).Scan(&orphanCount); err != nil {
+			return fmt.Errorf("check dangling bugs.%s: %w", spec.fkCol, err)
+		}
+		if orphanCount > 0 {
+			return fmt.Errorf("cannot drop legacy bugs.%s: %d row(s) reference missing %s", spec.fkCol, orphanCount, spec.parentTbl)
+		}
+	}
 	return nil
 }
 
@@ -170,8 +202,8 @@ func backfillOneBugLegacyLinkTx(tx *sql.Tx, fkCol, targetType, parentTbl string,
 	updQ := fmt.Sprintf(
 		`UPDATE bugs SET linked_entity_type = ?, linked_entity_key = (SELECT p.key FROM %s p WHERE p.id = bugs.%s)
 		 WHERE bugs.%s IS NOT NULL
-		   AND COALESCE(bugs.linked_entity_type, '') = ''
-		   AND COALESCE(bugs.linked_entity_key, '') = ''
+		   AND TRIM(COALESCE(bugs.linked_entity_type, '')) = ''
+		   AND TRIM(COALESCE(bugs.linked_entity_key, '')) = ''
 		   AND EXISTS (SELECT 1 FROM %s p WHERE p.id = bugs.%s)`,
 		qParent, qFK, qFK, qParent, qFK,
 	)

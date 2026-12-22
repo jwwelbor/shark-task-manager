@@ -181,6 +181,7 @@ func TestUATGuard_R7_WarmDriftRepairAndUnknownColGuard(t *testing.T) {
 	t.Run("v37_warm_health_repairs_drifted_table_ddl", checkR7WarmDriftRepair)
 	t.Run("unknown_custom_column_fails_closed", checkR7UnknownCustomColumn)
 	t.Run("non_default_retired_bug_priority_fails_closed", checkR7NonDefaultBugPriority)
+	t.Run("dangling_retired_bug_fk_fails_closed", checkR7DanglingBugFKFailsClosed)
 	t.Run("drifted_fts_tokenizer_converges_to_canonical", checkR7DriftedFTSTokenizer)
 	t.Run("future_v38_schema_skips_strict_shape_repair", checkR7FutureV38SkipsStrictRepair)
 }
@@ -241,6 +242,21 @@ func checkR7NonDefaultBugPriority(t *testing.T) {
 	assert.Contains(t, err.Error(), "bugs.priority")
 }
 
+func checkR7DanglingBugFKFailsClosed(t *testing.T) {
+	d := openRawTempSQLite(t)
+	_, err := d.Exec(r7PreE07BugsDDL)
+	require.NoError(t, err)
+	seedPopulatedV36Fixture(t, d)
+	_, err = d.Exec(`PRAGMA foreign_keys = OFF; UPDATE bugs SET epic_id = 999999 WHERE id = 1; PRAGMA foreign_keys = ON;`)
+	require.NoError(t, err)
+	err = ApplySchemaAndMigrations(d)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bugs.epic_id")
+	hasCol, colErr := columnExists(d, "bugs", "epic_id")
+	require.NoError(t, colErr)
+	assert.True(t, hasCol, "bugs.epic_id must remain intact after rollback")
+}
+
 func checkR7DriftedFTSTokenizer(t *testing.T) {
 	fresh := openRawTempSQLite(t)
 	require.NoError(t, ApplySchemaAndMigrations(fresh))
@@ -256,15 +272,61 @@ func checkR7DriftedFTSTokenizer(t *testing.T) {
 	assertMasterMapsIdentical(t, fm, readSQLiteMasterEntries(t, d))
 }
 
+func assertR7FutureV38EvolutionPreserved(t *testing.T, d *sql.DB) {
+	t.Helper()
+	hasCol, err := columnExists(d, "epics", "future_v38_col")
+	require.NoError(t, err)
+	assert.True(t, hasCol)
+	var idxCount, viewCount int
+	require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_epics_v38'`).Scan(&idxCount))
+	require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='view' AND name='epic_display_data'`).Scan(&viewCount))
+	assert.Equal(t, 1, idxCount)
+	assert.Equal(t, 0, viewCount)
+}
+
 func checkR7FutureV38SkipsStrictRepair(t *testing.T) {
 	d := openRawTempSQLite(t)
 	require.NoError(t, ApplySchemaAndMigrations(d))
-	_, err := d.Exec(`ALTER TABLE epics ADD COLUMN future_v38_col TEXT`)
-	require.NoError(t, err)
+	for _, q := range []string{
+		`ALTER TABLE epics ADD COLUMN future_v38_col TEXT`,
+		`CREATE INDEX idx_epics_v38 ON epics(key, status)`,
+		`DROP VIEW epic_display_data`,
+		`INSERT INTO epics (key, title, status, priority) VALUES ('E38', 'Future Epic', 'active', 'medium')`,
+		`INSERT INTO features (epic_id, key, title, status) VALUES (1, 'E38-F01', 'Future Feat', 'active')`,
+		`INSERT INTO tasks (feature_id, key, title, status) VALUES (1, 'T-E38-F01-001', 'Future Task', 'todo')`,
+	} {
+		_, err := d.Exec(q)
+		require.NoError(t, err)
+	}
 	require.NoError(t, setSchemaVersion(d, CurrentSchemaVersion+1))
 
 	applied, err := ApplySchemaIfNeeded(d)
 	require.NoError(t, err)
 	assert.False(t, applied)
 	require.NoError(t, ApplySchemaAndMigrations(d))
+	assertR7FutureV38EvolutionPreserved(t, d)
+
+	_, err = d.Exec(`INSERT INTO task_history (task_id, old_status, new_status, agent, notes) VALUES (1, NULL, 'todo', 'n-1', 'legacy write')`)
+	require.NoError(t, err)
+	applied, err = ApplySchemaIfNeeded(d)
+	require.NoError(t, err)
+	assert.True(t, applied)
+	var ehCount int
+	require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=1 AND notes='legacy write'`).Scan(&ehCount))
+	assert.Equal(t, 1, ehCount)
+	assertR7FutureV38EvolutionPreserved(t, d)
+
+	applied, err = ApplySchemaIfNeeded(d)
+	require.NoError(t, err)
+	assert.False(t, applied)
+
+	_, err = d.Exec(`DROP TABLE task_history`)
+	require.NoError(t, err)
+	applied, err = ApplySchemaIfNeeded(d)
+	require.NoError(t, err)
+	assert.False(t, applied)
+	require.NoError(t, ApplySchemaAndMigrations(d))
+	hasTH, err := tableExists(d, "task_history")
+	require.NoError(t, err)
+	assert.False(t, hasTH)
 }
