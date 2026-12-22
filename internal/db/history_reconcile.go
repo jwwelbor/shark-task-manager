@@ -68,7 +68,7 @@ th_base AS MATERIALIZED (
 			agent,
 			notes,
 			forced,
-			rejection_reason,
+			task_history.rejection_reason AS rejection_reason,
 			` + epochMillisExpr("timestamp") + ` AS th_ms
 		FROM task_history
 	)
@@ -105,7 +105,7 @@ eh_base AS MATERIALIZED (
 			changed_by,
 			notes,
 			forced,
-			rejection_reason,
+			entity_history.rejection_reason AS rejection_reason,
 			` + epochMillisExpr("changed_at") + ` AS eh_ms
 		FROM entity_history
 		WHERE entity_type = 'task'
@@ -271,17 +271,69 @@ walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id) AS (
 ),
 -- Use EXCEPT (MERGE O(N log N), NULL-safe, never NOT IN) instead of NOT EXISTS
 -- against the recursive walk CTE, which SQLite re-scans per row at 5k scale.
+pass1_unmatched AS MATERIALIZED (
+	SELECT th_id
+	FROM (
+		SELECT th.id AS th_id
+		FROM task_history th
+		EXCEPT
+		SELECT th_id FROM exact_meta_pairs
+		EXCEPT
+		SELECT th_id FROM exact_ts_pairs
+		EXCEPT
+		SELECT matched_th_id
+		FROM walk
+		WHERE matched_th_id IS NOT NULL
+	)
+),
+-- Anticipate same-millisecond tail-flip closure: if backfilling pass1_unmatched
+-- makes a non-matching row the new latest entity_history row (same or later
+-- epoch ms, or all existing eh rows have NULL ms), a fuzzy-paired th_is_last
+-- row matching tasks.status would fail the tail guard on Run 2. Include it in
+-- Run 1's backfill so Run 2 is strictly idempotent (0 inserts).
+pass1_max_unmatched AS MATERIALIZED (
+	SELECT task_id, new_status, th_ms
+	FROM (
+		SELECT
+			tb.task_id,
+			tb.new_status,
+			tb.th_ms,
+			ROW_NUMBER() OVER (
+				PARTITION BY tb.task_id
+				ORDER BY
+					CASE WHEN tb.th_ms IS NULL THEN 0 ELSE 1 END DESC,
+					tb.th_ms DESC,
+					tb.th_id DESC
+			) AS rn
+		FROM th_base tb
+		INNER JOIN pass1_unmatched u ON u.th_id = tb.th_id
+	)
+	WHERE rn = 1
+),
+task_eh_max AS MATERIALIZED (
+	SELECT entity_id, MAX(eh_ms) AS max_eh_ms
+	FROM eh_base
+	GROUP BY entity_id
+),
 unmatched_th AS (
-	SELECT th.id AS th_id
-	FROM task_history th
-	EXCEPT
-	SELECT th_id FROM exact_meta_pairs
-	EXCEPT
-	SELECT th_id FROM exact_ts_pairs
-	EXCEPT
-	SELECT matched_th_id
-	FROM walk
-	WHERE matched_th_id IS NOT NULL
+	SELECT th_id FROM pass1_unmatched
+	UNION
+	SELECT t.th_id
+	FROM th_ord t
+	INNER JOIN pass1_max_unmatched u ON u.task_id = t.task_id
+	INNER JOIN task_eh_max em ON em.entity_id = t.task_id
+	WHERE t.th_is_last = 1
+	  AND (
+		em.max_eh_ms IS NULL
+		OR (u.th_ms IS NOT NULL AND u.th_ms >= em.max_eh_ms)
+	  )
+	  AND EXISTS (
+		SELECT 1
+		FROM tasks tk
+		WHERE tk.id = t.task_id
+		  AND tk.status = t.new_status
+		  AND tk.status != u.new_status
+	  )
 )
 SELECT th_id
 FROM unmatched_th`

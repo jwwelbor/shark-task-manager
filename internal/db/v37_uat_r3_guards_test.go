@@ -54,7 +54,29 @@ func TestUATGuard_R3_F1_MissingRejectionReasonColumnRepairsOnBothSeams(t *testin
 	t.Run("negative_error_controls", func(t *testing.T) {
 		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: bogus_col")))
 		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: other_table.rejection_reason")))
+		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: entity_history.rejection_reason")))
+		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: rejection_reason")))
 		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: rejection_reason_extra")))
+		assert.True(t, isMissingRepairableColumnError(errors.New("no such column: task_history.rejection_reason")))
+		assert.True(t, isMissingRepairableColumnError(errors.New("no such column: main.task_history.rejection_reason")))
+	})
+	t.Run("entity_history_missing_rejection_reason_errors", func(t *testing.T) {
+		sqlDB, _ := openReconcileTestDB(t)
+		_, err := sqlDB.Exec(`ALTER TABLE entity_history DROP COLUMN rejection_reason`)
+		require.NoError(t, err)
+
+		unqualErr := errors.New("no such column: rejection_reason")
+		assert.False(t, isRepairableTaskHistoryColumnDrift(sqlDB, unqualErr))
+
+		needs, nErr := needsSchemaRepair(sqlDB)
+		require.Error(t, nErr)
+		assert.False(t, needs)
+		assert.Contains(t, nErr.Error(), "entity_history.rejection_reason")
+
+		applied, aErr := ApplySchemaIfNeeded(sqlDB)
+		require.Error(t, aErr)
+		assert.False(t, applied)
+		assert.Contains(t, aErr.Error(), "entity_history.rejection_reason")
 	})
 }
 
@@ -274,4 +296,93 @@ func checkR3F5HistoryExactTail(t *testing.T, sqlDB *sql.DB, taskID int64) {
 func TestUATGuard_R3_F5_ExactMatchedTailVisibleToCausalTailGuard(t *testing.T) {
 	sqlDB, taskID := openReconcileTestDB(t)
 	checkR3F5HistoryExactTail(t, sqlDB, taskID)
+}
+
+func TestUATGuard_R5_HistorySameMillisecondTailFlipIdempotent(t *testing.T) {
+	sqlDB, taskID := openReconcileTestDB(t)
+	_, err := sqlDB.Exec(`UPDATE tasks SET status = 'B' WHERE id = ?`, taskID)
+	require.NoError(t, err)
+	seedEH(t, sqlDB, taskID, []ehSeed{
+		{fromStatus: ns("A"), toStatus: "B", changedAt: "2026-01-01T00:00:01Z"},
+	})
+	seedTH(t, sqlDB, taskID, []thSeed{
+		{oldStatus: ns("X"), newStatus: "Y", timestamp: "2026-01-01 00:00:01"},
+		{oldStatus: ns("A"), newStatus: "B", timestamp: "2026-01-01 00:00:01"},
+	})
+
+	run1, err := BackfillTaskHistoryToEntityHistory(sqlDB)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), run1)
+
+	run2, err := BackfillTaskHistoryToEntityHistory(sqlDB)
+	require.NoError(t, err)
+	assert.Zero(t, run2)
+	assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
+}
+
+func runRepeatedLegacyNotesReconcile(t *testing.T, sqlDB *sql.DB, expectedTotal int) {
+	t.Helper()
+	for call := 1; call <= 3; call++ {
+		require.NoError(t, reconcileLegacyTaskNotesTablesExec(sqlDB), "call %d", call)
+		var cnt int
+		require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM entity_notes WHERE entity_type='task' AND entity_id=1 AND content='null-ts-note'`).Scan(&cnt))
+		assert.Equal(t, expectedTotal, cnt, "call %d", call)
+	}
+}
+
+func TestUATGuard_R5_NullCreatedAtFallbackIdempotent(t *testing.T) {
+	t.Run("id_collision_with_null_ts", func(t *testing.T) {
+		sqlDB := openRawTempSQLite(t)
+		seedPopulatedV36Fixture(t, sqlDB)
+		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
+		_, err := sqlDB.Exec(`CREATE TABLE task_notes (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, note_type TEXT NOT NULL, content TEXT NOT NULL, created_by TEXT, created_at TIMESTAMP, metadata TEXT)`)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec(`INSERT INTO task_notes (id, task_id, note_type, content, created_at) VALUES (500, 1, 'comment', 'null-ts-note', NULL)`)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec(`INSERT INTO entity_notes (id, entity_type, entity_id, note_type, content, created_at) VALUES (500, 'task', 1, 'comment', 'other-note', '2025-01-01 00:00:00')`)
+		require.NoError(t, err)
+		runRepeatedLegacyNotesReconcile(t, sqlDB, 1)
+	})
+	t.Run("duplicate_nonnull_id_with_null_ts", func(t *testing.T) {
+		sqlDB := openRawTempSQLite(t)
+		seedPopulatedV36Fixture(t, sqlDB)
+		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
+		_, err := sqlDB.Exec(`CREATE TABLE task_notes (id INTEGER, task_id INTEGER NOT NULL, note_type TEXT NOT NULL, content TEXT NOT NULL, created_by TEXT, created_at TIMESTAMP, metadata TEXT)`)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec(`INSERT INTO task_notes (id, task_id, note_type, content, created_at) VALUES (600, 1, 'comment', 'null-ts-note', NULL), (600, 1, 'comment', 'null-ts-note', NULL)`)
+		require.NoError(t, err)
+		runRepeatedLegacyNotesReconcile(t, sqlDB, 2)
+	})
+	t.Run("no_id_column_with_null_ts_and_populated_sibling", func(t *testing.T) {
+		sqlDB := openRawTempSQLite(t)
+		seedPopulatedV36Fixture(t, sqlDB)
+		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
+		_, err := sqlDB.Exec(`CREATE TABLE task_notes (task_id INTEGER NOT NULL, note_type TEXT NOT NULL, content TEXT NOT NULL, created_by TEXT, created_at TIMESTAMP, metadata TEXT)`)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec(`INSERT INTO task_notes (task_id, note_type, content, created_at) VALUES (1, 'comment', 'null-ts-note', '2025-01-01 00:00:00'), (1, 'comment', 'null-ts-note', NULL)`)
+		require.NoError(t, err)
+		runRepeatedLegacyNotesReconcile(t, sqlDB, 2)
+	})
+}
+
+func TestUATGuard_R5_VerifyMixedTimestampedAndNullNotesDetectsDeficit(t *testing.T) {
+	sqlDB := openRawTempSQLite(t)
+	seedPopulatedV36Fixture(t, sqlDB)
+	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
+	_, err := sqlDB.Exec(`CREATE TABLE task_notes (task_id INTEGER NOT NULL, note_type TEXT NOT NULL, content TEXT NOT NULL, created_by TEXT, created_at TIMESTAMP, metadata TEXT)`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO task_notes (task_id, note_type, content, created_at) VALUES (1, 'comment', 'mixed-ts', '2025-01-01 00:00:00'), (1, 'comment', 'mixed-ts', NULL)`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO entity_notes (entity_type, entity_id, note_type, content, created_at) VALUES ('task', 1, 'comment', 'mixed-ts', '2025-01-01 00:00:00')`)
+	require.NoError(t, err)
+
+	cols, err := readTableColumnSet(sqlDB, "task_notes")
+	require.NoError(t, err)
+	p := newTaskNotesSQLParts("task_notes", cols)
+	err = verifyTaskNotesMigratedExec(sqlDB, "task_notes", p, cols)
+	require.Error(t, err)
+
+	_, err = sqlDB.Exec(`INSERT INTO entity_notes (entity_type, entity_id, note_type, content, created_at) VALUES ('task', 1, 'comment', 'mixed-ts', '2026-12-22 08:00:00')`)
+	require.NoError(t, err)
+	require.NoError(t, verifyTaskNotesMigratedExec(sqlDB, "task_notes", p, cols))
 }

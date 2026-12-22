@@ -175,10 +175,37 @@ func extractMissingColumnRef(err error) (string, string, bool) {
 
 // isMissingRepairableColumnError reports whether err is specifically a missing
 // task_history.rejection_reason column error (TC-008), without treating
-// arbitrary missing columns as repairable drift.
+// arbitrary missing columns or other tables' rejection_reason columns as
+// repairable drift.
 func isMissingRepairableColumnError(err error) bool {
 	tbl, col, ok := extractMissingColumnRef(err)
-	return ok && col == "rejection_reason" && (tbl == "" || tbl == "task_history")
+	return ok && tbl == "task_history" && col == "rejection_reason"
+}
+
+// isRepairableTaskHistoryColumnDrift verifies that a missing rejection_reason
+// column error originated from task_history rather than another table (such as
+// entity_history). When a driver omits the table qualifier, it inspects schema
+// metadata to confirm task_history exists without rejection_reason.
+func isRepairableTaskHistoryColumnDrift(db *sql.DB, err error) bool {
+	tbl, col, ok := extractMissingColumnRef(err)
+	if !ok || col != "rejection_reason" {
+		return false
+	}
+	if tbl == "task_history" {
+		return true
+	}
+	if tbl != "" {
+		return false
+	}
+	exists, tErr := tableExists(db, "task_history")
+	if tErr != nil || !exists {
+		return false
+	}
+	hasCol, cErr := columnExists(db, "task_history", "rejection_reason")
+	if cErr != nil {
+		return false
+	}
+	return !hasCol
 }
 
 // inspectSchemaHealth evaluates structural and history drift in a single query.
@@ -188,7 +215,7 @@ func isMissingRepairableColumnError(err error) bool {
 func inspectSchemaHealth(db *sql.DB) (schemaHealthState, bool, error) {
 	rows, err := db.Query(schemaHealthQuery)
 	if err != nil {
-		if isMissingReconcileTableError(err) || isMissingRepairableColumnError(err) {
+		if isMissingReconcileTableError(err) || isRepairableTaskHistoryColumnDrift(db, err) {
 			return schemaHealthState{}, true, nil
 		}
 		return schemaHealthState{}, false, fmt.Errorf("failed to read schema health: %w", err)
