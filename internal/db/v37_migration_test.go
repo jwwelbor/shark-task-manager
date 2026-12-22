@@ -170,18 +170,7 @@ func seedPopulatedV36Fixture(t *testing.T, sqlDB *sql.DB) ([]seededEntity, []see
 
 func runMigrateV37Tx(t *testing.T, sqlDB *sql.DB) error {
 	t.Helper()
-	tx, err := sqlDB.Begin()
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
-	if err := migrateV37(tx); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit tx: %v", err)
-	}
-	return nil
+	return runMigrationV37WithFKOff(sqlDB)
 }
 
 type fkTarget struct {
@@ -336,8 +325,17 @@ func TestTC006a_MigrateV37RollbackOnInjectedFailure(t *testing.T) {
 	if err := migrateV37(nil); err == nil {
 		t.Fatalf("expected error when migrateV37 called with nil tx")
 	}
+	fkTx, txErr := sqlDB.Begin()
+	if txErr != nil {
+		t.Fatalf("begin fk-on tx: %v", txErr)
+	}
+	fkErr := migrateV37(fkTx)
+	_ = fkTx.Rollback()
+	if fkErr == nil || !strings.Contains(fkErr.Error(), "PRAGMA foreign_keys = 1") {
+		t.Fatalf("expected fail-closed error when PRAGMA foreign_keys = 1, got: %v", fkErr)
+	}
 	err := runMigrateV37Tx(t, sqlDB)
-	if err == nil || !strings.Contains(err.Error(), "migration v37") {
+	if err == nil || !strings.Contains(err.Error(), "migration v37") || !strings.Contains(err.Error(), "injected backfill failure") {
 		t.Fatalf("expected wrapped migration v37 error on injected failure, got: %v", err)
 	}
 	assertRollbackStatePreserved(t, sqlDB)
