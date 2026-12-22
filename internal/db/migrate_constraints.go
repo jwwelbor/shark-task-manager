@@ -92,12 +92,20 @@ func migrateTasksStatusConstraintTx(tx *sql.Tx) error {
 		return nil
 	}
 
+	spec, err := statusConstraintTasksRebuildSpecForTx(tx)
+	if err != nil {
+		return err
+	}
 	thSpec, err := taskHistoryRebuildSpecForTx(tx)
 	if err != nil {
 		return err
 	}
+	return swapTasksAndHistoryStatusTx(tx, spec, thSpec)
+}
+
+func swapTasksAndHistoryStatusTx(tx *sql.Tx, spec, thSpec tableRebuildSpec) error {
 	return withStashedViewsTx(tx, func() error {
-		if err := rebuildTableWithoutDrop(tx, statusConstraintTasksRebuildSpec()); err != nil {
+		if err := rebuildTableWithoutDrop(tx, spec); err != nil {
 			return err
 		}
 		if err := rebuildTableWithoutDrop(tx, thSpec); err != nil {
@@ -115,20 +123,20 @@ func migrateTasksStatusConstraintTx(tx *sql.Tx) error {
 
 // migrateEpicsStatusConstraintTx removes status CHECK constraint from epics table.
 func migrateEpicsStatusConstraintTx(tx *sql.Tx) error {
-	hasCustomPath, err := columnExists(tx, "epics", "custom_folder_path")
+	spec, err := statusConstraintEpicsRebuildSpecForTx(tx)
 	if err != nil {
 		return err
 	}
-	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, statusConstraintEpicsRebuildSpec(hasCustomPath))
+	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, spec)
 }
 
 // migrateFeaturesStatusConstraintTx removes status CHECK constraint from features table.
 func migrateFeaturesStatusConstraintTx(tx *sql.Tx) error {
-	hasCustomPath, err := columnExists(tx, "features", "custom_folder_path")
+	spec, err := statusConstraintFeaturesRebuildSpecForTx(tx)
 	if err != nil {
 		return err
 	}
-	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, statusConstraintFeaturesRebuildSpec(hasCustomPath))
+	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, spec)
 }
 
 func fixFeaturesEpicsOldFKTx(tx *sql.Tx) error {
@@ -136,27 +144,26 @@ func fixFeaturesEpicsOldFKTx(tx *sql.Tx) error {
 	if err != nil || !exists {
 		return err
 	}
-	hasCustomPath, err := columnExists(tx, "features", "custom_folder_path")
+	spec, err := statusConstraintFeaturesRebuildSpecForTx(tx)
 	if err != nil {
 		return err
 	}
-	return rebuildTableWithGuardTx(tx, "epics_old", false, statusConstraintFeaturesRebuildSpec(hasCustomPath))
+	return rebuildTableWithGuardTx(tx, "epics_old", false, spec)
 }
 
 func taskHistoryRebuildSpecForTx(tx *sql.Tx) (tableRebuildSpec, error) {
-	hasRej, err := columnExists(tx, "task_history", "rejection_reason")
+	cols, err := readTableColumnSet(tx, "task_history")
 	if err != nil {
-		return tableRebuildSpec{}, fmt.Errorf("inspect task_history.rejection_reason: %w", err)
+		return tableRebuildSpec{}, fmt.Errorf("inspect task_history columns: %w", err)
 	}
-	rejCol := ""
-	indexes := []string{
+	optCols := appendOptionalColDDL(cols, []optionalColSpec{
+		{"forced", "forced BOOLEAN DEFAULT FALSE", ""},
+		{"rejection_reason", "rejection_reason TEXT", `CREATE INDEX IF NOT EXISTS idx_task_history_rejection_reason ON task_history(rejection_reason) WHERE rejection_reason IS NOT NULL;`},
+	})
+	indexes := append([]string{
 		`CREATE INDEX IF NOT EXISTS idx_task_history_task_id ON task_history(task_id);`,
 		`CREATE INDEX IF NOT EXISTS idx_task_history_timestamp ON task_history(timestamp DESC);`,
-	}
-	if hasRej {
-		rejCol = "\n    rejection_reason TEXT,"
-		indexes = append(indexes, `CREATE INDEX IF NOT EXISTS idx_task_history_rejection_reason ON task_history(rejection_reason) WHERE rejection_reason IS NOT NULL;`)
-	}
+	}, optCols.indexes...)
 	return tableRebuildSpec{
 		table:       "task_history",
 		oldTable:    "task_history_old",
@@ -168,8 +175,7 @@ CREATE TABLE task_history (
     old_status TEXT,
     new_status TEXT NOT NULL,
     agent TEXT,
-    notes TEXT,
-    forced BOOLEAN DEFAULT FALSE,` + rejCol + `
+    notes TEXT,` + optCols.ddl + `
     timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
@@ -178,8 +184,66 @@ CREATE TABLE task_history (
 	}, nil
 }
 
-const (
-	modernTasksCreateSQL = `
+type optionalColSpec struct {
+	name  string
+	ddl   string
+	index string
+}
+
+type optionalColResult struct {
+	ddl     string
+	indexes []string
+}
+
+func appendOptionalColDDL(cols map[string]bool, specs []optionalColSpec) optionalColResult {
+	var res optionalColResult
+	for _, s := range specs {
+		if !cols[strings.ToLower(s.name)] {
+			continue
+		}
+		res.ddl += "\n    " + s.ddl + ","
+		if s.index != "" {
+			res.indexes = append(res.indexes, s.index)
+		}
+	}
+	return res
+}
+
+func taskOptionalColSpecs() []optionalColSpec {
+	return []optionalColSpec{
+		{"execution_order", "execution_order INTEGER NULL", ""},
+		{"completed_by", "completed_by TEXT", `CREATE INDEX IF NOT EXISTS idx_tasks_completed_by ON tasks(completed_by);`},
+		{"completion_notes", "completion_notes TEXT", ""},
+		{"files_changed", "files_changed TEXT", ""},
+		{"tests_passed", "tests_passed BOOLEAN DEFAULT 0", ""},
+		{"verification_status", "verification_status TEXT CHECK(verification_status IN ('pending', 'verified', 'needs_rework')) DEFAULT 'pending'", `CREATE INDEX IF NOT EXISTS idx_tasks_verification_status ON tasks(verification_status);`},
+		{"time_spent_minutes", "time_spent_minutes INTEGER", ""},
+		{"context_data", "context_data TEXT", ""},
+		{"slug", "slug TEXT", `CREATE INDEX IF NOT EXISTS idx_tasks_slug ON tasks(slug);`},
+		{"size", "size INTEGER NULL", ""},
+	}
+}
+
+func statusConstraintTasksRebuildSpecForTx(tx *sql.Tx) (tableRebuildSpec, error) {
+	cols, err := readTableColumnSet(tx, "tasks")
+	if err != nil {
+		return tableRebuildSpec{}, fmt.Errorf("inspect tasks columns: %w", err)
+	}
+	opt := appendOptionalColDDL(cols, taskOptionalColSpecs())
+	indexes := append([]string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_key ON tasks(key);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_feature_id ON tasks(feature_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_agent_type ON tasks(agent_type);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_status_priority ON tasks(status, priority);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_file_path ON tasks(file_path);`,
+	}, opt.indexes...)
+	return tableRebuildSpec{
+		table:       "tasks",
+		oldTable:    "tasks_old",
+		dynamicCopy: true,
+		createSQL: `
 CREATE TABLE tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     feature_id INTEGER NOT NULL,
@@ -193,60 +257,36 @@ CREATE TABLE tasks (
     assigned_agent TEXT,
     file_path TEXT,
     blocked_reason TEXT,
-    execution_order INTEGER NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     started_at TIMESTAMP,
     completed_at TIMESTAMP,
     blocked_at TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    completed_by TEXT,
-    completion_notes TEXT,
-    files_changed TEXT,
-    tests_passed BOOLEAN DEFAULT 0,
-    verification_status TEXT CHECK(verification_status IN ('pending', 'verified', 'needs_rework')) DEFAULT 'pending',
-    time_spent_minutes INTEGER,
-    context_data TEXT,
-    slug TEXT,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,` + opt.ddl + `
 
     FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
-);`
-)
-
-func statusConstraintTasksRebuildSpec() tableRebuildSpec {
-	return tableRebuildSpec{
-		table:       "tasks",
-		oldTable:    "tasks_old",
-		createSQL:   modernTasksCreateSQL,
-		dynamicCopy: true,
-		indexes: []string{
-			`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_key ON tasks(key);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_feature_id ON tasks(feature_id);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_agent_type ON tasks(agent_type);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_status_priority ON tasks(status, priority);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_file_path ON tasks(file_path);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_completed_by ON tasks(completed_by);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_verification_status ON tasks(verification_status);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_slug ON tasks(slug);`,
-		},
+);`,
+		indexes:          indexes,
 		dropTriggerSQL:   `DROP TRIGGER IF EXISTS tasks_updated_at;`,
 		createTriggerSQL: tasksUpdatedAtTriggerSQL,
-	}
+	}, nil
 }
 
-func statusConstraintEpicsRebuildSpec(includeCustomFolderPath bool) tableRebuildSpec {
-	customCol := ""
-	indexes := []string{
+func statusConstraintEpicsRebuildSpecForTx(tx *sql.Tx) (tableRebuildSpec, error) {
+	cols, err := readTableColumnSet(tx, "epics")
+	if err != nil {
+		return tableRebuildSpec{}, fmt.Errorf("inspect epics columns: %w", err)
+	}
+	opt := appendOptionalColDDL(cols, []optionalColSpec{
+		{"file_path", "file_path TEXT", `CREATE INDEX IF NOT EXISTS idx_epics_file_path ON epics(file_path);`},
+		{"custom_folder_path", "custom_folder_path TEXT", `CREATE INDEX IF NOT EXISTS idx_epics_custom_folder_path ON epics(custom_folder_path);`},
+		{"slug", "slug TEXT", `CREATE INDEX IF NOT EXISTS idx_epics_slug ON epics(slug);`},
+		{"context_data", "context_data TEXT", ""},
+		{"size", "size INTEGER NULL", ""},
+	})
+	indexes := append([]string{
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_epics_key ON epics(key);`,
 		`CREATE INDEX IF NOT EXISTS idx_epics_status ON epics(status);`,
-		`CREATE INDEX IF NOT EXISTS idx_epics_file_path ON epics(file_path);`,
-		`CREATE INDEX IF NOT EXISTS idx_epics_slug ON epics(slug);`,
-	}
-	if includeCustomFolderPath {
-		customCol = "\n    custom_folder_path TEXT,"
-		indexes = append(indexes, `CREATE INDEX IF NOT EXISTS idx_epics_custom_folder_path ON epics(custom_folder_path);`)
-	}
+	}, opt.indexes...)
 	return tableRebuildSpec{
 		table:       "epics",
 		oldTable:    "epics_old",
@@ -259,9 +299,7 @@ CREATE TABLE epics (
     description TEXT,
     status TEXT NOT NULL,
     priority TEXT NOT NULL CHECK (priority IN ('high', 'medium', 'low')),
-    business_value TEXT CHECK (business_value IN ('high', 'medium', 'low')),
-    file_path TEXT,` + customCol + `
-    slug TEXT,
+    business_value TEXT CHECK (business_value IN ('high', 'medium', 'low')),` + opt.ddl + `
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );`,
@@ -274,22 +312,28 @@ FOR EACH ROW
 BEGIN
     UPDATE epics SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
 END;`,
-	}
+	}, nil
 }
 
-func statusConstraintFeaturesRebuildSpec(includeCustomFolderPath bool) tableRebuildSpec {
-	customCol := ""
-	indexes := []string{
+func statusConstraintFeaturesRebuildSpecForTx(tx *sql.Tx) (tableRebuildSpec, error) {
+	cols, err := readTableColumnSet(tx, "features")
+	if err != nil {
+		return tableRebuildSpec{}, fmt.Errorf("inspect features columns: %w", err)
+	}
+	opt := appendOptionalColDDL(cols, []optionalColSpec{
+		{"execution_order", "execution_order INTEGER NULL", ""},
+		{"file_path", "file_path TEXT", `CREATE INDEX IF NOT EXISTS idx_features_file_path ON features(file_path);`},
+		{"custom_folder_path", "custom_folder_path TEXT", `CREATE INDEX IF NOT EXISTS idx_features_custom_folder_path ON features(custom_folder_path);`},
+		{"slug", "slug TEXT", `CREATE INDEX IF NOT EXISTS idx_features_slug ON features(slug);`},
+		{"status_override", "status_override BOOLEAN DEFAULT 0", `CREATE INDEX IF NOT EXISTS idx_features_status_override ON features(status_override);`},
+		{"context_data", "context_data TEXT", ""},
+		{"size", "size INTEGER NULL", ""},
+	})
+	indexes := append([]string{
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_features_key ON features(key);`,
 		`CREATE INDEX IF NOT EXISTS idx_features_epic_id ON features(epic_id);`,
 		`CREATE INDEX IF NOT EXISTS idx_features_status ON features(status);`,
-		`CREATE INDEX IF NOT EXISTS idx_features_file_path ON features(file_path);`,
-		`CREATE INDEX IF NOT EXISTS idx_features_slug ON features(slug);`,
-	}
-	if includeCustomFolderPath {
-		customCol = "\n    custom_folder_path TEXT,"
-		indexes = append(indexes, `CREATE INDEX IF NOT EXISTS idx_features_custom_folder_path ON features(custom_folder_path);`)
-	}
+	}, opt.indexes...)
 	return tableRebuildSpec{
 		table:       "features",
 		oldTable:    "features_old",
@@ -302,10 +346,7 @@ CREATE TABLE features (
     title TEXT NOT NULL,
     description TEXT,
     status TEXT NOT NULL,
-    progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),
-    execution_order INTEGER NULL,
-    file_path TEXT,` + customCol + `
-    slug TEXT,
+    progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),` + opt.ddl + `
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -320,5 +361,5 @@ FOR EACH ROW
 BEGIN
     UPDATE features SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
 END;`,
-	}
+	}, nil
 }

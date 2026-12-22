@@ -11,14 +11,15 @@ import (
 // tableRebuildSpec describes a SQLite table recreation migration.
 // All identifiers must be compile-time literals.
 type tableRebuildSpec struct {
-	table            string
-	oldTable         string
-	createSQL        string
-	copySQL          string
-	dynamicCopy      bool
-	indexes          []string
-	dropTriggerSQL   string
-	createTriggerSQL string
+	table              string
+	oldTable           string
+	createSQL          string
+	copySQL            string
+	dynamicCopy        bool
+	allowedDroppedCols []string
+	indexes            []string
+	dropTriggerSQL     string
+	createTriggerSQL   string
 }
 
 // MigrateAddExecutionOrder adds execution_order column to features and tasks tables.
@@ -47,62 +48,21 @@ func MigrateAddExecutionOrder(db *sql.DB) error {
 // This allows any string value for agent_type instead of limiting to predefined types.
 func MigrateRemoveAgentTypeConstraint(db *sql.DB) error {
 	return withDisabledFKTx(db, false, func(tx *sql.Tx) error {
-		return rebuildTableInTx(tx, agentTypeTasksRebuildSpec())
+		spec, err := statusConstraintTasksRebuildSpecForTx(tx)
+		if err != nil {
+			return err
+		}
+		return rebuildTableInTx(tx, spec)
 	})
 }
 
-const (
-	agentTypeTasksCreateSQL = `
-CREATE TABLE tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    feature_id INTEGER NOT NULL,
-    key TEXT NOT NULL UNIQUE,
-    title TEXT NOT NULL,
-    description TEXT,
-    status TEXT NOT NULL,
-    agent_type TEXT,
-    priority INTEGER NOT NULL DEFAULT 5 CHECK (priority >= 1 AND priority <= 10),
-    depends_on TEXT,
-    assigned_agent TEXT,
-    file_path TEXT,
-    blocked_reason TEXT,
-    execution_order INTEGER NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    started_at TIMESTAMP,
-    completed_at TIMESTAMP,
-    blocked_at TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
-);`
-	tasksUpdatedAtTriggerSQL = `
+const tasksUpdatedAtTriggerSQL = `
 CREATE TRIGGER IF NOT EXISTS tasks_updated_at
 AFTER UPDATE ON tasks
 FOR EACH ROW
 BEGIN
     UPDATE tasks SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
 END;`
-)
-
-func agentTypeTasksRebuildSpec() tableRebuildSpec {
-	return tableRebuildSpec{
-		table:       "tasks",
-		oldTable:    "tasks_old",
-		createSQL:   agentTypeTasksCreateSQL,
-		dynamicCopy: true,
-		indexes: []string{
-			`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_key ON tasks(key);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_feature_id ON tasks(feature_id);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_agent_type ON tasks(agent_type);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_status_priority ON tasks(status, priority);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority);`,
-			`CREATE INDEX IF NOT EXISTS idx_tasks_file_path ON tasks(file_path);`,
-		},
-		dropTriggerSQL:   `DROP TRIGGER IF EXISTS tasks_updated_at;`,
-		createTriggerSQL: tasksUpdatedAtTriggerSQL,
-	}
-}
 
 func withDisabledFKTx(db *sql.DB, strictRestore bool, fn func(tx *sql.Tx) error) error {
 	ctx := context.Background()
@@ -196,7 +156,38 @@ func resolveTableCopySQL(tx *sql.Tx, spec tableRebuildSpec) (string, error) {
 	if !spec.dynamicCopy && spec.copySQL != "" {
 		return spec.copySQL, nil
 	}
+	if err := verifyNoUnexpectedColumnLoss(tx, spec.oldTable, spec.table, spec.allowedDroppedCols); err != nil {
+		return "", err
+	}
 	return buildIntersectingCopySQL(tx, spec.oldTable, spec.table)
+}
+
+func verifyNoUnexpectedColumnLoss(exec sqlExecutor, srcTable, dstTable string, allowedDropped []string) error {
+	srcCols, err := readTableColumnNames(exec, srcTable)
+	if err != nil {
+		return err
+	}
+	dstCols, err := readTableColumnNames(exec, dstTable)
+	if err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(dstCols)+len(allowedDropped))
+	for _, c := range dstCols {
+		present[strings.ToLower(c)] = true
+	}
+	for _, c := range allowedDropped {
+		present[strings.ToLower(c)] = true
+	}
+	var lost []string
+	for _, c := range srcCols {
+		if !present[strings.ToLower(c)] {
+			lost = append(lost, c)
+		}
+	}
+	if len(lost) > 0 {
+		return fmt.Errorf("rebuild %s would drop column(s): %s", dstTable, strings.Join(lost, ", "))
+	}
+	return nil
 }
 
 func readTableColumnNames(exec sqlExecutor, table string) ([]string, error) {

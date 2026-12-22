@@ -345,7 +345,11 @@ func TestUATGuard_R2_F4_AutoincrementSequenceHighWaterMarkPreserved(t *testing.T
 		require.Equal(t, taskID, prevSeq)
 
 		err = withDisabledFKTx(sqlDB, true, func(tx *sql.Tx) error {
-			return rebuildTableInTx(tx, statusConstraintTasksRebuildSpec())
+			spec, specErr := statusConstraintTasksRebuildSpecForTx(tx)
+			if specErr != nil {
+				return specErr
+			}
+			return rebuildTableInTx(tx, spec)
 		})
 		require.NoError(t, err)
 		var featureID int64

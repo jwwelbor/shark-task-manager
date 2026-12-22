@@ -205,8 +205,12 @@ func migrateIdeasOrderColumnTx(tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	if !hasOrder || hasDisplayOrder {
+	if !hasOrder {
 		return nil
+	}
+	if hasDisplayOrder {
+		_, err := tx.Exec(`UPDATE ideas SET display_order = "order" WHERE display_order IS NULL AND "order" IS NOT NULL`)
+		return err
 	}
 	return rebuildIdeasWithDisplayOrderTx(tx)
 }
@@ -216,6 +220,18 @@ func rebuildIdeasWithDisplayOrder(db *sql.DB) error {
 }
 
 func rebuildIdeasWithDisplayOrderTx(tx *sql.Tx) error {
+	cols, err := readTableColumnSet(tx, "ideas")
+	if err != nil {
+		return err
+	}
+	sizeCol := ""
+	copySizeCol := ""
+	copySizeExpr := ""
+	if cols["size"] {
+		sizeCol = ", size INTEGER NULL"
+		copySizeCol = ", size"
+		copySizeExpr = ", size"
+	}
 	stmts := []namedSQL{
 		{"create ideas_new", `CREATE TABLE ideas_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -227,15 +243,15 @@ func rebuildIdeasWithDisplayOrderTx(tx *sql.Tx) error {
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			converted_to_type TEXT CHECK (converted_to_type IN ('epic', 'feature', 'task')),
-			converted_to_key TEXT, converted_at TIMESTAMP
+			converted_to_key TEXT, converted_at TIMESTAMP` + sizeCol + `
 		)`},
 		{"copy ideas rows", `INSERT INTO ideas_new (
 			id, key, title, description, created_date, priority, display_order,
 			notes, related_docs, dependencies, status, created_at, updated_at,
-			converted_to_type, converted_to_key, converted_at
+			converted_to_type, converted_to_key, converted_at` + copySizeCol + `
 		) SELECT id, key, title, description, created_date, priority, "order",
 			notes, related_docs, dependencies, status, created_at, updated_at,
-			converted_to_type, converted_to_key, converted_at FROM ideas`},
+			converted_to_type, converted_to_key, converted_at` + copySizeExpr + ` FROM ideas`},
 		{"drop old ideas", `DROP TABLE ideas`},
 		{"rename ideas_new", `ALTER TABLE ideas_new RENAME TO ideas`},
 		{"index idx_ideas_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_key ON ideas(key)`},

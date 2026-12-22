@@ -91,23 +91,8 @@ func createPolymorphicTables(exec sqlExecutor) error {
 
 func migrateDocumentDataToPolymorphic(exec sqlExecutor) error {
 	for _, m := range compatDocumentViews {
-		exists, err := tableExists(exec, m.viewName)
-		if err != nil {
+		if err := migrateOneLegacyDocTable(exec, m); err != nil {
 			return err
-		}
-		if !exists {
-			continue
-		}
-		linkExpr := "'general'"
-		if m.viewName == "task_documents" {
-			linkExpr = "COALESCE(link_type, 'general')"
-		}
-		query := fmt.Sprintf(`INSERT OR IGNORE INTO entity_documents (entity_type, entity_id, document_id, link_type, created_at)
-			SELECT '%s', %s, document_id, %s, created_at
-			FROM %s WHERE document_id IN (SELECT id FROM documents)`,
-			m.entityType, m.idColumn, linkExpr, m.viewName)
-		if _, err := exec.Exec(query); err != nil {
-			return fmt.Errorf("failed to migrate %s data: %w", m.viewName, err)
 		}
 	}
 	return nil
@@ -118,15 +103,9 @@ func migrateHistoryDataToPolymorphic(exec sqlExecutor) error {
 	if err != nil || !exists {
 		return err
 	}
-	hasRej, err := columnExists(exec, "task_history", "rejection_reason")
+	forcedExpr, rejExpr, rejNorm, err := taskHistoryColumnExprs(exec)
 	if err != nil {
-		return fmt.Errorf("failed to inspect task_history.rejection_reason: %w", err)
-	}
-	rejExpr := "NULL"
-	rejNorm := "''"
-	if hasRej {
-		rejExpr = "rejection_reason"
-		rejNorm = "COALESCE(rejection_reason, '')"
+		return err
 	}
 	var existingCount int
 	if err := exec.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task'`).Scan(&existingCount); err != nil {
@@ -134,79 +113,25 @@ func migrateHistoryDataToPolymorphic(exec sqlExecutor) error {
 	}
 	if existingCount == 0 {
 		q := fmt.Sprintf(`INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, rejection_reason, changed_at)
-			SELECT 'task', task_id, old_status, new_status, agent, notes, COALESCE(forced, 0), %s, timestamp FROM task_history`, rejExpr)
+			SELECT 'task', task_id, old_status, new_status, agent, notes, %s, %s, timestamp FROM task_history`, forcedExpr, rejExpr)
 		if _, err := exec.Exec(q); err != nil {
 			return fmt.Errorf("failed to copy task_history data: %w", err)
 		}
 		return nil
 	}
-	if _, err := exec.Exec(reconcileRemainingTaskHistorySQL(rejExpr, rejNorm)); err != nil {
+	if _, err := exec.Exec(reconcileRemainingTaskHistorySQL(forcedExpr, rejExpr, rejNorm)); err != nil {
 		return fmt.Errorf("failed to reconcile remaining task_history data: %w", err)
 	}
 	return nil
 }
 
-func reconcileRemainingTaskHistorySQL(rejExpr, rejNorm string) string {
-	return fmt.Sprintf(`WITH th_rows AS (
-		SELECT id, task_id, old_status, new_status, agent, notes, COALESCE(forced, 0) AS forced, %s AS rej_val, timestamp,
-			COALESCE(old_status, '') AS norm_from, COALESCE(CAST(timestamp AS TEXT), '') AS norm_ts,
-			COALESCE(agent, '') AS norm_by, COALESCE(notes, '') AS norm_notes,
-			COALESCE(forced, 0) AS norm_forced, %s AS norm_rej,
-			ROW_NUMBER() OVER (
-				PARTITION BY task_id, COALESCE(old_status, ''), new_status, COALESCE(CAST(timestamp AS TEXT), ''),
-					COALESCE(agent, ''), COALESCE(notes, ''), COALESCE(forced, 0), %s
-				ORDER BY id ASC
-			) AS rn
-		FROM task_history
-	),
-	eh_rows AS (
-		SELECT entity_id, COALESCE(from_status, '') AS norm_from, to_status,
-			COALESCE(CAST(changed_at AS TEXT), '') AS norm_ts, COALESCE(changed_by, '') AS norm_by,
-			COALESCE(notes, '') AS norm_notes, COALESCE(forced, 0) AS norm_forced, %s AS norm_rej,
-			ROW_NUMBER() OVER (
-				PARTITION BY entity_id, COALESCE(from_status, ''), to_status, COALESCE(CAST(changed_at AS TEXT), ''),
-					COALESCE(changed_by, ''), COALESCE(notes, ''), COALESCE(forced, 0), %s
-				ORDER BY id ASC
-			) AS rn
-		FROM entity_history
-		WHERE entity_type = 'task'
-	)
-	INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, rejection_reason, changed_at)
-	SELECT 'task', t.task_id, t.old_status, t.new_status, t.agent, t.notes, t.forced, t.rej_val, t.timestamp
-	FROM th_rows t
-	LEFT JOIN eh_rows e
-		ON e.entity_id = t.task_id AND e.norm_from = t.norm_from AND e.to_status = t.new_status
-	   AND e.norm_ts = t.norm_ts AND e.norm_by = t.norm_by AND e.norm_notes = t.norm_notes
-	   AND e.norm_forced = t.norm_forced AND e.norm_rej = t.norm_rej AND e.rn = t.rn
-	WHERE e.entity_id IS NULL
-	ORDER BY t.id ASC`, rejExpr, rejNorm, rejNorm, rejNorm, rejNorm)
-}
-
 func verifyPolymorphicMigration(exec sqlExecutor) error {
 	for _, m := range compatDocumentViews {
-		if err := verifyDocTableCount(exec, m.viewName, m.entityType); err != nil {
+		if err := verifyDocTableMigration(exec, m); err != nil {
 			return err
 		}
 	}
 	return verifyTaskHistoryCount(exec)
-}
-
-func verifyDocTableCount(exec sqlExecutor, oldTable, entityType string) error {
-	exists, err := tableExists(exec, oldTable)
-	if err != nil || !exists {
-		return err
-	}
-	var oldCount, newCount int
-	if err := exec.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE document_id IN (SELECT id FROM documents)`, oldTable)).Scan(&oldCount); err != nil {
-		return fmt.Errorf("failed to count %s rows: %w", oldTable, err)
-	}
-	if err := exec.QueryRow(`SELECT COUNT(*) FROM entity_documents WHERE entity_type=?`, entityType).Scan(&newCount); err != nil {
-		return fmt.Errorf("failed to count entity_documents rows for %s: %w", entityType, err)
-	}
-	if newCount < oldCount {
-		return fmt.Errorf("verification failed: %s had %d rows, entity_documents has %d for %s", oldTable, oldCount, newCount, entityType)
-	}
-	return nil
 }
 
 func verifyTaskHistoryCount(exec sqlExecutor) error {
@@ -214,15 +139,16 @@ func verifyTaskHistoryCount(exec sqlExecutor) error {
 	if err != nil || !exists {
 		return err
 	}
-	var oldCount, newCount int
-	if err := exec.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&oldCount); err != nil {
-		return fmt.Errorf("failed to count task_history rows: %w", err)
+	forcedExpr, rejExpr, rejNorm, err := taskHistoryColumnExprs(exec)
+	if err != nil {
+		return err
 	}
-	if err := exec.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task'`).Scan(&newCount); err != nil {
-		return fmt.Errorf("failed to count entity_history rows for task: %w", err)
+	var missing int
+	if err := exec.QueryRow(countRemainingTaskHistorySQL(forcedExpr, rejExpr, rejNorm)).Scan(&missing); err != nil {
+		return fmt.Errorf("failed to verify task_history rows: %w", err)
 	}
-	if newCount < oldCount {
-		return fmt.Errorf("verification failed: task_history had %d rows, entity_history has %d for task", oldCount, newCount)
+	if missing > 0 {
+		return fmt.Errorf("verification failed: task_history has %d unmigrated row(s) missing from entity_history", missing)
 	}
 	return nil
 }

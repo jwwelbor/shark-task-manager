@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // MigrateFixFeaturesOldForeignKeys fixes foreign key constraints in tasks and
@@ -108,7 +109,11 @@ func needsWorkSessionsFKFixExec(exec sqlExecutor) (bool, error) {
 
 // fixTasksFeaturesOldFKTx recreates tasks table with correct foreign key.
 func fixTasksFeaturesOldFKTx(tx *sql.Tx) error {
-	return rebuildTableWithGuardTx(tx, "features_old", true, tasksFeaturesOldRebuildSpec())
+	spec, err := statusConstraintTasksRebuildSpecForTx(tx)
+	if err != nil {
+		return err
+	}
+	return rebuildTableWithGuardTx(tx, "features_old", true, spec)
 }
 
 // fixFeatureDocumentsFeaturesOldFKTx recreates feature_documents table with correct foreign key.
@@ -123,7 +128,15 @@ func fixEpicDocumentsEpicsOldFKTx(tx *sql.Tx) error {
 
 // fixTaskDocumentsTasksOldFKTx recreates task_documents table with correct foreign key.
 func fixTaskDocumentsTasksOldFKTx(tx *sql.Tx) error {
-	return rebuildTableWithGuardTx(tx, "tasks_old", false, taskDocumentsRebuildSpec())
+	exists, err := tableExists(tx, "task_documents")
+	if err != nil || !exists {
+		return err
+	}
+	spec, err := taskDocumentsRebuildSpecForTx(tx)
+	if err != nil {
+		return err
+	}
+	return rebuildTableWithGuardTx(tx, "tasks_old", false, spec)
 }
 
 // fixTaskRelationshipsTasksOldFKTx recreates task_relationships table with correct foreign keys.
@@ -134,17 +147,21 @@ func fixTaskRelationshipsTasksOldFKTx(tx *sql.Tx) error {
 // fixTaskNotesTasksOldFKTx fixes the task_notes table's foreign key
 // that incorrectly references "tasks_old" instead of "tasks".
 func fixTaskNotesTasksOldFKTx(tx *sql.Tx) error {
-	return rebuildTableWithGuardTx(tx, "tasks_old", true, taskNotesRebuildSpec())
+	spec, err := taskNotesRebuildSpecForTx(tx)
+	if err != nil {
+		return err
+	}
+	return rebuildTableWithGuardTx(tx, "tasks_old", true, spec)
 }
 
 // fixWorkSessionsTasksOldFKTx fixes the work_sessions table's foreign key
 // that incorrectly references "tasks_old" instead of "tasks".
 func fixWorkSessionsTasksOldFKTx(tx *sql.Tx) error {
-	return rebuildTableWithGuardTx(tx, "tasks_old", true, workSessionsRebuildSpec())
-}
-
-func tasksFeaturesOldRebuildSpec() tableRebuildSpec {
-	return statusConstraintTasksRebuildSpec()
+	spec, err := workSessionsRebuildSpecForTx(tx)
+	if err != nil {
+		return err
+	}
+	return rebuildTableWithGuardTx(tx, "tasks_old", true, spec)
 }
 
 func featureDocumentsRebuildSpec() tableRebuildSpec {
@@ -193,27 +210,34 @@ CREATE TABLE epic_documents (
 	}
 }
 
-func taskDocumentsRebuildSpec() tableRebuildSpec {
+func taskDocumentsRebuildSpecForTx(tx *sql.Tx) (tableRebuildSpec, error) {
+	cols, err := readTableColumnSet(tx, "task_documents")
+	if err != nil {
+		return tableRebuildSpec{}, fmt.Errorf("inspect task_documents columns: %w", err)
+	}
+	opt := appendOptionalColDDL(cols, []optionalColSpec{
+		{"link_type", "link_type TEXT DEFAULT 'general'", `CREATE INDEX IF NOT EXISTS idx_task_documents_link_type ON task_documents(link_type);`},
+	})
+	indexes := append([]string{
+		`CREATE INDEX IF NOT EXISTS idx_task_documents_task_id ON task_documents(task_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_task_documents_document_id ON task_documents(document_id);`,
+	}, opt.indexes...)
 	return tableRebuildSpec{
-		table:    "task_documents",
-		oldTable: "task_documents_old",
+		table:       "task_documents",
+		oldTable:    "task_documents_old",
+		dynamicCopy: true,
 		createSQL: `
 CREATE TABLE task_documents (
     task_id INTEGER NOT NULL,
-    document_id INTEGER NOT NULL,
+    document_id INTEGER NOT NULL,` + opt.ddl + `
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     PRIMARY KEY (task_id, document_id),
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
     FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
 );`,
-		copySQL:     "",
-		dynamicCopy: true,
-		indexes: []string{
-			`CREATE INDEX IF NOT EXISTS idx_task_documents_task_id ON task_documents(task_id);`,
-			`CREATE INDEX IF NOT EXISTS idx_task_documents_document_id ON task_documents(document_id);`,
-		},
-	}
+		indexes: indexes,
+	}, nil
 }
 
 func taskRelationshipsRebuildSpec() tableRebuildSpec {
@@ -252,10 +276,18 @@ CREATE TABLE task_relationships (
 	}
 }
 
-func taskNotesRebuildSpec() tableRebuildSpec {
+func taskNotesRebuildSpecForTx(tx *sql.Tx) (tableRebuildSpec, error) {
+	cols, err := readTableColumnSet(tx, "task_notes")
+	if err != nil {
+		return tableRebuildSpec{}, fmt.Errorf("inspect task_notes columns: %w", err)
+	}
+	opt := appendOptionalColDDL(cols, []optionalColSpec{
+		{"metadata", "metadata TEXT", `CREATE INDEX IF NOT EXISTS idx_task_notes_type_task ON task_notes(note_type, task_id);`},
+	})
 	return tableRebuildSpec{
-		table:    "task_notes",
-		oldTable: "task_notes_old",
+		table:       "task_notes",
+		oldTable:    "task_notes_old",
+		dynamicCopy: true,
 		createSQL: `
 CREATE TABLE task_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -269,18 +301,36 @@ CREATE TABLE task_notes (
         'implementation',
         'testing',
         'future',
-        'question'
+        'question',
+        'rejection'
     )) NOT NULL,
     content TEXT NOT NULL,
-    created_by TEXT,
+    created_by TEXT,` + opt.ddl + `
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );`,
-		dynamicCopy: true,
-	}
+		indexes: opt.indexes,
+	}, nil
 }
 
-func workSessionsRebuildSpec() tableRebuildSpec {
+func workSessionsRebuildSpecForTx(tx *sql.Tx) (tableRebuildSpec, error) {
+	cols, err := readTableColumnSet(tx, "work_sessions")
+	if err != nil {
+		return tableRebuildSpec{}, fmt.Errorf("inspect work_sessions columns: %w", err)
+	}
+	if cols["entity_key"] || cols["entity_type"] || cols["session_id"] {
+		var idxSQL []string
+		for _, s := range workSessionsIndexStatements() {
+			idxSQL = append(idxSQL, s.sql)
+		}
+		return tableRebuildSpec{
+			table:       "work_sessions",
+			oldTable:    "work_sessions_old",
+			dynamicCopy: true,
+			createSQL:   strings.Replace(baselineWorkSessionsTableSQL, "CREATE TABLE IF NOT EXISTS work_sessions", "CREATE TABLE work_sessions", 1),
+			indexes:     idxSQL,
+		}, nil
+	}
 	return tableRebuildSpec{
 		table:    "work_sessions",
 		oldTable: "work_sessions_old",
@@ -298,5 +348,5 @@ CREATE TABLE work_sessions (
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );`,
 		dynamicCopy: true,
-	}
+	}, nil
 }

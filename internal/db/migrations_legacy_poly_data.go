@@ -73,6 +73,141 @@ func migrateChangeCardFKRelationships(exec sqlExecutor) (int64, error) {
 	return total, nil
 }
 
+func verifyPhase4ChangeCardRelationships(exec sqlExecutor) error {
+	cols, err := readTableColumnSet(exec, "change_cards")
+	if err != nil {
+		return err
+	}
+	specs := []struct{ col, toType string }{
+		{"epic_id", "epic"},
+		{"feature_id", "feature"},
+		{"related_task_id", "task"},
+	}
+	for _, s := range specs {
+		if !cols[s.col] {
+			continue
+		}
+		qCol := quoteSQLiteIdent(s.col)
+		var missing int
+		q := fmt.Sprintf(
+			`SELECT COUNT(*) FROM change_cards cc
+			 WHERE cc.%s IS NOT NULL
+			   AND NOT EXISTS (
+				SELECT 1 FROM entity_relationships er
+				WHERE er.from_entity_type = 'change' AND er.from_entity_id = cc.id
+				  AND er.to_entity_type = ? AND er.to_entity_id = cc.%s
+				  AND er.relationship_type = 'related_to'
+			   )`, qCol, qCol,
+		)
+		if err := exec.QueryRow(q, s.toType).Scan(&missing); err != nil {
+			return fmt.Errorf("verify phase 4 change_cards.%s: %w", s.col, err)
+		}
+		if missing > 0 {
+			return fmt.Errorf("phase 4 verification failed: %d change_cards.%s relationship(s) missing", missing, s.col)
+		}
+	}
+	return nil
+}
+
+func verifyPhase2DependsOnRelationships(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "tasks")
+	if err != nil || !exists {
+		return err
+	}
+	var missing int
+	q := `SELECT COUNT(*) FROM tasks t
+		CROSS JOIN json_each(t.depends_on) AS je
+		JOIN tasks dep_t ON dep_t.key = je.value
+		WHERE t.depends_on IS NOT NULL AND TRIM(t.depends_on) != '' AND t.depends_on != '[]' AND t.depends_on != 'null'
+		  AND NOT EXISTS (
+			SELECT 1 FROM entity_relationships er
+			WHERE er.from_entity_type = 'task' AND er.from_entity_id = t.id
+			  AND er.to_entity_type = 'task' AND er.to_entity_id = dep_t.id
+			  AND er.relationship_type = 'depends_on'
+		  )`
+	if err := exec.QueryRow(q).Scan(&missing); err != nil {
+		return fmt.Errorf("verify phase 2 depends_on: %w", err)
+	}
+	if missing > 0 {
+		return fmt.Errorf("phase 2 verification failed: %d depends_on relationship(s) missing", missing)
+	}
+	return nil
+}
+
+func verifyPhase3BugLinkedRelationships(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "bugs")
+	if err != nil || !exists {
+		return err
+	}
+	cols, err := readTableColumnSet(exec, "bugs")
+	if err != nil {
+		return err
+	}
+	if !cols["linked_entity_type"] || !cols["linked_entity_key"] {
+		return nil
+	}
+	var missing int
+	q := `SELECT COUNT(*) FROM (
+		SELECT b.id AS bug_id, b.linked_entity_type AS to_type,
+			CASE b.linked_entity_type WHEN 'epic' THEN e.id WHEN 'feature' THEN f.id WHEN 'task' THEN t.id END AS to_id
+		FROM bugs b
+		LEFT JOIN epics e ON b.linked_entity_type = 'epic' AND e.key = b.linked_entity_key
+		LEFT JOIN features f ON b.linked_entity_type = 'feature' AND f.key = b.linked_entity_key
+		LEFT JOIN tasks t ON b.linked_entity_type = 'task' AND t.key = b.linked_entity_key
+		WHERE b.linked_entity_type IS NOT NULL AND b.linked_entity_key IS NOT NULL
+	) src
+	WHERE src.to_id IS NOT NULL
+	  AND NOT EXISTS (
+		SELECT 1 FROM entity_relationships er
+		WHERE er.from_entity_type = 'bug' AND er.from_entity_id = src.bug_id
+		  AND er.to_entity_type = src.to_type AND er.to_entity_id = src.to_id
+		  AND er.relationship_type = 'related_to'
+	  )`
+	if err := exec.QueryRow(q).Scan(&missing); err != nil {
+		return fmt.Errorf("verify phase 3 bug links: %w", err)
+	}
+	if missing > 0 {
+		return fmt.Errorf("phase 3 verification failed: %d bug linked_entity relationship(s) missing", missing)
+	}
+	return nil
+}
+
+func migratePhase3BugLinkedRelationships(exec sqlExecutor) (int64, error) {
+	exists, err := tableExists(exec, "bugs")
+	if err != nil || !exists {
+		return 0, err
+	}
+	cols, err := readTableColumnSet(exec, "bugs")
+	if err != nil {
+		return 0, err
+	}
+	if !cols["linked_entity_type"] || !cols["linked_entity_key"] {
+		return 0, nil
+	}
+	n, err := execCountIfTableExists(exec, "bugs", "phase 3 (bug linked_entity)",
+		`INSERT OR IGNORE INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type)
+		 SELECT 'bug', b.id, b.linked_entity_type,
+		   CASE b.linked_entity_type WHEN 'epic' THEN e.id WHEN 'feature' THEN f.id WHEN 'task' THEN t.id END,
+		   'related_to'
+		 FROM bugs b
+		 LEFT JOIN epics e ON b.linked_entity_type = 'epic' AND e.key = b.linked_entity_key
+		 LEFT JOIN features f ON b.linked_entity_type = 'feature' AND f.key = b.linked_entity_key
+		 LEFT JOIN tasks t ON b.linked_entity_type = 'task' AND t.key = b.linked_entity_key
+		 WHERE b.linked_entity_type IS NOT NULL AND b.linked_entity_key IS NOT NULL`)
+	if err != nil {
+		return n, err
+	}
+	return n, verifyPhase3BugLinkedRelationships(exec)
+}
+
+func migrateChangeCardFKRelationshipsAndVerify(exec sqlExecutor) (int64, error) {
+	n, err := migrateChangeCardFKRelationships(exec)
+	if err != nil {
+		return n, err
+	}
+	return n, verifyPhase4ChangeCardRelationships(exec)
+}
+
 // migrateDataToEntityRelationshipsWithCounts uses sqlExecutor (the active tx)
 // for every existence check so callers never need MaxOpenConns(0).
 func migrateDataToEntityRelationshipsTx(tx *sql.Tx) error {
@@ -119,24 +254,18 @@ func runEntityRelationshipPhases(exec sqlExecutor, counts map[string]int64) erro
 		`INSERT OR IGNORE INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type)
 		 SELECT 'task', t.id, 'task', dep_t.id, 'depends_on' FROM tasks t
 		 CROSS JOIN json_each(t.depends_on) AS je JOIN tasks dep_t ON dep_t.key = je.value
-		 WHERE t.depends_on IS NOT NULL AND t.depends_on != '[]' AND t.depends_on != 'null'`)
+		 WHERE t.depends_on IS NOT NULL AND TRIM(t.depends_on) != '' AND t.depends_on != '[]' AND t.depends_on != 'null'`)
 	if err != nil {
 		return err
 	}
-	counts["phase3_bug_linked_entity"], err = execCountIfTableExists(exec, "bugs", "phase 3 (bug linked_entity)",
-		`INSERT OR IGNORE INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type)
-		 SELECT 'bug', b.id, b.linked_entity_type,
-		   CASE b.linked_entity_type WHEN 'epic' THEN e.id WHEN 'feature' THEN f.id WHEN 'task' THEN t.id END,
-		   'related_to'
-		 FROM bugs b
-		 LEFT JOIN epics e ON b.linked_entity_type = 'epic' AND e.key = b.linked_entity_key
-		 LEFT JOIN features f ON b.linked_entity_type = 'feature' AND f.key = b.linked_entity_key
-		 LEFT JOIN tasks t ON b.linked_entity_type = 'task' AND t.key = b.linked_entity_key
-		 WHERE b.linked_entity_type IS NOT NULL AND b.linked_entity_key IS NOT NULL`)
+	if err := verifyPhase2DependsOnRelationships(exec); err != nil {
+		return err
+	}
+	counts["phase3_bug_linked_entity"], err = migratePhase3BugLinkedRelationships(exec)
 	if err != nil {
 		return err
 	}
-	counts["phase4_change_card_fks"], err = migrateChangeCardFKRelationships(exec)
+	counts["phase4_change_card_fks"], err = migrateChangeCardFKRelationshipsAndVerify(exec)
 	if err != nil {
 		return err
 	}

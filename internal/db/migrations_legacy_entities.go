@@ -29,6 +29,16 @@ func ensureLegacyBugsTable(exec sqlExecutor) error {
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`})
+	} else {
+		if err := migrateBugsLinkedEntityColumns(exec); err != nil {
+			return err
+		}
+		if err := addColumnsIfMissing(exec, []columnMigrationSpec{
+			{"bugs", "slug", "slug TEXT"},
+			{"bugs", "file_path", "file_path TEXT"},
+		}); err != nil {
+			return err
+		}
 	}
 	stmts = append(stmts,
 		namedSQL{"index idx_bugs_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_bugs_key ON bugs(key)`},
@@ -62,6 +72,11 @@ func ensureLegacyChangeCardsTable(exec sqlExecutor) error {
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`})
+	} else if err := addColumnsIfMissing(exec, []columnMigrationSpec{
+		{"change_cards", "slug", "slug TEXT"},
+		{"change_cards", "file_path", "file_path TEXT"},
+	}); err != nil {
+		return err
 	}
 	stmts = append(stmts, baselineChangeCardsIndexStatements()...)
 	stmts = append(stmts, namedSQL{"trigger change_cards_updated_at", updatedAtTriggerSQL("change_cards")})

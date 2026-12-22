@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -116,8 +117,8 @@ func cleanupPrecreatedTables(db *sql.DB, created []string) {
 		tbl := quoteSQLiteIdent(created[i])
 		var probe int
 		err := db.QueryRow("SELECT 1 FROM " + tbl + " LIMIT 1").Scan(&probe)
-		if err == nil {
-			// Never drop a table populated after precreation.
+		if !errors.Is(err, sql.ErrNoRows) {
+			// Never drop a table populated after precreation or when probe fails transiently.
 			continue
 		}
 		// Best-effort cleanup preserves the primary error returned to the caller.
