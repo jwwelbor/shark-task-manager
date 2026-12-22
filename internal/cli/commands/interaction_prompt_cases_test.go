@@ -355,7 +355,7 @@ var breakdownPhrases = map[string][]string{
 		"like Rider triage",
 		"Create the approved epics",
 		"If the refresh changes the approved delta",
-		"shark create epic \"<title>\" --size=<label> --description=\"<one-sentence outcome>\" --json",
+		"shark create epic \"<title>\" --size=<label> [--tag=<name>] --description=\"<one-sentence outcome>\" --json",
 		"tag_required_for",
 		"D01-vision-statement.md",
 		"shark skill get assessment references/scope.md",
