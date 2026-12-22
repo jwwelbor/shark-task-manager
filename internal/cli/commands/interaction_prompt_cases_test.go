@@ -302,14 +302,16 @@ var walkthroughPhrases = map[string][]string{
 
 var breakdownPhrases = map[string][]string{
 	"rider router": {
-		"/shark-rider breakdown <docs-path> [--output=<docs-path>]",
+		"/shark-rider breakdown [docs-path] [--output=<docs-path>]",
 		"`breakdown`",
 		"`verbs/breakdown.md`",
 		"confirm, create, and verify approved epics in the same interaction",
 		"leave feature decomposition to each epic's Shark workflow",
+		"`vision` was removed",
 	},
 	"static help": {
-		"breakdown <docs-path>",
+		"breakdown [docs-path]",
+		"`vision` was removed",
 		"`breakdown`",
 		"smallest coherent portfolio of charter-ready epics",
 		"existing epics as an optional cross-check",
@@ -317,7 +319,7 @@ var breakdownPhrases = map[string][]string{
 		"stops before feature decomposition",
 	},
 	"procedure": {
-		"/shark-rider breakdown <docs-path> [--output=<docs-path>]",
+		"/shark-rider breakdown [docs-path] [--output=<docs-path>]",
 		"approved epics in the same interaction",
 		"shark list --all --json",
 		"Do not inspect sprint capacity or velocity",
@@ -353,7 +355,13 @@ var breakdownPhrases = map[string][]string{
 		"like Rider triage",
 		"Create the approved epics",
 		"If the refresh changes the approved delta",
-		"shark create epic \"<title>\" --description=\"<one-sentence outcome>\" --json",
+		"shark create epic \"<title>\" --size=<label> [--tag=<name>] --description=\"<one-sentence outcome>\" --json",
+		"tag_required_for",
+		"D01-vision-statement.md",
+		"shark skill get assessment references/scope.md",
+		"create the first epic only, create all of",
+		"## Demoable result",
+		"## Sources",
 		"shark admin validate",
 		"Do not run the new epics",
 	},
