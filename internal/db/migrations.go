@@ -226,6 +226,13 @@ func runMigrationV37WithFKOff(db *sql.DB) error {
 	return runMigrationV37PinnedFKOff(ctx, db)
 }
 
+func restoreForeignKeysOrEvict(ctx context.Context, conn *sql.Conn) {
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
+		// Evict connection so the pool never reuses FK=OFF after a restore failure.
+		_ = conn.Raw(func(_ any) error { return driver.ErrBadConn })
+	}
+}
+
 func runMigrationV37PinnedFKOff(ctx context.Context, db *sql.DB) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -244,7 +251,7 @@ func runMigrationV37PinnedFKOff(ctx context.Context, db *sql.DB) error {
 	fkRestored := false
 	defer func() {
 		if !closed && !fkRestored {
-			_, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`) // best-effort restore on error path
+			restoreForeignKeysOrEvict(ctx, conn)
 		}
 	}()
 
@@ -261,10 +268,7 @@ func runMigrationV37PinnedFKOff(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	fkRestored = true
-	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
-		// Commit already succeeded; evict this connection so the pool never reuses FK=OFF.
-		_ = conn.Raw(func(_ any) error { return driver.ErrBadConn })
-	}
+	restoreForeignKeysOrEvict(ctx, conn)
 	return nil
 }
 

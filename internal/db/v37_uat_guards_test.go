@@ -139,14 +139,15 @@ func assertInvalidChangeCardRollbacksAndRecovers(t *testing.T, sqlDB *sql.DB, fk
 	err := ApplySchemaAndMigrations(sqlDB)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "foreign_key_check")
+	if fkOn {
+		var fkEnabled int
+		require.NoError(t, sqlDB.QueryRow(`PRAGMA foreign_keys`).Scan(&fkEnabled))
+		assert.Equal(t, 1, fkEnabled, "PRAGMA foreign_keys must be restored to ON after rollback")
+	}
 	assertRollbackStatePreserved(t, sqlDB)
 
 	_, err = sqlDB.Exec(`DELETE FROM change_cards WHERE key = 'CC-BAD'`)
 	require.NoError(t, err)
-	if fkOn {
-		_, err = sqlDB.Exec(`PRAGMA foreign_keys = ON`)
-		require.NoError(t, err)
-	}
 	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
 	var maxVer int
 	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&maxVer))
@@ -205,8 +206,7 @@ func checkExactMillisecondWindow(t *testing.T, sqlDB *sql.DB, taskID int64) {
 	exactSecs := []string{"00:00:11", "00:01:03", "00:01:40", "12:15:00", "23:59:59"}
 	for _, sec := range exactSecs {
 		t.Run("exact_2050ms_"+sec, func(t *testing.T) {
-			_, _ = sqlDB.Exec(`DELETE FROM entity_history`)
-			_, _ = sqlDB.Exec(`DELETE FROM task_history`)
+			_, _ = sqlDB.Exec(`DELETE FROM entity_history; DELETE FROM task_history`)
 			thTS := "2026-12-22 " + sec
 			var ehTS string
 			require.NoError(t, sqlDB.QueryRow(`SELECT strftime('%Y-%m-%d %H:%M:%f', ?, '+2.05 seconds') || '+00:00'`, thTS).Scan(&ehTS))
@@ -251,6 +251,37 @@ func checkExactMillisecondWindow(t *testing.T, sqlDB *sql.DB, taskID int64) {
 		seedTH(t, sqlDB, taskID, tc.th)
 		assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
 	})
+	checkSubmsRoundingCases(t, sqlDB, taskID)
+}
+
+func checkSubmsRoundingCases(t *testing.T, sqlDB *sql.DB, taskID int64) {
+	t.Helper()
+	roundingCases := []struct {
+		name string
+		thTS string
+		ehTS string
+	}{
+		{"subms_9999_midnight", "2026-12-22 23:59:58", "2026-12-22 23:59:59.999900000+00:00"},
+		{"subms_9995_non59", "2026-12-22 23:59:10", "2026-12-22 23:59:11.999500000+00:00"},
+		{"subms_9995_pre1970", "1969-12-31 23:59:58", "1969-12-31 23:59:59.999500000+00:00"},
+	}
+	for _, rc := range roundingCases {
+		t.Run(rc.name, func(t *testing.T) {
+			_, _ = sqlDB.Exec(`DELETE FROM entity_history`)
+			_, _ = sqlDB.Exec(`DELETE FROM task_history`)
+			tc := bvaDualWriteCase(rc.name, rc.thTS, rc.ehTS, 0, 1)
+			seedEH(t, sqlDB, taskID, tc.eh)
+			seedTH(t, sqlDB, taskID, tc.th)
+			assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
+			assert.False(t, healthQueryReportsUnmigrated(t, sqlDB))
+		})
+	}
+	t.Run("subms_9999_midnight_ordering", func(t *testing.T) {
+		var earlier, later int64
+		q := `SELECT ` + epochMillisExpr("?") + `, ` + epochMillisExpr("?")
+		require.NoError(t, sqlDB.QueryRow(q, "2026-12-22 23:59:59.999900000+00:00", "2026-12-23 00:00:00.100000000+00:00").Scan(&earlier, &later))
+		assert.Less(t, earlier, later, "23:59:59.9999 must sort strictly before 00:00:00.100")
+	})
 }
 
 func TestUATGuard_F4_ExactIntegerMillisecondWindow(t *testing.T) {
@@ -258,10 +289,25 @@ func TestUATGuard_F4_ExactIntegerMillisecondWindow(t *testing.T) {
 	checkExactMillisecondWindow(t, sqlDB, taskID)
 }
 
-func assertSameColumnDefinitions(t *testing.T, sqlDB *sql.DB, table string, want map[string]string) {
+func assertSameColumnDefinitions(t *testing.T, sqlDB, freshDB *sql.DB, table string) {
 	t.Helper()
-	got := readTableColumnDefs(t, sqlDB, table)
-	assert.Equal(t, want, got, "table %s column definitions differ", table)
+	assert.Equal(t, readTableColumnDefs(t, freshDB, table), readTableColumnDefs(t, sqlDB, table), "table %s column definitions differ", table)
+	assert.Equal(t, readTableFKDefs(t, freshDB, table), readTableFKDefs(t, sqlDB, table), "table %s foreign keys differ", table)
+}
+
+func readTableFKDefs(t *testing.T, sqlDB *sql.DB, table string) []string {
+	t.Helper()
+	rows, err := sqlDB.Query(`SELECT "table", "from", COALESCE("to", ''), on_delete FROM pragma_foreign_key_list('` + table + `') ORDER BY id, seq`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var tbl, from, to, onDel string
+		require.NoError(t, rows.Scan(&tbl, &from, &to, &onDel))
+		out = append(out, tbl+"|"+from+"|"+to+"|"+onDel)
+	}
+	require.NoError(t, rows.Err())
+	return out
 }
 
 func readTableColumnDefs(t *testing.T, sqlDB *sql.DB, table string) map[string]string {
@@ -292,7 +338,7 @@ func assertPredecessorParity(t *testing.T, sqlDB *sql.DB, freshDB *sql.DB, fresh
 		}
 		if k == "table:tasks" && uSQL != fSQL {
 			// Legacy v4 adds context_data before v6 adds completion metadata; compare exact column defs.
-			assertSameColumnDefinitions(t, sqlDB, "tasks", readTableColumnDefs(t, freshDB, "tasks"))
+			assertSameColumnDefinitions(t, sqlDB, freshDB, "tasks")
 			continue
 		}
 		if uSQL != fSQL {

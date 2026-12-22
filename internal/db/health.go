@@ -27,7 +27,7 @@ var schemaHealthKeys = []string{
 //
 // Kept separate from the schema_version read so a transient query/network error
 // is surfaced to the caller rather than conflated with an uninitialized DB.
-const schemaHealthQuery = `
+var schemaHealthQuery = `
 	SELECT 'task_history_exists' AS k, name FROM sqlite_master WHERE type='table' AND name='task_history'
 	UNION ALL
 	SELECT 'rejection_reason_exists', name FROM pragma_table_info('task_history') WHERE name='rejection_reason'

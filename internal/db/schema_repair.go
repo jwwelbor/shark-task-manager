@@ -110,25 +110,41 @@ func repairV37StructureIfNeeded(db *sql.DB, healthAlreadyChecked bool) error {
 			return nil
 		}
 	}
-	if err := execStatements(db, baselineTablesExcept("table entity_search_fts")); err != nil {
-		return fmt.Errorf("repair v37 tables: %w", err)
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin v37 repair transaction: %w", err)
 	}
-	if err := migrateTaskHistoryRejectionReason(db); err != nil {
-		return fmt.Errorf("repair task_history.rejection_reason: %w", err)
+	defer func() { _ = tx.Rollback() }()
+	if err := repairV37StructureTx(tx); err != nil {
+		return err
 	}
-	if err := dropLegacyV36Tables(db); err != nil {
-		return fmt.Errorf("drop legacy tables during v37 repair: %w", err)
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit v37 repair transaction: %w", err)
 	}
-	if err := ensureSearchFTSRebuiltIfMissing(db); err != nil {
-		return fmt.Errorf("repair entity_search_fts: %w", err)
+	return nil
+}
+
+func repairV37StructureTx(tx *sql.Tx) error {
+	steps := []struct {
+		label string
+		fn    func() error
+	}{
+		{"repair v37 tables", func() error {
+			return execStatements(tx, baselineTablesExcept("table entity_search_fts", "table task_history"))
+		}},
+		{"repair task_history", func() error { return ensureTaskHistoryV37(tx) }},
+		{"drop legacy tables during v37 repair", func() error { return dropLegacyV36Tables(tx) }},
+		{"repair entity_search_fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
+		{"repair v37 indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},
+		{"repair v37 views", func() error { return ensureAllV37Views(tx, false) }},
+		{"repair v37 triggers", func() error { return ensureAllV37Triggers(tx) }},
 	}
-	if err := execStatements(db, baselineIndexStatements()); err != nil {
-		return fmt.Errorf("repair v37 indexes: %w", err)
+	for _, s := range steps {
+		if err := s.fn(); err != nil {
+			return fmt.Errorf("%s: %w", s.label, err)
+		}
 	}
-	if err := ensureAllV37Views(db, false); err != nil {
-		return fmt.Errorf("repair v37 views: %w", err)
-	}
-	return ensureAllV37Triggers(db)
+	return nil
 }
 
 var legacyPreQuestionBaseTables = []namedSQL{

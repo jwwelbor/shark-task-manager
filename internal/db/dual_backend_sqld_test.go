@@ -190,6 +190,9 @@ func TestSQLD_TokenRedaction(t *testing.T) {
 	for _, secret := range []string{"secret-jwt-123", "json-bearer-456", "dXNlcjpwYXNz", "standalone-jwt-999", "json-sec", "abc", "standalone-tok-888"} {
 		assert.NotContains(t, out, secret)
 	}
+	assert.Contains(t, out, "Authorization: Bearer [REDACTED]")
+	assert.Contains(t, out, `"token":"[REDACTED]"`)
+	assert.Contains(t, out, "authToken=[REDACTED]")
 	assert.NotContains(t, out, "==[REDACTED]")
 	assert.NotContains(t, out, `"=[REDACTED]"`)
 }

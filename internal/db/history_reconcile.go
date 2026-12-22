@@ -6,10 +6,15 @@ import (
 	"fmt"
 )
 
+func epochMillisExpr(col string) string {
+	return "CAST(round(unixepoch(" + col + ", 'subsec') * 1000.0) AS INTEGER)"
+}
+
 // taskHistoryPairMatchExpr is the single canonical 1-to-1 causal pairing
 // predicate shared by all three CASE branches in UnmatchedTaskHistoryQuery.
-// Uses exact 64-bit integer milliseconds (never float64 julianday subtraction)
-// so exact +2.050s dual-write pairs are always included.
+// Uses exact 64-bit integer milliseconds from a single rounded instant
+// (unixepoch(..., 'subsec') * 1000.0) so exact +2.050s and .9995..999999999
+// UTC/Z/bare dual-write pairs are always classified consistently.
 const taskHistoryPairMatchExpr = `e.changed_at = t.timestamp
 				OR (
 					(e.eh_ms - t.th_ms) BETWEEN 0 AND 2050
@@ -31,7 +36,7 @@ const taskHistoryPairMatchExpr = `e.changed_at = t.timestamp
 // Metadata columns are intentionally omitted from the pairing key because
 // TaskRepository.UpdateStatusIfCurrentTx writes blank metadata to task_history
 // while EntityService populates them on entity_history.
-const UnmatchedTaskHistoryQuery = `WITH RECURSIVE
+var UnmatchedTaskHistoryQuery = `WITH RECURSIVE
 th_ord AS MATERIALIZED (
 	SELECT
 		id AS th_id,
@@ -58,11 +63,7 @@ th_ord AS MATERIALIZED (
 			old_status,
 			new_status,
 			timestamp,
-			CASE
-				WHEN strftime('%s', timestamp) IS NOT NULL THEN
-					CAST(strftime('%s', timestamp) AS INTEGER) * 1000
-					+ CAST(substr(strftime('%f', timestamp), 4, 3) AS INTEGER)
-			END AS th_ms
+			` + epochMillisExpr("timestamp") + ` AS th_ms
 		FROM task_history
 	)
 ),
@@ -95,11 +96,7 @@ eh_ord AS MATERIALIZED (
 			from_status,
 			to_status,
 			changed_at,
-			CASE
-				WHEN strftime('%s', changed_at) IS NOT NULL THEN
-					CAST(strftime('%s', changed_at) AS INTEGER) * 1000
-					+ CAST(substr(strftime('%f', changed_at), 4, 3) AS INTEGER)
-			END AS eh_ms
+			` + epochMillisExpr("changed_at") + ` AS eh_ms
 		FROM entity_history
 		WHERE entity_type = 'task'
 	)
@@ -157,7 +154,7 @@ unmatched_th AS (
 SELECT th_id
 FROM unmatched_th`
 
-const (
+var (
 	hasUnmatchedTaskHistorySQL = `SELECT 1 FROM (` + UnmatchedTaskHistoryQuery + `) LIMIT 1`
 	backfillTaskHistorySQL     = `INSERT INTO entity_history (
 	entity_type,
