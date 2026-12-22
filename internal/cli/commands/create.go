@@ -303,17 +303,23 @@ func init() {
 	createQuestionCmd.Flags().String("description", "", "Question description")
 	createQuestionCmd.Flags().Bool("blocking", false, "Question blocks progress")
 
-	// ======================================================================
-	// Note Create Flags
-	// ======================================================================
+	registerCreateNoteFlags()
+	registerCreateEpicFlags()
+	registerCreateFeatureFlags()
+	registerCreateTaskFlags()
+	registerCreateBugFlags()
+	registerCreateIdeaFlags()
+	registerCreateChangeFlags()
+}
+
+func registerCreateNoteFlags() {
 	createNoteCmd.Flags().String("type", "comment", "Note type: comment, decision, blocker, solution, reference, implementation, testing, future, question")
 	createNoteCmd.Flags().String("session", "", "Require this live claim session at note creation")
 	createNoteCmd.Flags().String("created-by", "", "Author name (optional)")
 	createNoteCmd.Flags().String("metadata", "", "Structured JSON object stored with the note (e.g. review-finding fields: gate, round, severity, defect_class, fingerprint)")
+}
 
-	// ======================================================================
-	// Epic Create Flags
-	// ======================================================================
+func registerCreateEpicFlags() {
 	// Note: epicCreateDescription and epicCreateKey are package-level variables
 	// declared in epic.go and must be bound using StringVar
 	createEpicCmd.Flags().StringVar(&epicCreateDescription, "description", "", "Epic description (optional)")
@@ -334,10 +340,9 @@ func init() {
 		"Tag to apply (repeatable). Tag must be registered; see 'shark tags list'.")
 	// --size must be registered on each unified subcommand; Cobra flags are per-command, not shared via RunE.
 	createEpicCmd.Flags().String("size", "", "Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL")
+}
 
-	// ======================================================================
-	// Feature Create Flags
-	// ======================================================================
+func registerCreateFeatureFlags() {
 	// Note: featureCreateEpic, featureCreateDescription, featureCreateExecutionOrder,
 	// featureCreateKey, featureCreateForce are package-level variables declared in feature.go
 	createFeatureCmd.Flags().StringVar(&featureCreateEpic, "epic", "", "Epic key (e.g., E01) - can also be specified as first positional argument")
@@ -358,10 +363,9 @@ func init() {
 	_ = createFeatureCmd.Flags().MarkHidden("filename")
 	_ = createFeatureCmd.Flags().MarkHidden("path")
 	createFeatureCmd.Flags().String("size", "", "Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL")
+}
 
-	// ======================================================================
-	// Task Create Flags
-	// ======================================================================
+func registerCreateTaskFlags() {
 	// Note: task create reads flags from cmd.Flags() directly, not package-level variables
 	createTaskCmd.Flags().StringP("epic", "e", "", "Epic key (e.g., E07) - can also be specified as first positional argument")
 	createTaskCmd.Flags().StringP("feature", "f", "", "Feature key (e.g., F01) - can also be specified as second positional argument")
@@ -385,10 +389,9 @@ func init() {
 	_ = createTaskCmd.Flags().MarkHidden("filename")
 	_ = createTaskCmd.Flags().MarkHidden("path")
 	createTaskCmd.Flags().String("size", "", "Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL")
+}
 
-	// ======================================================================
-	// Bug Create Flags
-	// ======================================================================
+func registerCreateBugFlags() {
 	createBugCmd.Flags().String("severity", "medium", "Severity: critical, high, medium, low (default: medium)")
 	createBugCmd.Flags().String("description", "", "Bug description (optional)")
 	createBugCmd.Flags().String("linked-type", "", "Linked entity type: epic, feature, or task (optional)")
@@ -396,10 +399,9 @@ func init() {
 	createBugCmd.Flags().StringSlice("tag", nil,
 		"Tag to apply (repeatable). Tag must be registered; see 'shark tags list'.")
 	createBugCmd.Flags().String("size", "", "Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL")
+}
 
-	// ======================================================================
-	// Idea Create Flags
-	// ======================================================================
+func registerCreateIdeaFlags() {
 	createIdeaCmd.Flags().StringVar(&ideaDescription, "description", "", "Idea description (optional)")
 	createIdeaCmd.Flags().IntVar(&ideaPriority, "priority", 0, "Priority (1-10, optional)")
 	createIdeaCmd.Flags().IntVar(&ideaOrder, "order", 0, "Order for sorting (optional)")
@@ -407,12 +409,13 @@ func init() {
 	createIdeaCmd.Flags().StringSliceVar(&ideaRelatedDocs, "related-docs", []string{}, "Related document paths (optional)")
 	createIdeaCmd.Flags().StringSliceVar(&ideaDependencies, "depends-on", []string{}, "Dependent idea keys (optional)")
 	createIdeaCmd.Flags().StringVar(&ideaStatus, "status", "new", "Initial status (new, on_hold, converted, archived)")
-	createIdeaCmd.Flags().StringSlice("tag", nil,
+	// runIdeaCreate reads these package variables, so an unbound flag is ignored.
+	createIdeaCmd.Flags().StringSliceVar(&ideaCreateTags, "tag", nil,
 		"Tag to apply (repeatable). Tag must be registered; see 'shark tags list'.")
+	createIdeaCmd.Flags().StringVar(&ideaCreateSizeFlag, "size", "", "Entity size: 1|2|3|5|8|13 or XS|S|M|L|XL|XXL")
+}
 
-	// ======================================================================
-	// Change-Card Create Flags (applied to both 'change' and 'change-card')
-	// ======================================================================
+func registerCreateChangeFlags() {
 	for _, cmd := range []*cobra.Command{createChangeCmd, createChangeCardCmd} {
 		cmd.Flags().String("description", "", "Change card description (optional)")
 		cmd.Flags().String("justification", "", "Business justification for the change (optional)")
