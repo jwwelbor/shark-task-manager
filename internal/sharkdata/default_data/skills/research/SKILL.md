@@ -38,7 +38,7 @@ Use research workflows:
    - Main orchestrator for the project bootstrap workflow
    - Detects brownfield vs greenfield, routes to correct track, produces `docs/architecture/` foundation
    - Readiness 2 (idea needs refinement): creates only a `tech-stack.md` placeholder; remaining docs generated on reconcile pass after product-design
-   - Use for: Project bootstrapping before `/vision`, after `git clone`, at project start
+   - Use for: Project bootstrapping before product design, after `git clone`, at project start
    - Output: up to 7 files in `docs/architecture/` depending on track and idea readiness (see output contract in workflow)
 
 2. **brownfield-analysis** - `workflows/brownfield-analysis.md`

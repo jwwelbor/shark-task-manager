@@ -21,7 +21,10 @@ of emitting a nested host-level dispatch.
 5. On interruption, leave completed artifacts `[x]`, the active artifact `[~]`,
    and the next required artifact visible. Re-entry resumes from evidence; it
    does not trust a manually changed checkbox or restart completed work.
-6. Return a `CHILD ACTION RESULT` to the bootstrap coordinator with the
+6. When the selected scope is complete and both D01 and D02 exist, name
+   `/shark-rider breakdown` as the next step. It proposes epics from these
+   documents. Do not run it yourself.
+7. Return a `CHILD ACTION RESULT` to the bootstrap coordinator with the
    artifacts, checkpoint state, next missing artifact, and any D04 feedback.
 
 ## D04 stack feedback

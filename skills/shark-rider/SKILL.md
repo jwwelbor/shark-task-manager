@@ -149,8 +149,7 @@ and perform it, using `shark` only for the data reads/writes it calls out.
 
 | Capability | Recipe |
 |-----------|--------|
-| Idea → epic → workflow | `/shark-rider vision "idea"` → follow `shark skill get specification-writing workflows/write-epic.md`; fallback `shark create epic`; then offer `/shark-rider run <epic>` → `verbs/vision.md` |
-| Source document → epic portfolio | `/shark-rider breakdown <docs-path> [--output=<docs-path>]` → derive intrinsic epic scale from outcomes and acceptance, test merges, optionally compare genuine precedents, then propose the exact charter-ready epic delta; confirm, create, and verify approved epics in the same interaction; leave feature decomposition to each epic's Shark workflow → `verbs/breakdown.md` |
+| Product design or source document → epic portfolio | `/shark-rider breakdown [docs-path] [--output=<docs-path>]` → without a path, read D01–D14 in `docs/product/`; derive intrinsic epic scale from outcomes and acceptance, test merges, optionally compare genuine precedents, then propose the exact charter-ready epic delta in delivery order, each epic demoable end to end; confirm, create, and verify approved epics in the same interaction; leave feature decomposition to each epic's Shark workflow → `verbs/breakdown.md` |
 | Progress-driven project setup | `/shark-rider project bootstrap` → prepare Shark, seed progress, coordinate discovery, and integrate architecture → `verbs/project.md` |
 | Product design | `/shark-rider project product-design` → owning action retrieves the `product-design` bundle and checkpoints each artifact → `verbs/product-design.md` |
 | Brownfield analysis | `/shark-rider project brownfield-analysis` → owning action runs the selected analysis depth and checkpoints outputs → `verbs/brownfield-analysis.md` |
@@ -187,7 +186,7 @@ The end-to-end lifecycle (run only the steps you need):
 ```
 /shark-rider project bootstrap          # 1. one-time: architecture docs for a new/brownfield repo
 /shark-rider project product-design             #    optional: product design D01–D14
-/shark-rider vision "one-line idea"     # 2. idea → epic + spec
+/shark-rider breakdown                  # 2. product design (or a docs path) → epics; one idea → triage
 /shark-rider run <epic-key>             # 3. drive it: refinement → features → tasks → review
 /shark-rider triage "found a bug"       #    anytime: capture & classify discovered work
 /shark-rider deep-review high           # 4. pre-merge quality gate on the diff
@@ -216,13 +215,17 @@ command. It may auto-advance cascade-complete parents or agentless
 3. Otherwise (a bare entity key, a CLI subcommand like `status`/`list`/`get`, or
    NL prose) → `Read verbs/query.md` with the **full** argument string.
 
-Recognized verbs: `project`, `project-init`, `product-design`, `vision`, `breakdown`, `run`, `plan`, `triage`, `demo`, `walkthrough`,
+Recognized verbs: `project`, `project-init`, `product-design`, `breakdown`, `run`, `plan`, `triage`, `demo`, `walkthrough`,
 `deep-review` (= `comprehensive-review` / `pr-review`), `brownfield-analysis`,
 `viewer`, `consult`, `consult-agent`, `workflow`, `plan-sprint`, `run-sprint`,
 `run-agent-team`, `run-sprint-team`,
 `retro-sprint`, `sync` (explicit user invocation only), `update-docs`, `amend`,
 `revalidate`, `help`. Everything else (including `status` / `list` / `get`)
 falls through to `query`. `/shark-rider run` and `/run` both route to `verbs/run.md`.
+
+`vision` was removed. If the user types it, do not run a query: point to
+`/shark-rider triage "idea"` for one idea, or `/shark-rider breakdown` for product
+design or a source document, and stop.
 
 ## Content bundle retrieval (used by owning Rider actions)
 
