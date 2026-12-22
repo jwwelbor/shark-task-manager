@@ -45,7 +45,7 @@ Based on what needs validation, invoke the appropriate workflow:
 ### Task Readiness Validation
 **When**: Validating tasks are complete and ready for implementation
 **Invoke**: `workflows/validate-tasks.md`
-**Inputs**: `task_specs` (`{task_id, spec_path, ac_list, depends_on, assigned_agent, estimated_time}`), `feature_prd_path`, `design_doc_paths`, `interaction_map_path` (optional), `tasks_index_path`
+**Inputs**: `task_specs` (`{task_id, spec_path, ac_list, depends_on, assigned_agent, size}`), `feature_prd_path`, `design_doc_paths`, `interaction_map_path` (optional), `tasks_index_path`
 **Output**: `validation_report`, `blockers`/`warnings` (`{task_id, issue_type, description}`), `dependency_graph`, `integration_coverage`, `verdict` (`READY | READY_WITH_WARNINGS | NOT_READY`)
 **Use case**: Verify tasks are properly structured and sequenced
 

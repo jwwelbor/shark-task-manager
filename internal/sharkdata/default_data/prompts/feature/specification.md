@@ -5,7 +5,9 @@
 
 Write specification for feature {{.id}}: "{{.title}}".
 
-Check for existing spec.md in feature directory. If spec exists meeting exit gate criteria, advance immediately.
+Check for existing spec.md in feature directory. If spec exists meeting exit gate criteria, advance immediately unless the re-entry check below says otherwise.
+
+{{template "_reentry_check" .}}
 
 ---
 

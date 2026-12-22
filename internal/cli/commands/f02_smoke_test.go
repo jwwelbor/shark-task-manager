@@ -97,7 +97,7 @@ func TestF02_AC2_RenderedPromptInlinesSkillContent(t *testing.T) {
 	require.NoError(t, err)
 
 	// The selected assessment workflow has a stable H1 that proves it was inlined.
-	assert.Contains(t, out, "# Workflow: Complexity Triage",
+	assert.Contains(t, out, "# Work-Item Scope",
 		"AC2: rendered prompt must contain inlined workflow body via {{include:}}")
 
 	// Confirm the path-reference idiom is absent (no LOAD: prefix or raw path).

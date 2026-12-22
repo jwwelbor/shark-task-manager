@@ -5,7 +5,9 @@
 
 Create test plan for feature {{.id}}: "{{.title}}".
 
-Check for existing test-plan.md in feature directory. If test plan exists meeting exit gate criteria, advance immediately.
+Check for existing test-plan.md in feature directory. If test plan exists meeting exit gate criteria, advance immediately unless the re-entry check below says otherwise.
+
+{{template "_reentry_check" .}}
 
 ---
 

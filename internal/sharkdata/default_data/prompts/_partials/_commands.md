@@ -16,7 +16,7 @@
 
 {{/* ===== Create Commands =====
      The base forms emit the prefix; callers append `"<title>" --size=<S> [other flags]`.
-     Size scale: 1|2|3|5|8|13 (or XS|S|M|L|XL|XXL). See partials/_sizing.tmpl.
+     The size scale is in skills/assessment/references/work-item-sizing.md.
 */}}
 {{define "create_feature"}}shark create feature {{.id}}{{end}}
 {{define "create_feature_epic"}}shark create feature {{.epic_id}}{{end}}

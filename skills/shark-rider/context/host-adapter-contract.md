@@ -51,7 +51,7 @@ The parent owns the lease for the entire worker lifecycle (claim -> supervisor h
 
 ## `result_contract`-gated dispatch
 
-- **`legacy`:** parse `RECOMMENDED OUTCOME:` / `PARENT NOTE:` / `COMPLEXITY NOTE:` and run `shark status advance`.
+- **`legacy`:** parse `RECOMMENDED OUTCOME:` / `PARENT NOTE:` and run `shark status advance`.
 - **`gate_result_v1`:** write the raw `kind: final` envelope to a file and invoke:
   `shark run <entity-key> --apply-result <path> --run-id <run-id> --session <session-id>`
   It validates against `outcome_roles`, persists notes/kickbacks/transition atomically, and releases the lease automatically when `to_status` is terminal (call `shark release` afterward either way; release is idempotent).

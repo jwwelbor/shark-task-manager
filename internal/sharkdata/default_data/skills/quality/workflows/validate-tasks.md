@@ -1,6 +1,6 @@
 ---
 inputs:
-  - task_specs: list of {task_id, spec_path, ac_list, depends_on, assigned_agent, estimated_time}
+  - task_specs: list of {task_id, spec_path, ac_list, depends_on, assigned_agent, size}
   - feature_prd_path: absolute path to the parent feature PRD markdown (used for design-doc reference checks)
   - design_doc_paths: list of absolute paths to design docs that tasks may reference
   - interaction_map_path: absolute path to parent `<epic-id>-interaction-map.md` if present
@@ -12,7 +12,7 @@ outputs:
   - warnings: list of {task_id, issue_type, description}
   - dependency_graph: list of {task_id, depends_on, valid: bool, cycle_detected: bool}
   - integration_coverage: list of {contract_id, producer_task, consumer_tasks, shape_source, contract_test_pointer, status}
-  - total_estimated_time_hours: number
+  - size_distribution: map of size (XS-XXL, or unsized) to task count
   - verdict: READY | READY_WITH_WARNINGS | NOT_READY
 ---
 
@@ -40,7 +40,10 @@ For each task spec, verify YAML frontmatter and required sections. See `../conte
 - created (YYYY-MM-DD)
 - assigned_agent (valid agent name)
 - dependencies (list or empty)
-- estimated_time (hours)
+
+**Size** comes from the project record, not frontmatter. An unsized task, or one
+that the split policy in `skills/assessment/references/work-item-sizing.md` says to
+split first, is a blocker. A missing reason that the policy asks for is a warning.
 
 **Required sections**:
 - Goal (1-2 sentences)
@@ -145,7 +148,7 @@ Write a validation report to `validation_report_path` with:
 - Detailed validation results for each task
 - Issues summary (errors and warnings)
 - Readiness assessment
-- Total estimated time (sum of `estimated_time` over `task_specs`)
+- Size distribution over `task_specs`
 - Next steps
 
 ### Step 6: Decide Verdict

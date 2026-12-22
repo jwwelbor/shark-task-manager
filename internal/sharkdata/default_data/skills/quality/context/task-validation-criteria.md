@@ -13,7 +13,6 @@ feature: /docs/plan/{epic}/{feature}  # Absolute path
 created: YYYY-MM-DD
 assigned_agent: developer | devops | architect | qa
 dependencies: [list-of-task-files.md] | []  # Other task files in /docs/tasks/
-estimated_time: X hours  # Typically 2-12 hours
 ---
 ```
 
@@ -23,7 +22,7 @@ estimated_time: X hours  # Typically 2-12 hours
 - [ ] Feature path is valid absolute path
 - [ ] Assigned agent is valid agent name
 - [ ] Dependencies list is valid (files exist in /docs/tasks/ or empty list)
-- [ ] Estimated time is reasonable (2-12 hours typical)
+- [ ] Size is set in the project record: it follows the split policy in `skills/assessment/references/work-item-sizing.md`
 
 ## Required Sections
 

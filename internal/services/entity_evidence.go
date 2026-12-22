@@ -19,29 +19,50 @@ import (
 )
 
 func (s *EntityService) validateTransitionEvidence(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, fromStatus, targetStatus string, opts TransitionOptions) error {
-	return s.validateTransitionEvidenceWithTx(ctx, nil, entityType, key, entity, fromStatus, targetStatus, opts)
+	_, err := s.validateTransitionEvidenceWithTx(ctx, nil, entityType, key, entity, fromStatus, targetStatus, opts)
+	return err
 }
 
-func (s *EntityService) validateTransitionEvidenceWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, key string, entity models.Entity, fromStatus, targetStatus string, opts TransitionOptions) error {
+// validateTransitionEvidenceWithTx also returns the complexity tier that a
+// feature's validated report decides, or "" when the transition decides none.
+func (s *EntityService) validateTransitionEvidenceWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, key string, entity models.Entity, fromStatus, targetStatus string, opts TransitionOptions) (string, error) {
 	if opts.Force {
-		return nil
+		return "", nil
 	}
 	if entityType == models.EntityTypeBug {
 		if err := config.ValidateBugEvidenceRoutes(s.workflowSvc.GetWorkflow()); err != nil {
-			return fmt.Errorf("invalid bug workflow: %w", err)
+			return "", fmt.Errorf("invalid bug workflow: %w", err)
 		}
 	}
 	source, opts, err := s.evidenceSource(ctx, tx, entityType, key, entity, fromStatus, targetStatus, opts)
 	if err != nil || source == "" {
-		return err
+		return "", err
 	}
 	if entityType == models.EntityTypeBug && !opts.GateAdmissionVerified && s.requiresBugGateAdmission(source, targetStatus) {
-		return fmt.Errorf("cannot advance bug %s from %s: a validated gate result is required; use shark run to submit it", key, source)
+		return "", fmt.Errorf("cannot advance bug %s from %s: a validated gate result is required; use shark run to submit it", key, source)
 	}
-	if s.transitionNeedsReport(source, targetStatus, opts) {
-		return wrapResearchTransition(s.validateResearchTransition(ctx, entityType, key, entity, fromStatus, opts))
+	if !s.transitionNeedsReport(source, targetStatus, opts) {
+		return "", nil
 	}
-	return nil
+	tier, err := s.validateResearchExit(ctx, entityType, key, entity, fromStatus, source, targetStatus, opts)
+	return tier, wrapResearchTransition(err)
+}
+
+// validateResearchExit validates the report, then the tier the exit implies.
+func (s *EntityService) validateResearchExit(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, fromStatus, source, targetStatus string, opts TransitionOptions) (string, error) {
+	rigor, err := s.validateResearchTransition(ctx, entityType, key, entity, fromStatus, opts)
+	if err != nil || opts.reviewRework {
+		return "", err
+	}
+	tier, err := s.tierForExit(entityType, source, targetStatus, rigor)
+	if err != nil {
+		return "", rejectResearch(ctx, entityType, key, entity, err)
+	}
+	return tier, nil
+}
+
+func rejectResearch(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, cause error) error {
+	return markResearchRejection(ctx, entity, cause, fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, cause))
 }
 
 func (s *EntityService) verifyResearchSelection(entityType models.EntityType, currentStatus string, opts TransitionOptions) error {
@@ -54,9 +75,9 @@ func (s *EntityService) verifyResearchSelection(entityType models.EntityType, cu
 	return nil
 }
 
-func (s *EntityService) validateResearchTransition(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, currentStatus string, opts TransitionOptions) error {
+func (s *EntityService) validateResearchTransition(ctx context.Context, entityType models.EntityType, key string, entity models.Entity, currentStatus string, opts TransitionOptions) (string, error) {
 	if err := s.verifyResearchSelection(entityType, currentStatus, opts); err != nil {
-		return fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
+		return "", fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
 	}
 	root := s.workflowSvc.ProjectRoot()
 	artifactRoot := root
@@ -65,19 +86,19 @@ func (s *EntityService) validateResearchTransition(ctx context.Context, entityTy
 	} else if entityType == models.EntityTypeBug && opts.ResearchArtifactRoot != "" {
 		paths, err := research.ArtifactPaths(opts.ResearchArtifactRoot, entity)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if _, err := os.Stat(paths.Report); err == nil {
 			artifactRoot = opts.ResearchArtifactRoot
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("inspect worker research report: %w", err)
+			return "", fmt.Errorf("inspect worker research report: %w", err)
 		}
 	}
-	if err := research.ValidateEntityAtContext(ctx, root, artifactRoot, entity); err != nil {
-		rejection := fmt.Errorf("cannot advance %s %s from research: %w", entityType, key, err)
-		return markResearchRejection(ctx, entity, err, rejection)
+	rigor, err := research.ValidatedRigor(ctx, root, artifactRoot, entity)
+	if err != nil {
+		return "", rejectResearch(ctx, entityType, key, entity, err)
 	}
-	return nil
+	return rigor, nil
 }
 
 func (s *EntityService) requiresBugGateAdmission(fromStatus, targetStatus string) bool {

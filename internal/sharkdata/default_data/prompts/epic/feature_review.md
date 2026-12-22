@@ -3,7 +3,7 @@ Review features for epic {{.id}}: "{{.title}}".
 {{template "_durable_sources" .}}
 
 Review round rules (check existing report at {{.review_base}}{{.id}}-feature-review.md and `[feature_review]` review / `gate: feature_review` `review-finding` notes on {{.id}} first):
-- **Round 1** (no prior `[feature_review]` `review` note, no `review-finding` note with `gate: feature_review`, and no prior `FAIL` report at {{.review_base}}{{.id}}-feature-review.md): if a report already records `PASS` for unmodified artifacts, advance immediately; otherwise execute the full checklist below.
+- **Round 1** (no prior `[feature_review]` `review` note, no `review-finding` note with `gate: feature_review`, and no prior `FAIL` report at {{.review_base}}{{.id}}-feature-review.md): if a report already records `PASS` for unmodified artifacts and no later rejection, requirement or decision note exists, advance immediately; otherwise execute the full checklist below.
 - **Round 2+ Re-Review Funnel** (any prior `[feature_review]` `review` note, `review-finding` note with `gate: feature_review`, or prior `FAIL` report at {{.review_base}}{{.id}}-feature-review.md exists): do NOT auto-fail because a prior `FAIL` report exists; overwrite {{.review_base}}{{.id}}-feature-review.md after verifying closure of every prior open finding, inspecting only modified sections/files and their direct `I-##` / `X-##` / `CONTRACT-###` counterparts, and carrying forward previously verified unchanged items without inventing new blocking findings on untouched sections unless directly invalidated by rework or a hard code/schema contract contradiction.
 
 ---

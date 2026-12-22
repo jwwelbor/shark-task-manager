@@ -156,6 +156,15 @@ func (a *entityAdapter[PT, S]) UpdateContextData(ctx context.Context, id int64, 
 	return nil
 }
 
+// UpdateContextDataTx writes context_data inside tx when the repository can.
+func (a *entityAdapter[PT, S]) UpdateContextDataTx(ctx context.Context, tx *sql.Tx, id int64, data *string) error {
+	writer, ok := a.repo.(contextTxWriter)
+	if !ok {
+		return fmt.Errorf("%sRepositoryAdapter.UpdateContextDataTx: repository does not support transactional context data", a.kind)
+	}
+	return writer.UpdateContextDataTx(ctx, tx, id, data)
+}
+
 type entityTxReader[PT models.Entity] interface {
 	GetByKeyTx(ctx context.Context, tx *sql.Tx, key string) (PT, error)
 	GetByIDTx(ctx context.Context, tx *sql.Tx, id int64) (PT, error)

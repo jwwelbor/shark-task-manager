@@ -5,7 +5,9 @@
 
 Design architecture for epic {{.id}}: "{{.title}}".
 
-Check for existing architecture docs and UAT plan in epic directory. If both exist and meet exit gate criteria, advance immediately.
+Check for existing architecture docs and UAT plan in epic directory. If both exist and meet exit gate criteria, advance immediately unless the re-entry check below says otherwise.
+
+{{template "_reentry_check" .}}
 
 ---
 

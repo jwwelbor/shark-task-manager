@@ -56,7 +56,7 @@ func TestB103_SelectedCheckoutInfrastructureErrorsRemainUnmarked(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		svc := NewEntityService(workflow.NewService(f.parent)).ForLevel(workflow.LevelFeature)
-		err := svc.validateResearchTransition(ctx, models.EntityTypeFeature, f.feature.Key, f.feature, "research", TransitionOptions{ResearchRoot: f.wt})
+		_, err := svc.validateResearchTransition(ctx, models.EntityTypeFeature, f.feature.Key, f.feature, "research", TransitionOptions{ResearchRoot: f.wt})
 		require.ErrorIs(t, err, context.Canceled)
 		var rejected *TransitionRejectedError
 		require.False(t, errors.As(err, &rejected))

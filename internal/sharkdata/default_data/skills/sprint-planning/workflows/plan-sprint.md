@@ -313,10 +313,10 @@ Apply these checks in every planning session, interactive or auto:
   "Capacity utilization" — an entity with no `size` silently drops out of the
   capacity math and inflates the readiness score misleadingly. Before
   reporting readiness, check `unsized_entities` in the readiness response and
-  size every one of them with `shark update <key> --size N` (fibonacci: 1,
-  2, 3, 5, 8, 13) using the same judgment you'd apply to any other estimate —
-  read the entity, compare it to already-sized siblings in the same
-  feature/theme, don't leave it as a TODO for later. Note: tech-debt entities
+  size every one of them with `shark update <key> --size N`, using the
+  scale in `skills/assessment/references/work-item-sizing.md` — read the
+  entity, compare it to already-sized siblings in the same feature/theme,
+  don't leave it as a TODO for later. Note: tech-debt entities
   may already carry a t-shirt `effort_estimate` (XS–XXL) in their doc
   frontmatter — that is a *different* field from sprint `size` and does not
   substitute for it; both can coexist.

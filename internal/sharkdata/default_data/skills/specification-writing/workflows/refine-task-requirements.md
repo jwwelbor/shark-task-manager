@@ -362,7 +362,6 @@ instead. Do not treat the absence of `TBD` text as decision closure.
 
 **This workflow is for task-level refinement**, not creating new features from scratch.
 
-- For a **new feature**, use `write-feature-prd.md`.
 - For a **new epic**, use `write-epic.md`.
 
 This workflow is specifically for when a **task** needs requirements or technical design work.
