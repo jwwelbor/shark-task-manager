@@ -42,12 +42,17 @@ func TestB117C01ForcedAutomaticParkingUsesOrigin(t *testing.T) {
 func b117SetParkingHistory(t *testing.T, p *b091Project, key, disposition string) {
 	t.Helper()
 	const predicate = " WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key=?)"
+	const taskPredicate = " WHERE task_id=(SELECT id FROM tasks WHERE key=?)"
 	switch disposition {
 	case "missing":
 		_, err := p.database().Exec("DELETE FROM entity_history"+predicate, key)
 		require.NoError(t, err)
+		_, err = p.database().Exec("DELETE FROM task_history"+taskPredicate, key)
+		require.NoError(t, err)
 	case "invalid":
 		_, err := p.database().Exec("UPDATE entity_history SET from_status='unknown-source'"+predicate, key)
+		require.NoError(t, err)
+		_, err = p.database().Exec("UPDATE task_history SET old_status='unknown-source'"+taskPredicate, key)
 		require.NoError(t, err)
 	}
 }

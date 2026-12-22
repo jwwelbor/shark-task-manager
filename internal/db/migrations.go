@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -207,56 +208,77 @@ func runVersionedMigrationsUpTo(db *sql.DB, currentVersion, maxVersion int) erro
 	return nil
 }
 
-// runMigrationV37WithFKOff runs migrateV37 inside a transaction on a pinned
-// connection. If PRAGMA foreign_keys is enabled, it disables foreign keys
-// outside the transaction (restoring them afterward) so legacy tables with FKs
-// referencing change_cards cannot block the rebuild, then verifies
+// runMigrationV37WithFKOff runs migrateV37 inside a transaction. It checks
+// PRAGMA foreign_keys on *sql.DB before pinning a *sql.Conn so stateless HTTP
+// drivers (libsql-client-go Hrana v2) do not close a pinned stream prior to
+// BEGIN. When foreign keys are enabled, it disables them outside the
+// transaction on a pinned connection, restores them afterward, and verifies
 // PRAGMA foreign_key_check after commit.
 func runMigrationV37WithFKOff(db *sql.DB) error {
 	ctx := context.Background()
+	if !readForeignKeysEnabledDB(ctx, db) {
+		return execMigrateV37DBTx(ctx, db)
+	}
+	return runMigrationV37PinnedFKOff(ctx, db)
+}
+
+func runMigrationV37PinnedFKOff(ctx context.Context, db *sql.DB) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire connection for v37 migration: %w", err)
 	}
-	defer func() { _ = conn.Close() }()
-
-	fkWasOn := readForeignKeysEnabled(ctx, conn)
-	if fkWasOn {
-		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
-			return fmt.Errorf("disable foreign_keys for v37 rebuild: %w", err)
+	closed := false
+	defer func() {
+		if !closed {
+			_ = conn.Close()
 		}
-		defer func() {
-			_, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
-		}()
-	}
+	}()
 
-	if err := execMigrateV37ConnTx(ctx, conn); err != nil {
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("disable foreign_keys for v37 rebuild: %w", err)
+	}
+	defer func() {
+		if !closed {
+			_, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if errors.Is(err, sql.ErrConnDone) {
+		closed = true
+		_ = conn.Close()
+		return withDisabledFKTx(db, true, migrateV37)
+	}
+	if err != nil {
+		return fmt.Errorf("begin v37 migration transaction: %w", err)
+	}
+	if err := execMigrateV37AndCommit(tx); err != nil {
 		return err
 	}
-	if fkWasOn {
-		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
-			return fmt.Errorf("restore foreign_keys after v37 rebuild: %w", err)
-		}
-		return verifyForeignKeyCheckClean(ctx, conn)
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
+		return fmt.Errorf("restore foreign_keys after v37 rebuild: %w", err)
 	}
-	return nil
+	return verifyForeignKeyCheckClean(ctx, conn)
 }
 
-func readForeignKeysEnabled(ctx context.Context, conn *sql.Conn) bool {
+func readForeignKeysEnabledDB(ctx context.Context, db *sql.DB) bool {
 	var enabled int
-	if err := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&enabled); err != nil {
+	if err := db.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&enabled); err != nil {
 		return false
 	}
 	return enabled == 1
 }
 
-func execMigrateV37ConnTx(ctx context.Context, conn *sql.Conn) error {
-	tx, err := conn.BeginTx(ctx, nil)
+func execMigrateV37DBTx(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin v37 migration transaction: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	return execMigrateV37AndCommit(tx)
+}
 
+func execMigrateV37AndCommit(tx *sql.Tx) error {
+	defer func() { _ = tx.Rollback() }()
 	if err := migrateV37(tx); err != nil {
 		return err
 	}

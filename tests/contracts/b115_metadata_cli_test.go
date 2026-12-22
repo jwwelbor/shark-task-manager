@@ -14,6 +14,7 @@ import (
 func TestB115UpdateCommandsEmitPersistedLifecycleFields(t *testing.T) {
 	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
 	c.success(t, "task", "create", "E01", "F01", "Fixture")
+	c.success(t, "get", "T-E01-F01-001")
 	db, err := sql.Open("sqlite", c.dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
