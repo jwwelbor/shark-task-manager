@@ -20,11 +20,48 @@ var knownRetiredColumnsByTable = map[string][]string{
 	},
 }
 
-// ensureAllBaselineTableShapesV37Tx converges every non-FTS table in
+// v37RepairAllowedMissingTables enumerates baseline tables that warm structural
+// repair on an already-initialized v37 DB may recreate when absent (preserving
+// partial-table repair tests). All other missing baseline tables fail closed
+// rather than fabricating empty replacements that hide prior data.
+var v37RepairAllowedMissingTables = map[string]bool{
+	"task_history":               true,
+	"entity_history":             true,
+	"tasks":                      true,
+	"advance_guard_consumptions": true,
+}
+
+func countExistingNonFTSBaselineTablesTx(tx *sql.Tx) (int, error) {
+	count := 0
+	for _, stmt := range baselineTableStatements() {
+		if stmt.name == "table entity_search_fts" {
+			continue
+		}
+		tbl := strings.TrimPrefix(stmt.name, "table ")
+		exists, err := tableExists(tx, tbl)
+		if err != nil {
+			return 0, fmt.Errorf("check %s existence: %w", tbl, err)
+		}
+		if exists {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// ensureBaselineTableShapesV37Tx converges every non-FTS table in
 // baselineTableStatements() to canonical Schema v37 DDL in dependency order.
-// Already-canonical tables are skipped with zero rebuilds; unknown extra
-// columns fail closed before any source table is dropped.
-func createMissingBaselineTablesTx(tx *sql.Tx) error {
+// When allowCreateAllMissing is false on an initialized DB (>2 existing baseline
+// tables), missing tables outside v37RepairAllowedMissingTables fail closed.
+func createMissingBaselineTablesTx(tx *sql.Tx, allowCreateAllMissing bool) error {
+	enforceAllowList := !allowCreateAllMissing
+	if enforceAllowList {
+		existing, err := countExistingNonFTSBaselineTablesTx(tx)
+		if err != nil {
+			return err
+		}
+		enforceAllowList = existing > 2
+	}
 	for _, stmt := range baselineTableStatements() {
 		if stmt.name == "table entity_search_fts" {
 			continue
@@ -34,19 +71,23 @@ func createMissingBaselineTablesTx(tx *sql.Tx) error {
 		if err != nil {
 			return fmt.Errorf("read %s schema: %w", tbl, err)
 		}
-		if liveSQL == "" {
-			if _, err := tx.Exec(stmt.sql); err != nil {
-				return fmt.Errorf("create baseline %s: %w", tbl, err)
-			}
+		if liveSQL != "" {
+			continue
+		}
+		if enforceAllowList && !v37RepairAllowedMissingTables[tbl] {
+			return fmt.Errorf("refusing to fabricate empty replacement for missing v37 baseline table %s", tbl)
+		}
+		if _, err := tx.Exec(stmt.sql); err != nil {
+			return fmt.Errorf("create baseline %s: %w", tbl, err)
 		}
 	}
 	return nil
 }
 
-func ensureAllBaselineTableShapesV37Tx(tx *sql.Tx) error {
-	// Pass 1: create all missing non-FTS baseline tables before any table swap
+func ensureBaselineTableShapesV37Tx(tx *sql.Tx, allowCreateAllMissing bool) error {
+	// Pass 1: create allowed missing non-FTS baseline tables before any table swap
 	// so cross-table triggers referencing another missing table cannot break rename.
-	if err := createMissingBaselineTablesTx(tx); err != nil {
+	if err := createMissingBaselineTablesTx(tx, allowCreateAllMissing); err != nil {
 		return err
 	}
 	// Pass 2: converge any existing drifted table in dependency order.

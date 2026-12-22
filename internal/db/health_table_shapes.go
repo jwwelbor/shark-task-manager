@@ -1,6 +1,9 @@
 package db
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 type tableColumnSig struct {
 	table string
@@ -39,25 +42,74 @@ var baselineTableColumnSignatures = []tableColumnSig{
 	{"schema_version", "0:version:1:0,1:applied_at:1:0"},
 }
 
+func sigColumnSQLLists(table, sig string) (baseInList string, baseCount int, allowedInList string) {
+	parts := strings.Split(sig, ",")
+	baseQuoted := make([]string, 0, len(parts))
+	allowedQuoted := make([]string, 0, len(parts)+len(knownRetiredColumnsByTable[table]))
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		fields := strings.Split(part, ":")
+		if len(fields) < 2 {
+			continue
+		}
+		name := strings.ToLower(fields[1])
+		q := "'" + strings.ReplaceAll(name, "'", "''") + "'"
+		baseQuoted = append(baseQuoted, q)
+		allowedQuoted = append(allowedQuoted, q)
+		seen[name] = true
+	}
+	for _, retired := range knownRetiredColumnsByTable[table] {
+		name := strings.ToLower(retired)
+		if !seen[name] {
+			allowedQuoted = append(allowedQuoted, "'"+strings.ReplaceAll(name, "'", "''")+"'")
+		}
+	}
+	return strings.Join(baseQuoted, ","), len(baseQuoted), strings.Join(allowedQuoted, ",")
+}
+
+func baselineTableShapeArmSQL(ts tableColumnSig) string {
+	baseInList, baseCount, allowedInList := sigColumnSQLLists(ts.table, ts.sig)
+	requiredCheck := fmt.Sprintf(
+		`(SELECT COUNT(*) FROM pragma_table_info('%s') WHERE LOWER(name) IN (%s)) = %d`,
+		ts.table, baseInList, baseCount,
+	)
+	if ts.table == "ideas" {
+		requiredCheck = fmt.Sprintf(
+			`((SELECT COUNT(*) FROM pragma_table_info('ideas') WHERE LOWER(name) IN (%s)) = %d OR ((SELECT COUNT(*) FROM pragma_table_info('ideas') WHERE LOWER(name) IN (%s)) = %d AND EXISTS (SELECT 1 FROM pragma_table_info('ideas') WHERE LOWER(name)='order')))`,
+			baseInList, baseCount, baseInList, baseCount-1,
+		)
+	}
+	return fmt.Sprintf(`
+	UNION ALL
+	SELECT 'drifted_table_ddl', '%s'
+	WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='%s')
+	  AND NOT EXISTS (SELECT 1 FROM pragma_table_xinfo('%s') WHERE hidden != 1 AND (hidden != 0 OR LOWER(name) NOT IN (%s)))
+	  AND %s
+	  AND COALESCE((SELECT group_concat(cid || ':' || LOWER(name) || ':' || "notnull" || ':' || pk, ',') FROM (SELECT cid, name, "notnull", pk FROM pragma_table_info('%s') ORDER BY cid)), '') <> '%s'`,
+		ts.table, ts.table, ts.table, allowedInList, requiredCheck, ts.table, ts.sig,
+	)
+}
+
 // baselineTableShapeHealthSQL appends UNION ALL arms to schemaHealthQuery so
-// warm opens detect column-order/nullability/PK drift across all 26 non-FTS
-// baseline tables plus FK drift on change_cards, features, tasks, task_history,
-// and work_sessions within the single health round trip (<= 2 queries).
+// warm opens detect known column-order/nullability/PK drift across existing
+// non-FTS baseline tables (without triggering on missing tables or unknown /
+// renamed columns like TestB079/TestB100) plus FK drift on change_cards,
+// features, tasks, task_history, and work_sessions within the single health
+// round trip (<= 2 queries).
 func baselineTableShapeHealthSQL() string {
 	var b strings.Builder
 	for _, ts := range baselineTableColumnSignatures {
-		b.WriteString("\n\tUNION ALL\n\tSELECT 'drifted_table_ddl', '")
-		b.WriteString(ts.table)
-		b.WriteString("' WHERE COALESCE((SELECT group_concat(cid || ':' || LOWER(name) || ':' || \"notnull\" || ':' || pk, ',') FROM (SELECT cid, name, \"notnull\", pk FROM pragma_table_info('")
-		b.WriteString(ts.table)
-		b.WriteString("') ORDER BY cid)), '') <> '")
-		b.WriteString(ts.sig)
-		b.WriteString("'")
+		b.WriteString(baselineTableShapeArmSQL(ts))
 	}
 	b.WriteString(`
 	UNION ALL
 	SELECT 'drifted_table_ddl', 'change_cards_fks'
-	WHERE (SELECT COUNT(*) FROM pragma_foreign_key_list('change_cards')
+	WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='change_cards')
+	  AND (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('epics','features','tasks')) = 3
+	  AND NOT EXISTS (SELECT 1 FROM pragma_foreign_key_list('change_cards')
+	       WHERE LOWER("table") NOT IN ('epics','features','tasks')
+	         AND LOWER("table") NOT LIKE '%_old')
+	  AND (SELECT COUNT(*) FROM pragma_foreign_key_list('change_cards')
 	       WHERE ((LOWER("from")='epic_id' AND LOWER("table")='epics')
 	           OR (LOWER("from")='feature_id' AND LOWER("table")='features')
 	           OR (LOWER("from")='related_task_id' AND LOWER("table")='tasks'))
@@ -68,15 +120,18 @@ func baselineTableShapeHealthSQL() string {
 		{"task_history", "task_id", "tasks"},
 		{"work_sessions", "task_id", "tasks"},
 	} {
-		b.WriteString("\n\tUNION ALL\n\tSELECT 'drifted_table_ddl', '")
-		b.WriteString(fk.table)
-		b.WriteString("_fk' WHERE NOT EXISTS (SELECT 1 FROM pragma_foreign_key_list('")
-		b.WriteString(fk.table)
-		b.WriteString("') WHERE LOWER(\"from\")='")
-		b.WriteString(fk.col)
-		b.WriteString("' AND LOWER(\"table\")='")
-		b.WriteString(fk.parent)
-		b.WriteString("' AND LOWER(on_delete)='cascade')")
+		b.WriteString(fmt.Sprintf(`
+	UNION ALL
+	SELECT 'drifted_table_ddl', '%s_fk'
+	WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='%s')
+	  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='%s')
+	  AND NOT EXISTS (SELECT 1 FROM pragma_foreign_key_list('%s')
+	       WHERE LOWER("table") <> '%s'
+	         AND LOWER("table") NOT LIKE '%%_old')
+	  AND NOT EXISTS (SELECT 1 FROM pragma_foreign_key_list('%s')
+	       WHERE LOWER("from")='%s' AND LOWER("table")='%s' AND LOWER(on_delete)='cascade')`,
+			fk.table, fk.table, fk.parent, fk.table, fk.parent, fk.table, fk.col, fk.parent,
+		))
 	}
 	return b.String()
 }

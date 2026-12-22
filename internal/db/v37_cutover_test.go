@@ -271,4 +271,21 @@ func TestSchemaV37_ExhaustivenessGuards(t *testing.T) {
 	assert.False(t, missingTable, "fresh baseline v37 must not report missing table")
 	assert.False(t, state.driftedTableDDL, "fresh baseline v37 must not report drifted_table_ddl")
 	assert.False(t, state.needsRepair(), "fresh baseline v37 must be healthy")
+
+	assertBaselineArtifactTargetsExhaustive(t)
+}
+
+func assertBaselineArtifactTargetsExhaustive(t *testing.T) {
+	t.Helper()
+	artifactTables := expectedBaselineArtifactTables()
+	baselineTbls := nonFTSBaselineTableSet()
+	compatViews := make(map[string]bool, len(baselineCompatViewStatements()))
+	for _, v := range baselineCompatViewStatements() {
+		compatViews[strings.ToLower(strings.TrimPrefix(v.name, "view "))] = true
+	}
+	assert.Equal(t, len(baselineIndexStatements())+len(baselineTriggerStatements()), len(artifactTables))
+	for key, tbl := range artifactTables {
+		ok := baselineTbls[tbl] || (strings.HasPrefix(key, "trigger:") && compatViews[tbl])
+		assert.True(t, ok, "artifact %s maps to non-baseline target %q", key, tbl)
+	}
 }

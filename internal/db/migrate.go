@@ -163,11 +163,11 @@ func resolveTableCopySQL(tx *sql.Tx, spec tableRebuildSpec) (string, error) {
 }
 
 func verifyNoUnexpectedColumnLoss(exec sqlExecutor, srcTable, dstTable string, allowedDropped []string) error {
-	srcCols, err := readTableColumnNames(exec, srcTable)
+	srcCols, err := readTableAllColumnNames(exec, srcTable)
 	if err != nil {
 		return err
 	}
-	dstCols, err := readTableColumnNames(exec, dstTable)
+	dstCols, err := readTableAllColumnNames(exec, dstTable)
 	if err != nil {
 		return err
 	}
@@ -188,6 +188,32 @@ func verifyNoUnexpectedColumnLoss(exec sqlExecutor, srcTable, dstTable string, a
 		return fmt.Errorf("rebuild %s would drop column(s): %s", dstTable, strings.Join(lost, ", "))
 	}
 	return nil
+}
+
+// readTableAllColumnNames returns regular, virtual generated, and stored
+// generated column names (pragma_table_xinfo with hidden != 1) so column-loss
+// checks never silently drop custom GENERATED ALWAYS columns.
+func readTableAllColumnNames(exec sqlExecutor, table string) ([]string, error) {
+	// Use a single-quoted SQL string literal for libSQL/sqld (DQS_DML off).
+	lit := `'` + strings.ReplaceAll(table, `'`, `''`) + `'`
+	rows, err := exec.Query(`SELECT name FROM pragma_table_xinfo(` + lit + `) WHERE hidden != 1 ORDER BY cid ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("read all columns for %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var cols []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("scan column for %s: %w", table, err)
+		}
+		cols = append(cols, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate columns for %s: %w", table, err)
+	}
+	return cols, nil
 }
 
 func readTableColumnNames(exec sqlExecutor, table string) ([]string, error) {

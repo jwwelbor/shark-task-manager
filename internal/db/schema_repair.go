@@ -174,15 +174,45 @@ func repairAndReconcileV37(db *sql.DB, state schemaHealthState, missingTable boo
 	return withMigrationTx(db, fn)
 }
 
+func hasAnyLegacyV36TableTx(tx *sql.Tx) (bool, error) {
+	for _, tbl := range legacyV36TablesToDrop {
+		exists, err := tableExists(tx, tbl)
+		if err != nil {
+			return false, err
+		}
+		if exists {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func ensureReconcileTargetTablesOnRepairTx(tx *sql.Tx, allowCreateAllMissing bool) error {
+	if allowCreateAllMissing {
+		return ensureReconcileTargetTablesTx(tx)
+	}
+	hasLegacy, err := hasAnyLegacyV36TableTx(tx)
+	if err != nil || !hasLegacy {
+		return err
+	}
+	return ensureReconcileTargetTablesTx(tx)
+}
+
 func repairV37StructureTx(tx *sql.Tx) error {
 	return withStashedViewsTx(tx, func() error {
+		existingBeforeRepair, err := countExistingNonFTSBaselineTablesTx(tx)
+		if err != nil {
+			return fmt.Errorf("count baseline tables before repair: %w", err)
+		}
+		allowCreateAllMissing := existingBeforeRepair <= 2
 		steps := []struct {
 			label string
 			fn    func() error
 		}{
-			{"ensure reconcile target tables", func() error { return ensureReconcileTargetTablesTx(tx) }},
+			{"verify no renamed baseline artifacts", func() error { return verifyNoRenamedBaselineArtifactsTx(tx) }},
+			{"ensure reconcile target tables", func() error { return ensureReconcileTargetTablesOnRepairTx(tx, allowCreateAllMissing) }},
 			{"drop legacy tables during v37 repair", func() error { return dropLegacyV36Tables(tx) }},
-			{"converge baseline table shapes", func() error { return ensureAllBaselineTableShapesV37Tx(tx) }},
+			{"converge baseline table shapes", func() error { return ensureBaselineTableShapesV37Tx(tx, allowCreateAllMissing) }},
 			{"repair v37 indexes", func() error { return ensureAllV37Indexes(tx) }},
 			{"repair v37 views", func() error { return ensureAllV37Views(tx, false) }},
 			{"repair v37 triggers", func() error { return ensureAllV37Triggers(tx) }},

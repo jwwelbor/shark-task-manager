@@ -33,9 +33,10 @@ func migrateV37(tx *sql.Tx) error {
 		label string
 		fn    func() error
 	}{
+		{"verify no renamed baseline artifacts", func() error { return verifyNoRenamedBaselineArtifactsTx(tx) }},
 		{"ensure reconcile target tables", func() error { return ensureReconcileTargetTablesTx(tx) }},
 		{"drop legacy tables", func() error { return dropLegacyV36Tables(tx) }},
-		{"converge baseline table shapes", func() error { return ensureAllBaselineTableShapesV37Tx(tx) }},
+		{"converge baseline table shapes", func() error { return ensureBaselineTableShapesV37Tx(tx, true) }},
 		{"ensure baseline indexes", func() error { return ensureAllV37Indexes(tx) }},
 		{"ensure baseline views", func() error { return ensureAllV37Views(tx, false) }},
 		{"ensure baseline triggers", func() error { return ensureAllV37Triggers(tx) }},

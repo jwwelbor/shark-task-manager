@@ -18,6 +18,7 @@ var (
 	canonSpaceAfterParenRE  = regexp.MustCompile(`\(\s+`)
 	canonSpaceBeforeCloseRE = regexp.MustCompile(`\s+\)`)
 	canonSpaceBeforeCommaRE = regexp.MustCompile(`\s+,`)
+	canonArtifactOnTblRE    = regexp.MustCompile(`(?i)\bON\s+"?([a-zA-Z0-9_]+)"?`)
 )
 
 // normalizeCanonicalMasterSQL canonicalizes sqlite_master SQL formatting for
@@ -206,6 +207,85 @@ func verifyAllBaselineMasterParityTx(tx *sql.Tx) error {
 	if len(diffs) > 0 {
 		sort.Strings(diffs)
 		return fmt.Errorf("canonical v37 schema parity failed (%d issue(s)): %s", len(diffs), strings.Join(diffs, ", "))
+	}
+	return nil
+}
+
+func expectedBaselineArtifactTables() map[string]string {
+	out := make(map[string]string, len(baselineIndexStatements())+len(baselineTriggerStatements()))
+	for _, s := range baselineIndexStatements() {
+		name := strings.ToLower(strings.TrimPrefix(s.name, "index "))
+		if m := canonArtifactOnTblRE.FindStringSubmatch(s.sql); len(m) == 2 {
+			out["index:"+name] = strings.ToLower(m[1])
+		}
+	}
+	for _, s := range baselineTriggerStatements() {
+		name := strings.ToLower(s.name)
+		if m := canonArtifactOnTblRE.FindStringSubmatch(s.sql); len(m) == 2 {
+			out["trigger:"+name] = strings.ToLower(m[1])
+		}
+	}
+	return out
+}
+
+func readExistingTablesAndArtifactsTx(tx *sql.Tx) (map[string]bool, map[string]masterObjEntry, error) {
+	rows, err := tx.Query(`SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master WHERE type IN ('table', 'index', 'trigger') AND name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("inspect sqlite_master for renamed baseline artifacts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	tables := make(map[string]bool)
+	artifacts := make(map[string]masterObjEntry)
+	for rows.Next() {
+		var typ, name, tblName, rawSQL string
+		if err := rows.Scan(&typ, &name, &tblName, &rawSQL); err != nil {
+			return nil, nil, fmt.Errorf("scan sqlite_master artifact row: %w", err)
+		}
+		lTyp := strings.ToLower(typ)
+		lName := strings.ToLower(name)
+		if lTyp == "table" {
+			tables[lName] = true
+			continue
+		}
+		artifacts[lTyp+":"+lName] = masterObjEntry{
+			tblName: strings.ToLower(tblName),
+			sql:     normalizeCanonicalMasterSQL(rawSQL),
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("iterate sqlite_master artifact rows: %w", err)
+	}
+	return tables, artifacts, nil
+}
+
+// verifyNoRenamedBaselineArtifactsTx fails closed when an existing baseline
+// index or trigger has been reparented onto another table (e.g. via ALTER
+// TABLE <tbl> RENAME TO <other>), or when a missing baseline polymorphic target
+// table is still referenced under a rewritten name in its cascade trigger.
+func verifyNoRenamedBaselineArtifactsTx(tx *sql.Tx) error {
+	existingTables, artifacts, err := readExistingTablesAndArtifactsTx(tx)
+	if err != nil {
+		return err
+	}
+	wantTables := expectedBaselineArtifactTables()
+	for key, entry := range artifacts {
+		wantTbl, isBaseline := wantTables[key]
+		if isBaseline && entry.tblName != wantTbl {
+			return fmt.Errorf("baseline %s is attached to %s instead of %s", key, entry.tblName, wantTbl)
+		}
+	}
+	expectedMaster := expectedBaselineMasterMap()
+	for tbl := range nonFTSBaselineTableSet() {
+		if existingTables[tbl] {
+			continue
+		}
+		trigKey := "trigger:" + tbl + "_cascade_delete_epic"
+		wantSQL, hasTrig := expectedMaster[trigKey]
+		got, exists := artifacts[trigKey]
+		if hasTrig && exists && got.sql != wantSQL {
+			return fmt.Errorf("missing baseline table %s appears renamed in %s", tbl, trigKey)
+		}
 	}
 	return nil
 }
