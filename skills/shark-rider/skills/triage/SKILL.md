@@ -135,8 +135,7 @@ Combine the scope reference with the parents that Step 3 found:
 
 Tie-breakers: prefer **task** over feature (cheaper to promote than demote); **bug** when
 behavior is wrong, **tech-debt** when behavior is correct but the code is hard to maintain;
-**tech-debt** when the work lives in code, **change-card** when it's process/infra; **idea**
-while still exploratory.
+**idea** while still exploratory.
 
 ## Step 5: Propose (Interactive - wait for confirmation)
 
@@ -154,8 +153,8 @@ while still exploratory.
 Create this? (or suggest changes)
 ```
 
-Do not include entity identifiers in the proposal. Shark assigns the identifier
-when the create command succeeds. **Do not create until the user confirms.**
+Do not propose an identifier for the new item. Shark assigns it when the create
+command succeeds. **Do not create until the user confirms.**
 
 ## Step 6: Create
 
