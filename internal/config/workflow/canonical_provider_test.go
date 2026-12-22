@@ -56,20 +56,7 @@ func TestCanonicalWorkflows_SpawnAndResumeActionsSetProvider(t *testing.T) {
 		}
 		loaded++
 
-		for status, meta := range wf.StatusMetadata {
-			oa := meta.OrchestratorAction
-			if oa == nil {
-				continue
-			}
-			dispatches := oa.Action == "spawn_agent" || oa.Action == "check_or_resume"
-			if !dispatches {
-				continue
-			}
-			if strings.TrimSpace(oa.Provider) == "" {
-				t.Errorf("canonical %s workflow: status %q action %q has empty provider — set provider (anthropic/openai/...) so `shark next` populates .provider",
-					slot, status, oa.Action)
-			}
-		}
+		assertDispatchActionsSetProvider(t, slot, wf)
 	}
 
 	if loaded == 0 {
@@ -77,13 +64,28 @@ func TestCanonicalWorkflows_SpawnAndResumeActionsSetProvider(t *testing.T) {
 	}
 }
 
-// TestCanonicalOpenAIWorkflowDefaultsDoNotPinModel keeps built-in Codex routes
-// on the installed CLI's current default model rather than a stale static ID.
-func TestCanonicalOpenAIWorkflowDefaultsDoNotPinModel(t *testing.T) {
+func assertDispatchActionsSetProvider(t *testing.T, slot string, wf *WorkflowConfig) {
+	t.Helper()
+	for status, meta := range wf.StatusMetadata {
+		oa := meta.OrchestratorAction
+		if oa == nil || (oa.Action != "spawn_agent" && oa.Action != "check_or_resume") {
+			continue
+		}
+		if strings.TrimSpace(oa.Provider) == "" {
+			t.Errorf("canonical %s workflow: status %q action %q has empty provider — set provider (anthropic/openai/...) so `shark next` populates .provider",
+				slot, status, oa.Action)
+		}
+	}
+}
+
+// TestCanonicalVerificationStepsUseClaude keeps the independent review gates on
+// the Claude CLI. The model is pinned so the reviewer cannot silently become
+// whatever the CLI defaults to.
+func TestCanonicalVerificationStepsUseClaude(t *testing.T) {
 	mlw, err := LoadMultiLevelWorkflowFromYAMLDir(canonicalWorkflowDir(t), "")
 	require.NoError(t, err, "failed to load canonical workflows")
 
-	openAIRoutes := []struct {
+	gates := []struct {
 		workflow string
 		step     string
 		config   *WorkflowConfig
@@ -93,31 +95,37 @@ func TestCanonicalOpenAIWorkflowDefaultsDoNotPinModel(t *testing.T) {
 		{workflow: "feature", step: "approval", config: mlw.Feature},
 		{workflow: "feature", step: "task_review", config: mlw.Feature},
 	}
-	for _, route := range openAIRoutes {
-		route := route
-		t.Run(route.workflow+"/"+route.step, func(t *testing.T) {
-			assertCanonicalOpenAIRouteDoesNotPinModel(t, route.workflow, route.step, route.config)
+	for _, gate := range gates {
+		t.Run(gate.workflow+"/"+gate.step, func(t *testing.T) {
+			step := canonicalStep(t, gate.config, gate.step)
+			assert.Equal(t, action.ActionSpawnAgent, step.Action)
+			assert.Equal(t, "anthropic", step.Provider)
+			assert.NotEmpty(t, step.Model, "pin the reviewer's model")
 		})
 	}
 }
 
-func assertCanonicalOpenAIRouteDoesNotPinModel(
-	t *testing.T, workflowName, stepName string, config *WorkflowConfig,
-) {
+// TestCanonicalReviewersDifferFromAuthors guards the independence that remains
+// when Claude reviews Claude: the final gate must not run the model that wrote
+// the code, and task review must not run the model that wrote the tasks.
+func TestCanonicalReviewersDifferFromAuthors(t *testing.T) {
+	mlw, err := LoadMultiLevelWorkflowFromYAMLDir(canonicalWorkflowDir(t), "")
+	require.NoError(t, err, "failed to load canonical workflows")
+
+	assert.NotEqual(t,
+		canonicalStep(t, mlw.Task, "development").Model,
+		canonicalStep(t, mlw.Feature, "approval").Model,
+		"feature approval must use a different model from task development")
+	assert.NotEqual(t,
+		canonicalStep(t, mlw.Feature, "task_generation").Model,
+		canonicalStep(t, mlw.Feature, "task_review").Model,
+		"task review must use a different model from task generation")
+}
+
+func canonicalStep(t *testing.T, config *WorkflowConfig, name string) *Step {
 	t.Helper()
-	if config == nil {
-		assert.Fail(t, "canonical workflow is unavailable", "canonical %s workflow is unavailable", workflowName)
-		return
-	}
-	step := config.Steps[stepName]
-	if step == nil {
-		assert.Fail(t, "canonical workflow route is missing", "canonical %s workflow is missing OpenAI route %q", workflowName, stepName)
-		return
-	}
-	assert.Equal(t, action.ActionSpawnAgent, step.Action,
-		"canonical %s workflow route %q action", workflowName, stepName)
-	assert.Equal(t, "openai", step.Provider,
-		"canonical %s workflow route %q provider", workflowName, stepName)
-	assert.Empty(t, step.Model,
-		"canonical %s workflow OpenAI route %q should not pin a model", workflowName, stepName)
+	require.NotNil(t, config, "canonical workflow is unavailable")
+	step := config.Steps[name]
+	require.NotNil(t, step, "canonical workflow is missing step %q", name)
+	return step
 }

@@ -43,6 +43,14 @@ An adapter returns the worker identity and response text parsed as `context/work
 
 Prefer the exact requested `provider` and `model`. When an Anthropic/Claude route is unavailable, select an explicit Codex CLI model discovered via the same Codex CLI using owner capability-tier analogies (`Codex Astra ↔ Claude Fable`, `Codex Sol ↔ Claude Opus`, `Codex Terra ↔ Claude Sonnet`, `Codex Luna ↔ Claude Haiku`).
 
+**Codex fallback.** `shark run --once` always starts the CLI for the workflow's provider; `--harness` only labels the run and does not switch it. So the parent runs Codex itself: claim and heartbeat as in `verbs/run.md` Branch A steps 1-2, then start Codex in place of step 3, then apply the result and release as in steps 5-6.
+
+```bash
+shark next "$KEY" --json --prompt-out "$PROMPT_FILE"
+codex exec -s workspace-write --skip-git-repo-check -m "$CODEX_MODEL" \
+  -c model_reasoning_effort="$EFFORT" -o "$RESULT_FILE" - < "$PROMPT_FILE"
+```
+
 Record `requested_provider`, `requested_model`, `dispatched_provider`, `dispatched_model`, and `fallback_used` explicitly (never silently substitute a route, assert cross-provider semantic equivalence, or scrape `$CODEX_HOME/sessions` JSONL logs).
 
 ## Lease lifetime during external execution (B075)

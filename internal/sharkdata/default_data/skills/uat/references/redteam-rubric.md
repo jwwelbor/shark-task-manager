@@ -1,8 +1,8 @@
 # UAT Red-Team Assessment Rubric
 
-This is the assessment framework for the **independent red-team reviewer** (Codex) at UAT — the
-rubric the reviewer follows and the output format it produces. The UAT skill (`SKILL.md` Step 3)
-hands the reviewer the evidence file plus the source artifact paths and points it at this rubric.
+This is the assessment framework for the **independent red-team reviewer** at UAT — the
+rubric the reviewer follows and the output format it produces. The worker
+dispatched for the approval step is that reviewer (`SKILL.md` Step 3).
 
 The reviewer is **not** the team that built the work. It is the skeptic. Its job is to challenge
 the evidence, find gaps, and decide whether the increment should be accepted.

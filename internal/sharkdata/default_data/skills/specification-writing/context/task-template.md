@@ -51,7 +51,7 @@ Mark any AC whose TC asserts cross-component wiring (e.g., "calls X.method() on 
 **Coverage rules:**
 - Every task MUST reference at least one TC-ID.
 - Every TC-ID in `09-test-plan.md` MUST be referenced by at least one task (the test-planning workflow's first-task coverage check enforces this).
-- Do NOT add task-local ACs that don't appear in the test plan. If a real AC is missing, fix it in the test plan (and re-run codex red-team), then come back here.
+- Do NOT add task-local ACs that don't appear in the test plan. If a real AC is missing, fix it in the test plan (and re-run the test-plan red-team), then come back here.
 
 ## Implementation Guidance
 

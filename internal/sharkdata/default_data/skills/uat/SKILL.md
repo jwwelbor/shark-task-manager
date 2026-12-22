@@ -1,6 +1,6 @@
 ---
 name: uat
-description: Orchestrate User Acceptance Testing for a feature — gather evidence, run Codex as the sole assessor, present a no-opinion report to the user, record results, route rejections, and triage non-blocking findings.
+description: Orchestrate User Acceptance Testing for a feature — gather evidence, assess it independently against the red-team rubric, report the verdict, record results, route rejections, and triage non-blocking findings.
 when_to_use: when running UAT approval for a feature whose tasks are at the approval stage
 inputs:
   - feature_id: opaque feature identifier (string)
@@ -15,19 +15,18 @@ inputs:
   - uat_doc_path: absolute path where the UAT test guide lives or should be created
   - evidence_path: absolute path where the raw evidence file should be written
   - results_path: absolute path where the session results document should be written
-  - codex_command: pre-rendered codex exec command for the red-team review (caller assembles)
   - doc_only_mode: bool — when true, generate/refresh the UAT document only and skip the session
 outputs:
   - verdict: "Accept" | "Accept with Conditions" | "Reject" | "Insufficient Evidence"
   - uat_document: markdown written to uat_doc_path (when generated/refreshed)
   - evidence_document: markdown written to evidence_path
-  - codex_assessment: raw codex output (the sole assessment)
+  - assessment: the independent red-team assessment (the sole assessment)
   - results_document: markdown written to results_path
   - rejected_tasks: list of {task_id, classification: "AC Violation" | "Spec Gap", defect_class, unmet_criteria, fix_required}
-  - non_blocking_findings: list of {description, codex_severity, ac_or_location_ref} ready for triage routing
-  - approved_task_ids: list of task IDs approved for completion (owner-ratified when owner review is on; derived from the Codex verdict otherwise)
+  - non_blocking_findings: list of {description, severity, ac_or_location_ref} ready for triage routing
+  - approved_task_ids: list of task IDs approved for completion (owner-ratified when owner review is on; derived from the assessor's verdict otherwise)
 user_invocable: false
-version: 3.1.0
+version: 4.0.0
 ---
 
 # User Acceptance Testing (UAT)
@@ -67,11 +66,9 @@ The `references/uat-template.md` describes the exact document structure.
 
 If `doc_only_mode=true`, stop here and return.
 
-### Step 2 — Gather evidence (Claude collects, no analysis)
+### Step 2 — Gather evidence
 
-**Claude's role is evidence collection only.** Do not assess, judge, or rate scenarios. Claude reviewing Claude's work adds no value (monoculture blind spot). Just gather raw materials for Codex.
-
-**Direct Codex dispatch:** When this agent is already running directly inside Codex (`provider: openai` / `codex exec`), **you ARE the independent Codex assessor** — skip nested subprocess delegation in Step 3, inspect the source artifacts, implementation, tests, and diff directly, and perform the full red-team assessment yourself in this turn.
+Collect the raw material before judging any of it. Work from the source artifacts, not from the QA or review reports' summaries of them.
 
 For each test scenario in the UAT document, collect:
 
@@ -81,34 +78,24 @@ For each test scenario in the UAT document, collect:
 4. **Use case trace** — what calls this code? What consumes its output? How is it wired into the runtime entry point?
 5. **Test execution output** — run tests/commands and capture raw output (pass/fail, errors, coverage).
 
-Write all collected evidence to `evidence_path` so Codex can read it alongside the source artifacts.
+Write all collected evidence to `evidence_path`.
 
-### Step 3 — Codex red-team review (sole assessor, MANDATORY)
+### Step 3 — Independent red-team review (MANDATORY)
 
-Codex is the **sole assessor**. Run `codex_command` and pass it the evidence file alongside the source artifact paths. The reviewer follows the assessment rubric in `references/redteam-rubric.md` — the enumeration discipline ("enumerate, don't iterate"), the five verification-check categories (wiring/reachability, contract consistency, AC enumeration, coverage gaps, standards), and the required output format (AC-assessment and E2E-wiring tables, verdict).
+**The worker dispatched for this step is the sole assessor**, whichever provider runs it. The workflow picks the provider and model. Assess the evidence and the source artifacts yourself against `references/redteam-rubric.md`: the enumeration discipline ("enumerate, don't iterate"), the five verification-check categories (wiring/reachability, contract consistency, AC enumeration, coverage gaps, standards), and the required output format (AC-assessment and E2E-wiring tables, verdict). Do not start another CLI or model to do the assessment.
 
-**Direct Codex dispatch (B122 guard):** Only invoke a nested `codex exec` subprocess (`codex_command`) when the outer UAT orchestrator is running on Claude/Anthropic. If you are already running directly inside Codex, do **NOT** launch a nested `codex exec` subprocess (it fails with `Read-only file system` inside Codex's own sandbox and is redundant) — assess all evidence directly against `references/redteam-rubric.md` and write the UAT verdict yourself.
+**Independence comes from a fresh session.** Shared context hides defects, so the assessor must not have written, fixed or reviewed the work in the same session. If you did, stop and return **"Insufficient Evidence"** with that reason, so the host can dispatch a fresh worker.
 
-Whoever assembles `codex_command` MUST follow the **Codex invocation contract** below — the flags, timeout, standing guardrails, and re-verification scoping rules are load-bearing; each was learned from a real multi-round rejection spiral.
+If the review cannot be completed, the verdict is **"Insufficient Evidence"**. Never report a pass from a partial review.
 
-This step MUST complete before presenting anything to the user. If Codex fails after retries, the verdict is **"Insufficient Evidence"** — do not proceed to user review.
+**How to run the review:**
 
-The reason Codex is the sole assessor: Claude reviewing Claude's implementation is a monoculture blind spot. The independent codex review with explicit enumeration discipline catches things both Claude and Claude-the-reviewer would miss. Per the user's standing instruction, codex red-team is mandatory at UAT and is never skipped.
+- **Skip lockfiles** (`go.sum`, `uv.lock`, `package-lock.json`). They consume the review budget and prove nothing.
+- **Say what you could not run.** If the environment has no toolchain or blocks tests, verify statically and record that.
+- **Always end the assessment with a final line `VERDICT: <verdict>`**, however much investigation time remains.
+- **Stay outcome-neutral.** The round number and scope matter; the hoped-for result does not.
 
-#### Codex invocation contract (for whoever assembles `codex_command`)
-
-**Flags:** `codex exec -s read-only -c model_reasoning_effort=high --skip-git-repo-check`. Omit `-m` — model support is account-dependent and a wrong `-m` hard-errors the run.
-
-**Timeout:** at least 580 seconds. Five-minute budgets kill runs mid-investigation, and a retry after truncation burns a second full run — one long run beats two truncated ones. If it times out at the long budget, retry once.
-
-**Standing guardrails — include in every prompt:**
-
-- **Name the project's noise files as off-limits** ("Do NOT read uv.lock / package-lock.json / go.sum or other lockfiles") — reviewers have burned 5-minute budgets in lockfile rabbit holes.
-- **Declare what the sandbox cannot do** ("Do NOT attempt to run tests — no venv/toolchain in the sandbox; verify statically") so codex doesn't spend budget discovering it.
-- **Require a delimited verdict line**: "No matter how much investigation time remains, ALWAYS end with a final line `VERDICT: <verdict>`" — this guarantees a parseable verdict under timeout pressure.
-- **Stay outcome-neutral.** Never anchor the reviewer ("third and hopefully final re-verification" is verdict-anchoring). State the round number and scope; never the hoped-for result.
-
-**Re-verification rounds are NEVER fix-scoped.** A round ≥2 prompt always runs the full three-part procedure from `skills/quality/workflows/defect-class-sweep.md`'s "Full-class re-verification" section: (a) verify the named fixes, (b) re-run the full enumeration over the declared search scope, and (c) a full-rubric sanity pass over the feature surface. Narrow asks get narrow answers — every recorded rejection spiral happened because a re-review asked only "confirm finding N is fixed" and codex answered exactly the question asked. Make the broad ask the default so it doesn't depend on the orchestrator remembering.
+**Re-verification rounds are NEVER fix-scoped.** A round ≥2 always runs the full three-part procedure from `skills/quality/workflows/defect-class-sweep.md`'s "Full-class re-verification" section: (a) verify the named fixes, (b) re-run the full enumeration over the declared search scope, and (c) a full-rubric sanity pass over the feature surface. Every recorded rejection spiral happened because a re-review answered only "confirm finding N is fixed".
 
 #### Staged-integration gate integrity
 
@@ -119,22 +106,22 @@ Missing live wiring, authentication, authorization, integrity, unsafe exposure, 
 
 The activation owner's UAT evidence must prove the real caller chain, shared-contract evidence, a production-path integration test, and a wiring-removal counterfactual. An internal activation obligation blocks epic completion until that closure is demonstrated. An external obligation may remain open only with a named future owner and a documented roadmap decision.
 
-### Step 4 — Compile the report (evidence + Codex assessment, NO Claude opinion)
+### Step 4 — Compile the report (evidence + assessment)
 
 Build the UAT report containing:
 
-1. **Evidence summary** — per scenario: spec quotes, code references, test output. Facts only, no Claude judgment.
-2. **Codex assessment** — full Codex findings: per-criterion verdicts, CRITICAL/HIGH issues, wiring checks, contract verification, overall recommendation.
-3. **Codex verdict** — Accept / Accept with Conditions / Reject / Insufficient Evidence.
+1. **Evidence summary** — per scenario: spec quotes, code references, test output. Facts only.
+2. **Assessment** — the full Step 3 findings: per-criterion verdicts, CRITICAL/HIGH issues, wiring checks, contract verification, overall recommendation.
+3. **Verdict** — Accept / Accept with Conditions / Reject / Insufficient Evidence.
 
-**Do NOT add Claude's opinion, agreement/disagreement analysis, or recommendations.** The report presents evidence + Codex assessment for the human to review.
+Keep facts and judgments in their own sections, and trace every judgment to cited evidence. Anyone who relays the report passes the assessment on unchanged, without adding their own agreement or disagreement.
 
 ### Step 5 — Owner review (config-gated)
 
 Whether a human ratifies the verdict before completion is a **project configuration decision**, not a skill default. Resolve the mode from the active project's `require_owner_approval` configuration field:
 
-- **Owner review ON** — the field is `true` or lists this entity's workflow level. Do not ask for approval in-session; release the Codex verdict as the recommended outcome and let the workflow park the entity at its owner-approval step. The owner reviews the written report there and releases pass (complete) or fail (rework) via a status advance. The owner may override Codex in either direction — owner judgment is final.
-- **Owner review OFF** — the field is absent, `false`, or does not list this level. The Codex verdict is final: do not stop to ask. Map the verdict to the outcome per the Verdict rules and populate `approved_task_ids` with every passing task. The report and results documents are the owner's asynchronous audit trail.
+- **Owner review ON** — the field is `true` or lists this entity's workflow level. Do not ask for approval in-session; release the verdict as the recommended outcome and let the workflow park the entity at its owner-approval step. The owner reviews the written report there and releases pass (complete) or fail (rework) via a status advance. The owner may override the assessor in either direction — owner judgment is final.
+- **Owner review OFF** — the field is absent, `false`, or does not list this level. The assessor's verdict is final: do not stop to ask. Map the verdict to the outcome per the Verdict rules and populate `approved_task_ids` with every passing task. The report and results documents are the owner's asynchronous audit trail.
 
 In both modes, the Step 4 report is written **before** any outcome is released — asynchronous owner review must always be possible. If the user interactively asks to review or override at any point, their judgment is final regardless of mode.
 
@@ -144,7 +131,7 @@ Write a session results document to `results_path` containing:
 
 - Session metadata (date, feature, epic).
 - Final verdict.
-- Codex assessment summary with severity-ranked findings.
+- Assessment summary with severity-ranked findings.
 - User's per-scenario decisions.
 - Approved task IDs.
 
@@ -183,18 +170,18 @@ For each failing task:
 
 4. Return the rejection in `rejected_tasks` (including `defect_class`) so the host workflow can route the task back to development with the appropriate context (bug-fix flag, blocker note, status reset).
 
-**Re-review mandate is class-scoped, never fix-scoped.** When the fixed work returns to UAT, the next codex round re-runs the full rubric over the touched surface plus the full-class re-verification from `skills/quality/workflows/defect-class-sweep.md` (see the Codex invocation contract in Step 3) — never "confirm finding N is fixed."
+**Re-review mandate is class-scoped, never fix-scoped.** When the fixed work returns to UAT, the next round re-runs the full rubric over the touched surface plus the full-class re-verification from `skills/quality/workflows/defect-class-sweep.md` (see Step 3) — never "confirm finding N is fixed."
 
 ### Step 8 — Triage non-blocking findings (MANDATORY for every verdict)
 
-Regardless of verdict — Accept, Accept with Conditions, Reject, or Insufficient Evidence — every Codex finding labeled **non-blocking** and every "Required Follow-ups" item MUST be returned in `non_blocking_findings` so the host can route them through `/triage`.
+Regardless of verdict — Accept, Accept with Conditions, Reject, or Insufficient Evidence — every finding labeled **non-blocking** and every "Required Follow-ups" item MUST be returned in `non_blocking_findings` so the host can route them through `/triage`.
 
-**Severity passthrough:** include each finding's Codex-assigned severity (CRITICAL / HIGH / MEDIUM / LOW) in the entry. Without severity, every triaged finding looks equally urgent and floods the backlog.
+**Severity passthrough:** include each finding's assigned severity (CRITICAL / HIGH / MEDIUM / LOW) in the entry. Without severity, every triaged finding looks equally urgent and floods the backlog.
 
 **Severity mapping**:
-- **Codex CRITICAL / HIGH** → re-open the gate (these aren't non-blocking; they belong in `rejected_tasks` or as blockers, not here — see Verdict rules).
-- **Codex MEDIUM** → severity=medium.
-- **Codex LOW / "nit"** → severity=low.
+- **CRITICAL / HIGH** → re-open the gate (these aren't non-blocking; they belong in `rejected_tasks` or as blockers, not here — see Verdict rules).
+- **MEDIUM** → severity=medium.
+- **LOW / "nit"** → severity=low.
 
 Each finding entry should be self-contained (AC reference, file path, or wiring concern) so a future reader can act without reopening the UAT log.
 
@@ -212,10 +199,10 @@ The severity→verdict mapping is **pinned** so verdicts are comparable across r
 
 Full verdict set:
 
-- **Accept** — Codex returns Accept (ratified by the owner at the owner-approval gate when owner review is on).
-- **Accept with Conditions** — Codex found MEDIUM-severity issues only; the conditions become tracked work (handled via `non_blocking_findings`).
+- **Accept** — the assessor finds no blocking or conditional issues (ratified by the owner at the owner-approval gate when owner review is on).
+- **Accept with Conditions** — the assessor found MEDIUM-severity issues only; the conditions become tracked work (handled via `non_blocking_findings`).
 - **Reject** — any CRITICAL/HIGH or blocking finding; or user rejects specific scenarios.
-- **Insufficient Evidence** — Codex failed to complete OR evidence file is incomplete/missing key artifacts. Stop — do not present to user; instead, return a summary of what's missing.
+- **Insufficient Evidence** — the review failed to complete OR evidence file is incomplete/missing key artifacts. Stop — do not present to user; instead, return a summary of what's missing.
 
 ## Output contract summary
 
@@ -224,7 +211,7 @@ Full verdict set:
 | `verdict` | Always | Determining workflow next-step |
 | `uat_document` | When Step 1 ran | File write |
 | `evidence_document` | Always | File write |
-| `codex_assessment` | When Step 3 succeeded | File write (embedded in `results_document`) |
+| `assessment` | When Step 3 succeeded | File write (embedded in `results_document`) |
 | `results_document` | When Step 6 ran | File write |
 | `rejected_tasks` | When verdict is Reject | Routing each rejected task back to development |
 | `non_blocking_findings` | Always (may be empty) | Routing each through `/triage` with severity |
@@ -232,8 +219,8 @@ Full verdict set:
 
 ## Remember
 
-- **Evidence collection is not analysis.** Don't editorialize.
-- **Codex is the sole assessor.** Never skip.
-- **No Claude opinion in the report.** The user makes the call from evidence + Codex assessment.
+- **Evidence first, then judgment.** Keep them separate in the report.
+- **The dispatched worker is the sole assessor.** Never skip the assessment or hand it to another CLI.
+- **The session that did the work never assesses it.**
 - **No state changes from this skill.** The host workflow transitions; the `require_owner_approval` config decides whether a human ratifies first.
 - **Every non-blocking finding gets triaged.** Otherwise it's invisible.

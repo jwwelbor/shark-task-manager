@@ -177,7 +177,7 @@ For each acceptance criterion in `ac_list`:
 - "Gracefully handles errors" — what does "gracefully" mean? What does the user see?
 - "Follows the pattern" — which pattern? What are the concrete behaviors?
 - Missing negative test cases (what should NOT happen)
-- **Open-ended robustness assertions** — "must be immutable", "must be secure", "must be robust" without an enumerated attack model. These are bug factories; codex will keep finding new attacks against them. Either narrow the AC to specific behaviors, or write Step 5.5 enumeration that closes the model.
+- **Open-ended robustness assertions** — "must be immutable", "must be secure", "must be robust" without an enumerated attack model. These are bug factories; reviewers will keep finding new attacks against them. Either narrow the AC to specific behaviors, or write Step 5.5 enumeration that closes the model.
 
 ### Step 5.5: Apply Test Design Techniques (Per AC)
 
@@ -412,11 +412,11 @@ The same TC is referenced by producer and consumer features. No twin tests.
 - [ ] Needs tech refinement (technical ambiguity or gaps)
 ```
 
-### Step 7.5: Codex Red-Team on the Test Plan
+### Step 7.5: Independent Red-Team on the Test Plan
 
-Run the provided `codex_command` against the drafted test plan to catch AC ambiguity, missing techniques, and coverage gaps BEFORE development starts. This is the cheapest place to catch the "find one more exploit per round" class of issue — a single codex pass on the test plan can prevent multi-round rejection spirals during QA/UAT.
+Have a separate reviewer check the drafted test plan. Start it as described in `skills/quality/context/independent-review-cli.md` (Claude CLI first, Codex as fallback) to catch AC ambiguity, missing techniques, and coverage gaps BEFORE development starts. This is the cheapest place to catch the "find one more exploit per round" class of issue — a single pass on the test plan can prevent multi-round rejection spirals during QA/UAT.
 
-The codex prompt body should instruct codex, for each acceptance criterion, to evaluate:
+The review prompt should instruct the reviewer, for each acceptance criterion, to evaluate:
 
 1. **Open-endedness check** — Is the AC stated as a robustness assertion ("must be immutable", "must be secure", "must be robust") without an enumerated attack/input model? If yes, this is a bug factory and the test plan must enumerate the model explicitly. Flag as BLOCKER.
 2. **ISTQB technique fit** — Did the test plan apply the right ISTQB technique for this AC's shape? (Equivalence Partitioning for input sets, BVA for ranges, decision tables for combined conditions, state transitions for lifecycles, attack-class enumeration for adversarial properties.)
@@ -426,36 +426,37 @@ The codex prompt body should instruct codex, for each acceptance criterion, to e
 6. **Negative cases** — Does each AC have at least one explicit "this MUST NOT happen" test case?
 7. **Caller-Path Contract (Step 5.8)** — Does each test case declare a production caller entrypoint with the production argument shape (kwargs, defaults, omissions), the lowest-allowed mock seam, forbidden mocks, and a counter-factual? Tests that mock above the entrypoint without an explicit "internal-only" justification are BLOCKERs. Verify the entrypoint and forbidden-mocks list would actually catch wiring bugs (factory injection, production-omitted kwargs, caller/service threshold mismatches) at the test-design level. Flag any "internal-only" opt-out that looks like the test designer dodging a real production seam.
 
-Codex must return one of: **PASS** (test plan is solid), **CONCERNS** (specific issues with proposed fixes), or **FAIL** (gaps that will cause rejection loops). Set `codex_verdict` accordingly.
+The reviewer must return one of: **PASS** (test plan is solid), **CONCERNS** (specific issues with proposed fixes), or **FAIL** (gaps that will cause rejection loops). Set `red_team_verdict` accordingly.
 
-The codex methodology — enumerate by class, never iterate one-finding-at-a-time, cite the AC ID and a concrete fix — is preserved by the prompt body. Don't let codex degrade into iterative back-and-forth.
+The methodology — enumerate by class, never iterate one-finding-at-a-time, cite the AC ID and a concrete fix — is preserved by the prompt body. Don't let the review degrade into iterative back-and-forth.
 
-**Timeout:** at least 580 seconds — five-minute budgets kill codex runs mid-investigation, and a retry after truncation just burns a second full run; prefer one long run over two truncated ones. If it times out at the long budget, retry once. After two failures, log "Codex test-plan review: FAILED — [error]" as a non-blocking note in the test plan and proceed (do not gate on codex availability, but document the gap).
+**If neither CLI returns a review**, log "Test-plan red-team: FAILED — [error]" as a non-blocking note in the test plan and proceed. Do not gate on availability, but document the gap.
 
-**Incorporate codex findings into the test plan:**
+**Incorporate the findings into the test plan:**
 - BLOCKER findings (open-ended ACs, missing technique application) → revise the test plan before returning. The whole point of this gate is to prevent these from reaching dev.
 - CONCERNS findings → either revise the plan now or document why deferred (with explicit owner/timeframe in the test plan).
-- PASS → note codex review in the test plan and proceed.
+- PASS → note the review in the test plan and proceed.
 
-Add the codex review section to the test plan document:
+Add the review section to the test plan document:
 
 ```markdown
-## Codex Test-Plan Red-Team
+## Test-Plan Red-Team
 
+**Reviewer:** [CLI and model; reason if not the Claude CLI]
 **Verdict:** PASS / CONCERNS / FAIL
 **Issues raised:** [count]
 **Issues addressed before dev:** [count]
 **Issues deferred:** [count, with rationale]
 
-[Paste codex output verbatim, then list the responses]
+[Paste the review verbatim, then list the responses]
 ```
 
 ### Step 8: Decide Verdict
 
 Set `verdict`:
 
-- **APPROVED** when: no spec drift (or drift fully documented and accepted), every AC has technique + ISO matrix entry + caller-path contract, observability designed, codex returned PASS or CONCERNS-resolved.
-- **NEEDS_REFINEMENT** when: spec drift unresolved, PRD completeness issues remain (first-task case), ACs are untestable, or codex returned FAIL with unresolved blockers.
+- **APPROVED** when: no spec drift (or drift fully documented and accepted), every AC has technique + ISO matrix entry + caller-path contract, observability designed, the red-team returned PASS or CONCERNS-resolved.
+- **NEEDS_REFINEMENT** when: spec drift unresolved, PRD completeness issues remain (first-task case), ACs are untestable, or the red-team returned FAIL with unresolved blockers.
 
 ## What Makes a Good Test Plan
 
@@ -491,7 +492,7 @@ Before returning the verdict:
 - [ ] Each runtime test case references its source feature requirement, the technique that produced it, and at least one ISO 25010 characteristic; content-only cases reference their source requirement and justification
 - [ ] Runtime negative and edge cases included (driven by the technique chosen)
 - [ ] Test plan document written to `test_plan_path`
-- [ ] Codex red-team executed; findings incorporated or deferred with rationale
+- [ ] Independent red-team executed; findings incorporated or deferred with rationale
 
 
 READ:
