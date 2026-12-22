@@ -60,7 +60,8 @@ Leave out, and list in the proposal with the reason:
 
 - D01 out-of-scope items and D02 non-goals;
 - designs that D14 marks Scrapped, unless it names an alternative that is in scope;
-- scope that an existing epic already covers.
+- scope that an existing epic already covers. A cancelled epic does not cover its
+  scope: cite it, and ask whether to propose that scope again.
 
 Carry a design marked Needs rework only with its stated changes. When D12–D14 are
 missing, or only some exist, say what evidence is missing and which designs are
