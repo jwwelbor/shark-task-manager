@@ -76,15 +76,45 @@ var cascadeTargetTemplates = []struct {
 	table      string
 	whereTmpl  string
 	doubleType bool
+	keyBased   bool
 }{
-	{"entity_notes", "entity_type = '%s' AND entity_id = OLD.id", false},
-	{"entity_history", "entity_type = '%s' AND entity_id = OLD.id", false},
-	{"entity_documents", "entity_type = '%s' AND entity_id = OLD.id", false},
-	{"entity_relationships", "(from_entity_type = '%s' AND from_entity_id = OLD.id) OR (to_entity_type = '%s' AND to_entity_id = OLD.id)", true},
-	{"entity_tags", "entity_type = '%s' AND entity_id = OLD.id", false},
-	{"entity_claims", "entity_type = '%s' AND entity_key = OLD.key", false},
-	{"work_sessions", "entity_type = '%s' AND entity_key = OLD.key", false},
-	{"advance_guard_consumptions", "entity_type = '%s' AND entity_id = OLD.id", false},
+	{"entity_notes", "entity_type = '%s' AND entity_id = OLD.id", false, false},
+	{"entity_history", "entity_type = '%s' AND entity_id = OLD.id", false, false},
+	{"entity_documents", "entity_type = '%s' AND entity_id = OLD.id", false, false},
+	{"entity_relationships", "(from_entity_type = '%s' AND from_entity_id = OLD.id) OR (to_entity_type = '%s' AND to_entity_id = OLD.id)", true, false},
+	{"entity_tags", "entity_type = '%s' AND entity_id = OLD.id", false, false},
+	{"entity_claims", "", false, true},
+	{"work_sessions", "", false, true},
+	{"advance_guard_consumptions", "entity_type = '%s' AND entity_id = OLD.id", false, false},
+}
+
+// entityKeyCascadePredicate returns a pure SQLite/libSQL predicate matching
+// the canonical uppercase key and any unambiguous accepted alias (case-safe
+// against lowercase stored OLD.slug, with zero REGEXP).
+func entityKeyCascadePredicate(ent cascadeEntityDef) string {
+	et := string(ent.entityType)
+	if ent.entityType == models.EntityTypeIdea {
+		return fmt.Sprintf("entity_type = '%s' AND UPPER(entity_key) = UPPER(OLD.key)", et)
+	}
+	base := "UPPER(entity_key) = UPPER(OLD.key) OR (COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(OLD.key || '-' || OLD.slug))"
+	switch ent.entityType {
+	case models.EntityTypeTask:
+		base += " OR (UPPER(OLD.key) LIKE 'T-%' AND (UPPER(entity_key) = UPPER(SUBSTR(OLD.key, 3)) OR (COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, 3) || '-' || OLD.slug))))"
+	case models.EntityTypeFeature:
+		// AFTER DELETE runs after OLD is removed from features, so NOT EXISTS
+		// deletes shorthand F## / F##-slug only when no sibling epic shares it.
+		base += " OR (INSTR(OLD.key, '-') > 0 AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1))" +
+			" AND NOT EXISTS (SELECT 1 FROM features f2 WHERE UPPER(SUBSTR(f2.key, INSTR(f2.key, '-') + 1)) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1))))" +
+			" OR (INSTR(OLD.key, '-') > 0 AND COALESCE(OLD.slug, '') != '' AND UPPER(entity_key) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1) || '-' || OLD.slug)" +
+			" AND NOT EXISTS (SELECT 1 FROM features f2 WHERE UPPER(SUBSTR(f2.key, INSTR(f2.key, '-') + 1)) = UPPER(SUBSTR(OLD.key, INSTR(OLD.key, '-') + 1)) AND LOWER(COALESCE(f2.slug, '')) = LOWER(OLD.slug)))"
+	case models.EntityTypeChange:
+		base += " OR EXISTS (SELECT 1 FROM (" +
+			"SELECT CASE WHEN s GLOB 'CC-[0-9]*' THEN SUBSTR(s, 4) WHEN s GLOB 'CC[0-9]*' THEN SUBSTR(s, 3) WHEN s GLOB 'C-[0-9]*' THEN SUBSTR(s, 3) WHEN s GLOB 'C[0-9]*' THEN SUBSTR(s, 2) ELSE '' END AS d " +
+			"FROM (SELECT CASE WHEN COALESCE(OLD.slug, '') != '' AND LENGTH(entity_key) > LENGTH(OLD.slug) + 1 AND SUBSTR(UPPER(entity_key), -LENGTH(OLD.slug) - 1) = '-' || UPPER(OLD.slug) " +
+			"THEN SUBSTR(UPPER(entity_key), 1, LENGTH(entity_key) - LENGTH(OLD.slug) - 1) ELSE UPPER(entity_key) END AS s)) " +
+			"WHERE d != '' AND d NOT GLOB '*[^0-9]*' AND ('CC-' || CASE WHEN LENGTH(d) = 1 THEN '00' || d WHEN LENGTH(d) = 2 THEN '0' || d ELSE d END) = UPPER(OLD.key))"
+	}
+	return fmt.Sprintf("entity_type = '%s' AND (%s)", et, base)
 }
 
 // cascadeTriggerStatementsForEntity emits the 9 polymorphic AFTER DELETE triggers
@@ -94,9 +124,14 @@ func cascadeTriggerStatementsForEntity(ent cascadeEntityDef) []namedSQL {
 	et := string(ent.entityType)
 	stmts := make([]namedSQL, 0, len(cascadeTargetTemplates)+1)
 	for _, tmpl := range cascadeTargetTemplates {
-		where := fmt.Sprintf(tmpl.whereTmpl, et)
-		if tmpl.doubleType {
+		var where string
+		switch {
+		case tmpl.keyBased:
+			where = entityKeyCascadePredicate(ent)
+		case tmpl.doubleType:
 			where = fmt.Sprintf(tmpl.whereTmpl, et, et)
+		default:
+			where = fmt.Sprintf(tmpl.whereTmpl, et)
 		}
 		stmts = append(stmts, singleCascadeTrigger(
 			tmpl.table+"_cascade_delete_"+et,

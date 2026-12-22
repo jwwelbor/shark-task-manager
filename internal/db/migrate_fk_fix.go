@@ -9,7 +9,11 @@ import (
 // feature_documents that incorrectly reference "features_old", as well as
 // epic_documents, task_documents, and task_relationships referencing "*_old".
 func MigrateFixFeaturesOldForeignKeys(db *sql.DB) error {
-	needed, err := anyLegacyOldFKFixNeeded(db)
+	return runWithFKOffTx(db, false, migrateFixFeaturesOldForeignKeysTx)
+}
+
+func migrateFixFeaturesOldForeignKeysTx(tx *sql.Tx) error {
+	needed, err := anyLegacyOldFKFixNeededExec(tx)
 	if err != nil {
 		return err
 	}
@@ -19,34 +23,34 @@ func MigrateFixFeaturesOldForeignKeys(db *sql.DB) error {
 
 	steps := []struct {
 		label string
-		fn    func(*sql.DB) error
+		fn    func(*sql.Tx) error
 	}{
-		{"tasks table", fixTasksFeaturesOldFK},
-		{"feature_documents table", fixFeatureDocumentsFeaturesOldFK},
-		{"epic_documents table", fixEpicDocumentsEpicsOldFK},
-		{"task_documents table", fixTaskDocumentsTasksOldFK},
-		{"task_relationships table", fixTaskRelationshipsTasksOldFK},
+		{"tasks table", fixTasksFeaturesOldFKTx},
+		{"feature_documents table", fixFeatureDocumentsFeaturesOldFKTx},
+		{"epic_documents table", fixEpicDocumentsEpicsOldFKTx},
+		{"task_documents table", fixTaskDocumentsTasksOldFKTx},
+		{"task_relationships table", fixTaskRelationshipsTasksOldFKTx},
 	}
 	for _, step := range steps {
-		if err := step.fn(db); err != nil {
+		if err := step.fn(tx); err != nil {
 			return fmt.Errorf("failed to fix %s foreign keys: %w", step.label, err)
 		}
 	}
 	return nil
 }
 
-func anyLegacyOldFKFixNeeded(db *sql.DB) (bool, error) {
+func anyLegacyOldFKFixNeededExec(exec sqlExecutor) (bool, error) {
 	checks := []struct {
 		label string
-		fn    func(*sql.DB) (bool, error)
+		fn    func(sqlExecutor) (bool, error)
 	}{
-		{"features_old", needsFeaturesOldFKFix},
-		{"epic_documents", needsEpicDocumentsFKFix},
-		{"task_documents", needsTaskDocumentsFKFix},
-		{"task_relationships", needsTaskRelationshipsFKFix},
+		{"features_old", needsFeaturesOldFKFixExec},
+		{"epic_documents", needsEpicDocumentsFKFixExec},
+		{"task_documents", needsTaskDocumentsFKFixExec},
+		{"task_relationships", needsTaskRelationshipsFKFixExec},
 	}
 	for _, check := range checks {
-		needed, err := check.fn(db)
+		needed, err := check.fn(exec)
 		if err != nil {
 			return false, fmt.Errorf("failed to check if %s FK fix needed: %w", check.label, err)
 		}
@@ -57,10 +61,10 @@ func anyLegacyOldFKFixNeeded(db *sql.DB) (bool, error) {
 	return false, nil
 }
 
-// needsFeaturesOldFKFix checks if tasks or feature_documents tables reference features_old.
-func needsFeaturesOldFKFix(db *sql.DB) (bool, error) {
+// needsFeaturesOldFKFixExec checks if tasks or feature_documents tables reference features_old.
+func needsFeaturesOldFKFixExec(exec sqlExecutor) (bool, error) {
 	for _, table := range []string{"tasks", "feature_documents"} {
-		found, err := tableHasSQLSubstring(db, table, "features_old")
+		found, err := tableHasSQLSubstring(exec, table, "features_old")
 		if err != nil {
 			return false, err
 		}
@@ -71,66 +75,66 @@ func needsFeaturesOldFKFix(db *sql.DB) (bool, error) {
 	return false, nil
 }
 
-// needsEpicDocumentsFKFix checks if epic_documents table references epics_old.
-func needsEpicDocumentsFKFix(db *sql.DB) (bool, error) {
-	return tableHasSQLSubstring(db, "epic_documents", "epics_old")
+// needsEpicDocumentsFKFixExec checks if epic_documents table references epics_old.
+func needsEpicDocumentsFKFixExec(exec sqlExecutor) (bool, error) {
+	return tableHasSQLSubstring(exec, "epic_documents", "epics_old")
 }
 
-// needsTaskDocumentsFKFix checks if task_documents table references tasks_old.
-func needsTaskDocumentsFKFix(db *sql.DB) (bool, error) {
-	return tableHasSQLSubstring(db, "task_documents", "tasks_old")
+// needsTaskDocumentsFKFixExec checks if task_documents table references tasks_old.
+func needsTaskDocumentsFKFixExec(exec sqlExecutor) (bool, error) {
+	return tableHasSQLSubstring(exec, "task_documents", "tasks_old")
 }
 
-// needsTaskRelationshipsFKFix checks if task_relationships table references tasks_old.
-func needsTaskRelationshipsFKFix(db *sql.DB) (bool, error) {
-	return tableHasSQLSubstring(db, "task_relationships", "tasks_old")
+// needsTaskRelationshipsFKFixExec checks if task_relationships table references tasks_old.
+func needsTaskRelationshipsFKFixExec(exec sqlExecutor) (bool, error) {
+	return tableHasSQLSubstring(exec, "task_relationships", "tasks_old")
 }
 
-// needsTaskNotesFKFix checks if task_notes table references tasks_old.
-func needsTaskNotesFKFix(db *sql.DB) (bool, error) {
-	return tableHasSQLSubstring(db, "task_notes", "tasks_old")
+// needsTaskNotesFKFixExec checks if task_notes table references tasks_old.
+func needsTaskNotesFKFixExec(exec sqlExecutor) (bool, error) {
+	return tableHasSQLSubstring(exec, "task_notes", "tasks_old")
 }
 
-// needsWorkSessionsFKFix checks if work_sessions table references tasks_old.
-func needsWorkSessionsFKFix(db *sql.DB) (bool, error) {
-	return tableHasSQLSubstring(db, "work_sessions", "tasks_old")
+// needsWorkSessionsFKFixExec checks if work_sessions table references tasks_old.
+func needsWorkSessionsFKFixExec(exec sqlExecutor) (bool, error) {
+	return tableHasSQLSubstring(exec, "work_sessions", "tasks_old")
 }
 
-// fixTasksFeaturesOldFK recreates tasks table with correct foreign key.
-func fixTasksFeaturesOldFK(db *sql.DB) error {
-	return rebuildTableWithGuard(db, "features_old", true, false, tasksFeaturesOldRebuildSpec())
+// fixTasksFeaturesOldFKTx recreates tasks table with correct foreign key.
+func fixTasksFeaturesOldFKTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, "features_old", true, tasksFeaturesOldRebuildSpec())
 }
 
-// fixFeatureDocumentsFeaturesOldFK recreates feature_documents table with correct foreign key.
-func fixFeatureDocumentsFeaturesOldFK(db *sql.DB) error {
-	return rebuildTableWithGuard(db, "features_old", false, false, featureDocumentsRebuildSpec())
+// fixFeatureDocumentsFeaturesOldFKTx recreates feature_documents table with correct foreign key.
+func fixFeatureDocumentsFeaturesOldFKTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, "features_old", false, featureDocumentsRebuildSpec())
 }
 
-// fixEpicDocumentsEpicsOldFK recreates epic_documents table with correct foreign key.
-func fixEpicDocumentsEpicsOldFK(db *sql.DB) error {
-	return rebuildTableWithGuard(db, "epics_old", false, false, epicDocumentsRebuildSpec())
+// fixEpicDocumentsEpicsOldFKTx recreates epic_documents table with correct foreign key.
+func fixEpicDocumentsEpicsOldFKTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, "epics_old", false, epicDocumentsRebuildSpec())
 }
 
-// fixTaskDocumentsTasksOldFK recreates task_documents table with correct foreign key.
-func fixTaskDocumentsTasksOldFK(db *sql.DB) error {
-	return rebuildTableWithGuard(db, "tasks_old", false, false, taskDocumentsRebuildSpec())
+// fixTaskDocumentsTasksOldFKTx recreates task_documents table with correct foreign key.
+func fixTaskDocumentsTasksOldFKTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, "tasks_old", false, taskDocumentsRebuildSpec())
 }
 
-// fixTaskRelationshipsTasksOldFK recreates task_relationships table with correct foreign keys.
-func fixTaskRelationshipsTasksOldFK(db *sql.DB) error {
-	return rebuildTableWithGuard(db, "tasks_old", false, false, taskRelationshipsRebuildSpec())
+// fixTaskRelationshipsTasksOldFKTx recreates task_relationships table with correct foreign keys.
+func fixTaskRelationshipsTasksOldFKTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, "tasks_old", false, taskRelationshipsRebuildSpec())
 }
 
-// fixTaskNotesTasksOldFK fixes the task_notes table's foreign key
+// fixTaskNotesTasksOldFKTx fixes the task_notes table's foreign key
 // that incorrectly references "tasks_old" instead of "tasks".
-func fixTaskNotesTasksOldFK(db *sql.DB) error {
-	return rebuildTableWithGuard(db, "tasks_old", true, true, taskNotesRebuildSpec())
+func fixTaskNotesTasksOldFKTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, "tasks_old", true, taskNotesRebuildSpec())
 }
 
-// fixWorkSessionsTasksOldFK fixes the work_sessions table's foreign key
+// fixWorkSessionsTasksOldFKTx fixes the work_sessions table's foreign key
 // that incorrectly references "tasks_old" instead of "tasks".
-func fixWorkSessionsTasksOldFK(db *sql.DB) error {
-	return rebuildTableWithGuard(db, "tasks_old", true, true, workSessionsRebuildSpec())
+func fixWorkSessionsTasksOldFKTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, "tasks_old", true, workSessionsRebuildSpec())
 }
 
 func tasksFeaturesOldRebuildSpec() tableRebuildSpec {

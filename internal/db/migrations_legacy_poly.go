@@ -36,6 +36,11 @@ func migrateToPolymorphicTablesExec(exec sqlExecutor) error {
 			if err := createPolymorphicTables(exec); err != nil {
 				return fmt.Errorf("create polymorphic tables: %w", err)
 			}
+			// Also backfill task_history when entity_documents was pre-created
+			// before v12 ran (R4-F4 destination-existence sibling sweep).
+			if err := migrateHistoryDataToPolymorphic(exec); err != nil {
+				return fmt.Errorf("migrate history data: %w", err)
+			}
 			return createPolymorphicCompatibilityViews(exec)
 		}
 	}

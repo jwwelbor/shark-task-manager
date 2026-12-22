@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-func migrateAddEntityRelationships(db *sql.DB) error {
-	return execStatements(db, []namedSQL{
+func migrateAddEntityRelationships(exec sqlExecutor) error {
+	return execStatements(exec, []namedSQL{
 		{"table entity_relationships", `CREATE TABLE IF NOT EXISTS entity_relationships (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			from_entity_type TEXT NOT NULL CHECK(from_entity_type IN ('epic','feature','task','bug','change')),
@@ -30,11 +30,6 @@ func migrateAddEntityRelationships(db *sql.DB) error {
 // tables and columns into entity_relationships and returns per-phase counts.
 func MigrateDataToEntityRelationships(db *sql.DB) (map[string]int64, error) {
 	return migrateDataToEntityRelationshipsWithCounts(db)
-}
-
-func migrateDataToEntityRelationships(db *sql.DB) error {
-	_, err := migrateDataToEntityRelationshipsWithCounts(db)
-	return err
 }
 
 func execCountIfTableExists(exec sqlExecutor, tbl, label, query string) (int64, error) {
@@ -80,14 +75,23 @@ func migrateChangeCardFKRelationships(exec sqlExecutor) (int64, error) {
 
 // migrateDataToEntityRelationshipsWithCounts uses sqlExecutor (the active tx)
 // for every existence check so callers never need MaxOpenConns(0).
-func migrateDataToEntityRelationshipsWithCounts(db *sql.DB) (map[string]int64, error) {
-	counts := map[string]int64{
+func migrateDataToEntityRelationshipsTx(tx *sql.Tx) error {
+	counts := newEntityRelMigrationCounts()
+	return runEntityRelationshipPhases(tx, counts)
+}
+
+func newEntityRelMigrationCounts() map[string]int64 {
+	return map[string]int64{
 		"phase1_task_relationships": 0,
 		"phase2_depends_on_json":    0,
 		"phase3_bug_linked_entity":  0,
 		"phase4_change_card_fks":    0,
 		"phase5_epic_feature_rels":  0,
 	}
+}
+
+func migrateDataToEntityRelationshipsWithCounts(db *sql.DB) (map[string]int64, error) {
+	counts := newEntityRelMigrationCounts()
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
@@ -251,25 +255,17 @@ func reconcileLegacyRelationshipTablesExec(exec sqlExecutor) error {
 	return nil
 }
 
-func migrateDropLegacyRelationshipTables(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin drop legacy relationship tables: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func migrateDropLegacyRelationshipTablesTx(tx *sql.Tx) error {
 	if err := reconcileLegacyRelationshipTablesExec(tx); err != nil {
 		return err
 	}
-	if err := execStatements(tx, []namedSQL{
+	return execStatements(tx, []namedSQL{
 		{"drop task_relationships", `DROP TABLE IF EXISTS task_relationships`},
 		{"drop feature_relationships", `DROP TABLE IF EXISTS feature_relationships`},
 		{"drop epic_relationships", `DROP TABLE IF EXISTS epic_relationships`},
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit drop legacy relationship tables: %w", err)
-	}
-	return nil
+	})
+}
+
+func migrateDropLegacyRelationshipTables(db *sql.DB) error {
+	return withMigrationTx(db, migrateDropLegacyRelationshipTablesTx)
 }

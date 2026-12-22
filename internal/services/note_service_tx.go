@@ -34,8 +34,8 @@ func (s *NoteService) AddNoteForSessionWithTx(ctx context.Context, tx *sql.Tx, e
 		return nil, nil, fmt.Errorf("create session note: note repository does not support transactions")
 	}
 	normalizedKey := strings.ToUpper(strings.TrimSpace(entityKey))
-	return s.addNoteTx(ctx, tx, entityType, normalizedKey, noteType, content, createdBy, metadata, func(ctx context.Context, note *models.EntityNote) error {
-		return txRepo.CreateForSessionWithTx(ctx, tx, note, normalizedKey, sessionID, ttl)
+	return s.addNoteTx(ctx, tx, entityType, normalizedKey, noteType, content, createdBy, metadata, func(ctx context.Context, canonicalKey string, note *models.EntityNote) error {
+		return txRepo.CreateForSessionWithTx(ctx, tx, note, canonicalKey, sessionID, ttl)
 	})
 }
 
@@ -49,7 +49,7 @@ func (s *NoteService) AddNoteWithMetadataWithTx(ctx context.Context, tx *sql.Tx,
 	if !ok {
 		return nil, nil, fmt.Errorf("create note: note repository does not support transactions")
 	}
-	return s.addNoteTx(ctx, tx, entityType, entityKey, noteType, content, createdBy, metadata, func(ctx context.Context, note *models.EntityNote) error {
+	return s.addNoteTx(ctx, tx, entityType, entityKey, noteType, content, createdBy, metadata, func(ctx context.Context, _ string, note *models.EntityNote) error {
 		return txRepo.CreateWithTx(ctx, tx, note)
 	})
 }
@@ -73,7 +73,7 @@ func (s *NoteService) ListNotesWithTx(ctx context.Context, tx *sql.Tx, entityTyp
 	return txRepo.GetByEntityWithTx(ctx, tx, entityType, entityID)
 }
 
-func (s *NoteService) addNoteTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, noteType, content, createdBy, metadata string, insert func(context.Context, *models.EntityNote) error) (*models.EntityNote, func(), error) {
+func (s *NoteService) addNoteTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, noteType, content, createdBy, metadata string, insert func(context.Context, string, *models.EntityNote) error) (*models.EntityNote, func(), error) {
 	if err := models.ValidateNoteType(noteType); err != nil {
 		return nil, nil, fmt.Errorf("invalid note type: %w", err)
 	}
@@ -90,7 +90,7 @@ func (s *NoteService) addNoteTx(ctx context.Context, tx *sql.Tx, entityType mode
 		metadataPtr = &metadata
 	}
 
-	entityID, err := s.resolveEntityIDTx(ctx, tx, entityType, entityKey)
+	entityID, canonicalKey, err := s.resolveEntityIdentityTx(ctx, tx, entityType, entityKey)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -107,7 +107,7 @@ func (s *NoteService) addNoteTx(ctx context.Context, tx *sql.Tx, entityType mode
 		CreatedBy:  createdByPtr,
 		Metadata:   metadataPtr,
 	}
-	if err := insert(ctx, note); err != nil {
+	if err := insert(ctx, canonicalKey, note); err != nil {
 		return nil, nil, fmt.Errorf("failed to create note: %w", err)
 	}
 	postCommit := func() {
@@ -117,14 +117,23 @@ func (s *NoteService) addNoteTx(ctx context.Context, tx *sql.Tx, entityType mode
 }
 
 func (s *NoteService) resolveEntityIDTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, key string) (int64, error) {
+	id, _, err := s.resolveEntityIdentityTx(ctx, tx, entityType, key)
+	return id, err
+}
+
+func (s *NoteService) resolveEntityIdentityTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, key string) (int64, string, error) {
 	repo, err := s.registry.GetRepository(entityType)
 	if err != nil {
-		return 0, fmt.Errorf("failed to resolve entity for note operation: %w", err)
+		return 0, "", fmt.Errorf("failed to resolve entity for note operation: %w", err)
 	}
 	repo = wrapEntityRepoWithTx(repo, tx)
 	entity, err := repo.GetByKey(ctx, key)
 	if err != nil {
-		return 0, fmt.Errorf("%s not found: %s: %w", entityType, key, err)
+		return 0, "", fmt.Errorf("%s not found: %s: %w", entityType, key, err)
 	}
-	return entity.GetID(), nil
+	canonical := strings.ToUpper(strings.TrimSpace(entity.GetKey()))
+	if canonical == "" {
+		canonical = strings.ToUpper(strings.TrimSpace(key))
+	}
+	return entity.GetID(), canonical, nil
 }

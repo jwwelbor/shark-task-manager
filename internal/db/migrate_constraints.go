@@ -11,29 +11,33 @@ const statusCheckPattern = "status TEXT NOT NULL CHECK"
 // MigrateRemoveStatusCheckConstraints removes CHECK constraints on status columns
 // from epics, features, and tasks tables to allow workflow-defined statuses.
 func MigrateRemoveStatusCheckConstraints(db *sql.DB) error {
-	needsMigration, err := needsStatusConstraintRemoval(db)
+	return runWithFKOffTx(db, false, migrateRemoveStatusCheckConstraintsTx)
+}
+
+func migrateRemoveStatusCheckConstraintsTx(tx *sql.Tx) error {
+	needsMigration, err := needsStatusConstraintRemovalExec(tx)
 	if err != nil {
 		return fmt.Errorf("failed to check if status constraint removal needed: %w", err)
 	}
 	if !needsMigration {
 		return nil
 	}
-	if err := migrateTasksStatusConstraint(db); err != nil {
+	if err := migrateTasksStatusConstraintTx(tx); err != nil {
 		return fmt.Errorf("failed to migrate tasks status constraint: %w", err)
 	}
-	if err := migrateEpicsStatusConstraint(db); err != nil {
+	if err := migrateEpicsStatusConstraintTx(tx); err != nil {
 		return fmt.Errorf("failed to migrate epics status constraint: %w", err)
 	}
-	if err := migrateFeaturesStatusConstraint(db); err != nil {
+	if err := migrateFeaturesStatusConstraintTx(tx); err != nil {
 		return fmt.Errorf("failed to migrate features status constraint: %w", err)
 	}
 	return nil
 }
 
-// needsStatusConstraintRemoval checks if any table has CHECK constraints on status column.
-func needsStatusConstraintRemoval(db *sql.DB) (bool, error) {
+// needsStatusConstraintRemovalExec checks if any table has CHECK constraints on status column.
+func needsStatusConstraintRemovalExec(exec sqlExecutor) (bool, error) {
 	for _, table := range []string{"tasks", "epics", "features"} {
-		createSQL, err := readTableCreateSQL(db, table)
+		createSQL, err := readTableCreateSQL(exec, table)
 		if err != nil {
 			return false, fmt.Errorf("failed to get schema for %s: %w", table, err)
 		}
@@ -52,20 +56,28 @@ func needsStatusConstraintRemoval(db *sql.DB) (bool, error) {
 // for databases where tasks was already migrated but task_history still
 // references the old "tasks_old" table.
 func migrateTaskHistoryForeignKey(db *sql.DB) error {
-	exists, err := tableExists(db, "task_history")
+	return runWithFKOffTx(db, false, migrateTaskHistoryForeignKeyTx)
+}
+
+func migrateTaskHistoryForeignKeyTx(tx *sql.Tx) error {
+	exists, err := tableExists(tx, "task_history")
 	if err != nil {
 		return fmt.Errorf("failed to check task_history existence: %w", err)
 	}
 	if !exists {
 		return nil
 	}
-	return rebuildTableWithGuard(db, "tasks_old", true, false, taskHistoryRebuildSpec())
+	return rebuildTableWithGuardTx(tx, "tasks_old", true, taskHistoryRebuildSpec())
 }
 
-// migrateTasksStatusConstraint removes status CHECK constraint from tasks table
+// migrateTasksStatusConstraintTx removes status CHECK constraint from tasks table
 // and rebuilds task_history so its foreign key references the new tasks table.
 func migrateTasksStatusConstraint(db *sql.DB) error {
-	createSQL, err := readTableCreateSQL(db, "tasks")
+	return runWithFKOffTx(db, false, migrateTasksStatusConstraintTx)
+}
+
+func migrateTasksStatusConstraintTx(tx *sql.Tx) error {
+	createSQL, err := readTableCreateSQL(tx, "tasks")
 	if err != nil {
 		return fmt.Errorf("failed to get tasks schema: %w", err)
 	}
@@ -76,33 +88,31 @@ func migrateTasksStatusConstraint(db *sql.DB) error {
 		return nil
 	}
 
-	return withDisabledFKTx(db, false, func(tx *sql.Tx) error {
-		return withStashedViewsTx(tx, func() error {
-			if err := rebuildTableWithoutDrop(tx, statusConstraintTasksRebuildSpec()); err != nil {
-				return err
-			}
-			if err := rebuildTableWithoutDrop(tx, taskHistoryRebuildSpec()); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`DROP TABLE task_history_old;`); err != nil {
-				return fmt.Errorf("failed to drop old task_history table: %w", err)
-			}
-			if _, err := tx.Exec(`DROP TABLE tasks_old;`); err != nil {
-				return fmt.Errorf("failed to drop old tasks table: %w", err)
-			}
-			return nil
-		})
+	return withStashedViewsTx(tx, func() error {
+		if err := rebuildTableWithoutDrop(tx, statusConstraintTasksRebuildSpec()); err != nil {
+			return err
+		}
+		if err := rebuildTableWithoutDrop(tx, taskHistoryRebuildSpec()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DROP TABLE task_history_old;`); err != nil {
+			return fmt.Errorf("failed to drop old task_history table: %w", err)
+		}
+		if _, err := tx.Exec(`DROP TABLE tasks_old;`); err != nil {
+			return fmt.Errorf("failed to drop old tasks table: %w", err)
+		}
+		return nil
 	})
 }
 
-// migrateEpicsStatusConstraint removes status CHECK constraint from epics table.
-func migrateEpicsStatusConstraint(db *sql.DB) error {
-	return rebuildTableWithGuard(db, statusCheckPattern, true, false, statusConstraintEpicsRebuildSpec())
+// migrateEpicsStatusConstraintTx removes status CHECK constraint from epics table.
+func migrateEpicsStatusConstraintTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, statusConstraintEpicsRebuildSpec())
 }
 
-// migrateFeaturesStatusConstraint removes status CHECK constraint from features table.
-func migrateFeaturesStatusConstraint(db *sql.DB) error {
-	return rebuildTableWithGuard(db, statusCheckPattern, true, false, statusConstraintFeaturesRebuildSpec())
+// migrateFeaturesStatusConstraintTx removes status CHECK constraint from features table.
+func migrateFeaturesStatusConstraintTx(tx *sql.Tx) error {
+	return rebuildTableWithGuardTx(tx, statusCheckPattern, true, statusConstraintFeaturesRebuildSpec())
 }
 
 func taskHistoryRebuildSpec() tableRebuildSpec {

@@ -78,7 +78,9 @@ func (s *NoteService) AddNote(ctx context.Context, entityType models.EntityType,
 // them in free text. Empty metadata stores NULL; non-empty metadata must be
 // a valid JSON object.
 func (s *NoteService) AddNoteWithMetadata(ctx context.Context, entityType models.EntityType, entityKey string, noteType string, content string, createdBy string, metadata string) (*models.EntityNote, error) {
-	return s.addNote(ctx, entityType, entityKey, noteType, content, createdBy, metadata, s.noteRepo.Create)
+	return s.addNote(ctx, entityType, entityKey, noteType, content, createdBy, metadata, func(ctx context.Context, _ string, note *models.EntityNote) error {
+		return s.noteRepo.Create(ctx, note)
+	})
 }
 
 // AddNoteForSession binds the insert to the parent session that owns this worker.
@@ -86,12 +88,12 @@ func (s *NoteService) AddNoteForSession(ctx context.Context, entityType models.E
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, models.ErrClaimMissingSession
 	}
-	return s.addNote(ctx, entityType, entityKey, noteType, content, createdBy, metadata, func(ctx context.Context, note *models.EntityNote) error {
-		return s.noteRepo.CreateForSession(ctx, note, strings.ToUpper(strings.TrimSpace(entityKey)), sessionID, ttl)
+	return s.addNote(ctx, entityType, entityKey, noteType, content, createdBy, metadata, func(ctx context.Context, canonicalKey string, note *models.EntityNote) error {
+		return s.noteRepo.CreateForSession(ctx, note, canonicalKey, sessionID, ttl)
 	})
 }
 
-func (s *NoteService) addNote(ctx context.Context, entityType models.EntityType, entityKey, noteType, content, createdBy, metadata string, insert func(context.Context, *models.EntityNote) error) (*models.EntityNote, error) {
+func (s *NoteService) addNote(ctx context.Context, entityType models.EntityType, entityKey, noteType, content, createdBy, metadata string, insert func(context.Context, string, *models.EntityNote) error) (*models.EntityNote, error) {
 	if err := models.ValidateNoteType(noteType); err != nil {
 		return nil, fmt.Errorf("invalid note type: %w", err)
 	}
@@ -109,7 +111,7 @@ func (s *NoteService) addNote(ctx context.Context, entityType models.EntityType,
 		metadataPtr = &metadata
 	}
 
-	entityID, err := s.resolveEntityID(ctx, entityType, entityKey)
+	entityID, canonicalKey, err := s.resolveEntityIdentity(ctx, entityType, entityKey)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +130,7 @@ func (s *NoteService) addNote(ctx context.Context, entityType models.EntityType,
 		Metadata:   metadataPtr,
 	}
 
-	if err := insert(ctx, note); err != nil {
+	if err := insert(ctx, canonicalKey, note); err != nil {
 		return nil, fmt.Errorf("failed to create note: %w", err)
 	}
 	if err := indexEntityIfConfigured(ctx, s.searchIndexer, entityType, entityID); err != nil {
@@ -164,13 +166,22 @@ func (s *NoteService) SearchNotesWithTimePeriod(ctx context.Context, query strin
 
 // resolveEntityID resolves an entity key to its database ID using the registry.
 func (s *NoteService) resolveEntityID(ctx context.Context, entityType models.EntityType, key string) (int64, error) {
+	id, _, err := s.resolveEntityIdentity(ctx, entityType, key)
+	return id, err
+}
+
+func (s *NoteService) resolveEntityIdentity(ctx context.Context, entityType models.EntityType, key string) (int64, string, error) {
 	repo, err := s.registry.GetRepository(entityType)
 	if err != nil {
-		return 0, fmt.Errorf("failed to resolve entity for note operation: %w", err)
+		return 0, "", fmt.Errorf("failed to resolve entity for note operation: %w", err)
 	}
 	entity, err := repo.GetByKey(ctx, key)
 	if err != nil {
-		return 0, fmt.Errorf("%s not found: %s: %w", entityType, key, err)
+		return 0, "", fmt.Errorf("%s not found: %s: %w", entityType, key, err)
 	}
-	return entity.GetID(), nil
+	canonical := strings.ToUpper(strings.TrimSpace(entity.GetKey()))
+	if canonical == "" {
+		canonical = strings.ToUpper(strings.TrimSpace(key))
+	}
+	return entity.GetID(), canonical, nil
 }

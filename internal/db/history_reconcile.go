@@ -1,11 +1,5 @@
 package db
 
-import (
-	"database/sql"
-	"errors"
-	"fmt"
-)
-
 func epochMillisExpr(col string) string {
 	return "CAST(round(unixepoch(" + col + ", 'subsec') * 1000.0) AS INTEGER)"
 }
@@ -31,14 +25,14 @@ const taskHistoryPairMatchExpr = `e.changed_at IS t.timestamp
 					)
 				)`
 
-// UnmatchedTaskHistoryQuery returns task_history IDs (column th_id) that lack
-// a 1-to-1 causally paired row in entity_history (entity_type = 'task').
+// taskHistoryPairingCTE computes the canonical 1-to-1 causal pairings between
+// task_history and entity_history (entity_type = 'task') across Stages 0–2.
 // Stage 0 matches exact timestamp + full metadata (ORDER BY id DESC) so a
 // backfilled row copied verbatim from task_history re-pairs with its exact
 // source on retry; Stages 1 and 2 omit metadata because
 // TaskRepository.UpdateStatusIfCurrentTx writes blank metadata to task_history
 // while EntityService populates them on entity_history.
-var UnmatchedTaskHistoryQuery = `WITH RECURSIVE
+var taskHistoryPairingCTE = `WITH RECURSIVE
 th_base AS MATERIALIZED (
 	SELECT
 		id AS th_id,
@@ -229,8 +223,8 @@ eh_ord AS MATERIALIZED (
 	LEFT JOIN matched_exact_eh me ON me.eh_id = eb.eh_id
 	WHERE me.eh_id IS NULL
 ),
-walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id) AS (
-	SELECT t.task_id, t.norm_from, t.new_status, 1, 1, NULL
+walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id, matched_eh_id) AS (
+	SELECT t.task_id, t.norm_from, t.new_status, 1, 1, NULL, NULL
 	FROM th_ord t
 	INNER JOIN eh_ord e
 		ON e.entity_id = t.task_id
@@ -256,6 +250,10 @@ walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id) AS (
 		CASE
 			WHEN (` + taskHistoryPairMatchExpr + `) THEN t.th_id
 			ELSE NULL
+		END,
+		CASE
+			WHEN (` + taskHistoryPairMatchExpr + `) THEN e.eh_id
+			ELSE NULL
 		END
 	FROM walk w
 	INNER JOIN th_ord t
@@ -271,74 +269,34 @@ walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id) AS (
 ),
 -- Use EXCEPT (MERGE O(N log N), NULL-safe, never NOT IN) instead of NOT EXISTS
 -- against the recursive walk CTE, which SQLite re-scans per row at 5k scale.
-pass1_unmatched AS MATERIALIZED (
-	SELECT th_id
-	FROM (
-		SELECT th.id AS th_id
-		FROM task_history th
-		EXCEPT
-		SELECT th_id FROM exact_meta_pairs
-		EXCEPT
-		SELECT th_id FROM exact_ts_pairs
-		EXCEPT
-		SELECT matched_th_id
-		FROM walk
-		WHERE matched_th_id IS NOT NULL
-	)
-),
--- Anticipate same-millisecond tail-flip closure: if backfilling pass1_unmatched
--- makes a non-matching row the new latest entity_history row (same or later
--- epoch ms, or all existing eh rows have NULL ms), a fuzzy-paired th_is_last
--- row matching tasks.status would fail the tail guard on Run 2. Include it in
--- Run 1's backfill so Run 2 is strictly idempotent (0 inserts).
-pass1_max_unmatched AS MATERIALIZED (
-	SELECT task_id, new_status, th_ms
-	FROM (
-		SELECT
-			tb.task_id,
-			tb.new_status,
-			tb.th_ms,
-			ROW_NUMBER() OVER (
-				PARTITION BY tb.task_id
-				ORDER BY
-					CASE WHEN tb.th_ms IS NULL THEN 0 ELSE 1 END DESC,
-					tb.th_ms DESC,
-					tb.th_id DESC
-			) AS rn
-		FROM th_base tb
-		INNER JOIN pass1_unmatched u ON u.th_id = tb.th_id
-	)
-	WHERE rn = 1
-),
-task_eh_max AS MATERIALIZED (
-	SELECT entity_id, MAX(eh_ms) AS max_eh_ms
-	FROM eh_base
-	GROUP BY entity_id
-),
 unmatched_th AS (
-	SELECT th_id FROM pass1_unmatched
-	UNION
-	SELECT t.th_id
-	FROM th_ord t
-	INNER JOIN pass1_max_unmatched u ON u.task_id = t.task_id
-	INNER JOIN task_eh_max em ON em.entity_id = t.task_id
-	WHERE t.th_is_last = 1
-	  AND (
-		em.max_eh_ms IS NULL
-		OR (u.th_ms IS NOT NULL AND u.th_ms >= em.max_eh_ms)
-	  )
-	  AND EXISTS (
-		SELECT 1
-		FROM tasks tk
-		WHERE tk.id = t.task_id
-		  AND tk.status = t.new_status
-		  AND tk.status != u.new_status
-	  )
-)
+	SELECT th.id AS th_id
+	FROM task_history th
+	EXCEPT
+	SELECT th_id FROM exact_meta_pairs
+	EXCEPT
+	SELECT th_id FROM exact_ts_pairs
+	EXCEPT
+	SELECT matched_th_id
+	FROM walk
+	WHERE matched_th_id IS NOT NULL
+)`
+
+// UnmatchedTaskHistoryQuery returns task_history IDs (column th_id) that lack
+// a 1-to-1 causally paired row in entity_history (entity_type = 'task').
+var UnmatchedTaskHistoryQuery = taskHistoryPairingCTE + `
 SELECT th_id
 FROM unmatched_th`
 
 var (
+	taskHistoryMatchedPairsSQL = taskHistoryPairingCTE + `
+SELECT th_id, eh_id FROM exact_meta_pairs
+UNION ALL
+SELECT th_id, eh_id FROM exact_ts_pairs
+UNION ALL
+SELECT matched_th_id, matched_eh_id
+FROM walk
+WHERE matched_th_id IS NOT NULL`
 	hasUnmatchedTaskHistorySQL = `SELECT 1 FROM (` + UnmatchedTaskHistoryQuery + `) LIMIT 1`
 	backfillTaskHistorySQL     = `INSERT INTO entity_history (
 	entity_type,
@@ -365,76 +323,3 @@ FROM (` + UnmatchedTaskHistoryQuery + `) u
 INNER JOIN task_history th ON th.id = u.th_id
 ORDER BY th.id`
 )
-
-// BackfillTaskHistoryToEntityHistory copies unmatched task_history rows into
-// entity_history verbatim inside a write transaction, returning the number of
-// rows inserted. Re-running when already reconciled inserts 0 rows.
-func BackfillTaskHistoryToEntityHistory(db *sql.DB) (int64, error) {
-	if db == nil {
-		return 0, fmt.Errorf("backfill task_history to entity_history: database is required")
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("begin task_history backfill transaction: %w", err)
-	}
-	defer func() {
-		// Safe after Commit (returns sql.ErrTxDone, which is intentionally ignored).
-		_ = tx.Rollback()
-	}()
-
-	inserted, err := backfillTaskHistoryToEntityHistoryTx(tx)
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit task_history backfill transaction: %w", err)
-	}
-	return inserted, nil
-}
-
-// backfillTaskHistoryToEntityHistoryTx inserts every unmatched task_history row
-// into entity_history verbatim within the caller's active transaction.
-func backfillTaskHistoryToEntityHistoryTx(tx *sql.Tx) (int64, error) {
-	if tx == nil {
-		return 0, fmt.Errorf("backfill task_history to entity_history: transaction is required")
-	}
-	result, err := tx.Exec(backfillTaskHistorySQL)
-	if err != nil {
-		return 0, fmt.Errorf("backfill task_history to entity_history: %w", err)
-	}
-	inserted, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("read backfilled entity_history row count: %w", err)
-	}
-	return inserted, nil
-}
-
-// hasUnmatchedTaskHistory reports whether at least one task_history row lacks
-// a paired row in entity_history using UnmatchedTaskHistoryQuery.
-func hasUnmatchedTaskHistory(exec sqlExecutor) (bool, error) {
-	var found int
-	err := exec.QueryRow(hasUnmatchedTaskHistorySQL).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("check unmatched task_history: %w", err)
-	}
-	return true, nil
-}
-
-// reconcileTaskHistoryIfNeeded performs a read-only check first and opens a
-// write transaction only when unmatched task_history rows require backfill.
-func reconcileTaskHistoryIfNeeded(db *sql.DB) (int64, error) {
-	if db == nil {
-		return 0, fmt.Errorf("reconcile task_history: database is required")
-	}
-	needed, err := hasUnmatchedTaskHistory(db)
-	if err != nil {
-		return 0, err
-	}
-	if !needed {
-		return 0, nil
-	}
-	return BackfillTaskHistoryToEntityHistory(db)
-}

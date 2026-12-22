@@ -55,6 +55,7 @@ func migrateV37(tx *sql.Tx) error {
 		{"upgrade views and change_cards", func() error { return ensureChangeCardsAndViewsV37(tx) }},
 		{"ensure baseline indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},
 		{"ensure baseline triggers", func() error { return ensureAllV37Triggers(tx) }},
+		{"canonicalize claim and session keys", func() error { return canonicalizePersistedClaimAndSessionKeysTx(tx) }},
 		{"ensure search fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
 		{"backfill task_history", func() error {
 			_, err := backfillTaskHistoryToEntityHistoryTx(tx)

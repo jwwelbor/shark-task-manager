@@ -9,8 +9,8 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/searchindex"
 )
 
-func migrateEntityClaimsTable(db *sql.DB) error {
-	return execStatements(db, []namedSQL{
+func migrateEntityClaimsTable(exec sqlExecutor) error {
+	return execStatements(exec, []namedSQL{
 		{"table entity_claims", `CREATE TABLE IF NOT EXISTS entity_claims (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
 			entity_key TEXT NOT NULL, claimed_by TEXT NOT NULL, session_id TEXT NOT NULL,
@@ -23,8 +23,8 @@ func migrateEntityClaimsTable(db *sql.DB) error {
 	})
 }
 
-func migrateEntityClaimsAddHarness(db *sql.DB) error {
-	return addColumnsIfMissing(db, []columnMigrationSpec{
+func migrateEntityClaimsAddHarness(exec sqlExecutor) error {
+	return addColumnsIfMissing(exec, []columnMigrationSpec{
 		{"entity_claims", "harness", "harness TEXT"},
 		{"entity_claims", "harness_version", "harness_version TEXT"},
 		{"entity_claims", "harness_model", "harness_model TEXT"},
@@ -32,7 +32,9 @@ func migrateEntityClaimsAddHarness(db *sql.DB) error {
 }
 
 func migrateSearchFTS(db *sql.DB) error {
-	return migrateSearchFTSExec(db)
+	return withMigrationTx(db, func(tx *sql.Tx) error {
+		return migrateSearchFTSExec(tx)
+	})
 }
 
 func migrateSearchFTSExec(exec sqlExecutor) error {
@@ -86,28 +88,27 @@ func workSessionsIndexStatements() []namedSQL {
 	}
 }
 
-func migrateWorkSessionsEntityGeneric(db *sql.DB) error {
-	exists, err := tableExists(db, "work_sessions")
+func migrateWorkSessionsEntityGenericTx(tx *sql.Tx) error {
+	exists, err := tableExists(tx, "work_sessions")
 	if err != nil || !exists {
 		return err
 	}
-	hasEntityKey, err := columnExists(db, "work_sessions", "entity_key")
+	hasEntityKey, err := columnExists(tx, "work_sessions", "entity_key")
 	if err != nil {
 		return err
 	}
 	if hasEntityKey {
-		return execStatements(db, workSessionsIndexStatements())
+		// Backfill missing entity_key rows left by an interrupted legacy copy
+		// (R4-F4 destination-existence sibling sweep).
+		if _, err := tx.Exec(`UPDATE work_sessions SET entity_key = (SELECT t.key FROM tasks t WHERE t.id = work_sessions.task_id) WHERE entity_type = 'task' AND entity_key IS NULL AND task_id IS NOT NULL`); err != nil {
+			return fmt.Errorf("backfill missing work_sessions.entity_key: %w", err)
+		}
+		return execStatements(tx, workSessionsIndexStatements())
 	}
-	return rebuildWorkSessionsEntityGeneric(db)
+	return rebuildWorkSessionsEntityGenericTx(tx)
 }
 
-func rebuildWorkSessionsEntityGeneric(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func rebuildWorkSessionsEntityGenericTx(tx *sql.Tx) error {
 	stmts := []namedSQL{
 		{"create work_sessions_new", `CREATE TABLE work_sessions_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL DEFAULT 'task',
@@ -131,7 +132,7 @@ func rebuildWorkSessionsEntityGeneric(db *sql.DB) error {
 		{"index idx_work_sessions_entity", `CREATE INDEX IF NOT EXISTS idx_work_sessions_entity ON work_sessions(entity_type, entity_key)`},
 		{"index idx_work_sessions_active", `CREATE INDEX IF NOT EXISTS idx_work_sessions_active ON work_sessions(entity_type, entity_key, ended_at) WHERE ended_at IS NULL`},
 	}
-	if err := withStashedViewsTx(tx, func() error {
+	return withStashedViewsTx(tx, func() error {
 		if err := dropFourDisplayViews(tx); err != nil {
 			return err
 		}
@@ -141,29 +142,23 @@ func rebuildWorkSessionsEntityGeneric(db *sql.DB) error {
 			return err
 		}
 		return recreateFourDisplayViews(tx)
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit work_sessions rebuild: %w", err)
-	}
-	return nil
+	})
 }
 
-func migrateEntityNotesDropNoteTypeCheck(db *sql.DB) error {
-	tableSQL, err := readTableCreateSQL(db, "entity_notes")
+func migrateEntityNotesDropNoteTypeCheckTx(tx *sql.Tx) error {
+	tableSQL, err := readTableCreateSQL(tx, "entity_notes")
 	if err != nil || tableSQL == "" || !strings.Contains(tableSQL, "note_type IN") {
 		return err
 	}
-	return rebuildEntityNotesTableWithDDL(db, `CREATE TABLE entity_notes_new (
+	return rebuildEntityNotesTableWithDDLTx(tx, `CREATE TABLE entity_notes_new (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
 		entity_id INTEGER NOT NULL, note_type TEXT NOT NULL, content TEXT NOT NULL,
 		created_by TEXT, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, metadata TEXT
 	)`)
 }
 
-func migrateAdvanceGuardConsumptions(db *sql.DB) error {
-	return execStatements(db, []namedSQL{
+func migrateAdvanceGuardConsumptions(exec sqlExecutor) error {
+	return execStatements(exec, []namedSQL{
 		{"table advance_guard_consumptions", `CREATE TABLE IF NOT EXISTS advance_guard_consumptions (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
 			entity_id INTEGER NOT NULL, session_id TEXT NOT NULL,
@@ -175,7 +170,7 @@ func migrateAdvanceGuardConsumptions(db *sql.DB) error {
 	})
 }
 
-func migrateQuestionsTable(db *sql.DB) error {
+func migrateQuestionsTable(exec sqlExecutor) error {
 	stmts := []namedSQL{
 		{"create questions table", `CREATE TABLE IF NOT EXISTS questions (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -192,29 +187,24 @@ func migrateQuestionsTable(db *sql.DB) error {
 		{"create questions updated_at trigger", updatedAtTriggerSQL("questions")},
 	}
 	stmts = append(stmts, cascadeTriggerStatementsForEntity(cascadeEntityDef{models.EntityTypeQuestion, "questions", ""})...)
-	for _, stmt := range stmts {
-		if _, err := db.Exec(stmt.sql); err != nil {
-			return fmt.Errorf("%s: %w", stmt.name, err)
-		}
-	}
-	return nil
+	return execStatements(exec, stmts)
 }
 
-func migrateQuestionDraftsToOpen(db *sql.DB) error {
-	ids, err := findConfiguredQuestionDraftIDs(db)
+func migrateQuestionDraftsToOpen(exec sqlExecutor) error {
+	ids, err := findConfiguredQuestionDraftIDs(exec)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if _, err := db.Exec(`UPDATE questions SET status = 'open' WHERE id = ?`, id); err != nil {
+		if _, err := exec.Exec(`UPDATE questions SET status = 'open' WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("convert Question draft record %d to open: %w", id, err)
 		}
 	}
 	return nil
 }
 
-func findConfiguredQuestionDraftIDs(db *sql.DB) ([]int64, error) {
-	rows, err := db.Query(`SELECT id, context_data FROM questions WHERE status = 'draft'`)
+func findConfiguredQuestionDraftIDs(exec sqlExecutor) ([]int64, error) {
+	rows, err := exec.Query(`SELECT id, context_data FROM questions WHERE status = 'draft'`)
 	if err != nil {
 		return nil, fmt.Errorf("find predecessor Question draft records: %w", err)
 	}
@@ -241,29 +231,17 @@ func findConfiguredQuestionDraftIDs(db *sql.DB) ([]int64, error) {
 	return ids, nil
 }
 
-func migrateQuestionBlocksRelationshipType(db *sql.DB) error {
-	schema, err := readTableCreateSQL(db, "entity_relationships")
+func migrateQuestionBlocksRelationshipTypeTx(tx *sql.Tx) error {
+	schema, err := readTableCreateSQL(tx, "entity_relationships")
 	if err != nil {
 		return fmt.Errorf("read entity_relationships schema: %w", err)
 	}
 	if strings.Contains(schema, "'question_blocks'") {
 		return nil
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := withStashedViewsTx(tx, func() error {
+	return withStashedViewsTx(tx, func() error {
 		return rebuildQuestionBlocksRelationshipTx(tx)
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit entity_relationships rebuild: %w", err)
-	}
-	return nil
+	})
 }
 
 func rebuildQuestionBlocksRelationshipTx(tx *sql.Tx) error {

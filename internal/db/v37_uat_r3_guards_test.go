@@ -310,9 +310,20 @@ func TestUATGuard_R5_HistorySameMillisecondTailFlipIdempotent(t *testing.T) {
 		{oldStatus: ns("A"), newStatus: "B", timestamp: "2026-01-01 00:00:01"},
 	})
 
+	assert.Equal(t, int64(1), countUnmatchedTH(t, sqlDB))
+
 	run1, err := BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), run1)
+	assert.Equal(t, int64(1), run1)
+	assert.Equal(t, 2, countEntityHistoryTasks(t, sqlDB))
+
+	var xyID, abID int64
+	var latestStatus string
+	require.NoError(t, sqlDB.QueryRow(`SELECT id FROM entity_history WHERE entity_type='task' AND from_status='X' AND to_status='Y'`).Scan(&xyID))
+	require.NoError(t, sqlDB.QueryRow(`SELECT id FROM entity_history WHERE entity_type='task' AND from_status='A' AND to_status='B'`).Scan(&abID))
+	require.NoError(t, sqlDB.QueryRow(`SELECT to_status FROM entity_history WHERE entity_type='task' ORDER BY id DESC LIMIT 1`).Scan(&latestStatus))
+	assert.Less(t, xyID, abID, "backfilled earlier transition X->Y must precede dual-written A->B")
+	assert.Equal(t, "B", latestStatus)
 
 	run2, err := BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)

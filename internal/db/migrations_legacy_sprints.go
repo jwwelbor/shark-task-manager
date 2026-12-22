@@ -5,18 +5,18 @@ import (
 	"fmt"
 )
 
-func migrateSprintTables(db *sql.DB) error {
-	if err := ensureSprintsBaseTable(db); err != nil {
+func migrateSprintTables(exec sqlExecutor) error {
+	if err := ensureSprintsBaseTable(exec); err != nil {
 		return err
 	}
-	if err := ensureSprintAssignmentsTable(db); err != nil {
+	if err := ensureSprintAssignmentsTable(exec); err != nil {
 		return err
 	}
-	return ensureSprintCapacityTable(db)
+	return ensureSprintCapacityTable(exec)
 }
 
-func ensureSprintsBaseTable(db *sql.DB) error {
-	exists, err := tableExists(db, "sprints")
+func ensureSprintsBaseTable(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "sprints")
 	if err != nil {
 		return err
 	}
@@ -40,11 +40,11 @@ func ensureSprintsBaseTable(db *sql.DB) error {
 		namedSQL{"index idx_sprints_slug", `CREATE INDEX IF NOT EXISTS idx_sprints_slug ON sprints(slug)`},
 		namedSQL{"trigger sprints_updated_at", updatedAtTriggerSQL("sprints")},
 	)
-	return execStatements(db, stmts)
+	return execStatements(exec, stmts)
 }
 
-func ensureSprintAssignmentsTable(db *sql.DB) error {
-	exists, err := tableExists(db, "sprint_assignments")
+func ensureSprintAssignmentsTable(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "sprint_assignments")
 	if err != nil {
 		return err
 	}
@@ -66,11 +66,11 @@ func ensureSprintAssignmentsTable(db *sql.DB) error {
 		singleCascadeTrigger("sprint_assignments_cascade_delete_change_card", "change_cards", `DELETE FROM sprint_assignments WHERE entity_type = 'change_card' AND entity_id = OLD.id;`),
 		singleCascadeTrigger("sprint_assignments_cascade_delete_tech_debt", "tech_debts", `DELETE FROM sprint_assignments WHERE entity_type = 'tech_debt' AND entity_id = OLD.id;`),
 	)
-	return execStatements(db, stmts)
+	return execStatements(exec, stmts)
 }
 
-func ensureSprintCapacityTable(db *sql.DB) error {
-	exists, err := tableExists(db, "sprint_capacity")
+func ensureSprintCapacityTable(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "sprint_capacity")
 	if err != nil {
 		return err
 	}
@@ -90,11 +90,11 @@ func ensureSprintCapacityTable(db *sql.DB) error {
 		namedSQL{"index idx_sprint_capacity_sprint", `CREATE INDEX IF NOT EXISTS idx_sprint_capacity_sprint ON sprint_capacity(sprint_id)`},
 		namedSQL{"trigger sprint_capacity_updated_at", updatedAtTriggerSQL("sprint_capacity")},
 	)
-	return execStatements(db, stmts)
+	return execStatements(exec, stmts)
 }
 
-func migrateSprintCompletionsTable(db *sql.DB) error {
-	return execStatements(db, []namedSQL{
+func migrateSprintCompletionsTable(exec sqlExecutor) error {
+	return execStatements(exec, []namedSQL{
 		{"table sprint_completions", `CREATE TABLE IF NOT EXISTS sprint_completions (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, sprint_id INTEGER NOT NULL UNIQUE,
 			completed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -111,8 +111,8 @@ func migrateSprintCompletionsTable(db *sql.DB) error {
 	})
 }
 
-func migrateSprintAdmissionEvidenceTables(db *sql.DB) error {
-	return execStatements(db, []namedSQL{
+func migrateSprintAdmissionEvidenceTables(exec sqlExecutor) error {
+	return execStatements(exec, []namedSQL{
 		{"table sprint_admission_overrides", `CREATE TABLE IF NOT EXISTS sprint_admission_overrides (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, sprint_id INTEGER NOT NULL,
 			entity_type TEXT NOT NULL, entity_id INTEGER NOT NULL,
@@ -133,44 +133,65 @@ func migrateSprintAdmissionEvidenceTables(db *sql.DB) error {
 	})
 }
 
+const sprintOrderBackfillSQL = `WITH sprint_max AS MATERIALIZED (
+	SELECT
+		sa.sprint_id,
+		CASE WHEN COALESCE(MAX(sa.sprint_order), 0) > 0 THEN MAX(sa.sprint_order) ELSE 0 END AS max_order
+	FROM sprint_assignments sa
+	WHERE sa.removed_at IS NULL
+	GROUP BY sa.sprint_id
+),
+ranked AS MATERIALIZED (
+	SELECT
+		sa.id,
+		COALESCE(sm.max_order, 0) + ROW_NUMBER() OVER (
+			PARTITION BY sa.sprint_id
+			ORDER BY sa.assigned_at ASC, sa.id ASC
+		) AS new_order
+	FROM sprint_assignments sa
+	INNER JOIN sprints sp ON sp.id = sa.sprint_id
+	LEFT JOIN sprint_max sm ON sm.sprint_id = sa.sprint_id
+	WHERE sp.status IN ('planning', 'active')
+	  AND sa.removed_at IS NULL
+	  AND sa.sprint_order IS NULL
+)
+UPDATE sprint_assignments
+SET sprint_order = (SELECT r.new_order FROM ranked r WHERE r.id = sprint_assignments.id)
+WHERE id IN (SELECT id FROM ranked)`
+
 func migrateSprintAssignmentsAddSprintOrder(db *sql.DB) error {
-	exists, err := columnExists(db, "sprint_assignments", "sprint_order")
+	return withMigrationTx(db, func(tx *sql.Tx) error {
+		return migrateSprintAssignmentsAddSprintOrderExec(tx)
+	})
+}
+
+func migrateSprintAssignmentsAddSprintOrderExec(exec sqlExecutor) error {
+	exists, err := columnExists(exec, "sprint_assignments", "sprint_order")
 	if err != nil {
 		return err
 	}
+	var stmts []namedSQL
 	if !exists {
-		stmts := []namedSQL{
-			{"add sprint_assignments.sprint_order", `ALTER TABLE sprint_assignments ADD COLUMN sprint_order INTEGER`},
-			{"backfill sprint_order", `UPDATE sprint_assignments
-				SET sprint_order = (
-					SELECT COUNT(*) + 1 FROM sprint_assignments sa2
-					WHERE sa2.sprint_id = sprint_assignments.sprint_id AND sa2.removed_at IS NULL
-					  AND (sa2.assigned_at < sprint_assignments.assigned_at
-					    OR (sa2.assigned_at = sprint_assignments.assigned_at AND sa2.id < sprint_assignments.id))
-				)
-				WHERE sprint_id IN (SELECT id FROM sprints WHERE status IN ('planning', 'active'))
-				  AND removed_at IS NULL`},
-		}
-		if err := execStatements(db, stmts); err != nil {
-			return err
-		}
+		stmts = append(stmts, namedSQL{"add sprint_assignments.sprint_order", `ALTER TABLE sprint_assignments ADD COLUMN sprint_order INTEGER`})
 	}
-	_, err = db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_sprint_assignments_order_unique
-		ON sprint_assignments(sprint_id, sprint_order) WHERE sprint_order IS NOT NULL AND removed_at IS NULL`)
-	if err != nil {
-		return fmt.Errorf("failed to create idx_sprint_assignments_order_unique: %w", err)
-	}
-	return nil
+	// Always backfill active/planning NULL sprint_order rows even when the
+	// column already existed from an interrupted pre-fix attempt (R4-F4).
+	stmts = append(stmts,
+		namedSQL{"backfill sprint_order", sprintOrderBackfillSQL},
+		namedSQL{"index idx_sprint_assignments_order_unique", `CREATE UNIQUE INDEX IF NOT EXISTS idx_sprint_assignments_order_unique
+			ON sprint_assignments(sprint_id, sprint_order) WHERE sprint_order IS NOT NULL AND removed_at IS NULL`},
+	)
+	return execStatements(exec, stmts)
 }
 
-func migrateDropSprintActiveIndex(db *sql.DB) error {
-	if _, err := db.Exec(`DROP INDEX IF EXISTS idx_sprints_active_one`); err != nil {
+func migrateDropSprintActiveIndex(exec sqlExecutor) error {
+	if _, err := exec.Exec(`DROP INDEX IF EXISTS idx_sprints_active_one`); err != nil {
 		return fmt.Errorf("failed to drop idx_sprints_active_one: %w", err)
 	}
 	return nil
 }
 
-func migrateAddTagsAndEntityTags(db *sql.DB) error {
+func migrateAddTagsAndEntityTags(exec sqlExecutor) error {
 	stmts := []namedSQL{
 		{"table tags", `CREATE TABLE IF NOT EXISTS tags (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -199,11 +220,11 @@ func migrateAddTagsAndEntityTags(db *sql.DB) error {
 			fmt.Sprintf("DELETE FROM entity_tags WHERE entity_type = '%s' AND entity_id = OLD.id;", e.et),
 		))
 	}
-	return execStatements(db, stmts)
+	return execStatements(exec, stmts)
 }
 
-func migrateAddSizeColumns(db *sql.DB) error {
-	return addColumnsIfMissing(db, []columnMigrationSpec{
+func migrateAddSizeColumns(exec sqlExecutor) error {
+	return addColumnsIfMissing(exec, []columnMigrationSpec{
 		{"epics", "size", "size INTEGER NULL"},
 		{"features", "size", "size INTEGER NULL"},
 		{"tasks", "size", "size INTEGER NULL"},

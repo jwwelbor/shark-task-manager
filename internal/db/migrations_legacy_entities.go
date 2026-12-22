@@ -2,19 +2,18 @@ package db
 
 import (
 	"database/sql"
-	"fmt"
 	"strings"
 )
 
-func migrateBugAndChangeCardTables(db *sql.DB) error {
-	if err := ensureLegacyBugsTable(db); err != nil {
+func migrateBugAndChangeCardTables(exec sqlExecutor) error {
+	if err := ensureLegacyBugsTable(exec); err != nil {
 		return err
 	}
-	return ensureLegacyChangeCardsTable(db)
+	return ensureLegacyChangeCardsTable(exec)
 }
 
-func ensureLegacyBugsTable(db *sql.DB) error {
-	exists, err := tableExists(db, "bugs")
+func ensureLegacyBugsTable(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "bugs")
 	if err != nil {
 		return err
 	}
@@ -39,11 +38,11 @@ func ensureLegacyBugsTable(db *sql.DB) error {
 		namedSQL{"index idx_bugs_slug", `CREATE INDEX IF NOT EXISTS idx_bugs_slug ON bugs(slug)`},
 		namedSQL{"trigger bugs_updated_at", updatedAtTriggerSQL("bugs")},
 	)
-	return execStatements(db, stmts)
+	return execStatements(exec, stmts)
 }
 
-func ensureLegacyChangeCardsTable(db *sql.DB) error {
-	exists, err := tableExists(db, "change_cards")
+func ensureLegacyChangeCardsTable(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "change_cards")
 	if err != nil {
 		return err
 	}
@@ -66,11 +65,11 @@ func ensureLegacyChangeCardsTable(db *sql.DB) error {
 	}
 	stmts = append(stmts, baselineChangeCardsIndexStatements()...)
 	stmts = append(stmts, namedSQL{"trigger change_cards_updated_at", updatedAtTriggerSQL("change_cards")})
-	return execStatements(db, stmts)
+	return execStatements(exec, stmts)
 }
 
-func migrateEntityNotesExpandEntityTypes(db *sql.DB) error {
-	tableSQL, err := readTableCreateSQL(db, "entity_notes")
+func migrateEntityNotesExpandEntityTypesTx(tx *sql.Tx) error {
+	tableSQL, err := readTableCreateSQL(tx, "entity_notes")
 	if err != nil || tableSQL == "" {
 		return err
 	}
@@ -80,16 +79,10 @@ func migrateEntityNotesExpandEntityTypes(db *sql.DB) error {
 	if !strings.Contains(tableSQL, "'epic'") && !strings.Contains(tableSQL, "'feature'") {
 		return nil
 	}
-	return rebuildEntityNotesExpandTypes(db)
+	return rebuildEntityNotesExpandTypesTx(tx)
 }
 
-func rebuildEntityNotesExpandTypes(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func rebuildEntityNotesExpandTypesTx(tx *sql.Tx) error {
 	stmts := []namedSQL{
 		{"create entity_notes_new", `CREATE TABLE entity_notes_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,47 +111,41 @@ func rebuildEntityNotesExpandTypes(db *sql.DB) error {
 		{"index idx_entity_notes_type_entity", `CREATE INDEX IF NOT EXISTS idx_entity_notes_type_entity ON entity_notes(note_type, entity_type, entity_id)`},
 	}
 	stmts = append(stmts, entityNotesCascadeTriggerStmts("task", "feature", "epic", "bug", "change")...)
-	if err := withStashedViewsTx(tx, func() error {
+	return withStashedViewsTx(tx, func() error {
 		return withPreservedSequenceTx(tx, "entity_notes", func() error {
 			return execStatements(tx, stmts)
 		})
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit entity_notes migration: %w", err)
-	}
-	return nil
+	})
 }
 
-func migrateBugsLinkedEntityColumns(db *sql.DB) error {
-	exists, err := tableExists(db, "bugs")
+func migrateBugsLinkedEntityColumns(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "bugs")
 	if err != nil || !exists {
 		return err
 	}
-	return addColumnsIfMissing(db, []columnMigrationSpec{
+	return addColumnsIfMissing(exec, []columnMigrationSpec{
 		{"bugs", "linked_entity_type", "linked_entity_type TEXT"},
 		{"bugs", "linked_entity_key", "linked_entity_key TEXT"},
 		{"bugs", "context_data", "context_data TEXT"},
 	})
 }
 
-func migrateChangeCardContextData(db *sql.DB) error {
-	exists, err := tableExists(db, "change_cards")
+func migrateChangeCardContextData(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "change_cards")
 	if err != nil || !exists {
 		return err
 	}
-	return addColumnsIfMissing(db, []columnMigrationSpec{
+	return addColumnsIfMissing(exec, []columnMigrationSpec{
 		{"change_cards", "context_data", "context_data TEXT"},
 	})
 }
 
-func migrateBugAndChangeCardDocuments(db *sql.DB) error {
-	entityDocsExists, err := tableExists(db, "entity_documents")
+func migrateBugAndChangeCardDocuments(exec sqlExecutor) error {
+	entityDocsExists, err := tableExists(exec, "entity_documents")
 	if err != nil || entityDocsExists {
 		return err
 	}
-	return execStatements(db, []namedSQL{
+	return execStatements(exec, []namedSQL{
 		{"table bug_documents", `CREATE TABLE IF NOT EXISTS bug_documents (
 			bug_id INTEGER NOT NULL, document_id INTEGER NOT NULL,
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -180,8 +167,8 @@ func migrateBugAndChangeCardDocuments(db *sql.DB) error {
 	})
 }
 
-func migrateTechDebtTable(db *sql.DB) error {
-	exists, err := tableExists(db, "tech_debts")
+func migrateTechDebtTable(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "tech_debts")
 	if err != nil {
 		return err
 	}
@@ -208,5 +195,5 @@ func migrateTechDebtTable(db *sql.DB) error {
 		namedSQL{"index idx_tech_debts_slug", `CREATE INDEX IF NOT EXISTS idx_tech_debts_slug ON tech_debts(slug)`},
 		namedSQL{"trigger tech_debts_updated_at", updatedAtTriggerSQL("tech_debts")},
 	)
-	return execStatements(db, stmts)
+	return execStatements(exec, stmts)
 }

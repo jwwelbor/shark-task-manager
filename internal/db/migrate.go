@@ -210,22 +210,21 @@ func recreateTrigger(tx *sql.Tx, dropSQL, createSQL string) error {
 	return nil
 }
 
-func tableHasSQLSubstring(db *sql.DB, table, needle string) (bool, error) {
-	createSQL, err := readTableCreateSQL(db, table)
+func tableHasSQLSubstring(exec sqlExecutor, table, needle string) (bool, error) {
+	createSQL, err := readTableCreateSQL(exec, table)
 	if err != nil {
 		return false, err
 	}
 	return strings.Contains(createSQL, needle), nil
 }
 
-func rebuildTableWithGuard(
-	db *sql.DB,
+func rebuildTableWithGuardTx(
+	tx *sql.Tx,
 	needle string,
 	requireTable bool,
-	strictRestore bool,
 	spec tableRebuildSpec,
 ) error {
-	createSQL, err := readTableCreateSQL(db, spec.table)
+	createSQL, err := readTableCreateSQL(tx, spec.table)
 	if err != nil {
 		return fmt.Errorf("failed to get %s schema: %w", spec.table, err)
 	}
@@ -238,7 +237,5 @@ func rebuildTableWithGuard(
 	if !strings.Contains(createSQL, needle) {
 		return nil
 	}
-	return withDisabledFKTx(db, strictRestore, func(tx *sql.Tx) error {
-		return rebuildTableInTx(tx, spec)
-	})
+	return rebuildTableInTx(tx, spec)
 }

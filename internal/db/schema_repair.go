@@ -144,13 +144,6 @@ func repairAndReconcileV37(db *sql.DB, state schemaHealthState, missingTable boo
 	if _, err := backfillTaskHistoryToEntityHistoryTx(tx); err != nil {
 		return fmt.Errorf("failed to reconcile task_history: %w", err)
 	}
-	stillUnmatched, err := hasUnmatchedTaskHistory(tx)
-	if err != nil {
-		return fmt.Errorf("failed to verify task_history parity: %w", err)
-	}
-	if stillUnmatched {
-		return fmt.Errorf("failed to reconcile task_history: unmatched rows remain")
-	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit v37 repair transaction: %w", err)
 	}
@@ -172,6 +165,8 @@ func repairV37StructureTx(tx *sql.Tx) error {
 			{"repair v37 indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},
 			{"repair v37 views", func() error { return ensureAllV37Views(tx, false) }},
 			{"repair v37 triggers", func() error { return ensureAllV37Triggers(tx) }},
+			{"canonicalize claim and session keys", func() error { return canonicalizePersistedClaimAndSessionKeysTx(tx) }},
+			{"verify foreign_key_check", func() error { return verifyForeignKeyCheckCleanExec(tx) }},
 		}
 		for _, s := range steps {
 			if err := s.fn(); err != nil {

@@ -24,24 +24,24 @@ func recreateFourDisplayViews(exec sqlExecutor) error {
 	})
 }
 
-func migrateDropPolymorphicEntityTypeChecks(db *sql.DB) error {
-	notesNeed, relNeed, tagsNeed, err := checkPolymorphicRebuildNeeds(db)
+func migrateDropPolymorphicEntityTypeChecksTx(tx *sql.Tx) error {
+	notesNeed, relNeed, tagsNeed, err := checkPolymorphicRebuildNeeds(tx)
 	if err != nil || (!notesNeed && !relNeed && !tagsNeed) {
 		return err
 	}
-	return runDropPolymorphicEntityTypeChecksTx(db, notesNeed, relNeed, tagsNeed)
+	return runDropPolymorphicEntityTypeChecksTx(tx, notesNeed, relNeed, tagsNeed)
 }
 
-func checkPolymorphicRebuildNeeds(db *sql.DB) (bool, bool, bool, error) {
-	notesSQL, err := readTableCreateSQL(db, "entity_notes")
+func checkPolymorphicRebuildNeeds(exec sqlExecutor) (bool, bool, bool, error) {
+	notesSQL, err := readTableCreateSQL(exec, "entity_notes")
 	if err != nil {
 		return false, false, false, err
 	}
-	relSQL, err := readTableCreateSQL(db, "entity_relationships")
+	relSQL, err := readTableCreateSQL(exec, "entity_relationships")
 	if err != nil {
 		return false, false, false, err
 	}
-	tagsSQL, err := readTableCreateSQL(db, "entity_tags")
+	tagsSQL, err := readTableCreateSQL(exec, "entity_tags")
 	if err != nil {
 		return false, false, false, err
 	}
@@ -51,14 +51,8 @@ func checkPolymorphicRebuildNeeds(db *sql.DB) (bool, bool, bool, error) {
 	return notesNeed, relNeed, tagsNeed, nil
 }
 
-func runDropPolymorphicEntityTypeChecksTx(db *sql.DB, notesNeed, relNeed, tagsNeed bool) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := withStashedViewsTx(tx, func() error {
+func runDropPolymorphicEntityTypeChecksTx(tx *sql.Tx, notesNeed, relNeed, tagsNeed bool) error {
+	return withStashedViewsTx(tx, func() error {
 		if err := dropFourDisplayViews(tx); err != nil {
 			return err
 		}
@@ -66,13 +60,7 @@ func runDropPolymorphicEntityTypeChecksTx(db *sql.DB, notesNeed, relNeed, tagsNe
 			return err
 		}
 		return recreateFourDisplayViews(tx)
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
-	}
-	return nil
+	})
 }
 
 func applyPolymorphicRebuilds(tx *sql.Tx, notesNeed, relNeed, tagsNeed bool) error {
@@ -94,15 +82,15 @@ func applyPolymorphicRebuilds(tx *sql.Tx, notesNeed, relNeed, tagsNeed bool) err
 	return nil
 }
 
-func migrateEntityNotesExpandNoteTypes(db *sql.DB) error {
-	tableSQL, err := readTableCreateSQL(db, "entity_notes")
+func migrateEntityNotesExpandNoteTypesTx(tx *sql.Tx) error {
+	tableSQL, err := readTableCreateSQL(tx, "entity_notes")
 	if err != nil || tableSQL == "" {
 		return err
 	}
 	if strings.Contains(tableSQL, "'review'") || !strings.Contains(tableSQL, "note_type IN") {
 		return nil
 	}
-	return rebuildEntityNotesTableWithDDL(db, `CREATE TABLE entity_notes_new (
+	return rebuildEntityNotesTableWithDDLTx(tx, `CREATE TABLE entity_notes_new (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL, entity_id INTEGER NOT NULL,
 		note_type TEXT CHECK (note_type IN (
 			'comment', 'decision', 'blocker', 'solution', 'reference',
@@ -114,14 +102,8 @@ func migrateEntityNotesExpandNoteTypes(db *sql.DB) error {
 	)`)
 }
 
-func rebuildEntityNotesTableWithDDL(db *sql.DB, createNewSQL string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := withStashedViewsTx(tx, func() error {
+func rebuildEntityNotesTableWithDDLTx(tx *sql.Tx, createNewSQL string) error {
+	return withStashedViewsTx(tx, func() error {
 		if err := dropFourDisplayViews(tx); err != nil {
 			return err
 		}
@@ -129,13 +111,7 @@ func rebuildEntityNotesTableWithDDL(db *sql.DB, createNewSQL string) error {
 			return err
 		}
 		return recreateFourDisplayViews(tx)
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit entity_notes rebuild: %w", err)
-	}
-	return nil
+	})
 }
 
 func rebuildEntityNotesCommonTx(tx *sql.Tx, createNewSQL string) error {

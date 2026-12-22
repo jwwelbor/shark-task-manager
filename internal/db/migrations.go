@@ -14,42 +14,69 @@ type versionedMigration struct {
 	up      func(*sql.DB) error
 }
 
+// withMigrationTx executes fn inside a single SQLite/libSQL transaction and
+// rolls back on any error.
+func withMigrationTx(db *sql.DB, fn func(*sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin migration transaction: %w", err)
+	}
+	defer func() {
+		// Safe after Commit (returns sql.ErrTxDone).
+		_ = tx.Rollback()
+	}()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration transaction: %w", err)
+	}
+	return nil
+}
+
+func txMigration(fn func(*sql.Tx) error) func(*sql.DB) error {
+	return func(db *sql.DB) error {
+		return withMigrationTx(db, fn)
+	}
+}
+
 // versionedMigrations lists every ordered migration through CurrentSchemaVersion (37).
 // Strictly ascending; runVersionedMigrations executes only entries with version > current.
+// Every entry executes atomically inside a single transaction.
 var versionedMigrations = []versionedMigration{
-	{1, "core_columns_and_slugs", func(db *sql.DB) error {
-		if err := migrateCorePreQuestionColumns(db); err != nil {
+	{1, "core_columns_and_slugs", txMigration(func(tx *sql.Tx) error {
+		if err := migrateCorePreQuestionColumns(tx); err != nil {
 			return err
 		}
-		if err := migrateSlugColumns(db); err != nil {
+		if err := migrateSlugColumns(tx); err != nil {
 			return fmt.Errorf("failed to migrate slug columns: %w", err)
 		}
-		return ensurePreQuestionIndexes(db)
-	}},
-	{2, "document_tables", migrateDocumentTables},
-	{3, "drop_task_criteria", migrateDropTaskCriteria},
-	{4, "work_sessions_and_context", migrateWorkSessionsAndContext},
+		return ensurePreQuestionIndexes(tx)
+	})},
+	{2, "document_tables", txMigration(func(tx *sql.Tx) error { return migrateDocumentTables(tx) })},
+	{3, "drop_task_criteria", txMigration(func(tx *sql.Tx) error { return migrateDropTaskCriteria(tx) })},
+	{4, "work_sessions_and_context", txMigration(func(tx *sql.Tx) error { return migrateWorkSessionsAndContext(tx) })},
 	{5, "status_checks_and_fk_fixes", runStatusAndFKFixes},
-	{6, "completion_metadata", migrateCompletionMetadata},
-	{7, "status_override_ideas_custom_path", runStatusOverrideIdeasCustomPath},
-	{8, "task_notes_docs_history_e07f22", runTaskNotesDocsHistoryE07F22},
-	{9, "entity_notes_and_context_data", runEntityNotesAndContextData},
-	{10, "relationship_tables_and_display_views", runRelationshipTablesAndViews},
-	{11, "bugs_change_cards_and_notes", runBugsChangeCardsAndNotes},
-	{12, "polymorphic_tables_and_views", runPolymorphicTablesAndViews},
-	{13, "entity_relationships_and_viewer_view", runEntityRelationshipsAndViewerView},
-	{14, "tech_debt_table", migrateTechDebtTable},
-	{15, "tags_and_entity_tags", migrateAddTagsAndEntityTags},
-	{16, "size_columns", migrateAddSizeColumns},
-	{17, "drop_polymorphic_entity_type_checks", migrateDropPolymorphicEntityTypeChecks},
-	{18, "sprint_tables", migrateSprintTables},
-	{19, "sprint_completions", migrateSprintCompletionsTable},
-	{20, "entity_notes_expand_note_types", migrateEntityNotesExpandNoteTypes},
-	{21, "entity_claims", migrateEntityClaimsTable},
-	{22, "sprint_assignments_sprint_order", migrateSprintAssignmentsAddSprintOrder},
-	{23, "drop_sprint_active_index", migrateDropSprintActiveIndex},
-	{24, "entity_search_fts", func(db *sql.DB) error {
-		hasQuestions, err := tableExists(db, "questions")
+	{6, "completion_metadata", txMigration(func(tx *sql.Tx) error { return migrateCompletionMetadata(tx) })},
+	{7, "status_override_ideas_custom_path", txMigration(runStatusOverrideIdeasCustomPathTx)},
+	{8, "task_notes_docs_history_e07f22", txMigration(runTaskNotesDocsHistoryE07F22Tx)},
+	{9, "entity_notes_and_context_data", txMigration(runEntityNotesAndContextDataTx)},
+	{10, "relationship_tables_and_display_views", txMigration(runRelationshipTablesAndViewsTx)},
+	{11, "bugs_change_cards_and_notes", txMigration(runBugsChangeCardsAndNotesTx)},
+	{12, "polymorphic_tables_and_views", txMigration(runPolymorphicTablesAndViewsTx)},
+	{13, "entity_relationships_and_viewer_view", txMigration(runEntityRelationshipsAndViewerViewTx)},
+	{14, "tech_debt_table", txMigration(func(tx *sql.Tx) error { return migrateTechDebtTable(tx) })},
+	{15, "tags_and_entity_tags", txMigration(func(tx *sql.Tx) error { return migrateAddTagsAndEntityTags(tx) })},
+	{16, "size_columns", txMigration(func(tx *sql.Tx) error { return migrateAddSizeColumns(tx) })},
+	{17, "drop_polymorphic_entity_type_checks", txMigration(migrateDropPolymorphicEntityTypeChecksTx)},
+	{18, "sprint_tables", txMigration(func(tx *sql.Tx) error { return migrateSprintTables(tx) })},
+	{19, "sprint_completions", txMigration(func(tx *sql.Tx) error { return migrateSprintCompletionsTable(tx) })},
+	{20, "entity_notes_expand_note_types", txMigration(migrateEntityNotesExpandNoteTypesTx)},
+	{21, "entity_claims", txMigration(func(tx *sql.Tx) error { return migrateEntityClaimsTable(tx) })},
+	{22, "sprint_assignments_sprint_order", txMigration(func(tx *sql.Tx) error { return migrateSprintAssignmentsAddSprintOrderExec(tx) })},
+	{23, "drop_sprint_active_index", txMigration(func(tx *sql.Tx) error { return migrateDropSprintActiveIndex(tx) })},
+	{24, "entity_search_fts", txMigration(func(tx *sql.Tx) error {
+		hasQuestions, err := tableExists(tx, "questions")
 		if err != nil {
 			return err
 		}
@@ -57,133 +84,137 @@ var versionedMigrations = []versionedMigration{
 			// Deferred to v30 once v29 creates questions (RebuildSQL reads questions).
 			return nil
 		}
-		return migrateSearchFTS(db)
-	}},
-	{25, "task_history_rejection_reason_repair", migrateTaskHistoryRejectionReason},
-	{26, "work_sessions_entity_generic", migrateWorkSessionsEntityGeneric},
-	{27, "entity_notes_drop_note_type_check", migrateEntityNotesDropNoteTypeCheck},
-	{28, "advance_guard_consumptions", migrateAdvanceGuardConsumptions},
-	{29, "questions_table", func(db *sql.DB) error {
-		if err := migrateQuestionsTable(db); err != nil {
+		return migrateSearchFTSExec(tx)
+	})},
+	{25, "task_history_rejection_reason_repair", txMigration(func(tx *sql.Tx) error { return migrateTaskHistoryRejectionReason(tx) })},
+	{26, "work_sessions_entity_generic", txMigration(migrateWorkSessionsEntityGenericTx)},
+	{27, "entity_notes_drop_note_type_check", txMigration(migrateEntityNotesDropNoteTypeCheckTx)},
+	{28, "advance_guard_consumptions", txMigration(func(tx *sql.Tx) error { return migrateAdvanceGuardConsumptions(tx) })},
+	{29, "questions_table", txMigration(func(tx *sql.Tx) error {
+		if err := migrateQuestionsTable(tx); err != nil {
 			return fmt.Errorf("questions table migration: %w", err)
 		}
 		return nil
-	}},
-	{30, "search_fts_questions", migrateSearchFTS},
-	{31, "question_drafts_to_open", migrateQuestionDraftsToOpen},
-	{32, "question_blocks_relationship_type", migrateQuestionBlocksRelationshipType},
-	{33, "display_views_b049", recreateThreeDisplayViews},
-	{34, "task_display_view_b055", migrateTaskDisplayDataView},
-	{35, "sprint_admission_evidence", migrateSprintAdmissionEvidenceTables},
-	{36, "entity_claims_harness", migrateEntityClaimsAddHarness},
+	})},
+	{30, "search_fts_questions", txMigration(func(tx *sql.Tx) error { return migrateSearchFTSExec(tx) })},
+	{31, "question_drafts_to_open", txMigration(func(tx *sql.Tx) error { return migrateQuestionDraftsToOpen(tx) })},
+	{32, "question_blocks_relationship_type", txMigration(migrateQuestionBlocksRelationshipTypeTx)},
+	{33, "display_views_b049", txMigration(func(tx *sql.Tx) error { return recreateThreeDisplayViews(tx) })},
+	{34, "task_display_view_b055", txMigration(func(tx *sql.Tx) error { return migrateTaskDisplayDataView(tx) })},
+	{35, "sprint_admission_evidence", txMigration(func(tx *sql.Tx) error { return migrateSprintAdmissionEvidenceTables(tx) })},
+	{36, "entity_claims_harness", txMigration(func(tx *sql.Tx) error { return migrateEntityClaimsAddHarness(tx) })},
 	{37, "schema_v37_cutover", runMigrationV37WithFKOff},
 }
 
 func runStatusAndFKFixes(db *sql.DB) error {
-	if err := MigrateRemoveStatusCheckConstraints(db); err != nil {
+	return runWithFKOffTx(db, true, runStatusAndFKFixesTx)
+}
+
+func runStatusAndFKFixesTx(tx *sql.Tx) error {
+	if err := migrateRemoveStatusCheckConstraintsTx(tx); err != nil {
 		return fmt.Errorf("failed to remove status CHECK constraints: %w", err)
 	}
-	if err := migrateTaskHistoryForeignKey(db); err != nil {
+	if err := migrateTaskHistoryForeignKeyTx(tx); err != nil {
 		return fmt.Errorf("failed to fix task_history foreign key: %w", err)
 	}
-	if err := MigrateFixFeaturesOldForeignKeys(db); err != nil {
+	if err := migrateFixFeaturesOldForeignKeysTx(tx); err != nil {
 		return fmt.Errorf("failed to fix features_old foreign keys: %w", err)
 	}
-	if needsFix, err := needsTaskNotesFKFix(db); err != nil {
+	if needsFix, err := needsTaskNotesFKFixExec(tx); err != nil {
 		return err
 	} else if needsFix {
-		if err := fixTaskNotesTasksOldFK(db); err != nil {
+		if err := fixTaskNotesTasksOldFKTx(tx); err != nil {
 			return fmt.Errorf("failed to fix task_notes foreign key: %w", err)
 		}
 	}
-	if needsFix, err := needsWorkSessionsFKFix(db); err != nil {
+	if needsFix, err := needsWorkSessionsFKFixExec(tx); err != nil {
 		return err
 	} else if needsFix {
-		return fixWorkSessionsTasksOldFK(db)
+		return fixWorkSessionsTasksOldFKTx(tx)
 	}
 	return nil
 }
 
-func runStatusOverrideIdeasCustomPath(db *sql.DB) error {
-	if err := migrateStatusOverrideColumn(db); err != nil {
+func runStatusOverrideIdeasCustomPathTx(tx *sql.Tx) error {
+	if err := migrateStatusOverrideColumn(tx); err != nil {
 		return fmt.Errorf("failed to migrate status_override column: %w", err)
 	}
-	if err := migrateIdeasOrderColumn(db); err != nil {
+	if err := migrateIdeasOrderColumnTx(tx); err != nil {
 		return fmt.Errorf("failed to migrate ideas order column: %w", err)
 	}
-	return migrateDropCustomFolderPath(db)
+	return migrateDropCustomFolderPathTx(tx)
 }
 
-func runTaskNotesDocsHistoryE07F22(db *sql.DB) error {
-	if err := migrateTaskNotesMetadata(db); err != nil {
+func runTaskNotesDocsHistoryE07F22Tx(tx *sql.Tx) error {
+	if err := migrateTaskNotesMetadata(tx); err != nil {
 		return err
 	}
-	if err := migrateTaskHistoryRejectionReason(db); err != nil {
+	if err := migrateTaskHistoryRejectionReason(tx); err != nil {
 		return err
 	}
-	if err := migrateTaskDocumentsLinkType(db); err != nil {
+	if err := migrateTaskDocumentsLinkType(tx); err != nil {
 		return err
 	}
-	return migrateTaskNotesNoteTypeConstraint(db)
+	return migrateTaskNotesNoteTypeConstraintTx(tx)
 }
 
-func runEntityNotesAndContextData(db *sql.DB) error {
-	if err := migrateEntityNotes(db); err != nil {
+func runEntityNotesAndContextDataTx(tx *sql.Tx) error {
+	if err := migrateEntityNotesTx(tx); err != nil {
 		return err
 	}
-	return migrateEpicFeatureContextData(db)
+	return migrateEpicFeatureContextData(tx)
 }
 
-func recreateThreeDisplayViews(db *sql.DB) error {
-	if err := migrateEpicDisplayDataView(db); err != nil {
+func recreateThreeDisplayViews(exec sqlExecutor) error {
+	if err := migrateEpicDisplayDataView(exec); err != nil {
 		return err
 	}
-	if err := migrateFeatureDisplayDataView(db); err != nil {
+	if err := migrateFeatureDisplayDataView(exec); err != nil {
 		return err
 	}
-	return migrateTaskDisplayDataView(db)
+	return migrateTaskDisplayDataView(exec)
 }
 
-func runRelationshipTablesAndViews(db *sql.DB) error {
-	if err := migrateRelationshipTables(db); err != nil {
+func runRelationshipTablesAndViewsTx(tx *sql.Tx) error {
+	if err := migrateRelationshipTables(tx); err != nil {
 		return err
 	}
-	return recreateThreeDisplayViews(db)
+	return recreateThreeDisplayViews(tx)
 }
 
-func runBugsChangeCardsAndNotes(db *sql.DB) error {
-	steps := []func(*sql.DB) error{
-		migrateBugAndChangeCardTables,
-		migrateEntityNotesExpandEntityTypes,
-		recreateThreeDisplayViews,
-		migrateBugsLinkedEntityColumns,
-		migrateChangeCardContextData,
-		migrateBugAndChangeCardDocuments,
+func runBugsChangeCardsAndNotesTx(tx *sql.Tx) error {
+	steps := []func(*sql.Tx) error{
+		func(tx *sql.Tx) error { return migrateBugAndChangeCardTables(tx) },
+		migrateEntityNotesExpandEntityTypesTx,
+		func(tx *sql.Tx) error { return recreateThreeDisplayViews(tx) },
+		func(tx *sql.Tx) error { return migrateBugsLinkedEntityColumns(tx) },
+		func(tx *sql.Tx) error { return migrateChangeCardContextData(tx) },
+		func(tx *sql.Tx) error { return migrateBugAndChangeCardDocuments(tx) },
 	}
 	for _, fn := range steps {
-		if err := fn(db); err != nil {
+		if err := fn(tx); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func runPolymorphicTablesAndViews(db *sql.DB) error {
-	if err := migrateToPolymorphicTables(db); err != nil {
+func runPolymorphicTablesAndViewsTx(tx *sql.Tx) error {
+	if err := migrateToPolymorphicTablesExec(tx); err != nil {
 		return err
 	}
-	return recreateThreeDisplayViews(db)
+	return recreateThreeDisplayViews(tx)
 }
 
-func runEntityRelationshipsAndViewerView(db *sql.DB) error {
-	steps := []func(*sql.DB) error{
-		migrateAddEntityRelationships,
-		migrateDataToEntityRelationships,
-		migrateDropLegacyRelationshipTables,
-		migrateViewerTaskRelationshipsView,
+func runEntityRelationshipsAndViewerViewTx(tx *sql.Tx) error {
+	steps := []func(*sql.Tx) error{
+		func(tx *sql.Tx) error { return migrateAddEntityRelationships(tx) },
+		migrateDataToEntityRelationshipsTx,
+		migrateDropLegacyRelationshipTablesTx,
+		func(tx *sql.Tx) error { return migrateViewerTaskRelationshipsView(tx) },
 	}
 	for _, fn := range steps {
-		if err := fn(db); err != nil {
+		if err := fn(tx); err != nil {
 			return err
 		}
 	}
@@ -209,21 +240,24 @@ func runVersionedMigrationsUpTo(db *sql.DB, currentVersion, maxVersion int) erro
 	return nil
 }
 
-// runMigrationV37WithFKOff runs migrateV37 inside a transaction. It checks
-// PRAGMA foreign_keys on *sql.DB before pinning a *sql.Conn so stateless HTTP
-// drivers (libsql-client-go Hrana v2) do not close a pinned stream prior to
-// BEGIN. Foreign-key integrity check and schema_version = 37 publication run
-// inside the same transaction before commit on every branch.
-func runMigrationV37WithFKOff(db *sql.DB) error {
+// runWithFKOffTx executes fn inside a single transaction with PRAGMA foreign_keys
+// disabled when currently enabled. It checks PRAGMA foreign_keys on *sql.DB
+// before pinning a *sql.Conn so stateless HTTP drivers (libsql-client-go Hrana
+// v2) do not close a pinned stream prior to BEGIN.
+func runWithFKOffTx(db *sql.DB, strictRestore bool, fn func(*sql.Tx) error) error {
 	ctx := context.Background()
 	fkOn, err := readForeignKeysEnabledDB(ctx, db)
 	if err != nil {
-		return fmt.Errorf("read PRAGMA foreign_keys for v37 migration: %w", err)
+		return fmt.Errorf("read PRAGMA foreign_keys: %w", err)
 	}
 	if !fkOn {
-		return execMigrateV37DBTx(ctx, db)
+		return withMigrationTx(db, fn)
 	}
-	return runMigrationV37PinnedFKOff(ctx, db)
+	return runPinnedFKOffTx(ctx, db, strictRestore, fn)
+}
+
+func runMigrationV37WithFKOff(db *sql.DB) error {
+	return runWithFKOffTx(db, false, migrateV37)
 }
 
 func restoreForeignKeysOrEvict(ctx context.Context, conn *sql.Conn) {
@@ -233,10 +267,10 @@ func restoreForeignKeysOrEvict(ctx context.Context, conn *sql.Conn) {
 	}
 }
 
-func runMigrationV37PinnedFKOff(ctx context.Context, db *sql.DB) error {
+func runPinnedFKOffTx(ctx context.Context, db *sql.DB, strictRestore bool, fn func(*sql.Tx) error) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("acquire connection for v37 migration: %w", err)
+		return fmt.Errorf("acquire connection for FK-disabled migration: %w", err)
 	}
 	closed := false
 	defer func() {
@@ -246,7 +280,7 @@ func runMigrationV37PinnedFKOff(ctx context.Context, db *sql.DB) error {
 	}()
 
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
-		return fmt.Errorf("disable foreign_keys for v37 rebuild: %w", err)
+		return fmt.Errorf("disable foreign_keys for migration: %w", err)
 	}
 	fkRestored := false
 	defer func() {
@@ -259,16 +293,27 @@ func runMigrationV37PinnedFKOff(ctx context.Context, db *sql.DB) error {
 	if errors.Is(err, sql.ErrConnDone) {
 		closed = true
 		_ = conn.Close() // discard closed driver connection before pool fallback
-		return withDisabledFKTx(db, true, migrateV37)
+		return withDisabledFKTx(db, strictRestore, fn)
 	}
 	if err != nil {
-		return fmt.Errorf("begin v37 migration transaction: %w", err)
+		return fmt.Errorf("begin FK-disabled migration transaction: %w", err)
 	}
-	if err := execMigrateV37AndCommit(tx); err != nil {
+	if err := execMigrationTxAndCommit(tx, fn); err != nil {
 		return err
 	}
 	fkRestored = true
-	restoreForeignKeysOrEvict(ctx, conn)
+	return finishPinnedFKRestore(ctx, conn, strictRestore)
+}
+
+func finishPinnedFKRestore(ctx context.Context, conn *sql.Conn, strictRestore bool) error {
+	if !strictRestore {
+		restoreForeignKeysOrEvict(ctx, conn)
+		return nil
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
+		restoreForeignKeysOrEvict(ctx, conn)
+		return fmt.Errorf("re-enable foreign_keys after migration: %w", err)
+	}
 	return nil
 }
 
@@ -280,21 +325,13 @@ func readForeignKeysEnabledDB(ctx context.Context, db *sql.DB) (bool, error) {
 	return enabled == 1, nil
 }
 
-func execMigrateV37DBTx(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin v37 migration transaction: %w", err)
-	}
-	return execMigrateV37AndCommit(tx)
-}
-
-func execMigrateV37AndCommit(tx *sql.Tx) error {
+func execMigrationTxAndCommit(tx *sql.Tx, fn func(*sql.Tx) error) error {
 	defer func() { _ = tx.Rollback() }()
-	if err := migrateV37(tx); err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit v37 migration transaction: %w", err)
+		return fmt.Errorf("commit migration transaction: %w", err)
 	}
 	return nil
 }

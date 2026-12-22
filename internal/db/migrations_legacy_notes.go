@@ -7,25 +7,19 @@ import (
 	"strings"
 )
 
-func migrateTaskNotesNoteTypeConstraint(db *sql.DB) error {
-	exists, err := tableExists(db, "task_notes")
+func migrateTaskNotesNoteTypeConstraintTx(tx *sql.Tx) error {
+	exists, err := tableExists(tx, "task_notes")
 	if err != nil || !exists {
 		return err
 	}
-	allowsRejection, err := taskNotesAllowsRejection(db)
+	allowsRejection, err := taskNotesAllowsRejectionTx(tx)
 	if err != nil || allowsRejection {
 		return err
 	}
-	return rebuildTaskNotesWithRejection(db)
+	return rebuildTaskNotesWithRejectionTx(tx)
 }
 
-func taskNotesAllowsRejection(db *sql.DB) (bool, error) {
-	tx, err := db.Begin()
-	if err != nil {
-		return false, fmt.Errorf("failed to begin transaction for constraint check: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func taskNotesAllowsRejectionTx(tx *sql.Tx) (bool, error) {
 	var testTaskID int64
 	if err := tx.QueryRow(`SELECT id FROM tasks LIMIT 1`).Scan(&testTaskID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -33,27 +27,27 @@ func taskNotesAllowsRejection(db *sql.DB) (bool, error) {
 		}
 		return false, fmt.Errorf("failed to check tasks table: %w", err)
 	}
-	var noteID int64
-	err = tx.QueryRow(
-		`INSERT INTO task_notes (task_id, note_type, content) VALUES (?, 'rejection', 'test') RETURNING id`,
+	if _, err := tx.Exec(`SAVEPOINT probe_task_notes_rejection`); err != nil {
+		return false, fmt.Errorf("create task_notes rejection savepoint: %w", err)
+	}
+	_, insertErr := tx.Exec(
+		`INSERT INTO task_notes (task_id, note_type, content) VALUES (?, 'rejection', 'test')`,
 		testTaskID,
-	).Scan(&noteID)
-	if err == nil {
+	)
+	// Always roll back AND release the savepoint so the probe never persists
+	// or leaves an open savepoint frame on the enclosing migration transaction.
+	_, _ = tx.Exec(`ROLLBACK TO SAVEPOINT probe_task_notes_rejection`)
+	_, _ = tx.Exec(`RELEASE SAVEPOINT probe_task_notes_rejection`)
+	if insertErr == nil {
 		return true, nil
 	}
-	if strings.Contains(strings.ToLower(err.Error()), "check constraint") {
+	if strings.Contains(strings.ToLower(insertErr.Error()), "check constraint") {
 		return false, nil
 	}
-	return false, fmt.Errorf("failed to probe task_notes rejection constraint: %w", err)
+	return false, fmt.Errorf("failed to probe task_notes rejection constraint: %w", insertErr)
 }
 
-func rebuildTaskNotesWithRejection(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction for migration: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func rebuildTaskNotesWithRejectionTx(tx *sql.Tx) error {
 	stmts := []namedSQL{
 		{"create task_notes_new", `CREATE TABLE task_notes_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,26 +71,14 @@ func rebuildTaskNotesWithRejection(db *sql.DB) error {
 		{"index idx_task_notes_task_type", `CREATE INDEX IF NOT EXISTS idx_task_notes_task_type ON task_notes(task_id, note_type)`},
 		{"index idx_task_notes_type_task", `CREATE INDEX IF NOT EXISTS idx_task_notes_type_task ON task_notes(note_type, task_id)`},
 	}
-	if err := withStashedViewsTx(tx, func() error {
+	return withStashedViewsTx(tx, func() error {
 		return withPreservedSequenceTx(tx, "task_notes", func() error {
 			return execStatements(tx, stmts)
 		})
-	}); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit migration transaction: %w", err)
-	}
-	return nil
+	})
 }
 
-func migrateEntityNotes(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin entity_notes migration: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func migrateEntityNotesTx(tx *sql.Tx) error {
 	stmts := []namedSQL{
 		{"table entity_notes", `CREATE TABLE IF NOT EXISTS entity_notes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -119,13 +101,7 @@ func migrateEntityNotes(db *sql.DB) error {
 	if err := execStatements(tx, stmts); err != nil {
 		return err
 	}
-	if err := reconcileTaskNotesToEntityNotesTx(tx, "task_notes", true); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit entity_notes migration: %w", err)
-	}
-	return nil
+	return reconcileTaskNotesToEntityNotesTx(tx, "task_notes", true)
 }
 
 func entityNotesCascadeTriggerStmts(entityTypes ...string) []namedSQL {
@@ -149,27 +125,21 @@ func entityNotesCascadeTriggerStmts(entityTypes ...string) []namedSQL {
 	return stmts
 }
 
-func migrateEpicFeatureContextData(db *sql.DB) error {
-	return addColumnsIfMissing(db, []columnMigrationSpec{
+func migrateEpicFeatureContextData(exec sqlExecutor) error {
+	return addColumnsIfMissing(exec, []columnMigrationSpec{
 		{"epics", "context_data", "context_data TEXT"},
 		{"features", "context_data", "context_data TEXT"},
 	})
 }
 
-func migrateRelationshipTables(db *sql.DB) error {
-	if err := createLegacyEntityRelTable(db, "feature_relationships", "features", "feature_id"); err != nil {
+func migrateRelationshipTables(exec sqlExecutor) error {
+	if err := createLegacyEntityRelTable(exec, "feature_relationships", "features", "feature_id"); err != nil {
 		return err
 	}
-	return createLegacyEntityRelTable(db, "epic_relationships", "epics", "epic_id")
+	return createLegacyEntityRelTable(exec, "epic_relationships", "epics", "epic_id")
 }
 
-func createLegacyEntityRelTable(db *sql.DB, table, parentTable, colPrefix string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin %s table migration: %w", table, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func createLegacyEntityRelTable(exec sqlExecutor, table, parentTable, colPrefix string) error {
 	fromCol := "from_" + colPrefix
 	toCol := "to_" + colPrefix
 	stmts := []namedSQL{
@@ -189,11 +159,5 @@ func createLegacyEntityRelTable(db *sql.DB, table, parentTable, colPrefix string
 		{"index to", fmt.Sprintf(`CREATE INDEX IF NOT EXISTS idx_%s_to ON %s(%s)`, table, table, toCol)},
 		{"index type", fmt.Sprintf(`CREATE INDEX IF NOT EXISTS idx_%s_type ON %s(relationship_type)`, table, table)},
 	}
-	if err := execStatements(tx, stmts); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit %s table migration: %w", table, err)
-	}
-	return nil
+	return execStatements(exec, stmts)
 }

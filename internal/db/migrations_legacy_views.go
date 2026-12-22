@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -51,8 +50,8 @@ SELECT
 FROM epics e;
 `
 
-func migrateEpicDisplayDataView(db *sql.DB) error {
-	_, err := db.Exec(epicDisplayDataViewSQL)
+func migrateEpicDisplayDataView(exec sqlExecutor) error {
+	_, err := exec.Exec(epicDisplayDataViewSQL)
 	return err
 }
 
@@ -95,11 +94,11 @@ SELECT
 FROM features f;
 `
 
-func migrateFeatureDisplayDataView(db *sql.DB) error {
-	if _, err := db.Exec(`DROP VIEW IF EXISTS feature_display_data`); err != nil {
+func migrateFeatureDisplayDataView(exec sqlExecutor) error {
+	if _, err := exec.Exec(`DROP VIEW IF EXISTS feature_display_data`); err != nil {
 		return fmt.Errorf("failed to drop old feature_display_data view: %w", err)
 	}
-	_, err := db.Exec(featureDisplayDataViewSQL)
+	_, err := exec.Exec(featureDisplayDataViewSQL)
 	return err
 }
 
@@ -205,11 +204,11 @@ FROM tasks t;
 	taskRelationshipUnionSQL("to", ""),
 )
 
-func migrateTaskDisplayDataView(db *sql.DB) error {
-	if _, err := db.Exec(`DROP VIEW IF EXISTS task_display_data`); err != nil {
+func migrateTaskDisplayDataView(exec sqlExecutor) error {
+	if _, err := exec.Exec(`DROP VIEW IF EXISTS task_display_data`); err != nil {
 		return fmt.Errorf("failed to drop old task_display_data view: %w", err)
 	}
-	_, err := db.Exec(taskDisplayDataViewSQL)
+	_, err := exec.Exec(taskDisplayDataViewSQL)
 	return err
 }
 
@@ -217,8 +216,8 @@ func migrateTaskDisplayDataView(db *sql.DB) error {
 // canonical 9-type Schema v37 view definition (see baseline_views.go).
 var viewerTaskRelationshipsViewSQL = baselineViewerTaskRelationshipsViewSQL
 
-func migrateViewerTaskRelationshipsView(db *sql.DB) error {
-	if _, err := db.Exec(viewerTaskRelationshipsViewSQL); err != nil {
+func migrateViewerTaskRelationshipsView(exec sqlExecutor) error {
+	if _, err := exec.Exec(viewerTaskRelationshipsViewSQL); err != nil {
 		return fmt.Errorf("failed to create viewer_task_relationships view: %w", err)
 	}
 	return nil
