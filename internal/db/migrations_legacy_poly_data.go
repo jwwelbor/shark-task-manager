@@ -74,6 +74,10 @@ func migrateChangeCardFKRelationships(exec sqlExecutor) (int64, error) {
 }
 
 func verifyPhase4ChangeCardRelationships(exec sqlExecutor) error {
+	exists, err := tableExists(exec, "change_cards")
+	if err != nil || !exists {
+		return err
+	}
 	cols, err := readTableColumnSet(exec, "change_cards")
 	if err != nil {
 		return err
@@ -109,10 +113,43 @@ func verifyPhase4ChangeCardRelationships(exec sqlExecutor) error {
 	return nil
 }
 
+func migratePhase2DependsOnRelationships(exec sqlExecutor) (int64, error) {
+	exists, err := tableExists(exec, "tasks")
+	if err != nil || !exists {
+		return 0, err
+	}
+	cols, err := readTableColumnSet(exec, "tasks")
+	if err != nil {
+		return 0, err
+	}
+	if !cols["depends_on"] {
+		return 0, nil
+	}
+	res, err := exec.Exec(`INSERT OR IGNORE INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type)
+		 SELECT 'task', t.id, 'task', dep_t.id, 'depends_on' FROM tasks t
+		 CROSS JOIN json_each(t.depends_on) AS je JOIN tasks dep_t ON dep_t.key = je.value
+		 WHERE t.depends_on IS NOT NULL AND TRIM(t.depends_on) != '' AND t.depends_on != '[]' AND t.depends_on != 'null'`)
+	if err != nil {
+		return 0, fmt.Errorf("phase 2 (depends_on JSON) failed: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("phase 2 (depends_on JSON) rows affected failed: %w", err)
+	}
+	return n, verifyPhase2DependsOnRelationships(exec)
+}
+
 func verifyPhase2DependsOnRelationships(exec sqlExecutor) error {
 	exists, err := tableExists(exec, "tasks")
 	if err != nil || !exists {
 		return err
+	}
+	cols, err := readTableColumnSet(exec, "tasks")
+	if err != nil {
+		return err
+	}
+	if !cols["depends_on"] {
+		return nil
 	}
 	var missing int
 	q := `SELECT COUNT(*) FROM tasks t
@@ -250,15 +287,8 @@ func runEntityRelationshipPhases(exec sqlExecutor, counts map[string]int64) erro
 	if err != nil {
 		return err
 	}
-	counts["phase2_depends_on_json"], err = execCountIfTableExists(exec, "tasks", "phase 2 (depends_on JSON)",
-		`INSERT OR IGNORE INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type)
-		 SELECT 'task', t.id, 'task', dep_t.id, 'depends_on' FROM tasks t
-		 CROSS JOIN json_each(t.depends_on) AS je JOIN tasks dep_t ON dep_t.key = je.value
-		 WHERE t.depends_on IS NOT NULL AND TRIM(t.depends_on) != '' AND t.depends_on != '[]' AND t.depends_on != 'null'`)
+	counts["phase2_depends_on_json"], err = migratePhase2DependsOnRelationships(exec)
 	if err != nil {
-		return err
-	}
-	if err := verifyPhase2DependsOnRelationships(exec); err != nil {
 		return err
 	}
 	counts["phase3_bug_linked_entity"], err = migratePhase3BugLinkedRelationships(exec)

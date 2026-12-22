@@ -85,6 +85,8 @@ func checkR6LegacyDocIntegrityCase(t *testing.T, open func(*testing.T) *sql.DB, 
 	_, dropErr := d.Exec("DROP TRIGGER uat_skip_doc")
 	require.NoError(t, dropErr)
 	require.NoError(t, ApplySchemaAndMigrations(d))
+	require.NoError(t, d.QueryRow("SELECT MAX(version) FROM schema_version").Scan(&v))
+	assert.Equal(t, CurrentSchemaVersion, v)
 	docs, readErr := entitydoc.NewEntityDocumentRepository(dbconn.NewDB(d)).ListForEntity(context.Background(), models.EntityType(spec.entityType), 1)
 	require.NoError(t, readErr)
 	wantDocs := 2
@@ -190,6 +192,17 @@ func checkR6NullDocIDsFailClosed(t *testing.T) {
 	err := migrateDocumentDataToPolymorphic(d)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "NULL")
+
+	_, err = d.Exec(`DELETE FROM epic_documents`)
+	require.NoError(t, err)
+	_, err = d.Exec(`INSERT INTO epic_documents VALUES (1, 1, NULL)`)
+	require.NoError(t, err)
+	require.NoError(t, migrateDocumentDataToPolymorphic(d))
+	require.NoError(t, verifyPolymorphicMigration(d))
+	var createdAt sql.NullString
+	require.NoError(t, d.QueryRow(`SELECT created_at FROM entity_documents WHERE entity_type='epic' AND entity_id=1 AND document_id=1`).Scan(&createdAt))
+	assert.True(t, createdAt.Valid)
+	assert.NotEmpty(t, createdAt.String)
 }
 
 func checkR6TaskHistoryMaskedFailsClosed(t *testing.T) {

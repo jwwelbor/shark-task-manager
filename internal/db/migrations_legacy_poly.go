@@ -113,7 +113,7 @@ func migrateHistoryDataToPolymorphic(exec sqlExecutor) error {
 	}
 	if existingCount == 0 {
 		q := fmt.Sprintf(`INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, rejection_reason, changed_at)
-			SELECT 'task', task_id, old_status, new_status, agent, notes, %s, %s, timestamp FROM task_history`, forcedExpr, rejExpr)
+			SELECT 'task', task_id, old_status, new_status, agent, notes, %s, %s, timestamp FROM task_history ORDER BY id ASC`, forcedExpr, rejExpr)
 		if _, err := exec.Exec(q); err != nil {
 			return fmt.Errorf("failed to copy task_history data: %w", err)
 		}
