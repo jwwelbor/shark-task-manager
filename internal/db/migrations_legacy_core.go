@@ -1,0 +1,299 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+type columnMigrationSpec struct {
+	table string
+	name  string
+	ddl   string
+}
+
+func addColumnsIfMissing(exec sqlExecutor, cols []columnMigrationSpec) error {
+	for _, col := range cols {
+		exists, err := columnExists(exec, col.table, col.name)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		stmt := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s`, col.table, col.ddl)
+		if _, err := exec.Exec(stmt); err != nil {
+			return fmt.Errorf("failed to add %s to %s: %w", col.name, col.table, err)
+		}
+	}
+	return nil
+}
+
+func migrateCorePreQuestionColumns(exec sqlExecutor) error {
+	cols := []columnMigrationSpec{
+		{"epics", "file_path", "file_path TEXT"},
+		{"features", "file_path", "file_path TEXT"},
+		{"features", "description", "description TEXT"},
+		{"tasks", "file_path", "file_path TEXT"},
+		{"tasks", "execution_order", "execution_order INTEGER NULL"},
+		{"features", "execution_order", "execution_order INTEGER NULL"},
+	}
+	return addColumnsIfMissing(exec, cols)
+}
+
+func ensurePreQuestionIndexes(db *sql.DB) error {
+	return execStatements(db, []namedSQL{
+		{"index idx_epics_file_path", `CREATE INDEX IF NOT EXISTS idx_epics_file_path ON epics(file_path)`},
+		{"index idx_features_file_path", `CREATE INDEX IF NOT EXISTS idx_features_file_path ON features(file_path)`},
+		{"index idx_tasks_file_path", `CREATE INDEX IF NOT EXISTS idx_tasks_file_path ON tasks(file_path)`},
+		{"index idx_epics_slug", `CREATE INDEX IF NOT EXISTS idx_epics_slug ON epics(slug)`},
+		{"index idx_features_slug", `CREATE INDEX IF NOT EXISTS idx_features_slug ON features(slug)`},
+		{"index idx_tasks_slug", `CREATE INDEX IF NOT EXISTS idx_tasks_slug ON tasks(slug)`},
+	})
+}
+
+func migrateSlugColumns(db *sql.DB) error {
+	return addColumnsIfMissing(db, []columnMigrationSpec{
+		{"epics", "slug", "slug TEXT"},
+		{"features", "slug", "slug TEXT"},
+		{"tasks", "slug", "slug TEXT"},
+	})
+}
+
+func migrateDocumentTables(db *sql.DB) error {
+	entityDocsExists, err := tableExists(db, "entity_documents")
+	if err != nil {
+		return fmt.Errorf("failed to check entity_documents existence: %w", err)
+	}
+	if entityDocsExists {
+		docsExist, err := tableExists(db, "documents")
+		if err != nil {
+			return fmt.Errorf("failed to check documents table: %w", err)
+		}
+		if !docsExist {
+			return fmt.Errorf("documents table not created")
+		}
+		return nil
+	}
+	var tablesExist int
+	err = db.QueryRow(`
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type='table' AND name IN ('documents', 'epic_documents', 'feature_documents', 'task_documents')
+	`).Scan(&tablesExist)
+	if err != nil {
+		return fmt.Errorf("failed to check document tables: %w", err)
+	}
+	if tablesExist != 4 {
+		return fmt.Errorf("document tables not created: expected 4 tables, found %d", tablesExist)
+	}
+	return nil
+}
+
+func migrateCompletionMetadata(db *sql.DB) error {
+	cols := []columnMigrationSpec{
+		{"tasks", "completed_by", "completed_by TEXT"},
+		{"tasks", "completion_notes", "completion_notes TEXT"},
+		{"tasks", "files_changed", "files_changed TEXT"},
+		{"tasks", "tests_passed", "tests_passed BOOLEAN DEFAULT 0"},
+		{"tasks", "verification_status", "verification_status TEXT CHECK(verification_status IN ('pending', 'verified', 'needs_rework')) DEFAULT 'pending'"},
+		{"tasks", "time_spent_minutes", "time_spent_minutes INTEGER"},
+	}
+	if err := addColumnsIfMissing(db, cols); err != nil {
+		return err
+	}
+	return execStatements(db, []namedSQL{
+		{"index idx_tasks_completed_by", `CREATE INDEX IF NOT EXISTS idx_tasks_completed_by ON tasks(completed_by)`},
+		{"index idx_tasks_verification_status", `CREATE INDEX IF NOT EXISTS idx_tasks_verification_status ON tasks(verification_status)`},
+	})
+}
+
+func migrateDropTaskCriteria(db *sql.DB) error {
+	_, err := db.Exec("DROP TABLE IF EXISTS task_criteria")
+	return err
+}
+
+func migrateWorkSessionsAndContext(db *sql.DB) error {
+	exists, err := tableExists(db, "work_sessions")
+	if err != nil {
+		return fmt.Errorf("failed to check work_sessions table: %w", err)
+	}
+	if !exists {
+		if err := createLegacyWorkSessionsTable(db); err != nil {
+			return err
+		}
+	}
+	return addColumnsIfMissing(db, []columnMigrationSpec{
+		{"tasks", "context_data", "context_data TEXT"},
+	})
+}
+
+func createLegacyWorkSessionsTable(exec sqlExecutor) error {
+	return execStatements(exec, []namedSQL{
+		{"table work_sessions", `CREATE TABLE work_sessions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			task_id INTEGER NOT NULL,
+			agent_id TEXT,
+			started_at TIMESTAMP NOT NULL,
+			ended_at TIMESTAMP,
+			outcome TEXT CHECK (outcome IN ('completed', 'paused', 'blocked')),
+			session_notes TEXT,
+			context_snapshot TEXT,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+		)`},
+		{"index idx_work_sessions_task_id", `CREATE INDEX IF NOT EXISTS idx_work_sessions_task_id ON work_sessions(task_id)`},
+		{"index idx_work_sessions_agent_id", `CREATE INDEX IF NOT EXISTS idx_work_sessions_agent_id ON work_sessions(agent_id)`},
+		{"index idx_work_sessions_started_at", `CREATE INDEX IF NOT EXISTS idx_work_sessions_started_at ON work_sessions(started_at)`},
+		{"index idx_work_sessions_active", `CREATE INDEX IF NOT EXISTS idx_work_sessions_active ON work_sessions(task_id, ended_at) WHERE ended_at IS NULL`},
+	})
+}
+
+func migrateStatusOverrideColumn(db *sql.DB) error {
+	exists, err := columnExists(db, "features", "status_override")
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	return execStatements(db, []namedSQL{
+		{"add features.status_override", `ALTER TABLE features ADD COLUMN status_override BOOLEAN DEFAULT 0`},
+		{"index idx_features_status_override", `CREATE INDEX IF NOT EXISTS idx_features_status_override ON features(status_override)`},
+	})
+}
+
+func migrateIdeasOrderColumn(db *sql.DB) error {
+	exists, err := tableExists(db, "ideas")
+	if err != nil || !exists {
+		return err
+	}
+	hasOrder, err := columnExists(db, "ideas", "order")
+	if err != nil {
+		return err
+	}
+	hasDisplayOrder, err := columnExists(db, "ideas", "display_order")
+	if err != nil {
+		return err
+	}
+	if !hasOrder || hasDisplayOrder {
+		return nil
+	}
+	return rebuildIdeasWithDisplayOrder(db)
+}
+
+func rebuildIdeasWithDisplayOrder(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmts := []namedSQL{
+		{"create ideas_new", `CREATE TABLE ideas_new (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			key TEXT NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT,
+			created_date TIMESTAMP NOT NULL,
+			priority INTEGER CHECK (priority >= 1 AND priority <= 10),
+			display_order INTEGER, notes TEXT, related_docs TEXT, dependencies TEXT,
+			status TEXT NOT NULL CHECK (status IN ('new', 'on_hold', 'converted', 'archived')) DEFAULT 'new',
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			converted_to_type TEXT CHECK (converted_to_type IN ('epic', 'feature', 'task')),
+			converted_to_key TEXT, converted_at TIMESTAMP
+		)`},
+		{"copy ideas rows", `INSERT INTO ideas_new (
+			id, key, title, description, created_date, priority, display_order,
+			notes, related_docs, dependencies, status, created_at, updated_at,
+			converted_to_type, converted_to_key, converted_at
+		) SELECT id, key, title, description, created_date, priority, "order",
+			notes, related_docs, dependencies, status, created_at, updated_at,
+			converted_to_type, converted_to_key, converted_at FROM ideas`},
+		{"drop old ideas", `DROP TABLE ideas`},
+		{"rename ideas_new", `ALTER TABLE ideas_new RENAME TO ideas`},
+		{"index idx_ideas_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_key ON ideas(key)`},
+		{"index idx_ideas_status", `CREATE INDEX IF NOT EXISTS idx_ideas_status ON ideas(status)`},
+		{"index idx_ideas_created_date", `CREATE INDEX IF NOT EXISTS idx_ideas_created_date ON ideas(created_date DESC)`},
+		{"index idx_ideas_priority", `CREATE INDEX IF NOT EXISTS idx_ideas_priority ON ideas(priority)`},
+		{"trigger ideas_updated_at", updatedAtTriggerSQL("ideas")},
+	}
+	if err := execStatements(tx, stmts); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return nil
+}
+
+func migrateDropCustomFolderPath(db *sql.DB) error {
+	for _, spec := range []struct{ table, index string }{
+		{"epics", "idx_epics_custom_folder_path"},
+		{"features", "idx_features_custom_folder_path"},
+	} {
+		exists, err := columnExists(db, spec.table, "custom_folder_path")
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		stmts := []namedSQL{
+			{"drop " + spec.index, "DROP INDEX IF EXISTS " + spec.index},
+			{"drop custom_folder_path from " + spec.table, "ALTER TABLE " + spec.table + " DROP COLUMN custom_folder_path"},
+		}
+		if err := execStatements(db, stmts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateTaskNotesMetadata(db *sql.DB) error {
+	exists, err := tableExists(db, "task_notes")
+	if err != nil || !exists {
+		return err
+	}
+	if err := addColumnsIfMissing(db, []columnMigrationSpec{
+		{"task_notes", "metadata", "metadata TEXT"},
+	}); err != nil {
+		return err
+	}
+	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_task_notes_type_task ON task_notes(note_type, task_id)`)
+	if err != nil {
+		return fmt.Errorf("failed to create index on task_notes(note_type, task_id): %w", err)
+	}
+	return nil
+}
+
+func migrateTaskHistoryRejectionReason(db *sql.DB) error {
+	exists, err := tableExists(db, "task_history")
+	if err != nil || !exists {
+		return err
+	}
+	if err := addColumnsIfMissing(db, []columnMigrationSpec{
+		{"task_history", "rejection_reason", "rejection_reason TEXT"},
+	}); err != nil {
+		return err
+	}
+	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_task_history_rejection_reason ON task_history(rejection_reason) WHERE rejection_reason IS NOT NULL`)
+	if err != nil {
+		return fmt.Errorf("failed to create index on task_history(rejection_reason): %w", err)
+	}
+	return nil
+}
+
+func migrateTaskDocumentsLinkType(db *sql.DB) error {
+	exists, err := tableExists(db, "task_documents")
+	if err != nil || !exists {
+		return err
+	}
+	if err := addColumnsIfMissing(db, []columnMigrationSpec{
+		{"task_documents", "link_type", "link_type TEXT DEFAULT 'general'"},
+	}); err != nil {
+		return err
+	}
+	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_task_documents_link_type ON task_documents(link_type)`)
+	if err != nil {
+		return fmt.Errorf("failed to create index on task_documents(link_type): %w", err)
+	}
+	return nil
+}
