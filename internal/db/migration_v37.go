@@ -97,6 +97,9 @@ func dropLegacyV36Tables(exec sqlExecutor) error {
 	if err := reconcileLegacyTaskNotesTablesExec(exec); err != nil {
 		return fmt.Errorf("reconcile legacy task_notes before drop: %w", err)
 	}
+	if err := reconcileLegacyRelationshipTablesExec(exec); err != nil {
+		return fmt.Errorf("reconcile legacy relationship tables before drop: %w", err)
+	}
 	stmts := make([]namedSQL, 0, len(legacyV36TablesToDrop))
 	for _, tbl := range legacyV36TablesToDrop {
 		stmts = append(stmts, namedSQL{"drop table " + tbl, "DROP TABLE IF EXISTS " + quoteSQLiteIdent(tbl)})

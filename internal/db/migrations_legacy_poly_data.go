@@ -152,10 +152,124 @@ func runEntityRelationshipPhases(exec sqlExecutor, counts map[string]int64) erro
 	return nil
 }
 
+type legacyRelationshipTableSpec struct {
+	kind    string
+	table   string
+	fromCol string
+	toCol   string
+}
+
+var legacyRelationshipTableSpecs = []legacyRelationshipTableSpec{
+	{"task", "task_relationships", "from_task_id", "to_task_id"},
+	{"feature", "feature_relationships", "from_feature_id", "to_feature_id"},
+	{"epic", "epic_relationships", "from_epic_id", "to_epic_id"},
+}
+
+func validateLegacyRelTableShape(exec sqlExecutor, spec legacyRelationshipTableSpec) (bool, error) {
+	cols, err := readTableColumnSet(exec, spec.table)
+	if err != nil {
+		return false, err
+	}
+	if !cols[spec.fromCol] || !cols[spec.toCol] || !cols["relationship_type"] {
+		return false, fmt.Errorf("legacy %s missing required relationship columns (%s, %s, relationship_type)", spec.table, spec.fromCol, spec.toCol)
+	}
+	hasTarget, err := tableExists(exec, "entity_relationships")
+	if err != nil {
+		return false, err
+	}
+	if !hasTarget {
+		return false, fmt.Errorf("entity_relationships table missing while reconciling %s", spec.table)
+	}
+	return cols["created_at"], nil
+}
+
+func reconcileOneLegacyRelTableExec(exec sqlExecutor, spec legacyRelationshipTableSpec) error {
+	exists, err := tableExists(exec, spec.table)
+	if err != nil || !exists {
+		return err
+	}
+	qTbl := quoteSQLiteIdent(spec.table)
+	var rowCount int
+	if err := exec.QueryRow(`SELECT COUNT(*) FROM ` + qTbl).Scan(&rowCount); err != nil {
+		return fmt.Errorf("count legacy %s rows: %w", spec.table, err)
+	}
+	if rowCount == 0 {
+		return nil
+	}
+	hasCreatedAt, err := validateLegacyRelTableShape(exec, spec)
+	if err != nil {
+		return err
+	}
+	return copyAndVerifyLegacyRelRowsExec(exec, spec, qTbl, hasCreatedAt)
+}
+
+func copyAndVerifyLegacyRelRowsExec(exec sqlExecutor, spec legacyRelationshipTableSpec, qTbl string, hasCreatedAt bool) error {
+	qFrom := quoteSQLiteIdent(spec.fromCol)
+	qTo := quoteSQLiteIdent(spec.toCol)
+	var nullCount int
+	nullQ := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE %s IS NULL OR %s IS NULL OR "relationship_type" IS NULL`, qTbl, qFrom, qTo)
+	if err := exec.QueryRow(nullQ).Scan(&nullCount); err != nil {
+		return fmt.Errorf("check legacy %s nulls: %w", spec.table, err)
+	}
+	if nullCount > 0 {
+		return fmt.Errorf("legacy %s contains %d row(s) with NULL required relationship columns", spec.table, nullCount)
+	}
+	createdAtExpr := "CURRENT_TIMESTAMP"
+	if hasCreatedAt {
+		createdAtExpr = `COALESCE(r."created_at", CURRENT_TIMESTAMP)`
+	}
+	insertQ := fmt.Sprintf(
+		`INSERT OR IGNORE INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type, created_at) SELECT ?, r.%s, ?, r.%s, r."relationship_type", %s FROM %s r`,
+		qFrom, qTo, createdAtExpr, qTbl,
+	)
+	if _, err := exec.Exec(insertQ, spec.kind, spec.kind); err != nil {
+		return fmt.Errorf("reconcile legacy %s into entity_relationships: %w", spec.table, err)
+	}
+	verifyQ := fmt.Sprintf(
+		`SELECT COUNT(*) FROM %s r WHERE NOT EXISTS (SELECT 1 FROM entity_relationships er WHERE er.from_entity_type = ? AND er.from_entity_id = r.%s AND er.to_entity_type = ? AND er.to_entity_id = r.%s AND er.relationship_type = r."relationship_type")`,
+		qTbl, qFrom, qTo,
+	)
+	var missing int
+	if err := exec.QueryRow(verifyQ, spec.kind, spec.kind).Scan(&missing); err != nil {
+		return fmt.Errorf("verify legacy %s reconciliation: %w", spec.table, err)
+	}
+	if missing > 0 {
+		return fmt.Errorf("legacy %s reconciliation failed: %d row(s) could not be migrated into entity_relationships", spec.table, missing)
+	}
+	return nil
+}
+
+// reconcileLegacyRelationshipTablesExec copies any surviving rows from legacy
+// task/feature/epic relationship tables into entity_relationships and verifies
+// completeness before destructive drops run (fail-closed on unknown shape).
+func reconcileLegacyRelationshipTablesExec(exec sqlExecutor) error {
+	for _, spec := range legacyRelationshipTableSpecs {
+		if err := reconcileOneLegacyRelTableExec(exec, spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func migrateDropLegacyRelationshipTables(db *sql.DB) error {
-	return execStatements(db, []namedSQL{
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin drop legacy relationship tables: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := reconcileLegacyRelationshipTablesExec(tx); err != nil {
+		return err
+	}
+	if err := execStatements(tx, []namedSQL{
 		{"drop task_relationships", `DROP TABLE IF EXISTS task_relationships`},
 		{"drop feature_relationships", `DROP TABLE IF EXISTS feature_relationships`},
 		{"drop epic_relationships", `DROP TABLE IF EXISTS epic_relationships`},
-	})
+	}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit drop legacy relationship tables: %w", err)
+	}
+	return nil
 }

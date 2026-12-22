@@ -190,33 +190,33 @@ func checkR4TaskNotesBackupAndDupMultiplicity(t *testing.T, sqlDB *sql.DB) {
 	_, err = sqlDB.Exec(`DROP TABLE task_notes_backup`)
 	require.NoError(t, err)
 	// No PRIMARY KEY so duplicate non-NULL id and NULL id can coexist; uppercase column names.
-	_, err = sqlDB.Exec(`CREATE TABLE task_notes_backup (ID INTEGER, TASK_ID INTEGER, NOTE_TYPE TEXT, CONTENT TEXT)`)
+	_, err = sqlDB.Exec(`CREATE TABLE task_notes (ID INTEGER, TASK_ID INTEGER, NOTE_TYPE TEXT, CONTENT TEXT)`)
 	require.NoError(t, err)
 	_, err = sqlDB.Exec(`INSERT INTO entity_notes (id, entity_type, entity_id, note_type, content) VALUES (1, 'epic', 1, 'comment', 'epic owner')`)
 	require.NoError(t, err)
 	// Partial ID collision + identical content multiplicity (2 rows).
-	_, err = sqlDB.Exec(`INSERT INTO task_notes_backup VALUES (1, 1, 'comment', 'dup-multiplicity')`)
+	_, err = sqlDB.Exec(`INSERT INTO task_notes VALUES (1, 1, 'comment', 'dup-multiplicity')`)
 	require.NoError(t, err)
-	_, err = sqlDB.Exec(`INSERT INTO task_notes_backup VALUES (2, 1, 'comment', 'dup-multiplicity')`)
+	_, err = sqlDB.Exec(`INSERT INTO task_notes VALUES (2, 1, 'comment', 'dup-multiplicity')`)
 	require.NoError(t, err)
-	// Duplicate non-NULL id + NULL id sibling with same content (2 rows).
-	_, err = sqlDB.Exec(`INSERT INTO task_notes_backup VALUES (10, 1, 'comment', 'dup-id-and-null')`)
+	// Duplicate non-NULL id + NULL id sibling with same content (3 rows).
+	_, err = sqlDB.Exec(`INSERT INTO task_notes VALUES (10, 1, 'comment', 'dup-id-and-null')`)
 	require.NoError(t, err)
-	_, err = sqlDB.Exec(`INSERT INTO task_notes_backup VALUES (10, 1, 'comment', 'dup-id-and-null')`)
+	_, err = sqlDB.Exec(`INSERT INTO task_notes VALUES (10, 1, 'comment', 'dup-id-and-null')`)
 	require.NoError(t, err)
-	_, err = sqlDB.Exec(`INSERT INTO task_notes_backup VALUES (NULL, 1, 'comment', 'dup-id-and-null')`)
+	_, err = sqlDB.Exec(`INSERT INTO task_notes VALUES (NULL, 1, 'comment', 'dup-id-and-null')`)
 	require.NoError(t, err)
 
 	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-	var dupMult, dupIDNull, epicOwner, backupExists int
+	var dupMult, dupIDNull, epicOwner, srcExists int
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM entity_notes WHERE content='dup-multiplicity'`).Scan(&dupMult))
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM entity_notes WHERE content='dup-id-and-null'`).Scan(&dupIDNull))
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM entity_notes WHERE id=1 AND entity_type='epic' AND content='epic owner'`).Scan(&epicOwner))
-	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='task_notes_backup'`).Scan(&backupExists))
+	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='task_notes'`).Scan(&srcExists))
 	assert.Equal(t, 2, dupMult)
 	assert.Equal(t, 3, dupIDNull)
 	assert.Equal(t, 1, epicOwner)
-	assert.Equal(t, 0, backupExists)
+	assert.Equal(t, 0, srcExists)
 }
 
 func TestUATGuard_R4_TaskNotesBackupMultiplicityAndUppercaseCols(t *testing.T) {

@@ -67,10 +67,10 @@ func seedLegacyV36Tables(t *testing.T, sqlDB *sql.DB) {
 		`CREATE TABLE task_relationships (id INTEGER PRIMARY KEY, from_task_id INTEGER, to_task_id INTEGER, relationship_type TEXT)`,
 		`CREATE INDEX idx_task_relationships_from ON task_relationships(from_task_id)`,
 		`INSERT INTO task_relationships (from_task_id, to_task_id, relationship_type) VALUES (1, 2, 'depends_on')`,
-		`CREATE TABLE feature_relationships (id INTEGER PRIMARY KEY, from_feature_id INTEGER, to_feature_id INTEGER)`,
-		`INSERT INTO feature_relationships (from_feature_id, to_feature_id) VALUES (1, 2)`,
-		`CREATE TABLE epic_relationships (id INTEGER PRIMARY KEY, from_epic_id INTEGER, to_epic_id INTEGER)`,
-		`INSERT INTO epic_relationships (from_epic_id, to_epic_id) VALUES (1, 2)`,
+		`CREATE TABLE feature_relationships (id INTEGER PRIMARY KEY, from_feature_id INTEGER, to_feature_id INTEGER, relationship_type TEXT)`,
+		`INSERT INTO feature_relationships (from_feature_id, to_feature_id, relationship_type) VALUES (1, 2, 'related_to')`,
+		`CREATE TABLE epic_relationships (id INTEGER PRIMARY KEY, from_epic_id INTEGER, to_epic_id INTEGER, relationship_type TEXT)`,
+		`INSERT INTO epic_relationships (from_epic_id, to_epic_id, relationship_type) VALUES (1, 2, 'related_to')`,
 	}
 	for _, stmt := range stmts {
 		if _, err := sqlDB.Exec(stmt); err != nil {

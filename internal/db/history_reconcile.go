@@ -84,9 +84,32 @@ eh_base AS MATERIALIZED (
 		COALESCE(notes, '') AS norm_notes,
 		COALESCE(forced, 0) AS norm_forced,
 		COALESCE(rejection_reason, '') AS norm_rej,
-		` + epochMillisExpr("changed_at") + ` AS eh_ms
-	FROM entity_history
-	WHERE entity_type = 'task'
+		eh_ms,
+		LAST_VALUE(to_status) OVER (
+			PARTITION BY entity_id
+			ORDER BY eh_ms, id
+			ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+		) AS eh_last_to_status,
+		LAST_VALUE(id) OVER (
+			PARTITION BY entity_id
+			ORDER BY eh_ms, id
+			ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+		) AS eh_last_id
+	FROM (
+		SELECT
+			id,
+			entity_id,
+			from_status,
+			to_status,
+			changed_at,
+			changed_by,
+			notes,
+			forced,
+			rejection_reason,
+			` + epochMillisExpr("changed_at") + ` AS eh_ms
+		FROM entity_history
+		WHERE entity_type = 'task'
+	)
 ),
 -- Stage 0: pair exact timestamp + full metadata rows (highest ID first) so a
 -- backfilled row copied verbatim from task_history always re-pairs with its
@@ -168,8 +191,9 @@ matched_exact_eh AS MATERIALIZED (
 	SELECT eh_id FROM exact_ts_pairs
 ),
 -- Stage 2: run the existing fuzzy [0, 2050ms] causal walk on the remaining
--- unpaired rows. th_is_last comes from full task_history; eh_last_* comes from
--- remaining unpaired entity_history so backfilled Stage 0 rows never reorder it.
+-- unpaired rows. Both th_is_last and eh_last_* reflect the FULL causal history
+-- before exact-pair removal so exact-matched tails remain visible to the tail
+-- guard, while Stage 0 (ORDER BY id DESC) keeps backfilled rows idempotent.
 th_ord AS MATERIALIZED (
 	SELECT
 		tb.th_id,
@@ -195,16 +219,8 @@ eh_ord AS MATERIALIZED (
 		eb.to_status,
 		eb.changed_at,
 		eb.eh_ms,
-		LAST_VALUE(eb.to_status) OVER (
-			PARTITION BY eb.entity_id
-			ORDER BY eb.eh_ms, eb.eh_id
-			ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
-		) AS eh_last_to_status,
-		LAST_VALUE(eb.eh_id) OVER (
-			PARTITION BY eb.entity_id
-			ORDER BY eb.eh_ms, eb.eh_id
-			ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
-		) AS eh_last_id,
+		eb.eh_last_to_status,
+		eb.eh_last_id,
 		ROW_NUMBER() OVER (
 			PARTITION BY eb.entity_id, eb.norm_from, eb.to_status
 			ORDER BY eb.eh_ms, eb.eh_id

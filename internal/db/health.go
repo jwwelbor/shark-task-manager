@@ -131,13 +131,64 @@ func isMissingReconcileTableError(err error) bool {
 	}
 }
 
+func scanIdentRef(s string) string {
+	end := 0
+	for end < len(s) {
+		c := s[end]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' {
+			end++
+			continue
+		}
+		break
+	}
+	return s[:end]
+}
+
+// extractMissingColumnRef parses an unqualified or qualified column reference
+// from a "no such column: [main.]<table>.<col>" or "no such column: <col>" error.
+func extractMissingColumnRef(err error) (string, string, bool) {
+	if err == nil {
+		return "", "", false
+	}
+	msg := strings.ToLower(err.Error())
+	const marker = "no such column: "
+	idx := strings.Index(msg, marker)
+	if idx < 0 {
+		return "", "", false
+	}
+	ref := scanIdentRef(msg[idx+len(marker):])
+	if ref == "" {
+		return "", "", false
+	}
+	parts := strings.Split(ref, ".")
+	if len(parts) == 1 {
+		return "", parts[0], parts[0] != ""
+	}
+	if len(parts) == 2 {
+		return parts[0], parts[1], parts[0] != "" && parts[1] != ""
+	}
+	if len(parts) == 3 && parts[0] == "main" {
+		return parts[1], parts[2], parts[1] != "" && parts[2] != ""
+	}
+	return "", "", false
+}
+
+// isMissingRepairableColumnError reports whether err is specifically a missing
+// task_history.rejection_reason column error (TC-008), without treating
+// arbitrary missing columns as repairable drift.
+func isMissingRepairableColumnError(err error) bool {
+	tbl, col, ok := extractMissingColumnRef(err)
+	return ok && col == "rejection_reason" && (tbl == "" || tbl == "task_history")
+}
+
 // inspectSchemaHealth evaluates structural and history drift in a single query.
-// Missing reconciliation tables return missingTable=true with err=nil; all other
-// errors are returned wrapped so callers never mistake transient failures for drift.
+// Missing reconciliation tables or task_history.rejection_reason return
+// missingTable=true with err=nil; all other errors are returned wrapped so
+// callers never mistake transient failures for drift.
 func inspectSchemaHealth(db *sql.DB) (schemaHealthState, bool, error) {
 	rows, err := db.Query(schemaHealthQuery)
 	if err != nil {
-		if isMissingReconcileTableError(err) {
+		if isMissingReconcileTableError(err) || isMissingRepairableColumnError(err) {
 			return schemaHealthState{}, true, nil
 		}
 		return schemaHealthState{}, false, fmt.Errorf("failed to read schema health: %w", err)
