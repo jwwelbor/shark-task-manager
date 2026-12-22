@@ -13,8 +13,8 @@ description: {{.Description}}
 
 ## Epic
 
-- **Epic PRD**: [Epic](../../epic.md)
-- **Epic Architecture**: [Architecture](../../architecture.md) _(if available)_
+- **Epic PRD**: [Epic](../epic.md)
+- **Epic Architecture**: [Architecture](../architecture.md) _(if available)_
 
 ---
 

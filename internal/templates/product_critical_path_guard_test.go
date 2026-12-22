@@ -147,7 +147,8 @@ func TestTwelvePromptsInvokeProductCriticalPathGuardExactlyOnce(t *testing.T) {
 // precedence and unclear-requirement text, and the task baseline by E31-F01
 // after its quality-block change), and by B099, which adds the outcome-line
 // directive to six of these prompts and rewrites the task prompt's
-// missing-line sentence. Originally
+// missing-line sentence, and by TD-291 for the task_review Round 2+ funnel
+// and severity guardrails. Originally
 // the values recorded content exactly as it existed before T-E34-F10-002
 // added the guard invocation (captured from the pre-edit checked-in files).
 // TestTwelvePromptsAddGuardAsPureAddition reconstructs each file's
@@ -165,7 +166,7 @@ var productCriticalPathGuardBaselineSHA256 = map[string]string{
 	"feature/specification.md":   "e67530f5038f72b6a50737922c8cb18912d9650b380deddb7744c4977a3835f8",
 	"feature/test_planning.md":   "2cf2ba57af7d65bb392f3af6ceb2e887134486851cd430860182a863256615c7",
 	"feature/task_generation.md": "031783ad46a3af16038ae651e57c959c24180b37e35ee710195694c0ab383e53",
-	"feature/task_review.md":     "838fc888b44579e6ba06465b3ec7a0031f1ada5b98ce9f07be2d928c05d31b2a",
+	"feature/task_review.md":     "c054ed050b74479d2efcacd42fe0480ab99554d5ff7175c1084e15dd9ece2039",
 	"feature/approval.md":        "73cc27488443f174daa25f39e33b62aefe52a2829507fdef90b36caa560f033f",
 	"task/development.md":        "732761b9e5217fc0b0f9cc04d8578417194c272969b92063cbfd18740595aa84",
 }

@@ -12,7 +12,7 @@ import (
 // via os/exec. It validates tool availability at dispatch time (lazy), not at
 // construction time.
 //
-// Command format: codex exec [-m {model}] [-c model_reasoning_effort="{effort}"] --full-auto --skip-git-repo-check "{instruction}"
+// Command format: codex exec [-m {model}] [-c model_reasoning_effort="{effort}"] -s workspace-write --skip-git-repo-check "{instruction}"
 //
 // Testing: The cmdFactory and lookPathFunc fields can be replaced in tests to
 // capture command arguments without executing a real subprocess.
@@ -111,7 +111,7 @@ func (d *CodexDispatcher) Dispatch(ctx context.Context, input DispatchInput) (*D
 
 // buildCodexArgs constructs the argument slice for the codex CLI invocation.
 //
-// Command structure: codex exec [-m model] [-c model_reasoning_effort="effort"] --full-auto --skip-git-repo-check "instruction"
+// Command structure: codex exec [-m model] [-c model_reasoning_effort="effort"] -s workspace-write --skip-git-repo-check "instruction"
 //
 // Disallowed tools are not passed to codex (codex does not support the same
 // flag conventions as claude). The instruction is always the last argument,
@@ -128,8 +128,10 @@ func buildCodexArgs(input DispatchInput) []string {
 		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 	}
 
-	// Codex-specific flags for autonomous operation
-	args = append(args, "--full-auto", "--skip-git-repo-check")
+	// Codex-specific flags for non-interactive workspace-write execution.
+	// Verified on codex-cli 0.178.0 (`codex exec --help`): --full-auto was
+	// removed; `codex exec` runs non-interactively with `-s workspace-write`.
+	args = append(args, "-s", "workspace-write", "--skip-git-repo-check")
 
 	// Instruction is always last, as a single argument
 	args = append(args, input.Instruction)
