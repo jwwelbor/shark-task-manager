@@ -150,8 +150,8 @@ func recordB108NativeDispatch(t *testing.T, binary, caller string, scenario b108
 	require.Equal(t, workerDir, c.launchCWD(t))
 	require.NotEqual(t, c.dir, workerDir)
 	argv := strings.Split(strings.TrimSuffix(readB119Artifact(t, c.recorder, "argv"), "\x00"), "\x00")
-	require.Len(t, argv, 6)
-	require.Equal(t, []string{"exec", "-m", b108ActionModel, "--full-auto", "--skip-git-repo-check"}, argv[:5])
+	require.Len(t, argv, 7)
+	require.Equal(t, []string{"exec", "-m", b108ActionModel, "-s", "workspace-write", "--skip-git-repo-check"}, argv[:6])
 
 	runID := assertB108LifecycleEvents(t, c.dir, stderr, caller, workerDir, scenario.exit != 0)
 	dispatch := b108FindEvent(t, stderr, "run.stage.dispatch", b108TaskKey)
@@ -247,7 +247,7 @@ func assertB108NativeArguments(t *testing.T, execution b108NativeExecution) {
 	require.LessOrEqual(t, len(preview), b108PreviewLimit)
 	t.Logf("run %s preview matches at %d bytes before the full-instruction check", execution.runID, len(preview))
 
-	instruction := execution.argv[5]
+	instruction := execution.argv[6]
 	expectedDigest := sha256.Sum256([]byte(execution.expectedInstruction))
 	actualDigest := sha256.Sum256([]byte(instruction))
 	assert.Equal(t, len(execution.expectedInstruction), len(instruction), "complete native worker instruction length")

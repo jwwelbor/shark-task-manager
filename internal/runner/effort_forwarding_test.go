@@ -39,13 +39,13 @@ func TestBuildCodexArgs_EffortForwarding(t *testing.T) {
 		withModel := buildCodexArgs(DispatchInput{Instruction: "do work", Model: "gpt-5", Effort: " xhigh "})
 		require.Equal(t, []string{
 			"exec", "-m", "gpt-5", "-c", `model_reasoning_effort="xhigh"`,
-			"--full-auto", "--skip-git-repo-check", "do work",
+			"-s", "workspace-write", "--skip-git-repo-check", "do work",
 		}, withModel)
 
 		withoutModel := buildCodexArgs(DispatchInput{Instruction: "do work", Effort: "low"})
 		require.Equal(t, []string{
 			"exec", "-c", `model_reasoning_effort="low"`,
-			"--full-auto", "--skip-git-repo-check", "do work",
+			"-s", "workspace-write", "--skip-git-repo-check", "do work",
 		}, withoutModel)
 	})
 }

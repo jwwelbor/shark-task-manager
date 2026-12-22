@@ -284,8 +284,9 @@ func b104Rework(root *workflow.Service, target string) (*parkedFixture, error) {
 // A6: review rework follows rework_outcomes, so only the pass target gates it.
 func TestB104_A6_ReviewRework(t *testing.T) {
 	t.Run("forward_target_needs_no_report", func(t *testing.T) {
-		f, err := b104Rework(shippedRoot(), "task_generation")
-		b104RequireMoved(t, f, err, "task_generation")
+		root := b104Root(t, "  research: {phase: research, outcomes: "+b104Routes+", rework_outcomes: {fail: tasks}}\n")
+		f, err := b104Rework(root, "tasks")
+		b104RequireMoved(t, f, err, "tasks")
 	})
 	t.Run("pass_target_stays_gated", func(t *testing.T) {
 		root := b104Root(t, "  research: {phase: research, outcomes: "+b104Routes+", rework_outcomes: {fail: spec}}\n")

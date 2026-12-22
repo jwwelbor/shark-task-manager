@@ -2,8 +2,9 @@ Review tasks for feature {{.id}}: "{{.title}}".
 
 {{template "_durable_sources" .}}
 
-Check for existing task review report at {{.review_base}}{{.id}}-task-review.md.
-If report exists with PASS verdict, advance immediately. If FAIL, send back to task_generation.
+Review round rules (check existing report at {{.review_base}}{{.id}}-task-review.md and `[task_review]` review / `gate: task_review` `review-finding` notes on {{.id}} first):
+- **Round 1** (no prior `[task_review]` `review` note, no `review-finding` note with `gate: task_review`, and no prior `FAIL` report at {{.review_base}}{{.id}}-task-review.md): if a report already records `PASS` for unmodified artifacts, advance immediately; otherwise execute the full checklist below.
+- **Round 2+ Re-Review Funnel** (any prior `[task_review]` `review` note, `review-finding` note with `gate: task_review`, or prior `FAIL` report at {{.review_base}}{{.id}}-task-review.md exists): do NOT auto-fail because a prior `FAIL` report exists; overwrite {{.review_base}}{{.id}}-task-review.md after verifying closure of every prior open finding, inspecting only modified sections/files and their direct `I-##` / `X-##` / `CONTRACT-###` counterparts, and carrying forward previously verified unchanged items without inventing new blocking findings on untouched sections unless directly invalidated by rework or a hard code/schema contract contradiction.
 
 ---
 
@@ -97,6 +98,11 @@ VERIFY:
 - Missing X-## producer task, consumer task, validation task, mismatched shape
   source, or missing coverage disposition is FAIL
 
+## Severity & Anti-Bureaucracy Guardrails
+
+- Reserve `FAIL` (`recommended_outcome: fail`) for blocking defects: missing/uncovered requirements, overlapping scope, dependency cycles/unstated reverse prerequisites, genuine code/DTO/schema/shared-name contract contradictions, missing `I-##` / `X-##` / `CONTRACT-###` wiring, TDD shape violations (test-only tasks split from implementation), unapproved DB table/migration or >3-round planning spin (`TD-276`), late/incomplete/mismatched `contract-only` staged `I-##` declarations, or missing shipped-consumer/test obligations.
+- Pure markdown link formatting, duplicate heading-anchor citations, or provenance-wording nits without contract contradiction are non-blocking (`low`/`medium`) and must never trigger `recommended_outcome: fail`. On `recommended_outcome: pass`, record such non-blocking observations in the report body only — never emit them with `disposition: open` or `severity_conflict` in `gate_result.findings[]` (a `success` role rejects any open or conflicting finding).
+
 {{template "_review_output_policy" .}}
 
 PRODUCE task review report at {{.review_base}}{{.id}}-task-review.md:
@@ -107,8 +113,8 @@ PRODUCE task review report at {{.review_base}}{{.id}}-task-review.md:
   - Integration row counts reviewed for CONTRACT-###, I-##, and X-## (if applicable)
   - Duration if known
   - `0 defects found`
-- If any requirement gap, ordering issue, task quality issue, integration mismatch, or other finding exists: full detailed report
-  - Verdict: FAIL
+- If any blocking defect or non-blocking observation exists: full detailed report
+  - Verdict: PASS (when only non-blocking `low`/`medium` observations exist) or FAIL (when any blocking finding exists)
   - Requirements coverage matrix (spec requirement -> task mapping)
   - Integration coverage matrix for CONTRACT-###, I-##, and X-## rows, including producer task, consumer task(s), shape source, contract-test pointer, and closure status
   - Gaps identified

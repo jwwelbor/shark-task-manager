@@ -2,7 +2,9 @@ Review features for epic {{.id}}: "{{.title}}".
 
 {{template "_durable_sources" .}}
 
-Check for existing feature review report at {{.review_base}}{{.id}}-feature-review.md. If report exists with PASS verdict, advance immediately. If FAIL, send back to decomposition.
+Review round rules (check existing report at {{.review_base}}{{.id}}-feature-review.md and `[feature_review]` review / `gate: feature_review` `review-finding` notes on {{.id}} first):
+- **Round 1** (no prior `[feature_review]` `review` note, no `review-finding` note with `gate: feature_review`, and no prior `FAIL` report at {{.review_base}}{{.id}}-feature-review.md): if a report already records `PASS` for unmodified artifacts, advance immediately; otherwise execute the full checklist below.
+- **Round 2+ Re-Review Funnel** (any prior `[feature_review]` `review` note, `review-finding` note with `gate: feature_review`, or prior `FAIL` report at {{.review_base}}{{.id}}-feature-review.md exists): do NOT auto-fail because a prior `FAIL` report exists; overwrite {{.review_base}}{{.id}}-feature-review.md after verifying closure of every prior open finding, inspecting only modified sections/files and their direct `I-##` / `X-##` / `CONTRACT-###` counterparts, and carrying forward previously verified unchanged items without inventing new blocking findings on untouched sections unless directly invalidated by rework or a hard code/schema contract contradiction.
 
 ---
 
@@ -79,14 +81,26 @@ contains X-## rows relevant to this epic, verify:
 
 - Every relevant X-## row has producer epic and consumer epic(s) named
 - Producer and consumer feature ownership is named before this review passes
+  (except consumer features of an undecomposed `draft` future epic with `0`
+  features, which may be deferred as allowed below)
 - Each referenced producer or consumer feature exists in the feature list
+  (except deferred consumer features targeting an undecomposed `draft` future
+  epic with `0` features)
 - Contract / shape source matches between the per-epic map, the global product
   map, and any feature description that names the X-##
 - UX / CX handoff notes are populated or marked not applicable with a reason
 - Test coverage pointer exists or is explicitly deferred in
   docs/product/progress.md with a decision-log entry
-- No orphans: an X-## with missing producer feature, missing consumer feature,
-  mismatched shape source, or missing coverage disposition is FAIL
+- No orphans: an X-## with missing producer feature, missing consumer feature
+  (outside the undecomposed `draft` future-epic deferral below), mismatched
+  shape source, or missing coverage disposition is FAIL
+
+## Severity & Anti-Bureaucracy Guardrails
+
+- Reserve `FAIL` (`recommended_outcome: fail`) for blocking defects: missing/uncovered requirements, overlapping scope, dependency cycles/unstated reverse prerequisites, genuine code/DTO/schema/shared-name contract contradictions, missing `I-##` / `X-##` / `CONTRACT-###` wiring, late or incomplete `contract-only` staged `I-##` declarations or readiness evidence, or missing shipped-consumer/test obligations.
+- `X-##` rows targeting an undecomposed `draft` future epic (`0` features) may use `consumer: deferred to <epic-key> decomposition` plus a `docs/product/progress.md` decision-log entry.
+- Canonical `#anchor` pointers live in the maps; do not fail thin 1-paragraph feature decomposition stubs for omitting duplicate `#anchor` suffixes.
+- Pure markdown link formatting, duplicate heading-anchor citations, or provenance-wording nits without contract contradiction are non-blocking (`low`/`medium`) and must never trigger `recommended_outcome: fail`. On `recommended_outcome: pass`, record such non-blocking observations in the report body only — never emit them with `disposition: open` or `severity_conflict` in `gate_result.findings[]` (a `success` role rejects any open or conflicting finding).
 
 {{template "_review_output_policy" .}}
 
@@ -98,8 +112,8 @@ PRODUCE feature review report at {{.review_base}}{{.id}}-feature-review.md:
   - Interaction-map rows reviewed count and cross-epic rows reviewed count (if applicable)
   - Duration if known
   - `0 defects found`
-- If any gap, overlap, ordering issue, closure issue, or other finding exists: full detailed report
-  - Verdict: FAIL
+- If any blocking defect or non-blocking observation exists: full detailed report
+  - Verdict: PASS (when only non-blocking `low`/`medium` observations exist) or FAIL (when any blocking finding exists)
   - Requirements coverage matrix (epic requirement -> feature mapping)
   - Interaction-map closure table (multi-feature epics): one row per I-## with producer, consumer(s), shape source, and closure status
   - Cross-epic integration closure table: one row per relevant X-## with producer epic/feature, consumer epic(s)/feature(s), shape source, coverage pointer or deferral, and closure status

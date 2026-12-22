@@ -21,7 +21,7 @@ var compactPassPolicyCases = []struct {
 		want: []string{
 			"If zero findings: compact PASS artifact only",
 			"`0 defects found`",
-			"If any gap, overlap, ordering issue, closure issue, or other finding exists: full detailed report",
+			"If any blocking defect or non-blocking observation exists: full detailed report",
 		},
 	},
 	{
@@ -30,7 +30,7 @@ var compactPassPolicyCases = []struct {
 		want: []string{
 			"If zero findings: compact PASS artifact only",
 			"`0 defects found`",
-			"If any requirement gap, ordering issue, task quality issue, integration mismatch, or other finding exists: full detailed report",
+			"If any blocking defect or non-blocking observation exists: full detailed report",
 		},
 	},
 	{
