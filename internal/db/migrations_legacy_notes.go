@@ -2,7 +2,9 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 )
 
 func migrateTaskNotesNoteTypeConstraint(db *sql.DB) error {
@@ -26,7 +28,7 @@ func taskNotesAllowsRejection(db *sql.DB) (bool, error) {
 
 	var testTaskID int64
 	if err := tx.QueryRow(`SELECT id FROM tasks LIMIT 1`).Scan(&testTaskID); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil
 		}
 		return false, fmt.Errorf("failed to check tasks table: %w", err)
@@ -36,7 +38,13 @@ func taskNotesAllowsRejection(db *sql.DB) (bool, error) {
 		`INSERT INTO task_notes (task_id, note_type, content) VALUES (?, 'rejection', 'test') RETURNING id`,
 		testTaskID,
 	).Scan(&noteID)
-	return err == nil, nil
+	if err == nil {
+		return true, nil
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "check constraint") {
+		return false, nil
+	}
+	return false, fmt.Errorf("failed to probe task_notes rejection constraint: %w", err)
 }
 
 func rebuildTaskNotesWithRejection(db *sql.DB) error {
@@ -121,9 +129,14 @@ func copyTaskNotesToEntityNotes(db *sql.DB) error {
 		return fmt.Errorf("failed to migrate task_notes data to entity_notes: %w", err)
 	}
 	if _, err = db.Exec(`ALTER TABLE task_notes RENAME TO task_notes_backup`); err != nil {
-		backupExists, _ := tableExists(db, "task_notes_backup")
+		backupExists, checkErr := tableExists(db, "task_notes_backup")
+		if checkErr != nil {
+			return fmt.Errorf("failed to rename task_notes (backup check failed: %w): %w", checkErr, err)
+		}
 		if backupExists {
-			_, _ = db.Exec(`DROP TABLE IF EXISTS task_notes`)
+			if _, dropErr := db.Exec(`DROP TABLE IF EXISTS task_notes`); dropErr != nil {
+				return fmt.Errorf("failed to drop migrated task_notes with existing backup: %w", dropErr)
+			}
 			return nil
 		}
 		return fmt.Errorf("failed to rename task_notes to task_notes_backup: %w", err)

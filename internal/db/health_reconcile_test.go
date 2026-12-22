@@ -184,3 +184,14 @@ func testBackfillFailureRollsBackAndRecovers(t *testing.T) {
 	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
 	assert.Equal(t, 1, countEntityHistoryTasks(t, sqlDB))
 }
+
+func TestIsMissingReconcileTableError_ExactBoundaries(t *testing.T) {
+	assert.False(t, isMissingReconcileTableError(nil))
+	assert.True(t, isMissingReconcileTableError(errors.New("SQL logic error: no such table: task_history")))
+	assert.True(t, isMissingReconcileTableError(errors.New("no such table: main.entity_history")))
+	assert.True(t, isMissingReconcileTableError(errors.New("no such table: tasks (1)")))
+	assert.False(t, isMissingReconcileTableError(errors.New("no such table: tasks_old")))
+	assert.False(t, isMissingReconcileTableError(errors.New("no such table: task_history_backup")))
+	assert.False(t, isMissingReconcileTableError(errors.New("no such table: main.entity_history_archive")))
+	assert.False(t, isMissingReconcileTableError(errors.New("no such table: widgets")))
+}

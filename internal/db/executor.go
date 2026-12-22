@@ -54,8 +54,7 @@ func columnExists(exec sqlExecutor, table, column string) (bool, error) {
 }
 
 // readTableCreateSQL returns the CREATE statement stored in sqlite_master for
-// the named table, or "" if the table does not exist. Named distinctly from
-// readTableSQL in db.go while db.go remains untouched until T-E43-F01-005.
+// the named table, or "" if the table does not exist.
 func readTableCreateSQL(exec sqlExecutor, name string) (string, error) {
 	var tableSQL string
 	err := exec.QueryRow(

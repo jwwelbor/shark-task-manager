@@ -46,7 +46,10 @@ func execCountIfTableExists(exec sqlExecutor, tbl, label, query string) (int64, 
 	if err != nil {
 		return 0, fmt.Errorf("%s failed: %w", label, err)
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("%s rows affected failed: %w", label, err)
+	}
 	return n, nil
 }
 
@@ -66,7 +69,10 @@ func migrateChangeCardFKRelationships(exec sqlExecutor) (int64, error) {
 		if err != nil {
 			return 0, fmt.Errorf("%s failed: %w", q.label, err)
 		}
-		n, _ := res.RowsAffected()
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("%s rows affected failed: %w", q.label, err)
+		}
 		total += n
 	}
 	return total, nil

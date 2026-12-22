@@ -165,34 +165,7 @@ func TestTC004_BaselineV37DDLAndIndexes(t *testing.T) {
 	if len(afterEntries) != len(entries) {
 		t.Errorf("idempotent re-run changed object count: %d -> %d", len(entries), len(afterEntries))
 	}
-
-	v36Path := filepath.Join(t.TempDir(), "v36.db")
-	v36DB, err := InitImmediateDB(v36Path)
-	if err != nil {
-		t.Fatalf("InitImmediateDB v36: %v", err)
-	}
-	t.Cleanup(func() { _ = v36DB.Close() })
-	assertMatchesV36TablesAndIndexes(t, readSQLiteMasterEntries(t, v36DB), entries)
-}
-
-func assertMatchesV36TablesAndIndexes(t *testing.T, v36, v37 map[string]string) {
-	t.Helper()
-	skip := map[string]bool{
-		"table:task_notes_backup": true, "table:change_cards": true,
-		"index:idx_task_notes_task_id": true, "index:idx_task_notes_type": true,
-		"index:idx_task_notes_created_at": true, "index:idx_task_notes_task_type": true,
-		"index:idx_task_notes_type_task": true, "view:viewer_task_relationships": true,
-	}
-	for k, v36SQL := range v36 {
-		if skip[k] || strings.HasPrefix(k, "trigger:") {
-			continue
-		}
-		if v37SQL, ok := v37[k]; !ok {
-			t.Errorf("v36 object %s missing in baseline v37", k)
-		} else if v37SQL != v36SQL {
-			t.Errorf("SQL mismatch for %s:\nv36: %s\nv37: %s", k, v36SQL, v37SQL)
-		}
-	}
+	// Full v36->v37 sqlite_master parity is verified in TestV37Parity_FreshVsUpgradedV36 (v37_cutover_test.go).
 }
 
 type seededEntity struct {

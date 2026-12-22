@@ -266,6 +266,8 @@ var b091Tables = map[string]string{"task": "tasks", "bug": "bugs", "feature": "f
 // history returns an entity's rows in insertion order.
 func (p *b091Project) history(entityType, key string) []b091History {
 	p.t.Helper()
+	// Pre-E43-F02: filter out reconciled NULL-origin creation rows to match b117's
+	// old_status IS NOT NULL transition assertions; revisit when E43-F02 cuts over task create.
 	query := `SELECT COALESCE(from_status,''), to_status, COALESCE(changed_by,''), COALESCE(notes,''),
 		COALESCE(rejection_reason,'') FROM entity_history WHERE entity_type = ? AND entity_id =
 		(SELECT id FROM ` + b091Tables[entityType] + ` WHERE key = ?) AND from_status IS NOT NULL ORDER BY id`

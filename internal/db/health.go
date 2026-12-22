@@ -84,21 +84,34 @@ func (s schemaHealthState) needsRepair() bool {
 
 // isMissingReconcileTableError reports whether err indicates that one of the
 // reconciliation source tables (task_history, entity_history, tasks) is absent
-// on a partial-table fixture.
+// on a partial-table fixture. String matching is required because modernc/sqlite
+// and libsql-client-go (Hrana v2 HTTP) share no sentinel error type.
 func isMissingReconcileTableError(err error) bool {
 	if err == nil {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
-	if !strings.Contains(msg, "no such table: ") {
+	const marker = "no such table: "
+	idx := strings.Index(msg, marker)
+	if idx < 0 {
 		return false
 	}
-	for _, tbl := range []string{"task_history", "entity_history", "tasks"} {
-		if strings.Contains(msg, "no such table: "+tbl) || strings.Contains(msg, "no such table: main."+tbl) {
-			return true
+	rest := strings.TrimPrefix(msg[idx+len(marker):], "main.")
+	end := 0
+	for end < len(rest) {
+		c := rest[end]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+			end++
+			continue
 		}
+		break
 	}
-	return false
+	switch rest[:end] {
+	case "task_history", "entity_history", "tasks":
+		return true
+	default:
+		return false
+	}
 }
 
 // needsSchemaRepair evaluates structural and history drift in a single query.

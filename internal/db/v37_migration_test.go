@@ -398,9 +398,32 @@ func seedBidirectionalTaskRelationships(t *testing.T, sqlDB *sql.DB, hubTaskID i
 	}
 }
 
+func insertViewerHubTask(t *testing.T, sqlDB *sql.DB, entities []seededEntity) int64 {
+	t.Helper()
+	var featureID int64
+	for _, e := range entities {
+		if e.entityType == "feature" {
+			featureID = e.id
+			break
+		}
+	}
+	if featureID == 0 {
+		t.Fatalf("missing feature entity in fixture")
+	}
+	res, err := sqlDB.Exec(`INSERT INTO tasks (feature_id, key, title, status) VALUES (?, 'T-VIEWER-HUB-9TYPES', 'Viewer Hub', 'todo')`, featureID)
+	if err != nil {
+		t.Fatalf("insert viewer hub task: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("viewer hub task id: %v", err)
+	}
+	return id
+}
+
 func assertUpgradedViewerViewResolvesNineTypes(t *testing.T, sqlDB *sql.DB, entities []seededEntity) {
 	t.Helper()
-	hubTaskID := entities[0].id
+	hubTaskID := insertViewerHubTask(t, sqlDB, entities)
 	seedBidirectionalTaskRelationships(t, sqlDB, hubTaskID, entities)
 	var raw string
 	if err := sqlDB.QueryRow(`SELECT relationships_json FROM viewer_task_relationships WHERE task_id = ?`, hubTaskID).Scan(&raw); err != nil {
@@ -410,15 +433,37 @@ func assertUpgradedViewerViewResolvesNineTypes(t *testing.T, sqlDB *sql.DB, enti
 	if err := json.Unmarshal([]byte(raw), &rels); err != nil {
 		t.Fatalf("unmarshal relationships_json: %v (%s)", err, raw)
 	}
-	if len(rels) < 18 {
-		t.Fatalf("expected at least 18 relationships on upgraded view, got %d: %s", len(rels), raw)
+	if len(rels) != 18 {
+		t.Fatalf("expected exactly 18 relationships on upgraded view, got %d: %s", len(rels), raw)
 	}
+	assertAllNineDirectionalKeysResolved(t, rels, entities)
+}
+
+func expectedEntityKeys(entities []seededEntity) map[string]string {
+	keys := make(map[string]string, len(entities))
+	for _, e := range entities {
+		keys[e.entityType] = e.key
+	}
+	return keys
+}
+
+func assertAllNineDirectionalKeysResolved(t *testing.T, rels []map[string]string, entities []seededEntity) {
+	t.Helper()
+	expectedKeys := expectedEntityKeys(entities)
+	seen := map[string]map[string]bool{"outgoing": {}, "incoming": {}}
 	for _, r := range rels {
-		if r["entity_type"] == "epic" && r["entity_key"] == "" {
-			continue // seedChildRowsForEntity creates a placeholder epic id 99999
-		}
-		if r["entity_key"] == "" {
+		et, ek := r["entity_type"], r["entity_key"]
+		if ek == "" {
 			t.Errorf("empty entity_key on upgraded viewer_task_relationships: %+v", r)
+			continue
+		}
+		if dirMap, ok := seen[r["direction"]]; ok && ek == expectedKeys[et] {
+			dirMap[et] = true
+		}
+	}
+	for et, key := range expectedKeys {
+		if !seen["outgoing"][et] || !seen["incoming"][et] {
+			t.Errorf("entity_type %s (key=%s) missing resolved directional key (out=%v in=%v)", et, key, seen["outgoing"][et], seen["incoming"][et])
 		}
 	}
 }

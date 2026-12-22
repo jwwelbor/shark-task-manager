@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
 type fkExpect struct{ table, to string }
@@ -198,8 +200,13 @@ func dropViewsForChangeCardsRebuild(exec sqlExecutor, customViews []discoveredVi
 
 func dropChangeCardsTriggers(exec sqlExecutor) error {
 	stmts := []namedSQL{{"drop trigger change_cards_updated_at", "DROP TRIGGER IF EXISTS change_cards_updated_at"}}
-	for _, trig := range cascadeTriggerStatementsForEntity(cascadeEntityDef{"change", "change_cards", "change_card"}) {
-		stmts = append(stmts, namedSQL{"drop trigger " + trig.name, "DROP TRIGGER IF EXISTS " + quoteSQLiteIdent(trig.name)})
+	for _, ent := range polymorphicCascadeEntities {
+		if ent.entityType != models.EntityTypeChange {
+			continue
+		}
+		for _, trig := range cascadeTriggerStatementsForEntity(ent) {
+			stmts = append(stmts, namedSQL{"drop trigger " + trig.name, "DROP TRIGGER IF EXISTS " + quoteSQLiteIdent(trig.name)})
+		}
 	}
 	return execStatements(exec, stmts)
 }

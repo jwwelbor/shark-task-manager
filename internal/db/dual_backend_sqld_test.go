@@ -25,12 +25,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const (
-	sqldFallbackPath   = "/home/jwwel/.turso/sqld"
-	sqldStartupTimeout = 10 * time.Second
-)
+const sqldStartupTimeout = 10 * time.Second
 
-var sqldTokenRedactRE = regexp.MustCompile(`(?i)(authToken|authorization|bearer|token)[=: ]+[^\s&"']+`)
+func sqldFallbackPath() string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".turso", "sqld")
+	}
+	return ""
+}
+
+var sqldTokenRedactRE = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*(?:bearer|basic)\s+|(?:auth[_-]?token|authorization|bearer|token)["']?\s*[:=]\s*["']?)[^\s&"',}]+`)
 
 type safeLogBuffer struct {
 	mu  sync.Mutex
@@ -54,20 +58,23 @@ func (b *safeLogBuffer) String() string {
 
 func resolveSQLDBinary(t *testing.T) string {
 	t.Helper()
+	fallback := sqldFallbackPath()
 	if envBin := strings.TrimSpace(os.Getenv("SHARK_SQLD_BIN")); envBin != "" {
 		info, err := os.Stat(envBin)
 		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-			t.Fatalf("SHARK_SQLD_BIN=%q is not executable (checked: SHARK_SQLD_BIN, %s, PATH)", envBin, sqldFallbackPath)
+			t.Fatalf("SHARK_SQLD_BIN=%q is not executable (checked: SHARK_SQLD_BIN, %s, PATH)", envBin, fallback)
 		}
 		return envBin
 	}
-	if info, err := os.Stat(sqldFallbackPath); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-		return sqldFallbackPath
+	if fallback != "" {
+		if info, err := os.Stat(fallback); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return fallback
+		}
 	}
 	if pathBin, err := exec.LookPath("sqld"); err == nil {
 		return pathBin
 	}
-	t.Fatalf("sqld 0.24.32 binary not found (checked: SHARK_SQLD_BIN, %s, PATH)", sqldFallbackPath)
+	t.Fatalf("sqld 0.24.32 binary not found (checked: SHARK_SQLD_BIN, %s, PATH)", fallback)
 	return ""
 }
 
@@ -99,24 +106,29 @@ func isolatedSQLDEnv() []string {
 	return out
 }
 
-func waitForSQLDHealth(t *testing.T, baseURL string, logs *safeLogBuffer, cmd *exec.Cmd) {
+func waitForSQLDHealth(t *testing.T, baseURL string, logs *safeLogBuffer, exitCh <-chan error) {
 	t.Helper()
 	client := &http.Client{Timeout: 500 * time.Millisecond}
-	deadline := time.Now().Add(sqldStartupTimeout)
-	for time.Now().Before(deadline) {
-		if cmd.ProcessState != nil {
-			t.Fatalf("sqld exited early (%v):\n%s", cmd.ProcessState, logs.String())
-		}
-		resp, err := client.Get(baseURL + "/health")
-		if err == nil {
-			_ = resp.Body.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), sqldStartupTimeout)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if resp, err := client.Get(baseURL + "/health"); err == nil {
+			_ = resp.Body.Close() // best-effort close after health status read
 			if resp.StatusCode == http.StatusOK {
 				return
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case err := <-exitCh:
+			t.Fatalf("sqld exited early (%v):\n%s", err, logs.String())
+		case <-ctx.Done():
+			t.Fatalf("sqld health check timed out at %s:\n%s", baseURL, logs.String())
+		case <-ticker.C:
+		}
 	}
-	t.Fatalf("sqld health check timed out at %s:\n%s", baseURL, logs.String())
 }
 
 func startEphemeralSQLD(t *testing.T) *sql.DB {
@@ -135,21 +147,37 @@ func startEphemeralSQLD(t *testing.T) *sql.DB {
 	cmd.Stderr = logs
 
 	require.NoError(t, cmd.Start(), "start sqld binary %s", bin)
+	exitCh := make(chan error, 1)
+	go func() { exitCh <- cmd.Wait() }()
 	t.Cleanup(func() {
 		cancel()
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
-		_ = cmd.Wait()
+		select {
+		case <-exitCh:
+		case <-time.After(2 * time.Second):
+		}
 	})
 
-	waitForSQLDHealth(t, baseURL, logs, cmd)
+	waitForSQLDHealth(t, baseURL, logs, exitCh)
 
 	sqlDB, err := sql.Open("libsql", baseURL)
 	require.NoError(t, err, "open libsql connection to %s", baseURL)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, sqlDB.Ping(), "ping sqld at %s", baseURL)
 	return sqlDB
+}
+
+func TestSQLD_TokenRedaction(t *testing.T) {
+	buf := &safeLogBuffer{}
+	_, err := buf.Write([]byte(`Authorization: Bearer secret-jwt-123 Authorization: Basic dXNlcjpwYXNz {"token":"json-sec"} authToken=abc`))
+	require.NoError(t, err)
+	out := buf.String()
+	assert.NotContains(t, out, "secret-jwt-123")
+	assert.NotContains(t, out, "dXNlcjpwYXNz")
+	assert.NotContains(t, out, "json-sec")
+	assert.NotContains(t, out, "abc")
 }
 
 func seedSQLDTask(t *testing.T, sqlDB *sql.DB) int64 {

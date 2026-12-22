@@ -278,6 +278,15 @@ func tc007EdgeCases() []reconcileCase {
 			wantUnmatched: 1, wantTotalEH: 1,
 			verify: verifyAuditMetadata,
 		},
+		{
+			name: "case9_same_second_subsecond_skip_uses_julianday",
+			th:   []thSeed{{oldStatus: ns("todo"), newStatus: "development", timestamp: "2026-12-22 12:15:01.500+00:00"}},
+			eh: []ehSeed{
+				{fromStatus: ns("todo"), toStatus: "development", changedAt: "2026-12-22 12:15:01.100+00:00"},
+				{fromStatus: ns("todo"), toStatus: "development", changedAt: "2026-12-22 12:15:01.600+00:00"},
+			},
+			wantUnmatched: 0, wantTotalEH: 2,
+		},
 	}
 }
 
@@ -429,7 +438,9 @@ func TestTC013_UnmatchedTaskHistoryQuery_QueryPlanAndLatency(t *testing.T) {
 		strings.Contains(plan, "idx_entity_history_lookup") || strings.Contains(plan, "idx_entity_history_entity_time"),
 		"expected entity_history index usage in query plan, got:\n%s", plan,
 	)
-	assert.NotContains(t, plan, "SCAN entity_history\n", "unexpected full table scan on entity_history:\n%s", plan)
+	for _, line := range planLines {
+		assert.NotContains(t, line, "SCAN entity_history", "unexpected full table scan on entity_history:\n%s", plan)
+	}
 
 	start := time.Now()
 	count := countUnmatchedTH(t, sqlDB)

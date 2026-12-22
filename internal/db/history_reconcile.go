@@ -6,6 +6,24 @@ import (
 	"fmt"
 )
 
+// taskHistoryPairMatchExpr is the single canonical 1-to-1 causal pairing
+// predicate shared by all three CASE branches in UnmatchedTaskHistoryQuery.
+const taskHistoryPairMatchExpr = `e.changed_at = t.timestamp
+				OR (
+					(e.eh_jd - t.th_jd) * 86400.0 BETWEEN 0.0 AND 2.05
+					AND NOT (
+						t.th_is_last = 1
+						AND e.eh_id != e.eh_last_id
+						AND EXISTS (
+							SELECT 1
+							FROM tasks tk
+							WHERE tk.id = t.task_id
+							  AND tk.status = t.new_status
+							  AND tk.status != e.eh_last_to_status
+						)
+					)
+				)`
+
 // UnmatchedTaskHistoryQuery returns task_history IDs (column th_id) that lack
 // a 1-to-1 causally paired row in entity_history (entity_type = 'task').
 // Metadata columns are intentionally omitted from the pairing key because
@@ -19,7 +37,6 @@ th_ord AS MATERIALIZED (
 		COALESCE(NULLIF(old_status, ''), '') AS norm_from,
 		new_status,
 		timestamp,
-		datetime(timestamp) AS th_dt,
 		julianday(timestamp) AS th_jd,
 		ROW_NUMBER() OVER (
 			PARTITION BY task_id, COALESCE(NULLIF(old_status, ''), ''), new_status
@@ -41,7 +58,6 @@ eh_ord AS MATERIALIZED (
 		COALESCE(NULLIF(from_status, ''), '') AS norm_from,
 		to_status,
 		changed_at,
-		datetime(changed_at) AS eh_dt,
 		julianday(changed_at) AS eh_jd,
 		LAST_VALUE(to_status) OVER (
 			PARTITION BY entity_id
@@ -75,65 +91,17 @@ walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id) AS (
 		w.norm_from,
 		w.new_status,
 		CASE
-			WHEN (
-				e.changed_at = t.timestamp
-				OR (
-					(e.eh_jd - t.th_jd) * 86400.0 BETWEEN 0.0 AND 2.05
-					AND NOT (
-						t.th_is_last = 1
-						AND e.eh_id != e.eh_last_id
-						AND EXISTS (
-							SELECT 1
-							FROM tasks tk
-							WHERE tk.id = t.task_id
-							  AND tk.status = t.new_status
-							  AND tk.status != e.eh_last_to_status
-						)
-					)
-				)
-			) THEN w.th_rn + 1
-			WHEN e.eh_dt < t.th_dt THEN w.th_rn
+			WHEN (` + taskHistoryPairMatchExpr + `) THEN w.th_rn + 1
+			WHEN e.eh_jd < t.th_jd THEN w.th_rn
 			ELSE w.th_rn + 1
 		END,
 		CASE
-			WHEN (
-				e.changed_at = t.timestamp
-				OR (
-					(e.eh_jd - t.th_jd) * 86400.0 BETWEEN 0.0 AND 2.05
-					AND NOT (
-						t.th_is_last = 1
-						AND e.eh_id != e.eh_last_id
-						AND EXISTS (
-							SELECT 1
-							FROM tasks tk
-							WHERE tk.id = t.task_id
-							  AND tk.status = t.new_status
-							  AND tk.status != e.eh_last_to_status
-						)
-					)
-				)
-			) THEN w.eh_rn + 1
-			WHEN e.eh_dt < t.th_dt THEN w.eh_rn + 1
+			WHEN (` + taskHistoryPairMatchExpr + `) THEN w.eh_rn + 1
+			WHEN e.eh_jd < t.th_jd THEN w.eh_rn + 1
 			ELSE w.eh_rn
 		END,
 		CASE
-			WHEN (
-				e.changed_at = t.timestamp
-				OR (
-					(e.eh_jd - t.th_jd) * 86400.0 BETWEEN 0.0 AND 2.05
-					AND NOT (
-						t.th_is_last = 1
-						AND e.eh_id != e.eh_last_id
-						AND EXISTS (
-							SELECT 1
-							FROM tasks tk
-							WHERE tk.id = t.task_id
-							  AND tk.status = t.new_status
-							  AND tk.status != e.eh_last_to_status
-						)
-					)
-				)
-			) THEN t.th_id
+			WHEN (` + taskHistoryPairMatchExpr + `) THEN t.th_id
 			ELSE NULL
 		END
 	FROM walk w

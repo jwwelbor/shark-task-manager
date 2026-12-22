@@ -170,6 +170,11 @@ jobs:
       - name: golangci-lint (benchcontracts quality limits)
         run: golangci-lint run --build-tags=benchcontracts --config=.golangci-limits.yml --whole-files ./tests/contracts/...
 
+      - name: golangci-lint (sqld build tag)
+        run: |
+          golangci-lint run --build-tags=sqld ./internal/db/...
+          golangci-lint run --build-tags=sqld --config=.golangci-limits.yml --whole-files ./internal/db/...
+
   # Vulnerability scanning
   govulncheck:
     name: Govulncheck
