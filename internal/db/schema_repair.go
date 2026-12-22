@@ -1,0 +1,199 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// baselineTableIntroducedVersion maps every baselineTableStatements() entry
+// (except the derived entity_search_fts virtual table, which is owned solely
+// by migrateSearchFTSExec / ensureSearchFTSRebuiltIfMissing) to the migration
+// version that introduced it.
+var baselineTableIntroducedVersion = map[string]int{
+	"table epics":                      0,
+	"table features":                   0,
+	"table tasks":                      0,
+	"table ideas":                      0,
+	"table task_history":               0,
+	"table schema_version":             0,
+	"table documents":                  0,
+	"table work_sessions":              4,
+	"table entity_notes":               9,
+	"table bugs":                       11,
+	"table change_cards":               11,
+	"table entity_documents":           0,
+	"table entity_history":             0,
+	"table entity_relationships":       13,
+	"table tech_debts":                 14,
+	"table tags":                       15,
+	"table entity_tags":                15,
+	"table sprints":                    18,
+	"table sprint_assignments":         18,
+	"table sprint_capacity":            18,
+	"table sprint_completions":         19,
+	"table entity_claims":              21,
+	"table advance_guard_consumptions": 28,
+	"table questions":                  29,
+	"table sprint_admission_overrides": 35,
+	"table sprint_goal_reviews":        35,
+}
+
+func tableIntroducedVersion(stmtName string) (int, bool) {
+	v, ok := baselineTableIntroducedVersion[stmtName]
+	return v, ok
+}
+
+func baselineTablesExcept(skip ...string) []namedSQL {
+	excluded := make(map[string]bool, len(skip))
+	for _, s := range skip {
+		excluded[s] = true
+	}
+	all := baselineTableStatements()
+	out := make([]namedSQL, 0, len(all))
+	for _, stmt := range all {
+		if !excluded[stmt.name] {
+			out = append(out, stmt)
+		}
+	}
+	return out
+}
+
+// isUninitializedDatabase reports whether no schema_version row exists AND no
+// core tables are present, identifying a fresh empty database.
+func isUninitializedDatabase(db *sql.DB) (bool, error) {
+	for _, tbl := range []string{"tasks", "task_history", "entity_claims", "epics"} {
+		exists, err := tableExists(db, tbl)
+		if err != nil {
+			return false, err
+		}
+		if exists {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// ensureUpgradeBaseTables creates only missing baseline tables introduced at or
+// before currentVersion. It never pre-creates entity_search_fts (derived data
+// owned by migrateSearchFTSExec) or tables whose legacy migrations gate index
+// and trigger creation on table existence.
+func ensureUpgradeBaseTables(db *sql.DB, currentVersion int) error {
+	for _, stmt := range baselineTableStatements() {
+		if stmt.name == "table entity_search_fts" {
+			continue
+		}
+		introVer, ok := tableIntroducedVersion(stmt.name)
+		if !ok {
+			return fmt.Errorf("unmapped baseline table %q in tableIntroducedVersion", stmt.name)
+		}
+		if currentVersion < introVer {
+			continue
+		}
+		if _, err := db.Exec(stmt.sql); err != nil {
+			return fmt.Errorf("ensure base %s: %w", stmt.name, err)
+		}
+	}
+	return nil
+}
+
+// repairV37StructureIfNeeded restores missing tables, columns, indexes, views,
+// triggers, and populated FTS on an already-v37 database flagged by
+// schemaHealthQuery, and drops any stray legacy v36 tables. When
+// healthAlreadyChecked is true, the caller already confirmed repair is needed.
+func repairV37StructureIfNeeded(db *sql.DB, healthAlreadyChecked bool) error {
+	if !healthAlreadyChecked {
+		needsRepair, err := needsSchemaRepair(db)
+		if err != nil {
+			return fmt.Errorf("inspect v37 schema health: %w", err)
+		}
+		if !needsRepair {
+			return nil
+		}
+	}
+	if err := execStatements(db, baselineTablesExcept("table entity_search_fts")); err != nil {
+		return fmt.Errorf("repair v37 tables: %w", err)
+	}
+	if err := migrateTaskHistoryRejectionReason(db); err != nil {
+		return fmt.Errorf("repair task_history.rejection_reason: %w", err)
+	}
+	if err := dropLegacyV36Tables(db); err != nil {
+		return fmt.Errorf("drop legacy tables during v37 repair: %w", err)
+	}
+	if err := ensureSearchFTSRebuiltIfMissing(db); err != nil {
+		return fmt.Errorf("repair entity_search_fts: %w", err)
+	}
+	if err := execStatements(db, baselineIndexStatements()); err != nil {
+		return fmt.Errorf("repair v37 indexes: %w", err)
+	}
+	if err := ensureAllV37Views(db, false); err != nil {
+		return fmt.Errorf("repair v37 views: %w", err)
+	}
+	return ensureAllV37Triggers(db)
+}
+
+var legacyPreQuestionBaseTables = []namedSQL{
+	{"table epics", `CREATE TABLE IF NOT EXISTS epics (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+		description TEXT, status TEXT NOT NULL,
+		priority TEXT NOT NULL CHECK (priority IN ('high', 'medium', 'low')),
+		business_value TEXT CHECK (business_value IN ('high', 'medium', 'low')),
+		file_path TEXT, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`},
+	{"table features", `CREATE TABLE IF NOT EXISTS features (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, epic_id INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL, description TEXT, status TEXT NOT NULL,
+		progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),
+		execution_order INTEGER NULL, file_path TEXT,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE CASCADE
+	)`},
+	{"table tasks", `CREATE TABLE IF NOT EXISTS tasks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, feature_id INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL, description TEXT, status TEXT NOT NULL, agent_type TEXT,
+		priority INTEGER NOT NULL DEFAULT 5 CHECK (priority >= 1 AND priority <= 10),
+		depends_on TEXT, assigned_agent TEXT, file_path TEXT, blocked_reason TEXT,
+		execution_order INTEGER NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		started_at TIMESTAMP, completed_at TIMESTAMP, blocked_at TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
+	)`},
+	{"table entity_history", `CREATE TABLE IF NOT EXISTS entity_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
+		entity_id INTEGER NOT NULL, from_status TEXT, to_status TEXT NOT NULL,
+		changed_by TEXT, notes TEXT, forced INTEGER NOT NULL DEFAULT 0,
+		rejection_reason TEXT, changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`},
+	{"table task_history", taskHistoryTableSQL},
+	{"table documents", `CREATE TABLE IF NOT EXISTS documents (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, file_path TEXT NOT NULL,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(title, file_path)
+	)`},
+	{"table entity_documents", `CREATE TABLE IF NOT EXISTS entity_documents (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
+		entity_id INTEGER NOT NULL,
+		document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+		link_type TEXT DEFAULT 'general',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(entity_type, entity_id, document_id)
+	)`},
+	{"table ideas", `CREATE TABLE IF NOT EXISTS ideas (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+		description TEXT, created_date TIMESTAMP NOT NULL,
+		priority INTEGER CHECK (priority >= 1 AND priority <= 10), display_order INTEGER,
+		notes TEXT, related_docs TEXT, dependencies TEXT,
+		status TEXT NOT NULL CHECK (status IN ('new', 'on_hold', 'converted', 'archived')) DEFAULT 'new',
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		converted_to_type TEXT CHECK (converted_to_type IN ('epic', 'feature', 'task')),
+		converted_to_key TEXT, converted_at TIMESTAMP
+	)`},
+}
+
+// createLegacyPreQuestionBaseSchema creates the minimal pre-Question base
+// tables (used by initPreQuestionDatabase test fixtures alongside
+// runVersionedMigrationsUpTo(db, 0, 28)).
+func createLegacyPreQuestionBaseSchema(db *sql.DB) error {
+	return execStatements(db, legacyPreQuestionBaseTables)
+}

@@ -150,7 +150,7 @@ func b117WriteState(p *b091Project, key string) b117State {
 	const task = "(SELECT id FROM tasks WHERE key = ?)"
 	require.NoError(p.t, db.QueryRow("SELECT COUNT(*), COUNT(CASE WHEN old_status IS NULL AND notes = 'Task created' THEN 1 END) FROM task_history WHERE task_id = "+task, key).
 		Scan(&state.TaskHistory, &state.TaskCreated))
-	// Pre-E43-F02: filter NULL-origin creation rows symmetrically with task_history old_status IS NOT NULL (revisit in E43-F02).
+	// Pre-E43-F02: entity_history counts non-creation transitions via from_status IS NOT NULL while state.TaskHistory counts all task_history rows (revisit in E43-F02).
 	require.NoError(p.t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = "+task+" AND from_status IS NOT NULL", key).Scan(&state.EntityHistory))
 	require.NoError(p.t, db.QueryRow("SELECT COUNT(*) FROM entity_notes WHERE entity_type = 'task' AND entity_id = "+task, key).Scan(&state.Notes))
 	return state

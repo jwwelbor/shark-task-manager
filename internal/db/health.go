@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -20,7 +21,7 @@ var schemaHealthKeys = []string{
 
 // schemaHealthQuery evaluates every structural and history reconciliation check
 // ApplySchemaIfNeeded needs in a single round trip: presence of
-// task_history/rejection_reason, the three display views, the search FTS
+// task_history/rejection_reason, the four built-in views, the search FTS
 // table, legacy relationship tables, advance_guard_consumptions, and any
 // unmatched task_history row (via UnmatchedTaskHistoryQuery).
 //
@@ -31,7 +32,7 @@ const schemaHealthQuery = `
 	UNION ALL
 	SELECT 'rejection_reason_exists', name FROM pragma_table_info('task_history') WHERE name='rejection_reason'
 	UNION ALL
-	SELECT 'view_exists', name FROM sqlite_master WHERE type='view' AND name IN ('epic_display_data', 'feature_display_data', 'task_display_data')
+	SELECT 'view_exists', name FROM sqlite_master WHERE type='view' AND name IN ('epic_display_data', 'feature_display_data', 'task_display_data', 'viewer_task_relationships')
 	UNION ALL
 	SELECT 'fts_exists', name FROM sqlite_master WHERE type='table' AND name='entity_search_fts'
 	UNION ALL
@@ -75,26 +76,25 @@ func (s *schemaHealthState) record(key string) {
 
 func (s schemaHealthState) needsRepair() bool {
 	return (s.taskHistoryExists && !s.rejectionReasonExists) ||
-		s.viewCount < 3 ||
+		s.viewCount < 4 ||
 		!s.ftsExists ||
 		s.legacyRelExists ||
 		!s.advanceGuardExists ||
 		s.unmigratedTaskHistory
 }
 
-// isMissingReconcileTableError reports whether err indicates that one of the
-// reconciliation source tables (task_history, entity_history, tasks) is absent
-// on a partial-table fixture. String matching is required because modernc/sqlite
-// and libsql-client-go (Hrana v2 HTTP) share no sentinel error type.
-func isMissingReconcileTableError(err error) bool {
+// extractMissingTableName parses the unqualified table identifier from a
+// "no such table: [main.]<name>" error emitted by modernc/sqlite or
+// libsql-client-go (Hrana v2 HTTP), which share no sentinel error type.
+func extractMissingTableName(err error) (string, bool) {
 	if err == nil {
-		return false
+		return "", false
 	}
 	msg := strings.ToLower(err.Error())
 	const marker = "no such table: "
 	idx := strings.Index(msg, marker)
 	if idx < 0 {
-		return false
+		return "", false
 	}
 	rest := strings.TrimPrefix(msg[idx+len(marker):], "main.")
 	end := 0
@@ -106,7 +106,21 @@ func isMissingReconcileTableError(err error) bool {
 		}
 		break
 	}
-	switch rest[:end] {
+	if end == 0 {
+		return "", false
+	}
+	return rest[:end], true
+}
+
+// isMissingReconcileTableError reports whether err indicates that one of the
+// reconciliation source tables (task_history, entity_history, tasks) is absent
+// on a partial-table fixture.
+func isMissingReconcileTableError(err error) bool {
+	tbl, ok := extractMissingTableName(err)
+	if !ok {
+		return false
+	}
+	switch tbl {
 	case "task_history", "entity_history", "tasks":
 		return true
 	default:
@@ -141,6 +155,23 @@ func needsSchemaRepair(db *sql.DB) (bool, error) {
 	return state.needsRepair(), nil
 }
 
+// lookupSchemaVersion distinguishes an absent or empty schema_version table
+// (found=false, err=nil) from transient/query/network failures (err!=nil).
+func lookupSchemaVersion(exec sqlExecutor) (int, bool, error) {
+	var version int
+	err := exec.QueryRow(`SELECT version FROM schema_version ORDER BY version DESC LIMIT 1`).Scan(&version)
+	if err == nil {
+		return version, true, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if tbl, ok := extractMissingTableName(err); ok && tbl == "schema_version" {
+		return 0, false, nil
+	}
+	return 0, false, fmt.Errorf("failed to read schema version: %w", err)
+}
+
 // getSchemaVersion reads the current schema version from the database.
 // Returns an error if the schema_version table doesn't exist or has no rows.
 func getSchemaVersion(db *sql.DB) (int, error) {
@@ -155,18 +186,43 @@ func getSchemaVersion(db *sql.DB) (int, error) {
 // setSchemaVersion records the current schema version in the database.
 // Creates the schema_version table if it doesn't exist.
 func setSchemaVersion(db *sql.DB, version int) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_version (
+	return setSchemaVersionExec(db, version)
+}
+
+func setSchemaVersionExec(exec sqlExecutor, version int) error {
+	_, err := exec.Exec(`CREATE TABLE IF NOT EXISTS schema_version (
 		version INTEGER NOT NULL,
 		applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`)
 	if err != nil {
 		return fmt.Errorf("failed to create schema_version table: %w", err)
 	}
-
-	_, err = db.Exec(`INSERT INTO schema_version (version) VALUES (?)`, version)
+	_, err = exec.Exec(`INSERT INTO schema_version (version) VALUES (?)`, version)
 	if err != nil {
 		return fmt.Errorf("failed to insert schema version: %w", err)
 	}
+	return nil
+}
 
+// setSchemaVersionIfNeededExec records version only when no stored version >= version exists.
+func setSchemaVersionIfNeededExec(exec sqlExecutor, version int) error {
+	_, err := exec.Exec(`CREATE TABLE IF NOT EXISTS schema_version (
+		version INTEGER NOT NULL,
+		applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`)
+	if err != nil {
+		return fmt.Errorf("failed to create schema_version table: %w", err)
+	}
+	var maxVer int
+	if err := exec.QueryRow(`SELECT COALESCE(MAX(version), -1) FROM schema_version`).Scan(&maxVer); err != nil {
+		return fmt.Errorf("failed to read max schema version: %w", err)
+	}
+	if maxVer >= version {
+		return nil
+	}
+	_, err = exec.Exec(`INSERT INTO schema_version (version) VALUES (?)`, version)
+	if err != nil {
+		return fmt.Errorf("failed to insert schema version: %w", err)
+	}
 	return nil
 }

@@ -32,28 +32,58 @@ func migrateEntityClaimsAddHarness(db *sql.DB) error {
 }
 
 func migrateSearchFTS(db *sql.DB) error {
-	if _, err := db.Exec(`DROP TABLE IF EXISTS task_search_fts`); err != nil {
+	return migrateSearchFTSExec(db)
+}
+
+func migrateSearchFTSExec(exec sqlExecutor) error {
+	if _, err := exec.Exec(`DROP TABLE IF EXISTS task_search_fts`); err != nil {
 		return fmt.Errorf("failed to drop legacy task_search_fts table: %w", err)
 	}
-	tableSQL, err := readTableCreateSQL(db, "entity_search_fts")
+	tableSQL, err := readTableCreateSQL(exec, "entity_search_fts")
 	if err != nil {
 		return fmt.Errorf("failed to inspect entity_search_fts schema: %w", err)
 	}
 	if tableSQL != "" && strings.Contains(strings.ToLower(tableSQL), "key unindexed") {
-		if _, err := db.Exec(`DROP TABLE entity_search_fts`); err != nil {
+		if _, err := exec.Exec(`DROP TABLE entity_search_fts`); err != nil {
 			return fmt.Errorf("failed to replace entity_search_fts with key-indexed schema: %w", err)
 		}
 		tableSQL = ""
 	}
 	if tableSQL == "" {
-		if _, err := db.Exec(searchindex.CreateTableSQL()); err != nil {
+		if _, err := exec.Exec(searchindex.CreateTableSQL()); err != nil {
 			return fmt.Errorf("failed to create entity_search_fts: %w", err)
 		}
 	}
-	return execStatements(db, []namedSQL{
+	return execStatements(exec, []namedSQL{
 		{"clear entity_search_fts", `DELETE FROM entity_search_fts`},
 		{"backfill entity_search_fts", searchindex.RebuildSQL()},
 	})
+}
+
+// ensureSearchFTSRebuiltIfMissing creates and repopulates entity_search_fts
+// whenever it is absent or uses the stale "key unindexed" schema.
+func ensureSearchFTSRebuiltIfMissing(exec sqlExecutor) error {
+	if _, err := exec.Exec(`DROP TABLE IF EXISTS task_search_fts`); err != nil {
+		return fmt.Errorf("failed to drop legacy task_search_fts table: %w", err)
+	}
+	tableSQL, err := readTableCreateSQL(exec, "entity_search_fts")
+	if err != nil {
+		return fmt.Errorf("failed to inspect entity_search_fts schema: %w", err)
+	}
+	if tableSQL == "" || strings.Contains(strings.ToLower(tableSQL), "key unindexed") {
+		return migrateSearchFTSExec(exec)
+	}
+	return nil
+}
+
+func workSessionsIndexStatements() []namedSQL {
+	return []namedSQL{
+		{"index idx_work_sessions_task_id", `CREATE INDEX IF NOT EXISTS idx_work_sessions_task_id ON work_sessions(task_id)`},
+		{"index idx_work_sessions_agent_id", `CREATE INDEX IF NOT EXISTS idx_work_sessions_agent_id ON work_sessions(agent_id)`},
+		{"index idx_work_sessions_started_at", `CREATE INDEX IF NOT EXISTS idx_work_sessions_started_at ON work_sessions(started_at)`},
+		{"index idx_work_sessions_entity", `CREATE INDEX IF NOT EXISTS idx_work_sessions_entity ON work_sessions(entity_type, entity_key)`},
+		{"index idx_work_sessions_active", `CREATE INDEX IF NOT EXISTS idx_work_sessions_active ON work_sessions(entity_type, entity_key, ended_at) WHERE ended_at IS NULL`},
+	}
 }
 
 func migrateWorkSessionsEntityGeneric(db *sql.DB) error {
@@ -62,8 +92,11 @@ func migrateWorkSessionsEntityGeneric(db *sql.DB) error {
 		return err
 	}
 	hasEntityKey, err := columnExists(db, "work_sessions", "entity_key")
-	if err != nil || hasEntityKey {
+	if err != nil {
 		return err
+	}
+	if hasEntityKey {
+		return execStatements(db, workSessionsIndexStatements())
 	}
 	return rebuildWorkSessionsEntityGeneric(db)
 }

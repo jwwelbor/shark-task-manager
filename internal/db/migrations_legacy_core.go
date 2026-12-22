@@ -42,12 +42,31 @@ func migrateCorePreQuestionColumns(exec sqlExecutor) error {
 
 func ensurePreQuestionIndexes(db *sql.DB) error {
 	return execStatements(db, []namedSQL{
+		{"index idx_epics_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_epics_key ON epics(key)`},
+		{"index idx_epics_status", `CREATE INDEX IF NOT EXISTS idx_epics_status ON epics(status)`},
 		{"index idx_epics_file_path", `CREATE INDEX IF NOT EXISTS idx_epics_file_path ON epics(file_path)`},
-		{"index idx_features_file_path", `CREATE INDEX IF NOT EXISTS idx_features_file_path ON features(file_path)`},
-		{"index idx_tasks_file_path", `CREATE INDEX IF NOT EXISTS idx_tasks_file_path ON tasks(file_path)`},
 		{"index idx_epics_slug", `CREATE INDEX IF NOT EXISTS idx_epics_slug ON epics(slug)`},
+		{"index idx_features_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_features_key ON features(key)`},
+		{"index idx_features_epic_id", `CREATE INDEX IF NOT EXISTS idx_features_epic_id ON features(epic_id)`},
+		{"index idx_features_status", `CREATE INDEX IF NOT EXISTS idx_features_status ON features(status)`},
+		{"index idx_features_file_path", `CREATE INDEX IF NOT EXISTS idx_features_file_path ON features(file_path)`},
 		{"index idx_features_slug", `CREATE INDEX IF NOT EXISTS idx_features_slug ON features(slug)`},
+		{"index idx_tasks_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_key ON tasks(key)`},
+		{"index idx_tasks_feature_id", `CREATE INDEX IF NOT EXISTS idx_tasks_feature_id ON tasks(feature_id)`},
+		{"index idx_tasks_status", `CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)`},
+		{"index idx_tasks_agent_type", `CREATE INDEX IF NOT EXISTS idx_tasks_agent_type ON tasks(agent_type)`},
+		{"index idx_tasks_status_priority", `CREATE INDEX IF NOT EXISTS idx_tasks_status_priority ON tasks(status, priority)`},
+		{"index idx_tasks_priority", `CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority)`},
+		{"index idx_tasks_file_path", `CREATE INDEX IF NOT EXISTS idx_tasks_file_path ON tasks(file_path)`},
 		{"index idx_tasks_slug", `CREATE INDEX IF NOT EXISTS idx_tasks_slug ON tasks(slug)`},
+		{"index idx_ideas_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_key ON ideas(key)`},
+		{"index idx_ideas_status", `CREATE INDEX IF NOT EXISTS idx_ideas_status ON ideas(status)`},
+		{"index idx_ideas_created_date", `CREATE INDEX IF NOT EXISTS idx_ideas_created_date ON ideas(created_date DESC)`},
+		{"index idx_ideas_priority", `CREATE INDEX IF NOT EXISTS idx_ideas_priority ON ideas(priority)`},
+		{"trigger epics_updated_at", updatedAtTriggerSQL("epics")},
+		{"trigger features_updated_at", updatedAtTriggerSQL("features")},
+		{"trigger tasks_updated_at", updatedAtTriggerSQL("tasks")},
+		{"trigger ideas_updated_at", updatedAtTriggerSQL("ideas")},
 	})
 }
 
@@ -72,7 +91,10 @@ func migrateDocumentTables(db *sql.DB) error {
 		if !docsExist {
 			return fmt.Errorf("documents table not created")
 		}
-		return nil
+		return execStatements(db, []namedSQL{
+			{"index idx_documents_title", `CREATE INDEX IF NOT EXISTS idx_documents_title ON documents(title)`},
+			{"index idx_documents_file_path", `CREATE INDEX IF NOT EXISTS idx_documents_file_path ON documents(file_path)`},
+		})
 	}
 	var tablesExist int
 	err = db.QueryRow(`

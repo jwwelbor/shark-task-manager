@@ -1,4 +1,4 @@
-.PHONY: help build run test test-bench test-sqld clean install dev lint fmt vet test-e2e shark install-shark check-file-length
+.PHONY: help build run test test-bench test-sqld clean install dev lint lint-sqld lint-bench fmt vet test-e2e shark install-shark check-file-length
 
 # Default target
 help:
@@ -138,9 +138,12 @@ lint:
 	fi
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --config=.golangci-limits.yml --whole-files
+	@$(MAKE) lint-sqld
+	@$(MAKE) lint-bench
+
+lint-sqld:
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=sqld ./internal/db/...
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=sqld --config=.golangci-limits.yml --whole-files ./internal/db/...
-	@$(MAKE) lint-bench
 
 lint-bench:
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=benchcontracts ./tests/contracts/...

@@ -17,6 +17,9 @@ func migrateToPolymorphicTables(db *sql.DB) error {
 			return fmt.Errorf("failed to check old table existence: %w", err)
 		}
 		if oldDocTablesExist == 0 {
+			if err := createPolymorphicTables(db); err != nil {
+				return fmt.Errorf("create polymorphic tables: %w", err)
+			}
 			return createPolymorphicCompatibilityViews(db)
 		}
 	}

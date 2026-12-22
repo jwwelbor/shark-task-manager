@@ -52,12 +52,15 @@ func InitDB(dbPath string) (*sql.DB, error) {
 	configureConnectionPool(db)
 
 	if err := db.Ping(); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to ping database: %w", err)
 	}
 	if err := configureSQLite(db); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to configure SQLite: %w", err)
 	}
 	if _, err := ApplySchemaIfNeeded(db); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to apply schema: %w", err)
 	}
 	return db, nil
@@ -94,9 +97,15 @@ func configureSQLite(db *sql.DB) error {
 // (when drifted at v37+), and unconditional task_history -> entity_history
 // reconciliation on every call.
 func ApplySchemaAndMigrations(db *sql.DB) error {
-	currentVersion, verErr := getSchemaVersion(db)
-	if verErr != nil {
-		currentVersion = 0
+	currentVersion, hasVersion, err := lookupSchemaVersion(db)
+	if err != nil {
+		return err
+	}
+	return applySchemaWithVersion(db, currentVersion, hasVersion, false)
+}
+
+func applySchemaWithVersion(db *sql.DB, currentVersion int, hasVersion, healthChecked bool) error {
+	if !hasVersion {
 		empty, err := isUninitializedDatabase(db)
 		if err != nil {
 			return fmt.Errorf("failed to inspect database state: %w", err)
@@ -104,6 +113,7 @@ func ApplySchemaAndMigrations(db *sql.DB) error {
 		if empty {
 			return initializeFreshV37Schema(db)
 		}
+		currentVersion = 0
 	}
 
 	if currentVersion < CurrentSchemaVersion {
@@ -113,13 +123,12 @@ func ApplySchemaAndMigrations(db *sql.DB) error {
 		if err := runVersionedMigrations(db, currentVersion); err != nil {
 			return fmt.Errorf("failed to run migrations: %w", err)
 		}
-		if err := setSchemaVersion(db, CurrentSchemaVersion); err != nil {
-			return fmt.Errorf("failed to set schema version: %w", err)
-		}
-	} else if err := repairV37StructureIfNeeded(db); err != nil {
-		return fmt.Errorf("failed to repair schema: %w", err)
+		return nil
 	}
 
+	if err := repairV37StructureIfNeeded(db, healthChecked); err != nil {
+		return fmt.Errorf("failed to repair schema: %w", err)
+	}
 	if _, err := reconcileTaskHistoryIfNeeded(db); err != nil {
 		return fmt.Errorf("failed to reconcile task_history: %w", err)
 	}
@@ -127,14 +136,20 @@ func ApplySchemaAndMigrations(db *sql.DB) error {
 }
 
 func initializeFreshV37Schema(db *sql.DB) error {
-	if err := applyBaselineV37Schema(db); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin fresh v37 initialization: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := applyBaselineV37Schema(tx); err != nil {
 		return fmt.Errorf("failed to apply baseline v37 schema: %w", err)
 	}
-	if _, err := reconcileTaskHistoryIfNeeded(db); err != nil {
-		return fmt.Errorf("failed to reconcile task_history: %w", err)
-	}
-	if err := setSchemaVersion(db, CurrentSchemaVersion); err != nil {
+	if err := setSchemaVersionIfNeededExec(tx, CurrentSchemaVersion); err != nil {
 		return fmt.Errorf("failed to set schema version: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit fresh v37 initialization: %w", err)
 	}
 	return nil
 }
@@ -144,15 +159,13 @@ func initializeFreshV37Schema(db *sql.DB) error {
 // SQL queries and returns (false, nil). Returns true if schema or history
 // repair was applied.
 func ApplySchemaIfNeeded(db *sql.DB) (bool, error) {
-	version, err := getSchemaVersion(db)
+	version, hasVersion, err := lookupSchemaVersion(db)
 	if err != nil {
-		if err2 := ApplySchemaAndMigrations(db); err2 != nil {
-			return false, err2
-		}
-		return true, nil
+		return false, err
 	}
 
-	if version >= CurrentSchemaVersion {
+	healthChecked := false
+	if hasVersion && version >= CurrentSchemaVersion {
 		needsRepair, err := needsSchemaRepair(db)
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect schema health: %w", err)
@@ -160,9 +173,10 @@ func ApplySchemaIfNeeded(db *sql.DB) (bool, error) {
 		if !needsRepair {
 			return false, nil
 		}
+		healthChecked = true
 	}
 
-	if err := ApplySchemaAndMigrations(db); err != nil {
+	if err := applySchemaWithVersion(db, version, hasVersion, healthChecked); err != nil {
 		return false, err
 	}
 	return true, nil

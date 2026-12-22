@@ -15,11 +15,12 @@ func migrateBugAndChangeCardTables(db *sql.DB) error {
 
 func ensureLegacyBugsTable(db *sql.DB) error {
 	exists, err := tableExists(db, "bugs")
-	if err != nil || exists {
+	if err != nil {
 		return err
 	}
-	return execStatements(db, []namedSQL{
-		{"table bugs", `CREATE TABLE bugs (
+	var stmts []namedSQL
+	if !exists {
+		stmts = append(stmts, namedSQL{"table bugs", `CREATE TABLE bugs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
 			title TEXT NOT NULL, slug TEXT, description TEXT,
 			status TEXT NOT NULL DEFAULT 'reported',
@@ -28,23 +29,27 @@ func ensureLegacyBugsTable(db *sql.DB) error {
 			context_data TEXT, file_path TEXT,
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`},
-		{"index idx_bugs_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_bugs_key ON bugs(key)`},
-		{"index idx_bugs_status", `CREATE INDEX IF NOT EXISTS idx_bugs_status ON bugs(status)`},
-		{"index idx_bugs_severity", `CREATE INDEX IF NOT EXISTS idx_bugs_severity ON bugs(severity)`},
-		{"index idx_bugs_linked_entity_type", `CREATE INDEX IF NOT EXISTS idx_bugs_linked_entity_type ON bugs(linked_entity_type)`},
-		{"index idx_bugs_slug", `CREATE INDEX IF NOT EXISTS idx_bugs_slug ON bugs(slug)`},
-		{"trigger bugs_updated_at", updatedAtTriggerSQL("bugs")},
-	})
+		)`})
+	}
+	stmts = append(stmts,
+		namedSQL{"index idx_bugs_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_bugs_key ON bugs(key)`},
+		namedSQL{"index idx_bugs_status", `CREATE INDEX IF NOT EXISTS idx_bugs_status ON bugs(status)`},
+		namedSQL{"index idx_bugs_severity", `CREATE INDEX IF NOT EXISTS idx_bugs_severity ON bugs(severity)`},
+		namedSQL{"index idx_bugs_linked_entity_type", `CREATE INDEX IF NOT EXISTS idx_bugs_linked_entity_type ON bugs(linked_entity_type)`},
+		namedSQL{"index idx_bugs_slug", `CREATE INDEX IF NOT EXISTS idx_bugs_slug ON bugs(slug)`},
+		namedSQL{"trigger bugs_updated_at", updatedAtTriggerSQL("bugs")},
+	)
+	return execStatements(db, stmts)
 }
 
 func ensureLegacyChangeCardsTable(db *sql.DB) error {
 	exists, err := tableExists(db, "change_cards")
-	if err != nil || exists {
+	if err != nil {
 		return err
 	}
-	stmts := []namedSQL{
-		{"table change_cards", `CREATE TABLE change_cards (
+	var stmts []namedSQL
+	if !exists {
+		stmts = append(stmts, namedSQL{"table change_cards", `CREATE TABLE change_cards (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
 			title TEXT NOT NULL, description TEXT,
 			status TEXT NOT NULL DEFAULT 'proposed',
@@ -57,7 +62,7 @@ func ensureLegacyChangeCardsTable(db *sql.DB) error {
 			slug TEXT, file_path TEXT,
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`},
+		)`})
 	}
 	stmts = append(stmts, baselineChangeCardsIndexStatements()...)
 	stmts = append(stmts, namedSQL{"trigger change_cards_updated_at", updatedAtTriggerSQL("change_cards")})
@@ -173,11 +178,12 @@ func migrateBugAndChangeCardDocuments(db *sql.DB) error {
 
 func migrateTechDebtTable(db *sql.DB) error {
 	exists, err := tableExists(db, "tech_debts")
-	if err != nil || exists {
+	if err != nil {
 		return err
 	}
-	return execStatements(db, []namedSQL{
-		{"table tech_debts", `CREATE TABLE tech_debts (
+	var stmts []namedSQL
+	if !exists {
+		stmts = append(stmts, namedSQL{"table tech_debts", `CREATE TABLE tech_debts (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
 			title TEXT NOT NULL, slug TEXT, description TEXT,
 			status TEXT NOT NULL DEFAULT 'identified',
@@ -188,12 +194,15 @@ func migrateTechDebtTable(db *sql.DB) error {
 			effort_estimate TEXT, context_data TEXT, file_path TEXT,
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`},
-		{"index idx_tech_debts_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_tech_debts_key ON tech_debts(key)`},
-		{"index idx_tech_debts_status", `CREATE INDEX IF NOT EXISTS idx_tech_debts_status ON tech_debts(status)`},
-		{"index idx_tech_debts_severity", `CREATE INDEX IF NOT EXISTS idx_tech_debts_severity ON tech_debts(severity)`},
-		{"index idx_tech_debts_category", `CREATE INDEX IF NOT EXISTS idx_tech_debts_category ON tech_debts(category)`},
-		{"index idx_tech_debts_slug", `CREATE INDEX IF NOT EXISTS idx_tech_debts_slug ON tech_debts(slug)`},
-		{"trigger tech_debts_updated_at", updatedAtTriggerSQL("tech_debts")},
-	})
+		)`})
+	}
+	stmts = append(stmts,
+		namedSQL{"index idx_tech_debts_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_tech_debts_key ON tech_debts(key)`},
+		namedSQL{"index idx_tech_debts_status", `CREATE INDEX IF NOT EXISTS idx_tech_debts_status ON tech_debts(status)`},
+		namedSQL{"index idx_tech_debts_severity", `CREATE INDEX IF NOT EXISTS idx_tech_debts_severity ON tech_debts(severity)`},
+		namedSQL{"index idx_tech_debts_category", `CREATE INDEX IF NOT EXISTS idx_tech_debts_category ON tech_debts(category)`},
+		namedSQL{"index idx_tech_debts_slug", `CREATE INDEX IF NOT EXISTS idx_tech_debts_slug ON tech_debts(slug)`},
+		namedSQL{"trigger tech_debts_updated_at", updatedAtTriggerSQL("tech_debts")},
+	)
+	return execStatements(db, stmts)
 }

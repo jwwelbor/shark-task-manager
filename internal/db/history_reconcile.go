@@ -8,9 +8,11 @@ import (
 
 // taskHistoryPairMatchExpr is the single canonical 1-to-1 causal pairing
 // predicate shared by all three CASE branches in UnmatchedTaskHistoryQuery.
+// Uses exact 64-bit integer milliseconds (never float64 julianday subtraction)
+// so exact +2.050s dual-write pairs are always included.
 const taskHistoryPairMatchExpr = `e.changed_at = t.timestamp
 				OR (
-					(e.eh_jd - t.th_jd) * 86400.0 BETWEEN 0.0 AND 2.05
+					(e.eh_ms - t.th_ms) BETWEEN 0 AND 2050
 					AND NOT (
 						t.th_is_last = 1
 						AND e.eh_id != e.eh_last_id
@@ -37,19 +39,32 @@ th_ord AS MATERIALIZED (
 		COALESCE(NULLIF(old_status, ''), '') AS norm_from,
 		new_status,
 		timestamp,
-		julianday(timestamp) AS th_jd,
+		th_ms,
 		ROW_NUMBER() OVER (
 			PARTITION BY task_id, COALESCE(NULLIF(old_status, ''), ''), new_status
-			ORDER BY datetime(timestamp), id
+			ORDER BY th_ms, id
 		) AS th_rn,
 		CASE
 			WHEN ROW_NUMBER() OVER (
 				PARTITION BY task_id
-				ORDER BY datetime(timestamp) DESC, id DESC
+				ORDER BY th_ms DESC, id DESC
 			) = 1 THEN 1
 			ELSE 0
 		END AS th_is_last
-	FROM task_history
+	FROM (
+		SELECT
+			id,
+			task_id,
+			old_status,
+			new_status,
+			timestamp,
+			CASE
+				WHEN strftime('%s', timestamp) IS NOT NULL THEN
+					CAST(strftime('%s', timestamp) AS INTEGER) * 1000
+					+ CAST(substr(strftime('%f', timestamp), 4, 3) AS INTEGER)
+			END AS th_ms
+		FROM task_history
+	)
 ),
 eh_ord AS MATERIALIZED (
 	SELECT
@@ -58,23 +73,36 @@ eh_ord AS MATERIALIZED (
 		COALESCE(NULLIF(from_status, ''), '') AS norm_from,
 		to_status,
 		changed_at,
-		julianday(changed_at) AS eh_jd,
+		eh_ms,
 		LAST_VALUE(to_status) OVER (
 			PARTITION BY entity_id
-			ORDER BY datetime(changed_at), id
+			ORDER BY eh_ms, id
 			ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
 		) AS eh_last_to_status,
 		LAST_VALUE(id) OVER (
 			PARTITION BY entity_id
-			ORDER BY datetime(changed_at), id
+			ORDER BY eh_ms, id
 			ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
 		) AS eh_last_id,
 		ROW_NUMBER() OVER (
 			PARTITION BY entity_id, COALESCE(NULLIF(from_status, ''), ''), to_status
-			ORDER BY datetime(changed_at), id
+			ORDER BY eh_ms, id
 		) AS eh_rn
-	FROM entity_history
-	WHERE entity_type = 'task'
+	FROM (
+		SELECT
+			id,
+			entity_id,
+			from_status,
+			to_status,
+			changed_at,
+			CASE
+				WHEN strftime('%s', changed_at) IS NOT NULL THEN
+					CAST(strftime('%s', changed_at) AS INTEGER) * 1000
+					+ CAST(substr(strftime('%f', changed_at), 4, 3) AS INTEGER)
+			END AS eh_ms
+		FROM entity_history
+		WHERE entity_type = 'task'
+	)
 ),
 walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id) AS (
 	SELECT t.task_id, t.norm_from, t.new_status, 1, 1, NULL
@@ -92,12 +120,12 @@ walk(task_id, norm_from, new_status, th_rn, eh_rn, matched_th_id) AS (
 		w.new_status,
 		CASE
 			WHEN (` + taskHistoryPairMatchExpr + `) THEN w.th_rn + 1
-			WHEN e.eh_jd < t.th_jd THEN w.th_rn
+			WHEN e.eh_ms < t.th_ms THEN w.th_rn
 			ELSE w.th_rn + 1
 		END,
 		CASE
 			WHEN (` + taskHistoryPairMatchExpr + `) THEN w.eh_rn + 1
-			WHEN e.eh_jd < t.th_jd THEN w.eh_rn + 1
+			WHEN e.eh_ms < t.th_ms THEN w.eh_rn + 1
 			ELSE w.eh_rn
 		END,
 		CASE

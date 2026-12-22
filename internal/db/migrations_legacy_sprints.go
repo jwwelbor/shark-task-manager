@@ -17,24 +17,30 @@ func migrateSprintTables(db *sql.DB) error {
 
 func ensureSprintsBaseTable(db *sql.DB) error {
 	exists, err := tableExists(db, "sprints")
-	if err != nil || exists {
+	if err != nil {
 		return err
 	}
-	return execStatements(db, []namedSQL{
-		{"table sprints", `CREATE TABLE IF NOT EXISTS sprints (
-			id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
-			name TEXT NOT NULL, goal TEXT, start_date DATE NOT NULL, end_date DATE NOT NULL,
-			status TEXT NOT NULL DEFAULT 'planning', slug TEXT, file_path TEXT,
-			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			CHECK (start_date < end_date)
-		)`},
-		{"index idx_sprints_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_sprints_key ON sprints(key)`},
-		{"index idx_sprints_status", `CREATE INDEX IF NOT EXISTS idx_sprints_status ON sprints(status)`},
-		{"index idx_sprints_slug", `CREATE INDEX IF NOT EXISTS idx_sprints_slug ON sprints(slug)`},
-		{"index idx_sprints_active_one", `CREATE UNIQUE INDEX IF NOT EXISTS idx_sprints_active_one ON sprints(status) WHERE status = 'active'`},
-		{"trigger sprints_updated_at", updatedAtTriggerSQL("sprints")},
-	})
+	var stmts []namedSQL
+	if !exists {
+		stmts = append(stmts,
+			namedSQL{"table sprints", `CREATE TABLE IF NOT EXISTS sprints (
+				id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
+				name TEXT NOT NULL, goal TEXT, start_date DATE NOT NULL, end_date DATE NOT NULL,
+				status TEXT NOT NULL DEFAULT 'planning', slug TEXT, file_path TEXT,
+				created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				CHECK (start_date < end_date)
+			)`},
+			namedSQL{"index idx_sprints_active_one", `CREATE UNIQUE INDEX IF NOT EXISTS idx_sprints_active_one ON sprints(status) WHERE status = 'active'`},
+		)
+	}
+	stmts = append(stmts,
+		namedSQL{"index idx_sprints_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_sprints_key ON sprints(key)`},
+		namedSQL{"index idx_sprints_status", `CREATE INDEX IF NOT EXISTS idx_sprints_status ON sprints(status)`},
+		namedSQL{"index idx_sprints_slug", `CREATE INDEX IF NOT EXISTS idx_sprints_slug ON sprints(slug)`},
+		namedSQL{"trigger sprints_updated_at", updatedAtTriggerSQL("sprints")},
+	)
+	return execStatements(db, stmts)
 }
 
 func ensureSprintAssignmentsTable(db *sql.DB) error {

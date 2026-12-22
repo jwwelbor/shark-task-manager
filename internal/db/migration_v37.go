@@ -40,37 +40,66 @@ type discoveredView struct {
 	sql  string
 }
 
-// migrateV37 upgrades a pre-v37 database inside the caller's active
-// transaction: drops legacy tables, ensures task_history and its 3 v36 indexes,
-// rebuilds change_cards with ON DELETE SET NULL FKs when needed, replaces
-// viewer_task_relationships with the 9-type view, installs all 80 polymorphic
-// cascade triggers, and backfills unmatched task_history rows via tx.
+// migrateV37 upgrades a pre-v37 database atomically inside the caller's
+// active transaction: drops legacy tables, ensures non-FTS baseline tables,
+// task_history (plus rejection_reason and its 3 v36 indexes), rebuilds
+// change_cards with ON DELETE SET NULL FKs when needed, ensures all baseline
+// views/indexes/triggers, rebuilds entity_search_fts if absent or stale,
+// backfills unmatched task_history rows, checks PRAGMA foreign_key_check, and
+// publishes schema_version = 37 before commit.
 func migrateV37(tx *sql.Tx) error {
 	if tx == nil {
 		return fmt.Errorf("migration v37: transaction is required")
 	}
-	if err := dropLegacyV36Tables(tx); err != nil {
-		return fmt.Errorf("migration v37 (drop legacy tables): %w", err)
+	steps := []struct {
+		label string
+		fn    func() error
+	}{
+		{"drop legacy tables", func() error { return dropLegacyV36Tables(tx) }},
+		{"ensure baseline tables", func() error {
+			return execStatements(tx, baselineTablesExcept("table entity_search_fts", "table change_cards", "table task_history"))
+		}},
+		{"ensure task_history", func() error { return ensureTaskHistoryV37(tx) }},
+		{"ensure core indexed columns", func() error { return ensureCoreIndexedColumnsTx(tx) }},
+		{"upgrade views and change_cards", func() error { return ensureChangeCardsAndViewsV37(tx) }},
+		{"ensure baseline indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},
+		{"ensure baseline triggers", func() error { return ensureAllV37Triggers(tx) }},
+		{"ensure search fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
+		{"backfill task_history", func() error {
+			_, err := backfillTaskHistoryToEntityHistoryTx(tx)
+			return err
+		}},
+		{"verify foreign_key_check", func() error { return verifyForeignKeyCheckCleanExec(tx) }},
+		{"set schema version", func() error { return setSchemaVersionIfNeededExec(tx, CurrentSchemaVersion) }},
 	}
-	if err := ensureTaskHistoryV37(tx); err != nil {
-		return fmt.Errorf("migration v37 (ensure task_history): %w", err)
-	}
-	rebuilt, err := ensureChangeCardsV37(tx)
-	if err != nil {
-		return fmt.Errorf("migration v37 (change_cards rebuild): %w", err)
-	}
-	if !rebuilt {
-		if err := recreateViewerTaskRelationshipsView(tx); err != nil {
-			return fmt.Errorf("migration v37 (recreate viewer_task_relationships): %w", err)
+	for _, s := range steps {
+		if err := s.fn(); err != nil {
+			return fmt.Errorf("migration v37 (%s): %w", s.label, err)
 		}
 	}
-	if err := installV37CascadeTriggers(tx); err != nil {
-		return fmt.Errorf("migration v37 (install cascade triggers): %w", err)
-	}
-	if _, err := backfillTaskHistoryToEntityHistoryTx(tx); err != nil {
-		return fmt.Errorf("migration v37 (backfill task_history): %w", err)
-	}
 	return nil
+}
+
+func ensureCoreIndexedColumnsTx(tx *sql.Tx) error {
+	return addColumnsIfMissing(tx, []columnMigrationSpec{
+		{"epics", "slug", "slug TEXT"},
+		{"epics", "file_path", "file_path TEXT"},
+		{"features", "slug", "slug TEXT"},
+		{"features", "file_path", "file_path TEXT"},
+		{"features", "status_override", "status_override BOOLEAN DEFAULT 0"},
+		{"tasks", "slug", "slug TEXT"},
+		{"tasks", "file_path", "file_path TEXT"},
+		{"tasks", "completed_by", "completed_by TEXT"},
+		{"tasks", "verification_status", "verification_status TEXT CHECK(verification_status IN ('pending', 'verified', 'needs_rework')) DEFAULT 'pending'"},
+	})
+}
+
+func ensureChangeCardsAndViewsV37(tx *sql.Tx) error {
+	rebuilt, err := ensureChangeCardsV37(tx)
+	if err != nil {
+		return err
+	}
+	return ensureAllV37Views(tx, rebuilt)
 }
 
 func dropLegacyV36Tables(exec sqlExecutor) error {
@@ -82,8 +111,19 @@ func dropLegacyV36Tables(exec sqlExecutor) error {
 }
 
 func ensureTaskHistoryV37(exec sqlExecutor) error {
-	stmts := append([]namedSQL{{"table task_history", taskHistoryTableSQL}}, taskHistoryIndexStatements()...)
-	return execStatements(exec, stmts)
+	if _, err := exec.Exec(taskHistoryTableSQL); err != nil {
+		return err
+	}
+	hasRej, err := columnExists(exec, "task_history", "rejection_reason")
+	if err != nil {
+		return err
+	}
+	if !hasRej {
+		if _, err := exec.Exec(`ALTER TABLE task_history ADD COLUMN rejection_reason TEXT`); err != nil {
+			return err
+		}
+	}
+	return execStatements(exec, taskHistoryIndexStatements())
 }
 
 func ensureChangeCardsV37(tx *sql.Tx) (bool, error) {
@@ -278,11 +318,29 @@ func recreateCustomViews(exec sqlExecutor, views []discoveredView) error {
 	return execStatements(exec, stmts)
 }
 
-func recreateViewerTaskRelationshipsView(exec sqlExecutor) error {
-	return execStatements(exec, []namedSQL{
-		{"drop view viewer_task_relationships", "DROP VIEW IF EXISTS viewer_task_relationships"},
-		{"view viewer_task_relationships", baselineViewerTaskRelationshipsViewSQL},
-	})
+func ensureAllV37Views(exec sqlExecutor, builtInAlreadyRebuilt bool) error {
+	var stmts []namedSQL
+	if !builtInAlreadyRebuilt {
+		for _, v := range builtInV37DisplayViewStatements() {
+			name := strings.TrimPrefix(v.name, "view ")
+			stmts = append(stmts, namedSQL{"drop view " + name, "DROP VIEW IF EXISTS " + quoteSQLiteIdent(name)}, v)
+		}
+	}
+	for _, v := range baselineCompatViewStatements() {
+		name := strings.TrimPrefix(v.name, "view ")
+		stmts = append(stmts, namedSQL{"drop view " + name, "DROP VIEW IF EXISTS " + quoteSQLiteIdent(name)}, v)
+	}
+	return execStatements(exec, stmts)
+}
+
+func ensureAllV37Triggers(exec sqlExecutor) error {
+	if err := execStatements(exec, updatedAtTriggerStatements()); err != nil {
+		return err
+	}
+	if err := installV37CascadeTriggers(exec); err != nil {
+		return err
+	}
+	return execStatements(exec, baselineCompatTriggerStatements())
 }
 
 func installV37CascadeTriggers(exec sqlExecutor) error {
