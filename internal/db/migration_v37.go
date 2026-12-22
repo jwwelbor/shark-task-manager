@@ -50,8 +50,9 @@ func migrateV37(tx *sql.Tx) error {
 			return execStatements(tx, baselineTablesExcept("table entity_search_fts", "table change_cards", "table task_history"))
 		}},
 		{"drop legacy tables", func() error { return dropLegacyV36Tables(tx) }},
-		{"ensure task_history", func() error { return ensureTaskHistoryV37(tx) }},
 		{"ensure core indexed columns", func() error { return ensureCoreIndexedColumnsTx(tx) }},
+		{"ensure parent and session fks", func() error { return ensureParentAndSessionFKsV37Tx(tx) }},
+		{"ensure task_history", func() error { return ensureTaskHistoryV37(tx) }},
 		{"upgrade views and change_cards", func() error { return ensureChangeCardsAndViewsV37(tx) }},
 		{"ensure baseline indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},
 		{"ensure baseline triggers", func() error { return ensureAllV37Triggers(tx) }},

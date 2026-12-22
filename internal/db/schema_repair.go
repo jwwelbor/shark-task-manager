@@ -157,8 +157,13 @@ func repairV37StructureTx(tx *sql.Tx) error {
 			{"repair v37 tables", func() error {
 				return execStatements(tx, baselineTablesExcept("table entity_search_fts", "table task_history"))
 			}},
-			{"repair task_history", func() error { return ensureTaskHistoryV37(tx) }},
 			{"ensure core indexed columns", func() error { return ensureCoreIndexedColumnsTx(tx) }},
+			{"ensure parent and session fks", func() error { return ensureParentAndSessionFKsV37Tx(tx) }},
+			{"repair task_history", func() error { return ensureTaskHistoryV37(tx) }},
+			{"repair change_cards", func() error {
+				_, err := ensureChangeCardsV37(tx)
+				return err
+			}},
 			{"drop legacy tables during v37 repair", func() error { return dropLegacyV36Tables(tx) }},
 			{"repair entity_search_fts", func() error { return ensureSearchFTSRebuiltIfMissing(tx) }},
 			{"repair v37 indexes", func() error { return execStatements(tx, baselineIndexStatements()) }},

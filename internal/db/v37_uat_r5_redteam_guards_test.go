@@ -268,3 +268,94 @@ func checkR5FeatureNumericAliasMigrationAndCascade(t *testing.T, d *sql.DB) {
 func TestUATGuard_R5_F3_FeatureNumericAliasMigrationAndCascade(t *testing.T) {
 	checkR5FeatureNumericAliasMigrationAndCascade(t, openRawTempSQLite(t))
 }
+
+func seedStaleParentAndSessionFKs(t *testing.T, d *sql.DB) {
+	t.Helper()
+	// Use withDisabledFKTx so PRAGMA foreign_keys = OFF holds on a single pinned
+	// connection across all statements on both SQLite and sqld.
+	err := withDisabledFKTx(d, true, func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`DROP TABLE IF EXISTS work_sessions`,
+			`DROP TABLE IF EXISTS task_history`,
+			`DROP TABLE IF EXISTS tasks`,
+			`DROP TABLE IF EXISTS features`,
+			strings.Replace(baselineFeaturesTableSQL, "REFERENCES epics(id)", `REFERENCES "epics_old"(id)`, 1),
+			strings.Replace(baselineTasksTableSQL, "REFERENCES features(id)", `REFERENCES "features_old"(id)`, 1),
+			strings.Replace(taskHistoryTableSQL, "REFERENCES tasks(id)", `REFERENCES "tasks_old"(id)`, 1),
+			strings.Replace(baselineWorkSessionsTableSQL, "REFERENCES tasks(id)", `REFERENCES "tasks_old"(id)`, 1),
+			`INSERT INTO epics (id, key, title, status, priority) VALUES (1, 'E01', 'Epic 1', 'active', 'medium')`,
+			`INSERT INTO features (id, epic_id, key, title, status) VALUES (2, 1, 'E01-F01', 'Feature 1', 'active')`,
+			`INSERT INTO tasks (id, feature_id, key, title, status) VALUES (3, 2, 'T-E01-F01-001', 'Task 1', 'todo')`,
+			`INSERT INTO task_history (id, task_id, old_status, new_status, agent, notes, forced, rejection_reason) VALUES (4, 3, 'todo', 'in_progress', 'dev', 'note', 0, 'rej')`,
+			`INSERT INTO work_sessions (id, entity_type, entity_key, task_id, session_id, started_at) VALUES (5, 'task', 'T-E01-F01-001', 3, 'ws-1', '2026-01-01 00:00:00')`,
+			`DELETE FROM sqlite_sequence WHERE name IN ('features', 'tasks', 'task_history', 'work_sessions')`,
+			`INSERT INTO sqlite_sequence (name, seq) VALUES ('features', 20), ('tasks', 30), ('task_history', 40), ('work_sessions', 50)`,
+		} {
+			if _, execErr := tx.Exec(q); execErr != nil {
+				return execErr
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+func checkR6StaleV36ParentAndSessionFKs(t *testing.T, d *sql.DB, fast bool) {
+	t.Helper()
+	seedPopulatedV36Fixture(t, d)
+	// Clear fixture rows child-to-parent so explicit IDs are clean.
+	for _, tbl := range []string{"work_sessions", "task_history", "tasks", "features", "epics"} {
+		_, err := d.Exec(`DELETE FROM ` + tbl)
+		require.NoError(t, err)
+	}
+	seedStaleParentAndSessionFKs(t, d)
+
+	var err error
+	if fast {
+		_, err = ApplySchemaIfNeeded(d)
+		require.NoError(t, err)
+	} else {
+		require.NoError(t, ApplySchemaAndMigrations(d))
+	}
+	assertNoStaleOldFKs(t, d)
+	for tbl, wantSeq := range map[string]int64{"features": 20, "tasks": 30, "task_history": 40, "work_sessions": 50} {
+		var count int
+		var seq int64
+		require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM `+tbl).Scan(&count))
+		require.NoError(t, d.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name=?`, tbl).Scan(&seq))
+		assert.Equal(t, 1, count, "row preserved in %s", tbl)
+		assert.Equal(t, wantSeq, seq, "sqlite_sequence preserved for %s", tbl)
+	}
+	fresh := openRawTempSQLite(t)
+	require.NoError(t, ApplySchemaAndMigrations(fresh))
+	assert.Equal(t, readSQLiteMasterEntries(t, fresh), readSQLiteMasterEntries(t, d), "sqlite_master parity mismatch vs fresh v37")
+}
+
+func TestUATGuard_R6_StaleOldParentAndSessionFKs(t *testing.T) {
+	for _, fast := range []bool{true, false} {
+		mode := "full"
+		if fast {
+			mode = "fast"
+		}
+		t.Run("v36_stale_parent_and_session_fks_"+mode, func(t *testing.T) {
+			checkR6StaleV36ParentAndSessionFKs(t, openRawTempSQLite(t), fast)
+		})
+	}
+	t.Run("v37_health_repairs_stale_work_sessions_fk", func(t *testing.T) {
+		d := openRawTempSQLite(t)
+		require.NoError(t, ApplySchemaAndMigrations(d))
+		_, err := d.Exec(`PRAGMA foreign_keys = OFF`)
+		require.NoError(t, err)
+		_, err = d.Exec(`DROP TABLE work_sessions`)
+		require.NoError(t, err)
+		_, err = d.Exec(strings.Replace(baselineWorkSessionsTableSQL, "REFERENCES tasks(id)", `REFERENCES "tasks_old"(id)`, 1))
+		require.NoError(t, err)
+		_, err = d.Exec(`PRAGMA foreign_keys = ON`)
+		require.NoError(t, err)
+
+		repaired, err := ApplySchemaIfNeeded(d)
+		require.NoError(t, err)
+		assert.True(t, repaired)
+		assertNoStaleOldFKs(t, d)
+	})
+}

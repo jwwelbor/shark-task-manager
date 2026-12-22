@@ -40,6 +40,41 @@ const taskHistoryTableSQL = `CREATE TABLE IF NOT EXISTS task_history (
 	FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 )`
 
+const baselineFeaturesTableSQL = `CREATE TABLE IF NOT EXISTS features (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, epic_id INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL, description TEXT, status TEXT NOT NULL,
+		progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),
+		execution_order INTEGER NULL, file_path TEXT,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		slug TEXT, status_override BOOLEAN DEFAULT 0, context_data TEXT, size INTEGER NULL,
+		FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE CASCADE
+	)`
+
+const baselineTasksTableSQL = `CREATE TABLE IF NOT EXISTS tasks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, feature_id INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL, description TEXT, status TEXT NOT NULL, agent_type TEXT,
+		priority INTEGER NOT NULL DEFAULT 5 CHECK (priority >= 1 AND priority <= 10),
+		depends_on TEXT, assigned_agent TEXT, file_path TEXT, blocked_reason TEXT,
+		execution_order INTEGER NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		started_at TIMESTAMP, completed_at TIMESTAMP, blocked_at TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		slug TEXT, completed_by TEXT, completion_notes TEXT, files_changed TEXT,
+		tests_passed BOOLEAN DEFAULT 0,
+		verification_status TEXT CHECK(verification_status IN ('pending', 'verified', 'needs_rework')) DEFAULT 'pending',
+		time_spent_minutes INTEGER, context_data TEXT, size INTEGER NULL,
+		FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
+	)`
+
+const baselineWorkSessionsTableSQL = `CREATE TABLE IF NOT EXISTS work_sessions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL DEFAULT 'task',
+		entity_key TEXT, task_id INTEGER, agent_id TEXT, session_id TEXT,
+		started_at TIMESTAMP NOT NULL, ended_at TIMESTAMP, outcome TEXT,
+		session_notes TEXT, context_snapshot TEXT,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+	)`
+
 func baselineChangeCardsIndexStatements() []namedSQL {
 	return []namedSQL{
 		{"index idx_change_cards_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_change_cards_key ON change_cards(key)`},
@@ -69,30 +104,8 @@ var baselineCoreTables = []namedSQL{
 		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		slug TEXT, context_data TEXT, size INTEGER NULL
 	)`},
-	{"table features", `CREATE TABLE IF NOT EXISTS features (
-		id INTEGER PRIMARY KEY AUTOINCREMENT, epic_id INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
-		title TEXT NOT NULL, description TEXT, status TEXT NOT NULL,
-		progress_pct REAL NOT NULL DEFAULT 0.0 CHECK (progress_pct >= 0.0 AND progress_pct <= 100.0),
-		execution_order INTEGER NULL, file_path TEXT,
-		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		slug TEXT, status_override BOOLEAN DEFAULT 0, context_data TEXT, size INTEGER NULL,
-		FOREIGN KEY (epic_id) REFERENCES epics(id) ON DELETE CASCADE
-	)`},
-	{"table tasks", `CREATE TABLE IF NOT EXISTS tasks (
-		id INTEGER PRIMARY KEY AUTOINCREMENT, feature_id INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
-		title TEXT NOT NULL, description TEXT, status TEXT NOT NULL, agent_type TEXT,
-		priority INTEGER NOT NULL DEFAULT 5 CHECK (priority >= 1 AND priority <= 10),
-		depends_on TEXT, assigned_agent TEXT, file_path TEXT, blocked_reason TEXT,
-		execution_order INTEGER NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		started_at TIMESTAMP, completed_at TIMESTAMP, blocked_at TIMESTAMP,
-		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		slug TEXT, completed_by TEXT, completion_notes TEXT, files_changed TEXT,
-		tests_passed BOOLEAN DEFAULT 0,
-		verification_status TEXT CHECK(verification_status IN ('pending', 'verified', 'needs_rework')) DEFAULT 'pending',
-		time_spent_minutes INTEGER, context_data TEXT, size INTEGER NULL,
-		FOREIGN KEY (feature_id) REFERENCES features(id) ON DELETE CASCADE
-	)`},
+	{"table features", baselineFeaturesTableSQL},
+	{"table tasks", baselineTasksTableSQL},
 	{"table bugs", `CREATE TABLE IF NOT EXISTS bugs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
 		slug TEXT, description TEXT, status TEXT NOT NULL DEFAULT 'reported',
@@ -246,14 +259,7 @@ var baselinePolymorphicTables = []namedSQL{
 		progress REAL, note TEXT, harness TEXT, harness_version TEXT, harness_model TEXT,
 		UNIQUE(entity_type, entity_key)
 	)`},
-	{"table work_sessions", `CREATE TABLE IF NOT EXISTS work_sessions (
-		id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL DEFAULT 'task',
-		entity_key TEXT, task_id INTEGER, agent_id TEXT, session_id TEXT,
-		started_at TIMESTAMP NOT NULL, ended_at TIMESTAMP, outcome TEXT,
-		session_notes TEXT, context_snapshot TEXT,
-		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
-	)`},
+	{"table work_sessions", baselineWorkSessionsTableSQL},
 	{"table advance_guard_consumptions", `CREATE TABLE IF NOT EXISTS advance_guard_consumptions (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
 		entity_id INTEGER NOT NULL, session_id TEXT NOT NULL,
