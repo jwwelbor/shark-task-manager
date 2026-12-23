@@ -15,6 +15,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/cli/commands"
 	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 	viewerserver "github.com/jwwelbor/shark-task-manager/internal/viewer/server"
 	"github.com/stretchr/testify/require"
 )
@@ -138,4 +139,48 @@ func assertValidateJSONExit(t *testing.T, binary, dir string, wantCode int, want
 	if wantErrFlag {
 		require.Equal(t, true, parsed["error"])
 	}
+}
+
+// TestTC_I03_DecomposedSprintViewerAndFileScopeSeams verifies cross-feature
+// contract I-03 (E44-F02 -> E44-F03) in package contracts, where
+// testDefaultExternalTaskLookupFromDB is guaranteed nil (matching production).
+func TestTC_I03_DecomposedSprintViewerAndFileScopeSeams(t *testing.T) {
+	root, sqlDB := e43F02SetupCLIProject(t)
+	seedE44F02ExternalDepSprint(t, sqlDB)
+	writeE44F02ScopeFiles(t, root)
+
+	cliSprintSvc := cli.GetSprintService()
+	readiness, err := cliSprintSvc.GetSprintReadiness(context.Background(), "S001")
+	require.NoError(t, err)
+	require.Equal(t, 20, readiness.Factors[1].Score, "CLI GetSprintService must inject external task lookup repo")
+
+	planView, err := cliSprintSvc.PlanSprint(context.Background(), "S001")
+	require.NoError(t, err)
+	require.NotNil(t, planView.Readiness)
+	require.Equal(t, 20, planView.Readiness.Factors[1].Score)
+
+	repoDB := repository.NewDB(sqlDB)
+	container, err := viewerserver.WireServicesWithConfig(repoDB, root)
+	require.NoError(t, err)
+	overview, err := container.ViewerService.SprintOverview(context.Background(), "S001")
+	require.NoError(t, err)
+	require.Equal(t, 20, overview.Readiness.Factors[1].Score, "Viewer WireServicesWithConfig must inject external task lookup repo")
+
+	assertE44F02SharedFileScope(t, container.ViewerService, container.EditSvc)
+}
+
+func assertE44F02SharedFileScope(t *testing.T, viewerSvc *services.ViewerService, editSvc *services.EditService) {
+	t.Helper()
+	ctx := context.Background()
+	resp, err := viewerSvc.FileByPath(ctx, "docs/ok.md")
+	require.NoError(t, err)
+	require.True(t, resp.Exists)
+
+	var secErr *services.SecurityError
+	_, err = viewerSvc.FileByPath(ctx, ".env")
+	require.ErrorAs(t, err, &secErr)
+	_, err = editSvc.WriteFile(ctx, "main.go", "package main\n")
+	require.ErrorAs(t, err, &secErr)
+	_, err = editSvc.WriteFile(ctx, "docs/ok.md", "updated\n")
+	require.NoError(t, err)
 }
