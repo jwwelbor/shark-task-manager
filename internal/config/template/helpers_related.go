@@ -289,6 +289,10 @@ type TemplateEnrichmentData struct {
 	ParentTitle      string // feature.title for tasks, epic.title for features
 	GrandparentTitle string // epic.title for tasks (empty for features/epics)
 
+	// ParentContextData is the owning feature's context data (tasks only). It
+	// carries the complexity tier research stored on the feature.
+	ParentContextData string
+
 	// Latest note from entity_notes
 	LatestNoteContent string
 	LatestNoteType    string
@@ -329,6 +333,9 @@ func ApplyEnrichmentData(enrichment *TemplateEnrichmentData, placeholders map[st
 	}
 	if enrichment.GrandparentTitle != "" {
 		placeholders["grandparent_title"] = enrichment.GrandparentTitle
+	}
+	if tier := storedComplexityTier(&enrichment.ParentContextData); tier != "" && placeholders["complexity_tier"] == "" {
+		placeholders["complexity_tier"] = tier
 	}
 	if enrichment.LatestNoteContent != "" {
 		placeholders["latest_note"] = enrichment.LatestNoteContent

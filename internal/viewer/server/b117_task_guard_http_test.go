@@ -1,10 +1,9 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
-	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,23 +46,19 @@ func b117GuardedReplayFixture(t *testing.T, allowRepeat bool) (*progressCoherenc
 	return fixture, mux, taskID
 }
 
-func b117CaptureLogs(t *testing.T) *bytes.Buffer {
+// b117RequireRejection asserts that the caller is told what to correct (B118).
+func b117RequireRejection(t *testing.T, response *httptest.ResponseRecorder, want error) {
 	t.Helper()
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	return &logs
+	require.Equal(t, http.StatusUnprocessableEntity, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), want.Error())
 }
 
 func TestB117C05TaskHTTPGuardedReplayIsRejected(t *testing.T) {
 	fixture, mux, taskID := b117GuardedReplayFixture(t, false)
 	histories := rowCount(t, fixture.db, "entity_history", "entity_type = 'task' AND entity_id = ?", taskID)
-	logs := b117CaptureLogs(t)
 
 	replay := b117CallTaskHTTP(mux, http.MethodPost, b117TransitionPath, b117GuardedBody)
-	require.GreaterOrEqual(t, replay.Code, 400, replay.Body.String())
-	require.Contains(t, logs.String(), services.ErrAdvanceGuardRepeatRejected.Error())
+	b117RequireRejection(t, replay, services.ErrAdvanceGuardRepeatRejected)
 	require.Equal(t, "todo", entityStatus(t, fixture.db, "tasks", taskID))
 	require.Equal(t, 1, rowCount(t, fixture.db, "advance_guard_consumptions", "session_id = 'session-1'"))
 	require.Equal(t, histories, rowCount(t, fixture.db, "entity_history", "entity_type = 'task' AND entity_id = ?", taskID))
@@ -71,9 +66,7 @@ func TestB117C05TaskHTTPGuardedReplayIsRejected(t *testing.T) {
 
 	// A stale source toward another target is a different, earlier rejection.
 	stale := `{"target_status":"completed","guard_advance":true,"session_id":"session-2","from_status":"completed","outcome":"pass","reason":"stale"}`
-	logs.Reset()
-	require.GreaterOrEqual(t, b117CallTaskHTTP(mux, http.MethodPost, b117TransitionPath, stale).Code, 400)
-	require.Contains(t, logs.String(), services.ErrAdvanceGuardStaleFromStatus.Error())
+	b117RequireRejection(t, b117CallTaskHTTP(mux, http.MethodPost, b117TransitionPath, stale), services.ErrAdvanceGuardStaleFromStatus)
 	b117witness.Record(t, "C05.http-guarded-stale-source-rejected")
 }
 
@@ -83,16 +76,12 @@ func TestB117C05TaskHTTPForceRepeatNeedsConfigAndReason(t *testing.T) {
 
 	t.Run("disabled by config", func(t *testing.T) {
 		fixture, mux, taskID := b117GuardedReplayFixture(t, false)
-		logs := b117CaptureLogs(t)
-		require.GreaterOrEqual(t, b117CallTaskHTTP(mux, http.MethodPost, b117TransitionPath, repeat).Code, 400)
-		require.Contains(t, logs.String(), services.ErrAdvanceGuardForceRepeatNotAllowed.Error())
+		b117RequireRejection(t, b117CallTaskHTTP(mux, http.MethodPost, b117TransitionPath, repeat), services.ErrAdvanceGuardForceRepeatNotAllowed)
 		require.Equal(t, "todo", entityStatus(t, fixture.db, "tasks", taskID))
 	})
 	t.Run("enabled requires a reason", func(t *testing.T) {
 		fixture, mux, taskID := b117GuardedReplayFixture(t, true)
-		logs := b117CaptureLogs(t)
-		require.GreaterOrEqual(t, b117CallTaskHTTP(mux, http.MethodPost, b117TransitionPath, noReason).Code, 400)
-		require.Contains(t, logs.String(), services.ErrAdvanceGuardForceRepeatReasonRequired.Error())
+		b117RequireRejection(t, b117CallTaskHTTP(mux, http.MethodPost, b117TransitionPath, noReason), services.ErrAdvanceGuardForceRepeatReasonRequired)
 		require.Equal(t, "todo", entityStatus(t, fixture.db, "tasks", taskID))
 	})
 	t.Run("enabled with reason replays and records the reason", func(t *testing.T) {

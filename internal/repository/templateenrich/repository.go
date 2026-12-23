@@ -46,7 +46,8 @@ SELECT
     ) AS sibling_completed,
     (SELECT COUNT(*) FROM tasks
      WHERE feature_id = t.feature_id AND status = 'blocked'
-    ) AS sibling_blocked
+    ) AS sibling_blocked,
+    COALESCE(f.context_data, '') AS parent_context_data
 FROM tasks t
 LEFT JOIN features f ON t.feature_id = f.id
 LEFT JOIN epics e ON f.epic_id = e.id
@@ -82,7 +83,8 @@ SELECT
     ) AS sibling_completed,
     (SELECT COUNT(*) FROM tasks
      WHERE feature_id = f.id AND status = 'blocked'
-    ) AS sibling_blocked
+    ) AS sibling_blocked,
+    '' AS parent_context_data
 FROM features f
 LEFT JOIN epics e ON f.epic_id = e.id
 WHERE f.id = ?`
@@ -117,7 +119,8 @@ SELECT
     ) AS sibling_completed,
     (SELECT COUNT(*) FROM features
      WHERE epic_id = e.id AND status = 'blocked'
-    ) AS sibling_blocked
+    ) AS sibling_blocked,
+    '' AS parent_context_data
 FROM epics e
 WHERE e.id = ?`
 
@@ -150,6 +153,7 @@ func (r *TemplateEnrichmentRepository) queryEnrichment(
 		&data.SiblingTotal,
 		&data.SiblingCompleted,
 		&data.SiblingBlocked,
+		&data.ParentContextData,
 	)
 	if err == sql.ErrNoRows {
 		return &config.TemplateEnrichmentData{}, nil

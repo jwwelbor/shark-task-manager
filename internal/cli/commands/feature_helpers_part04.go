@@ -68,6 +68,10 @@ func prepareFeatureCompletionBackup(ctx context.Context, featureKey string) erro
 	// are incomplete tasks. If force is set and there are incomplete tasks, back up first.
 	// Do a dry-run check: call without force to detect incomplete tasks.
 	dryResult, err := featureCompletionCall(ctx, featureKey, false)
+	var rejected *services.TransitionRejectedError
+	if errors.As(err, &rejected) {
+		return nil // the forced call overrides the workflow route; no tasks change
+	}
 	if err != nil {
 		return featureCompletionError(featureKey, err)
 	}
@@ -126,6 +130,10 @@ func featureCompletionError(featureKey string, err error) error {
 	var hold *models.DependencyHoldSelectionError
 	if errors.As(err, &hold) {
 		return hold
+	}
+	var rejected *services.TransitionRejectedError
+	if errors.As(err, &rejected) {
+		return err
 	}
 	cli.Error(fmt.Sprintf("Error: Feature %s does not exist", featureKey))
 	cli.Info("Use 'shark feature list' to see available features")

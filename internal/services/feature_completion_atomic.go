@@ -34,7 +34,7 @@ func (s *FeatureService) completeFeatureAtomically(ctx context.Context, feature 
 		return nil, err
 	}
 	if len(tasks) == 0 {
-		return s.completeEmptyFeatureInTx(ctx, tx, repo, feature)
+		return s.completeEmptyFeatureInTx(ctx, tx, repo, feature, force)
 	}
 	breakdown := make(map[models.TaskStatus]int)
 	for _, task := range tasks {
@@ -50,7 +50,10 @@ func (s *FeatureService) completeFeatureAtomically(ctx context.Context, feature 
 	return result, nil
 }
 
-func (s *FeatureService) completeEmptyFeatureInTx(ctx context.Context, tx *sql.Tx, repo featureCompletionSnapshotRepository, feature *models.Feature) (*FeatureCompleteResult, error) {
+func (s *FeatureService) completeEmptyFeatureInTx(ctx context.Context, tx *sql.Tx, repo featureCompletionSnapshotRepository, feature *models.Feature, force bool) (*FeatureCompleteResult, error) {
+	if err := s.requireFeatureCompletionRoute(feature, force); err != nil {
+		return nil, err
+	}
 	if err := repo.UpdateStatusTx(ctx, tx, feature.ID, string(models.FeatureStatusCompleted), nil, nil); err != nil {
 		return nil, err
 	}

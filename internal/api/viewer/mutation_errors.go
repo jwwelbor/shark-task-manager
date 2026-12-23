@@ -1,7 +1,6 @@
 package viewer
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -11,9 +10,8 @@ import (
 
 // handleMutationServiceError maps a mutation service error to a viewer response.
 func handleMutationServiceError(w http.ResponseWriter, entityLabel string, err error) {
-	var rejected *services.TransitionRejectedError
-	if errors.As(err, &rejected) {
-		respondError(w, http.StatusUnprocessableEntity, rejected.ClientMessage)
+	if message, ok := services.ClientRejection(err); ok {
+		respondError(w, http.StatusUnprocessableEntity, message)
 		return
 	}
 	if isNotFound(err) {

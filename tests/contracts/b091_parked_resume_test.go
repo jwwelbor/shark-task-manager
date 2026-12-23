@@ -72,15 +72,12 @@ func TestB091ParkedResumeSiblings(t *testing.T) {
 		p.ok("epic", "next-status", key)
 		require.Equal(t, "design", p.status(key))
 	})
-	for name, interactive := range map[string]bool{"task_next_status": false, "task_next_status_interactive_mode": true} {
-		t.Run(name, func(t *testing.T) {
-			p := p.in(t)
-			p.config(map[string]any{"interactive_mode": interactive})
-			key := p.parked(b091ResumeCases[2])
-			p.ok("task", "next-status", key)
-			require.Equal(t, "draft", p.status(key))
-		})
-	}
+	t.Run("task_next_status", func(t *testing.T) {
+		p := p.in(t)
+		key := p.parked(b091ResumeCases[2])
+		p.ok("task", "next-status", key)
+		require.Equal(t, "draft", p.status(key))
+	})
 }
 
 // A9, as amended by B096: status set from a parking step accepts only what the

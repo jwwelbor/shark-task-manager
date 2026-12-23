@@ -18,11 +18,13 @@ TDD IMPLEMENTATION
 
 PRECEDENCE: for existing or resumed code, this step's instructions override the included skills: preserve the code and history, and prove behavior-changing code with tests that fail without it instead of deleting it. Refactors and prompt, documentation or configuration changes follow the verification table in the TDD process below.
 
+Complexity tier: not stored for this feature. Use `rigor` in its `research-report.md` (simple, standard or complex). If there is no report, treat the feature as STANDARD and say so in your final response. A SIMPLE feature has no `spec.md` or `test-plan.md` by design. Never return `blocked` because one of them is missing on a SIMPLE feature.
+
 READ (in this order):
 (1) Task spec at docs/plan/E07/E07-F01/E07-F01.md for goal, scope, and file list
-(2) Feature spec.md for architecture and requirements (referenced in task spec)
-(3) Feature test-plan.md for test cases (referenced in task spec)
-    (feature documents live in `docs/plan/E07/E07-F01/`: `feature.md` or `spec.md`, `tasks/`, `test-plan.md` or `test_plans/`)
+(2) Architecture and requirements: feature spec.md (referenced in task spec). On a SIMPLE feature: `feature.md` and the capability map in `research-report.md`
+(3) Test cases: feature test-plan.md (referenced in task spec). On a SIMPLE feature: the acceptance criteria and test cases in the task spec
+    (feature documents live in `docs/plan/E07/E07-F01/`)
 (4) Local standards, each one that exists:
     - `CLAUDE.md` and `AGENTS.md`
     - `docs/architecture/coding-standards.md` and the standards sub-files it links, including the Quality Limits (with Limit exceptions) and Testing Standards sections
@@ -59,7 +61,7 @@ Follow the project's documented test architecture and mocking boundaries, and ru
 3. Refactor while keeping tests green.
 
 Tests that mock above the declared entrypoint, or use argument shapes production never passes, will be rejected at code review.
-Follow patterns from existing code (identified in feature spec.md architecture section) and the local standards.
+Follow patterns from existing code (identified in the architecture source from READ step 2) and the local standards.
 Resolve each limit as the Craft Rubric below directs, and write within the resolved limits on the first pass. Its edited-code rule covers every code file you edit: each ends within every resolved limit, including overages that predate your change, and each is measured in full, not only the changed lines. When the project declares a measuring command, run it so it covers every edited code file in full; when that command measures only new code, measure the rest of each edited file by tool or by hand.
 If you doubt that a refactor this rule requires is safe, consult the architect: do not leave the overage in place, and do not record a limit exception yourself. Return `blocked` and name the file, the unit, the limit and its source label, the measured value, the refactor you considered and the safety concern in your final response.
 
@@ -71,14 +73,14 @@ Step 3 — SELF-REVIEW (before exit):
 Run the self-review checklist in the Craft Rubric below against your own diff. Fix every finding, or record a cited reason why the item is not applicable. Re-run the quality gate after any fix.
 
 EXIT GATE:
-- All test cases from feature test-plan.md (for this task) pass
-- Each test names its TC-ID and calls its Caller-Path Contract entrypoint from test-plan.md, mocking no higher than the declared seam
+- All test cases for this task (from READ step 3) pass
+- Each test names its test case or AC ID and calls its Caller-Path Contract entrypoint from test-plan.md, mocking no higher than the declared seam. On a SIMPLE feature: the production entrypoint the task spec names
 - Quality gate passes (commands resolved as in RESOLVE THE QUALITY GATE)
-- Implementation follows patterns from feature spec.md
+- Implementation follows the patterns from READ step 2
 - No unrelated changes included
 - Evidence walk: the summary names the test or check for each AC ID
 - Every code file you edited is within the resolved limits (file length and every function in it, including overages that predate the change), measured in full, with each limit's source label stated; any unit still over a limit names the limit exception that covers it
-- The diff stays within the task's `## Scope` "Files to modify" list, or the summary justifies each extra file, including files a limit refactor creates
+- The diff stays within the task's `## Scope` "Files to modify" and "Files to create" lists, or the summary justifies each extra file, including files a limit refactor creates
 - Self-review is recorded with no unresolved finding
 
 ## Reference Methodology

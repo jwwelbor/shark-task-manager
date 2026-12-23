@@ -427,6 +427,8 @@ shark epic complete <epic-key> [flags]
 
 Without `--force`, the command fails if any tasks are in an incomplete status.
 
+Without `--force`, the command also fails when the epic, or any feature in it that has not finished, is at a step that cannot reach `completed` directly. This keeps `complete` from skipping review and approval steps. Advance through the workflow with `shark status advance <key>`, or use `--force` to override.
+
 **Examples:**
 
 ```bash

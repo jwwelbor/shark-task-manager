@@ -232,7 +232,7 @@ func (s *FeatureService) CompleteFeature(ctx context.Context, featureKey string,
 		return nil, fmt.Errorf("failed to list tasks for feature %s: %w", featureKey, err)
 	}
 	if len(tasks) == 0 {
-		return s.completeEmptyFeature(ctx, featureKey, feature)
+		return s.completeEmptyFeature(ctx, featureKey, feature, force)
 	}
 	statusBreakdown, err := s.repo.GetTaskStatusBreakdown(ctx, feature.ID)
 	if err != nil {
@@ -282,7 +282,10 @@ func featureCompletionResult(featureKey string, tasks []*models.Task, breakdown 
 	return &FeatureCompleteResult{FeatureKey: featureKey, TotalCount: len(tasks), CompletedCount: len(tasks), AffectedTasks: affected, StatusBreakdown: counts, RequiresForce: false}
 }
 
-func (s *FeatureService) completeEmptyFeature(ctx context.Context, featureKey string, feature *models.Feature) (*FeatureCompleteResult, error) {
+func (s *FeatureService) completeEmptyFeature(ctx context.Context, featureKey string, feature *models.Feature, force bool) (*FeatureCompleteResult, error) {
+	if err := s.requireFeatureCompletionRoute(feature, force); err != nil {
+		return nil, err
+	}
 	if s.aggregateCoordinator != nil {
 		if err := s.completeEmptyFeatureWithAggregates(ctx, featureKey, feature); err != nil {
 			return nil, err
