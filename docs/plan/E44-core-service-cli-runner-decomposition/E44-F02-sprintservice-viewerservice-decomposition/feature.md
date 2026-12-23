@@ -17,3 +17,7 @@ Triggered by `shark sprint *` CLI commands and `/api/v1/viewer/*` + `/api/v1/edi
 - **Cross-Epic Map**: [E44-cross-epic-map.md](../E44-cross-epic-map.md)
 - **Producer Architecture (`X-15`)**: [E43 architecture.md](../../E43-persistence-schema-v37-modernization/architecture.md)
 - **Global Cross-Epic Map**: [cross-epic-integration-map.md](../../../product/cross-epic-integration-map.md)
+
+## Split review
+
+`E44-F02` (`size: 5` / `L`) stays whole because `SprintService`, `ViewerService`, `viewer_file_scope.go`, `edit_service.go`, and `file_scope_policy.go` share package `services` types (`SprintPlanView`, `SprintReadiness`, `SecurityError`, `FileTooLargeError`, `isContained`) and the same CLI/Viewer composition roots (`internal/cli/services_domain_accessors.go`, `internal/viewer/server/wire_helpers.go`). Execution is governed by 4 sequential TDD task checkpoints (`T-E44-F02-001`..`T-E44-F02-004`).
