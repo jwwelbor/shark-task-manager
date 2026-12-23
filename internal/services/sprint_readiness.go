@@ -9,6 +9,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/repository/sprint"
 )
 
+// ReadinessFactor is a single factor in the sprint readiness score.
 type ReadinessFactor struct {
 	// Name is the human-readable label (e.g., "Capacity utilization").
 	Name string `json:"name"`
@@ -46,8 +47,8 @@ type SprintReadiness struct {
 //     batches — see computeExternalDependencyTerminalStatus) — batch lookup of
 //     dependency keys that are NOT assigned to this sprint, to determine
 //     whether they are already terminal (e.g. completed in a prior sprint).
-//     Skipped when there are no such external dependencies, or when the
-//     service was constructed without a *repository.DB.
+//     Skipped when there are no such external dependencies, or when no
+//     SprintExternalTaskLookupRepo was injected via SetExternalTaskLookupRepo.
 //
 // All six factor scores are then computed in-memory — no additional DB queries per factor.
 // The result is deterministic: identical inputs always produce the same output.
@@ -135,12 +136,6 @@ func (s *SprintService) applyReadinessAdmission(ctx context.Context, sprintID in
 	return nil
 }
 
-// buildAssignedKeys builds the uppercased set of this sprint's assignment
-// keys, shared by computeExternalDependencyTerminalStatus and
-// computeReadinessFromData so it is computed exactly once per readiness
-// calculation instead of twice.
-
-// else: score = int(utilization / 0.5 * 25)
 // computeCapacityUtilizationFactor computes Factor 1 (Capacity utilization, 0-25).
 //
 // Algorithm from spec §2.4:
@@ -149,6 +144,7 @@ func (s *SprintService) applyReadinessAdmission(ctx context.Context, sprintID in
 //	utilization = totalAllocated / totalCapacity
 //	if 0.5 <= utilization <= 1.0: score = 25
 //	elif utilization > 1.0: score = max(0, 25 - int((utilization-1.0)*50))
+//	else: score = int(utilization / 0.5 * 25)
 func computeCapacityUtilizationFactor(totalCapacity, totalAllocated float64) ReadinessFactor {
 	const maxScore = 25
 	name := "Capacity utilization"

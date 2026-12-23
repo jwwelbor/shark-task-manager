@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/sprint"
@@ -73,17 +74,7 @@ func TestSprintService_ExternalTaskLookupRepoInjection(t *testing.T) {
 	})
 
 	t.Run("nil_repo_disables_lookup_even_with_db", func(t *testing.T) {
-		db := newTestDB(t)
-		sprintObj := &models.Sprint{ID: 42, Key: "S042", Status: "planning"}
-		repo := &MockSprintRepository{GetByKeyFunc: func(_ context.Context, _ string) (*models.Sprint, error) { return sprintObj, nil }}
-		assignRepo := &MockSprintAssignmentQueryRepository{
-			GetAssignmentsWithSizeFunc: func(_ context.Context, _ int64) ([]sprint.AssignmentWithSize, error) { return assignments, nil },
-		}
-		svc := NewSprintService(repo, workflow.NewService(""), assignRepo, nil, nil, db)
-		svc.SetExternalTaskLookupRepo(nil)
-		got, err := svc.GetSprintReadiness(ctx, "S042")
-		require.NoError(t, err)
-		assert.Equal(t, 19, got.Factors[1].Score)
+		assertNilRepoDisablesLookupEvenWithDB(t, ctx, assignments)
 	})
 
 	t.Run("lookup_error_propagates", func(t *testing.T) {
@@ -100,6 +91,35 @@ func TestSprintService_ExternalTaskLookupRepoInjection(t *testing.T) {
 	t.Run("chunks_over_batch_size", func(t *testing.T) {
 		assertExternalDepChunking(t, ctx)
 	})
+}
+
+func assertNilRepoDisablesLookupEvenWithDB(t *testing.T, ctx context.Context, assignments []sprint.AssignmentWithSize) {
+	t.Helper()
+	sqlDB, err := db.InitDB(":memory:")
+	require.NoError(t, err)
+	repoDB := repository.NewDB(sqlDB)
+	t.Cleanup(func() { _ = repoDB.Close() })
+	_, err = sqlDB.Exec(`INSERT INTO epics (key, title, status, priority) VALUES ('E44', 'Epic 44', 'active', 'medium')`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO features (epic_id, key, title, status) VALUES ((SELECT id FROM epics WHERE key = 'E44'), 'E44-F02', 'Feature 2', 'active')`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO tasks (feature_id, key, title, status) VALUES ((SELECT id FROM features WHERE key = 'E44-F02'), 'T-E44-F02-001', 'Completed prereq', 'completed')`)
+	require.NoError(t, err)
+
+	sprintObj := &models.Sprint{ID: 42, Key: "S042", Status: "planning"}
+	repo := &MockSprintRepository{GetByKeyFunc: func(_ context.Context, _ string) (*models.Sprint, error) { return sprintObj, nil }}
+	assignRepo := &MockSprintAssignmentQueryRepository{
+		GetAssignmentsWithSizeFunc: func(_ context.Context, _ int64) ([]sprint.AssignmentWithSize, error) { return assignments, nil },
+	}
+	svc := NewSprintService(repo, workflow.NewService(""), assignRepo, nil, nil, repoDB)
+	gotDefault, err := svc.GetSprintReadiness(ctx, "S042")
+	require.NoError(t, err)
+	assert.Equal(t, 20, gotDefault.Factors[1].Score, "seeded completed prereq should score 20 via test default DB fallback")
+
+	svc.SetExternalTaskLookupRepo(nil)
+	got, err := svc.GetSprintReadiness(ctx, "S042")
+	require.NoError(t, err)
+	assert.Equal(t, 19, got.Factors[1].Score)
 }
 
 func assertExternalDepChunking(t *testing.T, ctx context.Context) {
@@ -135,8 +155,6 @@ func TestSprintFiles_ZeroTaskRepositoryReferences(t *testing.T) {
 		}
 		raw, readErr := os.ReadFile(filepath.Join(".", name))
 		require.NoError(t, readErr)
-		src := string(raw)
-		assert.NotContains(t, src, "NewTaskRepository", "non-test file %s must not construct TaskRepository", name)
-		assert.NotContains(t, src, "TaskRepository", "non-test file %s must not reference concrete TaskRepository", name)
+		assert.NotContains(t, string(raw), "TaskRepository", "non-test file %s must not reference concrete TaskRepository", name)
 	}
 }

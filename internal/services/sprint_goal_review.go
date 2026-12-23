@@ -64,19 +64,6 @@ func (s *SprintService) ArchiveSprint(ctx context.Context, key string) (*models.
 	return updated, nil
 }
 
-// ---------------------------------------------------------------------------
-// BulkAddToSprint — T-E19-F03-008
-// ---------------------------------------------------------------------------
-
-// BulkAddInput specifies what to bulk-assign to a sprint.
-//
-// Exactly one of FeatureKey or EntityTypes should be provided:
-//   - FeatureKey: bulk-assign tasks from the named feature (e.g., "E07-F34").
-//   - EntityTypes: bulk-assign all open entities of the given types (e.g., ["bug", "tech_debt"]).
-//
-// If both are provided, FeatureKey takes precedence. If neither is provided,
-// all unassigned entities of all types are bulk-assigned.
-
 // CarryoverMode controls what happens to incomplete assignments when a sprint is closed.
 type CarryoverMode string
 
@@ -146,7 +133,7 @@ func (s *SprintService) SubmitSprintGoalReview(ctx context.Context, input Submit
 	if err != nil {
 		return nil, fmt.Errorf("begin sprint goal review transaction: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() { _ = tx.Rollback() }() // intentional: no-op after Commit; rolls back on any error path
 	review := &models.SprintGoalReview{SprintID: sprintEntity.ID, Goal: strings.TrimSpace(input.Goal), BeforeResult: strings.TrimSpace(input.BeforeResult), AfterResult: strings.TrimSpace(input.AfterResult), Reviewer: strings.TrimSpace(input.Reviewer), Outcome: input.Outcome}
 	if err := s.repo.CreateGoalReviewTx(ctx, tx, review); err != nil {
 		return nil, err
@@ -187,7 +174,7 @@ func (s *SprintService) CloseSprintWithCarryover(ctx context.Context, sprintKey 
 	if s.db == nil {
 		return nil, fmt.Errorf("cannot close sprint %s: database connection not available for transaction", sprintKey)
 	}
-	outcome, err := s.executeCloseCarryoverTx(ctx, sprintEntity, resolvedMode, totalCount, completedCount, incomplete)
+	outcome, err := s.executeCloseCarryoverTx(ctx, sprintKey, sprintEntity, resolvedMode, totalCount, completedCount, incomplete)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +211,8 @@ func (s *SprintService) classifyCloseAssignments(ctx context.Context, sprintID i
 	if err != nil {
 		return 0, nil, fmt.Errorf("failed to list assignment statuses for sprint %s: %w", sprintKey, err)
 	}
+	// Classify each assignment through its own entity workflow; missing backlog
+	// projections stay incomplete conservatively so orphaned joins cannot vanish at close.
 	idx := newSprintEntityWorkflowIndex(s.workflowSvc)
 	incompleteByID := make(map[int64]bool, len(allAssignments))
 	for _, a := range allAssignments {
@@ -243,20 +232,20 @@ func (s *SprintService) classifyCloseAssignments(ctx context.Context, sprintID i
 	return len(allAssignments), incomplete, nil
 }
 
-func (s *SprintService) executeCloseCarryoverTx(ctx context.Context, sprintEntity *models.Sprint, mode CarryoverMode, totalCount, completedCount int, incomplete []*models.SprintAssignment) (*SprintCloseResult, error) {
+func (s *SprintService) executeCloseCarryoverTx(ctx context.Context, sprintKey string, sprintEntity *models.Sprint, mode CarryoverMode, totalCount, completedCount int, incomplete []*models.SprintAssignment) (*SprintCloseResult, error) {
 	tx, err := s.db.BeginTxContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to begin transaction for sprint close %s: %w", sprintEntity.Key, err)
+		return nil, fmt.Errorf("failed to begin transaction for sprint close %s: %w", sprintKey, err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() { _ = tx.Rollback() }() // intentional: no-op after Commit; rolls back on any error path
 	review, reviewErr := s.repo.GetLatestGoalReviewTx(ctx, tx, sprintEntity.ID)
 	if reviewErr != nil {
-		return nil, fmt.Errorf("cannot close sprint %s: accepted sprint goal review is required: %w", sprintEntity.Key, reviewErr)
+		return nil, fmt.Errorf("cannot close sprint %s: accepted sprint goal review is required: %w", sprintKey, reviewErr)
 	}
 	if review.Outcome != models.SprintGoalReviewAccepted {
-		return nil, fmt.Errorf("cannot close sprint %s: latest sprint goal review is %q, must be accepted", sprintEntity.Key, review.Outcome)
+		return nil, fmt.Errorf("cannot close sprint %s: latest sprint goal review is %q, must be accepted", sprintKey, review.Outcome)
 	}
-	result, nextSprintID, err := s.applyCarryoverModeTx(ctx, tx, sprintEntity, mode, incomplete)
+	result, nextSprintID, err := s.applyCarryoverModeTx(ctx, tx, sprintKey, sprintEntity, mode, incomplete)
 	if err != nil {
 		return nil, err
 	}
@@ -264,12 +253,12 @@ func (s *SprintService) executeCloseCarryoverTx(ctx context.Context, sprintEntit
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("failed to commit sprint close transaction for %s: %w", sprintEntity.Key, err)
+		return nil, fmt.Errorf("failed to commit sprint close transaction for %s: %w", sprintKey, err)
 	}
 	return result, nil
 }
 
-func (s *SprintService) applyCarryoverModeTx(ctx context.Context, tx *sql.Tx, sprintEntity *models.Sprint, mode CarryoverMode, incomplete []*models.SprintAssignment) (*SprintCloseResult, *int64, error) {
+func (s *SprintService) applyCarryoverModeTx(ctx context.Context, tx *sql.Tx, sprintKey string, sprintEntity *models.Sprint, mode CarryoverMode, incomplete []*models.SprintAssignment) (*SprintCloseResult, *int64, error) {
 	incompleteIDs := make([]int64, 0, len(incomplete))
 	for _, a := range incomplete {
 		incompleteIDs = append(incompleteIDs, a.ID)
@@ -290,7 +279,7 @@ func (s *SprintService) applyCarryoverModeTx(ctx context.Context, tx *sql.Tx, sp
 		return &SprintCloseResult{CarriedOverCount: len(incompleteIDs), NextSprintKey: nextSprint.Key, CarryoverPreserved: true}, &id, nil
 	case CarryoverBacklog:
 		if err := s.repo.DropAssignmentsTx(ctx, tx, incompleteIDs); err != nil {
-			return nil, nil, fmt.Errorf("failed to drop incomplete assignments for sprint %s: %w", sprintEntity.Key, err)
+			return nil, nil, fmt.Errorf("failed to drop incomplete assignments for sprint %s: %w", sprintKey, err)
 		}
 		return &SprintCloseResult{DroppedCount: len(incompleteIDs)}, nil, nil
 	default:

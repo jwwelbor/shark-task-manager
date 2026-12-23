@@ -12,9 +12,11 @@ import (
 
 func setupUnifiedScopeRoots(t *testing.T) (realRoot, linkRoot, outsideFile string) {
 	t.Helper()
-	realRoot = t.TempDir()
-	parent := t.TempDir()
-	linkRoot = filepath.Join(parent, "root-link")
+	baseCanon, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	realRoot = filepath.Join(baseCanon, "real-root")
+	require.NoError(t, os.MkdirAll(realRoot, 0o755))
+	linkRoot = filepath.Join(baseCanon, "root-link")
 	require.NoError(t, os.Symlink(realRoot, linkRoot))
 
 	outsideDir := t.TempDir()
@@ -25,8 +27,9 @@ func setupUnifiedScopeRoots(t *testing.T) (realRoot, linkRoot, outsideFile strin
 	writeTestFile(t, realRoot, "main.go", "package main\n")
 	writeTestFile(t, realRoot, ".env", "SECRET=1\n")
 	writeTestFile(t, realRoot, ".git/config", "[core]\n")
-	writeTestFile(t, realRoot, "secrets/turso.tok", "tok\n")
+	writeTestFile(t, realRoot, "secrets/token.txt", "initial-token\n")
 	require.NoError(t, os.Symlink(outsideFile, filepath.Join(realRoot, "docs", "escape-link.md")))
+	require.NoError(t, os.Symlink(filepath.Join(realRoot, "docs"), filepath.Join(realRoot, ".shark")))
 	return realRoot, linkRoot, outsideFile
 }
 
@@ -44,9 +47,13 @@ func TestFileScopeUnified_DecisionTable(t *testing.T) {
 		{"symlinked_root", linkRoot},
 	} {
 		t.Run(rootCase.name, func(t *testing.T) {
-			runUnifiedScopeRootChecks(t, ctx, rootCase.root)
+			runUnifiedScopeRootChecks(t, ctx, rootCase.root, realRoot)
 		})
 	}
+
+	t.Run("symlinked_root_reentry_via_rootCanon", func(t *testing.T) {
+		assertSymlinkedRootReentry(t, ctx, realRoot, linkRoot)
+	})
 
 	t.Run("invalid_mode_fails_closed", func(t *testing.T) {
 		absRoot, rootCanon, err := resolveCanonicalRoot(realRoot, "test")
@@ -70,26 +77,53 @@ func TestFileScopeUnified_DecisionTable(t *testing.T) {
 	})
 }
 
-func runUnifiedScopeRootChecks(t *testing.T, ctx context.Context, root string) {
+func assertSymlinkedRootReentry(t *testing.T, ctx context.Context, realRoot, linkRoot string) {
 	t.Helper()
-	viewerSvc := buildScopeTestViewerService(t, root).WithAuthTokenFile("secrets/turso.tok")
-	editSvc := NewEditService(root).WithAuthTokenFile("secrets/turso.tok")
+	viewerSvc := buildScopeTestViewerService(t, linkRoot).WithAuthTokenFile("secrets/token.txt")
+	editSvc := NewEditService(linkRoot).WithAuthTokenFile("secrets/token.txt")
+
+	_, err := editSvc.WriteFile(ctx, "../real-root/docs/x.md", "reentered\n")
+	require.NoError(t, err)
+	got, err := os.ReadFile(filepath.Join(realRoot, "docs/x.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "reentered\n", string(got))
+
+	folder, err := viewerSvc.FolderFiles(ctx, "../real-root/docs")
+	require.NoError(t, err)
+	assert.NotEmpty(t, folder.Entries)
+
+	_, err = editSvc.WriteFile(ctx, "../real-root/.env", "bad\n")
+	assertIsSecurityError(t, err, "write reentry .env")
+	_, err = editSvc.WriteFile(ctx, "../real-root/main.go", "bad\n")
+	assertIsSecurityError(t, err, "write reentry main.go")
+}
+
+func runUnifiedScopeRootChecks(t *testing.T, ctx context.Context, root, realRoot string) {
+	t.Helper()
+	viewerSvc := buildScopeTestViewerService(t, root).WithAuthTokenFile("secrets/token.txt")
+	editSvc := NewEditService(root).WithAuthTokenFile("secrets/token.txt")
 
 	assertScopeCases(t, "read", []scopeCheckCase{
 		{"docs/spec.md", false}, {"main.go", false}, {".env", true},
-		{".git/config", true}, {"secrets/turso.tok", true}, {"../escape.md", true}, {"docs/escape-link.md", true},
+		{".git/config", true}, {"secrets/token.txt", true}, {"../escape.md", true}, {"docs/escape-link.md", true},
 	}, func(p string) error { _, err := viewerSvc.FileByPath(ctx, p); return err })
 
 	assertScopeCases(t, "write", []scopeCheckCase{
 		{"docs/spec.md", false}, {"docs/new.yaml", false}, {"main.go", true}, {"notes.json", true},
-		{".env", true}, {".git/notes.md", true}, {"secrets/turso.tok", true}, {"../escape.md", true}, {"docs/escape-link.md", true},
+		{".env", true}, {".git/notes.md", true}, {"secrets/token.txt", true}, {"../escape.md", true}, {"docs/escape-link.md", true},
 	}, func(p string) error { _, err := editSvc.WriteFile(ctx, p, "updated\n"); return err })
+
+	tok, err := os.ReadFile(filepath.Join(realRoot, "secrets/token.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "initial-token\n", string(tok), "denied auth token file must not be overwritten")
 
 	folder, err := viewerSvc.FolderFiles(ctx, "docs")
 	require.NoError(t, err)
 	assert.NotEmpty(t, folder.Entries)
 	_, err = viewerSvc.FolderFiles(ctx, ".git")
 	assertIsSecurityError(t, err, "folder .git")
+	_, err = viewerSvc.FolderFiles(ctx, ".shark")
+	assertIsSecurityError(t, err, "folder symlink .shark->docs")
 	_, err = viewerSvc.FolderFiles(ctx, "../")
 	assertIsSecurityError(t, err, "folder ../")
 }

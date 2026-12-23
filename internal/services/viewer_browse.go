@@ -177,13 +177,9 @@ type resolvedProjectPath struct {
 // canonicalProjectRoot resolves the service project root once for a folder
 // operation. Callers must use isContained before exposing or reading a target.
 func (s *ViewerService) canonicalProjectRoot(operation string) (canonicalProjectRoot, error) {
-	absPath, err := filepath.Abs(s.projectRoot)
+	absPath, canonical, err := resolveCanonicalRoot(s.projectRoot, operation)
 	if err != nil {
-		return canonicalProjectRoot{}, fmt.Errorf("%s: failed to resolve project root: %w", operation, err)
-	}
-	canonical, err := filepath.EvalSymlinks(absPath)
-	if err != nil {
-		return canonicalProjectRoot{}, fmt.Errorf("%s: failed to canonicalize project root: %w", operation, err)
+		return canonicalProjectRoot{}, err
 	}
 	return canonicalProjectRoot{absPath: absPath, canonical: canonical}, nil
 }

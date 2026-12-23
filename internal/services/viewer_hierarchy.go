@@ -4,6 +4,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -116,6 +117,8 @@ func (s *ViewerService) loadHierarchyDocs(ctx context.Context) (map[int64][]*Hie
 	}
 	bulkDocs, err := s.entityDocRepo.ListAll(ctx)
 	if err != nil {
+		// Best-effort doc decoration: keep hierarchy usable if doc query fails.
+		slog.Warn("viewer.hierarchy: failed to list entity docs", "error", err)
 		return docsByEpic, docsByFeature
 	}
 	for _, d := range bulkDocs {
@@ -221,7 +224,11 @@ func (s *ViewerService) populateHierarchyFlatSections(ctx context.Context, opts 
 
 func (s *ViewerService) populateHierarchyBugsAndChanges(ctx context.Context, includeTerminal bool, result *HierarchyResponse) {
 	if s.bugListRepo != nil {
-		if bugs, err := s.bugListRepo.ListAll(ctx, includeTerminal); err == nil {
+		bugs, err := s.bugListRepo.ListAll(ctx, includeTerminal)
+		if err != nil {
+			// Best-effort optional flat section.
+			slog.Warn("viewer.hierarchy: failed to list bugs", "error", err)
+		} else {
 			bugSvc := s.workflowSvc.ForLevel(workflow.LevelBug)
 			result.Bugs = make([]*FlatEntity, 0, len(bugs))
 			for _, b := range bugs {
@@ -230,7 +237,11 @@ func (s *ViewerService) populateHierarchyBugsAndChanges(ctx context.Context, inc
 		}
 	}
 	if s.changeCardListRepo != nil {
-		if ccs, err := s.changeCardListRepo.ListAll(ctx, includeTerminal); err == nil {
+		ccs, err := s.changeCardListRepo.ListAll(ctx, includeTerminal)
+		if err != nil {
+			// Best-effort optional flat section.
+			slog.Warn("viewer.hierarchy: failed to list change cards", "error", err)
+		} else {
 			ccSvc := s.workflowSvc.ForLevel(workflow.LevelChange)
 			result.ChangeCards = make([]*FlatEntity, 0, len(ccs))
 			for _, cc := range ccs {
@@ -246,6 +257,8 @@ func (s *ViewerService) populateHierarchyIdeas(ctx context.Context, result *Hier
 	}
 	allIdeas, err := s.ideaRepo.ListAll(ctx)
 	if err != nil {
+		// Best-effort optional flat section.
+		slog.Warn("viewer.hierarchy: failed to list ideas", "error", err)
 		return
 	}
 	result.Ideas = make([]*FlatEntity, 0, len(allIdeas))
@@ -258,6 +271,7 @@ func (s *ViewerService) populateHierarchyIdeas(ctx context.Context, result *Hier
 	}
 }
 
+// newFlatEntity initializes Tags to []string{} (never nil) per ADR-F06-2 and preserves unexported dbID for tag decoration and pruning.
 func newFlatEntity(id int64, key, title, status, color string, size *int) *FlatEntity {
 	return &FlatEntity{Key: key, Title: title, Status: status, StatusColor: color, Tags: []string{}, Size: size, dbID: id}
 }

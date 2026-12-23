@@ -3,12 +3,16 @@ package services
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/sprint"
 )
 
+// BulkAddInput specifies the target sprint and optional selection filters for
+// BulkAddToSprint. If both FeatureKey and EntityTypes are provided, FeatureKey
+// takes precedence; supplying neither bulk-assigns all eligible unassigned entities.
 type BulkAddInput struct {
 	// SprintKey identifies the target sprint (e.g., "S024"). Required.
 	SprintKey string
@@ -95,7 +99,7 @@ func (s *SprintService) filterBulkCandidates(candidates []sprint.BacklogItem, fe
 			result.SkippedByType[c.EntityType]++
 			continue
 		}
-		if prefix != "" && !matchesFeatureKeyPrefix(c.Key, prefix) {
+		if featureKey != "" && !matchesFeatureKeyPrefix(c.Key, prefix) {
 			result.SkippedByType[c.EntityType]++
 			continue
 		}
@@ -146,6 +150,7 @@ func (s *SprintService) insertBulkAssignments(ctx context.Context, sprintID int6
 	if err != nil {
 		return 0, fmt.Errorf("failed to determine sprint order for bulk add to sprint %s: %w", sprintKey, err)
 	}
+	// Assign dense provisional orders (maxOrder+1..maxOrder+N) before INSERT OR IGNORE.
 	toAssign := make([]models.SprintAssignment, 0, len(filtered))
 	for i, item := range filtered {
 		order := maxOrder + i + 1
@@ -155,6 +160,7 @@ func (s *SprintService) insertBulkAssignments(ctx context.Context, sprintID int6
 	if err != nil {
 		return 0, fmt.Errorf("failed to bulk assign to sprint %s: %w", sprintKey, err)
 	}
+	// Step 6a: If INSERT OR IGNORE skipped rows, repair sprint_order gaps densely.
 	if len(filtered)-inserted > 0 && inserted > 0 {
 		if err := s.repairBulkOrderGaps(ctx, sprintID, sprintKey, maxOrder); err != nil {
 			return 0, err
@@ -166,6 +172,8 @@ func (s *SprintService) insertBulkAssignments(ctx context.Context, sprintID int6
 func (s *SprintService) repairBulkOrderGaps(ctx context.Context, sprintID int64, sprintKey string, maxOrder int) error {
 	orderedAfter, listErr := s.repo.ListOrderedAssignments(ctx, sprintID)
 	if listErr != nil {
+		// Best-effort gap repair: bulk assignment already succeeded; keep assigned rows.
+		slog.Warn("sprint.bulk_add: failed to list ordered assignments for gap repair", "sprint_key", sprintKey, "error", listErr)
 		return nil
 	}
 	var ops []sprint.RenumberOp

@@ -72,23 +72,28 @@ func TestX15_F02_SprintViewerServicesOverV37(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	hier, err := container.ViewerService.Hierarchy(ctx, services.HierarchyOptions{})
-	require.NoError(t, err)
-	require.Len(t, hier.Epics, 1)
-	require.Equal(t, 2, hier.Epics[0].Features[0].TaskCount)
-
-	hist, err := container.ViewerService.History(ctx, "T-E01-F01-001")
-	require.NoError(t, err)
-	require.Len(t, hist.Records, 1)
-	require.Equal(t, "completed", hist.Records[0].ToStatus)
-
-	ft, err := container.ViewerService.FeatureTasks(ctx, "E01-F01", services.FeatureTaskOptions{})
-	require.NoError(t, err)
-	require.Equal(t, 2, ft.Total)
+	assertE44F02ViewerReads(t, ctx, container.ViewerService)
 
 	sp, err := container.ViewerService.SprintPlan(ctx, "S001")
 	require.NoError(t, err)
 	require.Equal(t, 20, sp.Readiness.Factors[1].Score)
 
 	assertE44F02SharedFileScope(t, container.ViewerService, container.EditSvc)
+}
+
+func assertE44F02ViewerReads(t *testing.T, ctx context.Context, viewerSvc *services.ViewerService) {
+	t.Helper()
+	hier, err := viewerSvc.Hierarchy(ctx, services.HierarchyOptions{})
+	require.NoError(t, err)
+	require.Len(t, hier.Epics, 1)
+	require.Equal(t, 2, hier.Epics[0].Features[0].TaskCount)
+
+	hist, err := viewerSvc.History(ctx, "T-E01-F01-001")
+	require.NoError(t, err)
+	require.Len(t, hist.Records, 1)
+	require.Equal(t, "completed", hist.Records[0].ToStatus)
+
+	ft, err := viewerSvc.FeatureTasks(ctx, "E01-F01", services.FeatureTaskOptions{})
+	require.NoError(t, err)
+	require.Equal(t, 2, ft.Total)
 }

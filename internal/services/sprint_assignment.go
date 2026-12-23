@@ -149,6 +149,7 @@ func (s *SprintService) AddEntityToSprint(ctx context.Context, input AddEntityIn
 	if err != nil {
 		return nil, nil, err
 	}
+	// Insert with sprint_order=NULL first when shifting siblings so idx_sprint_assignments_order_unique cannot collide before RenumberAssignmentsTx runs.
 	insertOrder := &targetOrder
 	if len(shiftOps) > 0 {
 		insertOrder = nil
@@ -269,13 +270,11 @@ func validSprintOverrideReason(reason string) bool {
 	return length >= 20 && length <= 500
 }
 
-// assignableSprintStatuses returns the set of sprint statuses (from the
-// configured sprint workflow) that accept new entity assignments. Computed by
-// asking workflow.Service which statuses live in the planning and execution
-// phases. The result is deduplicated and ordered: planning phase first, then
-// execution phase, with within-phase order preserved from workflow.Service.
-// "planning" and "execution" are YAML phase labels, not status names.
-
+// computeCapacityWarning returns a non-nil CapacityWarning if adding an entity
+// with the given agentType and size would exceed the sprint's configured capacity
+// for that agent type. Returns nil if capacity is not configured or not exceeded.
+//
+// This method is advisory — it never blocks the assignment.
 func (s *SprintService) computeCapacityWarning(ctx context.Context, sprintID int64, agentType string, newSize int) *CapacityWarning {
 	if s.capacityRepo == nil || agentType == "" {
 		return nil

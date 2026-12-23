@@ -141,7 +141,7 @@ func (s *SprintService) applyReorderOps(ctx context.Context, sprintID int64, cle
 	if txErr != nil {
 		return fmt.Errorf("cannot reorder: failed to begin transaction: %w", txErr)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() { _ = tx.Rollback() }() // intentional: no-op after Commit; rolls back on any error path
 	if err := apply(tx); err != nil {
 		return err
 	}

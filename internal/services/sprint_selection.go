@@ -356,17 +356,7 @@ func compareOptionalIntAscNullsLast(a, b *int) (cmp int, decided bool) {
 
 func sortSprintSelection(candidates []*BacklogItemView) {
 	sort.SliceStable(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if cmp, ok := compareOptionalIntAscNullsLast(a.SprintOrder, b.SprintOrder); ok {
-			return cmp < 0
-		}
-		if cmp, ok := compareOptionalIntAscNullsLast(a.ExecutionOrder, b.ExecutionOrder); ok {
-			return cmp < 0
-		}
-		if a.Priority != b.Priority {
-			return a.Priority < b.Priority
-		}
-		return a.AssignedAt.Before(b.AssignedAt)
+		return compareBacklogItemViews(candidates[i], candidates[j])
 	})
 }
 

@@ -6,9 +6,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/dbinit"
-	"github.com/jwwelbor/shark-task-manager/internal/services"
 	viewerserver "github.com/jwwelbor/shark-task-manager/internal/viewer/server"
 	"github.com/stretchr/testify/require"
 )
@@ -33,6 +33,17 @@ func TestSQLD_X15_F02_SprintViewerOverSQLD(t *testing.T) {
 	seedE44F02ExternalDepSprint(t, repoDB.DB)
 	writeE44F02ScopeFiles(t, root)
 
+	e44F02BindCLIToProjectRoot(t, root)
+	cliSprintSvc := cli.GetSprintService()
+	readiness, err := cliSprintSvc.GetSprintReadiness(ctx, "S001")
+	require.NoError(t, err)
+	require.Equal(t, 20, readiness.Factors[1].Score)
+
+	planView, err := cliSprintSvc.PlanSprint(ctx, "S001")
+	require.NoError(t, err)
+	require.NotNil(t, planView.Readiness)
+	require.Equal(t, 20, planView.Readiness.Factors[1].Score)
+
 	container, err := viewerserver.WireServicesWithConfig(repoDB, root)
 	require.NoError(t, err)
 
@@ -40,19 +51,27 @@ func TestSQLD_X15_F02_SprintViewerOverSQLD(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 20, overview.Readiness.Factors[1].Score)
 
-	hier, err := container.ViewerService.Hierarchy(ctx, services.HierarchyOptions{})
-	require.NoError(t, err)
-	require.Len(t, hier.Epics, 1)
-	require.Equal(t, 2, hier.Epics[0].Features[0].TaskCount)
-
-	hist, err := container.ViewerService.History(ctx, "T-E01-F01-001")
-	require.NoError(t, err)
-	require.Len(t, hist.Records, 1)
-	require.Equal(t, "completed", hist.Records[0].ToStatus)
-
-	ft, err := container.ViewerService.FeatureTasks(ctx, "E01-F01", services.FeatureTaskOptions{})
-	require.NoError(t, err)
-	require.Equal(t, 2, ft.Total)
-
+	assertE44F02ViewerReads(t, ctx, container.ViewerService)
 	assertE44F02SharedFileScope(t, container.ViewerService, container.EditSvc)
+}
+
+func e44F02BindCLIToProjectRoot(t *testing.T, root string) {
+	t.Helper()
+	e43F02ClearDBEnv(t)
+	prevJSON := cli.GlobalConfig.JSON
+	prevCfgFile := cli.GlobalConfig.ConfigFile
+	prevDBPath := cli.GlobalConfig.DBPath
+	cli.GlobalConfig.JSON = false
+	cli.GlobalConfig.ConfigFile = ""
+	cli.GlobalConfig.DBPath = ""
+	cli.ResetDB()
+	cli.ResetServices()
+	t.Chdir(root)
+	t.Cleanup(func() {
+		cli.ResetDB()
+		cli.ResetServices()
+		cli.GlobalConfig.JSON = prevJSON
+		cli.GlobalConfig.ConfigFile = prevCfgFile
+		cli.GlobalConfig.DBPath = prevDBPath
+	})
 }

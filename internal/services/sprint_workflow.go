@@ -10,6 +10,12 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
+// assignableSprintStatuses returns the set of sprint statuses (from the
+// configured sprint workflow) that accept new entity assignments. Computed by
+// asking workflow.Service which statuses live in the planning and execution
+// phases. The result is deduplicated and ordered: planning phase first, then
+// execution phase, with within-phase order preserved from workflow.Service.
+// "planning" and "execution" are YAML phase labels, not status names.
 func (s *SprintService) assignableSprintStatuses() []string {
 	return s.sprintStatusesForPhases("planning", "execution")
 }
@@ -135,12 +141,6 @@ func (s *SprintService) completedSprintStatus() (string, error) {
 func (s *SprintService) sprintAcceptsAssignments(status string) bool {
 	return workflowStatusMatchesAny(s.workflowSvc, status, s.assignableSprintStatuses())
 }
-
-// computeCapacityWarning returns a non-nil CapacityWarning if adding an entity
-// with the given agentType and size would exceed the sprint's configured capacity
-// for that agent type. Returns nil if capacity is not configured or not exceeded.
-//
-// This method is advisory — it never blocks the assignment.
 
 type sprintEntityWorkflowIndex struct {
 	workflows        map[string]*workflow.Service

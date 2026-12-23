@@ -186,6 +186,7 @@ type SprintService struct {
 // Panics if repo or workflowSvc is nil.
 // assignmentRepo, capacityRepo, cfg, and db are optional (nil-safe) and degrade gracefully.
 // db is required only for CloseSprintWithCarryover (transaction support); pass nil to skip it.
+// Passing db alone does not enable external dependency lookups; call SetExternalTaskLookupRepo explicitly.
 func NewSprintService(
 	repo SprintRepository,
 	workflowSvc *workflow.Service,
