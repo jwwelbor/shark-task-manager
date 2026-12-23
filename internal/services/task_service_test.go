@@ -1112,45 +1112,11 @@ func TestTaskService_ListTasks_Pagination(t *testing.T) {
 		wantTotal    int
 		wantFirstKey string
 	}{
-		{
-			name:         "first page",
-			limit:        10,
-			offset:       0,
-			wantCount:    10,
-			wantTotal:    100,
-			wantFirstKey: "E15-F04-001",
-		},
-		{
-			name:         "second page",
-			limit:        10,
-			offset:       10,
-			wantCount:    10,
-			wantTotal:    100,
-			wantFirstKey: "E15-F04-011",
-		},
-		{
-			name:         "last page partial",
-			limit:        10,
-			offset:       95,
-			wantCount:    5,
-			wantTotal:    100,
-			wantFirstKey: "E15-F04-096",
-		},
-		{
-			name:      "offset beyond total",
-			limit:     10,
-			offset:    100,
-			wantCount: 0,
-			wantTotal: 100,
-		},
-		{
-			name:         "limit zero returns all",
-			limit:        0,
-			offset:       0,
-			wantCount:    100,
-			wantTotal:    100,
-			wantFirstKey: "E15-F04-001",
-		},
+		{name: "first page", limit: 10, offset: 0, wantCount: 10, wantTotal: 100, wantFirstKey: "E15-F04-001"},
+		{name: "second page", limit: 10, offset: 10, wantCount: 10, wantTotal: 100, wantFirstKey: "E15-F04-011"},
+		{name: "last page partial", limit: 10, offset: 95, wantCount: 5, wantTotal: 100, wantFirstKey: "E15-F04-096"},
+		{name: "offset beyond total", limit: 10, offset: 100, wantCount: 0, wantTotal: 100},
+		{name: "limit zero returns all", limit: 0, offset: 0, wantCount: 100, wantTotal: 100, wantFirstKey: "E15-F04-001"},
 	}
 
 	for _, tt := range tests {
@@ -2403,34 +2369,6 @@ func TestTaskService_GetTaskDisplayData_RepoError(t *testing.T) {
 // Auto-Reopen Parent Feature Tests (maybeReopenParentFeature via CreateTask)
 // ============================================================================
 
-// mockFeatureServiceForReopen is a minimal mock of FeatureService for testing
-// the auto-reopen behavior in TaskService.CreateTask.
-// We create a real FeatureService with mocked repos so we can wire it via SetFeatureService.
-func newFeatureServiceForReopenTest(t *testing.T, featureStatus models.FeatureStatus, updateErr error) (*FeatureService, *bool) {
-	t.Helper()
-	featureUpdated := false
-
-	repo := &mockFeatureRepo{
-		getByKeyFn: func(ctx context.Context, key string) (*models.Feature, error) {
-			return &models.Feature{
-				BaseEntity: models.BaseEntity{ID: 10, Key: "E01-F01", Title: "Test Feature"},
-				Status:     featureStatus,
-			}, nil
-		},
-		updateFn: func(ctx context.Context, feature *models.Feature) error {
-			featureUpdated = true
-			if updateErr != nil {
-				return updateErr
-			}
-			return nil
-		},
-	}
-
-	wfSvc := workflow.NewService("")
-	svc := NewFeatureService(repo, NewEntityService(wfSvc), featureRepoAsEntityRepo(repo), nil, nil)
-	return svc, &featureUpdated
-}
-
 func newTaskReopenWorkflowService(t *testing.T, configData string) *workflow.Service {
 	t.Helper()
 
@@ -2442,548 +2380,6 @@ func newTaskReopenWorkflowService(t *testing.T, configData string) *workflow.Ser
 
 	t.Cleanup(config.ClearWorkflowCache)
 	return workflow.NewService(tmpDir)
-}
-
-func TestTaskService_CreateTask_ReopensTerminalFeature(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	svc := NewTaskService(mockRepo, NewEntityService(newMockWorkflowService()), nil)
-
-	featureSvc, featureUpdated := newFeatureServiceForReopenTest(t, "completed", nil)
-	svc.SetFeatureService(featureSvc)
-
-	task, _, err := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "New task under completed feature",
-		AgentType:  "developer",
-	})
-
-	assert.NoError(t, err)
-	assert.NotNil(t, task)
-	assert.True(t, *featureUpdated, "feature should have been updated (reopened)")
-}
-
-// TestTaskService_CreateTask_ReopenRecordsHistory verifies that auto-reopen
-// creates an entity_history record with "auto-reopened" in notes (AC-1 audit trail).
-func TestTaskService_CreateTask_ReopenRecordsHistory(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	svc := NewTaskService(mockRepo, NewEntityService(newMockWorkflowService()), nil)
-
-	featureSvc, _ := newFeatureServiceForReopenTest(t, "completed", nil)
-	svc.SetFeatureService(featureSvc)
-
-	historyRecorder := &mockEntityHistoryRecorder{}
-	svc.SetEntityHistoryRepo(historyRecorder)
-
-	task, _, err := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Task triggering history record",
-		AgentType:  "developer",
-	})
-
-	assert.NoError(t, err)
-	assert.NotNil(t, task)
-	assert.Len(t, historyRecorder.created, 1, "should create one entity_history record")
-
-	h := historyRecorder.created[0]
-	assert.Equal(t, models.EntityTypeFeature, h.EntityType)
-	assert.Equal(t, int64(10), h.EntityID)
-	assert.NotNil(t, h.FromStatus)
-	assert.Equal(t, "completed", *h.FromStatus)
-	assert.Equal(t, "active", h.ToStatus)
-	assert.NotNil(t, h.Notes)
-	assert.Contains(t, *h.Notes, "auto-reopened")
-}
-
-func TestTaskService_CreateTask_CascadeReopensForwardAdvancedFeatureToLastNonTerminalStatus(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	workflowSvc := newTaskReopenWorkflowService(t, `{
-		"task_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["todo"],
-				"_complete_": ["completed"]
-			},
-			"status_flow": {
-				"todo": ["completed"],
-				"completed": []
-			}
-		},
-		"feature_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["draft"],
-				"_complete_": ["completed"],
-				"_aggregation_": ["active"]
-			},
-			"status_flow": {
-				"draft": ["active"],
-				"active": ["ready_for_code_review"],
-				"ready_for_code_review": ["completed"],
-				"completed": []
-			},
-			"status_metadata": {
-				"draft": {"phase": "planning"},
-				"active": {"phase": "execution"},
-				"ready_for_code_review": {"phase": "review"},
-				"completed": {"phase": "done"}
-			}
-		},
-		"epic_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["draft"],
-				"_complete_": ["completed"]
-			},
-			"status_flow": {
-				"draft": ["active"],
-				"active": ["completed"],
-				"completed": []
-			},
-			"status_metadata": {
-				"draft": {"phase": "planning"},
-				"active": {"phase": "execution"},
-				"completed": {"phase": "done"}
-			}
-		}
-	}`)
-
-	svc := NewTaskService(mockRepo, NewEntityService(workflowSvc), nil)
-
-	forwardAdvancedFeature := &models.Feature{
-		BaseEntity: models.BaseEntity{ID: 10, Key: "E01-F01", Title: "Forward Advanced Feature"},
-		EpicID:     1,
-		Status:     "completed",
-	}
-	featureLookupRepo := &mockFeatureRepo{
-		getByKeyFn: func(ctx context.Context, key string) (*models.Feature, error) {
-			return forwardAdvancedFeature, nil
-		},
-	}
-	svc.SetFeatureService(NewFeatureService(
-		featureLookupRepo,
-		NewEntityService(workflowSvc),
-		featureRepoAsEntityRepo(featureLookupRepo),
-		nil,
-		nil,
-	))
-
-	txBeginner, _ := newMockTxBeginner()
-	cascadeFeatureRepo := &mockCascadeFeatureRepo{
-		GetByIDFunc: func(_ context.Context, _ int64) (*models.Feature, error) {
-			return forwardAdvancedFeature, nil
-		},
-		GetByIDTxFunc: func(_ context.Context, _ *sql.Tx, _ int64) (*models.Feature, error) {
-			return forwardAdvancedFeature, nil
-		},
-	}
-	cascadeEpicRepo := &mockCascadeEpicRepo{
-		GetByIDFunc: func(_ context.Context, _ int64) (*models.Epic, error) {
-			return &models.Epic{BaseEntity: models.BaseEntity{ID: 1, Key: "E01"}, Status: "active"}, nil
-		},
-		GetByIDTxFunc: func(_ context.Context, _ *sql.Tx, _ int64) (*models.Epic, error) {
-			return &models.Epic{BaseEntity: models.BaseEntity{ID: 1, Key: "E01"}, Status: "active"}, nil
-		},
-	}
-	histTx := &mockEntityHistoryTxRecorder{}
-	histQuerier := &mockParentReopenHistoryQuerier{
-		GetLastNonTerminalStatusFunc: func(_ context.Context, entityType models.EntityType, entityID int64, terminalStatuses []string) (string, bool, error) {
-			if entityType != models.EntityTypeFeature {
-				return "", false, fmt.Errorf("unexpected history lookup for %s", entityType)
-			}
-			return "ready_for_code_review", true, nil
-		},
-	}
-	svc.SetCascadeDeps(txBeginner, cascadeFeatureRepo, cascadeEpicRepo, histQuerier, histTx)
-
-	task, _, err := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Task under forward-advanced completed feature",
-		AgentType:  "developer",
-	})
-
-	assert.NoError(t, err)
-	assert.NotNil(t, task)
-	assert.Equal(t, 1, cascadeFeatureRepo.updateStatusTxCalls)
-	assert.Equal(t, "ready_for_code_review", cascadeFeatureRepo.lastUpdateStatus)
-	require.Len(t, histTx.captured, 1)
-	assert.Equal(t, "ready_for_code_review", histTx.captured[0].ToStatus)
-}
-
-func TestTaskService_CreateTask_ReopensArchivedFeature(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	svc := NewTaskService(mockRepo, NewEntityService(newMockWorkflowService()), nil)
-
-	// "completed" is a terminal status in the route-based default feature workflow
-	featureSvc, featureUpdated := newFeatureServiceForReopenTest(t, "completed", nil)
-	svc.SetFeatureService(featureSvc)
-
-	task, _, err := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Revived task under archived feature",
-		AgentType:  "developer",
-	})
-
-	assert.NoError(t, err)
-	assert.NotNil(t, task)
-	assert.True(t, *featureUpdated, "feature should have been updated (reopened from archived)")
-}
-
-func TestTaskService_CreateTask_NoReopenNonTerminalFeature(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	svc := NewTaskService(mockRepo, NewEntityService(newMockWorkflowService()), nil)
-
-	featureSvc, featureUpdated := newFeatureServiceForReopenTest(t, "active", nil)
-	svc.SetFeatureService(featureSvc)
-
-	task, _, err := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Task under active feature",
-		AgentType:  "developer",
-	})
-
-	assert.NoError(t, err)
-	assert.NotNil(t, task)
-	assert.False(t, *featureUpdated, "feature should NOT have been updated (already non-terminal)")
-}
-
-func TestTaskService_CreateTask_NoReopenNilFeatureService(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	svc := NewTaskService(mockRepo, NewEntityService(newMockWorkflowService()), nil)
-	// Do NOT set featureService -- it remains nil
-
-	task, _, err := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Task with nil featureService",
-		AgentType:  "developer",
-	})
-
-	// Task creation should still succeed
-	assert.NoError(t, err)
-	assert.NotNil(t, task)
-}
-
-func TestTaskService_CreateTask_ReopenFailureDoesNotFailCreate(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	svc := NewTaskService(mockRepo, NewEntityService(newMockWorkflowService()), nil)
-
-	// Feature service will fail on update
-	featureSvc, _ := newFeatureServiceForReopenTest(t, "completed", fmt.Errorf("simulated DB error"))
-	svc.SetFeatureService(featureSvc)
-
-	task, _, err := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Task when feature update fails",
-		AgentType:  "developer",
-	})
-
-	// Task creation should STILL succeed despite feature update failure
-	assert.NoError(t, err)
-	assert.NotNil(t, task)
-}
-
-func TestTaskService_CreateTask_CustomAggregationStatus(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	// Create a custom workflow config with custom _aggregation_ status
-	tempDir := t.TempDir()
-	configData := `{
-		"task_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["todo"],
-				"_complete_": ["completed"]
-			},
-			"status_flow": {
-				"todo": ["completed"],
-				"completed": []
-			}
-		},
-		"feature_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["draft"],
-				"_complete_": ["done", "abandoned"],
-				"_aggregation_": ["tracking"]
-			},
-			"status_flow": {
-				"draft": ["tracking"],
-				"tracking": ["done"],
-				"done": [],
-				"abandoned": []
-			}
-		}
-	}`
-	configPath := filepath.Join(tempDir, ".sharkconfig.json")
-	err := os.WriteFile(configPath, []byte(configData), 0644)
-	assert.NoError(t, err)
-	config.ClearWorkflowCache()
-	defer config.ClearWorkflowCache()
-
-	customWf := workflow.NewService(tempDir)
-	svc := NewTaskService(mockRepo, NewEntityService(customWf), nil)
-
-	// Create feature service with custom workflow and "done" status (terminal)
-	var capturedFeatureStatus models.FeatureStatus
-	featureRepo := &mockFeatureRepo{
-		getByKeyFn: func(ctx context.Context, key string) (*models.Feature, error) {
-			return &models.Feature{
-				BaseEntity: models.BaseEntity{ID: 10, Key: "E01-F01", Title: "Test Feature"},
-				Status:     "done",
-			}, nil
-		},
-		updateFn: func(ctx context.Context, feature *models.Feature) error {
-			capturedFeatureStatus = feature.Status
-			return nil
-		},
-	}
-	featureSvc := NewFeatureService(featureRepo, NewEntityService(customWf), featureRepoAsEntityRepo(featureRepo), nil, nil)
-	svc.SetFeatureService(featureSvc)
-
-	task, _, createErr := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Task under done feature with custom aggregation",
-		AgentType:  "developer",
-	})
-
-	assert.NoError(t, createErr)
-	assert.NotNil(t, task)
-	assert.Equal(t, models.FeatureStatus("tracking"), capturedFeatureStatus,
-		"feature should be reopened to custom aggregation status 'tracking'")
-}
-
-// TestTaskService_CreateTask_ReopensCancelledFeature verifies AC-2: task creation
-// reopens a feature with status "cancelled" when _complete_ includes "cancelled".
-func TestTaskService_CreateTask_ReopensCancelledFeature(t *testing.T) {
-	mockRepo := &MockTaskRepository{
-		ListByKeyPrefixFunc: func(ctx context.Context, prefix string) ([]*models.Task, error) {
-			return []*models.Task{}, nil
-		},
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			task.ID = 1
-			return nil
-		},
-	}
-
-	// Create a custom workflow config where _complete_ includes "cancelled"
-	tempDir := t.TempDir()
-	configData := `{
-		"task_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["todo"],
-				"_complete_": ["completed"]
-			},
-			"status_flow": {
-				"todo": ["completed"],
-				"completed": []
-			}
-		},
-		"feature_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["draft"],
-				"_complete_": ["completed", "cancelled"],
-				"_aggregation_": ["active"]
-			},
-			"status_flow": {
-				"draft": ["active"],
-				"active": ["completed", "cancelled"],
-				"completed": [],
-				"cancelled": []
-			}
-		}
-	}`
-	configPath := filepath.Join(tempDir, ".sharkconfig.json")
-	err := os.WriteFile(configPath, []byte(configData), 0644)
-	assert.NoError(t, err)
-	config.ClearWorkflowCache()
-	defer config.ClearWorkflowCache()
-
-	customWf := workflow.NewService(tempDir)
-	svc := NewTaskService(mockRepo, NewEntityService(customWf), nil)
-
-	// Create feature service with "cancelled" status (terminal per custom config)
-	var capturedFeatureStatus models.FeatureStatus
-	featureRepo := &mockFeatureRepo{
-		getByKeyFn: func(ctx context.Context, key string) (*models.Feature, error) {
-			return &models.Feature{
-				BaseEntity: models.BaseEntity{ID: 10, Key: "E01-F01", Title: "Test Feature"},
-				Status:     "cancelled",
-			}, nil
-		},
-		updateFn: func(ctx context.Context, feature *models.Feature) error {
-			capturedFeatureStatus = feature.Status
-			return nil
-		},
-	}
-	featureSvc := NewFeatureService(featureRepo, NewEntityService(customWf), featureRepoAsEntityRepo(featureRepo), nil, nil)
-	svc.SetFeatureService(featureSvc)
-
-	task, _, createErr := svc.CreateTask(context.Background(), CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Revived task under cancelled feature",
-		AgentType:  "developer",
-	})
-
-	assert.NoError(t, createErr)
-	assert.NotNil(t, task)
-	assert.Equal(t, models.FeatureStatus("active"), capturedFeatureStatus,
-		"cancelled feature should be reopened to 'active'")
-}
-
-// TestTaskService_CreateTask_CreatorSvcPath_ReopensFeature verifies AC-8:
-// the creatorSvc primary path (non-nil creatorSvc) also triggers auto-reopen.
-// Uses a real DB + Creator since Creator is a concrete type.
-func TestTaskService_CreateTask_CreatorSvcPath_ReopensFeature(t *testing.T) {
-	// Set up a temp SQLite DB
-	tempDir := t.TempDir()
-	dbPath := filepath.Join(tempDir, "test.db")
-	sqlDB, err := db.InitDB(dbPath)
-	require.NoError(t, err)
-	defer sqlDB.Close()
-
-	repoDB := repository.NewDB(sqlDB)
-	ctx := context.Background()
-
-	// Seed epic and feature directly via SQL
-	res, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E98', 'Test Epic', 'active', 'medium')`)
-	require.NoError(t, err)
-	epicID, _ := res.LastInsertId()
-
-	_, err = sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES ('E98-F01', 'Test Feature', 'completed', ?, 'docs/plan/E98/E98-F01/feature.md')`, epicID)
-	require.NoError(t, err)
-
-	// Build Creator with real repos
-	taskRepo := repository.NewTaskRepository(repoDB)
-	featureRepo := repository.NewFeatureRepository(repoDB)
-	epicRepo := repository.NewEpicRepository(repoDB)
-	historyRepo := repository.NewTaskHistoryRepository(repoDB) //nolint:staticcheck // Required by taskcreation.Creator constructor
-
-	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
-	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)
-	loader := templates.NewLoader("")
-	renderer := templates.NewRenderer(loader)
-	wfSvc := workflow.NewService(tempDir)
-
-	creator := taskcreation.NewCreator(repoDB, keygen, validator, renderer, taskRepo, historyRepo, epicRepo, featureRepo, tempDir, wfSvc)
-
-	// Build TaskService with the real Creator
-	entitySvc := NewEntityService(wfSvc)
-	svc := NewTaskService(taskRepo, entitySvc, creator)
-
-	// Wire FeatureService that reads from the same DB so reopen can find the feature
-	featureSvc := NewFeatureService(featureRepo, NewEntityService(wfSvc), NewFeatureRepositoryAdapter(featureRepo), nil, epicRepo)
-	svc.SetFeatureService(featureSvc)
-
-	// Wire history recorder to capture audit trail
-	historyRecorder := &mockEntityHistoryRecorder{}
-	svc.SetEntityHistoryRepo(historyRecorder)
-
-	// Create task via the creatorSvc path (creatorSvc != nil)
-	task, _, err := svc.CreateTask(ctx, CreateTaskInput{
-		EpicKey:    "E98",
-		FeatureKey: "F01",
-		Title:      "Task via creatorSvc path",
-		AgentType:  "developer",
-	})
-
-	require.NoError(t, err)
-	require.NotNil(t, task)
-	assert.Equal(t, "T-E98-F01-001", task.Key)
-
-	// Verify feature was reopened
-	feature, err := featureRepo.GetByKey(ctx, "E98-F01")
-	require.NoError(t, err)
-	assert.Equal(t, models.FeatureStatus("active"), feature.Status,
-		"feature should be reopened to 'active' via creatorSvc path")
-
-	// Verify history was recorded
-	assert.Len(t, historyRecorder.created, 1, "should record entity_history for auto-reopen")
-	if len(historyRecorder.created) > 0 {
-		h := historyRecorder.created[0]
-		assert.Equal(t, models.EntityTypeFeature, h.EntityType)
-		assert.Contains(t, *h.Notes, "auto-reopened")
-	}
 }
 
 // capturingSlogHandler is a slog.Handler that records all log records.
@@ -3005,83 +2401,6 @@ func (h *capturingSlogHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *capturingSlogHandler) WithAttrs(attrs []slog.Attr) slog.Handler { return h }
 
 func (h *capturingSlogHandler) WithGroup(name string) slog.Handler { return h }
-
-// TestTaskService_recalculateFeatureProgress_LogsErrorNotSilentlyDiscarded is the
-// regression test for B005: error from RecalculateAndSetProgress must be logged as
-// a warning rather than silently discarded with `_ = err`.
-func TestTaskService_recalculateFeatureProgress_LogsErrorNotSilentlyDiscarded(t *testing.T) {
-	// Install a capturing slog handler so we can assert on log output.
-	handler := &capturingSlogHandler{}
-	origLogger := slog.Default()
-	slog.SetDefault(slog.New(handler))
-	defer slog.SetDefault(origLogger)
-
-	// Build a FeatureService whose RecalculateAndSetProgress returns an error by
-	// failing the task-status-breakdown repo call.
-	recalcErr := fmt.Errorf("simulated recalc DB error")
-	featureRepo := &mockFeatureRepo{
-		getByIDFn: func(ctx context.Context, id int64) (*models.Feature, error) {
-			return &models.Feature{
-				BaseEntity: models.BaseEntity{ID: id, Key: "E01-F01", Title: "Test Feature"},
-				Status:     "active",
-			}, nil
-		},
-		getTaskStatusBreakdownFn: func(ctx context.Context, featureID int64) (map[models.TaskStatus]int, error) {
-			return nil, recalcErr
-		},
-	}
-	wfSvc := workflow.NewService("")
-	featureSvc := NewFeatureService(featureRepo, NewEntityService(wfSvc), featureRepoAsEntityRepo(featureRepo), nil, nil)
-
-	// Build a TaskService wired to the above FeatureService.
-	taskKey := "E01-F01-001"
-	featureID := int64(42)
-	mockRepo := &MockTaskRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Task, error) {
-			return &models.Task{
-				BaseEntity: models.BaseEntity{ID: 1, Key: taskKey},
-				Status:     "draft",
-				FeatureID:  featureID,
-			}, nil
-		},
-		StatusUpdateRawFunc: func(ctx context.Context, params models.StatusUpdateParams) ([]string, error) {
-			return nil, nil
-		},
-	}
-
-	svc := NewTaskService(mockRepo, NewEntityService(wfSvc), nil)
-	svc.SetFeatureService(featureSvc)
-
-	// Call TransitionStatus to trigger the recalculateFeatureProgress post-hook.
-	_, err := svc.TransitionStatus(context.Background(), taskKey, "development", TransitionOptions{})
-	// TransitionStatus itself should succeed (progress recalc failure is non-fatal).
-	assert.NoError(t, err)
-
-	// Assert that a warning was logged for the recalc error — NOT silently discarded.
-	var found bool
-	var logMessage string
-	var errorAttrValue string
-	for _, r := range handler.records {
-		if r.Level == slog.LevelWarn {
-			logMessage = r.Message
-			r.Attrs(func(a slog.Attr) bool {
-				if a.Key == "error" {
-					found = true
-					errorAttrValue = a.Value.String()
-					return false
-				}
-				return true
-			})
-		}
-	}
-	assert.True(t, found,
-		"expected slog.Warn to be called with an 'error' attribute when RecalculateAndSetProgress fails, "+
-			"but no warning was logged — error was silently discarded (B005)")
-	assert.Contains(t, logMessage, "feature progress recalculation failed",
-		"warning message should mention 'feature progress recalculation failed'")
-	assert.Contains(t, errorAttrValue, recalcErr.Error(),
-		"error attribute should contain the simulated error text")
-}
 
 // ============================================================================
 // TC-SVC-A through TC-SVC-E: Size field propagation (E07-F42-005)
@@ -3250,183 +2569,84 @@ func TestTaskService_UpdateTask_NoSizeChange(t *testing.T) {
 // creatorSvc is non-nil (the production path), input.Size is propagated through
 // taskcreation.Creator into the persisted models.Task.
 // Uses a real DB + real Creator, mirroring TestTaskService_CreateTask_CreatorSvcPath_ReopensFeature.
-func TestTaskService_CreateTask_CreatorSvcPath_PropagatesSize(t *testing.T) {
-	// Set up a temp SQLite DB
+func setupCreatorSvcForTaskTest(t *testing.T, epicKey, featureKey string) (*TaskService, *repository.TaskRepository) {
+	t.Helper()
 	tempDir := t.TempDir()
-	dbPath := filepath.Join(tempDir, "test.db")
-	sqlDB, err := db.InitDB(dbPath)
+	sqlDB, err := db.InitDB(filepath.Join(tempDir, "test.db"))
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	repoDB := repository.NewDB(sqlDB)
 	ctx := context.Background()
-
-	// Seed epic and feature directly via SQL
-	res, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E97', 'Size Test Epic', 'active', 'medium')`)
+	res, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES (?, 'Test Epic', 'active', 'medium')`, epicKey)
 	require.NoError(t, err)
 	epicID, _ := res.LastInsertId()
-
-	_, err = sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES ('E97-F01', 'Size Test Feature', 'active', ?, 'docs/plan/E97/E97-F01/feature.md')`, epicID)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES (?, 'Test Feature', 'active', ?, ?)`,
+		epicKey+"-"+featureKey, epicID, fmt.Sprintf("docs/plan/%s/%s-%s/feature.md", epicKey, epicKey, featureKey))
 	require.NoError(t, err)
 
-	// Build Creator with real repos
 	taskRepo := repository.NewTaskRepository(repoDB)
 	featureRepo := repository.NewFeatureRepository(repoDB)
 	epicRepo := repository.NewEpicRepository(repoDB)
 	historyRepo := repository.NewTaskHistoryRepository(repoDB) //nolint:staticcheck // Required by taskcreation.Creator constructor
-
-	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
-	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)
-	loader := templates.NewLoader("")
-	renderer := templates.NewRenderer(loader)
 	wfSvc := workflow.NewService(tempDir)
+	creator := taskcreation.NewCreator(repoDB, taskcreation.NewKeyGenerator(taskRepo, featureRepo),
+		taskcreation.NewValidator(epicRepo, featureRepo, taskRepo), templates.NewRenderer(templates.NewLoader("")),
+		taskRepo, historyRepo, epicRepo, featureRepo, tempDir, wfSvc)
 
-	creator := taskcreation.NewCreator(repoDB, keygen, validator, renderer, taskRepo, historyRepo, epicRepo, featureRepo, tempDir, wfSvc)
+	svc := NewTaskService(taskRepo, NewEntityService(wfSvc), creator)
+	svc.SetEntityHistoryRepo(&mockEntityHistoryRecorder{})
+	return svc, taskRepo
+}
 
-	// Build TaskService with the real Creator (production wiring)
-	entitySvc := NewEntityService(wfSvc)
-	svc := NewTaskService(taskRepo, entitySvc, creator)
+func TestTaskService_CreateTask_CreatorSvcPath_PropagatesSize(t *testing.T) {
+	ctx := context.Background()
+	svc, taskRepo := setupCreatorSvcForTaskTest(t, "E97", "F01")
 
-	// Wire history recorder
-	historyRecorder := &mockEntityHistoryRecorder{}
-	svc.SetEntityHistoryRepo(historyRecorder)
-
-	// Create task via the creatorSvc path with a non-nil Size
 	size := 5
 	task, _, err := svc.CreateTask(ctx, CreateTaskInput{
-		EpicKey:    "E97",
-		FeatureKey: "F01",
-		Title:      "Sized task via creator path",
-		AgentType:  "developer",
-		Size:       &size,
+		EpicKey: "E97", FeatureKey: "F01", Title: "Sized task via creator path", AgentType: "developer", Size: &size,
 	})
-
 	require.NoError(t, err)
 	require.NotNil(t, task)
 	assert.Equal(t, "T-E97-F01-001", task.Key)
+	require.NotNil(t, task.Size)
+	assert.Equal(t, 5, *task.Size)
 
-	// Assert Size is propagated through the production creatorSvc path
-	require.NotNil(t, task.Size, "task.Size must not be nil — creatorSvc path must propagate input.Size")
-	assert.Equal(t, 5, *task.Size, "task.Size should equal the input Size value")
-
-	// Confirm the DB record also has the correct Size
 	persisted, err := taskRepo.GetByKey(ctx, "T-E97-F01-001")
 	require.NoError(t, err)
-	require.NotNil(t, persisted.Size, "persisted task.Size must not be nil")
-	assert.Equal(t, 5, *persisted.Size, "persisted task.Size should equal the input Size value")
+	require.NotNil(t, persisted.Size)
+	assert.Equal(t, 5, *persisted.Size)
 }
 
-// TestTaskService_CreateTask_CreatorSvcPath_CustomKey covers B063: `--key` on
-// `shark task create` was registered as a CLI flag but never read, and
-// services.CreateTaskInput had no CustomKey field, so the plumbing that
-// already existed in taskcreation.CreateTaskInput.CustomKey was unreachable.
-// This proves the supplied key is honored end-to-end through the production
-// creatorSvc path.
 func TestTaskService_CreateTask_CreatorSvcPath_CustomKey(t *testing.T) {
-	tempDir := t.TempDir()
-	dbPath := filepath.Join(tempDir, "test.db")
-	sqlDB, err := db.InitDB(dbPath)
-	require.NoError(t, err)
-	defer sqlDB.Close()
-
-	repoDB := repository.NewDB(sqlDB)
 	ctx := context.Background()
-
-	res, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E98', 'Custom Key Epic', 'active', 'medium')`)
-	require.NoError(t, err)
-	epicID, _ := res.LastInsertId()
-
-	_, err = sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES ('E98-F01', 'Custom Key Feature', 'active', ?, 'docs/plan/E98/E98-F01/feature.md')`, epicID)
-	require.NoError(t, err)
-
-	taskRepo := repository.NewTaskRepository(repoDB)
-	featureRepo := repository.NewFeatureRepository(repoDB)
-	epicRepo := repository.NewEpicRepository(repoDB)
-	historyRepo := repository.NewTaskHistoryRepository(repoDB) //nolint:staticcheck // Required by taskcreation.Creator constructor
-
-	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
-	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)
-	loader := templates.NewLoader("")
-	renderer := templates.NewRenderer(loader)
-	wfSvc := workflow.NewService(tempDir)
-
-	creator := taskcreation.NewCreator(repoDB, keygen, validator, renderer, taskRepo, historyRepo, epicRepo, featureRepo, tempDir, wfSvc)
-
-	entitySvc := NewEntityService(wfSvc)
-	svc := NewTaskService(taskRepo, entitySvc, creator)
-	svc.SetEntityHistoryRepo(&mockEntityHistoryRecorder{})
+	svc, taskRepo := setupCreatorSvcForTaskTest(t, "E98", "F01")
 
 	task, _, err := svc.CreateTask(ctx, CreateTaskInput{
-		EpicKey:    "E98",
-		FeatureKey: "F01",
-		Title:      "Custom key task",
-		AgentType:  "developer",
-		CustomKey:  "T-E98-F01-099",
+		EpicKey: "E98", FeatureKey: "F01", Title: "Custom key task", AgentType: "developer", CustomKey: "T-E98-F01-099",
 	})
-
 	require.NoError(t, err)
 	require.NotNil(t, task)
-	assert.Equal(t, "T-E98-F01-099", task.Key, "custom task key must be honored, not silently replaced with an auto-generated key")
+	assert.Equal(t, "T-E98-F01-099", task.Key)
 
 	persisted, err := taskRepo.GetByKey(ctx, "T-E98-F01-099")
 	require.NoError(t, err)
 	assert.Equal(t, "T-E98-F01-099", persisted.Key)
 }
 
-// TestTaskService_CreateTask_CreatorSvcPath_DuplicateCustomKey covers B063
-// AC-3: a duplicate custom task key must be rejected, with the next
-// available key suggested in the error so the caller can retry immediately.
 func TestTaskService_CreateTask_CreatorSvcPath_DuplicateCustomKey(t *testing.T) {
-	tempDir := t.TempDir()
-	dbPath := filepath.Join(tempDir, "test.db")
-	sqlDB, err := db.InitDB(dbPath)
-	require.NoError(t, err)
-	defer sqlDB.Close()
-
-	repoDB := repository.NewDB(sqlDB)
 	ctx := context.Background()
+	svc, _ := setupCreatorSvcForTaskTest(t, "E99", "F01")
 
-	res, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E99', 'Dup Key Epic', 'active', 'medium')`)
-	require.NoError(t, err)
-	epicID, _ := res.LastInsertId()
-
-	_, err = sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES ('E99-F01', 'Dup Key Feature', 'active', ?, 'docs/plan/E99/E99-F01/feature.md')`, epicID)
-	require.NoError(t, err)
-
-	taskRepo := repository.NewTaskRepository(repoDB)
-	featureRepo := repository.NewFeatureRepository(repoDB)
-	epicRepo := repository.NewEpicRepository(repoDB)
-	historyRepo := repository.NewTaskHistoryRepository(repoDB) //nolint:staticcheck // Required by taskcreation.Creator constructor
-
-	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
-	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)
-	loader := templates.NewLoader("")
-	renderer := templates.NewRenderer(loader)
-	wfSvc := workflow.NewService(tempDir)
-
-	creator := taskcreation.NewCreator(repoDB, keygen, validator, renderer, taskRepo, historyRepo, epicRepo, featureRepo, tempDir, wfSvc)
-
-	entitySvc := NewEntityService(wfSvc)
-	svc := NewTaskService(taskRepo, entitySvc, creator)
-	svc.SetEntityHistoryRepo(&mockEntityHistoryRecorder{})
-
-	// First task takes T-E99-F01-001 via auto-generation.
 	first, _, err := svc.CreateTask(ctx, CreateTaskInput{
-		EpicKey:    "E99",
-		FeatureKey: "F01",
-		Title:      "First task",
-		AgentType:  "developer",
+		EpicKey: "E99", FeatureKey: "F01", Title: "First task", AgentType: "developer",
 	})
 	require.NoError(t, err)
 	require.Equal(t, "T-E99-F01-001", first.Key)
 
-	// Second create request tries to claim the same key explicitly.
 	_, _, err = svc.CreateTask(ctx, CreateTaskInput{
-		EpicKey:    "E99",
-		FeatureKey: "F01",
-		Title:      "Duplicate key task",
-		AgentType:  "developer",
-		CustomKey:  "T-E99-F01-001",
+		EpicKey: "E99", FeatureKey: "F01", Title: "Duplicate key task", AgentType: "developer", CustomKey: "T-E99-F01-001",
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already exists")

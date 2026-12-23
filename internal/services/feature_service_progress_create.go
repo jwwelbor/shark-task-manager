@@ -189,9 +189,6 @@ func (s *FeatureService) CreateFeature(ctx context.Context, input CreateFeatureI
 		return nil, err
 	}
 
-	if s.aggregateCoordinator == nil {
-		s.maybeReopenParentEpic(ctx, epic, feature.Key)
-	}
 	return feature, nil
 }
 
@@ -312,30 +309,6 @@ func (s *FeatureService) persistNewFeature(ctx context.Context, feature *models.
 		return fmt.Errorf("failed to create feature %s: %w", featureKey, err)
 	}
 	return nil
-}
-
-// maybeReopenParentEpic checks if the parent epic is in a terminal status
-// and reopens it using the cascade helper (history-based target resolution).
-// When cascade deps are not wired (e.g., tests without full wiring), this is
-// a no-op — the cascade helper guards itself via cascadeEnabled.
-//
-// Best-effort: errors are logged via slog.Warn, never propagated to the caller.
-//
-// Parameters:
-//   - ctx: context for cancellation
-//   - epic: the parent epic model (already retrieved during feature creation)
-//   - featureKey: key of the newly created feature (for audit logging)
-func (s *FeatureService) maybeReopenParentEpic(ctx context.Context, epic *models.Epic, featureKey string) {
-	if !s.cascadeEnabled() {
-		return
-	}
-	cascadeParentReopens(ctx, s.cascadeDepsBundle(), cascadeTrigger{
-		triggerKey:  featureKey,
-		triggerKind: "creation",
-		triggerType: models.EntityTypeFeature,
-		startLeg:    cascadeLegEpic,
-		epicID:      epic.ID,
-	})
 }
 
 // UpdateFeature updates fields on an existing feature.

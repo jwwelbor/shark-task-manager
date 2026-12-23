@@ -132,26 +132,6 @@ func (c *AggregateMutationCoordinator) refreshDependencyEpic(ctx context.Context
 	return beforeStatus != after.Status, nil
 }
 
-func (s *TaskService) refreshLegacyTaskDependents(ctx context.Context, root *models.Task, changes []models.TaskDependencyChange) {
-	seen := map[int64]bool{}
-	if root != nil {
-		seen[root.FeatureID] = true
-	}
-	for _, change := range changes {
-		if seen[change.FeatureID] {
-			continue
-		}
-		seen[change.FeatureID] = true
-		s.recalculateFeatureProgress(ctx, change.FeatureID)
-		if change.Kind == models.TaskDependencyBlocked && s.cascadeEnabled() {
-			cascadeParentReopens(ctx, s.cascadeDepsBundle(), cascadeTrigger{
-				triggerKey: change.TaskKey, triggerKind: "regression", triggerType: models.EntityTypeTask,
-				startLeg: cascadeLegFeature, featureID: change.FeatureID,
-			})
-		}
-	}
-}
-
 func (s *TaskService) indexTaskDependencyChanges(ctx context.Context, rootID int64, changes []models.TaskDependencyChange, aggregates []taskAggregateIndexChange) {
 	items := append([]taskAggregateIndexChange(nil), aggregates...)
 	for _, change := range changes {

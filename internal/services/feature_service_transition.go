@@ -197,21 +197,6 @@ func (s *FeatureService) applyFeatureTransitionPostHooks(ctx context.Context, fe
 			result.ChildCount = len(tasks)
 		}
 	}
-
-	// Cascade post-hook: reopen terminal epic when a feature regresses from
-	// a terminal status to a non-terminal status (AC-02 / REQ-F-001).
-	if s.aggregateCoordinator == nil && s.cascadeEnabled() {
-		featureWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature)
-		if featureWf.IsTerminalStatus(result.FromStatus) && !featureWf.IsTerminalStatus(result.ToStatus) {
-			cascadeParentReopens(ctx, s.cascadeDepsBundle(), cascadeTrigger{
-				triggerKey:  featureKey,
-				triggerKind: "regression",
-				triggerType: models.EntityTypeFeature,
-				startLeg:    cascadeLegEpic,
-				featureID:   result.EntityID,
-			})
-		}
-	}
 }
 
 func (s *FeatureService) transitionFeatureWithAggregates(ctx context.Context, featureKey, targetStatus string, opts TransitionOptions, rework *reviewReworkTransitionRequest) (*TransitionResult, error) {

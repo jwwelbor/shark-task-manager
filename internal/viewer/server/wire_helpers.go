@@ -159,12 +159,8 @@ func (d *wireDeps) wireFeature(c *ServiceContainer) {
 	featureService.SetSearchIndexer(d.searchRepo)
 	featureService.SetAggregateMutationCoordinator(d.aggregateCoordinator)
 
-	// Wire FeatureService into TaskService for auto-reopen behavior
+	// Wire FeatureService into TaskService for auto-reopen compatibility
 	c.TaskService.SetFeatureService(featureService)
-
-	// Wire cascade reopen dependencies
-	c.TaskService.SetCascadeDeps(d.db, d.featureRepo, d.epicRepo, d.entityHistoryRepo, d.entityHistoryRepo)
-	featureService.SetCascadeDeps(d.db, d.epicRepo, d.entityHistoryRepo, d.entityHistoryRepo)
 	c.FeatureService = featureService
 }
 

@@ -52,9 +52,6 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (*m
 	if err := s.attachTaskTagsAndIndex(ctx, task.ID, input.Tags); err != nil {
 		return nil, false, recordSpanError(span, err)
 	}
-	if s.aggregateCoordinator == nil {
-		s.maybeReopenParentFeature(ctx, input.FeatureKey, task.Key)
-	}
 	return task, linked, nil
 }
 
