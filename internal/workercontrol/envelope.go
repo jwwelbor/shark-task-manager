@@ -31,31 +31,28 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/jwwelbor/shark-task-manager/internal/envelopeguards"
 )
 
-// Bounds. Reused verbatim from internal/gateresult so the outer envelope and
-// the nested GateResult payload share one set of bounds rather than each
-// defining its own (architecture.md I-02: "These constants live in one
-// GateResult model package"); this package does not import
-// internal/gateresult (see the package doc's scope boundaries), so the
-// values are restated here instead of aliased.
+// Bounds shared with internal/models and internal/gateresult through
+// internal/envelopeguards so the outer envelope and nested payloads share one
+// source of truth.
 const (
 	// SummaryMaxBytes bounds EvidenceRef.Summary.
-	SummaryMaxBytes = 1000
+	SummaryMaxBytes = envelopeguards.SummaryMaxBytes
 	// PointerMaxBytes bounds EvidenceRef.Pointer and Command/WorkingDirectory.
-	PointerMaxBytes = 2048
+	PointerMaxBytes = envelopeguards.PointerMaxBytes
 	// IdentityMaxBytes bounds short identity fields (Kind, RecommendedOutcome,
 	// EvidenceRef.Kind, Question.Category).
-	IdentityMaxBytes = 256
+	IdentityMaxBytes = envelopeguards.IdentityMaxBytes
 	// MaxEvidenceItems bounds the evidence[] collection.
-	MaxEvidenceItems = 100
+	MaxEvidenceItems = envelopeguards.MaxCollectionItems
 	// MaxEnvelopeBytes bounds the entire envelope (including any nested
 	// gate_result payload) before it is even parsed.
-	MaxEnvelopeBytes = 256 * 1024
+	MaxEnvelopeBytes = envelopeguards.MaxPayloadBytes
 	// OpaqueJSONMaxBytes bounds each of EvidenceRef's runner-native raw JSON
 	// fields (Counts, ExpectedSkips, UnexpectedSkips) — these are
 	// deliberately shapeless (architecture.md: "runner-native counts"), so
@@ -136,37 +133,47 @@ type EvidenceRef struct {
 
 func (e EvidenceRef) validate(index int) error {
 	prefix := fmt.Sprintf("evidence[%d]", index)
+	if err := e.validateTextFields(prefix); err != nil {
+		return err
+	}
+	return e.validateOpaqueFields(prefix)
+}
+
+func (e EvidenceRef) validateTextFields(prefix string) error {
 	if err := boundedText(prefix+".kind", e.Kind, 1, IdentityMaxBytes); err != nil {
 		return err
 	}
 	if err := boundedText(prefix+".pointer", e.Pointer, 1, PointerMaxBytes); err != nil {
 		return err
 	}
-	if e.Summary != "" {
-		if err := boundedText(prefix+".summary", e.Summary, 1, SummaryMaxBytes); err != nil {
+	optional := []struct {
+		suffix string
+		value  string
+		max    int
+	}{
+		{".summary", e.Summary, SummaryMaxBytes},
+		{".command", e.Command, PointerMaxBytes},
+		{".working_directory", e.WorkingDirectory, PointerMaxBytes},
+	}
+	for _, field := range optional {
+		if field.value == "" {
+			continue
+		}
+		if err := boundedText(prefix+field.suffix, field.value, 1, field.max); err != nil {
 			return err
 		}
 	}
-	if e.Command != "" {
-		if err := boundedText(prefix+".command", e.Command, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
-	if e.WorkingDirectory != "" {
-		if err := boundedText(prefix+".working_directory", e.WorkingDirectory, 1, PointerMaxBytes); err != nil {
-			return err
-		}
-	}
+	return nil
+}
+
+func (e EvidenceRef) validateOpaqueFields(prefix string) error {
 	if err := validateOpaqueJSON(prefix+".counts", e.Counts); err != nil {
 		return err
 	}
 	if err := validateOpaqueJSON(prefix+".expected_skips", e.ExpectedSkips); err != nil {
 		return err
 	}
-	if err := validateOpaqueJSON(prefix+".unexpected_skips", e.UnexpectedSkips); err != nil {
-		return err
-	}
-	return nil
+	return validateOpaqueJSON(prefix+".unexpected_skips", e.UnexpectedSkips)
 }
 
 // Envelope is the canonical worker-control envelope. Only the fields
@@ -242,90 +249,12 @@ func (e *Envelope) Validate() error {
 	return e.validateEvidence()
 }
 
-// rejectDuplicateKeys walks the raw JSON token stream and rejects a document
-// that repeats a key within the same JSON object, at any nesting depth.
-// encoding/json.Unmarshal silently accepts a duplicate key (the last value
-// wins), which would let a hostile or malformed second value for, say,
-// recommended_outcome or a nested evidence entry slip past every field-level
-// check in this package undetected — the same class of defect
-// internal/gateresult.rejectDuplicateKeys closes for the nested gate_result
-// payload (T-E34-F05-001). internal/gateresult's implementation is
-// unexported, so this is a local, deliberately identical port rather than an
-// import (T-E34-F05-004 UAT rework, CRITICAL finding sibling #3) — this
-// package's own doc comment already commits to restating gateresult's shared
-// constants rather than importing it, for the same package-boundary reason.
+// rejectDuplicateKeys walks the raw JSON token stream via envelopeguards
+// and rejects a document that repeats a key within the same JSON object, at
+// any nesting depth.
 func rejectDuplicateKeys(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	tok, err := dec.Token()
-	if err != nil {
-		// Malformed JSON is reported by the typed decode that follows.
-		return nil
-	}
-	return walkDuplicateKeys(dec, tok)
-}
-
-// walkDuplicateKeys checks tok (already read from dec) and, if it opens an
-// object or array, recurses into dec to check every nested value as well.
-// Any decode error encountered while walking is deliberately swallowed: the
-// typed decode that runs after this pass is the single source of truth for
-// shape/malformed-JSON errors, so this pass only ever reports duplicate keys.
-func walkDuplicateKeys(dec *json.Decoder, tok json.Token) error {
-	delim, ok := tok.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		return walkDuplicateKeysObject(dec)
-	case '[':
-		return walkDuplicateKeysArray(dec)
-	default:
-		return nil
-	}
-}
-
-func walkDuplicateKeysObject(dec *json.Decoder) error {
-	seen := make(map[string]struct{})
-	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		key, ok := keyTok.(string)
-		if !ok {
-			return nil
-		}
-		if _, exists := seen[key]; exists {
-			return newValidationError(key, ErrorClassDuplicate, "must not appear more than once in the same JSON object")
-		}
-		seen[key] = struct{}{}
-
-		valTok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		if err := walkDuplicateKeys(dec, valTok); err != nil {
-			return err
-		}
-	}
-	if _, err := dec.Token(); err != nil { // consume closing '}'
-		return nil
-	}
-	return nil
-}
-
-func walkDuplicateKeysArray(dec *json.Decoder) error {
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		if err := walkDuplicateKeys(dec, tok); err != nil {
-			return err
-		}
-	}
-	if _, err := dec.Token(); err != nil { // consume closing ']'
-		return nil
+	if key, dup := envelopeguards.FindDuplicateJSONKey(data); dup {
+		return newValidationError(key, ErrorClassDuplicate, "must not appear more than once in the same JSON object")
 	}
 	return nil
 }
@@ -348,51 +277,23 @@ func unknownFieldName(err error) (string, bool) {
 	return rest[:end], true
 }
 
-// credentialLabelPatterns and forbiddenSubstrings mirror
-// internal/models/question.go's ValidateQuestionBoundedText marker set
-// exactly (REQ-NF-001: "Reuse the Question model's bounded-text and
-// forbidden-marker approach"), matching internal/gateresult/text.go's own
-// local reimplementation for the same reason: this package classifies the
-// failure into its own ErrorClass taxonomy instead of parsing another
-// package's error string.
-var credentialLabelPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)password\s*=`),
-	regexp.MustCompile(`(?i)authorization\s*:`),
-	regexp.MustCompile(`(?i)bearer(?:\s|:)`),
-}
-
-var forbiddenSubstrings = []string{"api_key", "system prompt", "user prompt", "assistant:"}
-
 func containsForbiddenContent(value string) bool {
-	for _, pattern := range credentialLabelPatterns {
-		if pattern.MatchString(value) {
-			return true
-		}
-	}
-	lower := strings.ToLower(value)
-	for _, marker := range forbiddenSubstrings {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
+	return envelopeguards.ContainsForbiddenContent(value)
 }
 
 func boundedText(field, value string, minBytes, maxBytes int) error {
-	trimmed := strings.TrimSpace(value)
-	if trimmed != value {
+	switch envelopeguards.CheckBoundedText(value, minBytes, maxBytes) {
+	case envelopeguards.BoundedTextNotTrimmed:
 		return newValidationError(field, ErrorClassBounds, "must be trimmed")
-	}
-	if !utf8.ValidString(value) {
+	case envelopeguards.BoundedTextInvalidUTF8:
 		return newValidationError(field, ErrorClassBounds, "must be valid UTF-8")
-	}
-	if n := len(value); n < minBytes || n > maxBytes {
+	case envelopeguards.BoundedTextOutOfBounds:
 		return newValidationError(field, ErrorClassBounds, "must contain "+strconv.Itoa(minBytes)+" through "+strconv.Itoa(maxBytes)+" UTF-8 bytes")
-	}
-	if containsForbiddenContent(value) {
+	case envelopeguards.BoundedTextForbidden:
 		return newValidationError(field, ErrorClassForbiddenContent, "must not contain credential, rendered prompt, or transcript material")
+	default:
+		return nil
 	}
-	return nil
 }
 
 // validateOpaqueJSON bounds and forbidden-content-checks one of EvidenceRef's
