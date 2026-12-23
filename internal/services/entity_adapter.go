@@ -55,7 +55,7 @@ type entityContextDataRepo interface {
 // either does or doesn't implement, not as separate hand-written adapters.
 //
 // Entities whose typed repository doesn't fit this shape at all (task's
-// UpdateStatus additionally threads agent/notes and task_history side
+// UpdateStatus additionally threads agent/notes and entity_history side
 // effects) embed entityAdapter and override the divergent method instead
 // of instantiating it directly; see task_repo_adapter.go.
 type entityAdapter[PT models.Entity, S ~string] struct {

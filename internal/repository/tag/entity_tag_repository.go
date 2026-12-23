@@ -10,6 +10,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoutil"
 )
 
@@ -53,7 +54,7 @@ func (r *EntityTagRepository) Attach(ctx context.Context, entityType models.Enti
 	`
 
 	if _, err := r.db.ExecContext(ctx, query, entityType, entityID, tagID); err != nil {
-		return fmt.Errorf("attach tag %d to %s/%d: %w", tagID, entityType, entityID, err)
+		return fmt.Errorf("attach tag %d to %s/%d: %w: %w", tagID, entityType, entityID, repoerr.ErrDatabaseFailure, err)
 	}
 	return nil
 }
@@ -78,7 +79,7 @@ func (r *EntityTagRepository) Detach(ctx context.Context, entityType models.Enti
 	`
 
 	if _, err := r.db.ExecContext(ctx, query, entityType, entityID, tagID); err != nil {
-		return fmt.Errorf("detach tag %d from %s/%d: %w", tagID, entityType, entityID, err)
+		return fmt.Errorf("detach tag %d from %s/%d: %w: %w", tagID, entityType, entityID, repoerr.ErrDatabaseFailure, err)
 	}
 	return nil
 }
@@ -170,7 +171,7 @@ func (r *EntityTagRepository) CountByTag(ctx context.Context, tagID int64) (_ in
 
 	var count int64
 	if err := r.db.QueryRowContext(ctx, query, tagID).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count by tag %d: %w", tagID, err)
+		return 0, fmt.Errorf("count by tag %d: %w: %w", tagID, repoerr.ErrDatabaseFailure, err)
 	}
 	return count, nil
 }
@@ -201,6 +202,29 @@ func (r *EntityTagRepository) FilterEntityIDs(ctx context.Context, entityType mo
 		))
 	defer func() { repoutil.RecordSpanError(span, retErr); span.End() }()
 
+	query, args := buildFilterEntityIDsQuery(entityType, tagIDs)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("filter entity IDs for entity_type %q: %w: %w", entityType, repoerr.ErrDatabaseFailure, err)
+	}
+	defer rows.Close()
+
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan entity_id in FilterEntityIDs: %w: %w", repoerr.ErrDatabaseFailure, err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate FilterEntityIDs results: %w: %w", repoerr.ErrDatabaseFailure, err)
+	}
+	return ids, nil
+}
+
+func buildFilterEntityIDsQuery(entityType models.EntityType, tagIDs []int64) (string, []interface{}) {
 	var (
 		sb   strings.Builder
 		args []interface{}
@@ -215,46 +239,28 @@ func (r *EntityTagRepository) FilterEntityIDs(ctx context.Context, entityType mo
 			WHERE et.entity_type = ? AND et.tag_id = ?
 			ORDER BY et.entity_id ASC
 		`)
-		args = append(args, entityType, tagIDs[0])
-	} else {
-		// N>1: anchor on the first tag, then one EXISTS per additional tag.
-		sb.WriteString(`
+		return sb.String(), append(args, entityType, tagIDs[0])
+	}
+
+	// N>1: anchor on the first tag, then one EXISTS per additional tag.
+	sb.WriteString(`
 			SELECT DISTINCT et0.entity_id
 			FROM entity_tags et0
 			WHERE et0.entity_type = ? AND et0.tag_id = ?
 		`)
-		args = append(args, entityType, tagIDs[0])
+	args = append(args, entityType, tagIDs[0])
 
-		for i, tagID := range tagIDs[1:] {
-			alias := fmt.Sprintf("et%d", i+1)
-			sb.WriteString(fmt.Sprintf(`
+	for i, tagID := range tagIDs[1:] {
+		alias := fmt.Sprintf("et%d", i+1)
+		sb.WriteString(fmt.Sprintf(`
 			AND EXISTS (
 				SELECT 1 FROM entity_tags %s
 				WHERE %s.entity_type = ? AND %s.entity_id = et0.entity_id AND %s.tag_id = ?
 			)`, alias, alias, alias, alias))
-			args = append(args, entityType, tagID)
-		}
-		sb.WriteString("\n\t\t\tORDER BY et0.entity_id ASC")
+		args = append(args, entityType, tagID)
 	}
-
-	rows, err := r.db.QueryContext(ctx, sb.String(), args...)
-	if err != nil {
-		return nil, fmt.Errorf("filter entity IDs for entity_type %q: %w", entityType, err)
-	}
-	defer rows.Close()
-
-	ids := make([]int64, 0)
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan entity_id in FilterEntityIDs: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate FilterEntityIDs results: %w", err)
-	}
-	return ids, nil
+	sb.WriteString("\n\t\t\tORDER BY et0.entity_id ASC")
+	return sb.String(), args
 }
 
 // ListTagNamesByEntities returns (entity_id, tag_name) rows for every
@@ -297,7 +303,7 @@ func (r *EntityTagRepository) ListTagNamesByEntities(ctx context.Context, entity
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list tag names for entity_type %q: %w", entityType, err)
+		return nil, fmt.Errorf("list tag names for entity_type %q: %w: %w", entityType, repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -305,12 +311,12 @@ func (r *EntityTagRepository) ListTagNamesByEntities(ctx context.Context, entity
 	for rows.Next() {
 		var row EntityIDTagName
 		if err := rows.Scan(&row.EntityID, &row.TagName); err != nil {
-			return nil, fmt.Errorf("scan EntityIDTagName row: %w", err)
+			return nil, fmt.Errorf("scan EntityIDTagName row: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		result = append(result, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate ListTagNamesByEntities results: %w", err)
+		return nil, fmt.Errorf("iterate ListTagNamesByEntities results: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	return result, nil
 }
@@ -320,7 +326,7 @@ func (r *EntityTagRepository) ListTagNamesByEntities(ctx context.Context, entity
 func (r *EntityTagRepository) queryLinks(ctx context.Context, query string, args ...interface{}) ([]*models.EntityTagLink, error) {
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query entity_tags: %w", err)
+		return nil, fmt.Errorf("query entity_tags: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -328,12 +334,12 @@ func (r *EntityTagRepository) queryLinks(ctx context.Context, query string, args
 	for rows.Next() {
 		l := &models.EntityTagLink{}
 		if err := rows.Scan(&l.ID, &l.EntityType, &l.EntityID, &l.TagID, &l.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan entity_tag link: %w", err)
+			return nil, fmt.Errorf("scan entity_tag link: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		links = append(links, l)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate entity_tags: %w", err)
+		return nil, fmt.Errorf("iterate entity_tags: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	return links, nil
 }

@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoutil"
 )
 
@@ -143,11 +144,11 @@ func createRejectionNoteWithExec(
 	`
 	result, err := exec.ExecContext(ctx, query, note.EntityType, note.EntityID, note.NoteType, note.Content, note.CreatedBy, note.Metadata)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create rejection note: failed to insert into database: %w", err)
+		return nil, fmt.Errorf("failed to create rejection note: failed to insert into database: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	id, err := result.LastInsertId()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create rejection note: failed to get last insert id: %w", err)
+		return nil, fmt.Errorf("failed to create rejection note: failed to get last insert id: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	note.ID = id
 	return note, nil
@@ -167,7 +168,7 @@ func (r *EntityNoteRepository) GetRejectionHistory(ctx context.Context, entityTy
 	`
 	rows, err := r.db.QueryContext(ctx, query, entityType, entityID, models.NoteTypeRejection)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query rejection history: %w", err)
+		return nil, fmt.Errorf("failed to query rejection history: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -180,7 +181,7 @@ func (r *EntityNoteRepository) GetRejectionHistory(ctx context.Context, entityTy
 		entries = append(entries, entry)
 	}
 	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating rejection history: %w", err)
+		return nil, fmt.Errorf("error iterating rejection history: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	if entries == nil {
 		entries = make([]*RejectionHistoryEntry, 0)
@@ -193,7 +194,7 @@ func scanRejectionHistoryRow(rows *sql.Rows) (*RejectionHistoryEntry, error) {
 	var createdAt, content string
 	var createdBy, metadataStr *string
 	if err := rows.Scan(&id, &createdAt, &content, &createdBy, &metadataStr); err != nil {
-		return nil, fmt.Errorf("failed to scan rejection history: %w", err)
+		return nil, fmt.Errorf("failed to scan rejection history: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	var metadata RejectionNoteMetadata
 	if metadataStr != nil && *metadataStr != "" {

@@ -16,68 +16,41 @@ func TestCompleteWorkflow(t *testing.T) {
 	taskRepo := NewTaskRepository(db)
 
 	test.SeedTestData()
-	task, err := taskRepo.GetByKey(ctx, "T-E99-F99-002") // Todo task
-	if err != nil {
-		t.Fatalf("Failed to get test task: %v", err)
-	}
-
 	// Reset task to todo status in case a previous test modified it
-	_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("todo"), task.ID)
+	task := mustGetResetTask(t, ctx, database, taskRepo, "T-E99-F99-002", models.TaskStatus("todo"))
 
 	agent := "workflow-test-agent"
 
 	// Workflow: todo -> in_progress -> ready_for_review -> completed
 
 	// Step 1: Start task
-	err = taskRepo.UpdateStatus(ctx, task.ID, models.TaskStatus("in_progress"), &agent, nil)
-	if err != nil {
+	if err := taskRepo.UpdateStatus(ctx, task.ID, models.TaskStatus("in_progress"), &agent, nil); err != nil {
 		t.Fatalf("Failed to start task: %v", err)
 	}
-
-	updatedTask, _ := taskRepo.GetByID(ctx, task.ID)
-	if updatedTask.Status != models.TaskStatus("in_progress") {
-		t.Errorf("Expected status in_progress, got %s", updatedTask.Status)
-	}
+	updatedTask := assertTaskStatusEquals(t, ctx, taskRepo, task.ID, models.TaskStatus("in_progress"))
 	if !updatedTask.StartedAt.Valid {
 		t.Error("Expected started_at to be set")
 	}
 
 	// Step 2: Complete task
 	notes := "Implementation finished"
-	err = taskRepo.UpdateStatus(ctx, task.ID, models.TaskStatus("ready_for_review"), &agent, &notes)
-	if err != nil {
+	if err := taskRepo.UpdateStatus(ctx, task.ID, models.TaskStatus("ready_for_review"), &agent, &notes); err != nil {
 		t.Fatalf("Failed to complete task: %v", err)
 	}
-
-	updatedTask, _ = taskRepo.GetByID(ctx, task.ID)
-	if updatedTask.Status != models.TaskStatus("ready_for_review") {
-		t.Errorf("Expected status ready_for_review, got %s", updatedTask.Status)
-	}
+	assertTaskStatusEquals(t, ctx, taskRepo, task.ID, models.TaskStatus("ready_for_review"))
 
 	// Step 3: Approve task
 	approvalNotes := "LGTM"
-	err = taskRepo.UpdateStatus(ctx, task.ID, models.TaskStatus("completed"), &agent, &approvalNotes)
-	if err != nil {
+	if err := taskRepo.UpdateStatus(ctx, task.ID, models.TaskStatus("completed"), &agent, &approvalNotes); err != nil {
 		t.Fatalf("Failed to approve task: %v", err)
 	}
-
-	updatedTask, _ = taskRepo.GetByID(ctx, task.ID)
-	if updatedTask.Status != models.TaskStatus("completed") {
-		t.Errorf("Expected status completed, got %s", updatedTask.Status)
-	}
+	updatedTask = assertTaskStatusEquals(t, ctx, taskRepo, task.ID, models.TaskStatus("completed"))
 	if !updatedTask.CompletedAt.Valid {
 		t.Error("Expected completed_at to be set")
 	}
 
 	// Verify history records were created (3 transitions)
-	var historyCount int
-	err = database.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_history WHERE task_id = ?", task.ID).Scan(&historyCount)
-	if err != nil {
-		t.Fatalf("Failed to query history: %v", err)
-	}
-	if historyCount < 3 {
-		t.Errorf("Expected at least 3 history records, got %d", historyCount)
-	}
+	assertTaskHistoryMinCount(t, ctx, database, task.ID, 3)
 }
 
 // TestBlockUnblockWorkflow tests blocking and unblocking

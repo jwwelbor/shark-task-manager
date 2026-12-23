@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"strings"
 
 	_ "github.com/tursodatabase/libsql-client-go/libsql"
@@ -23,13 +24,15 @@ func NewTursoDriver() *TursoDriver {
 func (t *TursoDriver) Connect(ctx context.Context, dsn string) error {
 	db, err := sql.Open("libsql", dsn)
 	if err != nil {
-		return err
+		return RedactAuthTokenInError(err)
 	}
+
+	configureTursoConnectionPool(db)
 
 	// Test the connection
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
-		return err
+		return RedactAuthTokenInError(err)
 	}
 
 	t.db = db
@@ -115,14 +118,15 @@ func (t *TursoDriver) GetSQLDB() (*sql.DB, error) {
 // Example: BuildTursoConnectionString("libsql://db.turso.io", "token")
 //
 //	returns "libsql://db.turso.io?authToken=token"
-func BuildTursoConnectionString(url, authToken string) string {
+func BuildTursoConnectionString(rawURL, authToken string) string {
 	if authToken == "" {
-		return url
+		return rawURL
 	}
 
+	escaped := url.QueryEscape(authToken)
 	// Check if URL already has query parameters
-	if strings.Contains(url, "?") {
-		return url + "&authToken=" + authToken
+	if strings.Contains(rawURL, "?") {
+		return rawURL + "&authToken=" + escaped
 	}
-	return url + "?authToken=" + authToken
+	return rawURL + "?authToken=" + escaped
 }

@@ -33,18 +33,21 @@ type EntityHistoryOpts struct {
 	UseAsRejection bool   // if true and Reason != "", stores Reason in RejectionReason instead of Notes
 }
 
-// recordEntityHistory records a status transition to the entity_history table.
+// recordEntityHistory records a status transition to the entity_history table
+// and returns the inserted row ID (or 0 if repo is nil or the insert fails).
 // Non-blocking: errors are logged but not propagated.
 // All four services (EntityService, BugService, ChangeCardService, TaskService) use this
 // shared helper to avoid duplicated history-recording logic.
-func recordEntityHistory(ctx context.Context, repo EntityHistoryRecorder, entityType models.EntityType, entityID int64, fromStatus, toStatus string, force bool, opts EntityHistoryOpts) {
+func recordEntityHistory(ctx context.Context, repo EntityHistoryRecorder, entityType models.EntityType, entityID int64, fromStatus, toStatus string, force bool, opts EntityHistoryOpts) int64 {
 	if repo == nil {
-		return
+		return 0
 	}
 	history := newEntityHistory(entityType, entityID, fromStatus, toStatus, force, opts)
 	if err := repo.Create(ctx, history); err != nil {
 		slog.Warn("failed to record entity history", "entity_type", entityType, "error", err)
+		return 0
 	}
+	return history.ID
 }
 
 func newEntityHistory(entityType models.EntityType, entityID int64, fromStatus, toStatus string, force bool, opts EntityHistoryOpts) *models.EntityHistory {

@@ -111,22 +111,26 @@ func runCloudStatus(cmd *cobra.Command, args []string) error {
 	repoDb, connErr := cli.GetDB(cmd.Context())
 	if connErr != nil {
 		status.ConnectionStatus = "failed"
-		status.ConnectionError = connErr.Error()
+		status.ConnectionError = db.RedactDatabaseURL(connErr.Error())
 	} else {
 		status.ConnectionStatus = "success"
 		// Quick test query to verify connection really works
 		if err := repoDb.Ping(); err != nil {
 			status.ConnectionStatus = "failed"
-			status.ConnectionError = fmt.Sprintf("connection established but ping failed: %v", err)
+			status.ConnectionError = db.RedactDatabaseURL(fmt.Sprintf("connection established but ping failed: %v", err))
 		}
 	}
+	status.URL = db.RedactDatabaseURL(status.URL)
 
 	// Output in JSON if requested
 	if cli.GlobalConfig.JSON {
 		return cli.OutputJSON(status)
 	}
+	printCloudStatus(status)
+	return nil
+}
 
-	// Pretty output
+func printCloudStatus(status *CloudStatus) {
 	cli.Info("Cloud Database Status")
 	cli.Info("━━━━━━━━━━━━━━━━━━━━")
 	cli.Info("")
@@ -151,62 +155,67 @@ func runCloudStatus(cmd *cobra.Command, args []string) error {
 		cli.Info("  shark cloud init --url=<turso-url> --auth-token=<token>")
 	}
 
-	// Show connection test results
 	cli.Info("")
 	cli.Info("Connection Test:")
 	if status.ConnectionStatus == "success" {
 		cli.Success("✓ Database connection successful")
-	} else {
-		cli.Error("✗ Database connection failed")
-		if status.ConnectionError != "" {
-			cli.Error(fmt.Sprintf("  Error: %s", status.ConnectionError))
-		}
-		cli.Info("")
-		cli.Info("Troubleshooting tips:")
-		if status.IsCloudConfigured {
-			cli.Info("  • Verify your auth token is valid: turso db tokens list")
-			cli.Info("  • Check token file exists: cat %s", status.AuthTokenFile)
-			cli.Info("  • Test with turso CLI: turso db shell <database-name>")
-			cli.Info("  • Generate new token: turso db tokens create <database-name>")
-		} else {
-			cli.Info("  • Run: shark init --non-interactive")
-			cli.Info("  • Check database file exists: ls -lh shark-tasks.db")
-		}
+		return
 	}
-
-	return nil
+	cli.Error("✗ Database connection failed")
+	if status.ConnectionError != "" {
+		cli.Error("  Error: " + status.ConnectionError)
+	}
+	cli.Info("")
+	cli.Info("Troubleshooting tips:")
+	if status.IsCloudConfigured {
+		cli.Info("  • Verify your auth token is valid: turso db tokens list")
+		cli.Info("  • Check token file exists: cat %s", status.AuthTokenFile)
+		cli.Info("  • Test with turso CLI: turso db shell <database-name>")
+		cli.Info("  • Generate new token: turso db tokens create <database-name>")
+	} else {
+		cli.Info("  • Run: shark init --non-interactive")
+		cli.Info("  • Check database file exists: ls -lh shark-tasks.db")
+	}
 }
 
-func runCloudInit(cmd *cobra.Command, args []string) error {
-	// Validate URL if provided
+func validateCloudInitURL() error {
 	if cloudURL != "" {
 		if err := validateTursoURL(cloudURL); err != nil {
 			return fmt.Errorf("invalid URL: %w", err)
 		}
-	} else if cloudNonInteractive {
-		return fmt.Errorf("--url is required in non-interactive mode")
-	} else {
-		return fmt.Errorf("interactive mode not yet implemented; use --url flag")
+		return nil
 	}
+	if cloudNonInteractive {
+		return fmt.Errorf("--url is required in non-interactive mode")
+	}
+	return fmt.Errorf("interactive mode not yet implemented; use --url flag")
+}
 
-	// Resolve auth token
+func resolveCloudInitToken() (string, error) {
 	authToken, err := resolveAuthToken(cloudAuthToken)
 	if err != nil {
-		return fmt.Errorf("failed to resolve auth token: %w", err)
+		return "", fmt.Errorf("failed to resolve auth token: %w", err)
 	}
-
-	// If no token resolved, check auth file
 	if authToken == "" && cloudAuthFile != "" {
 		token, err := db.LoadAuthToken(cloudAuthFile)
 		if err != nil {
-			return fmt.Errorf("failed to load auth token from file: %w", err)
+			return "", fmt.Errorf("failed to load auth token from file: %w", err)
 		}
 		authToken = token
 	}
-
-	// Validate we have an auth token (required for Turso)
 	if authToken == "" && cloudNonInteractive {
-		return fmt.Errorf("auth token required: provide --auth-token, --auth-file, or set TURSO_AUTH_TOKEN environment variable")
+		return "", fmt.Errorf("auth token required: provide --auth-token, --auth-file, or set TURSO_AUTH_TOKEN environment variable")
+	}
+	return authToken, nil
+}
+
+func runCloudInit(cmd *cobra.Command, args []string) error {
+	if err := validateCloudInitURL(); err != nil {
+		return err
+	}
+	authToken, err := resolveCloudInitToken()
+	if err != nil {
+		return err
 	}
 
 	// Get project root and config path
@@ -223,7 +232,7 @@ func runCloudInit(cmd *cobra.Command, args []string) error {
 
 	cli.Success("Cloud database configured successfully")
 	cli.Info("Backend: turso")
-	cli.Info("URL: %s", cloudURL)
+	cli.Info("URL: %s", db.RedactDatabaseURL(cloudURL))
 	if cloudAuthFile != "" {
 		cli.Info("Auth token file: %s", cloudAuthFile)
 	} else {
@@ -336,8 +345,7 @@ func resolveAuthToken(input string) (string, error) {
 			return input, nil
 		}
 
-		// Try as file path using db.LoadAuthToken
-		// LoadAuthToken will check if it's a file, and if not, return it as-is
+		// Try as file path using db.LoadAuthToken (errors omit the raw input value).
 		token, err := db.LoadAuthToken(input)
 		if err != nil {
 			return "", fmt.Errorf("failed to load auth token: %w", err)

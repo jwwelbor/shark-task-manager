@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoutil"
 )
 
@@ -28,9 +28,10 @@ var ErrTagInUse = errors.New("tag is in use by one or more entities")
 // the tags table (ADR-8).
 var ErrTagConflict = errors.New("tag name already exists")
 
-// ErrTagNotFound is returned by GetByName, GetByID, and Rename when the tag row
-// cannot be found.
-var ErrTagNotFound = errors.New("tag not found")
+// ErrTagNotFound is returned by GetByName, GetByID, Rename, and Delete when the
+// tag row cannot be found. It wraps repoerr.ErrNotFound so callers may check
+// either sentinel with errors.Is.
+var ErrTagNotFound = fmt.Errorf("tag not found: %w", repoerr.ErrNotFound)
 
 // TagRepository handles CRUD operations for the tags vocabulary table.
 // It owns SQL only — no business logic, config reads, or password checks live here.
@@ -63,10 +64,10 @@ func (r *TagRepository) Create(ctx context.Context, name string) (_ *models.Tag,
 		&t.ID, &t.Name, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
-		if isUniqueConstraintError(err) {
+		if repoerr.IsSQLiteUniqueViolation(err) {
 			return nil, fmt.Errorf("create tag %q: %w", name, ErrTagConflict)
 		}
-		return nil, fmt.Errorf("create tag %q: %w", name, err)
+		return nil, fmt.Errorf("create tag %q: %w: %w", name, repoerr.ErrDatabaseFailure, err)
 	}
 	return t, nil
 }
@@ -93,7 +94,7 @@ func (r *TagRepository) GetByName(ctx context.Context, name string) (_ *models.T
 		return nil, fmt.Errorf("get tag by name %q: %w", name, ErrTagNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get tag by name %q: %w", name, err)
+		return nil, fmt.Errorf("get tag by name %q: %w: %w", name, repoerr.ErrDatabaseFailure, err)
 	}
 	return t, nil
 }
@@ -120,7 +121,7 @@ func (r *TagRepository) GetByID(ctx context.Context, id int64) (_ *models.Tag, r
 		return nil, fmt.Errorf("get tag by id %d: %w", id, ErrTagNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get tag by id %d: %w", id, err)
+		return nil, fmt.Errorf("get tag by id %d: %w: %w", id, repoerr.ErrDatabaseFailure, err)
 	}
 	return t, nil
 }
@@ -140,7 +141,7 @@ func (r *TagRepository) List(ctx context.Context) (_ []*models.Tag, retErr error
 
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("list tags: %w", err)
+		return nil, fmt.Errorf("list tags: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -148,12 +149,12 @@ func (r *TagRepository) List(ctx context.Context) (_ []*models.Tag, retErr error
 	for rows.Next() {
 		t := &models.Tag{}
 		if err := rows.Scan(&t.ID, &t.Name, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("list tags: scan: %w", err)
+			return nil, fmt.Errorf("list tags: scan: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		tags = append(tags, t)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list tags: iterate: %w", err)
+		return nil, fmt.Errorf("list tags: iterate: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	return tags, nil
 }
@@ -188,10 +189,10 @@ func (r *TagRepository) Rename(ctx context.Context, id int64, newName string) (_
 		return nil, fmt.Errorf("rename tag %d: %w", id, ErrTagNotFound)
 	}
 	if err != nil {
-		if isUniqueConstraintError(err) {
+		if repoerr.IsSQLiteUniqueViolation(err) {
 			return nil, fmt.Errorf("rename tag %d to %q: %w", id, newName, ErrTagConflict)
 		}
-		return nil, fmt.Errorf("rename tag %d to %q: %w", id, newName, err)
+		return nil, fmt.Errorf("rename tag %d to %q: %w: %w", id, newName, repoerr.ErrDatabaseFailure, err)
 	}
 	return t, nil
 }
@@ -216,61 +217,66 @@ func (r *TagRepository) Delete(ctx context.Context, id int64, force bool) (retEr
 
 	tx, err := r.db.BeginTxContext(ctx)
 	if err != nil {
-		return fmt.Errorf("delete tag %d: begin transaction: %w", id, err)
+		return fmt.Errorf("delete tag %d: begin transaction: %w: %w", id, repoerr.ErrDatabaseFailure, err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer func() { _ = tx.Rollback() }()
 
-	// Verify the tag exists.
-	var exists int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM tags WHERE id = ?`, id).Scan(&exists); err != nil {
-		return fmt.Errorf("delete tag %d: existence check: %w", id, err)
-	}
-	if exists == 0 {
-		return fmt.Errorf("delete tag %d: %w", id, ErrTagNotFound)
-	}
-
-	// Count usages in entity_tags.
-	var count int64
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM entity_tags WHERE tag_id = ?`, id).Scan(&count); err != nil {
-		return fmt.Errorf("delete tag %d: usage count: %w", id, err)
-	}
-
-	if count > 0 && !force {
-		return fmt.Errorf("delete tag %d: %w (used by %d entities)", id, ErrTagInUse, count)
-	}
-
-	if count > 0 && force {
-		// Remove entity_tags rows first.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM entity_tags WHERE tag_id = ?`, id); err != nil {
-			return fmt.Errorf("delete tag %d: remove entity_tags: %w", id, err)
-		}
-	}
-
-	// Remove the tag itself.
-	result, err := tx.ExecContext(ctx, `DELETE FROM tags WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("delete tag %d: %w", id, err)
-	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("delete tag %d: rows affected: %w", id, err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("delete tag %d: %w", id, ErrTagNotFound)
+	if err := deleteTagTx(ctx, tx, id, force); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("delete tag %d: commit: %w", id, err)
+		return fmt.Errorf("delete tag %d: commit: %w: %w", id, repoerr.ErrDatabaseFailure, err)
 	}
 	return nil
 }
 
-// isUniqueConstraintError returns true when err is a SQLite UNIQUE constraint violation.
-func isUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
+func deleteTagTx(ctx context.Context, tx *sql.Tx, id int64, force bool) error {
+	if err := verifyTagExistsTx(ctx, tx, id); err != nil {
+		return err
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unique constraint failed") ||
-		strings.Contains(msg, "unique constraint")
+	if err := clearTagUsagesTx(ctx, tx, id, force); err != nil {
+		return err
+	}
+
+	result, err := tx.ExecContext(ctx, `DELETE FROM tags WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete tag %d: %w: %w", id, repoerr.ErrDatabaseFailure, err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete tag %d: rows affected: %w: %w", id, repoerr.ErrDatabaseFailure, err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("delete tag %d: %w", id, ErrTagNotFound)
+	}
+	return nil
+}
+
+func verifyTagExistsTx(ctx context.Context, tx *sql.Tx, id int64) error {
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM tags WHERE id = ?`, id).Scan(&exists); err != nil {
+		return fmt.Errorf("delete tag %d: existence check: %w: %w", id, repoerr.ErrDatabaseFailure, err)
+	}
+	if exists == 0 {
+		return fmt.Errorf("delete tag %d: %w", id, ErrTagNotFound)
+	}
+	return nil
+}
+
+func clearTagUsagesTx(ctx context.Context, tx *sql.Tx, id int64, force bool) error {
+	var count int64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM entity_tags WHERE tag_id = ?`, id).Scan(&count); err != nil {
+		return fmt.Errorf("delete tag %d: usage count: %w: %w", id, repoerr.ErrDatabaseFailure, err)
+	}
+	if count == 0 {
+		return nil
+	}
+	if !force {
+		return fmt.Errorf("delete tag %d: %w (used by %d entities)", id, ErrTagInUse, count)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entity_tags WHERE tag_id = ?`, id); err != nil {
+		return fmt.Errorf("delete tag %d: remove entity_tags: %w: %w", id, repoerr.ErrDatabaseFailure, err)
+	}
+	return nil
 }

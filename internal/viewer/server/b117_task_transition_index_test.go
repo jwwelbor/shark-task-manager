@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -39,18 +40,51 @@ func TestB117C05ConfiguredRejectionNotePreservesDocument(t *testing.T) {
 	_, err := fixture.services.TaskService.TransitionStatus(context.Background(), "T-E01-F01-001", "completed",
 		services.TransitionOptions{Force: true, Reason: reason, DocumentPath: doc})
 	require.NoError(t, err)
-	rows, err := fixture.db.Query(`SELECT content, json_extract(metadata, '$.document_path')
+	rows, err := fixture.db.Query(`SELECT content, json_extract(metadata, '$.document_path'), CAST(COALESCE(json_extract(metadata, '$.history_id'), 0) AS INTEGER)
 		FROM entity_notes WHERE entity_type = 'task' AND entity_id = ? AND note_type = 'rejection'`, taskID)
 	require.NoError(t, err)
 	defer rows.Close()
 	require.True(t, rows.Next())
 	var persistedReason, persistedDocument string
-	require.NoError(t, rows.Scan(&persistedReason, &persistedDocument))
+	var linkedHistoryID int64
+	require.NoError(t, rows.Scan(&persistedReason, &persistedDocument, &linkedHistoryID))
 	require.Equal(t, reason, persistedReason)
 	require.Equal(t, doc, persistedDocument)
+	require.Positive(t, linkedHistoryID)
 	require.False(t, rows.Next())
 	require.NoError(t, rows.Err())
+	assertForcedRejectionNoteLinked(t, fixture.db, reason, doc)
 	b117witness.Record(t, "C05.ConfiguredRejectionNotePreservesDocument")
+}
+
+func assertForcedRejectionNoteLinked(t *testing.T, db interface {
+	QueryRow(string, ...any) *sql.Row
+}, reason, doc string) {
+	t.Helper()
+	var ehID, noteHistoryID int64
+	var ehNotes, noteContent string
+	var ehRejection, noteDoc *string
+	var ehForced int
+	require.NoError(t, db.QueryRow(`SELECT id, notes, rejection_reason, forced FROM entity_history WHERE entity_type = 'task'`).
+		Scan(&ehID, &ehNotes, &ehRejection, &ehForced))
+	require.Positive(t, ehID)
+	require.Equal(t, reason, ehNotes)
+	require.Nil(t, ehRejection)
+	require.Equal(t, 1, ehForced)
+	require.NoError(t, db.QueryRow(`SELECT content, json_extract(metadata, '$.document_path'), CAST(COALESCE(json_extract(metadata, '$.history_id'), 0) AS INTEGER)
+		FROM entity_notes WHERE entity_type = 'task' AND note_type = 'rejection'`).
+		Scan(&noteContent, &noteDoc, &noteHistoryID))
+	require.Equal(t, reason, noteContent)
+	require.Equal(t, ehID, noteHistoryID)
+	if doc != "" {
+		require.NotNil(t, noteDoc)
+		require.Equal(t, doc, *noteDoc)
+	}
+	var noteCount, thCount int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_notes WHERE entity_type = 'task' AND note_type = 'rejection'`).Scan(&noteCount))
+	require.Equal(t, 1, noteCount)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&thCount))
+	require.Zero(t, thCount)
 }
 
 func b117CompleteTaskWithIndexer(t *testing.T, indexErr error) *services.TransitionResult {
@@ -95,7 +129,7 @@ func b117AssertTaskCompletionCommitted(t *testing.T, fixture *progressCoherencyF
 	require.Equal(t, "completed", entityStatus(t, fixture.db, "features", fixture.featureID))
 	require.Equal(t, "completed", entityStatus(t, fixture.db, "epics", fixture.epicID))
 	require.Equal(t, 100.0, featureProgress(t, fixture.db, fixture.featureID))
-	require.Equal(t, 1, rowCount(t, fixture.db, "task_history", "task_id = ?", taskID))
+	require.Zero(t, rowCount(t, fixture.db, "task_history", "task_id = ?", taskID))
 	require.Equal(t, 1, rowCount(t, fixture.db, "entity_history", "entity_type = 'task' AND entity_id = ? AND forced = 1", taskID))
 	require.Equal(t, 1, rowCount(t, fixture.db, "entity_notes", "entity_type = 'task' AND entity_id = ? AND note_type = 'rejection'", taskID))
 }

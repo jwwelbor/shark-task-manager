@@ -108,7 +108,7 @@ func b115AssertRecoveryCommitted(t *testing.T, observer *sql.DB, fixture *progre
 			expected = "completed"
 		}
 		require.Equal(t, expected, status)
-		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", task).Scan(&count))
+		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", task).Scan(&count))
 		require.Equal(t, 1, count)
 	}
 	var count int

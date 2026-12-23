@@ -58,7 +58,7 @@ func b117CaptureLogs(t *testing.T) *bytes.Buffer {
 
 func TestB117C05TaskHTTPGuardedReplayIsRejected(t *testing.T) {
 	fixture, mux, taskID := b117GuardedReplayFixture(t, false)
-	histories := rowCount(t, fixture.db, "task_history", "task_id = ?", taskID)
+	histories := rowCount(t, fixture.db, "entity_history", "entity_type = 'task' AND entity_id = ?", taskID)
 	logs := b117CaptureLogs(t)
 
 	replay := b117CallTaskHTTP(mux, http.MethodPost, b117TransitionPath, b117GuardedBody)
@@ -66,7 +66,7 @@ func TestB117C05TaskHTTPGuardedReplayIsRejected(t *testing.T) {
 	require.Contains(t, logs.String(), services.ErrAdvanceGuardRepeatRejected.Error())
 	require.Equal(t, "todo", entityStatus(t, fixture.db, "tasks", taskID))
 	require.Equal(t, 1, rowCount(t, fixture.db, "advance_guard_consumptions", "session_id = 'session-1'"))
-	require.Equal(t, histories, rowCount(t, fixture.db, "task_history", "task_id = ?", taskID))
+	require.Equal(t, histories, rowCount(t, fixture.db, "entity_history", "entity_type = 'task' AND entity_id = ?", taskID))
 	b117witness.Record(t, "C05.http-guarded-replay-rejected")
 
 	// A stale source toward another target is a different, earlier rejection.

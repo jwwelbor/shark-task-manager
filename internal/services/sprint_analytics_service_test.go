@@ -663,7 +663,7 @@ func TestGetBurndown_IdealLine_PiecewiseResetOnEntityAdd(t *testing.T) {
 	assert.InDelta(t, 42.0*10.0/11.0, result.DataPoints[4].IdealRemaining, 0.001, "day4 ideal after reset")
 }
 
-// --- TC-B-07: Actual remaining reconstructed from task_history completion events ---
+// --- TC-B-07: Actual remaining reconstructed from entity_history completion events ---
 // Counter-factual: a buggy impl that uses current status (not history) marks entity as
 // completed on all days instead of only from day3 onward.
 // Tasks: sizes 10, 15, 17. T001 (size=10) completed at end of day3.
@@ -1091,55 +1091,10 @@ func TestGetSummary_BaseFieldsComplete(t *testing.T) {
 	startDate := time.Date(2026, 3, 18, 0, 0, 0, 0, time.UTC)
 	endDate := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 
-	size5 := 5
-	assignedBefore := startDate.Add(-1 * time.Hour) // before start
-
-	// 8 planned entities (size 5 each), 8 completed.
-	entities := make([]AnalyticsAssignedEntity, 8)
-	for i := range entities {
-		entities[i] = AnalyticsAssignedEntity{
-			EntityType: "task",
-			EntityID:   int64(i + 1),
-			Status:     "completed",
-			AssignedAt: assignedBefore,
-			Size:       &size5,
-		}
-	}
-	completionEvents := make([]AnalyticsCompletionEvent, 8)
-	for i := range completionEvents {
-		completionEvents[i] = AnalyticsCompletionEvent{
-			EntityID: int64(i + 1), EntityType: "task", NewStatus: "completed",
-			Timestamp: endDate.Add(-2 * 24 * time.Hour),
-		}
-	}
-
-	// Previous 5 sprints trailing average = 38.0
-	prevRows := []AnalyticsVelocityRow{
-		{SprintKey: "S019", CompletedSize: 36},
-		{SprintKey: "S020", CompletedSize: 38},
-		{SprintKey: "S021", CompletedSize: 40},
-		{SprintKey: "S022", CompletedSize: 38},
-		{SprintKey: "S023", CompletedSize: 38},
-	}
-
-	sprintRepo := &MockSprintRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Sprint, error) {
-			return sprintHelper("S024", "completed", startDate, endDate), nil
-		},
-	}
-	analyticsRepo := &MockSprintAnalyticsRepository{
-		GetSprintAssignedEntitiesFunc: func(ctx context.Context, sprintID int64) ([]AnalyticsAssignedEntity, error) {
-			return entities, nil
-		},
-		GetCompletionEventsFunc: func(ctx context.Context, sprintID int64, start, end time.Time) ([]AnalyticsCompletionEvent, error) {
-			return completionEvents, nil
-		},
-		GetVelocityDataFunc: func(ctx context.Context, limit int) ([]AnalyticsVelocityRow, error) {
-			return prevRows, nil
-		},
-	}
-
-	svc := NewSprintAnalyticsService(analyticsRepo, sprintRepo)
+	// 8 planned entities (size 5 each), 8 completed; trailing avg = 38.0.
+	entities := makeSizedTaskEntities(8, 5, "completed", startDate.Add(-1*time.Hour))
+	completionEvents := makeTaskCompletionEvents(8, "completed", endDate.Add(-2*24*time.Hour))
+	svc := newSummaryTestService(t, "S024", startDate, endDate, entities, completionEvents, standardPriorVelocityRows(), nil, 0)
 	result, err := svc.GetSummary(context.Background(), "S024", false)
 
 	require.NoError(t, err)
@@ -1268,47 +1223,19 @@ func TestGetSummary_ZeroPlannedSize_NoPanic(t *testing.T) {
 func TestGetSummary_DetailedWithCycleTimeData(t *testing.T) {
 	startDate := time.Date(2026, 3, 18, 0, 0, 0, 0, time.UTC)
 	endDate := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-
 	size5 := 5
 	assignedBefore := startDate.Add(-1 * time.Hour)
-	midSprint := startDate.Add(3 * 24 * time.Hour) // day 3
-
-	entities := []AnalyticsAssignedEntity{
-		{EntityType: "task", EntityID: 1, Status: "completed", AssignedAt: assignedBefore, Size: &size5},
-		{EntityType: "task", EntityID: 2, Status: "completed", AssignedAt: assignedBefore, Size: &size5},
-		{EntityType: "task", EntityID: 3, Status: "in_progress", AssignedAt: midSprint, Size: &size5}, // mid-sprint add
-	}
-	completionEvents := []AnalyticsCompletionEvent{
-		{EntityID: 1, EntityType: "task", NewStatus: "completed", Timestamp: endDate.Add(-1 * time.Hour)},
-		{EntityID: 2, EntityType: "task", NewStatus: "completed", Timestamp: endDate.Add(-1 * time.Hour)},
-	}
+	entities := append(
+		makeSizedTaskEntities(2, 5, "completed", assignedBefore),
+		AnalyticsAssignedEntity{EntityType: "task", EntityID: 3, Status: "in_progress", AssignedAt: startDate.Add(3 * 24 * time.Hour), Size: &size5},
+	)
+	completionEvents := makeTaskCompletionEvents(2, "completed", endDate.Add(-1*time.Hour))
 	phaseRows := []AnalyticsPhaseTimeRow{
 		{Phase: "in_progress", AverageDays: 3.5},
 		{Phase: "ready_for_review", AverageDays: 1.2},
 	}
 
-	sprintRepo := &MockSprintRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Sprint, error) {
-			return sprintHelper("S024", "completed", startDate, endDate), nil
-		},
-	}
-	analyticsRepo := &MockSprintAnalyticsRepository{
-		GetSprintAssignedEntitiesFunc: func(ctx context.Context, sprintID int64) ([]AnalyticsAssignedEntity, error) {
-			return entities, nil
-		},
-		GetCompletionEventsFunc: func(ctx context.Context, sprintID int64, start, end time.Time) ([]AnalyticsCompletionEvent, error) {
-			return completionEvents, nil
-		},
-		GetVelocityDataFunc: func(ctx context.Context, limit int) ([]AnalyticsVelocityRow, error) {
-			return []AnalyticsVelocityRow{}, nil
-		},
-		GetCycleTimeByPhaseFunc: func(ctx context.Context, sprintID int64) ([]AnalyticsPhaseTimeRow, error) {
-			assert.Equal(t, int64(42), sprintID)
-			return phaseRows, nil
-		},
-	}
-
-	svc := NewSprintAnalyticsService(analyticsRepo, sprintRepo)
+	svc := newSummaryTestService(t, "S024", startDate, endDate, entities, completionEvents, []AnalyticsVelocityRow{}, phaseRows, 42)
 	result, err := svc.GetSummary(context.Background(), "S024", true)
 
 	require.NoError(t, err)
@@ -1632,60 +1559,13 @@ func TestGetSummary_TrailingAvgExcludesCurrentSprint(t *testing.T) {
 	startDate := time.Date(2026, 3, 18, 0, 0, 0, 0, time.UTC)
 	endDate := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 
-	size5 := 5
-	assignedBefore := startDate.Add(-1 * time.Hour)
-
 	// Sprint S024 completed 40 points (8 tasks × 5).
-	entities := make([]AnalyticsAssignedEntity, 8)
-	for i := range entities {
-		entities[i] = AnalyticsAssignedEntity{
-			EntityType: "task",
-			EntityID:   int64(i + 1),
-			Status:     "completed",
-			AssignedAt: assignedBefore,
-			Size:       &size5,
-		}
-	}
-	completionEvents := make([]AnalyticsCompletionEvent, 8)
-	for i := range completionEvents {
-		completionEvents[i] = AnalyticsCompletionEvent{
-			EntityID:   int64(i + 1),
-			EntityType: "task",
-			NewStatus:  "completed",
-			Timestamp:  endDate.Add(-2 * 24 * time.Hour),
-		}
-	}
+	entities := makeSizedTaskEntities(8, 5, "completed", startDate.Add(-1*time.Hour))
+	completionEvents := makeTaskCompletionEvents(8, "completed", endDate.Add(-2*24*time.Hour))
+	// Repo returns 6 rows: 5 prior sprints (avg 38.0) + current sprint S024 (40).
+	sixRows := append(standardPriorVelocityRows(), AnalyticsVelocityRow{SprintKey: "S024", CompletedSize: 40})
 
-	// The repo returns 6 rows: 5 prior sprints + the current sprint S024.
-	// Prior 5: (36+38+40+38+38) = 190 → average = 38.0
-	// Including S024 (40): (190+40)/6 = 38.33… → wrong if used
-	sixRows := []AnalyticsVelocityRow{
-		{SprintKey: "S019", CompletedSize: 36},
-		{SprintKey: "S020", CompletedSize: 38},
-		{SprintKey: "S021", CompletedSize: 40},
-		{SprintKey: "S022", CompletedSize: 38},
-		{SprintKey: "S023", CompletedSize: 38},
-		{SprintKey: "S024", CompletedSize: 40}, // current sprint — must be excluded
-	}
-
-	sprintRepo := &MockSprintRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Sprint, error) {
-			return sprintHelper("S024", "completed", startDate, endDate), nil
-		},
-	}
-	analyticsRepo := &MockSprintAnalyticsRepository{
-		GetSprintAssignedEntitiesFunc: func(ctx context.Context, sprintID int64) ([]AnalyticsAssignedEntity, error) {
-			return entities, nil
-		},
-		GetCompletionEventsFunc: func(ctx context.Context, sprintID int64, start, end time.Time) ([]AnalyticsCompletionEvent, error) {
-			return completionEvents, nil
-		},
-		GetVelocityDataFunc: func(ctx context.Context, limit int) ([]AnalyticsVelocityRow, error) {
-			return sixRows, nil
-		},
-	}
-
-	svc := NewSprintAnalyticsService(analyticsRepo, sprintRepo)
+	svc := newSummaryTestService(t, "S024", startDate, endDate, entities, completionEvents, sixRows, nil, 0)
 	result, err := svc.GetSummary(context.Background(), "S024", false)
 
 	require.NoError(t, err)

@@ -52,6 +52,24 @@ jobs:
       - name: Run E40 benchmark schema contract tests
         run: make test-bench
 
+      - name: Install pinned sqld v0.24.32
+        env:
+          SQLD_VERSION: libsql-server-v0.24.32
+          SQLD_ARCHIVE: libsql-server-x86_64-unknown-linux-gnu.tar.xz
+          SQLD_SHA256: 71720fc8648c19efef416efebd47145ef59b62e198770533530a858e1336879f
+        run: |
+          mkdir -p "$RUNNER_TEMP/sqld-bin"
+          curl -fsSL "https://github.com/tursodatabase/libsql/releases/download/${SQLD_VERSION}/${SQLD_ARCHIVE}" -o "$RUNNER_TEMP/${SQLD_ARCHIVE}"
+          echo "${SQLD_SHA256}  $RUNNER_TEMP/${SQLD_ARCHIVE}" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/${SQLD_ARCHIVE}" -C "$RUNNER_TEMP/sqld-bin" --strip-components=1 libsql-server-x86_64-unknown-linux-gnu/sqld
+          chmod +x "$RUNNER_TEMP/sqld-bin/sqld"
+          "$RUNNER_TEMP/sqld-bin/sqld" --version
+
+      - name: Run live dual-backend sqld 0.24.32 tests
+        env:
+          SHARK_SQLD_BIN: ${{ runner.temp }}/sqld-bin/sqld
+        run: make test-sqld
+
   # Verify build succeeds
   build:
     name: Build
@@ -151,6 +169,11 @@ jobs:
 
       - name: golangci-lint (benchcontracts quality limits)
         run: golangci-lint run --build-tags=benchcontracts --config=.golangci-limits.yml --whole-files ./tests/contracts/...
+
+      - name: golangci-lint (sqld build tag)
+        run: |
+          golangci-lint run --build-tags=sqld ./internal/db/... ./tests/contracts/...
+          golangci-lint run --build-tags=sqld --config=.golangci-limits.yml --whole-files ./internal/db/... ./tests/contracts/...
 
   # Vulnerability scanning
   govulncheck:

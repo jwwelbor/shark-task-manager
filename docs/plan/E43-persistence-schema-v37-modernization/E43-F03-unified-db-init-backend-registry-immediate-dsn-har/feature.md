@@ -1,0 +1,22 @@
+---
+feature_key: E43-F03
+epic_key: E43
+title: Unified DB Init, Backend Registry & Immediate DSN Hardening
+order: 3
+size: 3
+description: "Unify .sharkconfig.json DB config loading, register 'local' backend with canonical URL detection, reject embedded_replica: true before Backend=='' and invoke Validate() in dbinit.Init after opts.DBPath override and before switch dbConfig.Backend, bound TursoDriver pooling, preserve reconciliation across both Turso modes and prove I-02 warm-reopen <=2 schema queries via ordinary dbinit.Init (separate from cli.InitializeDatabaseFromConfig equivalence), migrate remaining non-test db.InitDB callers to InitImmediateDB, and close TD-289 follow-ups. Consumes: I-02 (architecture.md#41-unified-config-loader-backend-registry-and-turso-pool). Produces: X-15 (E43 architecture.md §1, §3.1–§3.3, §4.1–§4.2)."
+---
+
+# Unified DB Init, Backend Registry & Immediate DSN Hardening
+
+Extract a single shared `.sharkconfig.json` database-config loader backing both `internal/dbinit/init.go` and `internal/cli/db_helper.go` (preserving each caller's missing-config error policy), register `"local"` in `internal/db/registry.go` mapped to `NewSQLiteDriver` and unify `DetectBackendFromURL` / `DetectBackend`, keep `EmbeddedReplica` visible while failing fast in `DatabaseConfig.Validate()` (`internal/db/config.go:42-46`) **before** the `if dc.Backend == ""` early return whenever `embedded_replica: true`, call `dbConfig.Validate()` in `dbinit.Init` (`internal/dbinit/init.go:50-67`) **after** the `if opts.DBPath != ""` override and **before** `switch dbConfig.Backend` (so ordinary initialization paths cannot bypass validation, tested with `opts.DBPath` unset, `opts.DBPath` set, and `backend: ""`), configure bounded connection pool parameters in `TursoDriver.Connect`, preserve already-v37 `BackfillTaskHistoryToEntityHistory` reconciliation in `applyTursoSchema` for **both** `skip_migrations: false` (default, `ApplySchemaAndMigrations`) and `skip_migrations: true` (`ApplySchemaIfNeeded`), prove I-02 warm reopen through **ordinary `dbinit.Init`** (delegate of `internal/cli/db_init.go:37-44` and `internal/viewer/server/server.go:181-189`) asserting `>= 1` `schema_version` query observed and `<= 2` schema/health queries inside `ApplySchemaIfNeeded` (excluding `db.Ping()` and local SQLite connection PRAGMAs) (keeping `cli.InitializeDatabaseFromConfig` as separate config-loader / `"local"` backend equivalence evidence since it only connects and pings), and migrate the remaining non-test `db.InitDB` callers (`internal/init/database.go`, `internal/runner/integration_test/env.go`) to `db.InitImmediateDB` (documenting deferred write transactions as unsupported). Also completes the in-scope `TD-289` follow-ups: replace FK string matching in `internal/test/testdb.go` with `errors.As` against `*sqlite.Error`, align the `SQLiteImmediateDSN` doc comment and cross-mark `_foreign_keys` / `_pragma=foreign_keys` in `recordDSNToken`, add `%`-encoded/delimiter/uppercase `FILE:`/`foreign_keys` table tests, fix the rollback comment, and rename `TestInitImmediateDB_SettingsAndSchemaVersion36` for v37 in `internal/db/sqlite_dsn_test.go`, plus add the post-`InitDatabase` fake-driver `Close()` test for `initTurso` in `internal/dbinit/init_test.go`. This feature eliminates `"local"` backend failures, silent dead config, unbounded Turso pooling, and duplicate config parsing; key integration points are `internal/dbinit/`, `internal/cli/db_helper.go`, `internal/db/{config,registry,turso_driver,sqlite_dsn}.go`, `internal/init/database.go`, `internal/runner/integration_test/env.go`, and `internal/test/testdb.go`. Execution order: 3 (depends on `E43-F01` for decomposed `internal/db/` entry points, `configureConnectionPool`, and `CurrentSchemaVersion = 37`). Owns UAT-04 (`docs/plan/E43-persistence-schema-v37-modernization/uat-plan.md`). Consumes: I-02. Produces: X-15.
+
+## Shared Contract Citations
+
+- **Consumes `I-02` (producer: `E43-F01`):** Shape source — [architecture.md §4.1 Unified Config Loader, Backend Registry, and Turso Pool](../architecture.md#41-unified-config-loader-backend-registry-and-turso-pool).
+- **Produces `X-15` (consumers: `E44-F01`, `E44-F02`, `E44-F03`):** Shape source — `E43 architecture.md §1, §3.1–§3.3, §4.1–§4.2`.
+
+- **Epic PRD**: [epic.md](../epic.md)
+- **Epic Architecture**: [architecture.md](../architecture.md)
+- **Interaction Map**: [E43-interaction-map.md](../E43-interaction-map.md)
+- **Cross-Epic Map**: [E43-cross-epic-map.md](../E43-cross-epic-map.md)

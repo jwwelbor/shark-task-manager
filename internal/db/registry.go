@@ -89,26 +89,35 @@ func InitDatabase(ctx context.Context, cfg DatabaseConfig) (Database, error) {
 
 	// Connect to database
 	if err := db.Connect(ctx, cfg.URL); err != nil {
-		return nil, fmt.Errorf("failed to connect to database: %w", err)
+		return nil, fmt.Errorf("failed to connect to database: %w", RedactAuthTokenInError(err))
 	}
 
 	// Verify connection
 	if err := db.Ping(ctx); err != nil {
+		pingErr := RedactAuthTokenInError(err)
 		if closeErr := db.Close(); closeErr != nil {
-			return nil, fmt.Errorf("failed to ping database: %w (also failed to close: %v)", err, closeErr)
+			return nil, fmt.Errorf("failed to ping database: %w (also failed to close: %v)", pingErr, RedactAuthTokenInError(closeErr))
 		}
-		return nil, fmt.Errorf("failed to ping database: %w", err)
+		return nil, fmt.Errorf("failed to ping database: %w", pingErr)
 	}
 
 	return db, nil
 }
 
-// init registers the SQLite and Turso drivers by default
-func init() {
+// RegisterDefaultDrivers registers the built-in SQLite ("local", "sqlite") and Turso ("turso") drivers.
+func RegisterDefaultDrivers() {
+	RegisterDriver("local", func() Database {
+		return NewSQLiteDriver()
+	})
 	RegisterDriver("sqlite", func() Database {
 		return NewSQLiteDriver()
 	})
 	RegisterDriver("turso", func() Database {
 		return NewTursoDriver()
 	})
+}
+
+// init registers the built-in drivers by default
+func init() {
+	RegisterDefaultDrivers()
 }

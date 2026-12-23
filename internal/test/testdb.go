@@ -2,14 +2,16 @@ package test
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/db"
+	sqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -102,6 +104,11 @@ func mustInsertSeedRow(database *sql.DB, query, label string, args ...any) int64
 	return id
 }
 
+func isSQLiteForeignKeyError(err error) bool {
+	var sqliteErr *sqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
+}
+
 func seedE99Tasks(database *sql.DB, featureID int64) {
 	_, err := database.Exec(`
 		INSERT OR IGNORE INTO tasks (feature_id, key, title, status, agent_type, priority, depends_on)
@@ -111,7 +118,7 @@ func seedE99Tasks(database *sql.DB, featureID int64) {
 			(?, 'T-E99-F99-003', 'Task with Dependency', 'todo', 'backend', 3, '["T-E99-F99-001"]'),
 			(?, 'T-E99-F99-004', 'Task with Incomplete Dependency', 'todo', 'backend', 4, '["T-E99-F99-002"]')
 	`, featureID, featureID, featureID, featureID)
-	if err != nil && !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+	if err != nil && !isSQLiteForeignKeyError(err) {
 		panic(fmt.Sprintf("Failed to insert test tasks: %v", err))
 	}
 }
@@ -132,7 +139,7 @@ func seedE04Fixtures(database *sql.DB) {
 		}
 	}
 	_, err = database.Exec(`INSERT OR IGNORE INTO features (epic_id, key, title, description, status) VALUES (?, 'E04-F05', 'Task File Management', 'Task CRUD operations', 'active')`, e04ID)
-	if err != nil && !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+	if err != nil && !isSQLiteForeignKeyError(err) {
 		panic(fmt.Sprintf("Failed to insert E04-F05 feature: %v", err))
 	}
 }

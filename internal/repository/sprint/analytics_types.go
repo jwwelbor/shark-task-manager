@@ -41,10 +41,10 @@ type TaskCompletionEvent struct {
 	Timestamp  time.Time
 }
 
-// PhaseTimeRow is one phase's average duration, derived from task_history transitions.
+// PhaseTimeRow is one phase's average duration, derived from entity_history transitions.
 // GetCycleTimeByPhase returns a slice of PhaseTimeRow, or an empty slice (not error)
-// when work_sessions is empty.
+// when no paired transitions exist.
 type PhaseTimeRow struct {
-	Phase       string // old_status of the task_history transition
+	Phase       string // from_status of the entity_history transition
 	AverageDays float64
 }

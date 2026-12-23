@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/test"
 )
@@ -16,70 +15,33 @@ func TestUpdateStatus_NoValidation(t *testing.T) {
 	database := test.GetTestDB()
 	db := NewDB(database)
 
-	// Create custom workflow (kept for constructor compatibility)
-	customWorkflow := &config.WorkflowConfig{
-		Version: "1.0",
-		StatusFlow: map[string][]string{
-			"todo":             {"in_progress"},
-			"in_progress":      {"completed"},
-			"completed":        {},
-			"blocked":          {},
-			"ready_for_review": {},
-		},
-		SpecialStatuses: map[string][]string{
-			config.StartStatusKey:    {"todo"},
-			config.CompleteStatusKey: {"completed"},
-		},
-		StatusMetadata: map[string]config.StatusMetadata{
-			"todo":             {ProgressWeight: 0, Phase: "planning"},
-			"in_progress":      {ProgressWeight: 50, Phase: "development"},
-			"completed":        {ProgressWeight: 100, Phase: "done"},
-			"blocked":          {ProgressWeight: 25, Phase: "planning"},
-			"ready_for_review": {ProgressWeight: 75, Phase: "review"},
-		},
-	}
-
-	repo := NewTaskRepositoryWithWorkflow(db, customWorkflow)
+	repo := NewTaskRepositoryWithWorkflow(db, newStrictWorkflowConfig(true))
 
 	_, _ = database.ExecContext(ctx, "DELETE FROM tasks WHERE key LIKE 'TEST-WORKFLOW-%'")
 	test.SeedTestData()
-
-	task, err := repo.GetByKey(ctx, "T-E99-F99-002")
-	if err != nil {
-		t.Fatalf("Failed to get test task: %v", err)
-	}
-
-	_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", "todo", task.ID)
+	task := mustGetResetTask(t, ctx, database, repo, "T-E99-F99-002", models.TaskStatus("todo"))
 
 	agent := "workflow-validation-test"
 
 	// Test 1: Forward transition succeeds
-	err = repo.UpdateStatus(ctx, task.ID, models.TaskStatus("in_progress"), &agent, nil)
-	if err != nil {
+	if err := repo.UpdateStatus(ctx, task.ID, models.TaskStatus("in_progress"), &agent, nil); err != nil {
 		t.Errorf("Transition todo->in_progress should succeed: %v", err)
 	}
-
-	updatedTask, _ := repo.GetByID(ctx, task.ID)
-	if updatedTask.Status != models.TaskStatus("in_progress") {
-		t.Errorf("Expected status in_progress, got %s", updatedTask.Status)
-	}
+	assertTaskStatusEquals(t, ctx, repo, task.ID, models.TaskStatus("in_progress"))
 
 	// Test 2: Previously invalid transition now succeeds (validation moved to service)
-	err = repo.UpdateStatus(ctx, task.ID, models.TaskStatus("todo"), &agent, nil)
-	if err != nil {
+	if err := repo.UpdateStatus(ctx, task.ID, models.TaskStatus("todo"), &agent, nil); err != nil {
 		t.Errorf("Transition in_progress->todo should succeed at repo layer (validation moved to service): %v", err)
 	}
 
 	// Test 3: Any transition succeeds at repo layer
 	_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", "in_progress", task.ID)
-	err = repo.UpdateStatus(ctx, task.ID, models.TaskStatus("completed"), &agent, nil)
-	if err != nil {
+	if err := repo.UpdateStatus(ctx, task.ID, models.TaskStatus("completed"), &agent, nil); err != nil {
 		t.Errorf("Transition in_progress->completed should succeed at repo layer: %v", err)
 	}
 
 	// Test 4: Transition from terminal status also succeeds at repo layer
-	err = repo.UpdateStatus(ctx, task.ID, models.TaskStatus("in_progress"), &agent, nil)
-	if err != nil {
+	if err := repo.UpdateStatus(ctx, task.ID, models.TaskStatus("in_progress"), &agent, nil); err != nil {
 		t.Errorf("Transition completed->in_progress should succeed at repo layer (validation moved to service): %v", err)
 	}
 }
@@ -165,7 +127,7 @@ func TestUpdateStatus_HistoryRecordsCreated(t *testing.T) {
 
 	_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("todo"), task.ID)
 	// Clean up any existing history for this task
-	_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id = ?", task.ID)
+	_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ?", task.ID)
 
 	agent := "history-test"
 
@@ -178,7 +140,7 @@ func TestUpdateStatus_HistoryRecordsCreated(t *testing.T) {
 	// Verify history record was created
 	var count int
 	err = database.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM task_history WHERE task_id = ? AND old_status = ? AND new_status = ?",
+		"SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND from_status = ? AND to_status = ?",
 		task.ID, "todo", "in_progress").Scan(&count)
 	if err != nil {
 		t.Fatalf("Failed to query history: %v", err)

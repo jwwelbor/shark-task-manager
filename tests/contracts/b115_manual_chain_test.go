@@ -29,7 +29,7 @@ func TestB115RegressionTraversesManualHoldWithoutChangingIt(t *testing.T) {
 	var originalAt string
 	require.NoError(t, db.QueryRow(`SELECT blocked_at FROM tasks WHERE key='T-E01-F02-001'`).Scan(&originalAt))
 	var before int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F02-001')`).Scan(&before))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F02-001')`).Scan(&before))
 	c.success(t, "status", "set", "T-E01-F01-001", "development", "--force", "--reason=regression")
 	assertB115ManualChain(t, db, before, originalAt)
 	c.success(t, "status", "set", "T-E01-F01-001", "completed", "--force", "--reason=recovered")
@@ -44,12 +44,12 @@ func assertB115ManualChain(t *testing.T, db *sql.DB, before int, originalAt stri
 	require.Equal(t, "manual wait", reason)
 	require.Equal(t, originalAt, blockedAt)
 	var count int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F02-001')`).Scan(&count))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F02-001')`).Scan(&count))
 	require.Equal(t, before, count)
 	require.NoError(t, db.QueryRow(`SELECT status,blocked_reason FROM tasks WHERE key='T-E01-F02-002'`).Scan(&status, &reason))
 	require.Equal(t, "blocked", status)
 	require.Equal(t, "Prerequisite task T-E01-F01-001 was reopened", reason)
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F02-002' AND status='blocked') AND old_status='development' AND new_status='blocked'`).Scan(&count))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F02-002' AND status='blocked') AND from_status='development' AND to_status='blocked'`).Scan(&count))
 	require.Equal(t, 1, count)
 }
 
@@ -85,6 +85,6 @@ func TestB115RegressionCycleNeverBlocksRoot(t *testing.T) {
 	require.Equal(t, "blocked", status)
 	require.Equal(t, "Prerequisite task T-E01-F01-001 was reopened", reason.String)
 	var audits int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND old_status='completed' AND new_status='development'`).Scan(&audits))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND from_status='completed' AND to_status='development'`).Scan(&audits))
 	require.Equal(t, 1, audits)
 }

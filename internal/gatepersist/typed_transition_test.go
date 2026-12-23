@@ -217,8 +217,8 @@ func TestTransition_BackwardGateWritesNoLegacyRejectionNote(t *testing.T) {
 	require.Equal(t, 1, rig.count(t, notes, direct.ID), "control: an unsuppressed backward transition writes a rejection note")
 	require.Zero(t, rig.count(t, notes, gated.ID), "gate transition must not duplicate the coordinator's notes")
 	require.Equal(t, "draft", rig.status(t, "tasks", gated.ID))
-	require.Equal(t, 1, rig.count(t, `SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=? AND (notes=? OR rejection_reason=?)`, gated.ID, reason, reason), "reason stays in entity_history")
-	require.Equal(t, 1, rig.count(t, `SELECT COUNT(*) FROM task_history WHERE task_id=? AND notes=? AND rejection_reason IS NULL`, gated.ID, reason), "reason stays in task_history as a plain note")
+	require.Equal(t, 1, rig.count(t, `SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=? AND rejection_reason=? AND notes IS NULL AND forced=0`, gated.ID, reason), "reason stays in entity_history as backward rejection_reason")
+	require.Zero(t, rig.count(t, `SELECT COUNT(*) FROM task_history WHERE task_id=?`, gated.ID), "no new runtime writes hit task_history")
 }
 
 // QuestionService.TransitionStatus refuses targets owned by the Question

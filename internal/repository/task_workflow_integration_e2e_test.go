@@ -20,219 +20,33 @@ func TestWorkflowIntegration_E2E(t *testing.T) {
 	database := test.GetTestDB()
 	db := NewDB(database)
 
-	// Create custom workflow simulating a real development process
-	customWorkflow := &config.WorkflowConfig{
-		Version: "1.0",
-		StatusFlow: map[string][]string{
-			"todo":             {"in_progress", "blocked"},
-			"in_progress":      {"ready_for_review", "blocked"},
-			"ready_for_review": {"completed", "in_progress"}, // Can reopen
-			"completed":        {},                           // Terminal
-			"blocked":          {"todo"},                     // Unblock to todo
-		},
-		StatusMetadata: map[string]config.StatusMetadata{
-			"todo": {
-				Color:       "gray",
-				Description: "Task ready to start",
-				Phase:       "planning",
-				AgentTypes:  []string{"developer"},
-			},
-			"in_progress": {
-				Color:       "blue",
-				Description: "Actively being worked on",
-				Phase:       "development",
-				AgentTypes:  []string{"developer", "backend"},
-			},
-			"ready_for_review": {
-				Color:       "yellow",
-				Description: "Awaiting code review",
-				Phase:       "review",
-				AgentTypes:  []string{"tech-lead"},
-			},
-			"completed": {
-				Color:       "green",
-				Description: "Approved and merged",
-				Phase:       "done",
-				AgentTypes:  []string{},
-			},
-			"blocked": {
-				Color:       "red",
-				Description: "Blocked by external dependency",
-				Phase:       "blocked",
-				AgentTypes:  []string{"project-manager"},
-			},
-		},
-		SpecialStatuses: map[string][]string{
-			config.StartStatusKey:    {"todo"},
-			config.CompleteStatusKey: {"completed"},
-		},
-	}
-
-	// Validate workflow config
-	err := config.ValidateWorkflow(customWorkflow)
-	if err != nil {
+	customWorkflow := newE2EWorkflowConfig()
+	if err := config.ValidateWorkflow(customWorkflow); err != nil {
 		t.Fatalf("Workflow config validation failed: %v", err)
 	}
 
 	repo := NewTaskRepositoryWithWorkflow(db, customWorkflow)
-
 	test.SeedTestData()
-	task, err := repo.GetByKey(ctx, "T-E99-F99-001")
-	if err != nil {
-		t.Fatalf("Failed to get test task: %v", err)
-	}
-
-	// Clean history for clean test
-	_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id = ?", task.ID)
-
-	// Reset to todo
-	_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("todo"), task.ID)
+	task := mustGetResetTask(t, ctx, database, repo, "T-E99-F99-001", models.TaskStatus("todo"))
+	_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ?", task.ID)
 
 	developer := "alice-dev"
 	techLead := "bob-lead"
 
-	// Scenario 1: Normal development workflow
 	t.Run("HappyPath", func(t *testing.T) {
-		// Step 1: Start work (todo -> in_progress)
-		err := repo.UpdateStatus(ctx, task.ID, models.TaskStatus("in_progress"), &developer, nil)
-		if err != nil {
-			t.Fatalf("Failed to start task: %v", err)
-		}
-
-		// Step 2: Complete and submit for review (in_progress -> ready_for_review)
-		notes := "Implementation complete, tests passing"
-		err = repo.UpdateStatus(ctx, task.ID, models.TaskStatus("ready_for_review"), &developer, &notes)
-		if err != nil {
-			t.Fatalf("Failed to submit for review: %v", err)
-		}
-
-		// Step 3: Tech lead approves (ready_for_review -> completed)
-		approvalNotes := "LGTM, merging"
-		err = repo.UpdateStatus(ctx, task.ID, models.TaskStatus("completed"), &techLead, &approvalNotes)
-		if err != nil {
-			t.Fatalf("Failed to approve: %v", err)
-		}
-
-		// Verify final state
-		finalTask, _ := repo.GetByID(ctx, task.ID)
-		if finalTask.Status != models.TaskStatus("completed") {
-			t.Errorf("Expected final status completed, got %s", finalTask.Status)
-		}
-
-		// Verify history records (3 transitions)
-		var historyCount int
-		_ = database.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_history WHERE task_id = ?", task.ID).Scan(&historyCount)
-		if historyCount != 3 {
-			t.Errorf("Expected 3 history records, got %d", historyCount)
-		}
+		runE2EHappyPath(t, ctx, database, repo, task.ID, developer, techLead)
 	})
-
-	// Scenario 2: Invalid transitions are blocked
 	t.Run("InvalidTransitionsBlocked", func(t *testing.T) {
-		// NOTE: Workflow validation has moved to the service layer.
-		// The repository layer no longer validates transitions, so all transitions succeed.
-		// Reset to in_progress
-		_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("in_progress"), task.ID)
-
-		// Skip ready_for_review and go directly to completed - repo allows this now
-		err := repo.UpdateStatus(ctx, task.ID, models.TaskStatus("completed"), &developer, nil)
-		if err != nil {
-			t.Errorf("Repo should allow any transition (validation moved to service): %v", err)
-		}
-
-		// Verify task status DID change (repo no longer blocks this)
-		updatedTask, _ := repo.GetByID(ctx, task.ID)
-		if updatedTask.Status != models.TaskStatus("completed") {
-			t.Errorf("Task status should have changed to completed, got %s", updatedTask.Status)
-		}
-
-		// Reset for next test
-		_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("in_progress"), task.ID)
+		runE2EInvalidTransitionsAllowed(t, ctx, database, repo, task.ID, developer)
 	})
-
-	// Scenario 3: Force flag bypasses validation
 	t.Run("ForceBypassValidation", func(t *testing.T) {
-		// Clean history
-		_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id = ?", task.ID)
-
-		// Reset to todo
-		_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("todo"), task.ID)
-
-		// Force invalid transition (todo -> completed)
-		emergencyNotes := "Emergency hotfix deployment"
-		err := repo.UpdateStatusForced(ctx, task.ID, models.TaskStatus("completed"), &techLead, &emergencyNotes, nil, nil, true)
-		if err != nil {
-			t.Fatalf("Forced transition should succeed: %v", err)
-		}
-
-		// Verify transition succeeded
-		forcedTask, _ := repo.GetByID(ctx, task.ID)
-		if forcedTask.Status != models.TaskStatus("completed") {
-			t.Errorf("Expected forced transition to succeed, got status %s", forcedTask.Status)
-		}
-
-		// Verify forced=true in history
-		var forced bool
-		_ = database.QueryRowContext(ctx,
-			"SELECT forced FROM task_history WHERE task_id = ? ORDER BY timestamp DESC LIMIT 1",
-			task.ID).Scan(&forced)
-		if !forced {
-			t.Error("Expected forced transition to have forced=true in history")
-		}
+		runE2EForceBypassValidation(t, ctx, database, repo, task.ID, techLead)
 	})
-
-	// Scenario 4: Blocking and unblocking workflow
-	// NOTE: BlockTask/UnblockTask removed from repo (validation moved to service layer).
-	// Use UpdateStatusForced directly for block/unblock transitions.
 	t.Run("BlockingWorkflow", func(t *testing.T) {
-		// Reset to in_progress
-		_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("in_progress"), task.ID)
-
-		// Block task via UpdateStatusForced
-		blockReason := "Waiting for API specification"
-		err := repo.UpdateStatusForced(ctx, task.ID, models.TaskStatus("blocked"), &developer, &blockReason, nil, nil, false)
-		if err != nil {
-			t.Fatalf("Failed to block task: %v", err)
-		}
-
-		// Verify blocked
-		blockedTask, _ := repo.GetByID(ctx, task.ID)
-		if blockedTask.Status != models.TaskStatus("blocked") {
-			t.Errorf("Expected status blocked, got %s", blockedTask.Status)
-		}
-
-		// Unblock to todo via UpdateStatusForced
-		err = repo.UpdateStatusForced(ctx, task.ID, models.TaskStatus("todo"), &developer, nil, nil, nil, false)
-		if err != nil {
-			t.Fatalf("Failed to unblock task: %v", err)
-		}
-
-		// Verify unblocked
-		unblockedTask, _ := repo.GetByID(ctx, task.ID)
-		if unblockedTask.Status != models.TaskStatus("todo") {
-			t.Errorf("Expected status todo after unblock, got %s", unblockedTask.Status)
-		}
+		runE2EBlockingWorkflow(t, ctx, database, repo, task.ID, developer)
 	})
-
-	// Scenario 5: Reopen workflow
-	// NOTE: ReopenTask removed from repo (validation moved to service layer).
-	// Use UpdateStatusForced directly for reopen transitions.
 	t.Run("ReopenWorkflow", func(t *testing.T) {
-		// Set to ready_for_review
-		_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("ready_for_review"), task.ID)
-
-		// Tech lead requests changes via UpdateStatusForced
-		reopenNotes := "Found bug in edge case handling, please fix"
-		err := repo.UpdateStatusForced(ctx, task.ID, models.TaskStatus("in_progress"), &techLead, &reopenNotes, nil, nil, false)
-		if err != nil {
-			t.Fatalf("Failed to reopen task: %v", err)
-		}
-
-		// Verify reopened
-		reopenedTask, _ := repo.GetByID(ctx, task.ID)
-		if reopenedTask.Status != models.TaskStatus("in_progress") {
-			t.Errorf("Expected status in_progress after reopen, got %s", reopenedTask.Status)
-		}
+		runE2EReopenWorkflow(t, ctx, database, repo, task.ID, techLead)
 	})
 }
 

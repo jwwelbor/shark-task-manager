@@ -111,14 +111,13 @@ func TestB110_TaskAggregateAudit(t *testing.T) {
 
 func TestB110_TaskAggregateAuditFailureRollsBack(t *testing.T) {
 	env, svc := b110TaskFixture(t, b110TaskSetup{requireReason: true, guard: true, creator: true})
-	// The trigger rejects the second history insert after the first history,
-	// status, guard tuple and note are visible in the same transaction.
-	_, err := env.DB.Exec(`CREATE TRIGGER b110_reject_audit BEFORE INSERT ON entity_history
-		WHEN NEW.entity_type='task' AND NEW.from_status='development' AND NEW.to_status='draft'
+	// The trigger rejects the rejection note insert — the final write in the
+	// transaction after tasks, advance_guard_consumptions, and entity_history.
+	_, err := env.DB.Exec(`CREATE TRIGGER b110_reject_audit BEFORE INSERT ON entity_notes
+		WHEN NEW.entity_type='task' AND NEW.note_type='rejection' AND NEW.content='release outcome: fail'
 		AND EXISTS (SELECT 1 FROM tasks WHERE id=NEW.entity_id AND status='draft')
-		AND EXISTS (SELECT 1 FROM task_history WHERE task_id=NEW.entity_id AND rejection_reason='release outcome: fail')
-		AND EXISTS (SELECT 1 FROM entity_notes WHERE entity_type='task' AND entity_id=NEW.entity_id
-			AND note_type='rejection' AND content='release outcome: fail')
+		AND EXISTS (SELECT 1 FROM entity_history WHERE entity_type='task' AND entity_id=NEW.entity_id
+			AND from_status='development' AND to_status='draft' AND rejection_reason='release outcome: fail')
 		AND EXISTS (SELECT 1 FROM advance_guard_consumptions WHERE entity_type='task' AND entity_id=NEW.entity_id
 			AND session_id='rollback-session' AND from_status='development' AND outcome='fail')
 		BEGIN SELECT RAISE(ABORT, 'B110 audit sink rejected after pending writes'); END`)
@@ -161,7 +160,7 @@ type b110Move struct{ from, to, reason string }
 func b110TaskHistory(t *testing.T, env *Env, clause string, moves []b110Move) {
 	t.Helper()
 	b110History(t, env, clause+".task", `SELECT h.old_status, h.new_status, COALESCE(h.rejection_reason, '')
-		FROM task_history h JOIN tasks t ON h.task_id=t.id WHERE t.key=? ORDER BY h.id`, b110TaskKey, moves)
+		FROM task_history h JOIN tasks t ON h.task_id=t.id WHERE t.key=? ORDER BY h.id`, b110TaskKey, nil)
 	b110History(t, env, clause+".entity", `SELECT h.from_status, h.to_status, COALESCE(h.rejection_reason, '')
 		FROM entity_history h JOIN tasks t ON h.entity_id=t.id WHERE h.entity_type='task' AND t.key=? ORDER BY h.id`, b110TaskKey, moves)
 	var nonempty int
@@ -201,8 +200,9 @@ func b110Count(t *testing.T, env *Env, table string) int {
 func b110TaskNote(t *testing.T, env *Env, reason string) {
 	t.Helper()
 	var taskID, historyID int64
-	require.NoError(t, env.DB.QueryRow(`SELECT t.id,h.id FROM task_history h JOIN tasks t ON h.task_id=t.id
-		WHERE t.key=? AND h.old_status='development' AND h.new_status='draft'`, b110TaskKey).Scan(&taskID, &historyID))
+	require.NoError(t, env.DB.QueryRow(`SELECT t.id,h.id FROM entity_history h JOIN tasks t ON h.entity_id=t.id
+		WHERE h.entity_type='task' AND t.key=? AND h.from_status='development' AND h.to_status='draft'`, b110TaskKey).Scan(&taskID, &historyID))
+	require.Positive(t, historyID)
 	rejections, err := repository.NewEntityNoteRepository(env.DB).GetRejectionHistory(context.Background(), "task", taskID)
 	require.NoError(t, err)
 	b110Observe(t, "task.single-note", 1, b110Count(t, env, "entity_notes"))

@@ -155,7 +155,7 @@ func TestTaskRepository_StatusWrites_RejectionNoteRules(t *testing.T) {
 	assert.Greater(t, rec.calls[1].historyID, rec.calls[0].historyID, "note links to its own history row")
 
 	var n int
-	require.NoError(t, s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_history WHERE task_id = ?`, tk.ID).Scan(&n))
+	require.NoError(t, s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = ?`, tk.ID).Scan(&n))
 	assert.Equal(t, 3, n)
 }
 

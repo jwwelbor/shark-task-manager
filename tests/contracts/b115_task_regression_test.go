@@ -33,7 +33,7 @@ func TestB115TaskRegressionBlocksAndRecoveryReleasesDependent(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT status FROM entity_search_fts WHERE entity_type='task' AND key='T-E01-F01-002'").Scan(&indexedStatus))
 	require.Equal(t, "draft", indexedStatus)
 	var count int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND old_status='blocked' AND new_status='draft'").Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND from_status='blocked' AND to_status='draft'").Scan(&count))
 	require.Equal(t, 1, count)
 }
 
@@ -133,7 +133,7 @@ func TestB115TaskRegressionRecognizesTerminalAlias(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-002'").Scan(&status))
 	require.Equal(t, "blocked", status)
 	var count int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND old_status='legacy_done' AND new_status='development'").Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND from_status='legacy_done' AND to_status='development'").Scan(&count))
 	require.Equal(t, 1, count)
 }
 

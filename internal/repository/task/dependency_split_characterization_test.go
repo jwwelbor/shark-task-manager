@@ -125,7 +125,7 @@ func TestTaskDependencyReopen_OwnedTransactionRollsBackOnDependentHistoryError(t
 	ctx := context.Background()
 	s, root, dependent := newDependencyReopenFixture(t)
 	_, err := s.db.ExecContext(ctx, `CREATE TRIGGER reject_dependency_history
-		BEFORE INSERT ON task_history WHEN NEW.new_status = 'blocked'
+		BEFORE INSERT ON entity_history WHEN NEW.entity_type = 'task' AND NEW.to_status = 'blocked'
 		BEGIN SELECT RAISE(ABORT, 'dependent audit rejected'); END`)
 	require.NoError(t, err)
 

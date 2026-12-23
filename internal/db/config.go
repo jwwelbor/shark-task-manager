@@ -29,10 +29,29 @@ type DatabaseConfig struct {
 	SkipMigrations bool `json:"skip_migrations,omitempty"`
 }
 
+func validateBackendURL(backend, rawURL string) error {
+	isTursoScheme := strings.HasPrefix(rawURL, "libsql://") || strings.HasPrefix(rawURL, "https://")
+	if backend == "turso" {
+		if !isTursoScheme {
+			return fmt.Errorf("turso backend requires URL starting with 'libsql://' or 'https://', got: %s", RedactDatabaseURL(rawURL))
+		}
+		return nil
+	}
+	if isTursoScheme {
+		return fmt.Errorf("local/sqlite backend requires file path, not URL: %s", RedactDatabaseURL(rawURL))
+	}
+	return nil
+}
+
 // Validate checks if the DatabaseConfig is valid
 func (dc *DatabaseConfig) Validate() error {
 	if dc == nil {
 		return nil // nil config is valid (uses defaults)
+	}
+
+	// Embedded replica mode is not yet implemented; reject before URL/backend checks
+	if dc.EmbeddedReplica {
+		return fmt.Errorf("embedded_replica mode is not supported")
 	}
 
 	// Validate URL is provided
@@ -56,25 +75,11 @@ func (dc *DatabaseConfig) Validate() error {
 		return fmt.Errorf("invalid database backend %q; must be 'local', 'sqlite', or 'turso'", dc.Backend)
 	}
 
-	// Validate URL format matches backend
-	if dc.Backend == "turso" {
-		if !strings.HasPrefix(dc.URL, "libsql://") && !strings.HasPrefix(dc.URL, "https://") {
-			return fmt.Errorf("turso backend requires URL starting with 'libsql://' or 'https://', got: %s", dc.URL)
-		}
-	} else { // local or sqlite
-		if strings.HasPrefix(dc.URL, "libsql://") || strings.HasPrefix(dc.URL, "https://") {
-			return fmt.Errorf("local/sqlite backend requires file path, not URL: %s", dc.URL)
-		}
-	}
-
-	return nil
+	return validateBackendURL(dc.Backend, dc.URL)
 }
 
-// DetectBackendFromURL automatically detects the backend type from a database URL
-// Returns "turso" for libsql:// or https:// URLs, "local" for file paths
+// DetectBackendFromURL automatically detects the backend type from a database URL.
+// Delegates directly to DetectBackend ("turso" for libsql:// or https:// URLs, "sqlite" otherwise).
 func DetectBackendFromURL(url string) string {
-	if strings.HasPrefix(url, "libsql://") || strings.HasPrefix(url, "https://") {
-		return "turso"
-	}
-	return "local"
+	return DetectBackend(url)
 }

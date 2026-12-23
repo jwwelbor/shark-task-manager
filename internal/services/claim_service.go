@@ -42,6 +42,10 @@ type claimForceClaimer interface {
 	ForceClaim(ctx context.Context, c *models.EntityClaim) (*models.EntityClaim, error)
 }
 
+type claimCanonicalKeyResolver interface {
+	ResolveCanonicalEntityKey(ctx context.Context, entityType, entityKey string) (string, bool, error)
+}
+
 // WorkSessionLog is the optional session-journal surface ClaimService writes
 // to: a session opens when an entity is claimed and closes when the lease is
 // released (or superseded by the next claim). It provides the
@@ -94,6 +98,19 @@ func normalizeClaimKey(entityKey string) string {
 	return strings.ToUpper(strings.TrimSpace(entityKey))
 }
 
+func (s *ClaimService) canonicalizeKey(ctx context.Context, entityType, entityKey string) (string, error) {
+	normalized := normalizeClaimKey(entityKey)
+	resolver, ok := s.repo.(claimCanonicalKeyResolver)
+	if !ok {
+		return normalized, nil
+	}
+	canonical, _, err := resolver.ResolveCanonicalEntityKey(ctx, entityType, normalized)
+	if err != nil {
+		return "", err
+	}
+	return canonical, nil
+}
+
 // VerifySessionWithTx verifies and locks a live parent claim in the caller's
 // transaction. The transaction must also contain the derived child mutation.
 func (s *ClaimService) VerifySessionWithTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityKey, sessionID string) error {
@@ -141,7 +158,11 @@ type ClaimInput struct {
 // Returns the resulting claim (including the session id to use for heartbeats
 // and release).
 func (s *ClaimService) Claim(ctx context.Context, in ClaimInput) (*models.EntityClaim, error) {
-	in.EntityKey = normalizeClaimKey(in.EntityKey)
+	canonicalKey, err := s.canonicalizeKey(ctx, in.EntityType, in.EntityKey)
+	if err != nil {
+		return nil, err
+	}
+	in.EntityKey = canonicalKey
 	// Always sweep expired leases first so a dead holder never wedges an entity.
 	if s.ttl > 0 {
 		if _, err := s.repo.ReclaimExpired(ctx, s.ttl); err != nil {
@@ -229,9 +250,12 @@ func (s *ClaimService) handleClaimConflict(ctx context.Context, c *models.Entity
 // (typically the semantic outcome the worker released — pass/fail/blocked) is
 // stamped on the work session being closed; empty defaults to "released".
 func (s *ClaimService) Release(ctx context.Context, entityType, entityKey, sessionID, outcome string, force bool) (bool, error) {
-	entityKey = normalizeClaimKey(entityKey)
+	canonicalKey, err := s.canonicalizeKey(ctx, entityType, entityKey)
+	if err != nil {
+		return false, err
+	}
+	entityKey = canonicalKey
 	var released bool
-	var err error
 	if sessionID != "" {
 		released, err = s.repo.ReleaseSession(ctx, entityType, entityKey, sessionID)
 	} else {
@@ -292,7 +316,11 @@ func (s *ClaimService) closeSessions(ctx context.Context, entityType, entityKey,
 // update (lease + progress + telemetry) returns an error if no live lease for
 // the session exists.
 func (s *ClaimService) Heartbeat(ctx context.Context, entityType, entityKey, sessionID string, progress *float64, note string) error {
-	entityKey = normalizeClaimKey(entityKey)
+	canonicalKey, err := s.canonicalizeKey(ctx, entityType, entityKey)
+	if err != nil {
+		return err
+	}
+	entityKey = canonicalKey
 	ok, err := s.repo.Renew(ctx, entityType, entityKey, sessionID, progress, note, s.ttl)
 	if err != nil {
 		return err
@@ -305,14 +333,22 @@ func (s *ClaimService) Heartbeat(ctx context.Context, entityType, entityKey, ses
 
 // Get returns the current claim for an entity, or nil when unclaimed.
 func (s *ClaimService) Get(ctx context.Context, entityType, entityKey string) (*models.EntityClaim, error) {
-	return s.repo.Get(ctx, entityType, normalizeClaimKey(entityKey))
+	canonicalKey, err := s.canonicalizeKey(ctx, entityType, entityKey)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.Get(ctx, entityType, canonicalKey)
 }
 
 // IsClaimable reports whether an entity can currently be picked up: unclaimed,
 // or claimed by an expired lease. Used by `shark next` to hand out only
 // unclaimed entities.
 func (s *ClaimService) IsClaimable(ctx context.Context, entityType, entityKey string) (bool, error) {
-	c, err := s.repo.Get(ctx, entityType, normalizeClaimKey(entityKey))
+	canonicalKey, err := s.canonicalizeKey(ctx, entityType, entityKey)
+	if err != nil {
+		return false, err
+	}
+	c, err := s.repo.Get(ctx, entityType, canonicalKey)
 	if err != nil {
 		return false, err
 	}

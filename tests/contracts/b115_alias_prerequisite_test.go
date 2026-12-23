@@ -74,7 +74,7 @@ func checkB115AliasPrerequisite(t *testing.T, source string, terminal bool) {
 func assertB115AliasPreview(t *testing.T, c b119CLI, db *sql.DB, terminal bool) {
 	t.Helper()
 	var before int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&before))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history`).Scan(&before))
 	out, stderr, err := c.command(t, "task", "next-status", "T-E01-F02-001", "--preview")
 	if terminal {
 		require.NoError(t, err, "%s %s", out, stderr)
@@ -97,14 +97,14 @@ func assertB115AliasPreview(t *testing.T, c b119CLI, db *sql.DB, terminal bool) 
 		require.Contains(t, string(out)+stderr, "development")
 	}
 	var after int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&after))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history`).Scan(&after))
 	require.Equal(t, before, after)
 }
 
 func assertB115AliasRecoveryHistory(t *testing.T, db *sql.DB, terminal bool) {
 	t.Helper()
 	var recoveryAudits int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F02-001') AND old_status='blocked' AND new_status='draft'`).Scan(&recoveryAudits))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F02-001') AND from_status='blocked' AND to_status='draft'`).Scan(&recoveryAudits))
 	if terminal {
 		require.Equal(t, 1, recoveryAudits)
 	} else {
@@ -124,7 +124,7 @@ func TestB115SameTargetKeepsStoredTerminalAliasWithoutCascade(t *testing.T) {
 	_, err = db.Exec(`UPDATE tasks SET status='legacy_done' WHERE key='T-E01-F01-001'`)
 	require.NoError(t, err)
 	var before int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&before))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history`).Scan(&before))
 	out := c.success(t, "status", "set", "T-E01-F01-001", "completed", "--force")
 	var result struct {
 		Status  string `json:"status"`
@@ -141,6 +141,6 @@ func TestB115SameTargetKeepsStoredTerminalAliasWithoutCascade(t *testing.T) {
 	require.Equal(t, "draft", status)
 	require.False(t, reason.Valid)
 	var after int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&after))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history`).Scan(&after))
 	require.Equal(t, before, after)
 }

@@ -68,8 +68,8 @@ func b100AssertUnblock(t *testing.T, db *sql.DB, rootID, dependentID int64, resu
 	require.NoError(t, db.QueryRow(`SELECT status,completed_at FROM tasks WHERE id=?`, rootID).Scan(&rootStatus, &completed))
 	require.NoError(t, db.QueryRow(`SELECT status,blocked_reason,blocked_at FROM tasks WHERE id=?`, dependentID).Scan(&status, &blockedReason, &blockedAt))
 	var rootHistory, dependentHistory, ledger int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=?`, rootID).Scan(&rootHistory))
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=?`, dependentID).Scan(&dependentHistory))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?`, rootID).Scan(&rootHistory))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?`, dependentID).Scan(&dependentHistory))
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM advance_guard_consumptions`).Scan(&ledger))
 	if fail {
 		require.Equal(t, "failed", result.Outcome)

@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,8 +14,8 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/pathresolver"
-	"github.com/jwwelbor/shark-task-manager/internal/patterns"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
@@ -122,8 +120,51 @@ type CreateTaskResult struct {
 
 // CreateTask orchestrates the complete task creation workflow
 func (c *Creator) CreateTask(ctx context.Context, input CreateTaskInput) (*CreateTaskResult, error) {
-	// 1. Validate all inputs
-	validated, err := c.validator.ValidateTaskInput(ctx, TaskInput{
+	validated, err := c.validateCreateTaskInput(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := c.db.BeginTxContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	key, err := c.resolveTaskKey(ctx, tx, input, validated.NormalizedFeatureKey)
+	if err != nil {
+		return nil, err
+	}
+	target, err := c.resolveTaskFilePath(ctx, input, validated.NormalizedFeatureKey, key)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.handleFileCollision(ctx, tx, target.filePath, input.Force); err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	task, err := c.createAndPersistTask(ctx, tx, input, validated, target.filePath, key, now)
+	if err != nil {
+		return nil, err
+	}
+	writeResult, err := c.renderAndWriteTaskFile(input, validated, key, target, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := commitTaskTx(tx, target.fullFilePath, writeResult); err != nil {
+		return nil, err
+	}
+
+	return &CreateTaskResult{
+		Task:          task,
+		FilePath:      target.filePath,
+		FileWasLinked: isTaskFileLinked(target.fileExists, writeResult),
+	}, nil
+}
+
+func (c *Creator) validateCreateTaskInput(ctx context.Context, input CreateTaskInput) (*ValidatedTaskData, error) {
+	return c.validator.ValidateTaskInput(ctx, TaskInput{
 		EpicKey:     input.EpicKey,
 		FeatureKey:  input.FeatureKey,
 		Title:       input.Title,
@@ -132,117 +173,64 @@ func (c *Creator) CreateTask(ctx context.Context, input CreateTaskInput) (*Creat
 		Priority:    input.Priority,
 		DependsOn:   input.DependsOn,
 	})
+}
+
+func (c *Creator) resolveTaskKey(ctx context.Context, tx *sql.Tx, input CreateTaskInput, featureKey string) (string, error) {
+	if input.CustomKey == "" {
+		return c.keygen.GenerateTaskKeyWithTx(ctx, tx, input.EpicKey, featureKey)
+	}
+	normalizedKey, err := resolveTaskCustomKey(input.CustomKey, featureKey)
+	if err != nil {
+		return "", err
+	}
+	// Validate custom key doesn't already exist
+	if err := validateTaskCustomKeyAvailability(ctx, normalizedKey, c.taskKeyLookup, func() (string, error) {
+		return c.keygen.GenerateTaskKeyWithTx(ctx, tx, input.EpicKey, featureKey)
+	}); err != nil {
+		return "", err
+	}
+	return normalizedKey, nil
+}
+
+func (c *Creator) createAndPersistTask(
+	ctx context.Context,
+	tx *sql.Tx,
+	input CreateTaskInput,
+	validated *ValidatedTaskData,
+	filePath string,
+	key string,
+	now time.Time,
+) (*models.Task, error) {
+	initialStatus := c.workflowService.GetInitialStatus()
+	task, err := buildTaskModel(key, input, validated, filePath, initialStatus, now)
 	if err != nil {
 		return nil, err
 	}
-
-	// 2. Begin database transaction before key allocation and writes.
-	tx, err := c.db.BeginTxContext(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to begin transaction: %w", err)
+	if err := c.taskRepo.CreateWithTx(ctx, tx, task); err != nil {
+		return nil, fmt.Errorf("failed to create task in database: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	// 3. Generate or use custom task key within the transaction boundary.
-	var key string
-	if input.CustomKey != "" {
-		normalizedKey, resolveErr := resolveTaskCustomKey(input.CustomKey, validated.NormalizedFeatureKey)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-
-		// Validate custom key doesn't already exist
-		if err := validateTaskCustomKeyAvailability(ctx, normalizedKey, c.taskKeyLookup, func() (string, error) {
-			return c.keygen.GenerateTaskKeyWithTx(ctx, tx, input.EpicKey, validated.NormalizedFeatureKey)
-		}); err != nil {
-			return nil, err
-		}
-		key = normalizedKey
-	} else {
-		// Auto-generate task key
-		var err error
-		key, err = c.keygen.GenerateTaskKeyWithTx(ctx, tx, input.EpicKey, validated.NormalizedFeatureKey)
-		if err != nil {
-			return nil, err
+	if err := c.persistTaskDependencies(ctx, tx, task.ID, validated.ValidatedDependencies); err != nil {
+		return nil, err
+	}
+	if err := insertTaskHistory(ctx, tx, task.ID, initialStatus, now); err != nil {
+		return nil, err
+	}
+	if c.afterCreateHook != nil {
+		if err := c.afterCreateHook(ctx, tx, task); err != nil {
+			return nil, fmt.Errorf("failed to maintain task aggregates: %w", err)
 		}
 	}
+	return task, nil
+}
 
-	// 4. Prepare task data
-	now := time.Now().UTC()
-
-	// Determine file path based on custom filename or default
-	var filePath string     // Relative path for database
-	var fullFilePath string // Absolute path for file operations
-	var fileExists bool
-
-	if input.Filename != "" {
-		// Custom filename - validate it
-		absPath, relPath, err := ValidateCustomFilename(input.Filename, c.projectRoot)
-		if err != nil {
-			return nil, fmt.Errorf("invalid filename: %w", err)
-		}
-
-		filePath = relPath
-		fullFilePath = absPath
-
-		// Check if file exists
-		if info, statErr := os.Lstat(fullFilePath); statErr == nil {
-			if !info.Mode().IsRegular() {
-				return nil, fmt.Errorf("file '%s' is not a regular file: %w", relPath, os.ErrInvalid)
-			}
-			fileExists = true
-		} else if os.IsNotExist(statErr) {
-			// File doesn't exist - check if Create flag is set
-			if !input.Create {
-				return nil, fmt.Errorf("file '%s' does not exist. Use --create flag to create it", relPath)
-			}
-			// File doesn't exist but Create=true, so we'll create it later
-			fileExists = false
-		} else {
-			// Other stat error (permission denied, etc.)
-			return nil, fmt.Errorf("failed to check file status: %w", statErr)
-		}
-	} else {
-		// Default: derive task path from feature's stored location via PathResolver
-		featureBaseDir, err := c.pathResolver.ResolveTaskBaseDir(ctx, validated.NormalizedFeatureKey)
-		if err != nil {
-			return nil, fmt.Errorf("failed to resolve task directory: %w", err)
-		}
-
-		// Task path: {featureBaseDir}/tasks/{task-key}.md
-		taskFilename := key + ".md"
-		filePath = filepath.Join(featureBaseDir, "tasks", taskFilename)
-		fullFilePath = filepath.Join(c.projectRoot, filePath)
-
-		// Create tasks directory if it doesn't exist (creates all parents)
-		tasksDir := filepath.Dir(fullFilePath)
-		if err := os.MkdirAll(tasksDir, 0755); err != nil {
-			return nil, fmt.Errorf("failed to create tasks directory: %w", err)
-		}
-	}
-
-	// Check for file collision (another task already claims this file)
-	existingTask, err := c.taskRepo.GetByFilePath(ctx, filePath)
-	if err != nil && err != sql.ErrNoRows {
-		return nil, fmt.Errorf("failed to check file collision: %w", err)
-	}
-
-	if existingTask != nil {
-		// Another task already uses this file
-		if !input.Force {
-			return nil, fmt.Errorf(
-				"file '%s' is already claimed by task %s ('%s'). Use --force to reassign",
-				filePath, existingTask.Key, existingTask.Title,
-			)
-		}
-
-		// Force mode: clear file path from old task
-		if err := c.taskRepo.UpdateFilePathWithTx(ctx, tx, existingTask.Key, nil); err != nil {
-			return nil, fmt.Errorf("failed to unassign file from %s: %w", existingTask.Key, err)
-		}
-	}
-
-	// Convert dependencies to JSON
+func buildTaskModel(
+	key string,
+	input CreateTaskInput,
+	validated *ValidatedTaskData,
+	filePath string,
+	initialStatus models.TaskStatus,
+	now time.Time,
+) (*models.Task, error) {
 	var dependsOnJSON *string
 	if len(validated.ValidatedDependencies) > 0 {
 		depsBytes, err := json.Marshal(validated.ValidatedDependencies)
@@ -253,89 +241,100 @@ func (c *Creator) CreateTask(ctx context.Context, input CreateTaskInput) (*Creat
 		dependsOnJSON = &depsStr
 	}
 
-	// Prepare description
 	var description *string
 	if input.Description != "" {
 		description = &input.Description
 	}
 
-	// Prepare execution_order
 	var executionOrder *int
 	if input.ExecutionOrder > 0 {
 		executionOrder = &input.ExecutionOrder
 	}
 
-	// Determine initial status from workflow config via WorkflowService
-	initialStatus := c.workflowService.GetInitialStatus()
-
-	// Create task record
-	task := &models.Task{BaseEntity: models.BaseEntity{
-		Key:         key,
-		Title:       input.Title,
-		Description: description,
-		FilePath:    &filePath,
-		Size:        input.Size,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}, FeatureID: validated.FeatureID,
+	return &models.Task{
+		BaseEntity: models.BaseEntity{
+			Key:         key,
+			Title:       input.Title,
+			Description: description,
+			FilePath:    &filePath,
+			Size:        input.Size,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		},
+		FeatureID:      validated.FeatureID,
 		Status:         initialStatus,
 		AgentType:      &validated.AgentType,
 		Priority:       input.Priority,
 		DependsOn:      dependsOnJSON,
 		ExecutionOrder: executionOrder,
-	}
+	}, nil
+}
 
-	// 5. Insert task into database
-	err = c.taskRepo.CreateWithTx(ctx, tx, task)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create task in database: %w", err)
-	}
-
+func (c *Creator) persistTaskDependencies(ctx context.Context, tx *sql.Tx, taskID int64, dependencyKeys []string) error {
 	// Persist dependencies in the canonical relationship graph as part of the
 	// same transaction. The legacy DependsOn JSON remains for compatibility.
-	for _, dependencyKey := range validated.ValidatedDependencies {
+	for _, dependencyKey := range dependencyKeys {
 		dependency, err := c.taskRepo.GetByKey(ctx, dependencyKey)
 		if err != nil {
-			return nil, fmt.Errorf("failed to resolve dependency task %s: %w", dependencyKey, err)
+			return fmt.Errorf("failed to resolve dependency task %s: %w", dependencyKey, err)
 		}
 		if err := c.relationshipRepo.CreateWithTx(ctx, tx, &models.EntityRelationship{
 			FromEntityType:   models.EntityTypeTask,
-			FromEntityID:     task.ID,
+			FromEntityID:     taskID,
 			ToEntityType:     models.EntityTypeTask,
 			ToEntityID:       dependency.ID,
 			RelationshipType: models.EntityRelDependsOn,
 		}); err != nil {
-			return nil, fmt.Errorf("failed to persist task dependency %s: %w", dependencyKey, err)
+			return fmt.Errorf("failed to persist task dependency %s: %w", dependencyKey, err)
 		}
 	}
+	return nil
+}
 
-	// 6. Create task history record
+func insertTaskHistory(ctx context.Context, tx *sql.Tx, taskID int64, initialStatus models.TaskStatus, now time.Time) error {
 	agent := getCurrentUser()
 	history := &models.TaskHistory{
-		TaskID:    task.ID,
+		TaskID:    taskID,
 		OldStatus: nil,
 		NewStatus: string(initialStatus),
 		Agent:     &agent,
 		Notes:     stringPtr("Task created"),
 		Timestamp: now,
 	}
-
 	historyQuery := `
-		INSERT INTO task_history (task_id, old_status, new_status, agent, notes, timestamp)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, changed_at)
+		VALUES ('task', ?, ?, ?, ?, ?, ?)
 	`
-	_, err = tx.ExecContext(ctx, historyQuery, history.TaskID, history.OldStatus, history.NewStatus, history.Agent, history.Notes, history.Timestamp)
+	if _, err := tx.ExecContext(ctx, historyQuery, history.TaskID, history.OldStatus, history.NewStatus, history.Agent, history.Notes, dbconn.FormatTime(history.Timestamp)); err != nil {
+		return fmt.Errorf("failed to create history record: %w", err)
+	}
+	return nil
+}
+
+func (c *Creator) renderAndWriteTaskFile(
+	input CreateTaskInput,
+	validated *ValidatedTaskData,
+	key string,
+	target taskFileTarget,
+	now time.Time,
+) (*fileops.WriteResult, error) {
+	// Render template with selection priority: custom > agent > general
+	markdown, err := c.renderTaskMarkdown(input, validated, key, now)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create history record: %w", err)
+		return nil, err
 	}
-
-	if c.afterCreateHook != nil {
-		if err := c.afterCreateHook(ctx, tx, task); err != nil {
-			return nil, fmt.Errorf("failed to maintain task aggregates: %w", err)
-		}
+	if target.fileExists {
+		return nil, nil
 	}
+	return c.writeTaskFile(input, target.filePath, markdown)
+}
 
-	// 7. Render template with selection priority: custom > agent > general
+func (c *Creator) renderTaskMarkdown(
+	input CreateTaskInput,
+	validated *ValidatedTaskData,
+	key string,
+	now time.Time,
+) (string, error) {
 	templateData := templates.TemplateData{
 		Key:         key,
 		Title:       input.Title,
@@ -347,98 +346,15 @@ func (c *Creator) CreateTask(ctx context.Context, input CreateTaskInput) (*Creat
 		DependsOn:   validated.ValidatedDependencies,
 		CreatedAt:   now,
 	}
-
 	markdown, err := c.renderer.Render(validated.AgentType, templateData)
 	if err != nil {
-		return nil, fmt.Errorf("failed to render template: %w", err)
+		return "", fmt.Errorf("failed to render template: %w", err)
 	}
-
 	// Apply caller-supplied body override (e.g. --content / piped stdin).
 	if input.Body != "" {
 		markdown = fileops.ReplaceBodyAfterFrontmatter(markdown, input.Body)
 	}
-
-	// 8. Write markdown file using unified file writer
-	var writeResult *fileops.WriteResult
-	if !fileExists {
-		writer := fileops.NewEntityFileWriter()
-		logFunc := func(msg string) {
-			if c.verbose {
-				slog.Debug("task-creator", "msg", msg)
-			}
-		}
-
-		// Determine if we should create missing file:
-		// - Always true for default paths (no custom filename)
-		// - Respects input.Create flag for custom filenames
-		createIfMissing := input.Filename == "" || input.Create
-
-		writeResult, err = writer.WriteEntityFile(fileops.WriteOptions{
-			Content:         []byte(markdown),
-			ProjectRoot:     c.projectRoot,
-			FilePath:        filePath,
-			Verbose:         c.verbose,
-			EntityType:      "task",
-			UseAtomicWrite:  true,
-			CreateIfMissing: createIfMissing,
-			Logger:          logFunc,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to write task file: %w", err)
-		}
-	}
-
-	// 9. Commit transaction
-	if err := tx.Commit(); err != nil {
-		// A preflight absence does not prove ownership: the writer may have linked a raced-in file.
-		if writeResult != nil && writeResult.Written {
-			removeCreatedTaskFile(fullFilePath, writeResult.CreatedFileInfo)
-		}
-		return nil, fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
-	// Determine if file was linked or created
-	fileWasLinked := fileExists || (writeResult != nil && writeResult.Linked)
-
-	return &CreateTaskResult{
-		Task:          task,
-		FilePath:      filePath,
-		FileWasLinked: fileWasLinked,
-	}, nil
-}
-
-// removeCreatedTaskFile best-effort compensates for a task file created by a
-// transaction that failed to commit. The identity check and removal are not
-// atomic; this assumes cooperating task creators use no-replace publication.
-func removeCreatedTaskFile(path string, createdFileInfo os.FileInfo) {
-	if createdFileInfo == nil {
-		slog.Warn("cannot verify task file ownership after transaction commit failure", "path", path)
-		return
-	}
-	currentFileInfo, statErr := os.Lstat(path)
-	if errors.Is(statErr, os.ErrNotExist) {
-		slog.Warn("task file is missing after transaction commit failure", "path", path)
-		return
-	}
-	if statErr != nil {
-		slog.Warn("failed to verify task file ownership after transaction commit failure",
-			"path", path,
-			"error", statErr,
-		)
-		return
-	}
-	if !os.SameFile(createdFileInfo, currentFileInfo) {
-		slog.Warn("preserving task file after transaction commit failure because the path was replaced",
-			"path", path,
-		)
-		return
-	}
-	if cleanupErr := os.Remove(path); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
-		slog.Warn("failed to remove task file after transaction commit failure",
-			"path", path,
-			"error", cleanupErr,
-		)
-	}
+	return markdown, nil
 }
 
 // resolveTaskCustomKey normalizes a caller-supplied task key and ensures it
@@ -473,64 +389,6 @@ func validateTaskCustomKeyAvailability(
 		return fmt.Errorf("failed to check existing task key %s: %w", key, err)
 	}
 	return nil
-}
-
-// ValidateCustomFilename validates custom file paths for tasks, epics, and features.
-// It enforces several security and naming constraints:
-// - Filenames must be relative to the project root (no absolute paths)
-// - Files must have a .md extension
-// - Path traversal attempts (containing "..") are rejected
-// - Resolved paths must stay within project boundaries
-//
-// Returns:
-// - absPath: Absolute path for file system operations
-// - relPath: Relative path for database storage (portable across systems)
-// - error: Validation error, if any
-//
-// This function is shared across task, epic, and feature creation to ensure
-// consistent filename validation across all entity types.
-func ValidateCustomFilename(filename string, projectRoot string) (absPath string, relPath string, err error) {
-	// 1. Reject absolute paths
-	if filepath.IsAbs(filename) {
-		return "", "", fmt.Errorf("filename must be relative to project root, got absolute path: %s", filename)
-	}
-
-	// 2. Clean the path (resolves ./ and normalizes separators)
-	cleanPath := filepath.Clean(filename)
-
-	// 3. Check for path traversal attempts
-	if strings.Contains(cleanPath, "..") {
-		return "", "", fmt.Errorf("invalid path: contains '..' (path traversal not allowed)")
-	}
-
-	// 4. Ensure path is within project boundaries
-	fullPath := filepath.Join(projectRoot, cleanPath)
-	if err := patterns.ValidatePathWithinProject(fullPath, projectRoot); err != nil {
-		return "", "", fmt.Errorf("path validation failed: %w", err)
-	}
-
-	// 5. Validate file extension
-	ext := filepath.Ext(cleanPath)
-	if ext != ".md" {
-		return "", "", fmt.Errorf("invalid file extension: %s (must be .md)", ext)
-	}
-
-	// 6. Ensure filename is not empty after cleaning
-	base := filepath.Base(cleanPath)
-	if base == "" || base == "." || base == ".." {
-		return "", "", fmt.Errorf("invalid filename: resolved to empty or invalid path")
-	}
-
-	// 7. Convert to absolute path for file operations
-	absPath, err = filepath.Abs(fullPath)
-	if err != nil {
-		return "", "", fmt.Errorf("failed to resolve absolute path: %w", err)
-	}
-
-	// 8. Store relative path for database (portable across systems)
-	relPath = cleanPath
-
-	return absPath, relPath, nil
 }
 
 // getCurrentUser returns the current user identifier
