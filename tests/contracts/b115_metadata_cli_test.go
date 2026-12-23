@@ -14,9 +14,6 @@ import (
 func TestB115UpdateCommandsEmitPersistedLifecycleFields(t *testing.T) {
 	c := newB119CLIWithStatus(t, b119RecordingCLI(t), b108CascadeWorkflow, "active")
 	c.success(t, "task", "create", "E01", "F01", "Fixture")
-	// Pre-E43-F02: settle task_history -> entity_history reconciliation on read
-	// before snapshotting beforeEntityHistory (task create writes task_history only until E43-F02).
-	c.success(t, "get", "T-E01-F01-001")
 	db, err := sql.Open("sqlite", c.dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -43,6 +40,7 @@ func checkB115MetadataCLI(t *testing.T, c b119CLI, db *sql.DB, unified bool, var
 	var beforeTaskHistory, beforeEntityHistory int
 	var beforeProgress float64
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&beforeTaskHistory))
+	require.Zero(t, beforeTaskHistory)
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&beforeEntityHistory))
 	require.NoError(t, db.QueryRow("SELECT progress_pct FROM features WHERE key='E01-F01'").Scan(&beforeProgress))
 	args := []string{"task", "update", "T-E01-F01-001", "--title=updated title"}
@@ -70,6 +68,7 @@ func checkB115MetadataCLI(t *testing.T, c b119CLI, db *sql.DB, unified bool, var
 	var afterTaskHistory, afterEntityHistory int
 	var afterProgress float64
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&afterTaskHistory))
+	require.Zero(t, afterTaskHistory)
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&afterEntityHistory))
 	require.NoError(t, db.QueryRow("SELECT progress_pct FROM features WHERE key='E01-F01'").Scan(&afterProgress))
 	require.Equal(t, beforeTaskHistory, afterTaskHistory)

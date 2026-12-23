@@ -210,8 +210,8 @@ func verifyStaleDependencyRegression(t *testing.T, transactionOwned bool) {
 	require.NoError(t, update(params))
 	require.Equal(t, selectionSnapshots(t, s, dependent)[0], held)
 	var rootCount, dependentCount int
-	require.NoError(t, s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_history WHERE task_id=?", root.ID).Scan(&rootCount))
-	require.NoError(t, s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_history WHERE task_id=?", dependent.ID).Scan(&dependentCount))
+	require.NoError(t, s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id=?", root.ID).Scan(&rootCount))
+	require.NoError(t, s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id=?", dependent.ID).Scan(&dependentCount))
 	require.Equal(t, 2, rootCount)
 	require.Equal(t, 1, dependentCount)
 }

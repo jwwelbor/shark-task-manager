@@ -288,6 +288,7 @@ func reorderOneTaskHistory(tx *sql.Tx, taskID, prevMaxEHID int64, pairedByEH map
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return compareEHOrderRows(sorted[i], sorted[j])
 	})
+	applyStatusChainTieBreaks(sorted)
 	return applyIDPermutation(tx, sorted, origIDs)
 }
 
@@ -322,15 +323,7 @@ func readTaskHistoryCausalRanks(tx *sql.Tx, taskID int64) (map[int64]thRankMeta,
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("iterate task_history causal rank rows for task %d: %w", taskID, err)
 	}
-	sort.SliceStable(thRows, func(i, j int) bool {
-		if thRows[i].sec.Valid != thRows[j].sec.Valid {
-			return !thRows[i].sec.Valid
-		}
-		if thRows[i].sec.Valid && thRows[i].sec.Int64 != thRows[j].sec.Int64 {
-			return thRows[i].sec.Int64 < thRows[j].sec.Int64
-		}
-		return thRows[i].id < thRows[j].id
-	})
+	sortTaskHistoryRankRows(thRows)
 	byTHID := make(map[int64]thRankMeta, len(thRows))
 	byRank := make([]thRankMeta, len(thRows)+1)
 	for i, r := range thRows {
@@ -339,6 +332,28 @@ func readTaskHistoryCausalRanks(tx *sql.Tx, taskID int64) (map[int64]thRankMeta,
 		byRank[r.rank] = r
 	}
 	return byTHID, byRank, nil
+}
+
+// sortTaskHistoryRankRows keeps the task's lowest-id task_history row pinned
+// first when normFrom is empty so client clock-ahead skew cannot invert
+// creation after a DB-clock transition.
+func sortTaskHistoryRankRows(thRows []thRankMeta) {
+	if len(thRows) < 2 {
+		return
+	}
+	tail := thRows
+	if thRows[0].normFrom == "" {
+		tail = thRows[1:]
+	}
+	sort.SliceStable(tail, func(i, j int) bool {
+		if tail[i].sec.Valid != tail[j].sec.Valid {
+			return !tail[i].sec.Valid
+		}
+		if tail[i].sec.Valid && tail[i].sec.Int64 != tail[j].sec.Int64 {
+			return tail[i].sec.Int64 < tail[j].sec.Int64
+		}
+		return tail[i].id < tail[j].id
+	})
 }
 
 func readTaskHistoryOrderRows(tx *sql.Tx, taskID int64) ([]ehOrderRow, error) {

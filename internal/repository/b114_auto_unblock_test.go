@@ -43,11 +43,11 @@ func TestB114A2_ConfiguredAutoUnblockPreservesManualHold(t *testing.T) {
 	assertB114TaskState(t, database, dependent.ID, "queued", nil, nil)
 	assertB114TaskState(t, database, manual.ID, "stalled", stringPtr("Manual hold"), stringPtr(timestamp))
 	var count int
-	require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_history WHERE task_id = ? AND old_status = 'stalled' AND new_status = 'queued' AND notes = 'Auto-unblocked: all dependencies satisfied'`, dependent.ID).Scan(&count))
+	require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND from_status = 'stalled' AND to_status = 'queued' AND notes = 'Auto-unblocked: all dependencies satisfied'`, dependent.ID).Scan(&count))
 	require.Equal(t, 1, count)
-	require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_history WHERE task_id = ?`, dependent.ID).Scan(&count))
+	require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = ?`, dependent.ID).Scan(&count))
 	require.Equal(t, 1, count)
-	require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_history WHERE task_id = ? AND notes = 'Auto-unblocked: all dependencies satisfied'`, manual.ID).Scan(&count))
+	require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND notes = 'Auto-unblocked: all dependencies satisfied'`, manual.ID).Scan(&count))
 	require.Zero(t, count)
 }
 

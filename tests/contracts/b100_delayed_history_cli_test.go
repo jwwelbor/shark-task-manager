@@ -57,7 +57,7 @@ func b100RunDelayedHistory(t *testing.T, f b116CLIFixture, ready, release string
 	defer db.Close()
 	var taskID, before, ledgerBefore int
 	require.NoError(t, db.QueryRow("SELECT id FROM tasks WHERE key='T-E01-F01-001'").Scan(&taskID))
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&before))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", taskID).Scan(&before))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&ledgerBefore))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -77,7 +77,7 @@ func b100RunDelayedHistory(t *testing.T, f b116CLIFixture, ready, release string
 	var count int
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE id=?", taskID).Scan(&status))
 	require.Equal(t, "on_hold", status)
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", taskID).Scan(&count))
 	require.Equal(t, before, count, "competing history is still delayed")
 	require.NoError(t, os.WriteFile(release, nil, 0600))
 	_ = cmd.Wait()
@@ -88,7 +88,7 @@ func b100RunDelayedHistory(t *testing.T, f b116CLIFixture, ready, release string
 	require.Contains(t, result.Error, "automatic exit from parking")
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE id=?", taskID).Scan(&status))
 	require.Equal(t, "on_hold", status)
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", taskID).Scan(&count))
 	require.Equal(t, before, count, "automatic exit wrote no history")
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&count))
 	require.Equal(t, ledgerBefore, count, "automatic exit consumed no guard")

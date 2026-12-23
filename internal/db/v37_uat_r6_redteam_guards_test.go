@@ -342,3 +342,144 @@ func checkR6V11BugsAndV7Ideas(t *testing.T) {
 	assert.Equal(t, 7, o1)
 	assert.Equal(t, 2, o2)
 }
+
+func openFreshV37R6Task(t *testing.T, open func(*testing.T) *sql.DB, status string) (*sql.DB, int64) {
+	t.Helper()
+	d := open(t)
+	require.NoError(t, ApplySchemaAndMigrations(d))
+	return d, seedR10TaskFixture(t, d, status)
+}
+
+func assertReconciledOrder(t *testing.T, d *sql.DB, tid int64, wantOrder []string, wantLatest string) {
+	t.Helper()
+	applied, err := ApplySchemaIfNeeded(d)
+	require.NoError(t, err)
+	assert.True(t, applied)
+	assert.Equal(t, wantOrder, readEHOrderByID(t, d, tid))
+	assert.Equal(t, wantLatest, readLatestEHStatus(t, d, tid))
+	assert.Zero(t, countUnmatchedTH(t, d))
+	warm, err := ApplySchemaIfNeeded(d)
+	require.NoError(t, err)
+	assert.False(t, warm)
+}
+
+func runTCF02018L4SameSecondRollbackCheck(t *testing.T, open func(*testing.T) *sql.DB) {
+	t.Helper()
+	t.Run("unpaired_f02_creation_before_same_second_rollback", func(t *testing.T) {
+		d, tid := openFreshV37R6Task(t, open, "review")
+		seedEH(t, d, tid, []ehSeed{{toStatus: "draft", changedAt: "2026-12-22 21:09:22.150+00:00"}})
+		seedTH(t, d, tid, []thSeed{
+			{oldStatus: ns("draft"), newStatus: "development", timestamp: "2026-12-22 21:09:22"},
+			{oldStatus: ns("development"), newStatus: "review", timestamp: "2026-12-22 21:09:22"},
+		})
+		assertReconciledOrder(t, d, tid, []string{"<NULL>->draft", "draft->development", "development->review"}, "review")
+	})
+	t.Run("unpaired_f02_creation_cycle_back_to_draft", func(t *testing.T) {
+		d, tid := openFreshV37R6Task(t, open, "draft")
+		seedEH(t, d, tid, []ehSeed{{toStatus: "draft", changedAt: "2026-12-22 21:09:22.150+00:00"}})
+		seedTH(t, d, tid, []thSeed{
+			{oldStatus: ns("draft"), newStatus: "development", timestamp: "2026-12-22 21:09:22"},
+			{oldStatus: ns("development"), newStatus: "draft", timestamp: "2026-12-22 21:09:22"},
+		})
+		assertReconciledOrder(t, d, tid, []string{"<NULL>->draft", "draft->development", "development->draft"}, "draft")
+	})
+	t.Run("unpaired_f02_creation_plus_transition_and_rollback", func(t *testing.T) {
+		d, tid := openFreshV37R6Task(t, open, "development")
+		seedEH(t, d, tid, []ehSeed{
+			{toStatus: "draft", changedAt: "2026-12-22 21:09:22.100+00:00"},
+			{fromStatus: ns("draft"), toStatus: "in_progress", changedAt: "2026-12-22 21:09:22.300+00:00"},
+		})
+		seedTH(t, d, tid, []thSeed{
+			{oldStatus: ns("in_progress"), newStatus: "review", timestamp: "2026-12-22 21:09:22"},
+			{oldStatus: ns("review"), newStatus: "development", timestamp: "2026-12-22 21:09:22"},
+		})
+		assertReconciledOrder(t, d, tid, []string{"<NULL>->draft", "draft->in_progress", "in_progress->review", "review->development"}, "development")
+	})
+	t.Run("equal_sort_ms_unique_status_chain_tie_break", func(t *testing.T) {
+		d, tid := openFreshV37R6Task(t, open, "on_hold")
+		seedEH(t, d, tid, []ehSeed{
+			{toStatus: "draft", changedAt: "2026-12-22 21:09:22.050+00:00"},
+			{fromStatus: ns("in_progress"), toStatus: "review", changedAt: "2026-12-22 21:09:22.300+00:00"},
+		})
+		seedTH(t, d, tid, []thSeed{
+			{oldStatus: ns("draft"), newStatus: "in_progress", timestamp: "2026-12-22 21:09:22"},
+			{oldStatus: ns("review"), newStatus: "on_hold", timestamp: "2026-12-22 21:09:22"},
+		})
+		assertReconciledOrder(t, d, tid, []string{"<NULL>->draft", "draft->in_progress", "in_progress->review", "review->on_hold"}, "on_hold")
+	})
+}
+
+func runTCF02019L3ClockAheadCreationCheck(t *testing.T, open func(*testing.T) *sql.DB) {
+	t.Helper()
+	t.Run("paired_transition_with_client_clock_ahead_creation", func(t *testing.T) {
+		d, tid := openFreshV37R6Task(t, open, "in_progress")
+		seedEH(t, d, tid, []ehSeed{{fromStatus: ns("draft"), toStatus: "in_progress", changedAt: "2026-12-22 21:09:22.180+00:00"}})
+		seedTH(t, d, tid, []thSeed{
+			{newStatus: "draft", agent: "creator", notes: "Task created", timestamp: "2026-12-22 21:09:23.050+00:00"},
+			{oldStatus: ns("draft"), newStatus: "in_progress", timestamp: "2026-12-22 21:09:22"},
+		})
+		assertReconciledOrder(t, d, tid, []string{"<NULL>->draft", "draft->in_progress"}, "in_progress")
+	})
+	t.Run("clock_ahead_creation_with_unpaired_later_transition", func(t *testing.T) {
+		d, tid := openFreshV37R6Task(t, open, "review")
+		seedEH(t, d, tid, []ehSeed{{fromStatus: ns("in_progress"), toStatus: "review", changedAt: "2026-12-22 21:09:22.500+00:00"}})
+		seedTH(t, d, tid, []thSeed{
+			{newStatus: "draft", agent: "creator", notes: "Task created", timestamp: "2026-12-22 21:09:23.050+00:00"},
+			{oldStatus: ns("draft"), newStatus: "in_progress", timestamp: "2026-12-22 21:09:22"},
+		})
+		assertReconciledOrder(t, d, tid, []string{"<NULL>->draft", "draft->in_progress", "in_progress->review"}, "review")
+	})
+	t.Run("unpaired_clock_ahead_creation_before_db_clock_transition", func(t *testing.T) {
+		d, tid := openFreshV37R6Task(t, open, "in_progress")
+		seedEH(t, d, tid, []ehSeed{{toStatus: "draft", changedAt: "2026-12-22 21:09:23.050+00:00"}})
+		seedTH(t, d, tid, []thSeed{{oldStatus: ns("draft"), newStatus: "in_progress", timestamp: "2026-12-22 21:09:22"}})
+		assertReconciledOrder(t, d, tid, []string{"<NULL>->draft", "draft->in_progress"}, "in_progress")
+	})
+	t.Run("non_first_null_old_status_stays_in_timestamp_order", func(t *testing.T) {
+		d, tid := openFreshV37R6Task(t, open, "review")
+		seedEH(t, d, tid, []ehSeed{{fromStatus: ns("draft"), toStatus: "in_progress", changedAt: "2026-12-22 21:09:22.100+00:00"}})
+		seedTH(t, d, tid, []thSeed{
+			{oldStatus: ns("draft"), newStatus: "in_progress", timestamp: "2026-12-22 21:09:22"},
+			{newStatus: "review", timestamp: "2026-12-22 21:09:25"},
+		})
+		assertReconciledOrder(t, d, tid, []string{"draft->in_progress", "<NULL>->review"}, "review")
+	})
+}
+
+func TestTC_F02_018_L4SameSecondRollback(t *testing.T) {
+	runTCF02018L4SameSecondRollbackCheck(t, openRawTempSQLite)
+}
+
+func TestTC_F02_019_L3ClockAheadCreation(t *testing.T) {
+	runTCF02019L3ClockAheadCreationCheck(t, openRawTempSQLite)
+}
+
+func TestTC_F02_018_StatusChainTieBreakAmbiguousFallback(t *testing.T) {
+	ms := ni(22000)
+	mk := func(id int64, from, to string, rank int, sub int64) ehOrderRow {
+		return ehOrderRow{id: id, normFrom: from, toStatus: to, sortMS: ms, anchorRank: rank, subEHID: sub}
+	}
+	cases := []struct {
+		name string
+		in   []ehOrderRow
+		want []int64
+	}{
+		{"unique_chain_overrides_anchor", []ehOrderRow{mk(1, "in_progress", "review", 0, 2), mk(2, "draft", "in_progress", 1, 0), mk(3, "review", "on_hold", 2, 0)}, []int64{2, 1, 3}},
+		{"fork_falls_back", []ehOrderRow{mk(1, "draft", "a", 1, 0), mk(2, "draft", "b", 2, 0)}, []int64{1, 2}},
+		{"merge_falls_back", []ehOrderRow{mk(1, "a", "done", 1, 0), mk(2, "b", "done", 2, 0)}, []int64{1, 2}},
+		{"cycle_falls_back", []ehOrderRow{mk(1, "a", "b", 1, 0), mk(2, "b", "a", 2, 0)}, []int64{1, 2}},
+		{"duplicate_falls_back", []ehOrderRow{mk(1, "a", "b", 0, 1), mk(2, "a", "b", 0, 2)}, []int64{1, 2}},
+		{"disconnected_falls_back", []ehOrderRow{mk(1, "a", "b", 1, 0), mk(2, "c", "d", 2, 0)}, []int64{1, 2}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := append([]ehOrderRow(nil), tc.in...)
+			applyStatusChainTieBreaks(rows)
+			got := make([]int64, len(rows))
+			for i, r := range rows {
+				got[i] = r.id
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

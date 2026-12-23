@@ -243,7 +243,7 @@ func requireDependencyHold(t *testing.T, s *splitFixture, task, persisted *model
 	require.Equal(t, target, history.NewStatus)
 	require.Equal(t, marker, *history.Notes)
 	var forced bool
-	require.NoError(t, s.db.QueryRowContext(context.Background(), "SELECT forced FROM task_history WHERE task_id = ?", task.ID).Scan(&forced))
+	require.NoError(t, s.db.QueryRowContext(context.Background(), "SELECT forced FROM entity_history WHERE entity_type = 'task' AND entity_id = ?", task.ID).Scan(&forced))
 	require.False(t, forced)
 }
 

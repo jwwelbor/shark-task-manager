@@ -19,7 +19,7 @@ func setupAutoUnblockTest(t *testing.T) (int64, int64, func()) {
 
 	// Clean up any leftover test data (entity_relationships first due to FK)
 	_, _ = database.ExecContext(ctx, "DELETE FROM entity_relationships WHERE (from_entity_type = 'task' AND from_entity_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E97-F01-%')) OR (to_entity_type = 'task' AND to_entity_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E97-F01-%'))")
-	_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E97-F01-%')")
+	_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E97-F01-%')")
 	_, _ = database.ExecContext(ctx, "DELETE FROM tasks WHERE key LIKE 'T-E97-F01-%'")
 	_, _ = database.ExecContext(ctx, "DELETE FROM features WHERE key = 'E97-F01'")
 
@@ -45,7 +45,7 @@ func setupAutoUnblockTest(t *testing.T) (int64, int64, func()) {
 
 	cleanup := func() {
 		_, _ = database.ExecContext(ctx, "DELETE FROM entity_relationships WHERE (from_entity_type = 'task' AND from_entity_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E97-F01-%')) OR (to_entity_type = 'task' AND to_entity_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E97-F01-%'))")
-		_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E97-F01-%')")
+		_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E97-F01-%')")
 		_, _ = database.ExecContext(ctx, "DELETE FROM tasks WHERE key LIKE 'T-E97-F01-%'")
 		_, _ = database.ExecContext(ctx, "DELETE FROM features WHERE key = 'E97-F01'")
 	}
@@ -409,10 +409,10 @@ func TestAutoUnblock_HistoryRecorded(t *testing.T) {
 
 	require.Len(t, unblocked, 1)
 
-	// Verify task_history was created
+	// Verify entity_history was created
 	var historyCount int
 	err = database.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM task_history WHERE task_id = ? AND old_status = 'blocked' AND new_status = 'todo' AND notes = 'Auto-unblocked: all dependencies satisfied'",
+		"SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND from_status = 'blocked' AND to_status = 'todo' AND notes = 'Auto-unblocked: all dependencies satisfied'",
 		task2.ID).Scan(&historyCount)
 	require.NoError(t, err)
 	assert.Equal(t, 1, historyCount, "expected one history record for auto-unblock")
@@ -668,48 +668,17 @@ func TestAutoUnblock_TaskRelationships_AllCompleted(t *testing.T) {
 	defer cleanup()
 
 	// Both T-001 and T-002 completed, T-003 depends on both via entity_relationships
-	task1 := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E97-F01-001", Title: "Task 1",
-		Description: stringPtr("")}, FeatureID: featureID,
-		Status: models.TaskStatus("completed"), Priority: 5,
-	}
-	task2 := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E97-F01-002", Title: "Task 2",
-		Description: stringPtr("")}, FeatureID: featureID,
-		Status: models.TaskStatus("completed"), Priority: 5,
-	}
-	task3 := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E97-F01-003", Title: "Task 3",
-		Description: stringPtr("")}, FeatureID: featureID,
-		Status: models.TaskStatus("blocked"), Priority: 5,
-	}
-
-	require.NoError(t, taskRepo.Create(ctx, task1))
-	require.NoError(t, taskRepo.Create(ctx, task2))
-	require.NoError(t, taskRepo.Create(ctx, task3))
+	task1 := createAutoUnblockTask(t, ctx, taskRepo, featureID, "T-E97-F01-001", "Task 1", "completed", nil)
+	task2 := createAutoUnblockTask(t, ctx, taskRepo, featureID, "T-E97-F01-002", "Task 2", "completed", nil)
+	task3 := createAutoUnblockTask(t, ctx, taskRepo, featureID, "T-E97-F01-003", "Task 3", "blocked", nil)
 
 	// Create relationships: task3 depends_on task1 and task2
-	_, err := database.ExecContext(ctx,
-		"INSERT INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type) VALUES ('task', ?, 'task', ?, 'depends_on')",
-		task3.ID, task1.ID)
-	require.NoError(t, err)
-	_, err = database.ExecContext(ctx,
-		"INSERT INTO entity_relationships (from_entity_type, from_entity_id, to_entity_type, to_entity_id, relationship_type) VALUES ('task', ?, 'task', ?, 'depends_on')",
-		task3.ID, task2.ID)
-	require.NoError(t, err)
-
-	// Set dependency-pattern blocked reason
-	_, err = database.ExecContext(ctx,
-		"UPDATE tasks SET blocked_reason = ?, blocked_at = CURRENT_TIMESTAMP WHERE id = ?",
-		"Prerequisite task T-E97-F01-001 was reopened", task3.ID)
-	require.NoError(t, err)
+	addTaskDependsOnRelationship(t, ctx, database, task3.ID, task1.ID)
+	addTaskDependsOnRelationship(t, ctx, database, task3.ID, task2.ID)
+	setTaskBlockedReason(t, ctx, database, task3.ID, "Prerequisite task T-E97-F01-001 was reopened")
 
 	// Completing task2 (last dep) SHOULD unblock task3
-	tx, err := db.BeginTxContext(ctx)
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-
-	unblocked, err := taskRepo.AutoUnblockDependents(ctx, tx, "T-E97-F01-002", nil)
-	require.NoError(t, err)
-	require.NoError(t, tx.Commit())
-
+	unblocked := runAutoUnblockTx(t, ctx, db, taskRepo, "T-E97-F01-002", nil)
 	assert.Equal(t, []string{"T-E97-F01-003"}, unblocked)
 
 	// Verify DB state
@@ -842,75 +811,13 @@ func TestAutoUnblock_UsesCallerTerminalStatuses(t *testing.T) {
 	shippedOnly := []string{"shipped"}
 
 	t.Run("custom terminal status satisfies the dependency", func(t *testing.T) {
-		ctx := context.Background()
-		database := test.GetTestDB()
-		db := NewDB(database)
-		taskRepo := NewTaskRepository(db)
-
-		_, featureID, cleanup := setupAutoUnblockTest(t)
-		defer cleanup()
-
-		dep := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E97-F01-001", Title: "Prerequisite",
-			Description: stringPtr("")}, FeatureID: featureID,
-			Status: models.TaskStatus("shipped"), Priority: 5,
-		}
-		dependent := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E97-F01-002", Title: "Dependent",
-			Description: stringPtr("")}, FeatureID: featureID,
-			Status: models.TaskStatus("blocked"), Priority: 5,
-			DependsOn: stringPtr(`["T-E97-F01-001"]`),
-		}
-		require.NoError(t, taskRepo.Create(ctx, dep))
-		require.NoError(t, taskRepo.Create(ctx, dependent))
-		_, err := database.ExecContext(ctx,
-			"UPDATE tasks SET blocked_reason = ?, blocked_at = CURRENT_TIMESTAMP WHERE id = ?",
-			"Prerequisite task T-E97-F01-001 was reopened", dependent.ID)
-		require.NoError(t, err)
-
-		tx, err := db.BeginTxContext(ctx)
-		require.NoError(t, err)
-		defer func() { _ = tx.Rollback() }()
-
-		unblocked, err := taskRepo.AutoUnblockDependents(ctx, tx, "T-E97-F01-001", shippedOnly)
-		require.NoError(t, err)
-		require.NoError(t, tx.Commit())
-
+		unblocked := runCallerTerminalStatusCase(t, "shipped", shippedOnly)
 		assert.Equal(t, []string{"T-E97-F01-002"}, unblocked,
 			`"shipped" is terminal for this caller, so the dependency is satisfied; a hardcoded completed/archived check would leave it blocked`)
 	})
 
 	t.Run("status outside the caller terminal set does not satisfy", func(t *testing.T) {
-		ctx := context.Background()
-		database := test.GetTestDB()
-		db := NewDB(database)
-		taskRepo := NewTaskRepository(db)
-
-		_, featureID, cleanup := setupAutoUnblockTest(t)
-		defer cleanup()
-
-		dep := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E97-F01-001", Title: "Prerequisite",
-			Description: stringPtr("")}, FeatureID: featureID,
-			Status: models.TaskStatus("completed"), Priority: 5,
-		}
-		dependent := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E97-F01-002", Title: "Dependent",
-			Description: stringPtr("")}, FeatureID: featureID,
-			Status: models.TaskStatus("blocked"), Priority: 5,
-			DependsOn: stringPtr(`["T-E97-F01-001"]`),
-		}
-		require.NoError(t, taskRepo.Create(ctx, dep))
-		require.NoError(t, taskRepo.Create(ctx, dependent))
-		_, err := database.ExecContext(ctx,
-			"UPDATE tasks SET blocked_reason = ?, blocked_at = CURRENT_TIMESTAMP WHERE id = ?",
-			"Prerequisite task T-E97-F01-001 was reopened", dependent.ID)
-		require.NoError(t, err)
-
-		tx, err := db.BeginTxContext(ctx)
-		require.NoError(t, err)
-		defer func() { _ = tx.Rollback() }()
-
-		unblocked, err := taskRepo.AutoUnblockDependents(ctx, tx, "T-E97-F01-001", shippedOnly)
-		require.NoError(t, err)
-		require.NoError(t, tx.Commit())
-
+		unblocked := runCallerTerminalStatusCase(t, "completed", shippedOnly)
 		assert.Empty(t, unblocked,
 			`"completed" is NOT terminal for this caller, so the dependency is unsatisfied; a hardcoded completed/archived check would wrongly unblock`)
 	})

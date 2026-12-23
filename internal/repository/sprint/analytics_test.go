@@ -23,7 +23,7 @@ type seedEntity struct {
 	RemovedAt  *time.Time
 }
 
-// seedTaskHistoryEvent describes a task_history row for completion event tests.
+// seedTaskHistoryEvent describes an entity_history row for completion event tests.
 type seedTaskHistoryEvent struct {
 	TaskID    int64
 	OldStatus string
@@ -143,15 +143,15 @@ func intToStr(n int) string {
 	return string(rune('0'+n/100)) + string(rune('0'+n/10%10)) + string(rune('0'+n%10))
 }
 
-// seedTaskHistoryEvents inserts task_history rows for completion event tests.
+// seedTaskHistoryEvents inserts task entity_history rows for completion event tests.
 func seedTaskHistoryEvents(t *testing.T, ctx context.Context, events []seedTaskHistoryEvent) {
 	t.Helper()
 	rawDB := test.GetTestDB()
 	for _, e := range events {
 		_, err := rawDB.ExecContext(ctx, `
-			INSERT INTO task_history (task_id, old_status, new_status, timestamp)
-			VALUES (?, ?, ?, ?)
-		`, e.TaskID, e.OldStatus, e.NewStatus, e.Timestamp)
+			INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at)
+			VALUES ('task', ?, ?, ?, ?)
+		`, e.TaskID, e.OldStatus, e.NewStatus, dbconn.FormatTime(e.Timestamp))
 		require.NoError(t, err, "seedTaskHistoryEvents: insert history task_id=%d", e.TaskID)
 	}
 }
@@ -301,71 +301,21 @@ func addAssignment(
 func TestGetVelocityData_CompletedSprints(t *testing.T) {
 	ctx := context.Background()
 	rawDB := test.GetTestDB()
-	db := dbconn.NewDB(rawDB)
-	repo := NewSprintAnalyticsRepository(db)
-
-	// Clean up test sprints.
-	_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key IN ('S901', 'S902')`)
-
-	now := time.Now().UTC()
-	start := now.AddDate(0, -3, 0)
-	end := now.AddDate(0, -2, 0)
-
-	// Sprint S901: 2 tasks with sizes 5 and 8, 1 task unsized.
-	size5 := 5
-	size8 := 8
-	taskID1 := seedTaskWithSize(t, ctx, 1, &size5)
-	taskID2 := seedTaskWithSize(t, ctx, 2, &size8)
-	taskID3 := seedTaskWithSize(t, ctx, 3, nil) // unsized
-
-	sprintID1 := seedSprintWithAssignments(t, nil, ctx, "S901", "completed", start, end, []seedEntity{
-		{EntityType: "task", EntityID: taskID1, Size: &size5},
-		{EntityType: "task", EntityID: taskID2, Size: &size8},
-		{EntityType: "task", EntityID: taskID3, Size: nil},
-	})
-	defer func() {
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprint_assignments WHERE sprint_id = ?`, sprintID1)
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key = 'S901'`)
-	}()
-
-	// Sprint S902: 1 task with size 10.
-	size10 := 10
-	taskID4 := seedTaskWithSize(t, ctx, 4, &size10)
-
-	start2 := now.AddDate(0, -2, 0)
-	end2 := now.AddDate(0, -1, 0)
-	sprintID2 := seedSprintWithAssignments(t, nil, ctx, "S902", "completed", start2, end2, []seedEntity{
-		{EntityType: "task", EntityID: taskID4, Size: &size10},
-	})
-	defer func() {
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprint_assignments WHERE sprint_id = ?`, sprintID2)
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key = 'S902'`)
-	}()
+	repo := NewSprintAnalyticsRepository(dbconn.NewDB(rawDB))
+	defer seedCompletedVelocityFixtures(t, ctx, rawDB)()
 
 	rows, err := repo.GetVelocityData(ctx, 10)
 	require.NoError(t, err)
 
-	// Find our test sprints in the results.
-	var row901, row902 *VelocityRow
-	for i := range rows {
-		switch rows[i].SprintKey {
-		case "S901":
-			row901 = &rows[i]
-		case "S902":
-			row902 = &rows[i]
-		}
-	}
-
+	row901 := findVelocityRow(rows, "S901")
 	require.NotNil(t, row901, "expected S901 in velocity results")
 	assert.Equal(t, 13, row901.CompletedSize, "S901 completed size should be 5+8=13")
 	assert.Equal(t, 1, row901.UnsizedCompleted, "S901 should have 1 unsized completed task")
 
+	row902 := findVelocityRow(rows, "S902")
 	require.NotNil(t, row902, "expected S902 in velocity results")
 	assert.Equal(t, 10, row902.CompletedSize, "S902 completed size should be 10")
 	assert.Equal(t, 0, row902.UnsizedCompleted, "S902 should have 0 unsized completed tasks")
-
-	// Cleanup tasks.
-	_, _ = rawDB.ExecContext(ctx, `DELETE FROM tasks WHERE key IN ('TEST-E99-F01-001','TEST-E99-F01-002','TEST-E99-F01-003','TEST-E99-F01-004')`)
 }
 
 // ============================================================================
@@ -511,61 +461,8 @@ func TestGetVelocityData_OnlyCompletedSprints(t *testing.T) {
 func TestGetSprintAssignedEntities(t *testing.T) {
 	ctx := context.Background()
 	rawDB := test.GetTestDB()
-	db := dbconn.NewDB(rawDB)
-	repo := NewSprintAnalyticsRepository(db)
-
-	_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key = 'S931'`)
-
-	size5 := 5
-	taskID10 := seedTaskWithSize(t, ctx, 10, &size5)
-	taskID11 := seedTaskWithSize(t, ctx, 11, nil) // unsized
-
-	now := time.Now().UTC()
-	start := now.AddDate(0, -1, 0)
-	end := now.AddDate(0, 0, 14)
-	removedAt := now.AddDate(0, 0, -3)
-
-	sprintID := seedSprintWithAssignments(t, nil, ctx, "S931", "active",
-		start, end,
-		[]seedEntity{
-			// Active assignment with size.
-			{EntityType: "task", EntityID: taskID10, Size: &size5, AssignedAt: start},
-			// Soft-deleted assignment (removed mid-sprint), unsized.
-			{EntityType: "task", EntityID: taskID11, Size: nil, AssignedAt: start, RemovedAt: &removedAt},
-		})
-
-	// B061: every branch of the polymorphic assignment query must preserve the
-	// canonical key that downstream carryover-note lookup consumes.
-	extra := []struct {
-		entityType string
-		key        string
-	}{
-		{entityType: "bug", key: "B931"},
-		{entityType: "change_card", key: "CC-931"},
-		{entityType: "tech_debt", key: "TD-931"},
-	}
-	for _, tc := range extra {
-		entityID := seedEntityRow(t, rawDB, tc.entityType, tc.key, "B061 canonical key coverage", "active")
-		_, err := rawDB.ExecContext(ctx, `
-			INSERT INTO sprint_assignments (sprint_id, entity_type, entity_id, assigned_at)
-			VALUES (?, ?, ?, ?)`, sprintID, tc.entityType, entityID, start)
-		require.NoError(t, err)
-	}
-
-	t.Cleanup(func() {
-		_, err := rawDB.ExecContext(ctx, `DELETE FROM sprint_assignments WHERE sprint_id = ?`, sprintID)
-		require.NoError(t, err)
-		_, err = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key = 'S931'`)
-		require.NoError(t, err)
-		_, err = rawDB.ExecContext(ctx, `DELETE FROM tasks WHERE key IN ('TEST-E99-F01-010','TEST-E99-F01-011')`)
-		require.NoError(t, err)
-		_, err = rawDB.ExecContext(ctx, `DELETE FROM bugs WHERE key = 'B931'`)
-		require.NoError(t, err)
-		_, err = rawDB.ExecContext(ctx, `DELETE FROM change_cards WHERE key = 'CC-931'`)
-		require.NoError(t, err)
-		_, err = rawDB.ExecContext(ctx, `DELETE FROM tech_debts WHERE key = 'TD-931'`)
-		require.NoError(t, err)
-	})
+	repo := NewSprintAnalyticsRepository(dbconn.NewDB(rawDB))
+	sprintID, taskID10, taskID11 := seedAssignedEntitiesFixture(t, ctx, rawDB)
 
 	entities, err := repo.GetSprintAssignedEntities(ctx, sprintID)
 	require.NoError(t, err)
@@ -578,17 +475,7 @@ func TestGetSprintAssignedEntities(t *testing.T) {
 	assert.Equal(t, "CC-931", keys["change_card"])
 	assert.Equal(t, "TD-931", keys["tech_debt"])
 
-	// Find each entity.
-	var active, removed *AssignedEntity
-	for i := range entities {
-		if entities[i].EntityType == "task" && entities[i].EntityID == taskID10 {
-			active = &entities[i]
-		}
-		if entities[i].EntityType == "task" && entities[i].EntityID == taskID11 {
-			removed = &entities[i]
-		}
-	}
-
+	active := findAssignedEntity(entities, "task", taskID10)
 	require.NotNil(t, active, "active assignment should be returned")
 	// B061: downstream retrospective note lookup requires the canonical entity
 	// key, not the synthetic "task-<id>" identifier previously derived later.
@@ -598,6 +485,7 @@ func TestGetSprintAssignedEntities(t *testing.T) {
 	require.NotNil(t, active.Size, "active assignment has size")
 	assert.Equal(t, 5, *active.Size)
 
+	removed := findAssignedEntity(entities, "task", taskID11)
 	require.NotNil(t, removed, "removed assignment should be returned")
 	assert.Equal(t, "TEST-E99-F01-011", removed.Key)
 	require.NotNil(t, removed.RemovedAt, "removed assignment has removed_at set")
@@ -638,54 +526,25 @@ func TestGetSprintAssignedEntities_Empty(t *testing.T) {
 
 // ============================================================================
 // TestGetCompletionEvents
-// Verifies that GetCompletionEvents returns task_history events within the
+// Verifies that GetCompletionEvents returns entity_history events within the
 // sprint window, and filters out events outside the window.
 // ============================================================================
 
 func TestGetCompletionEvents(t *testing.T) {
 	ctx := context.Background()
 	rawDB := test.GetTestDB()
-	db := dbconn.NewDB(rawDB)
-	repo := NewSprintAnalyticsRepository(db)
+	repo := NewSprintAnalyticsRepository(dbconn.NewDB(rawDB))
+	sprintID, taskID12, taskID13, start, end := seedCompletionEventsFixture(t, ctx, rawDB)
 
-	_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key = 'S951'`)
-
-	size5 := 5
-	taskID12 := seedTaskWithSize(t, ctx, 12, &size5)
-	taskID13 := seedTaskWithSize(t, ctx, 13, &size5)
-
-	now := time.Now().UTC()
-	start := now.AddDate(0, -1, -7)
-	end := now.AddDate(0, -1, 7)
-
-	sprintID := seedSprintWithAssignments(t, nil, ctx, "S951", "completed",
-		start, end,
-		[]seedEntity{
-			{EntityType: "task", EntityID: taskID12, Size: &size5, AssignedAt: start},
-			{EntityType: "task", EntityID: taskID13, Size: &size5, AssignedAt: start},
-		})
-
-	defer func() {
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM task_history WHERE task_id IN (?, ?)`, taskID12, taskID13)
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprint_assignments WHERE sprint_id = ?`, sprintID)
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key = 'S951'`)
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM tasks WHERE key IN ('TEST-E99-F01-012','TEST-E99-F01-013')`)
-	}()
-
-	// Event within window: task12 completed on day 3 of the sprint.
-	withinWindow := start.AddDate(0, 0, 3)
-	// Event outside window: task13 completed after the sprint ended.
-	afterWindow := end.AddDate(0, 0, 1)
-
+	// Event within window: task12 completed on day 3; task13 after window ended.
 	seedTaskHistoryEvents(t, ctx, []seedTaskHistoryEvent{
-		{TaskID: taskID12, OldStatus: "in_progress", NewStatus: "completed", Timestamp: withinWindow},
-		{TaskID: taskID13, OldStatus: "in_progress", NewStatus: "completed", Timestamp: afterWindow},
+		{TaskID: taskID12, OldStatus: "in_progress", NewStatus: "completed", Timestamp: start.AddDate(0, 0, 3)},
+		{TaskID: taskID13, OldStatus: "in_progress", NewStatus: "completed", Timestamp: end.AddDate(0, 0, 1)},
 	})
 
 	events, err := repo.GetCompletionEvents(ctx, sprintID, start, end)
 	require.NoError(t, err)
 
-	// Only the within-window event should be returned.
 	var foundTask12, foundTask13 bool
 	for _, ev := range events {
 		if ev.EntityID == taskID12 {
@@ -701,7 +560,7 @@ func TestGetCompletionEvents(t *testing.T) {
 
 // ============================================================================
 // TestGetCycleTimeByPhase
-// Verifies that GetCycleTimeByPhase returns non-empty slice when task_history
+// Verifies that GetCycleTimeByPhase returns non-empty slice when entity_history
 // has transitions, and empty slice (not error) when there are none.
 // ============================================================================
 
@@ -727,13 +586,13 @@ func TestGetCycleTimeByPhase_WithHistory(t *testing.T) {
 		})
 
 	defer func() {
-		_, _ = rawDB.ExecContext(ctx, `DELETE FROM task_history WHERE task_id = ?`, taskID14)
+		_, _ = rawDB.ExecContext(ctx, `DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ?`, taskID14)
 		_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprint_assignments WHERE sprint_id = ?`, sprintID)
 		_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key = 'S961'`)
 		_, _ = rawDB.ExecContext(ctx, `DELETE FROM tasks WHERE key = 'TEST-E99-F01-014'`)
 	}()
 
-	// Seed two task_history events so we have phase data.
+	// Seed two entity_history events so we have phase data.
 	t1 := start.AddDate(0, 0, 2)
 	t2 := start.AddDate(0, 0, 5)
 	seedTaskHistoryEvents(t, ctx, []seedTaskHistoryEvent{
@@ -744,7 +603,7 @@ func TestGetCycleTimeByPhase_WithHistory(t *testing.T) {
 	phases, err := repo.GetCycleTimeByPhase(ctx, sprintID)
 	require.NoError(t, err)
 	// With task history, we should get at least one phase row.
-	assert.NotEmpty(t, phases, "expected non-empty phase rows when task_history exists")
+	assert.NotEmpty(t, phases, "expected non-empty phase rows when entity_history exists")
 }
 
 func TestGetCycleTimeByPhase_NoHistory(t *testing.T) {
@@ -770,7 +629,7 @@ func TestGetCycleTimeByPhase_NoHistory(t *testing.T) {
 	phases, err := repo.GetCycleTimeByPhase(ctx, sprintID)
 	assert.NoError(t, err)
 	// No history = empty slice, not an error.
-	assert.Empty(t, phases, "expected empty slice when no task_history rows exist for the sprint")
+	assert.Empty(t, phases, "expected empty slice when no entity_history rows exist for the sprint")
 }
 
 // ============================================================================
@@ -886,97 +745,43 @@ func TestPerformance_Analytics(t *testing.T) {
 	ctx := context.Background()
 	rawDB := test.GetTestDB()
 	ensureSprintTables(t, rawDB)
-	db := dbconn.NewDB(rawDB)
-	repo := NewSprintAnalyticsRepository(db)
+	repo := NewSprintAnalyticsRepository(dbconn.NewDB(rawDB))
 
 	now := time.Now().UTC()
-
-	const numSprints = 50
-	const numTasks = 1000
-
-	sprintIDs := make([]int64, 0, numSprints)
-	sprintKeys := make([]string, 0, numSprints)
-	for i := 0; i < numSprints; i++ {
-		key := fmt.Sprintf("PERFTEST-S%03d", i)
-		start := now.AddDate(0, -(numSprints - i), 0)
-		end := start.AddDate(0, 0, 14)
-		id := seedSprintForAnalytics(t, ctx, key, "completed", start, end)
-		sprintIDs = append(sprintIDs, id)
-		sprintKeys = append(sprintKeys, key)
-	}
-
-	defer func() {
-		for _, key := range sprintKeys {
-			_, _ = rawDB.ExecContext(ctx,
-				`DELETE FROM sprint_assignments WHERE sprint_id IN (SELECT id FROM sprints WHERE key = ?)`, key)
-			_, _ = rawDB.ExecContext(ctx, `DELETE FROM sprints WHERE key = ?`, key)
-		}
-	}()
-
-	taskNums := make([]int, 0, numTasks)
-	for i := 0; i < numTasks; i++ {
-		taskNum := 5000 + i
-		taskID := seedTaskForAnalytics(t, ctx, taskNum, nil)
-		sprintID := sprintIDs[i%numSprints]
-		assignedAt := now.AddDate(0, -(numSprints - (i % numSprints)), 0)
-		addAssignment(t, ctx, sprintID, "task", taskID, assignedAt, nil)
-		taskNums = append(taskNums, taskNum)
-	}
-
-	defer func() {
-		for _, n := range taskNums {
-			taskKey := fmt.Sprintf("ANTEST-E99-F01-%03d", n)
-			_, _ = rawDB.ExecContext(ctx,
-				`DELETE FROM task_history WHERE task_id IN (SELECT id FROM tasks WHERE key = ?)`, taskKey)
-			_, _ = rawDB.ExecContext(ctx, `DELETE FROM tasks WHERE key = ?`, taskKey)
-		}
-	}()
-
+	const numSprints, numTasks = 50, 1000
 	const maxDuration = 2 * time.Second
+
+	sprintIDs, cleanup := seedAnalyticsPerfFixtures(t, ctx, rawDB, now, numSprints, numTasks)
+	defer cleanup()
 
 	t.Run("GetVelocityData", func(t *testing.T) {
 		start := time.Now()
 		_, err := repo.GetVelocityData(ctx, numSprints)
-		elapsed := time.Since(start)
-
 		require.NoError(t, err, "GetVelocityData must not error")
-		assert.Less(t, elapsed, maxDuration,
-			"GetVelocityData must complete in < 2s, took %s", elapsed)
+		assert.Less(t, time.Since(start), maxDuration, "GetVelocityData must complete in < 2s")
 	})
 
 	t.Run("GetCompletionEvents", func(t *testing.T) {
-		sprintID := sprintIDs[0]
 		sprintStart := now.AddDate(0, -numSprints, 0)
-		sprintEnd := sprintStart.AddDate(0, 0, 14)
-
 		start := time.Now()
-		_, err := repo.GetCompletionEvents(ctx, sprintID, sprintStart, sprintEnd)
-		elapsed := time.Since(start)
-
+		_, err := repo.GetCompletionEvents(ctx, sprintIDs[0], sprintStart, sprintStart.AddDate(0, 0, 14))
 		require.NoError(t, err, "GetCompletionEvents must not error")
-		assert.Less(t, elapsed, maxDuration,
-			"GetCompletionEvents must complete in < 2s, took %s", elapsed)
+		assert.Less(t, time.Since(start), maxDuration, "GetCompletionEvents must complete in < 2s")
 	})
 
 	t.Run("GetCycleTimeByPhase", func(t *testing.T) {
-		sprintID := sprintIDs[0]
 		taskID := seedTaskForAnalytics(t, ctx, 9999, nil)
 		t1 := now.AddDate(0, -2, 0)
-		t2 := t1.AddDate(0, 0, 3)
 		seedTaskHistoryEvents(t, ctx, []seedTaskHistoryEvent{
 			{TaskID: taskID, OldStatus: "todo", NewStatus: "in_progress", Timestamp: t1},
-			{TaskID: taskID, OldStatus: "in_progress", NewStatus: "completed", Timestamp: t2},
+			{TaskID: taskID, OldStatus: "in_progress", NewStatus: "completed", Timestamp: t1.AddDate(0, 0, 3)},
 		})
-
-		addAssignment(t, ctx, sprintID, "task", taskID, t1, nil)
+		addAssignment(t, ctx, sprintIDs[0], "task", taskID, t1, nil)
 
 		start := time.Now()
-		_, err := repo.GetCycleTimeByPhase(ctx, sprintID)
-		elapsed := time.Since(start)
-
+		_, err := repo.GetCycleTimeByPhase(ctx, sprintIDs[0])
 		require.NoError(t, err, "GetCycleTimeByPhase must not error")
-		assert.Less(t, elapsed, maxDuration,
-			"GetCycleTimeByPhase must complete in < 2s, took %s", elapsed)
+		assert.Less(t, time.Since(start), maxDuration, "GetCycleTimeByPhase must complete in < 2s")
 	})
 }
 

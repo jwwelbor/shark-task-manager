@@ -11,7 +11,7 @@ import (
 
 // SprintAnalyticsRepository provides read-only aggregate queries over
 // sprint_assignments joined to entity tables (tasks, bugs, change_cards,
-// tech_debts) and task_history. It satisfies the SprintAnalyticsRepository
+// tech_debts) and entity_history. It satisfies the SprintAnalyticsRepository
 // interface defined in internal/services/sprint_analytics_dto.go.
 //
 // All queries use parameterized ? placeholders — no string interpolation.
@@ -95,70 +95,95 @@ func (r *SprintAnalyticsRepository) ListVelocitySprints(ctx context.Context, lim
 // The idx_sprint_assignments_sprint index on sprint_assignments(sprint_id) is
 // used in the join; EXPLAIN QUERY PLAN shows SEARCH TABLE sprint_assignments
 // USING INDEX idx_sprint_assignments_sprint.
+// velocityDataQuery uses UNION ALL rather than a single LEFT JOIN with CASE
+// so SQLite can use the entity-type index on each sub-query independently.
+const velocityDataQuery = `
+	WITH entity_sizes AS (
+		SELECT sa.sprint_id,
+		       COALESCE(t.size, 0)  AS sz,
+		       CASE WHEN t.size IS NULL THEN 1 ELSE 0 END AS is_unsized
+		FROM sprint_assignments sa
+		JOIN tasks t ON t.id = sa.entity_id AND sa.entity_type = 'task'
+
+		UNION ALL
+
+		SELECT sa.sprint_id,
+		       COALESCE(b.size, 0)  AS sz,
+		       CASE WHEN b.size IS NULL THEN 1 ELSE 0 END AS is_unsized
+		FROM sprint_assignments sa
+		JOIN bugs b ON b.id = sa.entity_id AND sa.entity_type = 'bug'
+
+		UNION ALL
+
+		SELECT sa.sprint_id,
+		       COALESCE(cc.size, 0) AS sz,
+		       CASE WHEN cc.size IS NULL THEN 1 ELSE 0 END AS is_unsized
+		FROM sprint_assignments sa
+		JOIN change_cards cc ON cc.id = sa.entity_id AND sa.entity_type = 'change_card'
+
+		UNION ALL
+
+		SELECT sa.sprint_id,
+		       COALESCE(td.size, 0) AS sz,
+		       CASE WHEN td.size IS NULL THEN 1 ELSE 0 END AS is_unsized
+		FROM sprint_assignments sa
+		JOIN tech_debts td ON td.id = sa.entity_id AND sa.entity_type = 'tech_debt'
+	),
+	-- Identify the last N completed sprints (newest first), then sort oldest-first.
+	recent_completed AS (
+		SELECT id, key, name
+		FROM sprints
+		WHERE status = 'completed'
+		ORDER BY end_date DESC
+		LIMIT ?
+	)
+	SELECT rc.key, rc.name,
+	       COALESCE(SUM(es.sz),          0) AS completed_size,
+	       COALESCE(SUM(es.is_unsized),   0) AS unsized_completed
+	FROM recent_completed rc
+	LEFT JOIN entity_sizes es ON es.sprint_id = rc.id
+	GROUP BY rc.id, rc.key, rc.name
+	ORDER BY (
+		SELECT end_date FROM sprints WHERE id = rc.id
+	) ASC
+`
+
+// sprintAssignedEntitiesQuery uses UNION ALL per entity type so the query
+// planner can use the (entity_type, entity_id) composite index on each branch.
+const sprintAssignedEntitiesQuery = `
+	SELECT t.key, sa.entity_type, sa.entity_id, t.status, sa.assigned_at, sa.removed_at, t.size
+	FROM sprint_assignments sa
+	JOIN tasks t ON t.id = sa.entity_id
+	WHERE sa.sprint_id = ? AND sa.entity_type = 'task'
+
+	UNION ALL
+
+	SELECT b.key, sa.entity_type, sa.entity_id, b.status, sa.assigned_at, sa.removed_at, b.size
+	FROM sprint_assignments sa
+	JOIN bugs b ON b.id = sa.entity_id
+	WHERE sa.sprint_id = ? AND sa.entity_type = 'bug'
+
+	UNION ALL
+
+	SELECT cc.key, sa.entity_type, sa.entity_id, cc.status, sa.assigned_at, sa.removed_at, cc.size
+	FROM sprint_assignments sa
+	JOIN change_cards cc ON cc.id = sa.entity_id
+	WHERE sa.sprint_id = ? AND sa.entity_type = 'change_card'
+
+	UNION ALL
+
+	SELECT td.key, sa.entity_type, sa.entity_id, td.status, sa.assigned_at, sa.removed_at, td.size
+	FROM sprint_assignments sa
+	JOIN tech_debts td ON td.id = sa.entity_id
+	WHERE sa.sprint_id = ? AND sa.entity_type = 'tech_debt'
+`
+
 func (r *SprintAnalyticsRepository) GetVelocityData(ctx context.Context, limit int) ([]VelocityRow, error) {
 	if limit <= 0 {
 		return []VelocityRow{}, nil
 	}
 
-	// CTE: union the four entity types so each assignment row carries the
-	// entity's size (or NULL when the entity has no size set).
-	//
-	// We use UNION ALL rather than a single LEFT JOIN with CASE because
-	// SQLite's query planner can use the entity-type index on each sub-query
-	// independently, while a single query with CASE would require a full scan
-	// of sprint_assignments to evaluate the CASE expression.
-	query := `
-		WITH entity_sizes AS (
-			SELECT sa.sprint_id,
-			       COALESCE(t.size, 0)  AS sz,
-			       CASE WHEN t.size IS NULL THEN 1 ELSE 0 END AS is_unsized
-			FROM sprint_assignments sa
-			JOIN tasks t ON t.id = sa.entity_id AND sa.entity_type = 'task'
-
-			UNION ALL
-
-			SELECT sa.sprint_id,
-			       COALESCE(b.size, 0)  AS sz,
-			       CASE WHEN b.size IS NULL THEN 1 ELSE 0 END AS is_unsized
-			FROM sprint_assignments sa
-			JOIN bugs b ON b.id = sa.entity_id AND sa.entity_type = 'bug'
-
-			UNION ALL
-
-			SELECT sa.sprint_id,
-			       COALESCE(cc.size, 0) AS sz,
-			       CASE WHEN cc.size IS NULL THEN 1 ELSE 0 END AS is_unsized
-			FROM sprint_assignments sa
-			JOIN change_cards cc ON cc.id = sa.entity_id AND sa.entity_type = 'change_card'
-
-			UNION ALL
-
-			SELECT sa.sprint_id,
-			       COALESCE(td.size, 0) AS sz,
-			       CASE WHEN td.size IS NULL THEN 1 ELSE 0 END AS is_unsized
-			FROM sprint_assignments sa
-			JOIN tech_debts td ON td.id = sa.entity_id AND sa.entity_type = 'tech_debt'
-		),
-		-- Identify the last N completed sprints (newest first), then sort oldest-first.
-		recent_completed AS (
-			SELECT id, key, name
-			FROM sprints
-			WHERE status = 'completed'
-			ORDER BY end_date DESC
-			LIMIT ?
-		)
-		SELECT rc.key, rc.name,
-		       COALESCE(SUM(es.sz),          0) AS completed_size,
-		       COALESCE(SUM(es.is_unsized),   0) AS unsized_completed
-		FROM recent_completed rc
-		LEFT JOIN entity_sizes es ON es.sprint_id = rc.id
-		GROUP BY rc.id, rc.key, rc.name
-		ORDER BY (
-			SELECT end_date FROM sprints WHERE id = rc.id
-		) ASC
-	`
-
-	rows, err := r.db.QueryContext(ctx, query, limit)
+	rows, err := r.db.QueryContext(ctx, velocityDataQuery, limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get velocity data: %w", err)
 	}
@@ -195,42 +220,7 @@ func (r *SprintAnalyticsRepository) GetVelocityData(ctx context.Context, limit i
 // Query design (TC-NF-02): filters on sprint_assignments.sprint_id which is
 // covered by idx_sprint_assignments_sprint.
 func (r *SprintAnalyticsRepository) GetSprintAssignedEntities(ctx context.Context, sprintID int64) ([]AssignedEntity, error) {
-	// We use a UNION ALL to resolve the polymorphic entity_type → size join.
-	// Each branch handles one entity type and LEFT JOINs to the entity table.
-	// The outer UNION collects all entity types for the sprint.
-	//
-	// Using CASE WHEN ... END in a single query would also work, but UNION ALL
-	// per entity type enables the query planner to use the (entity_type, entity_id)
-	// composite index on each branch independently.
-	query := `
-		SELECT t.key, sa.entity_type, sa.entity_id, t.status, sa.assigned_at, sa.removed_at, t.size
-		FROM sprint_assignments sa
-		JOIN tasks t ON t.id = sa.entity_id
-		WHERE sa.sprint_id = ? AND sa.entity_type = 'task'
-
-		UNION ALL
-
-		SELECT b.key, sa.entity_type, sa.entity_id, b.status, sa.assigned_at, sa.removed_at, b.size
-		FROM sprint_assignments sa
-		JOIN bugs b ON b.id = sa.entity_id
-		WHERE sa.sprint_id = ? AND sa.entity_type = 'bug'
-
-		UNION ALL
-
-		SELECT cc.key, sa.entity_type, sa.entity_id, cc.status, sa.assigned_at, sa.removed_at, cc.size
-		FROM sprint_assignments sa
-		JOIN change_cards cc ON cc.id = sa.entity_id
-		WHERE sa.sprint_id = ? AND sa.entity_type = 'change_card'
-
-		UNION ALL
-
-		SELECT td.key, sa.entity_type, sa.entity_id, td.status, sa.assigned_at, sa.removed_at, td.size
-		FROM sprint_assignments sa
-		JOIN tech_debts td ON td.id = sa.entity_id
-		WHERE sa.sprint_id = ? AND sa.entity_type = 'tech_debt'
-	`
-
-	rows, err := r.db.QueryContext(ctx, query, sprintID, sprintID, sprintID, sprintID)
+	rows, err := r.db.QueryContext(ctx, sprintAssignedEntitiesQuery, sprintID, sprintID, sprintID, sprintID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get sprint assigned entities: %w", err)
 	}
@@ -263,43 +253,58 @@ func (r *SprintAnalyticsRepository) GetSprintAssignedEntities(ctx context.Contex
 	return result, nil
 }
 
-// GetCompletionEvents returns task_history rows that represent "entity completed"
-// status transitions for all tasks assigned to the sprint, filtered to events
-// whose timestamp falls within [startDate, endDate] (inclusive).
+// epochMillisExpr normalizes mixed SQLite/libSQL timestamp layouts
+// (dbconn.FormatTime, CURRENT_TIMESTAMP, legacy "+0000 UTC") to integer UTC
+// milliseconds, matching internal/db/history_reconcile.go without importing
+// internal/db.
+func epochMillisExpr(col string) string {
+	return "CAST(round(unixepoch(replace(CAST(" + col + " AS TEXT), ' +0000 UTC', 'Z'), 'subsec') * 1000.0) AS INTEGER)"
+}
+
+func completionEventsQuery() string {
+	changedMS := epochMillisExpr("eh.changed_at")
+	boundMS := epochMillisExpr("?")
+	return `
+		SELECT eh.entity_id, sa.entity_type, eh.to_status, eh.changed_at
+		FROM sprint_assignments sa
+		JOIN entity_history eh
+		  ON eh.entity_type = CASE WHEN sa.entity_type = 'change_card' THEN 'change' ELSE sa.entity_type END
+		 AND eh.entity_id = sa.entity_id
+		WHERE sa.sprint_id = ?
+		  AND sa.entity_type IN ('task', 'bug', 'change_card', 'tech_debt')
+		  AND ` + changedMS + ` >= ` + boundMS + `
+		  AND ` + changedMS + ` <= ` + boundMS + `
+		ORDER BY ` + changedMS + ` ASC, eh.id ASC
+	`
+}
+
+// GetCompletionEvents returns entity_history rows representing status
+// transitions for all sprint-eligible entities assigned to the sprint
+// (task, bug, change_card, tech_debt), filtered to events whose normalized UTC
+// timestamp falls within [startDate, endDate] (inclusive).
 //
-// Non-task entities (bugs, change_cards, tech_debts) do not have a task_history
-// equivalent. Their completion is handled by the service layer via point-in-time
-// current status checks (see spec §4.3 Decision 2). This function returns only
-// task events.
+// In entity_history, change_card rows are stored with entity_type = 'change';
+// this query maps 'change_card' -> 'change' for the join predicate and emits
+// sa.entity_type so callers always observe 'change_card'.
 //
-// The new_status field is returned so the service layer can apply its own
-// definition of "terminal" statuses (workflow-config-driven, not hardcoded here).
+// The NewStatus field is returned so the service layer can apply its own
+// workflow-config-driven definition of terminal statuses.
 //
-// Query design (TC-NF-02): filters on sprint_assignments.sprint_id which is
-// covered by idx_sprint_assignments_sprint. The task_history join is covered by
-// idx_task_history_task_id.
+// Query design (NFR-001): idx_sprint_assignments_sprint covers sa.sprint_id,
+// and idx_entity_history_lookup or idx_entity_history_entity_time covers the
+// (entity_type, entity_id) seek on entity_history.
 func (r *SprintAnalyticsRepository) GetCompletionEvents(
 	ctx context.Context,
 	sprintID int64,
 	startDate, endDate time.Time,
 ) ([]TaskCompletionEvent, error) {
-	// Join sprint_assignments (filtered to task type) with task_history on
-	// task_id. Filter history events to within the sprint window.
-	//
-	// idx_sprint_assignments_sprint covers the sprint_id filter.
-	// idx_task_history_task_id covers the task_history join.
-	query := `
-		SELECT th.task_id, 'task' AS entity_type, th.new_status, th.timestamp
-		FROM sprint_assignments sa
-		JOIN task_history th ON th.task_id = sa.entity_id
-		WHERE sa.sprint_id    = ?
-		  AND sa.entity_type  = 'task'
-		  AND th.timestamp   >= ?
-		  AND th.timestamp   <= ?
-		ORDER BY th.timestamp ASC
-	`
-
-	rows, err := r.db.QueryContext(ctx, query, sprintID, startDate, endDate)
+	rows, err := r.db.QueryContext(
+		ctx,
+		completionEventsQuery(),
+		sprintID,
+		dbconn.FormatTime(startDate),
+		dbconn.FormatTime(endDate),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get completion events: %w", err)
 	}
@@ -312,7 +317,7 @@ func (r *SprintAnalyticsRepository) GetCompletionEvents(
 			&ev.EntityID,
 			&ev.EntityType,
 			&ev.NewStatus,
-			&ev.Timestamp,
+			flexTime{&ev.Timestamp},
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan completion event: %w", err)
 		}
@@ -329,49 +334,43 @@ func (r *SprintAnalyticsRepository) GetCompletionEvents(
 	return result, nil
 }
 
-// GetCycleTimeByPhase returns the average time (in days) spent in each workflow
-// phase for tasks assigned to the sprint, computed from consecutive task_history
-// transitions. The Phase field is the old_status of each transition (i.e., the
-// status the task was leaving).
-//
-// When the sprint has no task_history rows (e.g., work_sessions unavailable or
-// tasks were never transitioned), the function returns an empty slice — not an
-// error. The service layer interprets an empty slice as "no cycle-time data
-// available" and sets CycleTimeByPhase = nil in the summary result (TC-S-06).
-//
-// Average is computed as: AVG(julianday(next.timestamp) - julianday(prev.timestamp))
-// using SQLite's julianday() to get fractional days.
-func (r *SprintAnalyticsRepository) GetCycleTimeByPhase(ctx context.Context, sprintID int64) ([]PhaseTimeRow, error) {
-	// For each task assigned to the sprint, pair consecutive task_history rows
-	// to get the time spent in each phase (old_status → new_status transition).
-	// We use a self-join on task_history (current row and the next row for the
-	// same task ordered by timestamp) to compute elapsed time per phase.
-	//
-	// The window function LAG/LEAD approach would be cleaner but SQLite's
-	// window function support requires v3.25+. The self-join approach works on
-	// all SQLite versions supported by this project.
-	query := `
-		WITH sprint_tasks AS (
-			SELECT sa.entity_id AS task_id
+func cycleTimeByPhaseQuery() string {
+	return `
+		WITH sprint_items AS (
+			SELECT
+				CASE WHEN sa.entity_type = 'change_card' THEN 'change' ELSE sa.entity_type END AS eh_type,
+				sa.entity_id
 			FROM sprint_assignments sa
-			WHERE sa.sprint_id   = ?
-			  AND sa.entity_type = 'task'
+			WHERE sa.sprint_id = ?
+			  AND sa.entity_type IN ('task', 'bug', 'change_card', 'tech_debt')
+		),
+		scoped_history AS MATERIALIZED (
+			SELECT
+				eh.entity_type,
+				eh.entity_id,
+				eh.from_status,
+				` + epochMillisExpr("eh.changed_at") + ` AS changed_ms
+			FROM sprint_items si
+			JOIN entity_history eh
+			  ON eh.entity_type = si.eh_type
+			 AND eh.entity_id = si.entity_id
 		),
 		history_pairs AS (
-			SELECT th1.task_id,
-			       th1.old_status                                              AS phase,
-			       julianday(th2.timestamp) - julianday(th1.timestamp)        AS days_elapsed
-			FROM task_history th1
-			JOIN task_history th2
-			  ON th2.task_id   = th1.task_id
-			 AND th2.timestamp = (
-			       SELECT MIN(th3.timestamp)
-			       FROM task_history th3
-			       WHERE th3.task_id   = th1.task_id
-			         AND th3.timestamp > th1.timestamp
+			SELECT
+				eh1.from_status AS phase,
+				(eh2.changed_ms - eh1.changed_ms) / 86400000.0 AS days_elapsed
+			FROM scoped_history eh1
+			JOIN scoped_history eh2
+			  ON eh2.entity_type = eh1.entity_type
+			 AND eh2.entity_id = eh1.entity_id
+			 AND eh2.changed_ms = (
+			       SELECT MIN(eh3.changed_ms)
+			       FROM scoped_history eh3
+			       WHERE eh3.entity_type = eh1.entity_type
+			         AND eh3.entity_id = eh1.entity_id
+			         AND eh3.changed_ms > eh1.changed_ms
 			     )
-			WHERE th1.task_id IN (SELECT task_id FROM sprint_tasks)
-			  AND th1.old_status IS NOT NULL
+			WHERE eh1.from_status IS NOT NULL
 		)
 		SELECT phase,
 		       AVG(days_elapsed) AS average_days
@@ -379,8 +378,17 @@ func (r *SprintAnalyticsRepository) GetCycleTimeByPhase(ctx context.Context, spr
 		GROUP BY phase
 		ORDER BY phase
 	`
+}
 
-	rows, err := r.db.QueryContext(ctx, query, sprintID)
+// GetCycleTimeByPhase returns the average time (in days) spent in each workflow
+// phase across all sprint-eligible entities (task, bug, change_card mapped to
+// 'change', tech_debt), computed from consecutive entity_history transitions
+// paired strictly per (entity_type, entity_id).
+//
+// When no paired transitions exist, the function returns an empty slice — not
+// an error. The service layer translates an empty slice into CycleTimeByPhase = nil.
+func (r *SprintAnalyticsRepository) GetCycleTimeByPhase(ctx context.Context, sprintID int64) ([]PhaseTimeRow, error) {
+	rows, err := r.db.QueryContext(ctx, cycleTimeByPhaseQuery(), sprintID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get cycle time by phase: %w", err)
 	}

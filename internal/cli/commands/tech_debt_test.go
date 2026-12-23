@@ -210,11 +210,9 @@ func TestRunTdCreate_JSONOutput(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // runTdGet tests
-// ---------------------------------------------------------------------------
-
 func TestRunTdGet_Success(t *testing.T) {
+	isolateTdTestEnv(t)
 	cli.ResetServices()
 	defer cli.ResetServices()
 

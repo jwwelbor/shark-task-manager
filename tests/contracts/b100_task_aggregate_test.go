@@ -37,7 +37,7 @@ func TestB100AutomaticTaskCompletionRefreshesAggregates(t *testing.T) {
 	require.Equal(t, "completed", taskStatus)
 	require.True(t, completed.Valid)
 	var count int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND old_status='development' AND new_status='completed'").Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND from_status='development' AND to_status='completed'").Scan(&count))
 	require.Equal(t, 1, count)
 	require.NoError(t, db.QueryRow("SELECT status, progress_pct FROM features WHERE key='E01-F01'").Scan(&featureStatus, &progress))
 	require.Equal(t, "completed", featureStatus)
@@ -70,7 +70,7 @@ func TestB100AutomaticTaskUsesStoredAliasForConditionalWrite(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
 	require.Equal(t, "completed", status)
 	var count int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND old_status='old_development' AND new_status='completed'").Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND from_status='old_development' AND to_status='completed'").Scan(&count))
 	require.Equal(t, 1, count)
 }
 
@@ -105,7 +105,7 @@ func TestB100AutomaticTaskCompletionUnblocksDependent(t *testing.T) {
 	require.Equal(t, "draft", status)
 	require.False(t, reason.Valid)
 	var count int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND old_status='blocked' AND new_status='draft'").Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND from_status='blocked' AND to_status='draft'").Scan(&count))
 	require.Equal(t, 1, count)
 }
 
@@ -131,7 +131,7 @@ func TestB100AutomaticTaskAggregateFailureRollsBack(t *testing.T) {
 	_, err = db.Exec(`CREATE TRIGGER b100_fail_task_aggregate BEFORE UPDATE ON features BEGIN SELECT RAISE(ABORT, 'injected task aggregate failure'); END`)
 	require.NoError(t, err)
 	var historyBefore, ledgerBefore int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&historyBefore))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&historyBefore))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&ledgerBefore))
 	out, stderr, err := c.command(t, "next", "T-E01-F01-001")
 	require.Error(t, err, "%s %s", out, stderr)
@@ -145,7 +145,7 @@ func TestB100AutomaticTaskAggregateFailureRollsBack(t *testing.T) {
 	require.Equal(t, "blocked", status)
 	require.True(t, reason.Valid)
 	var historyAfter, ledgerAfter int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&historyAfter))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&historyAfter))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&ledgerAfter))
 	require.Equal(t, historyBefore, historyAfter)
 	require.Equal(t, ledgerBefore, ledgerAfter)

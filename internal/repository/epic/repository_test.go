@@ -2,7 +2,6 @@ package epic
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -76,74 +75,9 @@ func TestEpicRepository_CascadeStatusToFeaturesAndTasks_WritesTaskHistoryAndComp
 	epicRepo := NewEpicRepository(db)
 	featureRepo := feature.NewFeatureRepository(db)
 
-	_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E85-F01-%')")
-	_, _ = database.ExecContext(ctx, "DELETE FROM tasks WHERE key LIKE 'T-E85-F01-%'")
-	_, _ = database.ExecContext(ctx, "DELETE FROM features WHERE key = 'E85-F01'")
-	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE key = 'E85'")
-
-	testEpic := &models.Epic{
-		BaseEntity: models.BaseEntity{Key: "E85", Title: "Epic Cascade History"},
-		Status:     models.EpicStatusActive,
-		Priority:   models.PriorityMedium,
-	}
-	require.NoError(t, epicRepo.Create(ctx, testEpic))
-	defer func() { _, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", testEpic.ID) }()
-
-	testFeature := &models.Feature{
-		BaseEntity: models.BaseEntity{Key: "E85-F01", Title: "Epic Cascade Feature"},
-		EpicID:     testEpic.ID,
-		Status:     models.FeatureStatusActive,
-	}
-	require.NoError(t, featureRepo.Create(ctx, testFeature))
-	defer func() { _, _ = database.ExecContext(ctx, "DELETE FROM features WHERE id = ?", testFeature.ID) }()
-
-	_, err := database.ExecContext(ctx, `
-		INSERT INTO tasks (feature_id, key, title, status, priority, created_at, updated_at)
-		VALUES
-			(?, 'T-E85-F01-001', 'Open task', 'todo', 5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-			(?, 'T-E85-F01-002', 'Already done task', 'completed', 5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-	`, testFeature.ID, testFeature.ID)
-	require.NoError(t, err)
-	defer func() {
-		_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id IN (SELECT id FROM tasks WHERE key LIKE 'T-E85-F01-%')")
-		_, _ = database.ExecContext(ctx, "DELETE FROM tasks WHERE key LIKE 'T-E85-F01-%'")
-	}()
-
+	testEpic := seedEpicCascadeFixture(t, ctx, database, epicRepo, featureRepo)
 	require.NoError(t, epicRepo.CascadeStatusToFeaturesAndTasks(ctx, testEpic.ID, models.FeatureStatusCompleted, models.TaskStatus("completed")))
-
-	var featureStatus string
-	err = database.QueryRowContext(ctx, `SELECT status FROM features WHERE key = 'E85-F01'`).Scan(&featureStatus)
-	require.NoError(t, err)
-	assert.Equal(t, "completed", featureStatus)
-
-	var historyCount int
-	err = database.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM task_history th
-		JOIN tasks t ON t.id = th.task_id
-		WHERE t.key = 'T-E85-F01-001'
-		  AND th.old_status = 'todo'
-		  AND th.new_status = 'completed'
-		  AND th.forced = 1
-	`).Scan(&historyCount)
-	require.NoError(t, err)
-	assert.Equal(t, 1, historyCount)
-
-	var unchangedHistoryCount int
-	err = database.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM task_history th
-		JOIN tasks t ON t.id = th.task_id
-		WHERE t.key = 'T-E85-F01-002'
-		  AND th.new_status = 'completed'
-	`).Scan(&unchangedHistoryCount)
-	require.NoError(t, err)
-	assert.Equal(t, 0, unchangedHistoryCount, "unchanged completed tasks should not receive duplicate history")
-
-	var completedAt sql.NullTime
-	err = database.QueryRowContext(ctx, `SELECT completed_at FROM tasks WHERE key = 'T-E85-F01-001'`).Scan(&completedAt)
-	require.NoError(t, err)
-	require.True(t, completedAt.Valid)
+	assertEpicCascadeHistory(t, ctx, database)
 }
 
 // TestEpicRepository_Create_SlugHandlesSpecialCharacters tests slug generation with special characters
@@ -313,58 +247,29 @@ func TestEpicRepository_GetFeatureStatusRollup_WithMultipleFeatures(t *testing.T
 	epicRepo := NewEpicRepository(db)
 	featureRepo := feature.NewFeatureRepository(db)
 
-	// Use unique epic key
-	epicNum := 10 + (time.Now().UnixNano() % 90)
-	epicKey := fmt.Sprintf("E%02d", epicNum)
-
-	// Clean up
+	epicKey := fmt.Sprintf("E%02d", 10+(time.Now().UnixNano()%90))
 	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE key = ?", epicKey)
 
-	// Create epic
-	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: epicKey,
-		Title: "Test Epic - Feature Rollup"}, Status: models.EpicStatusActive,
-		Priority: models.PriorityMedium,
+	epic := &models.Epic{
+		BaseEntity: models.BaseEntity{Key: epicKey, Title: "Test Epic - Feature Rollup"},
+		Status:     models.EpicStatusActive,
+		Priority:   models.PriorityMedium,
 	}
-	err := epicRepo.Create(ctx, epic)
-	require.NoError(t, err)
+	require.NoError(t, epicRepo.Create(ctx, epic))
+	defer func() { _, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", epic.ID) }()
 
-	// Create features with different statuses
-	statusCounts := map[models.FeatureStatus]int{
+	seedFeatureRollupFixtures(t, ctx, featureRepo, epicKey, epic.ID, map[models.FeatureStatus]int{
 		models.FeatureStatusActive:    2,
 		models.FeatureStatusCompleted: 3,
 		models.FeatureStatusDraft:     1,
-	}
+	})
 
-	i := 1
-	for status, count := range statusCounts {
-		for j := 0; j < count; j++ {
-			feature := &models.Feature{BaseEntity: models.BaseEntity{Key: fmt.Sprintf("%s-F%02d", epicKey, i),
-				Title: fmt.Sprintf("Feature %s %d", status, i)}, EpicID: epic.ID,
-
-				Status:      status,
-				ProgressPct: 50.0,
-			}
-			err = featureRepo.Create(ctx, feature)
-			require.NoError(t, err)
-			i++
-		}
-	}
-
-	// Get feature status rollup
 	rollup, err := epicRepo.GetFeatureStatusRollup(ctx, epic.ID)
 	require.NoError(t, err)
-
-	// Verify counts
 	assert.NotNil(t, rollup, "Rollup should not be nil")
-	assert.Equal(t, 2, rollup[string(models.FeatureStatusActive)],
-		"Should have 2 active features")
-	assert.Equal(t, 3, rollup[string(models.FeatureStatusCompleted)],
-		"Should have 3 completed features")
-	assert.Equal(t, 1, rollup[string(models.FeatureStatusDraft)],
-		"Should have 1 draft feature")
-
-	// Cleanup
-	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", epic.ID)
+	assert.Equal(t, 2, rollup[string(models.FeatureStatusActive)], "Should have 2 active features")
+	assert.Equal(t, 3, rollup[string(models.FeatureStatusCompleted)], "Should have 3 completed features")
+	assert.Equal(t, 1, rollup[string(models.FeatureStatusDraft)], "Should have 1 draft feature")
 }
 
 // TestEpicRepository_GetFeatureStatusRollup_EmptyEpic tests empty epic returns empty map
@@ -410,71 +315,39 @@ func TestEpicRepository_GetTaskStatusRollup_WithMultipleTasks(t *testing.T) {
 	featureRepo := feature.NewFeatureRepository(db)
 	taskRepo := task.NewTaskRepository(db)
 
-	// Use unique epic key
-	epicNum := 10 + (time.Now().UnixNano() % 90)
-	epicKey := fmt.Sprintf("E%02d", epicNum)
-
-	// Clean up
+	epicKey := fmt.Sprintf("E%02d", 10+(time.Now().UnixNano()%90))
 	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE key = ?", epicKey)
 
-	// Create epic
-	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: epicKey,
-		Title: "Test Epic - Task Rollup"}, Status: models.EpicStatusActive,
-		Priority: models.PriorityMedium,
+	epic := &models.Epic{
+		BaseEntity: models.BaseEntity{Key: epicKey, Title: "Test Epic - Task Rollup"},
+		Status:     models.EpicStatusActive,
+		Priority:   models.PriorityMedium,
 	}
-	err := epicRepo.Create(ctx, epic)
-	require.NoError(t, err)
+	require.NoError(t, epicRepo.Create(ctx, epic))
+	defer func() { _, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", epic.ID) }()
 
-	// Create feature
-	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: fmt.Sprintf("%s-F01", epicKey),
-		Title: "Test Feature"}, EpicID: epic.ID,
-
+	feat := &models.Feature{
+		BaseEntity:  models.BaseEntity{Key: fmt.Sprintf("%s-F01", epicKey), Title: "Test Feature"},
+		EpicID:      epic.ID,
 		Status:      models.FeatureStatusActive,
 		ProgressPct: 50.0,
 	}
-	err = featureRepo.Create(ctx, feature)
-	require.NoError(t, err)
+	require.NoError(t, featureRepo.Create(ctx, feat))
 
-	// Create tasks with different statuses
-	statusCounts := map[models.TaskStatus]int{
+	seedTaskRollupFixtures(t, ctx, taskRepo, feat.Key, feat.ID, map[models.TaskStatus]int{
 		models.TaskStatus("todo"):        3,
 		models.TaskStatus("in_progress"): 2,
 		models.TaskStatus("completed"):   4,
 		models.TaskStatus("blocked"):     1,
-	}
+	})
 
-	i := 1
-	for status, count := range statusCounts {
-		for j := 0; j < count; j++ {
-			task := &models.Task{BaseEntity: models.BaseEntity{Key: fmt.Sprintf("T-%s-%03d", feature.Key, i),
-				Title: fmt.Sprintf("Task %s %d", status, i)}, FeatureID: feature.ID,
-
-				Status:   status,
-				Priority: 5,
-			}
-			err = taskRepo.Create(ctx, task)
-			require.NoError(t, err)
-			i++
-		}
-	}
-
-	// Get task status rollup
 	rollup, err := epicRepo.GetTaskStatusRollup(ctx, epic.ID)
 	require.NoError(t, err)
-
-	// Verify counts
 	assert.NotNil(t, rollup, "Rollup should not be nil")
-	assert.Equal(t, 3, rollup[string(models.TaskStatus("todo"))],
-		"Should have 3 todo tasks")
-	assert.Equal(t, 2, rollup[string(models.TaskStatus("in_progress"))],
-		"Should have 2 in_progress tasks")
-	assert.Equal(t, 4, rollup[string(models.TaskStatus("completed"))],
-		"Should have 4 completed tasks")
-	assert.Equal(t, 1, rollup[string(models.TaskStatus("blocked"))],
-		"Should have 1 blocked task")
-
-	// Cleanup
-	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", epic.ID)
+	assert.Equal(t, 3, rollup[string(models.TaskStatus("todo"))], "Should have 3 todo tasks")
+	assert.Equal(t, 2, rollup[string(models.TaskStatus("in_progress"))], "Should have 2 in_progress tasks")
+	assert.Equal(t, 4, rollup[string(models.TaskStatus("completed"))], "Should have 4 completed tasks")
+	assert.Equal(t, 1, rollup[string(models.TaskStatus("blocked"))], "Should have 1 blocked task")
 }
 
 // TestEpicRepository_GetTaskStatusRollup_MultipleFeatures tests task rollup across multiple features
@@ -486,64 +359,25 @@ func TestEpicRepository_GetTaskStatusRollup_MultipleFeatures(t *testing.T) {
 	featureRepo := feature.NewFeatureRepository(db)
 	taskRepo := task.NewTaskRepository(db)
 
-	// Use unique epic key
-	epicNum := 10 + (time.Now().UnixNano() % 90)
-	epicKey := fmt.Sprintf("E%02d", epicNum)
-
-	// Clean up
+	epicKey := fmt.Sprintf("E%02d", 10+(time.Now().UnixNano()%90))
 	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE key = ?", epicKey)
 
-	// Create epic
-	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: epicKey,
-		Title: "Test Epic - Multi-Feature Task Rollup"}, Status: models.EpicStatusActive,
-		Priority: models.PriorityMedium,
+	epic := &models.Epic{
+		BaseEntity: models.BaseEntity{Key: epicKey, Title: "Test Epic - Multi-Feature Task Rollup"},
+		Status:     models.EpicStatusActive,
+		Priority:   models.PriorityMedium,
 	}
-	err := epicRepo.Create(ctx, epic)
-	require.NoError(t, err)
+	require.NoError(t, epicRepo.Create(ctx, epic))
+	defer func() { _, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", epic.ID) }()
 
-	// Create 2 features
-	var features []*models.Feature
-	for f := 1; f <= 2; f++ {
-		feature := &models.Feature{BaseEntity: models.BaseEntity{Key: fmt.Sprintf("%s-F%02d", epicKey, f),
-			Title: fmt.Sprintf("Feature %d", f)}, EpicID: epic.ID,
+	seedMultiFeatureCompletedTasks(t, ctx, featureRepo, taskRepo, epicKey, epic.ID, 2, 3)
 
-			Status:      models.FeatureStatusActive,
-			ProgressPct: 50.0,
-		}
-		err = featureRepo.Create(ctx, feature)
-		require.NoError(t, err)
-		features = append(features, feature)
-	}
-
-	// Create tasks in both features
-	totalCreated := 0
-	for _, feature := range features {
-		// Create 3 completed tasks in each feature
-		for taskNum := 1; taskNum <= 3; taskNum++ {
-			task := &models.Task{BaseEntity: models.BaseEntity{Key: fmt.Sprintf("T-%s-%03d", feature.Key, taskNum),
-				Title: fmt.Sprintf("Task %d", taskNum)}, FeatureID: feature.ID,
-
-				Status:   models.TaskStatus("completed"),
-				Priority: 5,
-			}
-			err = taskRepo.Create(ctx, task)
-			require.NoError(t, err)
-			totalCreated++
-		}
-	}
-
-	// Get task status rollup
 	rollup, err := epicRepo.GetTaskStatusRollup(ctx, epic.ID)
 	require.NoError(t, err)
-
-	// Verify counts
 	assert.NotNil(t, rollup, "Rollup should not be nil")
 	assert.Equal(t, 6, rollup[string(models.TaskStatus("completed"))],
 		"Should have 6 completed tasks (3 in each feature)")
 	assert.Equal(t, 1, len(rollup), "Map should contain only 1 status")
-
-	// Cleanup
-	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", epic.ID)
 }
 
 // TestEpicRepository_GetTaskStatusRollup_EmptyEpic tests empty epic returns empty map
@@ -646,8 +480,7 @@ func TestEpicRepository_StatusRollups_Performance(t *testing.T) {
 func TestEpicRepository_UpdateStatusTx(t *testing.T) {
 	ctx := context.Background()
 	database := test.GetTestDB()
-	db := dbconn.NewDB(database)
-	repo := NewEpicRepository(db)
+	repo := NewEpicRepository(dbconn.NewDB(database))
 
 	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE key = 'E87'")
 
@@ -657,40 +490,14 @@ func TestEpicRepository_UpdateStatusTx(t *testing.T) {
 		Priority:   models.PriorityMedium,
 	}
 	require.NoError(t, repo.Create(ctx, testEpic))
-	defer func() {
-		_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", testEpic.ID)
-	}()
+	defer func() { _, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", testEpic.ID) }()
 
 	t.Run("commits_status_update", func(t *testing.T) {
-		// Reset status to draft
-		_, _ = database.ExecContext(ctx, "UPDATE epics SET status = 'draft' WHERE id = ?", testEpic.ID)
-
-		tx, err := database.BeginTx(ctx, nil)
-		require.NoError(t, err)
-
-		err = repo.UpdateStatusTx(ctx, tx, testEpic.ID, "active", nil, nil)
-		require.NoError(t, err)
-		require.NoError(t, tx.Commit())
-
-		updated, err := repo.GetByID(ctx, testEpic.ID)
-		require.NoError(t, err)
-		assert.Equal(t, models.EpicStatus("active"), updated.Status)
+		assertEpicStatusTxCase(t, ctx, database, repo, testEpic.ID, true, models.EpicStatus("active"))
 	})
 
 	t.Run("rollback_restores_original_status", func(t *testing.T) {
-		// Reset status to draft
-		_, _ = database.ExecContext(ctx, "UPDATE epics SET status = 'draft' WHERE id = ?", testEpic.ID)
-
-		tx, err := database.BeginTx(ctx, nil)
-		require.NoError(t, err)
-
-		err = repo.UpdateStatusTx(ctx, tx, testEpic.ID, "active", nil, nil)
-		require.NoError(t, err)
-		require.NoError(t, tx.Rollback())
-
-		current, err := repo.GetByID(ctx, testEpic.ID)
-		require.NoError(t, err)
-		assert.Equal(t, models.EpicStatusDraft, current.Status)
+		assertEpicStatusTxCase(t, ctx, database, repo, testEpic.ID, false, models.EpicStatusDraft)
 	})
 
 	t.Run("not_found_returns_error", func(t *testing.T) {
@@ -703,23 +510,16 @@ func TestEpicRepository_UpdateStatusTx(t *testing.T) {
 	})
 }
 
-// ptrIntEpic returns a pointer to n; helper for size round-trip tests.
-func ptrIntEpic(n int) *int { return &n }
-
 // TestEpicRepository_SizeRoundTrip verifies that Size persists through Create,
 // GetByKey, and Update without information loss (TC-F010-A).
 func TestEpicRepository_SizeRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	database := test.GetTestDB()
-	db := dbconn.NewDB(database)
-	repo := NewEpicRepository(db)
+	repo := NewEpicRepository(dbconn.NewDB(database))
 
 	epicKey := "E98"
-
-	// Clean up before test
 	_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE key = ?", epicKey)
 
-	// Step 1: Create with Size = ptr(5)
 	epic := &models.Epic{
 		BaseEntity: models.BaseEntity{
 			Key:   epicKey,
@@ -729,87 +529,27 @@ func TestEpicRepository_SizeRoundTrip(t *testing.T) {
 		Status:   models.EpicStatusDraft,
 		Priority: models.PriorityMedium,
 	}
-	err := repo.Create(ctx, epic)
-	if err != nil {
+	if err := repo.Create(ctx, epic); err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	defer func() {
-		_, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", epic.ID)
-	}()
+	defer func() { _, _ = database.ExecContext(ctx, "DELETE FROM epics WHERE id = ?", epic.ID) }()
 
-	// Read back and assert Size == 5
-	got, err := repo.GetByKey(ctx, epicKey)
-	if err != nil {
-		t.Fatalf("GetByKey() error = %v", err)
-	}
-	if got.Size == nil {
-		t.Fatal("expected Size to be non-nil after Create")
-	}
-	if *got.Size != 5 {
-		t.Errorf("expected Size=5 after Create, got %d", *got.Size)
-	}
+	got := assertEpicSize(t, ctx, repo, epicKey, ptrIntEpic(5), "after Create")
 
-	// Step 2: Update Size = ptr(1)
 	got.Size = ptrIntEpic(1)
-	err = repo.Update(ctx, got)
-	if err != nil {
+	if err := repo.Update(ctx, got); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
+	got2 := assertEpicSize(t, ctx, repo, epicKey, ptrIntEpic(1), "after Update to 1")
 
-	got2, err := repo.GetByKey(ctx, epicKey)
-	if err != nil {
-		t.Fatalf("GetByKey() after update error = %v", err)
-	}
-	if got2.Size == nil {
-		t.Fatal("expected Size to be non-nil after Update to 1")
-	}
-	if *got2.Size != 1 {
-		t.Errorf("expected Size=1 after update, got %d", *got2.Size)
-	}
-
-	// Step 3: Update Size = nil
 	got2.Size = nil
-	err = repo.Update(ctx, got2)
-	if err != nil {
+	if err := repo.Update(ctx, got2); err != nil {
 		t.Fatalf("Update() to nil error = %v", err)
 	}
-
-	got3, err := repo.GetByKey(ctx, epicKey)
-	if err != nil {
-		t.Fatalf("GetByKey() after nil update error = %v", err)
-	}
-	if got3.Size != nil {
-		t.Errorf("expected Size=nil after clearing, got %v", *got3.Size)
-	}
+	assertEpicSize(t, ctx, repo, epicKey, nil, "after nil update")
 }
 
 // --- GetRecent tests (T-E07-F17-002) ---
-
-// seedEpicsWithTimestamps creates n epics with created_at staggered by 1 second each
-// (oldest first). Uses direct SQL INSERT to bypass key-format validation and allow
-// arbitrary timestamps. Returns epic IDs for deferred cleanup.
-func seedEpicsWithTimestamps(t *testing.T, _ *EpicRepository, db *dbconn.DB, n int) []int64 {
-	t.Helper()
-	ctx := context.Background()
-	baseTime := time.Now().UTC().Add(-time.Duration(n) * time.Second)
-	ids := make([]int64, 0, n)
-	for i := 0; i < n; i++ {
-		// Use a key that is clearly test-only and avoids collisions.
-		// Direct INSERT bypasses model validation; cascade-delete from id cleans up.
-		key := fmt.Sprintf("recent-bench-epic-%03d", i+1)
-		ts := baseTime.Add(time.Duration(i) * time.Second)
-		result, err := db.ExecContext(ctx,
-			`INSERT OR IGNORE INTO epics (key, title, status, priority, created_at, updated_at)
-			 VALUES (?, ?, 'draft', 'medium', ?, CURRENT_TIMESTAMP)`,
-			key, fmt.Sprintf("Recent Epic %d", i+1), ts.Format("2006-01-02T15:04:05Z"),
-		)
-		require.NoError(t, err, "seedEpicsWithTimestamps: INSERT failed for key %s", key)
-		id, err := result.LastInsertId()
-		require.NoError(t, err)
-		ids = append(ids, id)
-	}
-	return ids
-}
 
 // TestEpicRepository_GetRecent_OrdersByCreatedAtDesc seeds 5 epics with distinct timestamps
 // and asserts that GetRecent returns them in created_at DESC order.

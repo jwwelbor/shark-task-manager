@@ -92,8 +92,8 @@ func b117AssertAppliedChildRework(t *testing.T, fixture *progressCoherencyFixtur
 	require.Equal(t, "development", result.ToStatus)
 	require.False(t, result.IsForced)
 	require.Equal(t, "development", entityStatus(t, fixture.db, "tasks", taskID))
-	require.Equal(t, 1, rowCount(t, fixture.db, "task_history", "task_id = ? AND new_status = 'development'", taskID))
-	require.Equal(t, 1, rowCount(t, fixture.db, "entity_history", "entity_type='task' AND entity_id=? AND changed_by='reviewer'", taskID))
+	require.Zero(t, rowCount(t, fixture.db, "task_history", "task_id = ?", taskID))
+	require.Equal(t, 1, rowCount(t, fixture.db, "entity_history", "entity_type='task' AND entity_id=? AND to_status='development' AND changed_by='reviewer'", taskID))
 	require.Equal(t, 1, rowCount(t, fixture.db, "advance_guard_consumptions",
 		"entity_type='task' AND entity_id=? AND session_id='B117-parent-session' AND from_status='completed' AND outcome='fail'", taskID))
 }

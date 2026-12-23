@@ -67,7 +67,7 @@ func (i *Initializer) databaseHasData(dbPath string) (bool, error) {
 	}
 
 	// Check if tables exist and have data
-	tables := []string{"epics", "features", "tasks", "task_history"}
+	tables := []string{"epics", "features", "tasks", "task_history", "entity_history"}
 	for _, table := range tables {
 		var count int
 		query := fmt.Sprintf("SELECT COUNT(*) FROM %s", table)

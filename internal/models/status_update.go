@@ -104,6 +104,13 @@ type StatusUpdateParams struct {
 	// Force indicates whether this is a forced transition (bypassing validation).
 	Force bool
 
+	// SkipHistory, when true, skips inserting an entity_history row (and
+	// creating a premature rejection note with a stale/zero history ID) inside
+	// TaskRepository.StatusUpdateRaw*. EntityService sets this when
+	// EntityService.HasHistoryRepo() is true so every transition writes exactly
+	// one entity_history row.
+	SkipHistory bool
+
 	// OldStatus is the current status before the transition (set by service layer).
 	// This is used for history records and rejection notes.
 	OldStatus string

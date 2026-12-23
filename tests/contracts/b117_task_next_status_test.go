@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,7 +134,7 @@ func b117AssertNoWrites(p *b091Project, key, status string) {
 	p.t.Helper()
 	require.Equal(p.t, status, p.status(key))
 	require.Empty(p.t, p.history("task", key))
-	require.Equal(p.t, b117State{Status: status, TaskHistory: 1, TaskCreated: 1}, b117WriteState(p, key))
+	require.Equal(p.t, b117State{Status: status, TaskHistory: 0, TaskCreated: 1, EntityHistory: 1}, b117WriteState(p, key))
 }
 
 // b117State counts every persisted effect a transition could leave on a task.
@@ -148,10 +149,10 @@ func b117WriteState(p *b091Project, key string) b117State {
 	state := b117State{Status: p.status(key)}
 	db := p.database()
 	const task = "(SELECT id FROM tasks WHERE key = ?)"
-	require.NoError(p.t, db.QueryRow("SELECT COUNT(*), COUNT(CASE WHEN old_status IS NULL AND notes = 'Task created' THEN 1 END) FROM task_history WHERE task_id = "+task, key).
-		Scan(&state.TaskHistory, &state.TaskCreated))
-	// Pre-E43-F02: entity_history counts non-creation transitions via from_status IS NOT NULL while state.TaskHistory counts all task_history rows (revisit in E43-F02).
-	require.NoError(p.t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task' AND entity_id = "+task+" AND from_status IS NOT NULL", key).Scan(&state.EntityHistory))
+	require.NoError(p.t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id = "+task, key).
+		Scan(&state.TaskHistory))
+	require.NoError(p.t, db.QueryRow("SELECT COUNT(*), COUNT(CASE WHEN from_status IS NULL AND notes = 'Task created' THEN 1 END) FROM entity_history WHERE entity_type = 'task' AND entity_id = "+task, key).
+		Scan(&state.EntityHistory, &state.TaskCreated))
 	require.NoError(p.t, db.QueryRow("SELECT COUNT(*) FROM entity_notes WHERE entity_type = 'task' AND entity_id = "+task, key).Scan(&state.Notes))
 	return state
 }
@@ -161,15 +162,13 @@ func b117AssertForcedAudit(p *b091Project, key string) {
 	require.Equal(p.t, []b091History{{From: "draft", To: "development", Notes: b117ForceReason}}, p.history("task", key))
 	db := p.database()
 	var forced, count int
-	// Pre-E43-F02: filter NULL-origin creation rows symmetrically with task_history old_status IS NOT NULL (revisit in E43-F02).
-	require.NoError(p.t, db.QueryRow(`SELECT forced, COUNT(*) FROM entity_history WHERE entity_type='task'
-		AND entity_id=(SELECT id FROM tasks WHERE key=?) AND from_status IS NOT NULL`, key).Scan(&forced, &count))
-	require.Equal(p.t, 1, forced)
-	require.Equal(p.t, 1, count)
-	var reason string
-	require.NoError(p.t, db.QueryRow(`SELECT rejection_reason, forced, COUNT(*) FROM task_history
-		WHERE task_id=(SELECT id FROM tasks WHERE key=?) AND old_status IS NOT NULL`, key).Scan(&reason, &forced, &count))
-	require.Equal(p.t, b117ForceReason, reason)
+	var notes string
+	var rejectionReason sql.NullString
+	// Filter out NULL-origin creation rows to assert the forced status transition.
+	require.NoError(p.t, db.QueryRow(`SELECT notes, rejection_reason, forced, COUNT(*) FROM entity_history WHERE entity_type='task'
+		AND entity_id=(SELECT id FROM tasks WHERE key=?) AND from_status IS NOT NULL`, key).Scan(&notes, &rejectionReason, &forced, &count))
+	require.Equal(p.t, b117ForceReason, notes)
+	require.False(p.t, rejectionReason.Valid)
 	require.Equal(p.t, 1, forced)
 	require.Equal(p.t, 1, count)
 	// The CLI constructor uses the task repository without an optional note creator.

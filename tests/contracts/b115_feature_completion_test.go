@@ -82,8 +82,7 @@ func TestB115FeatureCompletionRollsBackDependentRelease(t *testing.T) {
 	db, err := sql.Open("sqlite", c.dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	var history, entityHistory int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&history))
+	var entityHistory int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&entityHistory))
 	_, err = db.Exec(`CREATE TRIGGER b115_fail_completion BEFORE UPDATE ON features WHEN OLD.key='E01-F02' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
 	require.NoError(t, err)
@@ -96,9 +95,7 @@ func TestB115FeatureCompletionRollsBackDependentRelease(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT status, blocked_reason FROM tasks WHERE key='T-E01-F02-001'").Scan(&status, &reason))
 	require.Equal(t, "blocked", status)
 	require.True(t, reason.Valid)
-	var afterHistory, afterEntityHistory int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&afterHistory))
-	require.Equal(t, history, afterHistory)
+	var afterEntityHistory int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&afterEntityHistory))
 	require.Equal(t, entityHistory, afterEntityHistory)
 }
@@ -127,7 +124,7 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	b119Write(t, c.dir, "shark-data/workflow/task.yaml", b115AmbiguousCompletionWorkflow)
 	b119Write(t, c.dir, ".sharkconfig.json", `{"workflow_config":"shark-data/workflow","database":{"backend":"sqlite","url":"fixture.db"}}`)
 	var before int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&before))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&before))
 	out, stderr, err := c.command(t, "feature", "complete", "E01-F01", "--force")
 	require.Error(t, err, "%s %s", out, stderr)
 	var envelope struct {
@@ -155,7 +152,7 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F02-001'").Scan(&status))
 	require.Equal(t, "draft", status)
 	var after int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&after))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&after))
 	require.Equal(t, before, after)
 	assertB115CorrectedHoldSelection(t, c, db)
 }
@@ -201,6 +198,6 @@ func assertB115ConflictingPrimaryText(t *testing.T, c b119CLI) {
 func assertB115CompletionAudit(t *testing.T, db *sql.DB) {
 	t.Helper()
 	var auditCount int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND old_status='ready_for_review' AND new_status='completed' AND agent='shark-cli' AND notes='Force-completed via feature cascade' AND forced=1`).Scan(&auditCount))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001') AND from_status='ready_for_review' AND to_status='completed' AND changed_by='shark-cli' AND notes='Force-completed via feature cascade' AND forced=1`).Scan(&auditCount))
 	require.Equal(t, 1, auditCount)
 }

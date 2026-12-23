@@ -92,7 +92,7 @@ func b100AssertTerminalAggregate(t *testing.T, db *sql.DB, taskID, featureID, ep
 	require.NoError(t, db.QueryRow(`SELECT status,progress_pct FROM features WHERE id=?`, featureID).Scan(&featureStatus, &progress))
 	require.NoError(t, db.QueryRow(`SELECT status FROM epics WHERE id=?`, epicID).Scan(&epicStatus))
 	var history, ledger, entityHistory int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history WHERE task_id=?`, taskID).Scan(&history))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?`, taskID).Scan(&history))
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM advance_guard_consumptions`).Scan(&ledger))
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history`).Scan(&entityHistory))
 	if fail {

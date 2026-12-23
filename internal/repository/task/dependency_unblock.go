@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 )
 
 // Constants for dependency block reason prefixes.
@@ -235,8 +237,8 @@ func (r *TaskRepository) unblockTaskInTx(ctx context.Context, tx *sql.Tx, task *
 	}
 
 	notes := "Auto-unblocked: all dependencies satisfied"
-	historyQuery := `INSERT INTO task_history (task_id, old_status, new_status, agent, notes, forced) VALUES (?, ?, ?, ?, ?, ?)`
-	_, err = tx.ExecContext(ctx, historyQuery, task.ID, task.Status, unblockedStatus, nil, notes, false)
+	historyQuery := `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, changed_at) VALUES ('task', ?, ?, ?, ?, ?, ?, ?)`
+	_, err = tx.ExecContext(ctx, historyQuery, task.ID, task.Status, unblockedStatus, nil, notes, false, dbconn.FormatTime(time.Now()))
 	if err != nil {
 		return fmt.Errorf("failed to create history record: %w", err)
 	}

@@ -407,3 +407,11 @@ func TestSQLD_TC012_DualReconciliationSeamsAndMissingTables(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLD_TC_F02_018_L4SameSecondRollback(t *testing.T) {
+	runTCF02018L4SameSecondRollbackCheck(t, startEphemeralSQLD)
+}
+
+func TestSQLD_TC_F02_019_L3ClockAheadCreation(t *testing.T) {
+	runTCF02019L3ClockAheadCreationCheck(t, startEphemeralSQLD)
+}

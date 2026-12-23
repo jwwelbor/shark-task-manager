@@ -16,8 +16,8 @@ import (
 //
 // This method performs the following in a single transaction:
 //   - Updates the task status and relevant timestamps (started_at, completed_at, blocked_at)
-//   - Creates a task_history record
-//   - Optionally creates a rejection note (when RejectionReason is non-empty)
+//   - Creates an entity_history record (unless params.SkipHistory is true)
+//   - Optionally creates a rejection note (when RejectionReason is non-empty and params.SkipHistory is false)
 //   - Auto-unblocks dependent tasks when transitioning to completed/archived
 //
 // Returns the list of auto-unblocked task keys.
@@ -72,17 +72,26 @@ func (r *TaskRepository) StatusUpdateRawDetailedWithTx(ctx context.Context, tx *
 		return result, err
 	}
 
-	// Create history record
-	historyID, err := insertStatusHistory(ctx, tx, params.TaskID, params.OldStatus, params.NewStatus, params.Agent, params.Notes, params.RejectionReason, params.Force)
-	if err != nil {
-		return result, err
-	}
+	if !params.SkipHistory {
+		// Create history record
+		historyID, err := insertStatusHistory(ctx, tx, params.TaskID, params.OldStatus, params.NewStatus, params.Agent, params.Notes, params.RejectionReason, params.Force)
+		if err != nil {
+			return result, err
+		}
 
-	// Create rejection note if rejection reason is provided and NoteCreator is available
-	if err := r.createRejectionNote(ctx, tx, params.TaskID, historyID, params.OldStatus, params.NewStatus, params.RejectionReason, params.Agent, params.DocumentPath); err != nil {
-		return result, err
+		// Create rejection note if rejection reason is provided and NoteCreator is available
+		if err := r.createRejectionNote(ctx, tx, params.TaskID, historyID, params.OldStatus, params.NewStatus, params.RejectionReason, params.Agent, params.DocumentPath); err != nil {
+			return result, err
+		}
 	}
 	return r.applyDependencyTransition(ctx, tx, params)
+}
+
+// RecordRejectionNoteWithTx writes a rejection note inside tx linked to the
+// caller-recorded entity_history row (historyID). Used by EntityService's
+// transactional post-history hook when params.SkipHistory is true.
+func (r *TaskRepository) RecordRejectionNoteWithTx(ctx context.Context, tx *sql.Tx, taskID, historyID int64, oldStatus string, newStatus models.TaskStatus, rejectionReason, agent, documentPath *string) error {
+	return r.createRejectionNote(ctx, tx, taskID, historyID, oldStatus, newStatus, rejectionReason, agent, documentPath)
 }
 
 func (r *TaskRepository) applyDependencyTransition(ctx context.Context, tx *sql.Tx, params models.StatusUpdateParams) (models.TaskDependencyMutation, error) {
