@@ -117,6 +117,24 @@ func TestTC_F03_017_ValidateAndInitDatabaseRedaction(t *testing.T) {
 	})
 }
 
+func TestLoadAuthToken_NeverEchoesConfiguredValue(t *testing.T) {
+	const secret = "SECRETTOK"
+	_, err := LoadAuthToken(" " + secret)
+	if err == nil {
+		t.Fatal("expected error for non-eyJ inline value, got nil")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("LoadAuthToken leaked secret %q: %v", secret, err)
+	}
+}
+
+func TestBuildTursoConnectionString_EscapesSpecialChars(t *testing.T) {
+	got := BuildTursoConnectionString("libsql://db.turso.io", `Bearer "SEC&TOK"`)
+	if strings.Contains(got, `"`) || strings.Contains(got, " ") || strings.Contains(got, "&TOK") {
+		t.Fatalf("expected URL-escaped token, got: %q", got)
+	}
+}
+
 func assertRedactedError(t *testing.T, err error, secret string) {
 	t.Helper()
 	if err == nil {

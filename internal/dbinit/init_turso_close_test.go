@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,12 +93,17 @@ func TestInit_RedactsAuthToken(t *testing.T) {
 		backend    string
 		url        string
 		envToken   string
+		tokenFile  string
 		wantRedact bool
 	}{
-		{"malformed turso URL with env token", "turso", "libsql://exa mple.io", secret, true},
-		{"sqlite backend with libsql URL", "sqlite", "libsql://h.example?authToken=" + secret, "", true},
-		{"turso backend with http URL", "turso", "http://h.example?authToken=" + secret, "", true},
-		{"sqlite backend with http URL in initLocal", "sqlite", "http://h.example?authToken=" + secret, "", true},
+		{"malformed turso URL with env token", "turso", "libsql://exa mple.io", secret, "", true},
+		{"malformed turso URL with bearer env token", "turso", "libsql://exa mple.io", "Bearer " + secret, "", true},
+		{"sqlite backend with libsql URL", "sqlite", "libsql://h.example?authToken=" + secret, "", "", true},
+		{"sqlite backend with jwt URL", "sqlite", "libsql://h.example?jwt=" + secret, "", "", true},
+		{"turso backend with http URL", "turso", "http://h.example?authToken=" + secret, "", "", true},
+		{"turso backend with http jwt URL", "turso", "http://h.example?jwt=" + secret, "", "", true},
+		{"sqlite backend with http URL in initLocal", "sqlite", "http://h.example?authToken=" + secret, "", "", true},
+		{"turso inline non-eyJ auth_token_file", "turso", "libsql://h.example", "", " " + secret, false},
 	}
 
 	for _, tc := range cases {
@@ -106,12 +112,52 @@ func TestInit_RedactsAuthToken(t *testing.T) {
 			t.Setenv("TURSO_AUTH_TOKEN", tc.envToken)
 			dir := t.TempDir()
 			writeConfig(t, dir, map[string]interface{}{
-				"database": map[string]interface{}{"backend": tc.backend, "url": tc.url},
+				"database": map[string]interface{}{
+					"backend":         tc.backend,
+					"url":             tc.url,
+					"auth_token_file": tc.tokenFile,
+				},
 			})
 			_, err := Init(context.Background(), Options{ProjectRoot: dir})
 			assertRedactedInitError(t, err, secret, tc.wantRedact)
 		})
 	}
+}
+
+func TestInit_FallbackOnMalformedConfig(t *testing.T) {
+	clearDBEnv(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, ".sharkconfig.json")
+	if err := os.WriteFile(cfgPath, []byte("{invalid json"), 0o644); err != nil {
+		t.Fatalf("write malformed config: %v", err)
+	}
+	repoDB, err := Init(context.Background(), Options{ProjectRoot: dir})
+	if err != nil {
+		t.Fatalf("expected fallback local DB on malformed config, got error: %v", err)
+	}
+	t.Cleanup(func() { _ = repoDB.Close() })
+	if _, statErr := os.Stat(filepath.Join(dir, "shark-tasks.db")); statErr != nil {
+		t.Fatalf("expected local fallback shark-tasks.db to be created: %v", statErr)
+	}
+}
+
+func TestInitLocal_BackupErrorRedactsToken(t *testing.T) {
+	const secret = "SECRETTOK"
+	clearDBEnv(t)
+	dir := t.TempDir()
+	dbDir := filepath.Join(dir, "dbdir?authToken="+secret)
+	if err := os.Mkdir(dbDir, 0o755); err != nil {
+		t.Fatalf("mkdir fake db dir: %v", err)
+	}
+	writeConfig(t, dir, map[string]interface{}{
+		"backups": true,
+		"database": map[string]interface{}{
+			"backend": "sqlite",
+			"url":     dbDir,
+		},
+	})
+	_, err := Init(context.Background(), Options{ProjectRoot: dir})
+	assertRedactedInitError(t, err, secret, true)
 }
 
 func runInitTursoExpectClose(t *testing.T, driver db.Database, closeCalls *int) {

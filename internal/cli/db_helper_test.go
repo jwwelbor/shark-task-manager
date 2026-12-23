@@ -393,10 +393,14 @@ func TestInitializeDatabase_BackendLocalAlias(t *testing.T) {
 	}
 }
 
-func writeDBHelperTestConfig(t *testing.T, backend, rawURL string) string {
+func writeDBHelperTestConfig(t *testing.T, backend, rawURL, tokenFile string) string {
 	t.Helper()
 	cfg := map[string]interface{}{
-		"database": map[string]interface{}{"backend": backend, "url": rawURL},
+		"database": map[string]interface{}{
+			"backend":         backend,
+			"url":             rawURL,
+			"auth_token_file": tokenFile,
+		},
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -412,21 +416,27 @@ func writeDBHelperTestConfig(t *testing.T, backend, rawURL string) string {
 func TestInitializeDatabase_RedactsAuthToken(t *testing.T) {
 	const secret = "SECRETTOK"
 	cases := []struct {
-		name     string
-		backend  string
-		url      string
-		envToken string
+		name       string
+		backend    string
+		url        string
+		envToken   string
+		tokenFile  string
+		wantRedact bool
 	}{
-		{"malformed turso URL with env token", "turso", "libsql://exa mple.io", secret},
-		{"sqlite backend with libsql URL", "sqlite", "libsql://h.example?authToken=" + secret, ""},
-		{"turso backend with http URL", "turso", "http://h.example?authToken=" + secret, ""},
+		{"malformed turso URL with env token", "turso", "libsql://exa mple.io", secret, "", true},
+		{"malformed turso URL with bearer env token", "turso", "libsql://exa mple.io", "Bearer " + secret, "", true},
+		{"sqlite backend with libsql URL", "sqlite", "libsql://h.example?authToken=" + secret, "", "", true},
+		{"sqlite backend with jwt URL", "sqlite", "libsql://h.example?jwt=" + secret, "", "", true},
+		{"turso backend with http URL", "turso", "http://h.example?authToken=" + secret, "", "", true},
+		{"turso backend with http jwt URL", "turso", "http://h.example?jwt=" + secret, "", "", true},
+		{"turso inline non-eyJ auth_token_file", "turso", "libsql://h.example", "", " " + secret, false},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			clearDBOverrideEnv(t)
 			t.Setenv("TURSO_AUTH_TOKEN", tc.envToken)
-			configPath := writeDBHelperTestConfig(t, tc.backend, tc.url)
+			configPath := writeDBHelperTestConfig(t, tc.backend, tc.url, tc.tokenFile)
 
 			_, err := InitializeDatabaseFromConfig(context.Background(), configPath)
 			if err == nil {
@@ -436,7 +446,7 @@ func TestInitializeDatabase_RedactsAuthToken(t *testing.T) {
 			if strings.Contains(msg, secret) {
 				t.Fatalf("error leaked secret token: %q", msg)
 			}
-			if !strings.Contains(msg, "[REDACTED]") {
+			if tc.wantRedact && !strings.Contains(msg, "[REDACTED]") {
 				t.Fatalf("error %q should contain [REDACTED]", msg)
 			}
 		})

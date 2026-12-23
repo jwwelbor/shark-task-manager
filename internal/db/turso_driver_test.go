@@ -218,6 +218,13 @@ func TestRedactDatabaseURL_AndError(t *testing.T) {
 		{"malformed url space", "libsql://exa mple.io?authToken=SECRETTOK", "SECRETTOK"},
 		{"malformed url bad port encoded key", "libsql://h:bad?auth%54oken=SECRETTOK", "SECRETTOK"},
 		{"embedded error string", `parse "libsql://h:bad?auth%54oken=SECRETTOK": invalid port`, "SECRETTOK"},
+		{"jwt param", "libsql://db.turso.io?jwt=SECRETTOK", "SECRETTOK"},
+		{"encoded jwt param", "libsql://db.turso.io?j%77t=SECRETTOK", "SECRETTOK"},
+		{"malformed url jwt", "libsql://h:bad?jwt=SECRETTOK", "SECRETTOK"},
+		{"malformed url quoted token", `libsql://exa mple.io?authToken="SEC,RET;TOK"`, "TOK"},
+		{"malformed url bearer token", "libsql://exa mple.io?authToken=Bearer SECRETTOK", "SECRETTOK"},
+		{"standalone bearer header", "request failed: Authorization: Bearer SECRETTOK", "SECRETTOK"},
+		{"url userinfo password", "libsql://user:SECRETTOK@db.turso.io", "SECRETTOK"},
 	}
 
 	for _, tt := range tests {
@@ -256,6 +263,9 @@ func TestTursoDriver_ConnectMalformedURLRedactsToken(t *testing.T) {
 		{"space in host", "libsql://exa mple.io?authToken=SECRETTOK", "SECRETTOK"},
 		{"bad port auth_token", "libsql://h:bad?auth_token=SECRETTOK", "SECRETTOK"},
 		{"bad port encoded auth%54oken", "libsql://h:bad?auth%54oken=SECRETTOK", "SECRETTOK"},
+		{"bad port jwt", "libsql://h:bad?jwt=SECRETTOK", "SECRETTOK"},
+		{"bad port encoded j%77t", "libsql://h:bad?j%77t=SECRETTOK", "SECRETTOK"},
+		{"space in host quoted token", `libsql://exa mple.io?authToken="SECRET TOK"`, "SECRET"},
 	}
 
 	for _, tt := range tests {

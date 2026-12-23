@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-var authTokenParamPattern = regexp.MustCompile("(?i)(^|[?&\\s\"';,()])([^=&#\\s\"';,()?]+)=([^&#\\s\"';,()?]+)")
+var (
+	authKeyPattern     = regexp.MustCompile(`(?i)(^|[?&#\s"';,():\[{<])([^=&#\s"';,()?]+)=`)
+	bearerTokenPattern = regexp.MustCompile(`(?i)(\bbearer\s+)([^\s&"';,()]+)`)
+)
 
 const redactedValue = "[REDACTED]"
 
@@ -16,7 +19,9 @@ func isAuthTokenKey(rawKey string) bool {
 	if err != nil {
 		key = rawKey
 	}
-	return strings.EqualFold(key, "authToken") || strings.EqualFold(key, "auth_token")
+	return strings.EqualFold(key, "authToken") ||
+		strings.EqualFold(key, "auth_token") ||
+		strings.EqualFold(key, "jwt")
 }
 
 func redactRawQuery(rawQuery string) (string, bool) {
@@ -40,8 +45,24 @@ func redactRawQuery(rawQuery string) (string, bool) {
 	return strings.Join(parts, "&"), true
 }
 
+// findAuthValueEnd scans from immediately after "key=" to the end of the credential value.
+// For malformed or quoted URLs (e.g. odd quotes, "Bearer <tok>", commas, semicolons, parens),
+// it consumes until the next '&', '#', newline, or a Go url.Error closing delimiter ('": ').
+func findAuthValueEnd(s string, valStart int) int {
+	for i := valStart; i < len(s); i++ {
+		ch := s[i]
+		if ch == '&' || ch == '#' || ch == '\r' || ch == '\n' {
+			return i
+		}
+		if ch == '"' && i+1 < len(s) && s[i+1] == ':' {
+			return i
+		}
+	}
+	return len(s)
+}
+
 func redactAuthParamsInString(s string) string {
-	matches := authTokenParamPattern.FindAllStringSubmatchIndex(s, -1)
+	matches := authKeyPattern.FindAllStringSubmatchIndex(s, -1)
 	if len(matches) == 0 {
 		return s
 	}
@@ -51,10 +72,15 @@ func redactAuthParamsInString(s string) string {
 	changed := false
 	for _, m := range matches {
 		keyStart, keyEnd := m[4], m[5]
-		valStart, valEnd := m[6], m[7]
-		key := s[keyStart:keyEnd]
-		val := s[valStart:valEnd]
-		if !isAuthTokenKey(key) || val == redactedValue {
+		valStart := m[1] // byte immediately after '='
+		if valStart < cursor {
+			continue
+		}
+		if !isAuthTokenKey(s[keyStart:keyEnd]) {
+			continue
+		}
+		valEnd := findAuthValueEnd(s, valStart)
+		if valStart == valEnd || s[valStart:valEnd] == redactedValue {
 			continue
 		}
 		b.WriteString(s[cursor:valStart])
@@ -69,20 +95,37 @@ func redactAuthParamsInString(s string) string {
 	return b.String()
 }
 
-// RedactDatabaseURL replaces authToken and auth_token query parameter values with [REDACTED].
+func redactBearerTokens(s string) string {
+	return bearerTokenPattern.ReplaceAllString(s, "${1}"+redactedValue)
+}
+
+// RedactDatabaseURL replaces authToken, auth_token, and jwt query parameter values
+// (plus URL userinfo passwords and Authorization Bearer values) with [REDACTED].
 // It handles valid URLs with %-encoded keys/values as well as malformed URLs and embedded error strings.
 func RedactDatabaseURL(raw string) string {
 	out := raw
-	if u, err := url.Parse(raw); err == nil && u.RawQuery != "" {
-		if redactedQuery, changed := redactRawQuery(u.RawQuery); changed {
-			u.RawQuery = redactedQuery
-			out = u.String()
+	if u, err := url.Parse(raw); err == nil {
+		changed := false
+		if u.RawQuery != "" {
+			if redactedQuery, qChanged := redactRawQuery(u.RawQuery); qChanged {
+				u.RawQuery = redactedQuery
+				changed = true
+			}
+		}
+		if u.User != nil {
+			if _, hasPass := u.User.Password(); hasPass {
+				u.User = url.UserPassword(u.User.Username(), redactedValue)
+				changed = true
+			}
+		}
+		if changed {
+			out = strings.ReplaceAll(u.String(), url.PathEscape(redactedValue), redactedValue)
 		}
 	}
-	return redactAuthParamsInString(out)
+	return redactBearerTokens(redactAuthParamsInString(out))
 }
 
-// RedactAuthTokenInError removes authToken/auth_token values from an error message.
+// RedactAuthTokenInError removes authToken, auth_token, jwt, and Bearer values from an error message.
 // If no redaction occurs, err is returned unchanged so errors.Is and errors.As remain intact.
 // If redaction occurs, a new error is returned so the wrapped raw token cannot be unwrapped.
 func RedactAuthTokenInError(err error) error {

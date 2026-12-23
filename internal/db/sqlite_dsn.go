@@ -130,20 +130,20 @@ func pragmaName(raw string) string {
 func InitImmediateDB(filepath string) (*sql.DB, error) {
 	db, err := openSQLiteForImmediateDB(SQLiteImmediateDSN(filepath))
 	if err != nil {
-		return nil, fmt.Errorf("failed to open immediate database: %w", err)
+		return nil, RedactAuthTokenInError(fmt.Errorf("failed to open immediate database: %w", err))
 	}
 	configureConnectionPool(db)
 	if err := db.Ping(); err != nil {
 		_ = db.Close() // best-effort cleanup; original ping error takes precedence
-		return nil, fmt.Errorf("failed to ping database: %w", err)
+		return nil, RedactAuthTokenInError(fmt.Errorf("failed to ping database: %w", err))
 	}
 	if err := configureSQLite(db); err != nil {
 		_ = db.Close() // best-effort cleanup; original configure error takes precedence
-		return nil, fmt.Errorf("failed to configure SQLite: %w", err)
+		return nil, RedactAuthTokenInError(fmt.Errorf("failed to configure SQLite: %w", err))
 	}
 	if _, err := ApplySchemaIfNeeded(db); err != nil {
 		_ = db.Close() // best-effort cleanup; original schema error takes precedence
-		return nil, fmt.Errorf("failed to apply schema: %w", err)
+		return nil, RedactAuthTokenInError(fmt.Errorf("failed to apply schema: %w", err))
 	}
 	return db, nil
 }

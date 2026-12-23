@@ -44,7 +44,7 @@ Initializes the SQLite database with complete schema.
 
 **Example:**
 ```go
-db, err := db.InitDB("shark-tasks.db")
+db, err := db.InitImmediateDB("shark-tasks.db")
 if err != nil {
     log.Fatal(err)
 }
@@ -190,7 +190,7 @@ Atomic work units within features.
 import "github.com/jwwelbor/shark-task-manager/internal/db"
 
 // Initialize with default settings
-database, err := db.InitDB("shark-tasks.db")
+database, err := db.InitImmediateDB("shark-tasks.db")
 if err != nil {
     log.Fatal("Failed to init database:", err)
 }
@@ -206,14 +206,14 @@ if err := db.CheckIntegrity(database); err != nil {
 
 ```go
 // Use :memory: for fast in-memory testing
-database, err := db.InitDB(":memory:")
+database, err := db.InitImmediateDB(":memory:")
 ```
 
 ### Custom Path
 
 ```go
 // Specify custom path
-database, err := db.InitDB("/var/data/tasks.db")
+database, err := db.InitImmediateDB("/var/data/tasks.db")
 ```
 
 ## Performance Characteristics
@@ -233,7 +233,7 @@ With the configured settings:
 The package returns descriptive errors:
 
 ```go
-db, err := db.InitDB("shark-tasks.db")
+db, err := db.InitImmediateDB("shark-tasks.db")
 if err != nil {
     // Possible errors:
     // - "failed to open database: ..."
