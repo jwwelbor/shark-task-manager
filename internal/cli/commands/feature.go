@@ -226,16 +226,18 @@ func featureListTaskWorkflow() *config.WorkflowConfig {
 
 // runFeatureGet displays detailed information about a feature.
 func runFeatureGet(cmd *cobra.Command, args []string) error {
+	if err := initCommandDB(); err != nil {
+		return err
+	}
+	featureSvc := cli.GetFeatureService()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	featureKey := args[0]
 	// Use GetFeatureWithTags for tag enrichment (REQ-F-014, REQ-F-015).
-	featureSvc := cli.GetFeatureService()
 	feature, tags, err := featureSvc.GetFeatureWithTags(ctx, featureKey)
 	if err != nil {
-		handleServiceError(err, "feature", featureKey)
-		return nil
+		return handleServiceError(err, "feature", featureKey)
 	}
 
 	// REQ-F-015: JSON always has a "tags" key, never null.
@@ -252,8 +254,7 @@ func runFeatureGet(cmd *cobra.Command, args []string) error {
 
 	data, err := buildFeatureGetData(ctx, feature)
 	if err != nil {
-		handleServiceError(err, "feature", featureKey)
-		return nil
+		return handleServiceError(err, "feature", featureKey)
 	}
 
 	orchestratorAction := displaySvc.ResolveFeatureAction(ctx, feature)

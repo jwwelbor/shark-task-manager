@@ -86,6 +86,11 @@ func handleEntityServiceError(
 		return nil
 	}
 
+	var exitErr *cli.ExitError
+	if errors.As(err, &exitErr) {
+		return err
+	}
+
 	var unregistered *services.UnregisteredTagError
 	if errors.As(err, &unregistered) {
 		return handleVocabularyErrorWithSnippet(cmd, tagSvc, unregistered.Name, err)

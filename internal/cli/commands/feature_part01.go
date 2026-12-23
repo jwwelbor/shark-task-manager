@@ -67,7 +67,7 @@ func runFeatureComplete(cmd *cobra.Command, args []string) error {
 		if errors.As(err, &hold) {
 			return hold
 		}
-		handleServiceError(err, "feature", featureKey)
+		return handleServiceError(err, "feature", featureKey)
 	}
 	return nil
 }
@@ -81,7 +81,7 @@ func runFeatureDelete(cmd *cobra.Command, args []string) error {
 	force, _ := cmd.Flags().GetBool("force")
 
 	if err := performFeatureDelete(ctx, featureKey, force); err != nil {
-		handleServiceError(err, "feature", featureKey)
+		return handleServiceError(err, "feature", featureKey)
 	}
 	return nil
 }

@@ -2,385 +2,146 @@ package commands
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
+	"errors"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 )
 
-// TestConvertIdeaToEpic_Success tests successfully converting an idea to epic
-func TestConvertIdeaToEpic_Success(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now()
-
-	var createdEpic *models.Epic
-	var markedIdeaID int64
-	var markedType string
-	var markedKey string
-
-	mockIdeaRepo := &MockIdeaRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Idea, error) {
-			if key == "I-2026-01-01-01" {
-				return &models.Idea{
-					ID:          1,
-					Key:         "I-2026-01-01-01",
-					Title:       "Test Idea",
-					Description: stringPtr("Test description"),
-					CreatedDate: now,
-					Status:      models.IdeaStatusNew,
-				}, nil
-			}
-			return nil, fmt.Errorf("idea not found")
-		},
-		MarkAsConvertedFunc: func(ctx context.Context, ideaID int64, convertedToType, convertedToKey string) error {
-			markedIdeaID = ideaID
-			markedType = convertedToType
-			markedKey = convertedToKey
-			return nil
-		},
-	}
-
-	mockEpicRepo := &MockEpicRepository{
-		CreateFunc: func(ctx context.Context, epic *models.Epic) error {
-			createdEpic = epic
-			epic.ID = 1
-			epic.Key = "E15"
-			return nil
-		},
-	}
-
-	// Call conversion function (will be implemented)
-	newKey, err := convertIdeaToEpic(ctx, mockIdeaRepo, mockEpicRepo, "I-2026-01-01-01")
-
-	if err != nil {
-		t.Fatalf("Expected no error, got %v", err)
-	}
-
-	// Verify epic was created
-	if createdEpic == nil {
-		t.Fatal("Epic was not created")
-	}
-	if createdEpic.Title != "Test Idea" {
-		t.Errorf("Expected epic title 'Test Idea', got %s", createdEpic.Title)
-	}
-	if createdEpic.Description == nil || *createdEpic.Description != "Test description" {
-		t.Error("Epic description was not copied from idea")
-	}
-
-	// Verify idea was marked as converted
-	if markedIdeaID != 1 {
-		t.Errorf("Expected idea ID 1 to be marked, got %d", markedIdeaID)
-	}
-	if markedType != "epic" {
-		t.Errorf("Expected type 'epic', got %s", markedType)
-	}
-	if markedKey != "E15" {
-		t.Errorf("Expected key 'E15', got %s", markedKey)
-	}
-
-	// Verify return value
-	if newKey != "E15" {
-		t.Errorf("Expected return key 'E15', got %s", newKey)
-	}
-	if markedKey != "E15" {
-		t.Errorf("Unused variable check: markedKey should be E15, got %s", markedKey)
-	}
+type stubIdeaConvertIdeaSvc struct {
+	idea       *models.Idea
+	getErr     error
+	convertErr error
+	gotType    string
+	gotKey     string
 }
 
-// TestConvertIdeaToEpic_AlreadyConverted tests error when idea already converted
-func TestConvertIdeaToEpic_AlreadyConverted(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now()
-	convertedToType := "feature"
-	convertedToKey := "E10-F05"
-
-	mockIdeaRepo := &MockIdeaRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Idea, error) {
-			return &models.Idea{
-				ID:              1,
-				Key:             "I-2026-01-01-01",
-				Title:           "Already Converted",
-				CreatedDate:     now,
-				Status:          models.IdeaStatusConverted,
-				ConvertedToType: &convertedToType,
-				ConvertedToKey:  &convertedToKey,
-			}, nil
-		},
-	}
-
-	mockEpicRepo := &MockEpicRepository{}
-
-	_, err := convertIdeaToEpic(ctx, mockIdeaRepo, mockEpicRepo, "I-2026-01-01-01")
-
-	if err == nil {
-		t.Fatal("Expected error for already-converted idea, got none")
-	}
+func (s *stubIdeaConvertIdeaSvc) GetIdea(context.Context, string) (*models.Idea, error) {
+	return s.idea, s.getErr
+}
+func (s *stubIdeaConvertIdeaSvc) ConvertIdea(_ context.Context, _, convertedToType, convertedToKey string) error {
+	s.gotType, s.gotKey = convertedToType, convertedToKey
+	return s.convertErr
 }
 
-// TestConvertIdeaToEpic_IdeaNotFound tests error when idea doesn't exist
-func TestConvertIdeaToEpic_IdeaNotFound(t *testing.T) {
-	ctx := context.Background()
-
-	mockIdeaRepo := &MockIdeaRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Idea, error) {
-			return nil, fmt.Errorf("idea not found with key %q", key)
-		},
-	}
-
-	mockEpicRepo := &MockEpicRepository{}
-
-	_, err := convertIdeaToEpic(ctx, mockIdeaRepo, mockEpicRepo, "I-9999-99-99-99")
-
-	if err == nil {
-		t.Fatal("Expected error for non-existent idea, got none")
-	}
+type stubIdeaConvertEpicSvc struct {
+	epic  *models.Epic
+	err   error
+	input services.CreateEpicInput
 }
 
-// TestConvertIdeaToFeature_Success tests successfully converting an idea to feature
-func TestConvertIdeaToFeature_Success(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now()
-
-	var createdFeature *models.Feature
-	var markedIdeaID int64
-	var markedType string
-	var markedKey string
-
-	mockIdeaRepo := &MockIdeaRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Idea, error) {
-			return &models.Idea{
-				ID:          1,
-				Key:         "I-2026-01-01-01",
-				Title:       "Test Feature Idea",
-				Description: stringPtr("Feature description"),
-				CreatedDate: now,
-				Status:      models.IdeaStatusNew,
-			}, nil
-		},
-		MarkAsConvertedFunc: func(ctx context.Context, ideaID int64, convertedToType, convertedToKey string) error {
-			markedIdeaID = ideaID
-			markedType = convertedToType
-			markedKey = convertedToKey
-			return nil
-		},
-	}
-
-	mockEpicRepo := &MockEpicRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Epic, error) {
-			if key == "E10" {
-				return &models.Epic{BaseEntity: models.BaseEntity{ID: 10,
-					Key:   "E10",
-					Title: "Existing Epic"},
-				}, nil
-			}
-			return nil, fmt.Errorf("epic not found")
-		},
-	}
-
-	mockFeatureRepo := &MockFeatureRepository{
-		CreateFunc: func(ctx context.Context, feature *models.Feature) error {
-			createdFeature = feature
-			feature.ID = 1
-			feature.Key = "E10-F03"
-			return nil
-		},
-	}
-
-	newKey, err := convertIdeaToFeature(ctx, mockIdeaRepo, mockEpicRepo, mockFeatureRepo, "I-2026-01-01-01", "E10")
-
-	if err != nil {
-		t.Fatalf("Expected no error, got %v", err)
-	}
-
-	// Verify feature was created
-	if createdFeature == nil {
-		t.Fatal("Feature was not created")
-	}
-	if createdFeature.Title != "Test Feature Idea" {
-		t.Errorf("Expected feature title 'Test Feature Idea', got %s", createdFeature.Title)
-	}
-	if createdFeature.EpicID != 10 {
-		t.Errorf("Expected epic ID 10, got %d", createdFeature.EpicID)
-	}
-
-	// Verify idea was marked as converted
-	if markedIdeaID != 1 {
-		t.Errorf("Expected idea ID 1 to be marked, got %d", markedIdeaID)
-	}
-	if markedType != "feature" {
-		t.Errorf("Expected type 'feature', got %s", markedType)
-	}
-
-	// Verify return value
-	if newKey != "E10-F03" {
-		t.Errorf("Expected return key 'E10-F03', got %s", newKey)
-	}
-	if markedKey != "E10-F03" {
-		t.Errorf("Unused variable check: markedKey should be E10-F03, got %s", markedKey)
-	}
+func (s *stubIdeaConvertEpicSvc) CreateEpic(_ context.Context, input services.CreateEpicInput) (*models.Epic, error) {
+	s.input = input
+	return s.epic, s.err
 }
 
-// TestConvertIdeaToFeature_EpicNotFound tests error when epic doesn't exist
-func TestConvertIdeaToFeature_EpicNotFound(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now()
-
-	mockIdeaRepo := &MockIdeaRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Idea, error) {
-			return &models.Idea{
-				ID:          1,
-				Key:         "I-2026-01-01-01",
-				Title:       "Test Idea",
-				CreatedDate: now,
-				Status:      models.IdeaStatusNew,
-			}, nil
-		},
-	}
-
-	mockEpicRepo := &MockEpicRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Epic, error) {
-			return nil, fmt.Errorf("epic not found with key %q", key)
-		},
-	}
-
-	mockFeatureRepo := &MockFeatureRepository{}
-
-	_, err := convertIdeaToFeature(ctx, mockIdeaRepo, mockEpicRepo, mockFeatureRepo, "I-2026-01-01-01", "E99")
-
-	if err == nil {
-		t.Fatal("Expected error for non-existent epic, got none")
-	}
+type stubIdeaConvertFeatureSvc struct {
+	feature *models.Feature
+	err     error
+	input   services.CreateFeatureInput
 }
 
-// TestConvertIdeaToTask_Success tests successfully converting an idea to task
-func TestConvertIdeaToTask_Success(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now()
-	priority := 8
-
-	var createdTask *models.Task
-	var markedIdeaID int64
-	var markedType string
-	var markedKey string
-
-	mockIdeaRepo := &MockIdeaRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Idea, error) {
-			return &models.Idea{
-				ID:          1,
-				Key:         "I-2026-01-01-01",
-				Title:       "Test Task Idea",
-				Description: stringPtr("Task description"),
-				Priority:    &priority,
-				CreatedDate: now,
-				Status:      models.IdeaStatusNew,
-			}, nil
-		},
-		MarkAsConvertedFunc: func(ctx context.Context, ideaID int64, convertedToType, convertedToKey string) error {
-			markedIdeaID = ideaID
-			markedType = convertedToType
-			markedKey = convertedToKey
-			return nil
-		},
-	}
-
-	mockEpicRepo := &MockEpicRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Epic, error) {
-			return &models.Epic{BaseEntity: models.BaseEntity{ID: 10, Key: "E10", Title: "Epic"}}, nil
-		},
-	}
-
-	mockFeatureRepo := &MockFeatureRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Feature, error) {
-			return &models.Feature{BaseEntity: models.BaseEntity{ID: 5,
-
-				Key:   "E10-F02",
-				Title: "Feature"}, EpicID: 10,
-			}, nil
-		},
-	}
-
-	mockTaskRepo := &MockTaskRepository{
-		CreateFunc: func(ctx context.Context, task *models.Task) error {
-			createdTask = task
-			task.ID = 1
-			task.Key = "T-E10-F02-005"
-			return nil
-		},
-	}
-
-	newKey, err := convertIdeaToTask(ctx, mockIdeaRepo, mockEpicRepo, mockFeatureRepo, mockTaskRepo, "I-2026-01-01-01", "E10", "E10-F02")
-
-	if err != nil {
-		t.Fatalf("Expected no error, got %v", err)
-	}
-
-	// Verify task was created
-	if createdTask == nil {
-		t.Fatal("Task was not created")
-	}
-	if createdTask.Title != "Test Task Idea" {
-		t.Errorf("Expected task title 'Test Task Idea', got %s", createdTask.Title)
-	}
-	if createdTask.Priority != 8 {
-		t.Errorf("Expected priority 8, got %d", createdTask.Priority)
-	}
-
-	// Verify idea was marked as converted
-	if markedIdeaID != 1 {
-		t.Errorf("Expected idea ID 1 to be marked, got %d", markedIdeaID)
-	}
-	if markedType != "task" {
-		t.Errorf("Expected type 'task', got %s", markedType)
-	}
-
-	// Verify return value
-	if newKey != "T-E10-F02-005" {
-		t.Errorf("Expected return key 'T-E10-F02-005', got %s", newKey)
-	}
-	if markedKey != "T-E10-F02-005" {
-		t.Errorf("Unused variable check: markedKey should be T-E10-F02-005, got %s", markedKey)
-	}
+func (s *stubIdeaConvertFeatureSvc) CreateFeature(_ context.Context, input services.CreateFeatureInput) (*models.Feature, error) {
+	s.input = input
+	return s.feature, s.err
 }
 
-// TestConvertIdeaToTask_FeatureNotInEpic tests error when feature doesn't belong to epic
-func TestConvertIdeaToTask_FeatureNotInEpic(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now()
+type stubIdeaConvertTaskSvc struct {
+	task  *models.Task
+	err   error
+	input services.CreateTaskInput
+}
 
-	mockIdeaRepo := &MockIdeaRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Idea, error) {
-			return &models.Idea{
-				ID:          1,
-				Key:         "I-2026-01-01-01",
-				Title:       "Test Idea",
-				CreatedDate: now,
-				Status:      models.IdeaStatusNew,
-			}, nil
-		},
-	}
+func (s *stubIdeaConvertTaskSvc) CreateTask(_ context.Context, input services.CreateTaskInput) (*models.Task, bool, error) {
+	s.input = input
+	return s.task, false, s.err
+}
 
-	mockEpicRepo := &MockEpicRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Epic, error) {
-			return &models.Epic{BaseEntity: models.BaseEntity{ID: 10, Key: "E10"}}, nil
-		},
-	}
+func setupIdeaConvertMocks(t *testing.T, ideaSvc ideaConvertIdeaServicer, epicSvc ideaConvertEpicServicer, featSvc ideaConvertFeatureServicer, taskSvc ideaConvertTaskServicer) {
+	t.Helper()
+	origIdea, origEpic, origFeat, origTask := ideaConvertIdeaSvcOverride, ideaConvertEpicSvcOverride, ideaConvertFeatureSvcOverride, ideaConvertTaskSvcOverride
+	origEpicFlag, origFeatFlag, origJSON := ideaConvertEpic, ideaConvertFeature, cli.GlobalConfig.JSON
+	ideaConvertIdeaSvcOverride, ideaConvertEpicSvcOverride = ideaSvc, epicSvc
+	ideaConvertFeatureSvcOverride, ideaConvertTaskSvcOverride = featSvc, taskSvc
+	t.Cleanup(func() {
+		ideaConvertIdeaSvcOverride, ideaConvertEpicSvcOverride = origIdea, origEpic
+		ideaConvertFeatureSvcOverride, ideaConvertTaskSvcOverride = origFeat, origTask
+		ideaConvertEpic, ideaConvertFeature, cli.GlobalConfig.JSON = origEpicFlag, origFeatFlag, origJSON
+	})
+}
 
-	mockFeatureRepo := &MockFeatureRepository{
-		GetByKeyFunc: func(ctx context.Context, key string) (*models.Feature, error) {
-			// Feature belongs to different epic (ID 5 instead of 10)
-			return &models.Feature{BaseEntity: models.BaseEntity{ID: 1,
+func TestRunIdeaConvertEpic_SuccessAndErrors(t *testing.T) {
+	desc := "Test description"
+	ideaSvc := &stubIdeaConvertIdeaSvc{idea: &models.Idea{ID: 1, Key: "I-2026-01-01-01", Title: "Test Idea", Description: &desc, CreatedDate: time.Now(), Status: models.IdeaStatusNew}}
+	epicSvc := &stubIdeaConvertEpicSvc{epic: &models.Epic{BaseEntity: models.BaseEntity{Key: "E42"}}}
+	setupIdeaConvertMocks(t, ideaSvc, epicSvc, nil, nil)
+	cli.GlobalConfig.JSON = true
 
-				Key: "E05-F01"}, EpicID: 5,
-			}, nil
-		},
-	}
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	out := captureFD(t, &os.Stdout, func() {
+		require.NoError(t, runIdeaConvertEpic(cmd, []string{"I-2026-01-01-01"}))
+	})
+	require.Equal(t, "Test Idea", epicSvc.input.Title)
+	require.Equal(t, "epic", ideaSvc.gotType)
+	require.Equal(t, "E42", ideaSvc.gotKey)
+	var parsed map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(out), &parsed))
+	require.Equal(t, "E42", parsed["converted_to"])
 
-	mockTaskRepo := &MockTaskRepository{}
+	ideaSvc.getErr = errors.New("not found")
+	require.ErrorContains(t, runIdeaConvertEpic(cmd, []string{"I-9999-99-99-99"}), "failed to get idea")
+}
 
-	_, err := convertIdeaToTask(ctx, mockIdeaRepo, mockEpicRepo, mockFeatureRepo, mockTaskRepo, "I-2026-01-01-01", "E10", "E05-F01")
+func TestRunIdeaConvertFeature_SuccessAndCreateError(t *testing.T) {
+	desc := "Feature description"
+	ideaSvc := &stubIdeaConvertIdeaSvc{idea: &models.Idea{ID: 2, Key: "I-2026-01-01-02", Title: "Feature Idea", Description: &desc}}
+	featSvc := &stubIdeaConvertFeatureSvc{feature: &models.Feature{BaseEntity: models.BaseEntity{Key: "E10-F07"}}}
+	setupIdeaConvertMocks(t, ideaSvc, nil, featSvc, nil)
+	ideaConvertEpic = "E10"
+	cli.GlobalConfig.JSON = true
 
-	if err == nil {
-		t.Fatal("Expected error for feature not in epic, got none")
-	}
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	out := captureFD(t, &os.Stdout, func() {
+		require.NoError(t, runIdeaConvertFeature(cmd, []string{"I-2026-01-01-02"}))
+	})
+	require.Equal(t, "E10", featSvc.input.EpicKey)
+	require.Equal(t, "feature", ideaSvc.gotType)
+	require.Equal(t, "E10-F07", ideaSvc.gotKey)
+	require.Contains(t, out, `"converted_to": "E10-F07"`)
+
+	featSvc.err = errors.New("boom")
+	require.ErrorContains(t, runIdeaConvertFeature(cmd, []string{"I-2026-01-01-02"}), "failed to create feature")
+}
+
+func TestRunIdeaConvertTask_SuccessAndConvertError(t *testing.T) {
+	desc := "Task description"
+	ideaSvc := &stubIdeaConvertIdeaSvc{idea: &models.Idea{ID: 3, Key: "I-2026-01-01-03", Title: "Task Idea", Description: &desc}}
+	taskSvc := &stubIdeaConvertTaskSvc{task: &models.Task{BaseEntity: models.BaseEntity{Key: "T-E10-F02-009"}}}
+	setupIdeaConvertMocks(t, ideaSvc, nil, nil, taskSvc)
+	ideaConvertEpic, ideaConvertFeature = "E10", "E10-F02"
+	cli.GlobalConfig.JSON = true
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	out := captureFD(t, &os.Stdout, func() {
+		require.NoError(t, runIdeaConvertTask(cmd, []string{"I-2026-01-01-03"}))
+	})
+	require.Equal(t, "E10", taskSvc.input.EpicKey)
+	require.Equal(t, "E10-F02", taskSvc.input.FeatureKey)
+	require.Equal(t, "Task description", taskSvc.input.Description)
+	require.Equal(t, "task", ideaSvc.gotType)
+	require.Equal(t, "T-E10-F02-009", ideaSvc.gotKey)
+	require.Contains(t, out, `"converted_to": "T-E10-F02-009"`)
+
+	ideaSvc.convertErr = errors.New("already converted")
+	require.ErrorContains(t, runIdeaConvertTask(cmd, []string{"I-2026-01-01-03"}), "failed to mark idea as converted")
 }
