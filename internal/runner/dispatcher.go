@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/config/action"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
@@ -63,11 +66,35 @@ type AgentDispatcher interface {
 	BuildCommand(input DispatchInput) (string, error)
 }
 
-// DispatchPreflighter checks local executable availability and whether the
-// configured model can be represented by the dispatcher's command builder.
-// It does not probe remote credentials or model deployments.
+// DispatchPreflighter checks local executable availability, optional reasoning
+// effort validity, and whether the configured model and effort can be
+// represented by the dispatcher's command builder. It does not probe remote
+// credentials or model deployments.
 type DispatchPreflighter interface {
-	Preflight(model string) error
+	Preflight(input DispatchInput) error
+}
+
+// preflightDispatchInput validates executable availability, rejects raw NUL
+// bytes before enum validation or command quoting can mask them, checks any
+// non-empty effort against action.ValidEffortLevels, and constructs the
+// selector command shape without starting a subprocess.
+func preflightDispatchInput(binaryName string, lookPath func(string) (string, error), input DispatchInput, buildCmd func(DispatchInput) (string, error)) error {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	if _, err := lookPath(binaryName); err != nil {
+		return &ToolNotFoundError{Tool: binaryName}
+	}
+	if strings.IndexByte(input.Model, 0) >= 0 || strings.IndexByte(input.Effort, 0) >= 0 {
+		return fmt.Errorf("construct %s selector: %w", binaryName, errShellQuoteNUL)
+	}
+	if effort := strings.ToLower(strings.TrimSpace(input.Effort)); effort != "" && !slices.Contains(action.ValidEffortLevels, effort) {
+		return fmt.Errorf("invalid effort %q (must be one of: %s)", input.Effort, strings.Join(action.ValidEffortLevels, ", "))
+	}
+	if _, err := buildCmd(DispatchInput{Model: input.Model, Effort: input.Effort}); err != nil {
+		return fmt.Errorf("construct %s selector: %w", binaryName, err)
+	}
+	return nil
 }
 
 type capturedStream struct {

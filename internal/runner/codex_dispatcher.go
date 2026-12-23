@@ -55,20 +55,10 @@ func (d *CodexDispatcher) BuildCommand(input DispatchInput) (string, error) {
 	return joinCommand("codex", buildCodexArgs(input))
 }
 
-// Preflight checks the same executable and model-selector command shape used
-// by Dispatch, without starting a worker process.
-func (d *CodexDispatcher) Preflight(model string) error {
-	lookPath := d.lookPathFunc
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-	if _, err := lookPath("codex"); err != nil {
-		return &ToolNotFoundError{Tool: "codex"}
-	}
-	if _, err := d.BuildCommand(DispatchInput{Model: model}); err != nil {
-		return fmt.Errorf("construct codex model selector: %w", err)
-	}
-	return nil
+// Preflight checks the same executable, effort validity, and model/effort
+// selector command shape used by Dispatch, without starting a worker process.
+func (d *CodexDispatcher) Preflight(input DispatchInput) error {
+	return preflightDispatchInput("codex", d.lookPathFunc, input, d.BuildCommand)
 }
 
 // Dispatch validates the codex binary is on PATH, builds the command with all
@@ -76,7 +66,7 @@ func (d *CodexDispatcher) Preflight(model string) error {
 //
 // Context cancellation kills the subprocess via exec.CommandContext semantics.
 func (d *CodexDispatcher) Dispatch(ctx context.Context, input DispatchInput) (*DispatchResult, error) {
-	if err := d.Preflight(input.Model); err != nil {
+	if err := d.Preflight(DispatchInput{Model: input.Model, Effort: input.Effort}); err != nil {
 		return nil, err
 	}
 

@@ -1,4 +1,13 @@
 // Routing a legacy worker reply to a workflow status.
+//
+// Deprecation boundary: non-gate_result_v1 line-scanned outcome parsing
+// (RECOMMENDED OUTCOME: lines and trailing JSON outcome objects) is deprecated
+// for new workflows, which must use the gate_result_v1 contract instead. These
+// helpers are retained strictly for existing internal/runner/ and
+// tests/contracts/ test suites (41 files reference RECOMMENDED OUTCOME).
+//
+// Note: guardedTransitionOptions in this file is NOT deprecated; it is active
+// lease-guard infrastructure (see its doc comment below).
 
 package runner
 
@@ -60,6 +69,12 @@ func heldTarget(stepInfo *services.NextStatusInfo) (string, string, error) {
 // status to every parent-driven transition. EntityService only enforces these
 // fields when advance_guard is enabled, so legacy workflows keep their existing
 // behavior while guarded deployments cannot bypass replay protection.
+//
+// Active infrastructure (NOT deprecated — OB-01): called by 3 production
+// sites:
+//   - controller_advance.go:48
+//   - controller_cascade.go:230
+//   - controller_spawn_result.go:302
 func guardedTransitionOptions(runOpts RunOptions, fromStatus, targetStatus string, nextInfo *services.NextStatusInfo) services.TransitionOptions {
 	outcome := "pass"
 	for candidate, target := range nextInfo.Outcomes {
@@ -77,6 +92,11 @@ func guardedTransitionOptions(runOpts RunOptions, fromStatus, targetStatus strin
 	}
 }
 
+// Deprecated: for new workflows use gate_result_v1 instead. Non-gate_result_v1
+// line-scanned outcome parsing ("RECOMMENDED OUTCOME:" and trailing JSON outcome
+// objects) is retained strictly for existing internal/runner/ and
+// tests/contracts/ suites.
+//
 // recommendedOutcome extracts the explicit final worker recommendation. It
 // intentionally accepts only a whole trimmed line so prose mentioning the
 // phrase cannot alter the workflow route. Decorated lines are not parsed.

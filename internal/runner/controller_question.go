@@ -75,6 +75,11 @@ func (c *RunController) persistQuestionResponse(ctx context.Context, key string,
 
 const questionResponseHandoffPrefix = "QUESTION_RESPONSE_JSON:"
 
+// Deprecated: for new workflows use gate_result_v1 instead. Line-scanned
+// QUESTION_RESPONSE_JSON: handoff parsing is retained strictly for existing
+// internal/runner/ and tests/contracts/ test suites (6 files reference
+// QUESTION_RESPONSE_JSON).
+//
 // parseQuestionResponseHandoff accepts exactly one line of compact worker
 // output. Keeping the marker line-oriented prevents surrounding explanation
 // from becoming persistence input and leaves validation of all byte/content

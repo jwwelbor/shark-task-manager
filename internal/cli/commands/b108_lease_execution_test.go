@@ -103,7 +103,7 @@ type b108LeaseWorker struct {
 
 func (w b108LeaseWorker) Name() string { return "recording" }
 
-func (w b108LeaseWorker) Preflight(string) error { return nil }
+func (w b108LeaseWorker) Preflight(runner.DispatchInput) error { return nil }
 
 func (w b108LeaseWorker) BuildCommand(runner.DispatchInput) (string, error) {
 	return "recording-worker", nil
