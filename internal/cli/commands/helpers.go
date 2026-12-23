@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
@@ -84,70 +83,8 @@ func NormalizeTaskKey(input string) (string, error) {
 
 // DetectEntityType detects the entity type from a key string.
 // Returns "epic", "feature", "task", "bug", "change", "tech_debt", "idea", "sprint", "question", or "unknown".
-// Behavior intentionally preserved unchanged for E44-F03 KeyService delegation.
 func DetectEntityType(key string) string {
-	if key == "" {
-		return "unknown"
-	}
-
-	normalized := NormalizeKey(key)
-	if keys.NewKeyService().Parse(normalized).EntityType == keys.EntityTypeQuestion {
-		return "question"
-	}
-	if t := detectStandaloneEntityType(normalized); t != "" {
-		return t
-	}
-	if isTaskKey(normalized) {
-		return "task"
-	}
-	if _, err := NormalizeTaskKey(normalized); err == nil {
-		return "task"
-	}
-	if IsFeatureKey(normalized) || IsFeatureKeySuffix(normalized) {
-		return "feature"
-	}
-	if IsEpicKey(normalized) {
-		return "epic"
-	}
-	return detectSluggedEntityType(normalized)
-}
-
-func detectStandaloneEntityType(normalized string) string {
-	switch {
-	case IsBugKey(normalized):
-		return "bug"
-	case IsChangeKey(normalized):
-		return "change"
-	case IsIdeaKey(normalized):
-		return "idea"
-	case IsTechDebtKey(normalized):
-		return "tech_debt"
-	// Check sprint key (S###) — strict 3-digit format so notes/links/etc.
-	// resolve sprint keys via DetectEntityType (B030).
-	case IsSprintKey(normalized):
-		return "sprint"
-	default:
-		return ""
-	}
-}
-
-func detectSluggedEntityType(normalized string) string {
-	parts := strings.Split(normalized, "-")
-	for _, p := range parts {
-		if p == "" {
-			return "unknown"
-		}
-	}
-	if len(parts) >= 3 && IsEpicKey(parts[0]) && IsFeatureKeySuffix(parts[1]) {
-		return "feature"
-	}
-	if len(parts) >= 2 && IsFeatureKeySuffix(parts[0]) {
-		return "feature"
-	}
-	if len(parts) >= 2 && IsEpicKey(parts[0]) {
-		return "epic"
-	}
-	return "unknown"
+	return string(keys.NewKeyService().DetectEntityType(key))
 }
 
 func normalizeEntityTypeForWorkflow(entityType string) string {

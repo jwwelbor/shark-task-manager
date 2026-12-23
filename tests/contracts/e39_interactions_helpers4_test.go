@@ -105,13 +105,13 @@ var e39TC012Baseline = []e39TC012Row{
 	{"task", "T-E01-F01-001", models.EntityTypeTask, keys.EntityTypeTask, true, "spawn_agent", ""},
 	{"bug", "B001", models.EntityTypeBug, keys.EntityTypeBug, true, "spawn_agent", ""},
 	{"change", "CC-001", models.EntityTypeChange, keys.EntityTypeChange, true, "spawn_agent", ""},
-	{"tech_debt", "TD-001", models.EntityTypeTechDebt, keys.EntityTypeUnknown, true, "spawn_agent", ""},
+	{"tech_debt", "TD-001", models.EntityTypeTechDebt, keys.EntityTypeTechDebt, true, "spawn_agent", ""},
 	// B059: sprint now resolves through the generic transitioner (buildTransitioner/
 	// SprintService.GetNextStatus), so `shark next` no longer errors with
 	// "unsupported entity type: sprint" — it dispatches the shipped default
 	// workflow's planning step (spawn_agent) like the other route-based types.
 	{"sprint", "S001", models.EntityTypeSprint, keys.EntityTypeSprint, false, "spawn_agent", ""},
-	{"idea", "I-2026-01-01-01", models.EntityTypeIdea, keys.EntityTypeUnknown, false, "", `unsupported entity type: "idea"`},
+	{"idea", "I-2026-01-01-01", models.EntityTypeIdea, keys.EntityTypeIdea, false, "", `unsupported entity type: "idea"`},
 }
 
 // e39TC012Env bundles the production services each baseline row exercises.

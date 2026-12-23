@@ -60,8 +60,7 @@ type CapacityWarning struct {
 //
 // Sprint entity_type strings ("task", "bug", "change_card", "tech_debt") differ
 // from the keys package EntityType constants, so this helper translates between
-// the two representations. Tech-debt keys (TD-###) are not handled by
-// keys.KeyService.Parse — IsTechDebtKey is used as a fallback.
+// the two representations.
 // ---------------------------------------------------------------------------
 
 func resolveEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKey string) (string, int64, error) {
@@ -71,11 +70,12 @@ func resolveEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKe
 		fn   func(context.Context, string) (int64, error)
 	}
 	byType := map[keys.EntityType]lookup{
-		keys.EntityTypeTask:    {"task", repo.GetTaskIDByKey},
-		keys.EntityTypeBug:     {"bug", repo.GetBugIDByKey},
-		keys.EntityTypeChange:  {"change_card", repo.GetChangeCardIDByKey},
-		keys.EntityTypeEpic:    {"epic", repo.GetEpicIDByKey},
-		keys.EntityTypeFeature: {"feature", repo.GetFeatureIDByKey},
+		keys.EntityTypeTask:     {"task", repo.GetTaskIDByKey},
+		keys.EntityTypeBug:      {"bug", repo.GetBugIDByKey},
+		keys.EntityTypeChange:   {"change_card", repo.GetChangeCardIDByKey},
+		keys.EntityTypeEpic:     {"epic", repo.GetEpicIDByKey},
+		keys.EntityTypeFeature:  {"feature", repo.GetFeatureIDByKey},
+		keys.EntityTypeTechDebt: {"tech_debt", repo.GetTechDebtIDByKey},
 	}
 	if spec, ok := byType[parsed.EntityType]; ok {
 		return lookupEntityID(ctx, spec.name, entityKey, parsed.Normalized, spec.fn)
@@ -93,7 +93,6 @@ func lookupEntityID(ctx context.Context, entityType, rawKey, normalized string, 
 
 func resolveFallbackEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKey string, parsedType keys.EntityType) (string, int64, error) {
 	normalized := strings.ToUpper(strings.TrimSpace(entityKey))
-	// Tech-debt keys (TD-###) are not handled by KeyService.Parse.
 	if keys.IsTechDebtKey(entityKey) {
 		return lookupEntityID(ctx, "tech_debt", entityKey, normalized, repo.GetTechDebtIDByKey)
 	}

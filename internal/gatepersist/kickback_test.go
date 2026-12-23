@@ -148,6 +148,39 @@ func TestValidateKickbacks_TargetEntityWorkflowMembership(t *testing.T) {
 	}
 }
 
+func TestValidateKickbacks_TechDebtAllowedAndIdeaRejected(t *testing.T) {
+	t.Run("tech_debt allowed", func(t *testing.T) {
+		got, err := validateKickbacks(
+			context.Background(),
+			[]gateresult.Kickback{{EntityKey: "TD-001", TargetStatus: "todo", Reason: "follow-up"}},
+			models.EntityTypeFeature,
+			"E01-F02",
+			newFakeStatusValidator().allow(models.EntityTypeTechDebt, "todo"),
+			newFakeIdentityResolver(),
+		)
+		if err != nil {
+			t.Fatalf("expected tech_debt kickback to be allowed, got error: %v", err)
+		}
+		if got["TD-001"] != models.EntityTypeTechDebt {
+			t.Fatalf("got entity type %q, want %q", got["TD-001"], models.EntityTypeTechDebt)
+		}
+	})
+
+	t.Run("idea rejected", func(t *testing.T) {
+		_, err := validateKickbacks(
+			context.Background(),
+			[]gateresult.Kickback{{EntityKey: "I-2026-01-01-01", TargetStatus: "new", Reason: "not kickbackable"}},
+			models.EntityTypeFeature,
+			"E01-F02",
+			newFakeStatusValidator().allow(models.EntityTypeIdea, "new"),
+			newFakeIdentityResolver(),
+		)
+		if err == nil {
+			t.Fatal("expected idea kickback to be rejected, got nil error")
+		}
+	})
+}
+
 func TestKickbackReasonTokenRoundTrip(t *testing.T) {
 	subID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"  // 64 hex chars, like a real sha256 suboperation ID
 	digest := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" // 64 hex chars, like a real sha256 content digest

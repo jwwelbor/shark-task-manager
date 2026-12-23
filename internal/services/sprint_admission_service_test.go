@@ -91,6 +91,20 @@ func TestSprintAdmissionService_EvaluateAllowsStandaloneEntitiesAbsentFromSnapsh
 	}
 }
 
+func TestSprintAdmissionService_EvaluateRejectsIdeaKeyAbsentFromSnapshot(t *testing.T) {
+	evidence := &SprintAdmissionEvidence{
+		PortfolioEpicKey: "E01",
+		Candidates:       map[string]SprintAdmissionCandidate{"T-E01-F01-001": {Key: "T-E01-F01-001", EpicKey: "E01"}},
+		UnmetAncestors:   map[string][]string{},
+	}
+	service := NewSprintAdmissionService(stubSprintAdmissionEvidenceReader{evidence: evidence})
+
+	_, err := service.Evaluate(context.Background(), "I-2026-01-01-01")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is unavailable")
+}
+
 func TestSprintAdmissionService_EvaluateStillFailsForUnavailableHierarchyCandidate(t *testing.T) {
 	// A missing epic/feature/task key is a genuine evidence gap (e.g. a stale
 	// snapshot or an orphaned assignment) and must keep failing loud rather

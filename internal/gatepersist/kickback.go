@@ -63,7 +63,7 @@ func kickbackEntityType(entityKey string) (models.EntityType, error) {
 		return "", fmt.Errorf("gatepersist: kickback entity key %q does not match any known entity key shape", entityKey)
 	}
 	entityType := models.EntityType(string(detected))
-	if !models.ValidEntityTypes[entityType] {
+	if entityType == models.EntityTypeIdea || !models.ValidEntityTypes[entityType] {
 		return "", fmt.Errorf("gatepersist: kickback entity key %q resolved to unsupported entity type %q", entityKey, detected)
 	}
 	return entityType, nil

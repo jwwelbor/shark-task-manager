@@ -111,12 +111,19 @@ func sprintAdmissionEvidenceFromSnapshot(snapshot portfoliorepo.Snapshot, portfo
 	for _, child := range snapshot.Children {
 		evidence.Candidates[child.EntityKey] = SprintAdmissionCandidate{Key: child.EntityKey, EpicKey: child.EpicKey}
 	}
-	for _, relationship := range snapshot.Relationships {
+	if err := populateAdmissionUnmetAncestors(evidence, snapshot.Relationships, epicWorkflow); err != nil {
+		return nil, err
+	}
+	return evidence, nil
+}
+
+func populateAdmissionUnmetAncestors(evidence *SprintAdmissionEvidence, relationships []portfoliorepo.EpicRelationshipRow, epicWorkflow *workflow.Service) error {
+	for _, relationship := range relationships {
 		if relationship.RelationshipType != models.EntityRelDependsOn {
 			continue
 		}
 		if relationship.FromKey == nil || relationship.ToKey == nil || relationship.ToStatus == nil {
-			return nil, fmt.Errorf("read portfolio admission snapshot: dependency relationship has an unavailable endpoint")
+			return fmt.Errorf("read portfolio admission snapshot: dependency relationship has an unavailable endpoint")
 		}
 		if epicWorkflow.IsTerminalStatus(*relationship.ToStatus) && !epicWorkflow.GetStatusMetadata(*relationship.ToStatus).ExcludeFromProgress {
 			continue
@@ -126,7 +133,7 @@ func sprintAdmissionEvidenceFromSnapshot(snapshot portfoliorepo.Snapshot, portfo
 	for epicKey := range evidence.UnmetAncestors {
 		sort.Strings(evidence.UnmetAncestors[epicKey])
 	}
-	return evidence, nil
+	return nil
 }
 
 type SprintAdmissionDecision struct {
@@ -219,10 +226,11 @@ func evaluateSprintAdmissionEvidence(evidence *SprintAdmissionEvidence, candidat
 // never enumerates because they have no epic ancestry.
 func isStandaloneAdmissionEntityKey(candidateKey string) bool {
 	switch keys.NewKeyService().DetectEntityType(candidateKey) {
-	case keys.EntityTypeBug, keys.EntityTypeChange:
+	case keys.EntityTypeBug, keys.EntityTypeChange, keys.EntityTypeTechDebt:
 		return true
+	default:
+		return false
 	}
-	return keys.IsTechDebtKey(candidateKey)
 }
 
 func (d SprintAdmissionDecision) WithOverride(override *models.SprintAdmissionOverride) SprintAdmissionDecision {
