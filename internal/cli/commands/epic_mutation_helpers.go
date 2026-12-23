@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 	"text/template"
 	"time"
 
@@ -229,32 +228,6 @@ func performEpicComplete(ctx context.Context, epicKey string, force bool) error 
 	}
 	cli.Success(fmt.Sprintf("Epic %s completed: %d/%d tasks completed across %d feature(s)", epicKey, result.TotalCount, result.TotalCount, result.FeatureCount))
 	return nil
-}
-
-func renderIncompleteEpicCompletion(result *services.EpicCompleteResult) error {
-	if cli.GlobalConfig.JSON {
-		_ = cli.OutputJSON(result)
-		return cli.NewSilentExitError(3, fmt.Errorf("cannot complete epic with incomplete tasks"))
-	}
-	cli.Warning("Cannot complete epic with incomplete tasks")
-	fmt.Printf("\nTotal tasks: %d\nStatus breakdown: ", result.TotalCount)
-	parts := []string{}
-	for _, st := range []string{"todo", "in_progress", "blocked", "ready_for_review"} {
-		if count, ok := result.StatusBreakdown[st]; ok && count > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", count, st))
-		}
-	}
-	fmt.Println(strings.Join(parts, ", "))
-	fmt.Println("\nFeature breakdown:")
-	for featureKey, d := range result.IncompleteDetails {
-		if d.IncompleteCount == 0 {
-			fmt.Printf("  %s: %d tasks (all ready_for_review or completed)\n", featureKey, d.TotalTasks)
-			continue
-		}
-		fmt.Printf("  %s: %d tasks (%d incomplete)\n", featureKey, d.TotalTasks, d.IncompleteCount)
-	}
-	cli.Info("\nUse --force to complete all tasks regardless of status")
-	return cli.NewSilentExitError(3, fmt.Errorf("cannot complete epic with incomplete tasks"))
 }
 
 func backupBeforeForceCompleteEpic(force bool) error {

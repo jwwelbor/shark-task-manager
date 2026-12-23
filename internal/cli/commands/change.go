@@ -42,50 +42,102 @@ var changeCmd = &cobra.Command{
 	GroupID: "advanced",
 	Long: `Change-card management operations for lightweight enhancement tracking.
 
+Change-cards are used to track proposed and approved changes to the system.
 Keys are displayed in canonical CC-### format. Accepted input aliases include
-CC-001, CC001, and C001.`,
+CC-001, CC001, and C001.
+
+Examples:
+  shark change list                            List all change-cards
+  shark change create "Add dark mode"          Create a new change-card
+  shark change get CC-001                      Get change-card details
+  shark change update CC-001 --title="New title"
+  shark change delete CC-001                   Delete a change-card
+  shark change approve CC-001                  Approve a change-card`,
 }
 
 var changeCreateCmd = &cobra.Command{
 	Use:   "create <title>",
 	Short: "Create a new change-card",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runChangeCreate,
+	Long: `Create a new change-card with the given title and optional metadata.
+
+Examples:
+  shark change create "Add dark mode toggle"
+  shark change create "Improve search" --link=E07
+  shark change create "Fix navigation" --link=E07-F03 --description="..."
+  shark change create "Performance fix" --requested-by=alice --json`,
+	Args: cobra.ExactArgs(1),
+	RunE: runChangeCreate,
 }
 
 var changeGetCmd = &cobra.Command{
 	Use:   "get <key>",
 	Short: "Get change-card details",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runChangeGet,
+	Long: `Display detailed information about a specific change-card.
+
+Examples:
+  shark change get CC-001
+  shark change get C001 --json
+  shark change get CC001 --field status`,
+	Args: cobra.ExactArgs(1),
+	RunE: runChangeGet,
 }
 
 var changeListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List change-cards",
-	Args:  cobra.NoArgs,
-	RunE:  runChangeList,
+	Long: `List change-cards with optional filtering by status or linked entity.
+
+By default, terminal-status change-cards (completed, declined) are hidden.
+Use --all to show all change-cards including those in terminal statuses.
+
+Examples:
+  shark change list
+  shark change list --all
+  shark change list --status=proposed
+  shark change list --link=E07
+  shark change list --status=approved --json`,
+	Args: cobra.NoArgs,
+	RunE: runChangeList,
 }
 
 var changeUpdateCmd = &cobra.Command{
 	Use:   "update <key>",
 	Short: "Update a change-card",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runChangeUpdate,
+	Long: `Update properties of an existing change-card.
+
+Examples:
+  shark change update CC-001 --title="New title"
+  shark change update C001 --description="Updated description"
+  shark change update CC001 --assigned-to=alice
+  shark change update CC-001 --priority=8 --json`,
+	Args: cobra.ExactArgs(1),
+	RunE: runChangeUpdate,
 }
 
 var changeDeleteCmd = &cobra.Command{
 	Use:   "delete <key>",
 	Short: "Delete a change-card",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runChangeDelete,
+	Long: `Delete a change-card by key. Requires confirmation unless --force is provided.
+
+Examples:
+  shark change delete CC-001
+  shark change delete C001 --force`,
+	Args: cobra.ExactArgs(1),
+	RunE: runChangeDelete,
 }
 
 var changeApproveCmd = &cobra.Command{
 	Use:   "approve <key>",
 	Short: "Approve a change-card",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runChangeApprove,
+	Long: `Approve a change-card, transitioning it to the 'approved' status.
+
+The change-card must be in a status that allows transition to 'approved'.
+
+Examples:
+  shark change approve CC-001
+  shark change approve C001 --json`,
+	Args: cobra.ExactArgs(1),
+	RunE: runChangeApprove,
 }
 
 var (

@@ -364,3 +364,54 @@ func assertOuterHandlerCode(t *testing.T, jsonMode bool, want int, wantNoDNE boo
 	}
 	return out
 }
+
+func TestExitCodeSweep_AC04AndAC05SplitFileLengths(t *testing.T) {
+	files := []string{
+		filepath.Join("..", "services_global.go"),
+		filepath.Join("..", "services_task_accessors.go"),
+		filepath.Join("..", "services_domain_accessors.go"),
+		"helpers.go",
+		"helpers_scope.go",
+		"helpers_error.go",
+		"epic_display_helpers.go",
+		"epic_json_helpers.go",
+		"epic_mutation_helpers.go",
+		"idea.go",
+		"idea_convert.go",
+	}
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err, path)
+		lines := strings.Count(string(raw), "\n")
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			lines++
+		}
+		require.LessOrEqual(t, lines, 450, "%s has %d lines (AC-04/AC-05 max 450)", path, lines)
+	}
+}
+
+func TestRenderIncompleteEpicCompletion_IncludesFeatureBreakdown(t *testing.T) {
+	origJSON := cli.GlobalConfig.JSON
+	t.Cleanup(func() { cli.GlobalConfig.JSON = origJSON })
+
+	cli.GlobalConfig.JSON = false
+	result := &services.EpicCompleteResult{
+		EpicKey:         "E01",
+		TotalCount:      3,
+		RequiresForce:   true,
+		StatusBreakdown: map[string]int{"todo": 2, "blocked": 1},
+		IncompleteDetails: map[string]services.FeatureIncompleteDetails{
+			"E01-F01": {
+				TotalTasks:      3,
+				IncompleteCount: 3,
+				StatusBreakdown: map[string]int{"todo": 2, "blocked": 1},
+			},
+		},
+	}
+	var err error
+	out := captureFD(t, &os.Stdout, func() { err = renderIncompleteEpicCompletion(result) })
+	var exitErr *cli.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	require.Equal(t, 3, exitErr.Code)
+	require.Contains(t, out, "E01-F01: 3 tasks (3 incomplete) (2 todo, 1 blocked)")
+}

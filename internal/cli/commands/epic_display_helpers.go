@@ -263,3 +263,44 @@ func renderEpicDetailsWithTags(epic *models.Epic, data *EpicGetData, orchestrato
 		},
 	})
 }
+
+func formatStatusBreakdownParts(breakdown map[string]int, statuses []string) []string {
+	var parts []string
+	for _, st := range statuses {
+		if count, ok := breakdown[st]; ok && count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", count, st))
+		}
+	}
+	return parts
+}
+
+func renderIncompleteEpicCompletion(result *services.EpicCompleteResult) error {
+	if cli.GlobalConfig.JSON {
+		if err := cli.OutputJSON(result); err != nil {
+			return err
+		}
+		return cli.NewSilentExitError(3, fmt.Errorf("cannot complete epic with incomplete tasks"))
+	}
+	cli.Warning("Cannot complete epic with incomplete tasks")
+	fmt.Printf("\nTotal tasks: %d\nStatus breakdown: ", result.TotalCount)
+	fmt.Println(strings.Join(formatStatusBreakdownParts(result.StatusBreakdown, []string{"todo", "in_progress", "blocked", "ready_for_review"}), ", "))
+	fmt.Println("\nFeature breakdown:")
+	for featureKey, d := range result.IncompleteDetails {
+		printFeatureIncompleteLine(featureKey, d)
+	}
+	fmt.Println()
+	cli.Info("Use --force to complete all tasks regardless of status")
+	return cli.NewSilentExitError(3, fmt.Errorf("cannot complete epic with incomplete tasks"))
+}
+
+func printFeatureIncompleteLine(featureKey string, d services.FeatureIncompleteDetails) {
+	if d.IncompleteCount == 0 {
+		fmt.Printf("  %s: %d tasks (all ready_for_review or completed)\n", featureKey, d.TotalTasks)
+		return
+	}
+	fmt.Printf("  %s: %d tasks (%d incomplete)", featureKey, d.TotalTasks, d.IncompleteCount)
+	if parts := formatStatusBreakdownParts(d.StatusBreakdown, []string{"todo", "in_progress", "blocked"}); len(parts) > 0 {
+		fmt.Printf(" (%s)", strings.Join(parts, ", "))
+	}
+	fmt.Println()
+}

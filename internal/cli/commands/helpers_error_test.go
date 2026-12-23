@@ -119,3 +119,24 @@ func TestSafeCallGetter_RecoversOnlyDBInitPanics(t *testing.T) {
 		_, _ = safeCallGetter(func() int { panic("unexpected bug") })
 	})
 }
+
+func TestEmitNotFoundError_TechDebtUsesTDCommand(t *testing.T) {
+	origJSON, origNoColor := cli.GlobalConfig.JSON, cli.GlobalConfig.NoColor
+	t.Cleanup(func() {
+		cli.GlobalConfig.JSON = origJSON
+		cli.GlobalConfig.NoColor = origNoColor
+	})
+	cli.GlobalConfig.JSON = false
+	cli.GlobalConfig.NoColor = true
+
+	var errOut string
+	stdOut := captureFD(t, &os.Stdout, func() {
+		errOut = captureFD(t, &os.Stderr, func() {
+			emitNotFoundError("tech_debt", "TD-001")
+		})
+	})
+	require.Contains(t, errOut, "Tech Debt not found: TD-001")
+	require.Contains(t, stdOut, "shark td list")
+	require.NotContains(t, errOut+stdOut, "tech_debt")
+	require.NotContains(t, errOut+stdOut, "Tech_debt")
+}

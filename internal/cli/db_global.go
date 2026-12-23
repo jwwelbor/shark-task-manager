@@ -79,12 +79,9 @@ func GetDB(ctx context.Context) (*repository.DB, error) {
 // Called automatically by root command's PersistentPostRunE hook.
 // It's safe to call multiple times (subsequent calls are no-ops).
 func CloseDB() error {
-	c := loadDBContainer()
-	if c.db != nil {
-		err := c.db.Close()
-		// Swap to a fresh container so subsequent calls see clean state
-		storeDBContainer(new(dbContainer))
-		return err
+	c := globalDBContainer.Swap(new(dbContainer))
+	if c != nil && c.db != nil {
+		return c.db.Close()
 	}
 	return nil
 }
@@ -93,9 +90,8 @@ func CloseDB() error {
 // This is intended for testing only - DO NOT use in production code.
 // It allows tests to reset state between test cases.
 func ResetDB() {
-	c := loadDBContainer()
-	if c.db != nil {
-		c.db.Close()
+	c := globalDBContainer.Swap(new(dbContainer))
+	if c != nil && c.db != nil {
+		_ = c.db.Close()
 	}
-	storeDBContainer(new(dbContainer))
 }

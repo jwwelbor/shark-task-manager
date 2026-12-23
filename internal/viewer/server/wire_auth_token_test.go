@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/db"
@@ -115,6 +116,11 @@ func assertSingleConfigLoadWiring(t *testing.T) {
 	_, err = c.EditSvc.WriteFile(context.Background(), "tok-contents.md", "ok")
 	require.NoError(t, err)
 
+	assertSingleLoadSourceInvariants(t)
+}
+
+func assertSingleLoadSourceInvariants(t *testing.T) {
+	t.Helper()
 	// Confirm the 4 redundant per-reader config loader helpers were retired.
 	for _, fname := range []string{"wire.go", "wire_helpers.go"} {
 		raw, readErr := os.ReadFile(fname)
@@ -127,6 +133,15 @@ func assertSingleConfigLoadWiring(t *testing.T) {
 			"loadBrowsableFoldersConfig",
 		} {
 			require.NotContains(t, src, retired, "retired helper %s still in %s", retired, fname)
+		}
+		if fname == "wire.go" {
+			start := strings.Index(src, "func WireServicesWithConfig(")
+			end := strings.Index(src, "func WireServices(")
+			require.Greater(t, start, -1)
+			require.Greater(t, end, start)
+			body := src[start:end]
+			require.Equal(t, 1, strings.Count(body, "config.NewManager("), "WireServicesWithConfig must construct config.Manager once")
+			require.Equal(t, 1, strings.Count(body, ".Load()"), "WireServicesWithConfig must load .sharkconfig.json once")
 		}
 	}
 }

@@ -27,7 +27,14 @@ Use --level to validate only a specific entity level (epic, feature, task).
 
 Exit codes:
   0 - Validation passed (or passed with warnings in non-strict mode)
-  1 - Validation failed (errors found or warnings in --strict mode)`,
+  1 - Validation failed (errors found or warnings in --strict mode)
+
+Examples:
+  shark admin workflow validate-actions                  Validate all levels
+  shark admin workflow validate-actions --level=task     Validate only task workflow
+  shark admin workflow validate-actions --level=epic     Validate only epic workflow
+  shark admin workflow validate-actions --strict         Fail on any warnings
+  shark admin workflow validate-actions --json           JSON output`,
 	RunE: runWorkflowValidateActions,
 }
 

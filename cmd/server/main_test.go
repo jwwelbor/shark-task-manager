@@ -148,9 +148,6 @@ func TestGracefulShutdown_StopsAcceptingNewConnections(t *testing.T) {
 	}
 }
 
-// TestGracefulShutdown_InFlightRequestsComplete verifies that a request that
-// started before Shutdown() is called is allowed to finish before the server
-// stops.
 func startSlowTestServer(t *testing.T, delay time.Duration) (*http.Server, string, <-chan struct{}, func() time.Time) {
 	t.Helper()
 	requestStarted := make(chan struct{})
@@ -182,6 +179,9 @@ func startSlowTestServer(t *testing.T, delay time.Duration) (*http.Server, strin
 	return srv, ln.Addr().String(), requestStarted, getFinished
 }
 
+// TestGracefulShutdown_InFlightRequestsComplete verifies that a request that
+// started before Shutdown() is called is allowed to finish before the server
+// stops.
 func TestGracefulShutdown_InFlightRequestsComplete(t *testing.T) {
 	srv, addr, requestStarted, getFinished := startSlowTestServer(t, 100*time.Millisecond)
 	var (

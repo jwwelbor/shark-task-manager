@@ -72,14 +72,26 @@ func isValidationOrConflictMessage(errMsg string) bool {
 		strings.Contains(errMsg, "cannot complete")
 }
 
+func entityListCommand(entityType string) (cmdName, pluralLabel string) {
+	switch entityType {
+	case "tech_debt":
+		return "td", "tech debt items"
+	case "change", "change_card":
+		return "change", "change cards"
+	default:
+		return entityType, entityType + "s"
+	}
+}
+
 func emitNotFoundError(entityType, key string) {
 	displayType := entityType
 	if entityType != "" {
-		displayType = strings.ToUpper(entityType[:1]) + entityType[1:]
+		displayType = displayEntityTypeName(entityType)
 	}
 	cli.Error(fmt.Sprintf("%s not found: %s", displayType, key))
 	if !cli.GlobalConfig.JSON && entityType != "" {
-		cli.Info(fmt.Sprintf("Use 'shark %s list' to see available %ss", entityType, entityType))
+		cmdName, plural := entityListCommand(entityType)
+		cli.Info(fmt.Sprintf("Use 'shark %s list' to see available %s", cmdName, plural))
 	}
 }
 

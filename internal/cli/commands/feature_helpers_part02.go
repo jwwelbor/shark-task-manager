@@ -163,13 +163,6 @@ func buildFeatureGetData(ctx context.Context, feature *models.Feature) (*Feature
 	}, nil
 }
 
-// fetchFeaturesWithTaskCount fetches features with progress and task count enrichment.
-// tagFilter is nil when no --tag flags were supplied; non-nil applies AND-intersection filtering.
-//
-// The returned status-breakdown batch is fetched once here and reused by callers
-// (renderFeatureListTable, outputFeatureListJSON) that would otherwise re-issue the
-// same batch query — each remote round trip has fixed latency, so folding the
-// task-count derivation into this single breakdown fetch avoids an extra one.
 type featureCommandServicer interface {
 	ListFeatures(ctx context.Context, filters services.FeatureFilters) ([]*models.Feature, error)
 	ListFeaturesByEpicKey(ctx context.Context, filters services.FeatureFilters) ([]*models.Feature, error)
@@ -202,6 +195,13 @@ func isTypedTagError(err error) bool {
 	return errors.As(err, &unreg) || errors.As(err, &req) || errors.As(err, &unavail)
 }
 
+// fetchFeaturesWithTaskCount fetches features with progress and task count enrichment.
+// tagFilter is nil when no --tag flags were supplied; non-nil applies AND-intersection filtering.
+//
+// The returned status-breakdown batch is fetched once here and reused by callers
+// (renderFeatureListTable, outputFeatureListJSON) that would otherwise re-issue the
+// same batch query — each remote round trip has fixed latency, so folding the
+// task-count derivation into this single breakdown fetch avoids an extra one.
 func fetchFeaturesWithTaskCount(ctx context.Context, epicFilter, statusFilter string, showAll bool, tagFilter []string) ([]FeatureWithTaskCount, map[int64]map[models.TaskStatus]int, error) {
 	featureSvc := getFeatureCommandService()
 

@@ -84,7 +84,7 @@ type Options struct {
 //  1. If opts.DB is nil:  call dbinit.Init to obtain *repository.DB.
 //  2. Bind listener (opts.Listener if provided, else opts.Addr / "127.0.0.1:8080").
 //  3. Generate a 32-byte per-session CSRF token and derive allowed origins from the bound port.
-//  4. Call WireServices(db, projectRoot) to build the service graph.
+//  4. Call WireServicesWithConfig(db, projectRoot) to build the service graph.
 //  5. Build http.ServeMux: SPA at GET / (with CSRF meta + security headers), vendored JS, health,
 //     and /api/v1/* wrapped in WithAPISecurity.
 //  6. Wrap otelhttp.NewHandler(mux) in outermost WithHostAllowlist(boundPort).
