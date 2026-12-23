@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -279,5 +280,36 @@ func TestErrorCodeConstants(t *testing.T) {
 			t.Errorf("duplicate error code constant: %s", code)
 		}
 		seen[code] = true
+	}
+}
+
+func TestExitError_ErrorUnwrapAndSilentFlag(t *testing.T) {
+	inner := errors.New("boom")
+	e := NewExitError(3, inner)
+	if e.Code != 3 || e.Silent {
+		t.Fatalf("NewExitError = %+v, want Code=3 Silent=false", e)
+	}
+	if e.Error() != "boom" {
+		t.Errorf("Error() = %q, want %q", e.Error(), "boom")
+	}
+	if !errors.Is(e, inner) {
+		t.Error("errors.Is should traverse ExitError.Unwrap()")
+	}
+
+	s := NewSilentExitError(2, inner)
+	if s.Code != 2 || !s.Silent {
+		t.Fatalf("NewSilentExitError = %+v, want Code=2 Silent=true", s)
+	}
+	if !errors.Is(s, inner) {
+		t.Error("errors.Is should traverse silent ExitError.Unwrap()")
+	}
+
+	nilInner := NewExitError(4, nil)
+	if nilInner.Error() != "exit code 4" {
+		t.Errorf("nil Err Error() = %q, want %q", nilInner.Error(), "exit code 4")
+	}
+	var nilExit *ExitError
+	if nilExit.Error() != "" || nilExit.Unwrap() != nil {
+		t.Errorf("nil receiver should return empty string and nil unwrap")
 	}
 }

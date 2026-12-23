@@ -3,7 +3,6 @@ package cli
 import (
 	"sync"
 	"sync/atomic"
-	"unsafe"
 
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
@@ -23,18 +22,25 @@ type workflowContainer struct {
 // GetWorkflowService(), without requiring a separate mutex.
 //
 //nolint:gochecknoglobals // Intentional package-level singleton for CLI entry points.
-var globalWorkflowContainer unsafe.Pointer // *workflowContainer
+var globalWorkflowContainer atomic.Pointer[workflowContainer]
 
 func init() {
 	storeWorkflowContainer(new(workflowContainer))
 }
 
 func loadWorkflowContainer() *workflowContainer {
-	return (*workflowContainer)(atomic.LoadPointer(&globalWorkflowContainer))
+	if c := globalWorkflowContainer.Load(); c != nil {
+		return c
+	}
+	c := new(workflowContainer)
+	if globalWorkflowContainer.CompareAndSwap(nil, c) {
+		return c
+	}
+	return globalWorkflowContainer.Load()
 }
 
 func storeWorkflowContainer(c *workflowContainer) {
-	atomic.StorePointer(&globalWorkflowContainer, unsafe.Pointer(c))
+	globalWorkflowContainer.Store(c)
 }
 
 // GetWorkflowService returns the global workflow service, initializing it on first call.

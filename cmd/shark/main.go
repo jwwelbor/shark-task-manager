@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -33,8 +34,16 @@ func extractExitCode(err error, fallback int) int {
 	if err == nil {
 		return 0
 	}
-	if repoerr.IsDatabaseFailure(err) {
+	if repoerr.IsDatabaseFailure(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return 2
+	}
+	var exitErr *cli.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.Code
+	}
+	var notFound *services.NotFoundError
+	if errors.As(err, &notFound) || repoerr.IsNotFound(err) {
+		return 1
 	}
 	msg := err.Error()
 	const prefix = "exit code "
@@ -82,6 +91,10 @@ func handleExecuteError(err error) int {
 	}
 
 	exitCode := extractExitCode(err, 1)
+	var exitErr *cli.ExitError
+	if errors.As(err, &exitErr) && exitErr.Silent {
+		return exitCode
+	}
 	if !cli.GlobalConfig.JSON {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return exitCode

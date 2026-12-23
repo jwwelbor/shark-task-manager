@@ -309,3 +309,46 @@ func TestGetWorkflowService_ThreadSafety(t *testing.T) {
 		t.Fatal("Expected non-nil workflow service after concurrent access")
 	}
 }
+
+func TestAtomicSingletons_ConcurrentResetStress(t *testing.T) {
+	tmpDir := t.TempDir()
+	origWd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("get working directory: %v", err)
+	}
+	t.Cleanup(func() {
+		ResetServices()
+		ResetWorkflowService()
+		ResetDB()
+		config.ClearWorkflowCache()
+		if chdirErr := os.Chdir(origWd); chdirErr != nil {
+			t.Errorf("restore working directory: %v", chdirErr)
+		}
+	})
+	if err := os.Chdir(tmpDir); err != nil {
+		t.Fatalf("chdir temp dir: %v", err)
+	}
+
+	const workers = 16
+	const iters = 25
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < iters; j++ {
+				_ = GetWorkflowService()
+				_ = GetConfigService()
+				_ = loadDBContainer()
+				_ = loadContainer()
+				_ = loadObsContainer()
+				if (id+j)%7 == 0 {
+					ResetWorkflowService()
+					ResetServices()
+					ResetDB()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}

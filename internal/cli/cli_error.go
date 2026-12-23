@@ -33,6 +33,47 @@ const (
 	ErrCodeQuestionBlocked   = "QUESTION_BLOCKED"
 )
 
+// ExitError carries an explicit process exit code through the Cobra RunE chain
+// so handlers return errors instead of calling os.Exit directly, allowing
+// cli.Execute() to run metrics, observability shutdown, and CloseDB().
+// When Silent is true, handleExecuteError suppresses duplicate stderr/stdout
+// output because the handler already printed via cli.Error or cli.ErrorJSON.
+type ExitError struct {
+	Code   int
+	Err    error
+	Silent bool
+}
+
+// Error returns the wrapped error message, or a fallback exit-code string.
+func (e *ExitError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return fmt.Sprintf("exit code %d", e.Code)
+}
+
+// Unwrap returns the underlying error so errors.Is and errors.As traverse it.
+func (e *ExitError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// NewExitError constructs an ExitError whose message should be printed by handleExecuteError.
+func NewExitError(code int, err error) *ExitError {
+	return &ExitError{Code: code, Err: err}
+}
+
+// NewSilentExitError constructs an ExitError when the caller has already emitted
+// user-facing error output via cli.Error or cli.ErrorJSON.
+func NewSilentExitError(code int, err error) *ExitError {
+	return &ExitError{Code: code, Err: err, Silent: true}
+}
+
 // ErrorJSON outputs a structured CLIError. In JSON mode, it outputs the full
 // CLIError struct as JSON to stdout. In human mode, it falls back to the
 // standard Error() function with e.Message.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
-	"unsafe"
 
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 )
@@ -25,18 +24,25 @@ type dbContainer struct {
 // GetDB(), without requiring a separate mutex.
 //
 //nolint:gochecknoglobals // Intentional package-level singleton for CLI entry points.
-var globalDBContainer unsafe.Pointer // *dbContainer
+var globalDBContainer atomic.Pointer[dbContainer]
 
 func init() {
 	storeDBContainer(new(dbContainer))
 }
 
 func loadDBContainer() *dbContainer {
-	return (*dbContainer)(atomic.LoadPointer(&globalDBContainer))
+	if c := globalDBContainer.Load(); c != nil {
+		return c
+	}
+	c := new(dbContainer)
+	if globalDBContainer.CompareAndSwap(nil, c) {
+		return c
+	}
+	return globalDBContainer.Load()
 }
 
 func storeDBContainer(c *dbContainer) {
-	atomic.StorePointer(&globalDBContainer, unsafe.Pointer(c))
+	globalDBContainer.Store(c)
 }
 
 // GetDB returns the global database connection, initializing it if needed.

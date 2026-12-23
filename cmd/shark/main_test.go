@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -27,8 +30,86 @@ func saveAndRestoreDBFlag(t *testing.T) {
 	dbFlag := cli.RootCmd.PersistentFlags().Lookup("db")
 	origVal, origChanged := dbFlag.Value.String(), dbFlag.Changed
 	t.Cleanup(func() {
-		_ = dbFlag.Value.Set(origVal) // Restoring original default flag value in cleanup.
+		if err := dbFlag.Value.Set(origVal); err != nil {
+			t.Errorf("restore --db flag: %v", err)
+		}
 		dbFlag.Changed = origChanged
+	})
+}
+
+func captureStream(t *testing.T, target **os.File, fn func()) string {
+	t.Helper()
+	orig := *target
+	r, w, err := testcapture.NewDrainingPipe()
+	require.NoError(t, err)
+	*target = w
+	fn()
+	require.NoError(t, w.Close())
+	*target = orig
+	var buf bytes.Buffer
+	_, err = io.Copy(&buf, r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	return buf.String()
+}
+
+func TestHandleExecuteError_ExitErrorAndDatabaseClassification(t *testing.T) {
+	origJSON := cli.GlobalConfig.JSON
+	t.Cleanup(func() { cli.GlobalConfig.JSON = origJSON })
+
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{name: "nil", err: nil, want: 0},
+		{name: "not_found_service", err: &services.NotFoundError{Name: "missing-tag"}, want: 1},
+		{name: "exit_error_1", err: cli.NewExitError(1, errors.New("missing")), want: 1},
+		{name: "db_failure_beats_exit_1", err: cli.NewExitError(1, fmt.Errorf("wrap: %w", repoerr.ErrDatabaseFailure)), want: 2},
+		{name: "deadline_exceeded_beats_exit_1", err: cli.NewExitError(1, context.DeadlineExceeded), want: 2},
+		{name: "canceled_beats_exit_1", err: cli.NewExitError(1, context.Canceled), want: 2},
+		{name: "exit_error_2", err: cli.NewExitError(2, errors.New("system")), want: 2},
+		{name: "exit_error_3", err: cli.NewExitError(3, errors.New("invalid")), want: 3},
+		{name: "wrapped_exit_error_3", err: fmt.Errorf("outer: %w", cli.NewExitError(3, errors.New("invalid"))), want: 3},
+		{name: "legacy_prefix_3", err: errors.New("exit code 3: bad flag"), want: 3},
+		{name: "field_not_found_4", err: &cli.FieldNotFoundError{Field: "nope"}, want: 4},
+		{name: "field_not_found_beats_exit_2", err: cli.NewExitError(2, &cli.FieldNotFoundError{Field: "nope"}), want: 4},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/human", func(t *testing.T) {
+			cli.GlobalConfig.JSON = false
+			if tc.err == nil {
+				require.Equal(t, 0, extractExitCode(nil, 1))
+				return
+			}
+			var code int
+			_ = captureStream(t, &os.Stderr, func() { code = handleExecuteError(tc.err) })
+			require.Equal(t, tc.want, code)
+		})
+	}
+
+	t.Run("silent_json_suppresses_duplicate_output", func(t *testing.T) {
+		cli.GlobalConfig.JSON = true
+		var code int
+		out := captureStream(t, &os.Stdout, func() {
+			code = handleExecuteError(cli.NewSilentExitError(2, errors.New("already printed")))
+		})
+		require.Equal(t, 2, code)
+		require.Empty(t, out)
+	})
+
+	t.Run("non_silent_json_emits_single_object", func(t *testing.T) {
+		cli.GlobalConfig.JSON = true
+		var code int
+		out := captureStream(t, &os.Stdout, func() {
+			code = handleExecuteError(cli.NewExitError(3, errors.New("bad input")))
+		})
+		require.Equal(t, 3, code)
+		var parsed cli.CLIError
+		require.NoError(t, json.Unmarshal([]byte(out), &parsed))
+		require.True(t, parsed.Error)
+		require.Equal(t, cli.ErrCodeCommandError, parsed.Code)
 	})
 }
 

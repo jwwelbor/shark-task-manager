@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/observability"
@@ -40,7 +39,7 @@ type obsContainer struct {
 // observability function, without requiring a separate mutex.
 //
 //nolint:gochecknoglobals // Intentional package-level singleton for CLI entry points.
-var globalObsContainer unsafe.Pointer // *obsContainer
+var globalObsContainer atomic.Pointer[obsContainer]
 
 // cmdStartTime is a package-level alias kept for test compatibility.
 // Tests in command_metrics_test.go reference this variable directly.
@@ -53,11 +52,18 @@ func init() {
 }
 
 func loadObsContainer() *obsContainer {
-	return (*obsContainer)(atomic.LoadPointer(&globalObsContainer))
+	if c := globalObsContainer.Load(); c != nil {
+		return c
+	}
+	c := new(obsContainer)
+	if globalObsContainer.CompareAndSwap(nil, c) {
+		return c
+	}
+	return globalObsContainer.Load()
 }
 
 func storeObsContainer(c *obsContainer) {
-	atomic.StorePointer(&globalObsContainer, unsafe.Pointer(c))
+	globalObsContainer.Store(c)
 }
 
 // InitObservability initializes the global observability providers (logger + OTel).
