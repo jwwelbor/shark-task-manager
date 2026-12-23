@@ -166,20 +166,6 @@ func GetQuestionDocumentService(ctx context.Context) *services.EntityDocumentSer
 	)
 }
 
-// GetCascadeService returns a CascadeService instance.
-// Used by the in-process `shark run` controller.
-func GetCascadeService() *services.CascadeService {
-	db, err := GetDB(context.Background())
-	if err != nil {
-		panic(fmt.Sprintf("failed to get database: %v", err))
-	}
-	taskRepo := repository.NewTaskRepository(db)
-	epicRepo := repository.NewEpicRepository(db)
-	featureRepo := repository.NewFeatureRepository(db)
-	workflowSvc := GetWorkflowService()
-	return services.NewCascadeService(taskRepo, epicRepo, featureRepo, workflowSvc)
-}
-
 // GetDashboardAnalyticsService returns a DashboardAnalyticsService instance.
 func GetDashboardAnalyticsService() *services.DashboardAnalyticsService {
 	db, err := GetDB(context.Background())

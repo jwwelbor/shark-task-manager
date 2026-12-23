@@ -18,9 +18,8 @@ func assertB115RecoveredChildReadiness(t *testing.T, c b119CLI, db *sql.DB, read
 	ctx := context.Background()
 	wf := workflow.NewService(c.dir)
 	database := repository.NewDB(db)
-	tasks := repository.NewTaskRepository(database)
-	cascade := services.NewCascadeService(tasks, nil, nil, wf)
-	state, err := cascade.DescribeDispatchableChildren(ctx, "feature", "E01-F02")
+	hierarchy := services.NewPlanHierarchyService(planrepo.NewRepository(database), wf, nil, services.PlanHierarchyEdgeReaders{})
+	state, err := hierarchy.DescribeDispatchableChildren(ctx, "feature", "E01-F02")
 	require.NoError(t, err)
 	found := false
 	for _, child := range state.Children {
@@ -33,7 +32,6 @@ func assertB115RecoveredChildReadiness(t *testing.T, c b119CLI, db *sql.DB, read
 	if ready {
 		require.Len(t, state.Children, 1)
 	}
-	hierarchy := services.NewPlanHierarchyService(planrepo.NewRepository(database), wf, nil, services.PlanHierarchyEdgeReaders{})
 	planned, err := hierarchy.DescribeChildren(ctx, "feature", "E01-F02")
 	require.NoError(t, err)
 	found = false
