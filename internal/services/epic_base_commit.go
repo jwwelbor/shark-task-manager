@@ -69,15 +69,14 @@ func (s *EpicService) SetBaseCommitSupport(history EpicHistoryLister, projectRoo
 	s.baseCommit = &epicBaseCommit{history: history, git: execGit, dir: projectRoot, epicWf: epicWf}
 }
 
-func matchesEpicActiveStatus(epicWf *workflow.Service, status string) bool {
-	activeStatus := resolveEpicActiveStatus(epicWf)
+func matchesEpicActiveStatus(epicWf *workflow.Service, status models.EpicStatus, activeStatus string) bool {
 	if activeStatus == "" {
 		return false
 	}
 	if epicWf != nil {
-		return strings.EqualFold(epicWf.NormalizeStatus(status), epicWf.NormalizeStatus(activeStatus))
+		return strings.EqualFold(epicWf.NormalizeStatus(string(status)), epicWf.NormalizeStatus(activeStatus))
 	}
-	return strings.EqualFold(status, activeStatus)
+	return strings.EqualFold(string(status), activeStatus)
 }
 
 // stampBaseCommitIfActive stamps base_commit when result is a real transition
@@ -90,7 +89,7 @@ func (s *EpicService) stampBaseCommitIfActive(ctx context.Context, result *Trans
 	if epicWf == nil && s.entitySvc != nil {
 		epicWf = s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelEpic)
 	}
-	if !matchesEpicActiveStatus(epicWf, result.ToStatus) {
+	if !matchesEpicActiveStatus(epicWf, models.EpicStatus(result.ToStatus), resolveEpicActiveStatus(epicWf)) {
 		return
 	}
 	if err := s.stampBaseCommit(ctx, result.EntityID); err != nil {
@@ -180,7 +179,7 @@ func (b *epicBaseCommit) fromHistory(ctx context.Context, epicID int64) string {
 		return ""
 	}
 	activeStatus := resolveEpicActiveStatus(b.epicWf)
-	first, ok := earliestActive(rows, activeStatus)
+	first, ok := earliestActive(rows, b.epicWf, activeStatus)
 	if !ok {
 		return ""
 	}
@@ -194,14 +193,14 @@ func (b *epicBaseCommit) fromHistory(ctx context.Context, epicID int64) string {
 
 // earliestActive returns the UTC-normalized earliest transition timestamp
 // matching activeStatus; times are compared as instants, not as stored strings.
-func earliestActive(rows []*models.EntityHistory, activeStatus string) (time.Time, bool) {
+func earliestActive(rows []*models.EntityHistory, epicWf *workflow.Service, activeStatus string) (time.Time, bool) {
 	if activeStatus == "" {
 		return time.Time{}, false
 	}
 	var earliest time.Time
 	found := false
 	for _, row := range rows {
-		if !strings.EqualFold(row.ToStatus, activeStatus) {
+		if !matchesEpicActiveStatus(epicWf, models.EpicStatus(row.ToStatus), activeStatus) {
 			continue
 		}
 		if t := row.ChangedAt.UTC(); !found || t.Before(earliest) {

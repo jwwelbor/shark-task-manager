@@ -54,7 +54,7 @@ func (s *FeatureService) deleteFeatureWithAggregates(ctx context.Context, key st
 		return fmt.Errorf("failed to delete feature %s: %w", key, err)
 	}
 	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{
-		triggerKey: feature.Key, triggerKind: "deletion", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.EpicID,
+		triggerKey: feature.Key, triggerKind: "deletion", triggerType: models.EntityTypeFeature,
 	}); err != nil {
 		return fmt.Errorf("failed to maintain epic aggregate: %w", err)
 	}

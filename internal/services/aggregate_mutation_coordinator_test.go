@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -174,4 +175,115 @@ func TestAggregateMutationCoordinator_CreateTaskAndFeatureReopenAncestors(t *tes
 	epic, err = fx.epicRepo.GetByKey(ctx, "E01")
 	require.NoError(t, err)
 	assert.Equal(t, models.EpicStatus("active"), epic.Status)
+}
+
+type failingHistoryAggregateRepo struct {
+	AggregateMutationRepository
+	err error
+}
+
+func (r failingHistoryAggregateRepo) GetLastNonTerminalStatusTx(context.Context, *sql.Tx, models.EntityType, int64, []string) (string, bool, error) {
+	return "", false, r.err
+}
+
+const aliasReopenFeatureYAML = `
+version: "1.0"
+start: scoping
+steps:
+  scoping: {phase: planning, outcomes: {pass: in_flight}}
+  in_flight: {phase: development, primary: true, action: cascade, outcomes: {pass: shipped}}
+  shipped: {phase: done, terminal: true, primary: true, action: archive, aliases: [legacy_shipped]}
+  cancelled: {phase: done, terminal: true, exclude_from_progress: true}
+`
+
+func TestAggregateMutationCoordinator_ReopenFeatureFromTerminalAlias(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, repoDB := newCoordinatorTestDB(t, ":memory:")
+	epicRes, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E02', 'Epic', 'completed', 'medium')`)
+	require.NoError(t, err)
+	epicID, err := epicRes.LastInsertId()
+	require.NoError(t, err)
+	featRes, err := sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES ('E02-F01', 'Feat', 'legacy_shipped', ?, 'docs/plan/E02/E02-F01/feature.md')`, epicID)
+	require.NoError(t, err)
+	featID, err := featRes.LastInsertId()
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO tasks (key, title, status, feature_id, priority) VALUES ('T-E02-F01-001', 'Task', 'todo', ?, 5)`, featID)
+	require.NoError(t, err)
+
+	historyRepo := repository.NewEntityHistoryRepository(repoDB)
+	tx, err := repoDB.BeginTxContext(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.NoError(t, historyRepo.CreateTx(ctx, tx, &models.EntityHistory{
+		EntityType: models.EntityTypeFeature, EntityID: featID, ToStatus: "in_flight", ChangedAt: time.Now().UTC(),
+	}))
+
+	wfSvc := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{
+		Feature: parseCustomTestWorkflow(t, aliasReopenFeatureYAML),
+	})
+	coordinator := NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), wfSvc)
+	err = coordinator.RefreshFeatureAndEpic(ctx, tx, featID, cascadeTrigger{
+		triggerKey: "T-E02-F01-001", triggerKind: "regression", triggerType: models.EntityTypeTask,
+	})
+	require.NoError(t, err)
+
+	var featStatus, epicStatus string
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT status FROM features WHERE id = ?`, featID).Scan(&featStatus))
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT status FROM epics WHERE id = ?`, epicID).Scan(&epicStatus))
+	assert.Equal(t, "in_flight", featStatus)
+	assert.Equal(t, "active", epicStatus)
+}
+
+func TestAggregateMutationCoordinator_CreationReopensCancelledFeature(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, repoDB := newCoordinatorTestDB(t, ":memory:")
+	epicRes, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E03', 'Epic', 'active', 'medium')`)
+	require.NoError(t, err)
+	epicID, err := epicRes.LastInsertId()
+	require.NoError(t, err)
+	featRes, err := sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES ('E03-F01', 'Feat', 'cancelled', ?, 'docs/plan/E03/E03-F01/feature.md')`, epicID)
+	require.NoError(t, err)
+	featID, err := featRes.LastInsertId()
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO tasks (key, title, status, feature_id, priority) VALUES ('T-E03-F01-001', 'New', 'todo', ?, 5)`, featID)
+	require.NoError(t, err)
+
+	tx, err := repoDB.BeginTxContext(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	coordinator := NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), workflow.NewService(""))
+	err = coordinator.RefreshFeatureAndEpic(ctx, tx, featID, cascadeTrigger{
+		triggerKey: "T-E03-F01-001", triggerKind: "creation", triggerType: models.EntityTypeTask,
+	})
+	require.NoError(t, err)
+
+	var featStatus string
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT status FROM features WHERE id = ?`, featID).Scan(&featStatus))
+	assert.Equal(t, "active", featStatus)
+}
+
+func TestAggregateMutationCoordinator_PropagatesHistoryLookupError(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, repoDB := newCoordinatorTestDB(t, ":memory:")
+	epicRes, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E04', 'Epic', 'completed', 'medium')`)
+	require.NoError(t, err)
+	epicID, err := epicRes.LastInsertId()
+	require.NoError(t, err)
+	featRes, err := sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES ('E04-F01', 'Feat', 'completed', ?, 'docs/plan/E04/E04-F01/feature.md')`, epicID)
+	require.NoError(t, err)
+	featID, err := featRes.LastInsertId()
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO tasks (key, title, status, feature_id, priority) VALUES ('T-E04-F01-001', 'Task', 'todo', ?, 5)`, featID)
+	require.NoError(t, err)
+
+	tx, err := repoDB.BeginTxContext(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	sentinel := errors.New("history db unavailable")
+	repo := failingHistoryAggregateRepo{AggregateMutationRepository: repository.NewProgressMutationRepository(), err: sentinel}
+	coordinator := NewAggregateMutationCoordinator(repo, workflow.NewService(""))
+	err = coordinator.RefreshFeatureAndEpic(ctx, tx, featID, cascadeTrigger{
+		triggerKey: "T-E04-F01-001", triggerKind: "regression", triggerType: models.EntityTypeTask,
+	})
+	require.ErrorIs(t, err, sentinel)
 }

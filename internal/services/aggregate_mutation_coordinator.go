@@ -101,8 +101,8 @@ func (c *AggregateMutationCoordinator) loadAndDeriveFeature(ctx context.Context,
 
 func (c *AggregateMutationCoordinator) applyFeatureReopenIfNeeded(ctx context.Context, tx *sql.Tx, feature *models.Feature, status models.FeatureStatus, trigger cascadeTrigger) (models.FeatureStatus, bool, string, error) {
 	featureWorkflow := c.workflowSvc.ForLevel(workflow.LevelFeature)
-	isReopen := featureWorkflow.IsTerminalStatus(string(feature.Status)) &&
-		(triggerReopensAncestors(trigger) || !featureWorkflow.IsTerminalStatus(string(status)))
+	isReopen := featureWorkflow.IsTerminalStatus(featureWorkflow.NormalizeStatus(string(feature.Status))) &&
+		(triggerReopensAncestors(trigger) || !featureWorkflow.IsTerminalStatus(featureWorkflow.NormalizeStatus(string(status))))
 	if !isReopen {
 		return status, false, "", nil
 	}
@@ -129,8 +129,6 @@ func (c *AggregateMutationCoordinator) persistFeatureRefresh(ctx context.Context
 			triggerKey:  feature.Key,
 			triggerKind: "regression",
 			triggerType: models.EntityTypeFeature,
-			startLeg:    cascadeLegEpic,
-			epicID:      feature.EpicID,
 		}, nil
 	}
 	return trigger, nil
@@ -178,7 +176,7 @@ func (c *AggregateMutationCoordinator) resolveEpicNextStatus(ctx context.Context
 	// feature breakdown contains a non-terminal child. deriveEpicStatusFromFeatures
 	// intentionally preserves a terminal epic status, so its result cannot be
 	// used to distinguish a completed child import from a real regression.
-	isReopen := epicWorkflow.IsTerminalStatus(string(epic.Status)) &&
+	isReopen := epicWorkflow.IsTerminalStatus(epicWorkflow.NormalizeStatus(string(epic.Status))) &&
 		hasNonTerminalFeature(breakdown, c.workflowSvc) &&
 		triggerReopensAncestors(trigger)
 	if !isReopen {
@@ -194,7 +192,7 @@ func (c *AggregateMutationCoordinator) resolveEpicNextStatus(ctx context.Context
 func hasNonTerminalFeature(breakdown map[models.FeatureStatus]int, workflowSvc *workflow.Service) bool {
 	featureWorkflow := workflowSvc.ForLevel(workflow.LevelFeature)
 	for status, count := range breakdown {
-		if count > 0 && !featureWorkflow.IsTerminalStatus(string(status)) {
+		if count > 0 && !featureWorkflow.IsTerminalStatus(featureWorkflow.NormalizeStatus(string(status))) {
 			return true
 		}
 	}

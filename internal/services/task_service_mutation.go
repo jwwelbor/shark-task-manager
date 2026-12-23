@@ -333,7 +333,7 @@ func (s *TaskService) deleteTaskAndRefreshAggregates(ctx context.Context, key st
 		return fmt.Errorf("failed to delete task %s: %w", key, err)
 	}
 	if err := s.aggregateCoordinator.RefreshFeatureAndEpic(ctx, tx, task.FeatureID, cascadeTrigger{
-		triggerKey: task.Key, triggerKind: "deletion", triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: task.FeatureID,
+		triggerKey: task.Key, triggerKind: "deletion", triggerType: models.EntityTypeTask,
 	}); err != nil {
 		return fmt.Errorf("failed to maintain task aggregates: %w", err)
 	}

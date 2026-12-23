@@ -30,7 +30,7 @@ The six repository packages standardized onto `repoerr` in `E43-F04` are:
 ## Intentional No-Row Semantics
 
 - `worksession.GetActiveSessionByTaskID` returns raw `sql.ErrNoRows` for strict legacy callers.
-- `entityhistory.GetLastNonTerminalStatus` returns `("", false, nil)` on `sql.ErrNoRows` (`cascade_reopen.go` contract).
+- `entityhistory.GetLastNonTerminalStatus` returns `("", false, nil)` on `sql.ErrNoRows` (`AggregateMutationCoordinator.resolveReopenTargetTx` contract).
 - `planhierarchy.readLeafParent` returns `Snapshot{Children: []Child{}}, nil` (`ParentFound: false`) on `sql.ErrNoRows` (`plan_hierarchy_service.go` contract).
 - `templateenrich` returns a zero-valued `&config.TemplateEnrichmentData{}, nil` on `sql.ErrNoRows` (`I-04` contract).
 

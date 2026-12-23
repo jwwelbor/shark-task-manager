@@ -313,7 +313,15 @@ func isSkippedHappyStatus(status string, wfSvc *workflow.Service) bool {
 		return true
 	}
 	meta := wfSvc.GetStatusMetadata(status)
-	return meta.ExcludeFromProgress || strings.EqualFold(meta.Phase, "paused")
+	if meta.ExcludeFromProgress || strings.EqualFold(meta.Phase, "paused") {
+		return true
+	}
+	return (meta.Phase == "" || strings.EqualFold(meta.Phase, "any")) && isLegacySkippedHappyStatus(status, wfSvc)
+}
+
+func isLegacySkippedHappyStatus(status string, wfSvc *workflow.Service) bool {
+	return (len(wfSvc.GetStatusesByPhase("blocked")) == 0 && strings.EqualFold(status, "blocked")) ||
+		(len(wfSvc.GetStatusesByPhase("paused")) == 0 && strings.EqualFold(status, "on_hold"))
 }
 
 // GetEpicDisplayInfo assembles all data needed to display an epic.

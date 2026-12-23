@@ -93,9 +93,6 @@ func lookupEntityID(ctx context.Context, entityType, rawKey, normalized string, 
 
 func resolveFallbackEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKey string, parsedType keys.EntityType) (string, int64, error) {
 	normalized := strings.ToUpper(strings.TrimSpace(entityKey))
-	if keys.IsTechDebtKey(entityKey) {
-		return lookupEntityID(ctx, "tech_debt", entityKey, normalized, repo.GetTechDebtIDByKey)
-	}
 	if keys.IsChangeCardKey(entityKey) {
 		return lookupEntityID(ctx, "change_card", entityKey, normalized, repo.GetChangeCardIDByKey)
 	}

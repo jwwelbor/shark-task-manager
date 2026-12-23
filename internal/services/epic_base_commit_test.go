@@ -225,3 +225,29 @@ func TestDisplayService_ResolveEpicAction_PopulatesBaseCommitFromHistory(t *test
 	require.NotNil(t, action)
 	assert.Contains(t, action.Instruction, headSHA)
 }
+
+func TestEpicService_ApplyBaseCommitPlaceholder_MatchesAliasedActiveHistory(t *testing.T) {
+	epicWf := parseCustomTestWorkflow(t, `
+version: "1.0"
+start: intake
+steps:
+  intake: {phase: planning, outcomes: {pass: running}}
+  running: {phase: execution, primary: true, action: cascade, aliases: [legacy_running], outcomes: {pass: done_epic}}
+  done_epic: {phase: done, terminal: true, primary: true, action: archive}
+`)
+	root := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Epic: epicWf})
+	git := &fakeGit{revList: "beef9999"}
+	rows := []*models.EntityHistory{
+		{ToStatus: "legacy_running", ChangedAt: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)},
+	}
+	repo := &mockEpicRepo{}
+	svc := NewEpicService(repo, NewEntityService(root), epicRepoAsEntityRepo(repo), nil, nil)
+	svc.SetBaseCommitSupport(fakeEpicHistory{rows: rows}, "/project")
+	svc.baseCommit.git = git.run
+
+	placeholders := map[string]string{"base_commit": ""}
+	svc.ApplyBaseCommitPlaceholder(context.Background(), &models.Epic{BaseEntity: models.BaseEntity{ID: 1}}, placeholders)
+	assert.Equal(t, "beef9999", placeholders["base_commit"])
+	require.Len(t, git.calls, 1)
+	assert.Equal(t, "--before=2026-12-12T09:00:00Z", git.calls[0][2])
+}

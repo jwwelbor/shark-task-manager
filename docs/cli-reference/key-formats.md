@@ -108,9 +108,11 @@ All `get`, `next-status`, `set-status`, `block`, and `unblock` commands support 
 
 ### Slugged Keys
 
-- Epic: `E07-user-management-system`
-- Feature: `E07-F01-authentication` or `F01-authentication`
-- Task: `T-E07-F01-001-implement-jwt-validation` or `E07-F01-001-implement-jwt-validation`
+Slugs may start with either a letter or a digit across all 5 slugged key patterns (epic, full feature, short feature suffix, traditional task, and short task). Trailing, leading-double, or empty hyphens (for example `E07-`, `E07--foo`, `E07-foo-`) are rejected.
+
+- Epic: `E07-user-management-system` or `E07-2fa-login`
+- Feature: `E07-F01-authentication` / `E07-F01-2fa` or `F01-authentication` / `F01-2fa`
+- Task: `T-E07-F01-001-implement-jwt-validation` / `T-E07-F01-001-2fa` or `E07-F01-001-implement-jwt-validation` / `E07-F01-001-2fa`
 
 ### Examples
 
@@ -122,8 +124,11 @@ shark task next-status E07-F01-001
 
 # Using slugged keys (same entities)
 shark epic get E07-user-management-system
+shark epic get E07-2fa-login
 shark feature get E07-F01-authentication
+shark feature get E07-F01-2fa
 shark task next-status E07-F01-001-implement-jwt-validation
+shark task next-status E07-F01-001-2fa
 ```
 
 ## Bug and Change-Card Keys

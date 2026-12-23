@@ -175,7 +175,7 @@ flowchart TB
   - Uses `planhierarchy.Repository.ReadDirectChildren` (1 SQL query, already handling leaf `action:cascade` parents via `readLeafParent`). Preserves `shark run`'s non-claim-filtering child dispatch semantics and returns `(CascadeChildrenState{}, nil)` for leaf entities.
   - Updates `internal/cli/commands/run_session_prepare.go:47` (and `run_preflight.go`, `controller_cascade.go` call sites) to `cli.GetPlanHierarchyService()`; deletes `internal/services/cascade_service.go` and `cli.GetCascadeService()`.
 - **Zero raw SQL in `internal/taskcreation/`:**
-  - `creator.go:304-309`: replace `insertTaskHistory` with `EntityHistoryRepository.CreateTx`; drop unused `Creator.historyRepo`.
+  - `creator.go:304-309`: replace `insertTaskHistory` with `EntityHistoryRepository.CreateTx`; narrow `Creator.historyRepo` to `EntityHistoryTxCreator`.
   - `keygen.go:109`: replace `SELECT key FROM tasks WHERE key LIKE ? ORDER BY key DESC LIMIT 1` with `TaskRepository.MaxKeyByPrefixTx(ctx, tx, prefix)`, wrapping errors with dual `%w: %w` (`repoerr.ErrDatabaseFailure, err`).
 - **Canonical completion-terminal query (`internal/workflow/service.go`):**
   - Add `(*Service).CompletionTerminalStatus() (string, error)` and `(*Service).IsCompletionTerminalStatus(status string) (bool, error)` in `internal/workflow/service_completion.go` (leaving `794`-LOC `internal/workflow/service.go` untouched): route-based (`HasSteps()`) delegates directly to `s.ArchiveTerminalStatus()` (matching `validateTerminalProgressExclusion` at `internal/config/workflow/validator.go:296-319`); legacy `status_flow` (`O3`) returns the first `_complete_` status in declaration order without `ExcludeFromProgress`, falling back to `s.ArchiveTerminalStatus()`.

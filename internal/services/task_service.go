@@ -368,7 +368,7 @@ func (s *TaskService) SetAggregateMutationCoordinator(coordinator *AggregateMuta
 				return nil
 			}
 			return coordinator.RefreshFeatureAndEpic(ctx, tx, task.FeatureID, cascadeTrigger{
-				triggerKey: task.Key, triggerKind: "creation", triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: task.FeatureID,
+				triggerKey: task.Key, triggerKind: "creation", triggerType: models.EntityTypeTask,
 			})
 		})
 	}

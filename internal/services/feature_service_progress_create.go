@@ -50,7 +50,7 @@ func (s *FeatureService) RecalculateAndSetProgress(ctx context.Context, featureI
 	}
 	defer rollbackAfterAggregateMutation(tx)
 	if err := s.aggregateCoordinator.RefreshFeatureAndEpic(ctx, tx, featureID, cascadeTrigger{
-		triggerKind: "progress_refresh", triggerType: models.EntityTypeFeature, startLeg: cascadeLegFeature, featureID: featureID,
+		triggerKind: "progress_refresh", triggerType: models.EntityTypeFeature,
 	}); err != nil {
 		return fmt.Errorf("failed to refresh feature progress: %w", err)
 	}
@@ -193,10 +193,7 @@ func (s *FeatureService) resolveDefaultFeatureStatus(raw string) string {
 	if trimmed := strings.TrimSpace(raw); trimmed != "" {
 		return trimmed
 	}
-	if s.entitySvc != nil && s.entitySvc.GetWorkflowService() != nil {
-		return s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature).GetInitialStatusString()
-	}
-	return "draft"
+	return s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature).GetInitialStatusString()
 }
 
 func (s *FeatureService) resolveCreateFeatureEpic(ctx context.Context, input CreateFeatureInput) (*models.Epic, string, error) {
@@ -305,7 +302,7 @@ func (s *FeatureService) persistNewFeature(ctx context.Context, feature *models.
 			return fmt.Errorf("failed to create feature %s: %w", featureKey, err)
 		}
 		if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, epic.ID, cascadeTrigger{
-			triggerKey: feature.Key, triggerKind: "creation", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: epic.ID,
+			triggerKey: feature.Key, triggerKind: "creation", triggerType: models.EntityTypeFeature,
 		}); err != nil {
 			return fmt.Errorf("failed to maintain epic aggregate: %w", err)
 		}
@@ -427,7 +424,7 @@ func (s *FeatureService) persistFeatureUpdateWithAggregates(ctx context.Context,
 		triggerKind = "regression"
 	}
 	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{
-		triggerKey: feature.Key, triggerKind: triggerKind, triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.EpicID,
+		triggerKey: feature.Key, triggerKind: triggerKind, triggerType: models.EntityTypeFeature,
 	}); err != nil {
 		return fmt.Errorf("failed to maintain feature aggregates: %w", err)
 	}

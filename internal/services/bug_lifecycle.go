@@ -333,30 +333,47 @@ func (s *BugService) shouldAttemptBugTriageAdvance(status models.BugStatus) bool
 	return strings.EqualFold(norm, s.workflowSvc.NormalizeStatus(initial)) || s.workflowSvc.IsParkingStatus(string(status))
 }
 
-func (s *BugService) resolveBugTriageTarget() string {
+func (s *BugService) resolveBugTriageTarget() (string, error) {
 	initial := s.workflowSvc.GetInitialStatusString()
+	if target := s.findTriageTransitionTarget(initial, "triage"); target != "" {
+		return target, nil
+	}
+	if target := s.findTriageTransitionTarget(initial, "development"); target != "" {
+		return target, nil
+	}
+	target, err := s.workflowSvc.StatusForPhase("triage")
+	if err == nil && strings.TrimSpace(target) != "" {
+		return s.workflowSvc.NormalizeStatus(target), nil
+	}
+	if err != nil && !isNoCandidateError(err) {
+		return "", err
+	}
+	return "triaged", nil
+}
+
+func (s *BugService) findTriageTransitionTarget(initial, wantPhase string) string {
 	initialNorm := s.workflowSvc.NormalizeStatus(initial)
 	for _, candidate := range s.workflowSvc.GetValidTransitions(initial) {
 		norm := s.workflowSvc.NormalizeStatus(candidate)
 		if strings.EqualFold(norm, initialNorm) || s.workflowSvc.IsParkingStatus(norm) || s.workflowSvc.IsTerminalStatus(norm) {
 			continue
 		}
-		phase := strings.ToLower(s.workflowSvc.GetStatusMetadata(norm).Phase)
-		if phase == "triage" || phase == "development" {
+		if strings.EqualFold(s.workflowSvc.GetStatusMetadata(norm).Phase, wantPhase) {
 			return norm
 		}
 	}
-	if target, err := s.workflowSvc.StatusForPhase("triage"); err == nil && strings.TrimSpace(target) != "" {
-		return s.workflowSvc.NormalizeStatus(target)
-	}
-	return "triaged"
+	return ""
 }
 
 func (s *BugService) maybeAdvanceBugForTriage(ctx context.Context, key string, bug *models.Bug, expectedStatus models.BugStatus) error {
 	if !s.shouldAttemptBugTriageAdvance(bug.Status) {
 		return nil
 	}
-	target := s.workflowSvc.NormalizeStatus(s.resolveBugTriageTarget())
+	target, err := s.resolveBugTriageTarget()
+	if err != nil {
+		return err
+	}
+	target = s.workflowSvc.NormalizeStatus(target)
 	for _, t := range s.workflowSvc.GetValidTransitions(string(bug.Status)) {
 		if !strings.EqualFold(s.workflowSvc.NormalizeStatus(t), target) {
 			continue

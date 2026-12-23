@@ -23,25 +23,12 @@ type levelWorkflow interface {
 	GetInitialStatusString() string
 }
 
-// cascadeLeg identifies the starting ancestor leg for an aggregate refresh.
-type cascadeLeg string
-
-const (
-	// cascadeLegFeature starts aggregate refresh at the feature leg (task trigger).
-	cascadeLegFeature cascadeLeg = "feature"
-	// cascadeLegEpic skips the feature leg and starts at the epic leg (feature trigger).
-	cascadeLegEpic cascadeLeg = "epic"
-)
-
 // cascadeTrigger describes what fired an aggregate refresh or parent reopen so
 // the audit row records the triggering entity and action consistently.
 type cascadeTrigger struct {
 	triggerKey  string            // e.g. "E07-F01-003"
 	triggerKind string            // "regression", "creation", "deletion", etc.
 	triggerType models.EntityType // models.EntityTypeTask or models.EntityTypeFeature
-	startLeg    cascadeLeg        // cascadeLegFeature or cascadeLegEpic
-	featureID   int64             // feature to refresh when startLeg == cascadeLegFeature
-	epicID      int64             // epic to refresh when startLeg == cascadeLegEpic
 }
 
 // buildAutoReopenNotes produces the structured notes string for an auto-reopen

@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -155,5 +154,4 @@ func TestCompletionTerminalStatus_LegacyAllExcludedFallsBack(t *testing.T) {
 	ok, err := svc.IsCompletionTerminalStatus("archived")
 	require.NoError(t, err)
 	assert.True(t, ok)
-	assert.False(t, errors.Is(err, &config.NoCandidateError{}))
 }

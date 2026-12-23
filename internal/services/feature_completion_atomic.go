@@ -65,7 +65,7 @@ func (s *FeatureService) completeEmptyFeatureInTx(ctx context.Context, tx *sql.T
 	if err := repo.UpdateStatusTx(ctx, tx, feature.ID, string(featureStatus), nil, nil); err != nil {
 		return nil, err
 	}
-	trigger := cascadeTrigger{triggerKey: feature.Key, triggerKind: "completion", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.EpicID}
+	trigger := cascadeTrigger{triggerKey: feature.Key, triggerKind: "completion", triggerType: models.EntityTypeFeature}
 	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, trigger); err != nil {
 		return nil, err
 	}
@@ -88,8 +88,8 @@ func completionTransitions(tasks []*models.Task, targets completionTargets) ([]m
 }
 
 func (s *FeatureService) refreshCompletionAggregates(ctx context.Context, tx *sql.Tx, feature *models.Feature, transitions []models.TaskStatusTransition, changes []models.TaskDependencyChange, policy models.TaskDependencyStatusPolicy) ([]taskAggregateIndexChange, error) {
-	root := cascadeTrigger{triggerKey: feature.Key, triggerKind: "completion", triggerType: models.EntityTypeFeature, startLeg: cascadeLegFeature, featureID: feature.ID}
-	epic := completionEpicTrigger(root, feature, transitions, policy)
+	root := cascadeTrigger{triggerKey: feature.Key, triggerKind: "completion", triggerType: models.EntityTypeFeature}
+	epic := completionEpicTrigger(root, transitions, policy)
 	triggers := map[int64]cascadeTrigger{feature.ID: root}
 	for _, change := range changes {
 		if change.FeatureID == feature.ID {
@@ -103,7 +103,7 @@ func (s *FeatureService) refreshCompletionAggregates(ctx context.Context, tx *sq
 		if change.Kind == models.TaskDependencyBlocked {
 			kind = "regression"
 		}
-		triggers[change.FeatureID] = cascadeTrigger{triggerKey: change.TaskKey, triggerKind: kind, triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: change.FeatureID}
+		triggers[change.FeatureID] = cascadeTrigger{triggerKey: change.TaskKey, triggerKind: kind, triggerType: models.EntityTypeTask}
 	}
 	ids := make([]int64, 0, len(triggers))
 	for id := range triggers {
@@ -159,11 +159,11 @@ func (s *FeatureService) applyFeatureCompletion(ctx context.Context, tx *sql.Tx,
 	return nil
 }
 
-func completionEpicTrigger(root cascadeTrigger, feature *models.Feature, transitions []models.TaskStatusTransition, policy models.TaskDependencyStatusPolicy) cascadeTrigger {
+func completionEpicTrigger(root cascadeTrigger, transitions []models.TaskStatusTransition, policy models.TaskDependencyStatusPolicy) cascadeTrigger {
 	epic := root
 	for _, t := range transitions {
 		if taskTerminalStatusMatches(policy.TerminalStatuses, string(t.From)) && !taskTerminalStatusMatches(policy.TerminalStatuses, string(t.To)) && (epic.triggerType != models.EntityTypeTask || t.TaskKey < epic.triggerKey) {
-			epic = cascadeTrigger{triggerKey: t.TaskKey, triggerKind: "regression", triggerType: models.EntityTypeTask, startLeg: cascadeLegEpic, epicID: feature.EpicID}
+			epic = cascadeTrigger{triggerKey: t.TaskKey, triggerKind: "regression", triggerType: models.EntityTypeTask}
 		}
 	}
 	return epic

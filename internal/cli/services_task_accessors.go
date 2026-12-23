@@ -65,7 +65,6 @@ func GetTaskService() *services.TaskService {
 	svc := services.NewTaskService(d.taskRepo, d.entitySvc, d.creatorSvc)
 	svc.SetTracer(GetTracer("shark/services/task"))
 	svc.SetFeatureRepo(d.featureRepo)
-	svc.SetFeatureService(GetFeatureService())
 	svc.SetAggregateMutationCoordinator(services.NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), GetWorkflowService()))
 
 	// E28-F04 T-006: wire the shared *TagService so TaskService can enforce
@@ -98,7 +97,6 @@ func GetTaskServiceWithHistory() *services.TaskService {
 	svc.SetTracer(GetTracer("shark/services/task"))
 	svc.SetFeatureRepo(d.featureRepo)
 	svc.SetHistoryRepo(&taskHistoryAdapter{repo: d.historyRepo})
-	svc.SetFeatureService(GetFeatureService())
 	svc.SetAggregateMutationCoordinator(services.NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), GetWorkflowService()))
 	svc.SetSearchIndexer(repository.NewSearchRepository(d.db))
 
@@ -135,7 +133,6 @@ func GetTaskServiceWithDocs() *services.TaskService {
 	svc.SetRelRepo(repository.NewEntityRelTaskKeyAdapter(d.db))
 	svc.SetSessionRepo(sessionRepo)
 	svc.SetFeatureRepo(d.featureRepo)
-	svc.SetFeatureService(GetFeatureService())
 	svc.SetAggregateMutationCoordinator(services.NewAggregateMutationCoordinator(repository.NewProgressMutationRepository(), GetWorkflowService()))
 	projectRoot, _ := FindProjectRoot()
 	if projectRoot == "" {

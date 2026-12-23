@@ -154,6 +154,9 @@ func testUnificationTerminalAliasProgressAndComplete(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.TaskStatus("shipped"), t2.Status)
 	assert.NotNil(t, t2.CompletedAt)
+	updatedFeat, err := featureRepo.GetByKey(ctx, "E30-F01")
+	require.NoError(t, err)
+	assert.Equal(t, models.FeatureStatus("in_flight"), updatedFeat.Status)
 }
 
 func testUnificationFeatureReopenAndAmbiguity(t *testing.T) {
@@ -315,6 +318,27 @@ func testUnificationCustomTaskQuery(t *testing.T) {
 	}
 	assert.NotContains(t, keys, "T-3")
 	assert.Contains(t, keys, "T-4")
+
+	explicitShipped, err := qs.ListTasks(context.Background(), TaskFilters{Status: "shipped", ShowAll: false})
+	require.NoError(t, err)
+	require.Len(t, explicitShipped, 1)
+	assert.Equal(t, "T-3", explicitShipped[0].Key)
+
+	legacyWf := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{
+		Task: &config.WorkflowConfig{
+			Version:        "1.0",
+			StatusMetadata: map[string]config.StatusMetadata{"blocked": {Phase: "any"}, "todo": {Phase: "planning"}},
+		},
+	})
+	legacyQS := NewTaskQueryService(unificationTaskRepo{tasks: []*models.Task{
+		{BaseEntity: models.BaseEntity{Key: "T-BLK"}, Status: "blocked"},
+		{BaseEntity: models.BaseEntity{Key: "T-TODO"}, Status: "todo"},
+	}})
+	legacyQS.SetWorkflowService(legacyWf)
+	legacyBlocked, err := legacyQS.ListTasks(context.Background(), TaskFilters{Blocked: true, ShowAll: true})
+	require.NoError(t, err)
+	require.Len(t, legacyBlocked, 1)
+	assert.Equal(t, "T-BLK", legacyBlocked[0].Key)
 }
 
 func testUnificationCustomSprintPlanning(t *testing.T) {

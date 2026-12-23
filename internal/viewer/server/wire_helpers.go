@@ -144,8 +144,8 @@ func (d *wireDeps) wireTaskAndQuestion(c *ServiceContainer) {
 	c.QuestionService = questionService
 }
 
-// wireFeature constructs FeatureService and cross-wires it with TaskService
-// (auto-reopen behavior and cascade reopen dependencies).
+// wireFeature constructs FeatureService and attaches its repositories and
+// aggregate mutation coordinator.
 func (d *wireDeps) wireFeature(c *ServiceContainer) {
 	featureService := services.NewFeatureService(
 		d.featureRepo, d.entitySvc,
@@ -156,9 +156,6 @@ func (d *wireDeps) wireFeature(c *ServiceContainer) {
 	featureService.SetTagService(d.tagSvc)
 	featureService.SetSearchIndexer(d.searchRepo)
 	featureService.SetAggregateMutationCoordinator(d.aggregateCoordinator)
-
-	// Wire FeatureService into TaskService for auto-reopen compatibility
-	c.TaskService.SetFeatureService(featureService)
 	c.FeatureService = featureService
 }
 

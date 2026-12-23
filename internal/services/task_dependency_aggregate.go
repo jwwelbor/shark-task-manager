@@ -23,7 +23,7 @@ func (s *TaskService) refreshTaskAffectedAggregates(ctx context.Context, tx *sql
 	if result.Transitioned && s.taskTransitionRegresses(result) {
 		kind = "regression"
 	}
-	rootTrigger := cascadeTrigger{triggerKey: root.Key, triggerKind: kind, triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: root.FeatureID}
+	rootTrigger := cascadeTrigger{triggerKey: root.Key, triggerKind: kind, triggerType: models.EntityTypeTask}
 	triggers := map[int64]cascadeTrigger{root.FeatureID: rootTrigger}
 	for _, change := range changes {
 		if change.FeatureID == root.FeatureID {
@@ -37,7 +37,7 @@ func (s *TaskService) refreshTaskAffectedAggregates(ctx context.Context, tx *sql
 		if change.Kind == models.TaskDependencyBlocked {
 			changeKind = "regression"
 		}
-		triggers[change.FeatureID] = cascadeTrigger{triggerKey: change.TaskKey, triggerKind: changeKind, triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: change.FeatureID}
+		triggers[change.FeatureID] = cascadeTrigger{triggerKey: change.TaskKey, triggerKind: changeKind, triggerType: models.EntityTypeTask}
 	}
 	ids := make([]int64, 0, len(triggers))
 	for id := range triggers {
@@ -83,7 +83,7 @@ func selectTaskEpicTrigger(current cascadeTrigger, selected bool, feature taskFe
 	if selected || !feature.reopened {
 		return current, selected
 	}
-	return cascadeTrigger{triggerKey: feature.key, triggerKind: "regression", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.epicID}, true
+	return cascadeTrigger{triggerKey: feature.key, triggerKind: "regression", triggerType: models.EntityTypeFeature}, true
 }
 
 type taskFeatureRefresh struct {

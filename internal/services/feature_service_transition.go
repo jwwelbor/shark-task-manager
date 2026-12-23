@@ -48,7 +48,7 @@ func (s *FeatureService) transitionFeatureWithTx(ctx context.Context, tx *sql.Tx
 	}
 	postCommit := []func(){
 		func() {
-			s.applyFeatureTransitionPostHooks(ctx, featureKey, result)
+			s.applyFeatureTransitionPostHooks(ctx, result)
 			_ = indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeFeature, result.EntityID)
 		},
 	}
@@ -107,7 +107,7 @@ func (s *FeatureService) refreshFeatureEpicAggregateTx(ctx context.Context, tx *
 		triggerKind = "regression"
 	}
 	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, epicID, cascadeTrigger{
-		triggerKey: featureKey, triggerKind: triggerKind, triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic,
+		triggerKey: featureKey, triggerKind: triggerKind, triggerType: models.EntityTypeFeature,
 	}); err != nil {
 		return fmt.Errorf("failed to maintain feature aggregates: %w", err)
 	}
@@ -181,7 +181,7 @@ func (s *FeatureService) transitionStatus(ctx context.Context, featureKey string
 		}
 	}
 
-	s.applyFeatureTransitionPostHooks(ctx, featureKey, result)
+	s.applyFeatureTransitionPostHooks(ctx, result)
 	if err := indexEntityIfConfigured(ctx, s.searchIndexer, models.EntityTypeFeature, result.EntityID); err != nil {
 		return nil, recordSpanError(span, err)
 	}
@@ -189,7 +189,7 @@ func (s *FeatureService) transitionStatus(ctx context.Context, featureKey string
 	return result, nil
 }
 
-func (s *FeatureService) applyFeatureTransitionPostHooks(ctx context.Context, featureKey string, result *TransitionResult) {
+func (s *FeatureService) applyFeatureTransitionPostHooks(ctx context.Context, result *TransitionResult) {
 	// Post-hook: count child tasks
 	if s.taskRepo != nil {
 		tasks, listErr := s.taskRepo.ListByFeature(ctx, result.EntityID)

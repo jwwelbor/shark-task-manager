@@ -19,7 +19,6 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
-	planhierarchyrepo "github.com/jwwelbor/shark-task-manager/internal/repository/planhierarchy"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	viewerserver "github.com/jwwelbor/shark-task-manager/internal/viewer/server"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -343,21 +342,5 @@ func assertI04PlanHierarchyCascade(t *testing.T) {
 	e43ExecID(t, sqlDB, `INSERT INTO tasks (feature_id, key, title, status, priority) VALUES (?, 'T-E07-F01-002', 'Done task', 'completed', 5)`, featID)
 	e43ExecID(t, sqlDB, `INSERT INTO entity_claims (entity_type, entity_key, claimed_by, session_id) VALUES ('task', 'T-E07-F01-001', 'agent-1', 'sess-1')`)
 
-	svc := services.NewPlanHierarchyService(
-		planhierarchyrepo.NewRepository(repoDB),
-		workflow.NewService(t.TempDir()),
-		nil,
-		services.PlanHierarchyEdgeReaders{},
-	)
-	leaf, err := svc.DescribeDispatchableChildren(ctx, "task", "T-E07-F01-001")
-	require.NoError(t, err)
-	require.Equal(t, services.CascadeChildrenState{}, leaf)
-
-	state, err := svc.DescribeDispatchableChildren(ctx, "feature", "E07-F01")
-	require.NoError(t, err)
-	require.Equal(t, 2, state.TotalChildren)
-	require.Equal(t, 1, state.NonTerminalChildren)
-	require.Equal(t, []services.CascadeChild{
-		{Key: "T-E07-F01-001", EntityType: models.EntityTypeTask},
-	}, state.Children)
+	assertE44F03PlanHierarchyDispatch(t, ctx, repoDB, workflow.NewService(t.TempDir()), "T-E07-F01-001")
 }

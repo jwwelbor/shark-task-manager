@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -386,6 +387,9 @@ func (s *ResumeService) shouldIncludeCompletionMeta(status models.TaskStatus) bo
 	isComp, err := taskWf.IsCompletionTerminalStatus(string(status))
 	if err == nil && isComp {
 		return true
+	}
+	if err != nil && !isNoCandidateError(err) {
+		slog.Warn("resume: failed to resolve task completion terminal", "status", status, "error", err)
 	}
 	phase := taskWf.GetStatusMetadata(taskWf.NormalizeStatus(string(status))).Phase
 	return strings.EqualFold(phase, "review")

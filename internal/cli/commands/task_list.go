@@ -4,6 +4,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/spf13/cobra"
 )
 
@@ -35,10 +36,19 @@ func hiddenCompletedTaskCount(tasks []*models.Task) (int, bool) {
 	if len(tasks) == 0 {
 		return 0, false
 	}
+	taskWf := cli.GetWorkflowService().ForLevel(workflow.LevelTask)
 	for _, task := range tasks {
-		if task == nil || task.Status != models.TaskStatusCompleted {
+		if task == nil || !isHiddenCompletedTask(task.Status, taskWf) {
 			return 0, false
 		}
 	}
 	return len(tasks), true
+}
+
+func isHiddenCompletedTask(status models.TaskStatus, taskWf *workflow.Service) bool {
+	isComp, err := taskWf.IsCompletionTerminalStatus(string(status))
+	if err != nil {
+		return status == models.TaskStatusCompleted
+	}
+	return isComp
 }

@@ -44,7 +44,7 @@ func (s *EpicService) ListRelatedDocumentsByKey(ctx context.Context, epicKey str
 // CreateEpic creates a new epic.
 //
 // The epic key is auto-generated unless input.CustomKey is provided.
-// Status defaults to "draft" and priority defaults to "medium" if not specified.
+// Status defaults to the epic workflow's initial status and priority defaults to "medium" if not specified.
 //
 // Parameters:
 //   - ctx: context for cancellation and timeout
@@ -255,7 +255,7 @@ func (s *EpicService) completeEpicWithAggregateTx(ctx context.Context, epic *mod
 	}
 	for _, feature := range features {
 		if err := s.aggregateCoordinator.RefreshFeature(ctx, tx, feature.ID, cascadeTrigger{
-			triggerKey: epic.Key, triggerKind: "completion", triggerType: models.EntityTypeEpic, startLeg: cascadeLegFeature, featureID: feature.ID, epicID: epic.ID,
+			triggerKey: epic.Key, triggerKind: "completion", triggerType: models.EntityTypeEpic,
 		}); err != nil {
 			return fmt.Errorf("failed to refresh feature %s after epic completion: %w", feature.Key, err)
 		}
