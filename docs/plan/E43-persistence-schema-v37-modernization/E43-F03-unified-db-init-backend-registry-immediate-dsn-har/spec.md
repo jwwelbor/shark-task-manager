@@ -46,10 +46,10 @@ Incremental over [epic.md](../epic.md) §2 #3–#4, §6 #4, and [uat-plan.md](..
 
 #### Closed Caller-Policy Table: Shared Config Loader (`REQ-F-001`)
 
-| Caller | `FallbackOnLoadError` | Missing/Unreadable File | File Without `database` Key | Invalid `database` Format |
+| Caller | `FallbackOnLoadError` | Unreadable/Malformed File (`mgr.Load()` error) | File Without `database` Key (incl. `os.IsNotExist` per `Manager.Load()`) | Invalid `database` Format |
 |---|---|---|---|---|
 | `dbinit.Init` (`internal/dbinit/init.go`) | `true` | Falls back to `{Backend: "sqlite", URL: filepath.Join(projectRoot, "shark-tasks.db")}`, `err == nil` | Falls back to local SQLite in `filepath.Dir(configPath)`, `err == nil` | Returns error |
-| `cli.GetDatabaseConfig` (`internal/cli/db_helper.go`) | `false` | Returns wrapped `mgr.Load()` error | Falls back to local SQLite in `filepath.Dir(configPath)`, `err == nil` | Returns error |
+| `cli.GetDatabaseConfig` (`internal/cli/db_helper.go`) | `false` | Returns wrapped `mgr.Load()` error | Falls back to local SQLite in `filepath.Dir(configPath)`, `err == nil` (note: `cli.InitializeDatabaseFromConfig` still errors if that directory does not exist when opening SQLite) | Returns error |
 
 #### Closed Backend Detection & Registry Table (`REQ-F-002`)
 
@@ -72,7 +72,7 @@ Incremental over [epic.md](../epic.md) §2 #3–#4, §6 #4, and [uat-plan.md](..
 
 ### Acceptance Criteria
 
-- **AC-01 (Shared loader & Turso URL resolver — `REQ-F-001`, `NFR-004`):** `dbinit.Init` and `cli.GetDatabaseConfig` both call `dbinit.LoadDatabaseConfig` with identical normalized output for valid configs, `os.ExpandEnv` expansion, and missing `"database"` key (using `filepath.Dir(configPath)`); missing config file returns error in `cli.GetDatabaseConfig` (`FallbackOnLoadError: false`) and falls back in `dbinit.Init` (`FallbackOnLoadError: true`). `ResolveTursoURL` resolves `auth_token_file` and `TURSO_AUTH_TOKEN` identically in both callers and never leaks tokens on error.
+- **AC-01 (Shared loader & Turso URL resolver — `REQ-F-001`, `NFR-004`):** `dbinit.Init` and `cli.GetDatabaseConfig` both call `dbinit.LoadDatabaseConfig` with identical normalized output for valid configs, `os.ExpandEnv` expansion, and missing `"database"` key (using `filepath.Dir(configPath)`); an unreadable/malformed config file (`mgr.Load()` error) returns an error in `cli.GetDatabaseConfig` (`FallbackOnLoadError: false`) and falls back in `dbinit.Init` (`FallbackOnLoadError: true`), while pre-existing `config.Manager.Load()` continues treating `os.IsNotExist` as empty config (and `cli.InitializeDatabaseFromConfig` still errors when opening a nonexistent directory). `ResolveTursoURL` resolves `auth_token_file` and `TURSO_AUTH_TOKEN` identically in both callers and never leaks tokens on error.
 - **AC-02 (`"local"` registry & URL detection — `REQ-F-002`):** `db.NewDatabase(db.DatabaseConfig{Backend: "local", URL: path})` returns `*SQLiteDriver`; `DetectBackendFromURL` delegates to `DetectBackend` and returns `"sqlite"` for file paths / empty string and `"turso"` for `libsql://` / `https://`. `TestDetectBackendFromURL` passes in place with zero line growth in `internal/config/config_test.go`.
 - **AC-03 (`EmbeddedReplica` & `dbinit.Init` validation gate — `REQ-F-003`):** `DatabaseConfig.Validate()` rejects `EmbeddedReplica: true` for `"local"`, `"sqlite"`, `"turso"`, and `""` (including empty `URL`). `dbinit.Init` rejects `EmbeddedReplica: true` with `opts.DBPath` unset, `opts.DBPath` set, and `backend: ""` before touching the DB or dialing.
 - **AC-04 (`TursoDriver` pool, token redaction & `initTurso` `Close()` — `REQ-F-004`, `REQ-F-007.6`, `NFR-004`):**

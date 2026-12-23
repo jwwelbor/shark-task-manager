@@ -22,7 +22,8 @@ type Options struct {
 	// If empty, defaults to filepath.Join(resolvedProjectRoot, ".sharkconfig.json").
 	ConfigPath string
 
-	// DBPath overrides the configured local SQLite path. It is ignored for Turso.
+	// DBPath overrides .sharkconfig.json database selection with local SQLite at DBPath.
+	// EmbeddedReplica is still validated after this override so unsupported configs fail fast.
 	DBPath string
 }
 
