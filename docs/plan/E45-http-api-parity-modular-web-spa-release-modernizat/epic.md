@@ -1,10 +1,10 @@
 ---
 epic_key: E45
-title: HTTP API Parity, Modular Web SPA & Release Modernization
-description: Expose all 9 entity types consistently on /api/v1/ with strict JSON decoding, modularize 8,841-LOC viewer.html into embedded ES modules with strict CSP (no unsafe-inline) and Playwright E2E, and streamline GoReleaser/dependencies. Plan: dev-artifacts/planning/2026-12-20-brownfield-modernization-plan.md (Epic C).
+title: Viewer SPA Modularization & Strict CSP
+description: Split the 8,862-line viewer.html into embedded ES modules and stylesheets so the viewer CSP can drop 'unsafe-inline' (script-src 'self'), and wire the existing Playwright E2E suite into CI. Re-scoped 2026-12-21: API parity deferred to I-2026-12-21-01, release fixes moved to TD-290.
 ---
 
-# HTTP API Parity, Modular Web SPA & Release Modernization
+# Viewer SPA Modularization & Strict CSP
 
 **Epic Key**: E45
 
@@ -13,21 +13,21 @@ description: Expose all 9 entity types consistently on /api/v1/ with strict JSON
 ## Goal
 
 ### Problem
-Following the immediate security containment in `TD-284`/`TD-285`/`TD-286` and backend cleanup in `E44`, Shark's HTTP API, web frontend, and release build retain structural debt (`docs/brownfield-docs/reference/api-reference.md`, `analysis/dependency-analysis.md`, `specialized/infrastructure/cicd-pipeline.md`):
-- **HTTP API asymmetry:** Only 4 of 9 entities (`epic`, `feature`, `task`, `question`) have `/api/v1/` CRUD routes; `Bug`, `ChangeCard`, `TechDebt`, `Idea`, and `Sprint` are absent despite services existing in `ServiceContainer`. Viewer `PATCH /api/v1/viewer/*` duplicates `/api/v1/*` with divergent schemas, and only `QuestionHandler` enforces strict `DisallowUnknownFields` + trailing-JSON rejection.
-- **Monolithic SPA (`internal/viewer/assets/viewer.html`, 8,841 LOC / 314 KB):** Single HTML/CSS/JS file prevents modular testing, forces `'unsafe-inline'` in CSP (preventing CSP from acting as a true second layer against XSS), and lacks automated Playwright E2E coverage in CI (`playwright.config.js` exists but is unwired).
-- **Build & dependency bloat:** `spf13/viper` pulls 33 transitive modules solely for 4 `PM_*` env bindings; `pterm` pulls 99 transitive modules; `.goreleaser.yml` enables `CGO_ENABLED=1` on Linux despite pure-Go `modernc.org/sqlite`; and `.github/workflows/release.yml` serializes tests (`-p=1`) with a 10-minute timeout risk.
+`internal/viewer/assets/viewer.html` is one 8,862-line HTML/CSS/JS file. Because its scripts and styles are inline, the viewer's Content-Security-Policy must allow `'unsafe-inline'` (`internal/viewer/server/server.go:50`). That leaves CSP doing little against XSS, even though the viewer renders agent-written markdown; DOMPurify (TD-284) is the only real layer. `playwright.config.js` exists but no CI workflow runs it, so viewer regressions are caught only by hand.
 
 ### Solution
-Modernize the HTTP surface, frontend SPA, and release pipeline (`depends_on E44`, `depends_on TD-285`):
-1. **Unified `/api/v1/` Entity Parity:** Expose consistent CRUD/transition endpoints for all 9 entity types, converge viewer & core `PATCH` schemas, and apply strict JSON decoding across every handler.
-2. **Modular Embedded SPA & Strict CSP:** Decompose `viewer.html` into modular ES files and stylesheets embedded via `//go:embed assets/*` (still 100% offline/zero-CDN), drop `'unsafe-inline'` from `Content-Security-Policy`, and wire Playwright E2E tests (including XSS, file-edit, and transition regressions) into CI.
-3. **Release & Dependency Streamlining:** Evaluate removing near-unused `spf13/viper` (33 modules) and heavy `pterm` (99 modules), switch Linux GoReleaser builds to `CGO_ENABLED=0` static binaries, and remove `-p=1` serialization in `release.yml` once shared-DB tests are isolated.
+1. **Modular embedded SPA:** Split `viewer.html` into ES modules and stylesheets embedded via `//go:embed`, still fully offline (no CDN).
+2. **Strict CSP:** Remove `'unsafe-inline'` from `script-src` and `style-src` once no inline script or style remains; move inline event handlers to listeners.
+3. **Browser regression tests in CI:** Wire Playwright into CI, covering XSS rendering, file edits, and status transitions.
+
+### Out of scope (re-scoped 2026-12-21)
+- **HTTP `/api/v1` parity for all entity types:** deferred to idea `I-2026-12-21-01` until a real API consumer exists. Deferral notes NB-13 and NB-20 moved with it.
+- **Release fixes** (Linux `CGO_ENABLED=0`, drop `-p=1` in `release.yml`): tech debt `TD-290`.
+- **Dropping `viper` / `pterm`:** not scheduled.
 
 ### Impact
-- Eliminates the single largest unmaintainable file in the repository (`viewer.html`, 8,841 LOC) and upgrades CSP from defense-in-depth to strict script isolation (`script-src 'self'`).
-- Provides one consistent, strictly validated HTTP API across all 9 Shark entity types.
-- Produces smaller, static multi-platform release binaries with faster, non-serialized release verification.
+- CSP becomes a real second layer against XSS (`script-src 'self'`).
+- Viewer code becomes testable per module, and browser regressions fail CI.
 
 ---
 
@@ -35,14 +35,11 @@ Modernize the HTTP surface, frontend SPA, and release pipeline (`depends_on E44`
 
 **Rating**: Medium
 
-Turns the local Web Viewer and HTTP API from an ad-hoc single-file dashboard into a maintainable, full-parity control plane with automated browser regression protection and cleaner releases.
+The viewer renders untrusted agent-written content; strict CSP closes the gap DOMPurify alone leaves, and E2E coverage protects the most hand-tested surface.
 
 ---
 
 ## Supporting Research & References
 
 - Brownfield Modernization Plan (Epic C, `dev-artifacts/planning/2026-12-20-brownfield-modernization-plan.md`, gitignored local planning artifact)
-- [API Reference](../../brownfield-docs/reference/api-reference.md)
-- [Dependency Analysis](../../brownfield-docs/analysis/dependency-analysis.md)
-- [CI/CD Pipeline](../../brownfield-docs/specialized/infrastructure/cicd-pipeline.md)
 - [Component Migration Order (Wave 6)](../../brownfield-docs/migration/component-order.md)
