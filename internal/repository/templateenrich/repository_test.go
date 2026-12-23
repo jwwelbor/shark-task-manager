@@ -48,7 +48,7 @@ func seedTaskEnrichmentFullData(t *testing.T, ctx context.Context, db *sql.DB) i
 	epicID := mustInsertID(t, ctx, db, "epics",
 		"INSERT INTO epics (key, title, status, priority) VALUES ('TEST-ENRICH-E01', 'Test Epic', 'active', 'medium')")
 	featureID := mustInsertID(t, ctx, db, "features",
-		"INSERT INTO features (key, title, status, epic_id) VALUES ('TEST-ENRICH-E01-F01', 'Test Feature', 'active', ?)", epicID)
+		"INSERT INTO features (key, title, status, epic_id, context_data) VALUES ('TEST-ENRICH-E01-F01', 'Test Feature', 'active', ?, '{\"metadata\":{\"complexity_tier\":\"SIMPLE\"}}')", epicID)
 	taskID := mustInsertID(t, ctx, db, "tasks",
 		"INSERT INTO tasks (key, title, status, feature_id) VALUES ('TEST-ENRICH-E01-F01-001', 'Test Task', 'in_development', ?)", featureID)
 	mustInsertID(t, ctx, db, "tasks",
@@ -98,6 +98,7 @@ func TestTemplateEnrichmentRepository_GetTaskEnrichment_FullData(t *testing.T) {
 		PreviousStatus:    "development",
 		ParentTitle:       "Test Feature",
 		GrandparentTitle:  "Test Epic",
+		ParentContextData: `{"metadata":{"complexity_tier":"SIMPLE"}}`,
 		LatestNoteContent: "Needs rework",
 		LatestNoteType:    "rejection",
 		NotesCount:        2,

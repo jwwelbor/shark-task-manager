@@ -80,3 +80,15 @@ func TestB103_A3_UnmarkedErrorStaysGeneric(t *testing.T) {
 		})
 	}
 }
+
+// B118: rejections the caller can correct are 422 with their fixed text, never
+// the wrapped internal detail.
+func TestB118_CorrectableRejectionIs422(t *testing.T) {
+	for _, known := range []error{
+		services.ErrReasonRequired, services.ErrForceReasonRequired, services.ErrAdvanceGuardSessionRequired,
+		services.ErrAdvanceGuardFromStatusRequired, services.ErrAdvanceGuardRepeatRejected, services.ErrAdvanceGuardStaleFromStatus,
+	} {
+		err := fmt.Errorf("SQL secret at /srv/secret: %w", known)
+		requireTransitionResponse(t, err, http.StatusUnprocessableEntity, known.Error())
+	}
+}

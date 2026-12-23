@@ -166,16 +166,7 @@ func newTestEpicWorkflowService() *workflow.Service {
 	return workflow.NewService("")
 }
 
-// newTestEpicWorkflowServiceWithActions creates a workflow.Service backed by a temp config
-// that has orchestrator_action defined on the "active" status of the epic workflow.
-// The "draft" status has no orchestrator_action, allowing tests to verify both branches.
-func newTestEpicWorkflowServiceWithActions(t *testing.T) *workflow.Service {
-	t.Helper()
-
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, ".sharkconfig.json")
-
-	configJSON := `{
+const epicWorkflowWithActionsJSON = `{
 		"epic_workflow": {
 			"status_flow_version": "1.0",
 			"status_flow": {
@@ -219,7 +210,16 @@ func newTestEpicWorkflowServiceWithActions(t *testing.T) *workflow.Service {
 		}
 	}`
 
-	if err := os.WriteFile(configPath, []byte(configJSON), 0644); err != nil {
+// newTestEpicWorkflowServiceWithActions creates a workflow.Service backed by a temp config
+// that has orchestrator_action defined on the "active" status of the epic workflow.
+// The "draft" status has no orchestrator_action, allowing tests to verify both branches.
+func newTestEpicWorkflowServiceWithActions(t *testing.T) *workflow.Service {
+	t.Helper()
+
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, ".sharkconfig.json")
+
+	if err := os.WriteFile(configPath, []byte(epicWorkflowWithActionsJSON), 0644); err != nil {
 		t.Fatalf("failed to write test config: %v", err)
 	}
 
@@ -347,63 +347,65 @@ func extendedEpicCascadeWorkflowConfig() string {
 	}`
 }
 
-func TestDeriveEpicStatusFromFeatures_CascadeVsNonCascade(t *testing.T) {
-	tests := []struct {
-		name           string
-		workflowConfig string
-		current        models.EpicStatus
-		featureCounts  map[models.FeatureStatus]int
-		want           models.EpicStatus
-	}{
-		{
-			name:           "cascade status stays put while any child feature is non terminal",
-			workflowConfig: defaultEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusActive,
-			featureCounts: map[models.FeatureStatus]int{
-				models.FeatureStatusCompleted: 1,
-				models.FeatureStatusActive:    1,
-			},
-			want: models.EpicStatusActive,
-		},
-		{
-			name:           "cascade status advances to terminal next step in simple workflow",
-			workflowConfig: defaultEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusActive,
-			featureCounts: map[models.FeatureStatus]int{
-				models.FeatureStatusCompleted: 1,
-				models.FeatureStatusArchived:  1,
-			},
-			want: models.EpicStatusCompleted,
-		},
-		{
-			name:           "cascade status advances to configured non terminal next step in extended workflow",
-			workflowConfig: extendedEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusActive,
-			featureCounts: map[models.FeatureStatus]int{
-				models.FeatureStatus("done"):      1,
-				models.FeatureStatus("cancelled"): 1,
-			},
-			want: models.EpicStatus("ready_for_code_review"),
-		},
-		{
-			name:           "non cascade parent status is preserved even when all child features are terminal",
-			workflowConfig: defaultEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusDraft,
-			featureCounts: map[models.FeatureStatus]int{
-				models.FeatureStatusCompleted: 2,
-			},
-			want: models.EpicStatusDraft,
-		},
-		{
-			name:           "no child features leaves the parent status unchanged",
-			workflowConfig: defaultEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusActive,
-			featureCounts:  map[models.FeatureStatus]int{},
-			want:           models.EpicStatusActive,
-		},
-	}
+type epicCascadeDeriveCase struct {
+	name           string
+	workflowConfig string
+	current        models.EpicStatus
+	featureCounts  map[models.FeatureStatus]int
+	want           models.EpicStatus
+}
 
-	for _, tt := range tests {
+var epicCascadeDeriveCases = []epicCascadeDeriveCase{
+	{
+		name:           "cascade status stays put while any child feature is non terminal",
+		workflowConfig: defaultEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusActive,
+		featureCounts: map[models.FeatureStatus]int{
+			models.FeatureStatusCompleted: 1,
+			models.FeatureStatusActive:    1,
+		},
+		want: models.EpicStatusActive,
+	},
+	{
+		name:           "cascade status advances to terminal next step in simple workflow",
+		workflowConfig: defaultEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusActive,
+		featureCounts: map[models.FeatureStatus]int{
+			models.FeatureStatusCompleted: 1,
+			models.FeatureStatusArchived:  1,
+		},
+		want: models.EpicStatusCompleted,
+	},
+	{
+		name:           "cascade status advances to configured non terminal next step in extended workflow",
+		workflowConfig: extendedEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusActive,
+		featureCounts: map[models.FeatureStatus]int{
+			models.FeatureStatus("done"):      1,
+			models.FeatureStatus("cancelled"): 1,
+		},
+		want: models.EpicStatus("ready_for_code_review"),
+	},
+	{
+		name:           "non cascade parent status is preserved even when all child features are terminal",
+		workflowConfig: defaultEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusDraft,
+		featureCounts: map[models.FeatureStatus]int{
+			models.FeatureStatusCompleted: 2,
+		},
+		want: models.EpicStatusDraft,
+	},
+	{
+		name:           "no child features leaves the parent status unchanged",
+		workflowConfig: defaultEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusActive,
+		featureCounts:  map[models.FeatureStatus]int{},
+		want:           models.EpicStatusActive,
+	},
+}
+
+func TestDeriveEpicStatusFromFeatures_CascadeVsNonCascade(t *testing.T) {
+	for _, tt := range epicCascadeDeriveCases {
 		t.Run(tt.name, func(t *testing.T) {
 			workflowSvc := newTestEpicWorkflowServiceWithCascade(t, tt.workflowConfig)
 			got := deriveEpicStatusFromFeatures(tt.featureCounts, tt.current, workflowSvc)
@@ -414,60 +416,62 @@ func TestDeriveEpicStatusFromFeatures_CascadeVsNonCascade(t *testing.T) {
 	}
 }
 
-func TestEpicService_RecalculateStatus_CascadeAutoAdvance(t *testing.T) {
-	tests := []struct {
-		name           string
-		workflowConfig string
-		current        models.EpicStatus
-		featureCounts  map[models.FeatureStatus]int
-		wantStatus     models.EpicStatus
-		wantChanged    bool
-	}{
-		{
-			name:           "all terminal child features advance cascade epic one configured step",
-			workflowConfig: defaultEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusActive,
-			featureCounts: map[models.FeatureStatus]int{
-				models.FeatureStatusCompleted: 2,
-			},
-			wantStatus:  models.EpicStatusCompleted,
-			wantChanged: true,
-		},
-		{
-			name:           "extended workflow stops at review status instead of forcing completed",
-			workflowConfig: extendedEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusActive,
-			featureCounts: map[models.FeatureStatus]int{
-				models.FeatureStatus("done"):      1,
-				models.FeatureStatus("cancelled"): 1,
-			},
-			wantStatus:  models.EpicStatus("ready_for_code_review"),
-			wantChanged: true,
-		},
-		{
-			name:           "non cascade status with all terminal child features is preserved",
-			workflowConfig: defaultEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusDraft,
-			featureCounts: map[models.FeatureStatus]int{
-				models.FeatureStatusCompleted: 2,
-			},
-			wantStatus:  models.EpicStatusDraft,
-			wantChanged: false,
-		},
-		{
-			name:           "cascade status with incomplete child features is preserved",
-			workflowConfig: defaultEpicCascadeWorkflowConfig(),
-			current:        models.EpicStatusActive,
-			featureCounts: map[models.FeatureStatus]int{
-				models.FeatureStatusCompleted: 1,
-				models.FeatureStatusActive:    1,
-			},
-			wantStatus:  models.EpicStatusActive,
-			wantChanged: false,
-		},
-	}
+type epicCascadeRecalculateCase struct {
+	name           string
+	workflowConfig string
+	current        models.EpicStatus
+	featureCounts  map[models.FeatureStatus]int
+	wantStatus     models.EpicStatus
+	wantChanged    bool
+}
 
-	for _, tt := range tests {
+var epicCascadeRecalculateCases = []epicCascadeRecalculateCase{
+	{
+		name:           "all terminal child features advance cascade epic one configured step",
+		workflowConfig: defaultEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusActive,
+		featureCounts: map[models.FeatureStatus]int{
+			models.FeatureStatusCompleted: 2,
+		},
+		wantStatus:  models.EpicStatusCompleted,
+		wantChanged: true,
+	},
+	{
+		name:           "extended workflow stops at review status instead of forcing completed",
+		workflowConfig: extendedEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusActive,
+		featureCounts: map[models.FeatureStatus]int{
+			models.FeatureStatus("done"):      1,
+			models.FeatureStatus("cancelled"): 1,
+		},
+		wantStatus:  models.EpicStatus("ready_for_code_review"),
+		wantChanged: true,
+	},
+	{
+		name:           "non cascade status with all terminal child features is preserved",
+		workflowConfig: defaultEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusDraft,
+		featureCounts: map[models.FeatureStatus]int{
+			models.FeatureStatusCompleted: 2,
+		},
+		wantStatus:  models.EpicStatusDraft,
+		wantChanged: false,
+	},
+	{
+		name:           "cascade status with incomplete child features is preserved",
+		workflowConfig: defaultEpicCascadeWorkflowConfig(),
+		current:        models.EpicStatusActive,
+		featureCounts: map[models.FeatureStatus]int{
+			models.FeatureStatusCompleted: 1,
+			models.FeatureStatusActive:    1,
+		},
+		wantStatus:  models.EpicStatusActive,
+		wantChanged: false,
+	},
+}
+
+func TestEpicService_RecalculateStatus_CascadeAutoAdvance(t *testing.T) {
+	for _, tt := range epicCascadeRecalculateCases {
 		t.Run(tt.name, func(t *testing.T) {
 			var updatedStatus models.EpicStatus
 			updateCalls := 0
@@ -489,13 +493,8 @@ func TestEpicService_RecalculateStatus_CascadeAutoAdvance(t *testing.T) {
 				},
 			}
 
-			svc := NewEpicService(
-				repo,
-				NewEntityService(newTestEpicWorkflowServiceWithCascade(t, tt.workflowConfig)),
-				epicRepoAsEntityRepo(repo),
-				nil,
-				nil,
-			)
+			entitySvc := NewEntityService(newTestEpicWorkflowServiceWithCascade(t, tt.workflowConfig))
+			svc := NewEpicService(repo, entitySvc, epicRepoAsEntityRepo(repo), nil, nil)
 
 			result, err := svc.RecalculateStatus(context.Background(), 44)
 			require.NoError(t, err)
@@ -1495,6 +1494,17 @@ func TestEpicService_TransitionStatus_WithoutAction(t *testing.T) {
 	}
 }
 
+func requireTransitionTo(t *testing.T, info *NextStatusInfo, target string) *TransitionInfoWithAction {
+	t.Helper()
+	for i := range info.AvailableTransitions {
+		if info.AvailableTransitions[i].TargetStatus == target {
+			return &info.AvailableTransitions[i]
+		}
+	}
+	t.Fatalf("expected transition to %q status", target)
+	return nil
+}
+
 func TestEpicService_GetNextStatus_WithActions(t *testing.T) {
 	repo := &mockEpicRepo{
 		getByKeyFn: func(ctx context.Context, key string) (*models.Epic, error) {
@@ -1515,21 +1525,9 @@ func TestEpicService_GetNextStatus_WithActions(t *testing.T) {
 		t.Fatal("expected available transitions for draft status")
 	}
 
-	// Find the "active" transition
-	var activeTransition *TransitionInfoWithAction
-	var archivedTransition *TransitionInfoWithAction
-	for i := range info.AvailableTransitions {
-		if info.AvailableTransitions[i].TargetStatus == "active" {
-			activeTransition = &info.AvailableTransitions[i]
-		}
-		if info.AvailableTransitions[i].TargetStatus == "archived" {
-			archivedTransition = &info.AvailableTransitions[i]
-		}
-	}
+	activeTransition := requireTransitionTo(t, info, "active")
+	archivedTransition := requireTransitionTo(t, info, "archived")
 
-	if activeTransition == nil {
-		t.Fatal("expected transition to 'active' status")
-	}
 	if activeTransition.OrchestratorAction == nil {
 		t.Fatal("expected OrchestratorAction on 'active' transition")
 	}
@@ -1542,9 +1540,6 @@ func TestEpicService_GetNextStatus_WithActions(t *testing.T) {
 		t.Errorf("expected instruction %q, got %q", expectedInstruction, activeTransition.OrchestratorAction.Instruction)
 	}
 
-	if archivedTransition == nil {
-		t.Fatal("expected transition to 'archived' status")
-	}
 	if archivedTransition.OrchestratorAction != nil {
 		t.Errorf("expected nil OrchestratorAction on 'archived' transition, got %+v", archivedTransition.OrchestratorAction)
 	}
@@ -2019,7 +2014,7 @@ func TestEpicService_CompleteEpic_NoFeatures(t *testing.T) {
 func TestEpicService_CompleteEpic_AllTasksComplete_NoForce(t *testing.T) {
 	repo := &mockEpicRepo{
 		getByKeyFn: func(ctx context.Context, key string) (*models.Epic, error) {
-			return &models.Epic{BaseEntity: models.BaseEntity{ID: 1, Key: "E01", Title: "Epic"}, Status: models.EpicStatusActive}, nil
+			return &models.Epic{BaseEntity: models.BaseEntity{ID: 1, Key: "E01", Title: "Epic"}, Status: models.EpicStatus("integration_review")}, nil
 		},
 		updateFn: func(ctx context.Context, epic *models.Epic) error {
 			return nil
@@ -2028,11 +2023,11 @@ func TestEpicService_CompleteEpic_AllTasksComplete_NoForce(t *testing.T) {
 	featureCounter := &mockEpicFeatureCounter{
 		listByEpicFn: func(ctx context.Context, epicID int64) ([]*models.Feature, error) {
 			return []*models.Feature{
-				{BaseEntity: models.BaseEntity{ID: 10, Key: "E01-F01", Title: "Feature 1"}, Status: models.FeatureStatusActive},
+				{BaseEntity: models.BaseEntity{ID: 10, Key: "E01-F01", Title: "Feature 1"}, Status: models.FeatureStatus("approval")},
 			}, nil
 		},
 		getByIDFn: func(ctx context.Context, id int64) (*models.Feature, error) {
-			return &models.Feature{BaseEntity: models.BaseEntity{ID: id, Key: "E01-F01"}, Status: models.FeatureStatusActive}, nil
+			return &models.Feature{BaseEntity: models.BaseEntity{ID: id, Key: "E01-F01"}, Status: models.FeatureStatus("approval")}, nil
 		},
 		updateFn: func(ctx context.Context, feature *models.Feature) error {
 			return nil
@@ -2098,6 +2093,17 @@ func TestEpicService_CompleteEpic_IncompleteTasksRequireForce(t *testing.T) {
 	}
 }
 
+func partlyDoneTaskLister() *mockEpicTaskLister {
+	return &mockEpicTaskLister{
+		listByFeatureFn: func(ctx context.Context, featureID int64) ([]*models.Task, error) {
+			return []*models.Task{
+				{BaseEntity: models.BaseEntity{ID: 100, Key: "T-E01-F01-001", Title: "Running task"}, Status: models.TaskStatus("in_progress")},
+				{BaseEntity: models.BaseEntity{ID: 101, Key: "T-E01-F01-002", Title: "Done task"}, Status: models.TaskStatus("completed")},
+			}, nil
+		},
+	}
+}
+
 func TestEpicService_CompleteEpic_Force(t *testing.T) {
 	var cascadeEpicID int64
 	var cascadeFeatureStatus models.FeatureStatus
@@ -2106,9 +2112,7 @@ func TestEpicService_CompleteEpic_Force(t *testing.T) {
 		getByKeyFn: func(ctx context.Context, key string) (*models.Epic, error) {
 			return &models.Epic{BaseEntity: models.BaseEntity{ID: 1, Key: "E01", Title: "Epic"}, Status: models.EpicStatusActive}, nil
 		},
-		updateFn: func(ctx context.Context, epic *models.Epic) error {
-			return nil
-		},
+		updateFn: func(context.Context, *models.Epic) error { return nil },
 		cascadeStatusToFeaturesAndTasksFn: func(ctx context.Context, epicID int64, targetFeatureStatus models.FeatureStatus, targetTaskStatus models.TaskStatus) error {
 			cascadeEpicID = epicID
 			cascadeFeatureStatus = targetFeatureStatus
@@ -2132,15 +2136,7 @@ func TestEpicService_CompleteEpic_Force(t *testing.T) {
 			return map[models.TaskStatus]int{"completed": 2}, nil
 		},
 	}
-	taskLister := &mockEpicTaskLister{
-		listByFeatureFn: func(ctx context.Context, featureID int64) ([]*models.Task, error) {
-			return []*models.Task{
-				{BaseEntity: models.BaseEntity{ID: 100, Key: "T-E01-F01-001", Title: "Running task"}, Status: models.TaskStatus("in_progress")},
-				{BaseEntity: models.BaseEntity{ID: 101, Key: "T-E01-F01-002", Title: "Done task"}, Status: models.TaskStatus("completed")},
-			}, nil
-		},
-	}
-	svc := NewEpicService(repo, NewEntityService(newTestEpicWorkflowService()), epicRepoAsEntityRepo(repo), featureCounter, taskLister)
+	svc := NewEpicService(repo, NewEntityService(newTestEpicWorkflowService()), epicRepoAsEntityRepo(repo), featureCounter, partlyDoneTaskLister())
 
 	result, err := svc.CompleteEpic(context.Background(), "E01", true, "agent1")
 	if err != nil {

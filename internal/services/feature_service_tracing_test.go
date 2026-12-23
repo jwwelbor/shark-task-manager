@@ -113,8 +113,8 @@ func TestFeatureService_CompleteFeature_Tracing(t *testing.T) {
 	svc := NewFeatureService(repo, entitySvc, featureRepoAsEntityRepo(repo), nil, nil)
 	svc.SetTracer(tracer)
 
-	// CompleteFeature with no tasks should succeed
-	_, err := svc.CompleteFeature(context.Background(), "E07-F01", false)
+	// A forced CompleteFeature with no tasks should succeed
+	_, err := svc.CompleteFeature(context.Background(), "E07-F01", true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,17 +16,16 @@ func TestB091StatusC10TaskNextStatus(t *testing.T) {
 	t.Run("P39_preview", func(t *testing.T) { b091NextPreview(p.in(t)) })
 	t.Run("P40_status_flag", func(t *testing.T) { b091NextStatusFlag(p.in(t)) })
 	t.Run("P42_automatic_path", func(t *testing.T) { b091NextAutomatic(p.in(t)) })
-	t.Run("P43_interactive_mode_still_auto_selects", func(t *testing.T) {
+	t.Run("P43_interactive_mode_prompts", func(t *testing.T) { b102InteractivePrompt(p.in(t)) })
+	t.Run("P43_interactive_mode_auto_selects_an_only_choice", func(t *testing.T) {
 		p := p.in(t)
+		p.inlineTaskWorkflow()
 		p.config(map[string]any{"interactive_mode": true})
-		for _, stdin := range []string{"", "x\n", "2\n"} {
-			key := p.task()
-			result := p.exec(nil, stdin, "task", "next-status", key)
-			require.Equal(t, 0, result.code, result.out)
-			require.Contains(t, result.out, "Auto-selected next status: development (from ")
-			require.NotContains(t, result.out, "Enter selection")
-			require.Equal(t, "development", p.status(key))
-		}
+		key := p.task()
+		result := p.exec(nil, "", "task", "next-status", key)
+		require.Contains(t, result.out, "Auto-selected next status: code_review (from 1 options)")
+		require.NotContains(t, result.out, "Enter selection")
+		require.Equal(t, "code_review", p.status(key))
 	})
 	t.Run("P38_no_transitions", func(t *testing.T) {
 		p := p.in(t)
@@ -34,6 +34,25 @@ func TestB091StatusC10TaskNextStatus(t *testing.T) {
 		p.place(key, "code_review")
 		require.Contains(t, p.ok("task", "next-status", key).out, "No valid transitions from status 'code_review'")
 	})
+}
+
+// B102: interactive_mode used to be read from the project directory instead of
+// its config file, so the prompt never appeared.
+func b102InteractivePrompt(p *b091Project) {
+	p.config(map[string]any{"interactive_mode": true})
+	key := p.task()
+	p.place(key, "development")
+
+	cancelled := p.exec(nil, "", "task", "next-status", key)
+	require.Contains(p.t, cancelled.out, "Enter selection")
+	require.Contains(p.t, cancelled.out, "Cancelled - no changes made")
+	require.Equal(p.t, "development", p.status(key))
+
+	choices := regexp.MustCompile(`(\d+)\) blocked`).FindStringSubmatch(cancelled.out)
+	require.NotNil(p.t, choices, cancelled.out)
+	chosen := p.exec(nil, choices[1]+"\n", "task", "next-status", key)
+	require.Equal(p.t, 0, chosen.code, chosen.out)
+	require.Equal(p.t, "blocked", p.status(key))
 }
 
 func b091NextValidation(p *b091Project) {

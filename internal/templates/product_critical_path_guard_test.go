@@ -169,7 +169,7 @@ var productCriticalPathGuardBaselineSHA256 = map[string]string{
 	"feature/task_generation.md": "0395b03add95d63f7a656c5de1254422f5b577ddd2d0a85b5048f89a5a7e5f3d",
 	"feature/task_review.md":     "2de0ea34c70ad2ea698c87305d2f1c5b1425b1631a69a71efc2b998c46099dc7",
 	"feature/approval.md":        "b90810f4576f617f26e166af8fb411d99f75e3cb6f41ae2c9c36cbef35ec4346",
-	"task/development.md":        "732761b9e5217fc0b0f9cc04d8578417194c272969b92063cbfd18740595aa84",
+	"task/development.md":        "88dcb8cf431f4caa51ea98813baeb6c809517c75ad8151450e485fd316b96394",
 }
 
 // stripProductCriticalPathGuardParagraph removes the guard invocation's

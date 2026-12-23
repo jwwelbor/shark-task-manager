@@ -209,7 +209,11 @@ func (s *EpicService) CompleteEpic(ctx context.Context, epicKey string, force bo
 		return incompleteEpicCompleteResult(epic, features, stats, completedCount), nil
 	}
 
-	// Force-complete child features and tasks in one repository-owned transaction.
+	if err := s.requireEpicCompletionRoutes(epic, features, force); err != nil {
+		return nil, err
+	}
+
+	// Complete child features and tasks in one repository-owned transaction.
 	affectedTaskKeys, newCompletedCount := affectedEpicTasks(stats.allTasks, completedCount)
 	if err := s.persistEpicCompletion(ctx, epic, features, epicKey, len(affectedTaskKeys) > 0); err != nil {
 		return nil, err

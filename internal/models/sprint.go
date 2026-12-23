@@ -57,6 +57,11 @@ type SprintAssignment struct {
 	AssignedAt  time.Time  `json:"assigned_at" db:"assigned_at"`
 	RemovedAt   *time.Time `json:"removed_at,omitempty" db:"removed_at"`
 	SprintOrder *int       `json:"sprint_order,omitempty" db:"sprint_order"` // nullable; nil = unordered
+
+	// Key and Title identify the assigned entity. Only the reorder queue fills
+	// them; they are not columns of sprint_assignments.
+	Key   string `json:"key,omitempty" db:"-"`
+	Title string `json:"title,omitempty" db:"-"`
 }
 
 // SprintCapacity records how many story points an agent type can deliver in

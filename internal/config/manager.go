@@ -60,6 +60,7 @@ func populateTopLevelFields(config *Config, rawData map[string]interface{}) {
 	config.ColorEnabled = rawBoolPtr(rawData, "color_enabled")
 	config.JSONOutput = rawBoolPtr(rawData, "json_output")
 	rawBoolInto(rawData, "require_rejection_reason", &config.RequireRejectionReason)
+	config.InteractiveMode = rawBoolPtr(rawData, "interactive_mode")
 	config.Backups = rawBoolPtr(rawData, "backups")
 	rawIntInto(rawData, "backup_files", &config.BackupFiles)
 	config.TemplateDirectory = rawNonEmptyStringPtr(rawData, "template_directory")

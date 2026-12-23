@@ -389,6 +389,8 @@ Mark all tasks in a feature as completed.
 
 Without `--force`, the command fails if any tasks are not already completed. With `--force`, all tasks are completed regardless of their current status.
 
+Without `--force`, the command also fails when the feature has no tasks and its current step cannot reach `completed` directly. This keeps `complete` from skipping review and approval steps. Advance through the workflow with `shark status advance <feature-key>`, or use `--force` to override.
+
 **Usage:**
 
 ```bash

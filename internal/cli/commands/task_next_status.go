@@ -3,6 +3,7 @@ package commands
 import (
 	"bufio"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -189,7 +190,7 @@ func runTaskNextStatus(cmd *cobra.Command, args []string) error {
 		return run.preview()
 	case flags.status != "":
 		return run.direct()
-	case !taskInteractiveMode():
+	case len(info.AvailableTransitions) == 1, !taskInteractiveMode():
 		return run.auto()
 	default:
 		return run.interactive()
@@ -236,16 +237,17 @@ func (r *taskNextRun) direct() error {
 	return r.transition(targetStatus)
 }
 
-// taskInteractiveMode loads the config to check the interactive mode setting.
+// taskInteractiveMode reports whether the project config turns prompts on. A
+// config that cannot be read keeps the automatic path, with a warning.
 func taskInteractiveMode() bool {
-	projectRoot, _ := cli.FindProjectRoot()
-	if projectRoot == "" {
-		projectRoot = "."
+	configPath, err := cli.GetConfigPath()
+	if err != nil {
+		return false
 	}
-	cfgManager := config.NewManager(projectRoot)
-	cfg, cfgErr := cfgManager.Load()
-	if cfgErr != nil {
-		cfg = &config.Config{}
+	cfg, err := config.NewManager(configPath).Load()
+	if err != nil {
+		slog.Warn("could not read interactive_mode; selecting automatically", "config", configPath, "error", err)
+		return false
 	}
 	return cfg.IsInteractiveModeEnabled()
 }

@@ -147,7 +147,7 @@ func runSprintReorder(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Printf("Moved %s in %s.\n\n", entityKey, sprintKey)
 	}
-	printReorderQueue(sprintKey, topN)
+	printReorderQueue(topN)
 	return nil
 }
 
@@ -202,19 +202,22 @@ func parsePositionArg(s string) (int, error) {
 
 // printReorderQueue prints the abbreviated pull queue after a reorder (spec §3.5).
 // Columns: # | KEY | TITLE (top-8 items).
-func printReorderQueue(sprintKey string, items []*models.SprintAssignment) {
+func printReorderQueue(items []*models.SprintAssignment) {
 	if len(items) == 0 {
 		return
 	}
-	fmt.Printf("  %-4s %-20s\n", "#", "KEY")
-	fmt.Printf("  %-4s %-20s\n", strings.Repeat("-", 4), strings.Repeat("-", 20))
+	fmt.Printf("  %-4s %-20s %s\n", "#", "KEY", "TITLE")
+	fmt.Printf("  %-4s %-20s %s\n", strings.Repeat("-", 4), strings.Repeat("-", 20), strings.Repeat("-", 40))
 	for _, item := range items {
 		posStr := "~"
 		if item.SprintOrder != nil {
 			posStr = fmt.Sprintf("%d", *item.SprintOrder)
 		}
-		// entity_type+entity_id are available on the assignment; use a placeholder key display.
-		fmt.Printf("  %-4s %-20s\n", posStr, sprintKey)
+		key := item.Key
+		if key == "" {
+			key = fmt.Sprintf("%s #%d", item.EntityType, item.EntityID)
+		}
+		fmt.Printf("  %-4s %-20s %s\n", posStr, key, item.Title)
 	}
 }
 

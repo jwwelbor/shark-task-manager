@@ -2114,7 +2114,7 @@ func (s *SprintService) ReorderAssignment( //nolint:gocyclo,funlen // coding-sta
 		// Non-fatal: return the moved assignment without top-N
 		updatedOrdered = nil
 	}
-	topN := topNAssignments(updatedOrdered, 8)
+	topN := s.nameAssignments(ctx, sprintEntity.ID, topNAssignments(updatedOrdered, 8))
 
 	return assignment, topN, nil
 }

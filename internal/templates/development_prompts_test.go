@@ -50,8 +50,8 @@ var developmentPrompts = []developmentPrompt{
 		summaryLead: taskSummaryLead,
 		exitGateItems: append([]string{
 			// Pre-existing items that must remain.
-			"All test cases from feature test-plan.md",
-			"Each test names its TC-ID and calls its Caller-Path Contract entrypoint",
+			"All test cases for this task (from READ step 3) pass",
+			"Each test names its test case or AC ID and calls its Caller-Path Contract entrypoint from test-plan.md",
 			"Quality gate passes",
 			// REQ-F-017 (a), (c) and (d); (b) is limitExitGateItem.
 			"for each AC ID",
@@ -104,7 +104,7 @@ const (
 	tddProcessMarker      = "TDD PROCESS:"
 	genericDefaultLabel   = "generic default — not declared in local standards"
 	completionSummaryLine = "`ACs verified: <ids>; red-first: <n>/<m>; commit: <sha>`"
-	taskScopeExitGateItem = "`## Scope` \"Files to modify\""
+	taskScopeExitGateItem = "`## Scope` \"Files to modify\" and \"Files to create\" lists"
 	// retiredLimitWording is the round-1 gate that the edited-code rule replaced.
 	retiredLimitWording = "Every new or changed function and file"
 )
