@@ -103,7 +103,7 @@ func TestCompleteEpic_CustomWorkflow_ForcedWithAlias(t *testing.T) {
 	tWork, err := fx.taskRepo.GetByKey(ctx, tasks[1].Key)
 	require.NoError(t, err)
 	assert.Equal(t, models.TaskStatus("shipped"), tWork.Status)
-	assert.NotNil(t, tWork.CompletedAt)
+	assert.True(t, tWork.CompletedAt.Valid)
 	workHistory, err := fx.historyRepo.ListByEntity(ctx, models.EntityTypeTask, tWork.ID)
 	require.NoError(t, err)
 	require.Len(t, workHistory, 1)
@@ -140,7 +140,7 @@ func TestCompleteEpic_CustomWorkflow_NonForcedWithReview(t *testing.T) {
 	tReview, err := fx.taskRepo.GetByKey(ctx, tasks[1].Key)
 	require.NoError(t, err)
 	assert.Equal(t, models.TaskStatus("shipped"), tReview.Status)
-	assert.NotNil(t, tReview.CompletedAt)
+	assert.True(t, tReview.CompletedAt.Valid)
 
 	updatedFeat, err := fx.featureRepo.GetByKey(ctx, feat.Key)
 	require.NoError(t, err)

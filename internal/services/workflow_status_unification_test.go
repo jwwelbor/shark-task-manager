@@ -153,7 +153,7 @@ func testUnificationTerminalAliasProgressAndComplete(t *testing.T) {
 	t2, err := taskRepo.GetByKey(ctx, "T-E30-F01-002")
 	require.NoError(t, err)
 	assert.Equal(t, models.TaskStatus("shipped"), t2.Status)
-	assert.NotNil(t, t2.CompletedAt)
+	assert.True(t, t2.CompletedAt.Valid)
 	updatedFeat, err := featureRepo.GetByKey(ctx, "E30-F01")
 	require.NoError(t, err)
 	assert.Equal(t, models.FeatureStatus("in_flight"), updatedFeat.Status)
