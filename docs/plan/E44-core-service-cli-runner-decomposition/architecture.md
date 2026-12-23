@@ -233,7 +233,7 @@ flowchart TB
 - **No database schema changes:** `E44` executes zero schema migrations and consumes `E43`'s Schema `v37` (`CurrentSchemaVersion = 37`), `entity_history`, `dbinit.LoadDatabaseConfig`, and `repoerr` contracts as delivered under `X-15` (PR #343 & PR #345).
 - **Intra-epic wiring (`E44-interaction-map.md`, all `live`):**
   - `I-01` (`E44-F01` → `E44-F02`, `E44-F03`): typed `*cli.ExitError`, post-init timeouts, `atomic.Pointer[T]` singletons, `helpers.go` (`DetectEntityType`), `cmd/server`/`wire.go` single config load (§3.1).
-  - `I-02` (`E44-F01` → `E44-F04`): typed CLI exit-code propagation & singleton lifecycle (§3.1) consumed by `shark validate` and `run_leases.go` pre-claim preflight (§3.4).
+  - `I-02` (`E44-F01` → `E44-F04`): typed CLI exit-code propagation & singleton lifecycle (§3.1) consumed by `shark admin validate-data` and `run_leases.go` pre-claim preflight (§3.4).
   - `I-03` (`E44-F02` → `E44-F03`): decomposed `sprint_*.go` / `viewer_*.go` files and shared `file_scope_policy.go` seams (§3.2).
   - `I-04` (`E44-F03` → `E44-F04`): widened `KeyService.Parse` (incl. `gatepersist` rejecting `idea`) and `PlanHierarchyService.DescribeDispatchableChildren` in `shark run` (§3.3).
 - **Cross-epic integrations (`E44-cross-epic-map.md`, `docs/product/cross-epic-integration-map.md`):**
