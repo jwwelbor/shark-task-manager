@@ -36,7 +36,6 @@ type wireDeps struct {
 	epicRepo     *repository.EpicRepository
 	techDebtRepo *techdebtrepo.TechDebtRepository
 	noteRepo     *repository.EntityNoteRepository
-	historyRepo  *repository.TaskHistoryRepository //nolint:staticcheck // Deprecated: will migrate to EntityHistoryRepository
 
 	creatorSvc     *taskcreation.Creator
 	entitySvc      *services.EntityService
@@ -74,7 +73,7 @@ func (d *wireDeps) initRepositories() {
 	d.epicRepo = repository.NewEpicRepository(d.db)
 	d.techDebtRepo = techdebtrepo.NewTechDebtRepository(d.db)
 	d.noteRepo = repository.NewEntityNoteRepository(d.db)
-	d.historyRepo = repository.NewTaskHistoryRepository(d.db) //nolint:staticcheck // Deprecated: will migrate to EntityHistoryRepository
+	d.entityHistoryRepo = repository.NewEntityHistoryRepository(d.db)
 }
 
 // initCreator constructs the taskcreation.Creator for task file creation.
@@ -82,7 +81,7 @@ func (d *wireDeps) initCreator() {
 	keygen := taskcreation.NewKeyGenerator(d.taskRepo, d.featureRepo)
 	validator := taskcreation.NewValidator(d.epicRepo, d.featureRepo, d.taskRepo)
 	renderer := templates.NewRenderer(templates.NewLoader("")) // use embedded templates
-	d.creatorSvc = taskcreation.NewCreator(d.db, keygen, validator, renderer, d.taskRepo, d.historyRepo, d.epicRepo, d.featureRepo, d.projectRoot, d.workflowSvc)
+	d.creatorSvc = taskcreation.NewCreator(d.db, keygen, validator, renderer, d.taskRepo, d.entityHistoryRepo, d.epicRepo, d.featureRepo, d.projectRoot, d.workflowSvc)
 }
 
 // initEntityCore constructs EntityService and EntityRegistry (shared infrastructure).
@@ -107,7 +106,6 @@ func (d *wireDeps) initEntityCore() {
 // fallback disables enforcement if config load fails), the search repository
 // and the aggregate mutation coordinator.
 func (d *wireDeps) initHistoryTagsSearch() {
-	d.entityHistoryRepo = repository.NewEntityHistoryRepository(d.db)
 	d.entitySvc.SetHistoryRepo(d.entityHistoryRepo)
 	var advGuard config.AdvanceGuardConfig
 	if d.cfg != nil {

@@ -20,87 +20,80 @@ func newCompletionTestService(t *testing.T, configJSON string) *Service {
 	return NewService(tmpDir).ForLevel(LevelFeature)
 }
 
-func completionWorkflowCases() []struct {
+type completionWorkflowCase struct {
 	name            string
 	cfg             string
 	wantCanonical   string
 	wantAmbiguous   bool
 	wantNoCandidate bool
 	checks          map[string]bool
-} {
-	return []struct {
-		name            string
-		cfg             string
-		wantCanonical   string
-		wantAmbiguous   bool
-		wantNoCandidate bool
-		checks          map[string]bool
-	}{
-		{
-			name: "route_based_primary_archive_terminal",
-			cfg: `{"feature_workflow":{"start":"draft","steps":{
-				"draft":{"phase":"planning","outcomes":{"pass":"shipped"}},
-				"shipped":{"phase":"done","action":"archive","primary":true,"terminal":true},
-				"cancelled":{"phase":"done","terminal":true,"exclude_from_progress":true}
-			}}}`,
-			wantCanonical: "shipped",
-			checks:        map[string]bool{"shipped": true, " SHIPPED ": true, "cancelled": false, "": false, "   ": false},
-		},
-		{
-			name: "route_based_ambiguous_archive_terminals",
-			cfg: `{"feature_workflow":{"start":"draft","steps":{
-				"draft":{"phase":"planning","outcomes":{"pass":"done_a"}},
-				"done_a":{"phase":"done","action":"archive","terminal":true},
-				"done_b":{"phase":"done","action":"archive","terminal":true}
-			}}}`,
-			wantAmbiguous: true,
-			checks:        map[string]bool{"done_a": false},
-		},
-		{
-			name: "legacy_excludes_cancelled_picks_completed",
-			cfg: `{"feature_workflow":{
-				"status_flow_version":"1.0",
-				"status_flow":{"draft":["completed","cancelled"],"completed":[],"cancelled":[]},
-				"status_metadata":{
-					"draft":{"phase":"planning"},
-					"completed":{"phase":"done"},
-					"cancelled":{"phase":"done","exclude_from_progress":true}
-				},
-				"special_statuses":{"_start_":["draft"],"_complete_":["cancelled","completed"]}
-			}}`,
-			wantCanonical: "completed",
-			checks:        map[string]bool{"completed": true, "Completed": true, "cancelled": false},
-		},
-		{
-			name: "legacy_declaration_order_when_none_excluded",
-			cfg: `{"feature_workflow":{
-				"status_flow_version":"1.0",
-				"status_flow":{"draft":["completed","archived"],"completed":[],"archived":[]},
-				"status_metadata":{
-					"draft":{"phase":"planning"},
-					"completed":{"phase":"done"},
-					"archived":{"phase":"done"}
-				},
-				"special_statuses":{"_start_":["draft"],"_complete_":["completed","archived"]}
-			}}`,
-			wantCanonical: "completed",
-			checks:        map[string]bool{"completed": true, "archived": false},
-		},
-		{
-			name: "legacy_no_complete_returns_no_candidate",
-			cfg: `{"feature_workflow":{
-				"status_flow_version":"1.0",
-				"status_flow":{"draft":["active"],"active":[]},
-				"special_statuses":{"_start_":["draft"],"_complete_":[]}
-			}}`,
-			wantNoCandidate: true,
-			checks:          map[string]bool{"completed": false},
-		},
-	}
+}
+
+var completionWorkflowCases = []completionWorkflowCase{
+	{
+		name: "route_based_primary_archive_terminal",
+		cfg: `{"feature_workflow":{"start":"draft","steps":{
+			"draft":{"phase":"planning","outcomes":{"pass":"shipped"}},
+			"shipped":{"phase":"done","action":"archive","primary":true,"terminal":true},
+			"cancelled":{"phase":"done","terminal":true,"exclude_from_progress":true}
+		}}}`,
+		wantCanonical: "shipped",
+		checks:        map[string]bool{"shipped": true, " SHIPPED ": true, "cancelled": false, "": false, "   ": false},
+	},
+	{
+		name: "route_based_ambiguous_archive_terminals",
+		cfg: `{"feature_workflow":{"start":"draft","steps":{
+			"draft":{"phase":"planning","outcomes":{"pass":"done_a"}},
+			"done_a":{"phase":"done","action":"archive","terminal":true},
+			"done_b":{"phase":"done","action":"archive","terminal":true}
+		}}}`,
+		wantAmbiguous: true,
+		checks:        map[string]bool{"done_a": false},
+	},
+	{
+		name: "legacy_excludes_cancelled_picks_completed",
+		cfg: `{"feature_workflow":{
+			"status_flow_version":"1.0",
+			"status_flow":{"draft":["completed","cancelled"],"completed":[],"cancelled":[]},
+			"status_metadata":{
+				"draft":{"phase":"planning"},
+				"completed":{"phase":"done"},
+				"cancelled":{"phase":"done","exclude_from_progress":true}
+			},
+			"special_statuses":{"_start_":["draft"],"_complete_":["cancelled","completed"]}
+		}}`,
+		wantCanonical: "completed",
+		checks:        map[string]bool{"completed": true, "Completed": true, "cancelled": false},
+	},
+	{
+		name: "legacy_declaration_order_when_none_excluded",
+		cfg: `{"feature_workflow":{
+			"status_flow_version":"1.0",
+			"status_flow":{"draft":["completed","archived"],"completed":[],"archived":[]},
+			"status_metadata":{
+				"draft":{"phase":"planning"},
+				"completed":{"phase":"done"},
+				"archived":{"phase":"done"}
+			},
+			"special_statuses":{"_start_":["draft"],"_complete_":["completed","archived"]}
+		}}`,
+		wantCanonical: "completed",
+		checks:        map[string]bool{"completed": true, "archived": false},
+	},
+	{
+		name: "legacy_no_complete_returns_no_candidate",
+		cfg: `{"feature_workflow":{
+			"status_flow_version":"1.0",
+			"status_flow":{"draft":["active"],"active":[]},
+			"special_statuses":{"_start_":["draft"],"_complete_":[]}
+		}}`,
+		wantNoCandidate: true,
+		checks:          map[string]bool{"completed": false},
+	},
 }
 
 func TestCompletionTerminalStatus_DecisionTable(t *testing.T) {
-	for _, tc := range completionWorkflowCases() {
+	for _, tc := range completionWorkflowCases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := newCompletionTestService(t, tc.cfg)
 			assertCompletionCase(t, svc, tc.wantCanonical, tc.wantAmbiguous, tc.wantNoCandidate, tc.checks)

@@ -39,7 +39,7 @@ func TestTaskCreation_EndToEnd(t *testing.T) {
 	taskRepo := repository.NewTaskRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	epicRepo := repository.NewEpicRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 
 	keygen := NewKeyGenerator(taskRepo, featureRepo)
 	validator := NewValidator(epicRepo, featureRepo, taskRepo)
@@ -88,7 +88,7 @@ func TestTaskCreation_WithDependencies(t *testing.T) {
 	taskRepo := repository.NewTaskRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	epicRepo := repository.NewEpicRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 
 	keygen := NewKeyGenerator(taskRepo, featureRepo)
 	validator := NewValidator(epicRepo, featureRepo, taskRepo)
@@ -127,7 +127,7 @@ func TestTaskCreation_SequentialKeys(t *testing.T) {
 	taskRepo := repository.NewTaskRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	epicRepo := repository.NewEpicRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 
 	keygen := NewKeyGenerator(taskRepo, featureRepo)
 	validator := NewValidator(epicRepo, featureRepo, taskRepo)
@@ -164,7 +164,7 @@ func TestTaskCreation_AllAgentTypes(t *testing.T) {
 	taskRepo := repository.NewTaskRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	epicRepo := repository.NewEpicRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 
 	keygen := NewKeyGenerator(taskRepo, featureRepo)
 	validator := NewValidator(epicRepo, featureRepo, taskRepo)
@@ -202,7 +202,7 @@ func TestTaskCreation_ValidationErrors(t *testing.T) {
 	taskRepo := repository.NewTaskRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	epicRepo := repository.NewEpicRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 
 	keygen := NewKeyGenerator(taskRepo, featureRepo)
 	validator := NewValidator(epicRepo, featureRepo, taskRepo)
@@ -306,7 +306,7 @@ func TestTaskCreation_FileGeneration(t *testing.T) {
 	taskRepo := repository.NewTaskRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	epicRepo := repository.NewEpicRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 
 	keygen := NewKeyGenerator(taskRepo, featureRepo)
 	validator := NewValidator(epicRepo, featureRepo, taskRepo)
@@ -346,7 +346,7 @@ func TestTaskCreation_HistoryRecord(t *testing.T) {
 	taskRepo := repository.NewTaskRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	epicRepo := repository.NewEpicRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 
 	keygen := NewKeyGenerator(taskRepo, featureRepo)
 	validator := NewValidator(epicRepo, featureRepo, taskRepo)
@@ -367,9 +367,9 @@ func TestTaskCreation_HistoryRecord(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify history record was created
-	history, err := historyRepo.ListByTask(context.Background(), result.Task.ID)
+	history, err := historyRepo.ListByEntity(context.Background(), models.EntityTypeTask, result.Task.ID)
 	require.NoError(t, err)
 	assert.Len(t, history, 1)
-	assert.Nil(t, history[0].OldStatus)
-	assert.Equal(t, "draft", history[0].NewStatus)
+	assert.Nil(t, history[0].FromStatus)
+	assert.Equal(t, "draft", history[0].ToStatus)
 }

@@ -41,10 +41,11 @@ func buildTaskServiceDeps() taskServiceDeps {
 	historyRepo := repository.NewTaskHistoryRepository(db) //nolint:staticcheck // Deprecated: will migrate to EntityHistoryRepository
 	epicRepo := repository.NewEpicRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
+	entityHistoryRepo := repository.NewEntityHistoryRepository(db)
 	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
 	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)
 	renderer := templates.NewRenderer(templates.NewLoader(""))
-	creatorSvc := taskcreation.NewCreator(db, keygen, validator, renderer, taskRepo, historyRepo, epicRepo, featureRepo, projectRoot, workflowSvc)
+	creatorSvc := taskcreation.NewCreator(db, keygen, validator, renderer, taskRepo, entityHistoryRepo, epicRepo, featureRepo, projectRoot, workflowSvc)
 
 	return taskServiceDeps{
 		db:          db,

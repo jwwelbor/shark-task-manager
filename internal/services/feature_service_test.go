@@ -511,21 +511,6 @@ func newTestFeatureWorkflowServiceWithCascade(t *testing.T) *workflow.Service {
 	return workflow.NewService(tmpDir)
 }
 
-func newTestFeatureWorkflowServiceWithConfig(t *testing.T, configContent string) *workflow.Service {
-	t.Helper()
-
-	config.ClearWorkflowCache()
-
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, ".sharkconfig.json")
-	if err := os.WriteFile(configPath, []byte(configContent), 0o644); err != nil {
-		t.Fatalf("failed to write test config: %v", err)
-	}
-
-	t.Cleanup(config.ClearWorkflowCache)
-	return workflow.NewService(tmpDir)
-}
-
 func TestFeatureService_TransitionStatus_WithAction(t *testing.T) {
 	var updatedFeature *models.Feature
 	repo := &mockFeatureRepo{

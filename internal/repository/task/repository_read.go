@@ -321,3 +321,30 @@ func (r *TaskRepository) GetMaxSequenceForFeature(ctx context.Context, featureKe
 
 	return maxSequence, nil
 }
+
+// MaxKeyByPrefixTx returns the lexicographically highest task key matching prefix
+// inside tx, or ("", nil) when no matching rows exist.
+// Database errors are wrapped with repoerr.ErrDatabaseFailure.
+func (r *TaskRepository) MaxKeyByPrefixTx(ctx context.Context, tx *sql.Tx, prefix string) (string, error) {
+	if tx == nil {
+		return "", fmt.Errorf("max task key by prefix: transaction is required")
+	}
+	query := `
+		SELECT key FROM tasks
+		WHERE key LIKE ?
+		ORDER BY key DESC
+		LIMIT 1
+	`
+	var maxKey sql.NullString
+	err := tx.QueryRowContext(ctx, query, prefix+"%").Scan(&maxKey)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("query max task key for prefix %q: %w: %w", prefix, repoerr.ErrDatabaseFailure, err)
+	}
+	if !maxKey.Valid {
+		return "", nil
+	}
+	return maxKey.String, nil
+}

@@ -2588,7 +2588,7 @@ func setupCreatorSvcForTaskTest(t *testing.T, epicKey, featureKey string) (*Task
 	taskRepo := repository.NewTaskRepository(repoDB)
 	featureRepo := repository.NewFeatureRepository(repoDB)
 	epicRepo := repository.NewEpicRepository(repoDB)
-	historyRepo := repository.NewTaskHistoryRepository(repoDB) //nolint:staticcheck // Required by taskcreation.Creator constructor
+	historyRepo := repository.NewEntityHistoryRepository(repoDB)
 	wfSvc := workflow.NewService(tempDir)
 	creator := taskcreation.NewCreator(repoDB, taskcreation.NewKeyGenerator(taskRepo, featureRepo),
 		taskcreation.NewValidator(epicRepo, featureRepo, taskRepo), templates.NewRenderer(templates.NewLoader("")),
@@ -2678,7 +2678,7 @@ func TestTaskService_CreateTask_CustomKey_RejectsForeignParentPrefix(t *testing.
 	taskRepo := repository.NewTaskRepository(repoDB)
 	featureRepo := repository.NewFeatureRepository(repoDB)
 	epicRepo := repository.NewEpicRepository(repoDB)
-	historyRepo := repository.NewTaskHistoryRepository(repoDB) //nolint:staticcheck // Required by taskcreation.Creator constructor
+	historyRepo := repository.NewEntityHistoryRepository(repoDB)
 
 	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
 	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)
@@ -2729,7 +2729,7 @@ func TestTaskService_CreateTask_CustomKey_AcceptsShortFormAndLowercase(t *testin
 	taskRepo := repository.NewTaskRepository(repoDB)
 	featureRepo := repository.NewFeatureRepository(repoDB)
 	epicRepo := repository.NewEpicRepository(repoDB)
-	historyRepo := repository.NewTaskHistoryRepository(repoDB) //nolint:staticcheck // Required by taskcreation.Creator constructor
+	historyRepo := repository.NewEntityHistoryRepository(repoDB)
 
 	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
 	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)

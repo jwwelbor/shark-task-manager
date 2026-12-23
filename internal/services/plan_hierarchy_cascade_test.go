@@ -95,77 +95,77 @@ func (s *cascadeSnapshotReaderStub) ReadDirectChildren(context.Context, string, 
 
 func TestPlanHierarchyService_DescribeDispatchableChildren(t *testing.T) {
 	wf := newWorkflowService(t, b029CustomWorkflowConfig)
-
-	t.Run("leaf_entities_short_circuit_before_snapshot_read", func(t *testing.T) {
-		reader := &cascadeSnapshotReaderStub{err: errors.New("must not be called")}
-		svc := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{})
-		for _, et := range []string{"task", "bug", "change", "tech_debt", "unknown"} {
-			state, err := svc.DescribeDispatchableChildren(context.Background(), et, "X")
-			require.NoError(t, err)
-			assert.Equal(t, services.CascadeChildrenState{}, state)
-		}
-		assert.Zero(t, reader.calls)
-	})
-
-	t.Run("feature_keeps_claimed_skips_terminal_and_unmet_deps", func(t *testing.T) {
-		reader := &cascadeSnapshotReaderStub{
-			snapshot: planhierarchyrepo.Snapshot{
-				ParentFound: true,
-				Children: []planhierarchyrepo.Child{
-					{Key: "E07-F01-001", Status: "todo", EntityType: models.EntityTypeTask, Claimed: true},
-					{Key: "E07-F01-002", Status: "shipped", EntityType: models.EntityTypeTask},
-					{Key: "E07-F01-003", Status: "todo", EntityType: models.EntityTypeTask,
-						Dependencies: []planhierarchyrepo.Dependency{{Key: "DEP-1", Status: "shipped"}}},
-					{Key: "E07-F01-004", Status: "todo", EntityType: models.EntityTypeTask,
-						Dependencies: []planhierarchyrepo.Dependency{{Key: "DEP-2", Status: "completed"}}},
-				},
-			},
-		}
-		svc := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{})
-		state, err := svc.DescribeDispatchableChildren(context.Background(), "feature", "E07-F01")
-		require.NoError(t, err)
-		assert.Equal(t, 4, state.TotalChildren)
-		assert.Equal(t, 3, state.NonTerminalChildren)
-		require.Len(t, state.Children, 2)
-		assert.Equal(t, "E07-F01-001", state.Children[0].Key)
-		assert.Equal(t, "E07-F01-003", state.Children[1].Key)
-	})
-
-	t.Run("epic_filters_terminal_and_preserves_order", func(t *testing.T) {
-		reader := &cascadeSnapshotReaderStub{
-			snapshot: planhierarchyrepo.Snapshot{
-				ParentFound: true,
-				Children: []planhierarchyrepo.Child{
-					{Key: "E07-F03", Status: "active", EntityType: models.EntityTypeFeature, Claimed: true},
-					{Key: "E07-F02", Status: "shipped", EntityType: models.EntityTypeFeature},
-					{Key: "E07-F01", Status: "draft", EntityType: models.EntityTypeFeature},
-				},
-			},
-		}
-		svc := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{})
-		state, err := svc.DescribeDispatchableChildren(context.Background(), "epic", "E07")
-		require.NoError(t, err)
-		assert.Equal(t, 3, state.TotalChildren)
-		assert.Equal(t, 2, state.NonTerminalChildren)
-		assert.Equal(t, []services.CascadeChild{
-			{Key: "E07-F03", EntityType: models.EntityTypeFeature},
-			{Key: "E07-F01", EntityType: models.EntityTypeFeature},
-		}, state.Children)
-	})
-
+	t.Run("leaf_entities_short_circuit_before_snapshot_read", func(t *testing.T) { assertLeafShortCircuit(t, wf) })
+	t.Run("feature_keeps_claimed_skips_terminal_and_unmet_deps", func(t *testing.T) { assertFeatureDispatchableChildren(t, wf) })
+	t.Run("epic_filters_terminal_and_preserves_order", func(t *testing.T) { assertEpicDispatchableChildren(t, wf) })
 	t.Run("missing_parent_returns_error", func(t *testing.T) {
 		reader := &cascadeSnapshotReaderStub{snapshot: planhierarchyrepo.Snapshot{ParentFound: false}}
-		svc := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{})
-		_, err := svc.DescribeDispatchableChildren(context.Background(), "epic", "E99")
+		_, err := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{}).DescribeDispatchableChildren(context.Background(), "epic", "E99")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "epic E99 not found")
 	})
-
 	t.Run("reader_error_is_wrapped", func(t *testing.T) {
 		sentinel := errors.New("boom")
 		reader := &cascadeSnapshotReaderStub{err: sentinel}
-		svc := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{})
-		_, err := svc.DescribeDispatchableChildren(context.Background(), "feature", "E07-F01")
+		_, err := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{}).DescribeDispatchableChildren(context.Background(), "feature", "E07-F01")
 		require.ErrorIs(t, err, sentinel)
 	})
+}
+
+func assertLeafShortCircuit(t *testing.T, wf *workflow.Service) {
+	t.Helper()
+	reader := &cascadeSnapshotReaderStub{err: errors.New("must not be called")}
+	svc := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{})
+	for _, et := range []string{"task", "bug", "change", "tech_debt", "unknown"} {
+		state, err := svc.DescribeDispatchableChildren(context.Background(), et, "X")
+		require.NoError(t, err)
+		assert.Equal(t, services.CascadeChildrenState{}, state)
+	}
+	assert.Zero(t, reader.calls)
+}
+
+func assertFeatureDispatchableChildren(t *testing.T, wf *workflow.Service) {
+	t.Helper()
+	reader := &cascadeSnapshotReaderStub{
+		snapshot: planhierarchyrepo.Snapshot{
+			ParentFound: true,
+			Children: []planhierarchyrepo.Child{
+				{Key: "E07-F01-001", Status: "todo", EntityType: models.EntityTypeTask, Claimed: true},
+				{Key: "E07-F01-002", Status: "shipped", EntityType: models.EntityTypeTask},
+				{Key: "E07-F01-003", Status: "todo", EntityType: models.EntityTypeTask,
+					Dependencies: []planhierarchyrepo.Dependency{{Key: "DEP-1", Status: "shipped"}}},
+				{Key: "E07-F01-004", Status: "todo", EntityType: models.EntityTypeTask,
+					Dependencies: []planhierarchyrepo.Dependency{{Key: "DEP-2", Status: "completed"}}},
+			},
+		},
+	}
+	state, err := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{}).DescribeDispatchableChildren(context.Background(), "feature", "E07-F01")
+	require.NoError(t, err)
+	assert.Equal(t, 4, state.TotalChildren)
+	assert.Equal(t, 3, state.NonTerminalChildren)
+	require.Len(t, state.Children, 2)
+	assert.Equal(t, "E07-F01-001", state.Children[0].Key)
+	assert.Equal(t, "E07-F01-003", state.Children[1].Key)
+}
+
+func assertEpicDispatchableChildren(t *testing.T, wf *workflow.Service) {
+	t.Helper()
+	reader := &cascadeSnapshotReaderStub{
+		snapshot: planhierarchyrepo.Snapshot{
+			ParentFound: true,
+			Children: []planhierarchyrepo.Child{
+				{Key: "E07-F03", Status: "active", EntityType: models.EntityTypeFeature, Claimed: true},
+				{Key: "E07-F02", Status: "shipped", EntityType: models.EntityTypeFeature},
+				{Key: "E07-F01", Status: "draft", EntityType: models.EntityTypeFeature},
+			},
+		},
+	}
+	state, err := services.NewPlanHierarchyService(reader, wf, nil, services.PlanHierarchyEdgeReaders{}).DescribeDispatchableChildren(context.Background(), "epic", "E07")
+	require.NoError(t, err)
+	assert.Equal(t, 3, state.TotalChildren)
+	assert.Equal(t, 2, state.NonTerminalChildren)
+	assert.Equal(t, []services.CascadeChild{
+		{Key: "E07-F03", EntityType: models.EntityTypeFeature},
+		{Key: "E07-F01", EntityType: models.EntityTypeFeature},
+	}, state.Children)
 }

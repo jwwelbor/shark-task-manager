@@ -8,17 +8,27 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
+
+type keygenTaskRepository interface {
+	ListByKeyPrefix(ctx context.Context, prefix string) ([]*models.Task, error)
+	ListByFeature(ctx context.Context, featureID int64) ([]*models.Task, error)
+	MaxKeyByPrefixTx(ctx context.Context, tx *sql.Tx, prefix string) (string, error)
+}
+
+type keygenFeatureRepository interface {
+	GetByKey(ctx context.Context, key string) (*models.Feature, error)
+}
 
 // KeyGenerator handles automatic task key generation
 type KeyGenerator struct {
-	taskRepo    *repository.TaskRepository
-	featureRepo *repository.FeatureRepository
+	taskRepo    keygenTaskRepository
+	featureRepo keygenFeatureRepository
 }
 
 // NewKeyGenerator creates a new KeyGenerator
-func NewKeyGenerator(taskRepo *repository.TaskRepository, featureRepo *repository.FeatureRepository) *KeyGenerator {
+func NewKeyGenerator(taskRepo keygenTaskRepository, featureRepo keygenFeatureRepository) *KeyGenerator {
 	return &KeyGenerator{
 		taskRepo:    taskRepo,
 		featureRepo: featureRepo,
@@ -98,23 +108,15 @@ func (kg *KeyGenerator) GenerateTaskKeyWithTx(ctx context.Context, tx *sql.Tx, e
 	// Query max key globally for this key prefix to avoid collisions with
 	// keys from prior features that were assigned the same T-EXX-FXX prefix
 	// (e.g., cancelled features that reused the same epic/feature number).
-	query := `
-		SELECT key FROM tasks
-		WHERE key LIKE ?
-		ORDER BY key DESC
-		LIMIT 1
-	`
-
-	var maxKey sql.NullString
-	err := tx.QueryRowContext(ctx, query, keyPrefix+"%").Scan(&maxKey)
-	if err != nil && err != sql.ErrNoRows {
+	maxKey, err := kg.taskRepo.MaxKeyByPrefixTx(ctx, tx, keyPrefix)
+	if err != nil {
 		return "", fmt.Errorf("failed to query max task key: %w", err)
 	}
 
 	// Extract number from max key
 	maxNumber := 0
-	if maxKey.Valid {
-		num := extractNumberFromKey(maxKey.String)
+	if maxKey != "" {
+		num := extractNumberFromKey(maxKey)
 		if num > 0 {
 			maxNumber = num
 		}

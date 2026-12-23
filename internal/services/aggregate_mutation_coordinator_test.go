@@ -105,8 +105,16 @@ func TestAggregateMutationCoordinator_ResolveReopenTargetTx_EmptyTerminalSetGuar
 	})
 }
 
-func TestAggregateMutationCoordinator_CreateTaskAndFeatureReopenAncestors(t *testing.T) {
-	ctx := context.Background()
+type coordinatorCreateFixture struct {
+	epicID      int64
+	epicRepo    *repository.EpicRepository
+	featureRepo *repository.FeatureRepository
+	taskSvc     *TaskService
+	featureSvc  *FeatureService
+}
+
+func setupCoordinatorCreateFixture(t *testing.T, ctx context.Context) coordinatorCreateFixture {
+	t.Helper()
 	tmpDir := t.TempDir()
 	sqlDB, repoDB := newCoordinatorTestDB(t, filepath.Join(tmpDir, "test.db"))
 
@@ -114,7 +122,6 @@ func TestAggregateMutationCoordinator_CreateTaskAndFeatureReopenAncestors(t *tes
 	require.NoError(t, err)
 	epicID, err := res.LastInsertId()
 	require.NoError(t, err)
-
 	_, err = sqlDB.ExecContext(ctx, `INSERT INTO features (key, title, status, epic_id, file_path) VALUES ('E01-F01', 'Feature', 'completed', ?, 'docs/plan/E01/E01-F01/feature.md')`, epicID)
 	require.NoError(t, err)
 
@@ -123,47 +130,46 @@ func TestAggregateMutationCoordinator_CreateTaskAndFeatureReopenAncestors(t *tes
 	epicRepo := repository.NewEpicRepository(repoDB)
 	featureRepo := repository.NewFeatureRepository(repoDB)
 	taskRepo := repository.NewTaskRepository(repoDB)
-	historyRepo := repository.NewTaskHistoryRepository(repoDB) //nolint:staticcheck // updated in Part 3
+	historyRepo := repository.NewEntityHistoryRepository(repoDB)
 
 	entitySvc := NewEntityService(wfSvc)
-	entitySvc.SetHistoryRepo(repository.NewEntityHistoryRepository(repoDB))
-
-	keygen := taskcreation.NewKeyGenerator(taskRepo, featureRepo)
-	validator := taskcreation.NewValidator(epicRepo, featureRepo, taskRepo)
-	creator := taskcreation.NewCreator(repoDB, keygen, validator, templates.NewRenderer(templates.NewLoader("")), taskRepo, historyRepo, epicRepo, featureRepo, tmpDir, wfSvc)
+	entitySvc.SetHistoryRepo(historyRepo)
+	creator := taskcreation.NewCreator(repoDB, taskcreation.NewKeyGenerator(taskRepo, featureRepo),
+		taskcreation.NewValidator(epicRepo, featureRepo, taskRepo), templates.NewRenderer(templates.NewLoader("")),
+		taskRepo, historyRepo, epicRepo, featureRepo, tmpDir, wfSvc)
 
 	taskSvc := NewTaskService(taskRepo, entitySvc, creator)
 	taskSvc.SetAggregateMutationCoordinator(coordinator)
+	featureSvc := NewFeatureService(featureRepo, entitySvc, NewFeatureRepositoryAdapter(featureRepo), taskRepo, epicRepo)
+	featureSvc.SetAggregateMutationCoordinator(coordinator)
+	return coordinatorCreateFixture{epicID: epicID, epicRepo: epicRepo, featureRepo: featureRepo, taskSvc: taskSvc, featureSvc: featureSvc}
+}
 
-	task, _, err := taskSvc.CreateTask(ctx, CreateTaskInput{
-		EpicKey:    "E01",
-		FeatureKey: "F01",
-		Title:      "Reopen ancestors via coordinator",
-		AgentType:  "developer",
+func TestAggregateMutationCoordinator_CreateTaskAndFeatureReopenAncestors(t *testing.T) {
+	ctx := context.Background()
+	fx := setupCoordinatorCreateFixture(t, ctx)
+
+	task, _, err := fx.taskSvc.CreateTask(ctx, CreateTaskInput{
+		EpicKey: "E01", FeatureKey: "F01", Title: "Reopen ancestors via coordinator", AgentType: "developer",
 	})
 	require.NoError(t, err)
 	require.NotNil(t, task)
 
-	feature, err := featureRepo.GetByKey(ctx, "E01-F01")
+	feature, err := fx.featureRepo.GetByKey(ctx, "E01-F01")
 	require.NoError(t, err)
 	assert.Equal(t, models.FeatureStatus("active"), feature.Status)
-
-	epic, err := epicRepo.GetByKey(ctx, "E01")
+	epic, err := fx.epicRepo.GetByKey(ctx, "E01")
 	require.NoError(t, err)
 	assert.Equal(t, models.EpicStatus("active"), epic.Status)
 
-	featureSvc := NewFeatureService(featureRepo, entitySvc, NewFeatureRepositoryAdapter(featureRepo), taskRepo, epicRepo)
-	featureSvc.SetAggregateMutationCoordinator(coordinator)
-	require.NoError(t, epicRepo.UpdateStatus(ctx, epicID, models.EpicStatus("completed")))
-
-	createdFeature, err := featureSvc.CreateFeature(ctx, CreateFeatureInput{
-		EpicKey: "E01",
-		Title:   "Reopen epic via coordinator",
+	require.NoError(t, fx.epicRepo.UpdateStatus(ctx, fx.epicID, models.EpicStatus("completed")))
+	createdFeature, err := fx.featureSvc.CreateFeature(ctx, CreateFeatureInput{
+		EpicKey: "E01", Title: "Reopen epic via coordinator",
 	})
 	require.NoError(t, err)
 	require.NotNil(t, createdFeature)
 
-	epic, err = epicRepo.GetByKey(ctx, "E01")
+	epic, err = fx.epicRepo.GetByKey(ctx, "E01")
 	require.NoError(t, err)
 	assert.Equal(t, models.EpicStatus("active"), epic.Status)
 }
