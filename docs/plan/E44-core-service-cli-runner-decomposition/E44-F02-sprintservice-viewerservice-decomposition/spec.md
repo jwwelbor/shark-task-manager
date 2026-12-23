@@ -36,8 +36,8 @@ Incremental over [epic.md](../epic.md) §2 #2/#5, §6 `UAT-02`/`UAT-05`, and [ua
   7. `sprint_reorder.go` (~395 LOC): `CountNullSprintOrder`, decomposed `ReorderAssignment` + helpers, `orderedWithoutTarget`, `buildReorderClearOps`, `buildRenumberOps`, `topNAssignments`, plus external-dependency lookup helpers (`buildAssignedKeys`, `parseAssignmentDependsOn`, `computeExternalDependencyTerminalStatus`, `collectExternalDepKeys`, `batchLookupExternalTasks`, `externalDepBatchSize`).
   8. `sprint_bulk_add.go` (~320 LOC): `BulkAddInput`, `BulkAddResult`, decomposed `BulkAddToSprint` + candidate/admission/order-repair/attribution/warning helpers, `GetCarryoverBehavior`, `bulkMin`.
   9. `sprint_goal_review.go` (~365 LOC): `ArchiveSprint`, `CarryoverMode`, `SprintCloseResult`, `SubmitSprintGoalReviewInput`, `validateGoalReviewInput`, `SubmitSprintGoalReview`, decomposed `CloseSprintWithCarryover` + helpers (keeping `GetLatestGoalReviewTx`), `recordSprintCloseTx`, `resolveCarryoverMode`.
-  10. `sprint_capacity.go` (~345 LOC): `CapacityRow`, `SetSprintCapacityInput`, `SetSprintCapacity`, `GetSprintCapacity`, `SprintPlanView`, `PlanSprint` + loaders/admission helpers, `buildCapacityRows`, `aggregateCapacityTotals`, `collectSizedAnomalies`.
-  11. `sprint_readiness.go` (~420 LOC): `ReadinessFactor`, `SprintReadiness`, `GetSprintReadiness`, `applyReadinessAdmission`, the 6 factor calculators, `computeReadinessFromData`.
+  10. `sprint_capacity.go` (~345 LOC): `CapacityRow`, `SetSprintCapacityInput`, `SetSprintCapacity`, `GetSprintCapacity`, `SprintPlanView`, `PlanSprint` + loaders/admission helpers, `buildCapacityRows`, `aggregateCapacityTotals`, `collectSizedAnomalies` (headroom: may also hold `computeReadinessFromData` if `sprint_readiness.go` approaches `450` LOC).
+  11. `sprint_readiness.go` (~420–444 LOC, or ~385 LOC with `computeReadinessFromData` in `sprint_capacity.go`): `ReadinessFactor`, `SprintReadiness`, `GetSprintReadiness`, `applyReadinessAdmission`, the 6 factor calculators, `computeReadinessFromData`.
   Update `tests/contracts/e19_f10_interactions_test.go` to glob and concatenate all non-test `internal/services/sprint_*.go` files before asserting the 11 `E19-F10` shared-admission markers.
 
 - **REQ-F-002 (`SprintExternalTaskLookupRepo` Injection — `CONTRACT-F02-001`):**
@@ -49,12 +49,12 @@ Incremental over [epic.md](../epic.md) §2 #2/#5, §6 `UAT-02`/`UAT-05`, and [ua
   2. `viewer_types.go` (~355 LOC): DTO types (`TagDTO`..`SprintCatalog`), `ViewerSprintService`, `ViewerSprintAnalyticsService`, `hierarchySprintSummaryStatuses`.
   3. `viewer_core.go` (~325 LOC): `ViewerService`, `NewViewerService`, `With*` builders, `Tags`, `RecentActivity`, `WorkflowMeta`, `buildWorkflowLevelMeta`, `transitionDirection`, `projectNameFromRoot`.
   4. `viewer_sprint.go` (~205 LOC): `resolveSprint`, `buildSprintCatalog`, `SprintOverview`, `SprintPlan`, `SprintReport`, `isSprintSummaryStatus`.
-  5. `viewer_summary.go` (~245 LOC): `Summary`, `summarizeBugs`, `summarizeTechDebts`, `summarizeIdeas`, `enrichEntityCounts`, `buildStatusColorInfo`, `ideaStatusOrder`, `ideaStatusColors`, `enrichIdeaCounts`, `getProgressWeight`, `parseViewerRelationships`.
+  5. `viewer_summary.go` (~245 LOC): `Summary`, `summarizeBugs`, `summarizeTechDebts`, `summarizeIdeas`, `enrichEntityCounts`, `buildStatusColorInfo`, `ideaStatusOrder`, `ideaStatusColors`, `enrichIdeaCounts`, `getProgressWeight`, `parseViewerRelationships` (headroom: may also hold `synthesizeIdeaContent` / `synthesizeIdeaMarkdown` if `viewer_entity_reads.go` approaches `450` LOC).
   6. `viewer_hierarchy.go` (~335 LOC): decomposed `Hierarchy` + tree/doc/flat-section builder helpers, `listHierarchyQuestions`, `colorOrGray`, `phaseOrUnknown`.
   7. `viewer_hierarchy_filter.go` (~265 LOC): `computeHierarchyTagIDSets`, `fetchTagsForHierarchy`, `flatEntityIDs`, decomposed `applyTagsToHierarchy` + shared `applyTagsToFlatSlice`, decomposed `pruneHierarchy` + shared `pruneFlatSlice`.
-  8. `viewer_entity_reads.go` (~405 LOC): `synthesizeIdeaContent`, `synthesizeIdeaMarkdown`, `History`, `Notes`, `RelatedDocs`, `detectEntityType`, decomposed `resolveEntityID`, `File`, `FileByPath`, decomposed `resolveFilePath`.
+  8. `viewer_entity_reads.go` (~405–430 LOC, or ~370 LOC with `synthesizeIdea*` in `viewer_summary.go`): `synthesizeIdeaContent`, `synthesizeIdeaMarkdown`, `History`, `Notes`, `RelatedDocs`, `detectEntityType`, decomposed `resolveEntityID`, `File`, `FileByPath`, decomposed `resolveFilePath`.
   9. `viewer_browse.go` (~395 LOC): decomposed `FeatureTasks` + sort/tag/filter/paginate/decorate helpers, `canonicalProjectRoot`, `resolvedProjectPath`, `resolveRelativePath`, `resolveMissingPath`, `deepestExistingAncestor`, `navFolder`, `buildNavFolder`, `NavFolders`, `readFolderEntries`, `folderFileEntries`, `emptyFolderFiles`, `FolderFiles`.
-  Delete all `13` superseded `TD-286` / `TD-287` rows from `docs/architecture/coding-standards.md` (`### Limit exceptions` lines `107-119`).
+  Delete all `13` superseded `TD-286` / `TD-287` rows from `docs/architecture/coding-standards.md` (`### Limit exceptions` lines `112-124`; leave active `TD-279` rows untouched).
 
 - **REQ-F-004 (Shared `file_scope_policy.go` Preflight & Canonical Containment, Note `8562` — `CONTRACT-F02-003`):**
   Move `resolveCanonicalRoot(projectRoot, op string) (string, string, error)` into `internal/services/file_scope_policy.go` and add:
@@ -87,7 +87,7 @@ Incremental over [epic.md](../epic.md) §2 #2/#5, §6 `UAT-02`/`UAT-05`, and [ua
 ### Acceptance Criteria
 
 - **AC-01 (`REQ-F-001`):** Exact 11 `sprint_*.go` files exist, each `<= 450` LOC, `0` `//nolint` directives, `make lint` reports `0` issues; `tests/contracts/e19_f10_interactions_test.go` passes against `sprint_*.go`.
-- **AC-02 (`REQ-F-002`):** `0` `repository.NewTaskRepository` / `TaskRepository` references exist in `internal/services/sprint_*.go`; `GetSprintService()` and `wireViewer()` inject `SprintExternalTaskLookupRepo`; `tests/contracts/` verifies `GetSprintReadiness` and `PlanSprint` external-dep credit with `testDefaultExternalTaskLookupFromDB == nil`.
+- **AC-02 (`REQ-F-002`):** `0` `repository.NewTaskRepository` / `TaskRepository` references exist in **non-test** `internal/services/sprint_*.go` files; `GetSprintService()` and `wireViewer()` inject `SprintExternalTaskLookupRepo`; `tests/contracts/` verifies `GetSprintReadiness` and `PlanSprint` external-dep credit with `testDefaultExternalTaskLookupFromDB == nil`.
 - **AC-03 (`REQ-F-003`):** Exact 9 `viewer_*.go` files exist, each `<= 450` LOC, `0` `//nolint` directives, `make lint` reports `0` issues; all 13 superseded `TD-286`/`TD-287` rows are deleted from `docs/architecture/coding-standards.md`.
 - **AC-04 (`REQ-F-004`):** `viewer_file_scope.go` and `edit_service.go` delegate exclusively to `file_scope_policy.go` (`resolveCanonicalRoot`, `checkPreflightScope`, `verifyCanonicalScope`); symlinked-root reads, folder browse, writes, write-only extensions, denied paths, and escapes all match the closed table.
 - **AC-05 (`REQ-F-005`):** `I-03`, `X-15` (SQLite + `sqld 0.24.32`, `0` skips), `X-18` producer checks, `X-16`, and `X-17` all pass with zero regressions; `sprint_service_test.go` and `viewer_service_test.go` have zero diff vs `3302001535d17587aa2e61d979e717f7fdfca4e2`.
@@ -113,7 +113,7 @@ Incremental over [epic.md](../epic.md) §2 #2/#5, §6 `UAT-02`/`UAT-05`, and [ua
 
 ### Integration & Decisions
 
-Follows `architecture.md` ADR-004 and §3.2 verbatim. No unresolved material `Q###` questions remain.
+Follows `architecture.md` ADR-004 and §3.2, with these refined unexported helper signatures and file placements matching existing code: `checkPreflightScope(absRoot, rootCanon, absPath string, mode fileScopeMode, denied []string) error` (accepts `absPath` + `denied` rather than `relPath`), `verifyCanonicalScope(rootCanon, targetCanon string, mode fileScopeMode, denied []string) (string, error)` (returns `(relFromRoot, error)`), and exact `<= 450`-LOC file balancing moving `PlanSprint` helpers to `sprint_capacity.go`, external-dep lookup + `CountNullSprintOrder` to `sprint_reorder.go`, `ArchiveSprint` to `sprint_goal_review.go`, and `RecentActivity`/`WorkflowMeta` to `viewer_core.go` (plus headroom rules in `REQ-F-001` / `REQ-F-003`). No unresolved material `Q###` questions remain.
 
 ## Cross-feature interactions
 
