@@ -17,3 +17,7 @@ Triggered by task/feature/epic status transitions and regressions, task/feature 
 - **Cross-Epic Map**: [E44-cross-epic-map.md](../E44-cross-epic-map.md)
 - **Producer Architecture (`X-15`)**: [E43 architecture.md](../../E43-persistence-schema-v37-modernization/architecture.md)
 - **Global Cross-Epic Map**: [cross-epic-integration-map.md](../../../product/cross-epic-integration-map.md)
+
+## Split review
+
+`E44-F03` (`size: 5` / `L`) stays whole because `AggregateMutationCoordinator` consolidation, `PlanHierarchyService.DescribeDispatchableChildren`, `internal/taskcreation/` raw-SQL removal, 14-file `workflow.Service` status unification (`CompletionTerminalStatus` / `IsCompletionTerminalStatus`), and `KeyService.Parse` widening + 6-consumer re-verification share coupled package-`services` transition policies, CLI/Viewer wiring roots (`services_task_accessors.go`, `services_domain_accessors.go`, `wire_helpers.go`), and `I-04` / `X-15` contracts. Execution is governed by 4 sequential TDD task checkpoints (`T-E44-F03-001`..`T-E44-F03-004`).
