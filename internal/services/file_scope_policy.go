@@ -1,10 +1,86 @@
 package services
 
 import (
+	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
 )
+
+// fileScopeMode distinguishes read/folder-browse scope checks from write scope
+// checks (which additionally enforce allowedWriteExtensions).
+type fileScopeMode int
+
+const (
+	fileScopeRead fileScopeMode = iota
+	fileScopeWrite
+)
+
+// resolveCanonicalRoot resolves projectRoot to both its absolute and
+// symlink-canonicalized forms.
+func resolveCanonicalRoot(projectRoot, op string) (string, string, error) {
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: failed to resolve project root: %w", op, err)
+	}
+	rootCanon, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: failed to canonicalize project root: %w", op, err)
+	}
+	return absRoot, rootCanon, nil
+}
+
+// validateFileScope applies the policy for mode and fails closed on unknown modes.
+func validateFileScope(relFromRoot string, mode fileScopeMode, deniedPaths ...string) error {
+	switch mode {
+	case fileScopeRead:
+		return validateReadFileScope(relFromRoot, deniedPaths...)
+	case fileScopeWrite:
+		return validateEditFileScope(relFromRoot, deniedPaths...)
+	default:
+		return &SecurityError{Path: relFromRoot}
+	}
+}
+
+// checkPreflightScope enforces lexical containment against either absRoot or
+// rootCanon (two-branch switch so symlinked projectRoots remain valid before
+// EvalSymlinks) and applies the mode's scope policy.
+func checkPreflightScope(absRoot, rootCanon, absPath string, mode fileScopeMode, denied []string) error {
+	cleanAbs := filepath.Clean(absPath)
+	var baseRoot string
+	switch {
+	case isContained(absRoot, cleanAbs):
+		baseRoot = absRoot
+	case isContained(rootCanon, cleanAbs):
+		baseRoot = rootCanon
+	default:
+		return &SecurityError{Path: cleanAbs}
+	}
+	cleanRel, err := filepath.Rel(baseRoot, cleanAbs)
+	if err != nil {
+		return &SecurityError{Path: cleanAbs}
+	}
+	if validateFileScope(cleanRel, mode, denied...) != nil {
+		return &SecurityError{Path: cleanAbs}
+	}
+	return nil
+}
+
+// verifyCanonicalScope enforces strict canonical containment under rootCanon
+// after EvalSymlinks and applies the mode's scope policy.
+func verifyCanonicalScope(rootCanon, targetCanon string, mode fileScopeMode, denied []string) (string, error) {
+	if !isContained(rootCanon, targetCanon) {
+		return "", &SecurityError{Path: targetCanon}
+	}
+	relFromRoot, err := filepath.Rel(rootCanon, targetCanon)
+	if err != nil {
+		return "", fmt.Errorf("failed to compute relative path: %w", err)
+	}
+	if validateFileScope(relFromRoot, mode, denied...) != nil {
+		return "", &SecurityError{Path: targetCanon}
+	}
+	return relFromRoot, nil
+}
 
 // deniedPathSegments lists exact directory or file segments blocked for both
 // viewer reads and edits at any depth inside projectRoot.

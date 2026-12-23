@@ -8,20 +8,6 @@ import (
 	"strings"
 )
 
-// resolveCanonicalRoot resolves projectRoot to both its absolute and
-// symlink-canonicalized forms.
-func resolveCanonicalRoot(projectRoot, op string) (string, string, error) {
-	absRoot, err := filepath.Abs(projectRoot)
-	if err != nil {
-		return "", "", fmt.Errorf("%s: failed to resolve project root: %w", op, err)
-	}
-	rootCanon, err := filepath.EvalSymlinks(absRoot)
-	if err != nil {
-		return "", "", fmt.Errorf("%s: failed to canonicalize project root: %w", op, err)
-	}
-	return absRoot, rootCanon, nil
-}
-
 // readScopedFile validates root containment and read file-scope policy before
 // reading at most viewerFileSizeLimit bytes from filePath inside projectRoot.
 func readScopedFile(projectRoot, filePath, op string, rejectAbs bool, authTokenFile string) (*FileResponse, error) {
@@ -48,7 +34,7 @@ func resolveReadTarget(projectRoot, filePath, op string, rejectAbs bool, authTok
 		absPath = filepath.Join(absRoot, filePath)
 	}
 	denied := resolveDeniedPaths(absRoot, rootCanon, authTokenFile)
-	if err := checkPreflightReadScope(absRoot, rootCanon, absPath, denied); err != nil {
+	if err := checkPreflightScope(absRoot, rootCanon, absPath, fileScopeRead, denied); err != nil {
 		return "", "", false, err
 	}
 	targetCanon, err := filepath.EvalSymlinks(absPath)
@@ -58,46 +44,11 @@ func resolveReadTarget(projectRoot, filePath, op string, rejectAbs bool, authTok
 	if err != nil {
 		return "", "", false, fmt.Errorf("%s: failed to canonicalize file path: %w", op, err)
 	}
-	relPath, err := verifyCanonicalReadScope(rootCanon, targetCanon, denied)
+	relPath, err := verifyCanonicalScope(rootCanon, targetCanon, fileScopeRead, denied)
 	if err != nil {
 		return "", "", false, err
 	}
 	return targetCanon, relPath, true, nil
-}
-
-func checkPreflightReadScope(absRoot, rootCanon, absPath string, denied []string) error {
-	cleanAbs := filepath.Clean(absPath)
-	baseRoot := ""
-	switch {
-	case isContained(absRoot, cleanAbs):
-		baseRoot = absRoot
-	case isContained(rootCanon, cleanAbs):
-		baseRoot = rootCanon
-	default:
-		return &SecurityError{Path: cleanAbs}
-	}
-	cleanRel, err := filepath.Rel(baseRoot, cleanAbs)
-	if err != nil {
-		return &SecurityError{Path: cleanAbs}
-	}
-	if validateReadFileScope(cleanRel, denied...) != nil {
-		return &SecurityError{Path: cleanAbs}
-	}
-	return nil
-}
-
-func verifyCanonicalReadScope(rootCanon, targetCanon string, denied []string) (string, error) {
-	if !isContained(rootCanon, targetCanon) {
-		return "", &SecurityError{Path: targetCanon}
-	}
-	relPath, err := filepath.Rel(rootCanon, targetCanon)
-	if err != nil {
-		return "", fmt.Errorf("failed to compute relative path: %w", err)
-	}
-	if validateReadFileScope(relPath, denied...) != nil {
-		return "", &SecurityError{Path: targetCanon}
-	}
-	return relPath, nil
 }
 
 func readBoundedFile(targetCanon, relPath, op string) (*FileResponse, error) {
@@ -135,14 +86,14 @@ func (s *ViewerService) listScopedFolderFiles(relPath string) (*FolderFilesRespo
 		return nil, err
 	}
 	denied := resolveDeniedPaths(root.absPath, root.canonical, s.authTokenFile)
-	if err := checkFolderPreflightScope(root.absPath, relPath, denied); err != nil {
+	if err := checkPreflightScope(root.absPath, root.canonical, filepath.Join(root.absPath, relPath), fileScopeRead, denied); err != nil {
 		return nil, err
 	}
 	resolved, err := root.resolveRelativePath(relPath)
 	if err != nil {
 		return nil, fmt.Errorf("folder files: resolve directory path: %w", err)
 	}
-	relDir, err := verifyCanonicalReadScope(root.canonical, resolved.canonical, denied)
+	relDir, err := verifyCanonicalScope(root.canonical, resolved.canonical, fileScopeRead, denied)
 	if err != nil {
 		return nil, err
 	}
@@ -158,21 +109,6 @@ func (s *ViewerService) listScopedFolderFiles(relPath string) (*FolderFilesRespo
 	}
 	visible := filterDeniedDirEntries(root.canonical, resolved.canonical, relDir, entries, denied)
 	return &FolderFilesResponse{DirPath: relDir, Entries: folderFileEntries(relDir, visible)}, nil
-}
-
-func checkFolderPreflightScope(absRoot, relPath string, denied []string) error {
-	cleanAbs := filepath.Clean(filepath.Join(absRoot, relPath))
-	if !isContained(absRoot, cleanAbs) {
-		return &SecurityError{Path: relPath}
-	}
-	cleanRel, err := filepath.Rel(absRoot, cleanAbs)
-	if err != nil {
-		return &SecurityError{Path: relPath}
-	}
-	if validateReadFileScope(cleanRel, denied...) != nil {
-		return &SecurityError{Path: relPath}
-	}
-	return nil
 }
 
 func filterDeniedDirEntries(rootCanon, dirCanon, relDir string, entries []os.DirEntry, denied []string) []os.DirEntry {
