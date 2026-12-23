@@ -5,6 +5,7 @@ package note
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoutil"
 )
 
@@ -73,11 +75,11 @@ func (r *EntityNoteRepository) GetByID(ctx context.Context, id int64) (_ *models
 		&note.CreatedAt,
 	)
 
-	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("entity note not found with id %d", id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("entity note not found with id %d: %w", id, repoerr.ErrNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to get entity note: %w", err)
+		return nil, fmt.Errorf("failed to get entity note: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	return note, nil
@@ -118,16 +120,16 @@ func (r *EntityNoteRepository) Delete(ctx context.Context, id int64) (retErr err
 
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
-		return fmt.Errorf("failed to delete entity note: %w", err)
+		return fmt.Errorf("failed to delete entity note: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
+		return fmt.Errorf("failed to get rows affected: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	if rowsAffected == 0 {
-		return fmt.Errorf("entity note not found with id %d", id)
+		return fmt.Errorf("entity note not found with id %d: %w", id, repoerr.ErrNotFound)
 	}
 
 	return nil

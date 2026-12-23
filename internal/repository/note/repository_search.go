@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 )
 
 // Search searches for notes across entities containing the query string.
@@ -80,7 +81,7 @@ func buildNoteSearchQuery(query string, noteTypes []string, entityType *models.E
 func (r *EntityNoteRepository) queryAndScanNotes(ctx context.Context, sqlQuery string, args []interface{}) ([]*models.EntityNote, error) {
 	rows, err := r.db.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to search entity notes: %w", err)
+		return nil, fmt.Errorf("failed to search entity notes: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -97,12 +98,12 @@ func (r *EntityNoteRepository) queryAndScanNotes(ctx context.Context, sqlQuery s
 			&note.Metadata,
 			&note.CreatedAt,
 		); err != nil {
-			return nil, fmt.Errorf("failed to scan entity note: %w", err)
+			return nil, fmt.Errorf("failed to scan entity note: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		notes = append(notes, note)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating search results: %w", err)
+		return nil, fmt.Errorf("error iterating search results: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	return notes, nil
 }

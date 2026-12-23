@@ -11,6 +11,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 )
 
 // Dependency is one prerequisite and its current workflow status.
@@ -86,7 +87,7 @@ func (r *Repository) readLeafParent(ctx context.Context, parentType, parentKey s
 		return Snapshot{Children: []Child{}}, nil
 	}
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("check leaf %s %s: %w", parentType, parentKey, err)
+		return Snapshot{}, fmt.Errorf("check leaf %s %s: %w: %w", parentType, parentKey, repoerr.ErrDatabaseFailure, err)
 	}
 	return Snapshot{ParentFound: true, Children: []Child{}}, nil
 }
@@ -107,7 +108,7 @@ func (r *Repository) readEpicFeatures(
 		epicKey,
 	)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("query direct features for epic %s: %w", epicKey, err)
+		return Snapshot{}, fmt.Errorf("query direct features for epic %s: %w: %w", epicKey, repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -133,7 +134,7 @@ func (r *Repository) readFeatureTasks(
 		featureKey,
 	)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("query direct tasks for feature %s: %w", featureKey, err)
+		return Snapshot{}, fmt.Errorf("query direct tasks for feature %s: %w: %w", featureKey, repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -250,7 +251,7 @@ func scanFeatureTasks(rows *sql.Rows, featureKey string) (Snapshot, error) {
 			&claimed,
 			&dependencies,
 		); err != nil {
-			return Snapshot{}, fmt.Errorf("scan direct task snapshot for feature %s: %w", featureKey, err)
+			return Snapshot{}, fmt.Errorf("scan direct task snapshot for feature %s: %w: %w", featureKey, repoerr.ErrDatabaseFailure, err)
 		}
 		snapshot.ParentFound = parentID > 0
 		if !key.Valid {
@@ -279,7 +280,7 @@ func scanFeatureTasks(rows *sql.Rows, featureKey string) (Snapshot, error) {
 		snapshot.Children = append(snapshot.Children, child)
 	}
 	if err := rows.Err(); err != nil {
-		return Snapshot{}, fmt.Errorf("iterate direct tasks for feature %s: %w", featureKey, err)
+		return Snapshot{}, fmt.Errorf("iterate direct tasks for feature %s: %w: %w", featureKey, repoerr.ErrDatabaseFailure, err)
 	}
 	return snapshot, nil
 }
@@ -300,7 +301,7 @@ func scanEpicFeatures(rows *sql.Rows, epicKey string) (Snapshot, error) {
 			&executionOrder,
 			&claimed,
 		); err != nil {
-			return Snapshot{}, fmt.Errorf("scan direct feature snapshot for epic %s: %w", epicKey, err)
+			return Snapshot{}, fmt.Errorf("scan direct feature snapshot for epic %s: %w: %w", epicKey, repoerr.ErrDatabaseFailure, err)
 		}
 		snapshot.ParentFound = parentID > 0
 		if !key.Valid {
@@ -317,7 +318,7 @@ func scanEpicFeatures(rows *sql.Rows, epicKey string) (Snapshot, error) {
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return Snapshot{}, fmt.Errorf("iterate direct features for epic %s: %w", epicKey, err)
+		return Snapshot{}, fmt.Errorf("iterate direct features for epic %s: %w: %w", epicKey, repoerr.ErrDatabaseFailure, err)
 	}
 	return snapshot, nil
 }

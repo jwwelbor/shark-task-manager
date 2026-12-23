@@ -12,6 +12,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoutil"
 )
 
@@ -79,13 +80,13 @@ func (r *EntityNoteRepository) insertWithExec(ctx context.Context, exec dbconn.Q
 	}
 	result, err := exec.ExecContext(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("failed to create entity note: %w", err)
+		return fmt.Errorf("failed to create entity note: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	if sessionID != "" {
 		n, err := result.RowsAffected()
 		if err != nil {
-			return fmt.Errorf("check session-qualified note insert: %w", err)
+			return fmt.Errorf("check session-qualified note insert: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		if n != 1 {
 			return fmt.Errorf("no live claim for note on %s/%s under the supplied session", note.EntityType, entityKey)
@@ -93,7 +94,7 @@ func (r *EntityNoteRepository) insertWithExec(ctx context.Context, exec dbconn.Q
 	}
 	id, err := result.LastInsertId()
 	if err != nil {
-		return fmt.Errorf("failed to get last insert id: %w", err)
+		return fmt.Errorf("failed to get last insert id: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	note.ID = id
@@ -109,7 +110,7 @@ func (r *EntityNoteRepository) getByEntityWithExec(ctx context.Context, exec dbc
 	`
 	rows, err := exec.QueryContext(ctx, query, entityType, entityID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query entity notes: %w", err)
+		return nil, fmt.Errorf("failed to query entity notes: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 	return scanEntityNoteRows(rows)
@@ -135,7 +136,7 @@ func (r *EntityNoteRepository) getByEntityAndTypeWithExec(ctx context.Context, e
 	`, strings.Join(placeholders, ","))
 	rows, err := exec.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query entity notes by type: %w", err)
+		return nil, fmt.Errorf("failed to query entity notes by type: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 	return scanEntityNoteRows(rows)
@@ -149,12 +150,12 @@ func scanEntityNoteRows(rows *sql.Rows) ([]*models.EntityNote, error) {
 			&note.ID, &note.EntityType, &note.EntityID, &note.NoteType,
 			&note.Content, &note.CreatedBy, &note.Metadata, &note.CreatedAt,
 		); err != nil {
-			return nil, fmt.Errorf("failed to scan entity note: %w", err)
+			return nil, fmt.Errorf("failed to scan entity note: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		notes = append(notes, note)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating entity notes: %w", err)
+		return nil, fmt.Errorf("error iterating entity notes: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	return notes, nil
 }
