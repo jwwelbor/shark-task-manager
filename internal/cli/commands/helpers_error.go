@@ -11,7 +11,17 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/spf13/cobra"
 )
+
+// commandContext returns cmd.Context() or context.Background() when cmd or its
+// context is nil (for example in direct unit-test calls with &cobra.Command{}).
+func commandContext(cmd *cobra.Command) context.Context {
+	if cmd == nil || cmd.Context() == nil {
+		return context.Background()
+	}
+	return cmd.Context()
+}
 
 // initCommandDB ensures the global database connection is initialized before
 // starting a command query timeout or calling panicking cli.Get*Service()

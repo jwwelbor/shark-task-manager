@@ -154,8 +154,13 @@ func findFirstCallPos(root ast.Node, match func(*ast.CallExpr) bool) token.Pos {
 	return best
 }
 
-func TestExitCodeSweep_UnopenableDBExits2WithoutPanic(t *testing.T) {
+func isolateUnopenableDBEnv(t *testing.T) {
+	t.Helper()
 	origJSON := cli.GlobalConfig.JSON
+	origConfigFile, origDBPath := cli.GlobalConfig.ConfigFile, cli.GlobalConfig.DBPath
+	dbFlag := cli.RootCmd.PersistentFlags().Lookup("db")
+	require.NotNil(t, dbFlag)
+	origDBVal, origDBChanged := dbFlag.Value.String(), dbFlag.Changed
 	origEpic, origCtx, origResume := epicSvcOverride, contextSvcOverride, resumeSvcOverride
 	badRoot := t.TempDir()
 	badDBDir := t.TempDir()
@@ -164,13 +169,23 @@ func TestExitCodeSweep_UnopenableDBExits2WithoutPanic(t *testing.T) {
 	t.Chdir(badRoot)
 	t.Cleanup(func() {
 		cli.GlobalConfig.JSON = origJSON
+		cli.GlobalConfig.ConfigFile, cli.GlobalConfig.DBPath = origConfigFile, origDBPath
+		if err := dbFlag.Value.Set(origDBVal); err != nil {
+			t.Errorf("restore --db flag: %v", err)
+		}
+		dbFlag.Changed = origDBChanged
 		epicSvcOverride, contextSvcOverride, resumeSvcOverride = origEpic, origCtx, origResume
 		cli.ResetDB()
 	})
-
 	cli.GlobalConfig.JSON = true
+	cli.GlobalConfig.ConfigFile, cli.GlobalConfig.DBPath = "", ""
+	dbFlag.Changed = false
 	epicSvcOverride, contextSvcOverride, resumeSvcOverride = nil, nil, nil
 	cli.ResetDB()
+}
+
+func TestExitCodeSweep_UnopenableDBExits2WithoutPanic(t *testing.T) {
+	isolateUnopenableDBEnv(t)
 
 	handlers := []struct {
 		name string

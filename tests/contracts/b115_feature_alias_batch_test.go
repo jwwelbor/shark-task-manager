@@ -1,9 +1,9 @@
 package contracts
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -58,16 +58,17 @@ func TestB115FeatureCompletionRegressesStoredTerminalAlias(t *testing.T) {
 
 func assertB115AliasCompletionRefused(t *testing.T, c b119CLI, db *sql.DB) {
 	t.Helper()
-	preview := c.success(t, "feature", "complete", "E01-F01")
+	preview, err := c.run("feature", "complete", "E01-F01")
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr, "%s", preview)
+	require.Equal(t, 3, exitErr.ExitCode(), "%s\n%s", preview, exitErr.Stderr)
 	var refusal struct {
 		RequiresForce   bool           `json:"requires_force"`
 		CompletedCount  int            `json:"completed_count"`
 		AffectedTasks   []string       `json:"affected_tasks"`
 		StatusBreakdown map[string]int `json:"status_breakdown"`
 	}
-	start := bytes.IndexByte(preview, '{')
-	require.NotEqual(t, -1, start, string(preview))
-	require.NoError(t, json.Unmarshal(preview[start:], &refusal))
+	require.NoError(t, json.Unmarshal(preview, &refusal), "%s", preview)
 	require.True(t, refusal.RequiresForce)
 	require.Zero(t, refusal.CompletedCount)
 	require.Equal(t, []string{"T-E01-F01-001"}, refusal.AffectedTasks)

@@ -144,7 +144,7 @@ func runContextGet(cmd *cobra.Command, args []string) error {
 	}
 	ctxSvc := getContextCommandService()
 
-	contextData, err := ctxSvc.GetContext(cmd.Context(), modelEntityType, key)
+	contextData, err := ctxSvc.GetContext(commandContext(cmd), modelEntityType, key)
 	if err != nil {
 		return classifyCommandError(err, entityType, key)
 	}
@@ -192,7 +192,7 @@ func runContextSet(cmd *cobra.Command, args []string) error {
 	}
 	ctxSvc := getContextCommandService()
 
-	if err := ctxSvc.SetContextField(cmd.Context(), modelEntityType, key, field, value); err != nil {
+	if err := ctxSvc.SetContextField(commandContext(cmd), modelEntityType, key, field, value); err != nil {
 		return fmt.Errorf("failed to set context field for %s %s: %w", entityType, key, err)
 	}
 
@@ -232,7 +232,7 @@ func runContextClear(cmd *cobra.Command, args []string) error {
 	}
 	ctxSvc := getContextCommandService()
 
-	if err := ctxSvc.ClearContext(cmd.Context(), modelEntityType, key); err != nil {
+	if err := ctxSvc.ClearContext(commandContext(cmd), modelEntityType, key); err != nil {
 		return fmt.Errorf("failed to clear context for %s %s: %w", entityType, key, err)
 	}
 

@@ -59,6 +59,8 @@ var resumeSvcOverride resumeCommandServicer
 func runTaskResume(cmd *cobra.Command, args []string) error {
 	taskKey := args[0]
 
+	cmdCtx := commandContext(cmd)
+
 	// Get resume service
 	var svc resumeCommandServicer
 	if resumeSvcOverride != nil {
@@ -67,7 +69,7 @@ func runTaskResume(cmd *cobra.Command, args []string) error {
 		if err := initCommandDB(); err != nil {
 			return err
 		}
-		realSvc, err := cli.GetResumeService(cmd.Context())
+		realSvc, err := cli.GetResumeService(cmdCtx)
 		if err != nil {
 			return cli.NewExitError(2, fmt.Errorf("failed to get resume service: %w", err))
 		}
@@ -75,7 +77,7 @@ func runTaskResume(cmd *cobra.Command, args []string) error {
 	}
 
 	// Get comprehensive task context from service
-	taskResume, err := svc.GetTaskResume(cmd.Context(), taskKey)
+	taskResume, err := svc.GetTaskResume(cmdCtx, taskKey)
 	if err != nil {
 		return classifyCommandError(err, "task", taskKey)
 	}
