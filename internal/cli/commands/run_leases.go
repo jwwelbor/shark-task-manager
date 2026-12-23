@@ -165,7 +165,7 @@ func preflightRunnableActionRoute(action *config.OrchestratorAction, dispatchers
 		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s: dispatcher does not support local preflight", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()))
 	}
 	if err := preflighter.Preflight(runner.DispatchInput{Model: action.Model, Effort: action.Effort}); err != nil {
-		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s effective_model=%s: %s", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()), routeDiagnosticValue(action.Model), routeDiagnosticText(err.Error()))
+		return fmt.Errorf("requested_provider=%s requested_model=%s requested_effort=%s effective_dispatcher=%s effective_model=%s: %s", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(action.Effort), routeDiagnosticValue(dispatcher.Name()), routeDiagnosticValue(action.Model), routeDiagnosticText(err.Error()))
 	}
 	return nil
 }

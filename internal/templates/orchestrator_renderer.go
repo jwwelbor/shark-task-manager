@@ -209,27 +209,31 @@ func globPromptTemplates(templateDir string) ([]string, error) {
 	return matches, nil
 }
 
+func parseTemplateBody(tmpl *template.Template, resolver *IncludeResolver, relPath, sourcePrefix, sourcePath string, content []byte) error {
+	body := string(content)
+	if filepath.Ext(sourcePath) == ".md" {
+		body = stripFrontmatter(body)
+	}
+	body, err := resolver.Resolve(body)
+	if err != nil {
+		return fmt.Errorf("failed to resolve includes in %s%s: %w", sourcePrefix, sourcePath, err)
+	}
+	if _, err = tmpl.New(relPath).Parse(body); err != nil {
+		return fmt.Errorf("failed to parse %stemplate %s: %w", sourcePrefix, relPath, err)
+	}
+	return nil
+}
+
 func parseDiskTemplate(tmpl *template.Template, resolver *IncludeResolver, templateDir, filePath string) error {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to read template file %s: %w", filePath, err)
 	}
-	body := string(content)
-	if filepath.Ext(filePath) == ".md" {
-		body = stripFrontmatter(body)
-	}
-	body, err = resolver.Resolve(body)
-	if err != nil {
-		return fmt.Errorf("failed to resolve includes in %s: %w", filePath, err)
-	}
 	relPath, err := filepath.Rel(templateDir, filePath)
 	if err != nil {
 		return fmt.Errorf("failed to calculate relative path for %s: %w", filePath, err)
 	}
-	if _, err = tmpl.New(relPath).Parse(body); err != nil {
-		return fmt.Errorf("failed to parse template %s: %w", relPath, err)
-	}
-	return nil
+	return parseTemplateBody(tmpl, resolver, relPath, "", filePath, content)
 }
 
 // newOrchestratorRendererFromEmbed loads prompt templates from the embedded
@@ -274,19 +278,8 @@ func parseEmbeddedTemplate(embedFS fs.FS, promptsPrefix string, tmpl *template.T
 	if err != nil {
 		return fmt.Errorf("failed to read embedded template %s: %w", fsPath, err)
 	}
-	body := string(data)
-	if filepath.Ext(fsPath) == ".md" {
-		body = stripFrontmatter(body)
-	}
-	body, err = resolver.Resolve(body)
-	if err != nil {
-		return fmt.Errorf("failed to resolve includes in embedded %s: %w", fsPath, err)
-	}
 	relPath := strings.TrimPrefix(fsPath, promptsPrefix+"/")
-	if _, err = tmpl.New(relPath).Parse(body); err != nil {
-		return fmt.Errorf("failed to parse embedded template %s: %w", relPath, err)
-	}
-	return nil
+	return parseTemplateBody(tmpl, resolver, relPath, "embedded ", fsPath, data)
 }
 
 // IncludeRoot returns the data root this renderer resolves {{include:}}

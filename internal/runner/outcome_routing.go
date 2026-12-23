@@ -2,9 +2,11 @@
 //
 // Deprecation boundary: non-gate_result_v1 line-scanned outcome parsing
 // (RECOMMENDED OUTCOME: lines and trailing JSON outcome objects) is deprecated
-// for new workflows, which must use the gate_result_v1 contract instead. These
-// helpers are retained strictly for existing internal/runner/ and
-// tests/contracts/ test suites (41 files reference RECOMMENDED OUTCOME).
+// for new workflows, which should use the gate_result_v1 contract instead. These
+// helpers are retained for shipped workflow spawn_agent steps still on the
+// legacy result contract (17 of 32 shipped steps) as well as existing
+// internal/runner/ and tests/contracts/ test suites (41 files reference
+// RECOMMENDED OUTCOME).
 //
 // Note: guardedTransitionOptions in this file is NOT deprecated; it is active
 // lease-guard infrastructure (see its doc comment below).
@@ -94,8 +96,9 @@ func guardedTransitionOptions(runOpts RunOptions, fromStatus, targetStatus strin
 
 // Deprecated: for new workflows use gate_result_v1 instead. Non-gate_result_v1
 // line-scanned outcome parsing ("RECOMMENDED OUTCOME:" and trailing JSON outcome
-// objects) is retained strictly for existing internal/runner/ and
-// tests/contracts/ suites.
+// objects) is retained for shipped workflow spawn_agent steps still on the
+// legacy result contract (17 of 32 shipped steps) as well as existing
+// internal/runner/ and tests/contracts/ suites.
 //
 // recommendedOutcome extracts the explicit final worker recommendation. It
 // intentionally accepts only a whole trimmed line so prose mentioning the

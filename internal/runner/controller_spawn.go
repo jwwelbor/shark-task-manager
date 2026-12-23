@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -172,6 +173,16 @@ func (c *RunController) dispatchAgent(ctx context.Context, stage spawnStage, dis
 	// errShellQuoteNUL in shell_quote.go). os/exec would reject such argv
 	// with EINVAL anyway, so we surface the condition as a run.stage.error
 	// with phase="shell_quote" and skip Dispatch entirely.
+	if preflighter, ok := dispatcher.(DispatchPreflighter); ok {
+		if err := preflighter.Preflight(input); err != nil {
+			phase := "dispatch"
+			if errors.Is(err, errShellQuoteNUL) {
+				phase = "shell_quote"
+			}
+			stage.fail(ctx, phase, err.Error())
+			return dispatched{}, false
+		}
+	}
 	dispatchCmd, buildErr := dispatcher.BuildCommand(input)
 	if buildErr != nil {
 		stage.fail(ctx, "shell_quote", buildErr.Error())

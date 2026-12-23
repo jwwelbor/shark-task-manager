@@ -218,7 +218,7 @@ func TestTC002_09PromptOutRealWritePathByteExactness(t *testing.T) {
 // test.go:99) uses.
 //
 // TC-003-04..07 drive the real roster-YAML-parsing validator
-// (sharkdata.Validate, embed.go:1169's allowedMember map) with real YAML text
+// (sharkdata.Validate, validate_templates.go's validateRosterMemberFields) with real YAML text
 // — never a hand-built struct literal — so a missing allowedMember entry is
 // caught the same way the existing model_tier coverage in
 // internal/sharkdata/shark_attack_test.go already catches one.
@@ -1347,7 +1347,7 @@ func f09CountFiles(t *testing.T, dir string) int {
 //     contain the rendered prompt (REQ-NF-005), and `next --json`'s prompt
 //     field is the dispatch payload itself (TC-004-07).
 //   - "docs/council/ handoffs": no runtime writer exists anywhere under
-//     internal/ (grep-verified — only embed.go's roster canonical-path
+//     internal/ (grep-verified — only validate_templates.go/validate_refs.go's roster canonical-path
 //     validation constants reference the string; D-002 committed to zero
 //     new runtime code). Asserted as a directory file-count snapshot diff
 //     rather than a content grep of files that are never written.

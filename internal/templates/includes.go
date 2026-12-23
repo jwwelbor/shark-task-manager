@@ -21,9 +21,6 @@ const IncludeDepthCap = 5
 // can spot prompts that have grown beyond a comfortable single-prompt budget.
 const IncludeSizeWarnBytes = 50 * 1024 // 50KB
 
-// includeDirectivePattern is sourced from sharkdata.IncludeDirectivePattern
-// so static validation and render-time resolution share one regex definition.
-
 // skillRelativePathPattern spots a body that mentions a sibling file or
 // directory of its skill.
 var skillRelativePathPattern = regexp.MustCompile(`(?:^|[^\w./-])(?:\.\./|(?:\.\./)*(?:workflows|context|references|assets|scripts)/)`)

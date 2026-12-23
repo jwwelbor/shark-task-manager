@@ -89,7 +89,7 @@ func preflightDispatchInput(binaryName string, lookPath func(string) (string, er
 		return fmt.Errorf("construct %s selector: %w", binaryName, errShellQuoteNUL)
 	}
 	if effort := strings.ToLower(strings.TrimSpace(input.Effort)); effort != "" && !slices.Contains(action.ValidEffortLevels, effort) {
-		return fmt.Errorf("invalid effort %q (must be one of: %s)", input.Effort, strings.Join(action.ValidEffortLevels, ", "))
+		return fmt.Errorf("invalid effort (must be one of: %s)", strings.Join(action.ValidEffortLevels, ", "))
 	}
 	if _, err := buildCmd(DispatchInput{Model: input.Model, Effort: input.Effort}); err != nil {
 		return fmt.Errorf("construct %s selector: %w", binaryName, err)

@@ -1,7 +1,9 @@
 package sharkdata
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,7 +99,7 @@ func checkExpectedWorkflowFiles(workflowDir string, report *ValidationReport) {
 	// is meant to catch before the worker hits it.
 	for _, filename := range expectedWorkflowFiles {
 		full := filepath.Join(workflowDir, filename)
-		if _, err := os.Stat(full); os.IsNotExist(err) {
+		if _, err := os.Stat(full); errors.Is(err, fs.ErrNotExist) {
 			report.AddIssue(
 				IssueLevelError,
 				"workflow/"+filename,
@@ -313,7 +315,7 @@ func collectWorkflowPromptRefs(workflowDir string) (map[string][]string, error) 
 	result := make(map[string][]string)
 	entries, err := os.ReadDir(workflowDir)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return result, nil
 		}
 		return nil, fmt.Errorf("collectWorkflowPromptRefs: read dir: %w", err)

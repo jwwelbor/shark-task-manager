@@ -137,3 +137,45 @@ func isExtractedSidecar(p string) bool {
 	}
 	return false
 }
+
+// reportWalkError records a filesystem walk failure as an error-level issue
+// and skips unreadable directories so validation continues scanning the rest
+// of the bundle instead of silently returning a clean result.
+func reportWalkError(dataRoot, p string, info os.FileInfo, walkErr error, report *ValidationReport) error {
+	report.AddIssue(IssueLevelError, relTo(dataRoot, p), fmt.Sprintf("walk: %v", walkErr))
+	if info != nil && info.IsDir() {
+		return filepath.SkipDir
+	}
+	return nil
+}
+
+// walkInstructionFiles visits every non-extracted .md and .tmpl file under
+// each existing subdir of dataRoot, reporting walk and read failures instead
+// of discarding them.
+func walkInstructionFiles(dataRoot string, subdirs []string, report *ValidationReport, visit func(rel, content string)) {
+	for _, subdir := range subdirs {
+		root := filepath.Join(dataRoot, subdir)
+		if _, err := os.Stat(root); err != nil {
+			continue
+		}
+		_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+			if err != nil {
+				return reportWalkError(dataRoot, p, info, err, report)
+			}
+			if info.IsDir() || isExtractedSidecar(p) {
+				return nil
+			}
+			if ext := filepath.Ext(p); ext != ".md" && ext != ".tmpl" {
+				return nil
+			}
+			rel := relTo(dataRoot, p)
+			data, readErr := os.ReadFile(p)
+			if readErr != nil {
+				report.AddIssue(IssueLevelError, rel, fmt.Sprintf("read: %v", readErr))
+				return nil
+			}
+			visit(rel, string(data))
+			return nil
+		})
+	}
+}

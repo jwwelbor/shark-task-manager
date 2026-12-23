@@ -3,6 +3,7 @@ package models
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateQuestionBoundedText(t *testing.T) {
@@ -34,4 +35,47 @@ func TestValidateQuestionBoundedText(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestQuestionStateValidate_ResponseResponderChecks(t *testing.T) {
+	now := time.Now().UTC()
+	baseResp := func(responder string) QuestionResponse {
+		return QuestionResponse{
+			SessionID:       "sess-1",
+			Responder:       responder,
+			Summary:         "ok summary",
+			EvidencePointer: "docs/evidence.md",
+			RecordedAt:      now,
+		}
+	}
+
+	t.Run("duplicate response responder rejected", func(t *testing.T) {
+		state := QuestionState{
+			ResolutionOwner: "owner",
+			Responders: []QuestionResponder{
+				{Identity: "alice", Status: QuestionResponderCompleted},
+			},
+			Responses: []QuestionResponse{baseResp("alice"), baseResp("alice")},
+		}
+		err := state.Validate()
+		want := "responses contains duplicate responder; use a typed note or authoritative record pointer"
+		if err == nil || err.Error() != want {
+			t.Fatalf("error = %v, want %q", err, want)
+		}
+	})
+
+	t.Run("unknown response responder rejected", func(t *testing.T) {
+		state := QuestionState{
+			ResolutionOwner: "owner",
+			Responders: []QuestionResponder{
+				{Identity: "alice", Status: QuestionResponderPending},
+			},
+			Responses: []QuestionResponse{baseResp("bob")},
+		}
+		err := state.Validate()
+		want := "responses has unknown responder; use a typed note or authoritative record pointer"
+		if err == nil || err.Error() != want {
+			t.Fatalf("error = %v, want %q", err, want)
+		}
+	})
 }

@@ -3,6 +3,7 @@ package contracts
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -31,16 +32,27 @@ import (
 // coverage for I-02 (E44-F01 -> E44-F04) against the real built binary:
 // shark admin validate-data exits 1 in both text and --json modes when
 // question.yaml is missing (emitting exactly one JSON object on stdout in
-// --json mode, OB-08), and DispatchPreflighter enforces effort/NUL validation
-// before claim acquisition while preserving X-08 stdout purity.
+// --json mode, OB-08), and shark run rejects missing CLIs and credential-
+// bearing invalid Effort values (both pre-claim with tab separation and
+// mid-run Dispatch) without leaking secrets, inserting claims, or launching
+// workers while preserving X-08 stdout purity.
 func TestTC_I02_SharkValidateDataAndRunPreflight(t *testing.T) {
 	binary := b091Binary(t)
 
 	t.Run("validate-data exits 1 in text and JSON modes on missing question.yaml", func(t *testing.T) {
 		assertValidateDataMissingQuestionYAML(t, binary)
 	})
-	t.Run("run preflight rejects before claim with pure JSON stdout and effort guards", func(t *testing.T) {
-		assertRunPreflightNoClaimAndEffortGuards(t, binary)
+	t.Run("run preflight rejects missing provider CLI before claim with pure JSON stdout", func(t *testing.T) {
+		assertRunPreflightMissingCLIBeforeClaim(t, binary)
+	})
+	t.Run("run pre-claim rejects tab-separated credential effort with redacted JSON and zero claims", func(t *testing.T) {
+		assertRunPreClaimRedactsCredentialEffort(t)
+	})
+	t.Run("run mid-run Dispatch rejects credential effort without leaking secret", func(t *testing.T) {
+		assertRunMidRunRedactsCredentialEffort(t)
+	})
+	t.Run("dispatchers reject invalid and credential effort directly without leaking secret", func(t *testing.T) {
+		assertDispatcherPreflightContracts(t)
 	})
 }
 
@@ -56,8 +68,7 @@ func assertValidateDataMissingQuestionYAML(t *testing.T, binary string) {
 	require.Equal(t, 0, okCode, "stdout=%s stderr=%s", okOut, okErr)
 	okJSON, okJSONErr, okJSONCode := runIsolatedShark(t, binary, dir, "admin", "validate-data", "--json")
 	require.Equal(t, 0, okJSONCode, "stdout=%s stderr=%s", okJSON, okJSONErr)
-	okPayload := decodeSingleJSONObject(t, okJSON)
-	assert.Equal(t, true, okPayload["ok"])
+	assert.Equal(t, true, decodeSingleJSONObject(t, okJSON)["ok"])
 
 	require.NoError(t, os.Remove(filepath.Join(dataRoot, "workflow", "question.yaml")))
 
@@ -89,10 +100,11 @@ func hasWorkflowQuestionError(payload map[string]any) bool {
 	return false
 }
 
-func assertRunPreflightNoClaimAndEffortGuards(t *testing.T, binary string) {
+func assertRunPreflightMissingCLIBeforeClaim(t *testing.T, binary string) {
 	t.Helper()
 	proj := newB091Project(t, binary)
 	proj.ok("task", "create", "E01", "F01", "Preflight blocked task")
+	proj.ok("status", "set", "T-E01-F01-001", "development")
 
 	// Empty PATH guarantees the local provider CLI lookup fails before claim acquisition.
 	cmd := exec.Command(binary, "run", "T-E01-F01-001", "--json", "--db", proj.db)
@@ -101,17 +113,61 @@ func assertRunPreflightNoClaimAndEffortGuards(t *testing.T, binary string) {
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
-	require.Error(t, err, "expected preflight failure when provider CLI missing; stdout=%s stderr=%s", stdout.String(), stderr.String())
-	if strings.TrimSpace(stdout.String()) != "" {
-		_ = decodeSingleJSONObject(t, stdout.String())
-	}
+	require.Error(t, cmd.Run(), "expected preflight failure when provider CLI missing; stdout=%s stderr=%s", stdout.String(), stderr.String())
+
+	require.NotEmpty(t, strings.TrimSpace(stdout.String()), "expected non-empty JSON stdout; stderr=%s", stderr.String())
+	payload := decodeSingleJSONObject(t, stdout.String())
+	errText := strings.ToLower(fmt.Sprint(payload["error"]) + " " + fmt.Sprint(payload["message"]) + " " + stderr.String())
+	assert.Contains(t, errText, "claude")
 
 	claimsOut, claimsErr, claimsCode := runIsolatedShark(t, binary, proj.dir, "claims", "--json", "--db", proj.db)
 	require.Equal(t, 0, claimsCode, "stdout=%s stderr=%s", claimsOut, claimsErr)
 	assert.Contains(t, []string{"null", "[]"}, strings.TrimSpace(claimsOut), "expected zero active claims after preflight failure")
+}
 
-	assertDispatcherPreflightContracts(t)
+func replaceDevelopmentEffort(t *testing.T, dir, effortValue string) {
+	t.Helper()
+	taskYAML := filepath.Join(dir, "shark-data", "workflow", "task.yaml")
+	data, err := os.ReadFile(taskYAML)
+	require.NoError(t, err)
+	const target = "    effort: high"
+	require.Contains(t, string(data), target, "expected task.yaml development step to contain effort line")
+	updated := strings.Replace(string(data), target, fmt.Sprintf("    effort: %q", effortValue), 1)
+	require.NoError(t, os.WriteFile(taskYAML, []byte(updated), 0o600))
+}
+
+func assertRunPreClaimRedactsCredentialEffort(t *testing.T) {
+	t.Helper()
+	secret := "tok_cr01_tab_secret_789"
+	c, auditDB := tc008Fixture(t, b119RecordingCLI(t), "anthropic", "sonnet")
+	replaceDevelopmentEffort(t, c.dir, "bearer\t"+secret)
+
+	out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--json")
+	require.Error(t, err, "stdout=%s stderr=%s", string(out), stderr)
+	_ = decodeSingleJSONObject(t, string(out))
+	combined := string(out) + stderr
+	assert.Contains(t, combined, "invalid effort")
+	assert.Contains(t, combined, "requested_effort")
+	assert.Contains(t, combined, "redacted")
+	assert.NotContains(t, combined, secret)
+	assert.Zero(t, tc008Claims(t, auditDB))
+	assert.Empty(t, c.launches(t))
+}
+
+func assertRunMidRunRedactsCredentialEffort(t *testing.T) {
+	t.Helper()
+	secret := "pw_cr01_midrun_secret_456"
+	c, _ := tc008Fixture(t, b119RecordingCLI(t), "anthropic", "sonnet")
+	c.success(t, "task", "create", "E01", "F01", "Draft mid-run effort task")
+	replaceDevelopmentEffort(t, c.dir, "password="+secret)
+
+	out, stderr, _ := c.command(t, "run", "T-E01-F01-002", "--json")
+	payload := decodeSingleJSONObject(t, string(out))
+	assert.Equal(t, "failed", payload["outcome"], "stdout=%s stderr=%s", string(out), stderr)
+	combined := string(out) + stderr
+	assert.Contains(t, combined, "invalid effort")
+	assert.NotContains(t, combined, secret)
+	assert.Empty(t, c.launches(t))
 }
 
 func assertDispatcherPreflightContracts(t *testing.T) {
@@ -129,7 +185,9 @@ func assertDispatcherPreflightContracts(t *testing.T) {
 	}
 	for _, d := range dispatchers {
 		require.NoError(t, d.Preflight(runner.DispatchInput{Model: "test-model", Effort: "high"}))
-		require.Error(t, d.Preflight(runner.DispatchInput{Model: "test-model", Effort: "bearer " + secret}))
+		err := d.Preflight(runner.DispatchInput{Model: "test-model", Effort: "bearer " + secret})
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), secret)
 		require.Error(t, d.Preflight(runner.DispatchInput{Model: "test-model\x00", Effort: "low"}))
 		require.Error(t, d.Preflight(runner.DispatchInput{Model: "test-model", Effort: "low\x00"}))
 	}
@@ -149,11 +207,11 @@ func decodeSingleJSONObject(t *testing.T, raw string) map[string]any {
 // (E44-F03 -> E44-F04): shared envelopeguards bounds/text/duplicate-key
 // enforcement across models/gateresult/workercontrol, widened keys paired with
 // gatepersist kickback rejection for Idea, and PlanHierarchyService leaf
-// short-circuiting.
+// short-circuiting plus non-empty dispatchable child return.
 func TestTC_I04_ConsumerRoundTrip(t *testing.T) {
 	assertSharedEnvelopeGuardsParity(t)
 	assertWidenedKeysAndGatepersistBoundary(t)
-	assertPlanHierarchyLeafShortCircuit(t)
+	assertPlanHierarchyDispatchRoundTrip(t)
 }
 
 func assertSharedEnvelopeGuardsParity(t *testing.T) {
@@ -172,7 +230,7 @@ func assertSharedEnvelopeGuardsParity(t *testing.T) {
 	assert.Equal(t, envelopeguards.BoundedTextNotTrimmed, envelopeguards.CheckBoundedText(" padded", 1, 20))
 	assert.Equal(t, envelopeguards.BoundedTextInvalidUTF8, envelopeguards.CheckBoundedText(string([]byte{0xff}), 1, 20))
 	assert.Equal(t, envelopeguards.BoundedTextOutOfBounds, envelopeguards.CheckBoundedText("a", 2, 20))
-	assert.Equal(t, envelopeguards.BoundedTextForbidden, envelopeguards.CheckBoundedText("bearer "+string("xyz"), 1, 40))
+	assert.Equal(t, envelopeguards.BoundedTextForbidden, envelopeguards.CheckBoundedText("bearer "+"xyz", 1, 40))
 
 	err := models.ValidateQuestionBoundedText("summary", " padded", 1, 20)
 	require.Error(t, err)
@@ -205,7 +263,7 @@ func assertWidenedKeysAndGatepersistBoundary(t *testing.T) {
 	assert.Equal(t, models.EntityTypeTechDebt, tdStub.seenTargetType)
 }
 
-func assertPlanHierarchyLeafShortCircuit(t *testing.T) {
+func assertPlanHierarchyDispatchRoundTrip(t *testing.T) {
 	t.Helper()
 	sqlDB, err := db.InitDB(":memory:")
 	require.NoError(t, err)
@@ -213,13 +271,24 @@ func assertPlanHierarchyLeafShortCircuit(t *testing.T) {
 	repoDB := repository.NewDB(sqlDB)
 	t.Cleanup(func() { _ = repoDB.Close() })
 
+	epicID := e43ExecID(t, sqlDB, `INSERT INTO epics (key, title, status, priority) VALUES ('E07', 'Epic 7', 'active', 'medium')`)
+	featID := e43ExecID(t, sqlDB, `INSERT INTO features (epic_id, key, title, status) VALUES (?, 'E07-F01', 'Feature 1', 'active')`, epicID)
+	e43ExecID(t, sqlDB, `INSERT INTO tasks (feature_id, key, title, status, priority) VALUES (?, 'T-E07-F01-001', 'Dispatchable task', 'todo', 5)`, featID)
+
 	planSvc := services.NewPlanHierarchyService(
 		planhierarchyrepo.NewRepository(repoDB),
 		workflow.NewService(t.TempDir()),
 		nil,
 		services.PlanHierarchyEdgeReaders{},
 	)
-	state, err := planSvc.DescribeDispatchableChildren(context.Background(), string(models.EntityTypeTask), "T-E07-F01-001")
+	leaf, err := planSvc.DescribeDispatchableChildren(context.Background(), string(models.EntityTypeTask), "T-E07-F01-001")
 	require.NoError(t, err)
-	assert.Equal(t, services.CascadeChildrenState{}, state)
+	assert.Equal(t, services.CascadeChildrenState{}, leaf)
+
+	state, err := planSvc.DescribeDispatchableChildren(context.Background(), string(models.EntityTypeFeature), "E07-F01")
+	require.NoError(t, err)
+	assert.Equal(t, 1, state.TotalChildren)
+	assert.Equal(t, 1, state.NonTerminalChildren)
+	require.Len(t, state.Children, 1)
+	assert.Equal(t, "T-E07-F01-001", state.Children[0].Key)
 }

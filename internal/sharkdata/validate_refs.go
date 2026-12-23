@@ -292,31 +292,8 @@ var absPathBinRE = regexp.MustCompile(`(?:^|[\s"'\x60])(/[^\n\s"'\x60/]+(?:/[^\n
 // validateHostLocalPaths flags host-local path tokens and absolute paths to
 // codex/node binaries under agents/, prompts/, and skills/.
 func validateHostLocalPaths(dataRoot string, report *ValidationReport) {
-	for _, subdir := range []string{"agents", "prompts", "skills"} {
-		root := filepath.Join(dataRoot, subdir)
-		if _, err := os.Stat(root); err != nil {
-			continue
-		}
-		scanHostLocalPathsDir(dataRoot, root, report)
-	}
-}
-
-func scanHostLocalPathsDir(dataRoot, root string, report *ValidationReport) {
-	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || isExtractedSidecar(p) {
-			return err
-		}
-		ext := filepath.Ext(p)
-		if ext != ".md" && ext != ".tmpl" {
-			return nil
-		}
-		data, readErr := os.ReadFile(p)
-		if readErr != nil {
-			report.AddIssue(IssueLevelError, relTo(dataRoot, p), fmt.Sprintf("read: %v", readErr))
-			return nil
-		}
-		checkHostLocalContent(relTo(dataRoot, p), string(data), report)
-		return nil
+	walkInstructionFiles(dataRoot, []string{"agents", "prompts", "skills"}, report, func(rel, content string) {
+		checkHostLocalContent(rel, content, report)
 	})
 }
 
@@ -351,18 +328,25 @@ func validateUnreferencedPrompts(workflowDir, dataRoot string, manifest *bundleM
 	if manifest != nil && manifest.PromptNamespaces.Partials != "" {
 		partialsPrefix = strings.TrimSuffix(manifest.PromptNamespaces.Partials, "/") + "/"
 	}
-	referencedSet := collectReferencedPromptSet(workflowDir)
+	referencedSet := collectReferencedPromptSet(workflowDir, report)
 	_ = filepath.Walk(promptsDir, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || isExtractedSidecar(p) || filepath.Ext(p) != ".md" {
-			return err
+		if err != nil {
+			return reportWalkError(dataRoot, p, info, err, report)
+		}
+		if info.IsDir() || isExtractedSidecar(p) || filepath.Ext(p) != ".md" {
+			return nil
 		}
 		checkUnreferencedPromptFile(promptsDir, p, partialsPrefix, referencedSet, report)
 		return nil
 	})
 }
 
-func collectReferencedPromptSet(workflowDir string) map[string]bool {
-	promptRefs, _ := collectWorkflowPromptRefs(workflowDir)
+func collectReferencedPromptSet(workflowDir string, report *ValidationReport) map[string]bool {
+	promptRefs, err := collectWorkflowPromptRefs(workflowDir)
+	if err != nil {
+		report.AddIssue(IssueLevelError, "workflow", fmt.Sprintf("collect workflow prompt references: %v", err))
+		return map[string]bool{}
+	}
 	referencedSet := make(map[string]bool)
 	for _, refs := range promptRefs {
 		for _, ref := range refs {

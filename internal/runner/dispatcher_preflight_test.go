@@ -1,7 +1,10 @@
 package runner
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -113,5 +116,54 @@ func assertPreflightCases(t *testing.T, preflight func(DispatchInput) error, cas
 				t.Fatalf("error = %v, want errShellQuoteNUL", err)
 			}
 		})
+	}
+}
+
+func TestDispatch_RejectsInvalidAndCredentialEffortWithoutSubprocess(t *testing.T) {
+	const secret = "disp_secret_456"
+	marker := filepath.Join(t.TempDir(), "launched")
+	fakeBin := t.TempDir()
+	for _, name := range []string{"claude", "codex"} {
+		script := "#!/bin/sh\necho launched > " + marker + "\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, name), []byte(script), 0o700); err != nil {
+			t.Fatalf("write fake %s: %v", name, err)
+		}
+	}
+	dispatchers := []struct {
+		name     string
+		dispatch func(DispatchInput) error
+	}{
+		{
+			name: "claude",
+			dispatch: func(input DispatchInput) error {
+				d := &ClaudeDispatcher{lookPathFunc: func(string) (string, error) { return filepath.Join(fakeBin, "claude"), nil }}
+				_, err := d.Dispatch(context.Background(), input)
+				return err
+			},
+		},
+		{
+			name: "codex",
+			dispatch: func(input DispatchInput) error {
+				d := &CodexDispatcher{lookPathFunc: func(string) (string, error) { return filepath.Join(fakeBin, "codex"), nil }}
+				_, err := d.Dispatch(context.Background(), input)
+				return err
+			},
+		},
+	}
+	for _, d := range dispatchers {
+		for _, effort := range []string{"extreme", "password=" + secret} {
+			t.Run(d.name+"/"+effort, func(t *testing.T) {
+				err := d.dispatch(DispatchInput{Model: "test-model", Effort: effort, Instruction: "hi"})
+				if err == nil || !strings.Contains(err.Error(), "invalid effort") {
+					t.Fatalf("error = %v, want invalid effort", err)
+				}
+				if strings.Contains(err.Error(), secret) {
+					t.Fatalf("error leaked secret: %v", err)
+				}
+				if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("expected subprocess not to start; marker stat err = %v", statErr)
+				}
+			})
+		}
 	}
 }

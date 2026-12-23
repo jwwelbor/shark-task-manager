@@ -11,8 +11,9 @@ import (
 )
 
 // IncludeDirectivePattern matches `{{include: <path>}}` or
-// `{{augment: <path>}}` directives. Shared with internal/templates so static
-// validation and render-time resolution use the same pattern.
+// `{{augment: <path>}}` directives (e.g. `{{include: skills/common.md}}`,
+// `{{augment: prompts/_partials/footer.md}}`). Shared with internal/templates
+// so static validation and render-time resolution use the same pattern.
 var IncludeDirectivePattern = regexp.MustCompile(`\{\{\s*(include|augment)\s*:\s*([^}\s]+(?:\s+[^}\s]+)*?)\s*\}\}`)
 
 var legacyStatusLiteralPattern = regexp.MustCompile(`\bready_for_[A-Za-z0-9_]+\b|\bin_[A-Za-z0-9_]+\b`)
@@ -25,8 +26,11 @@ func validateLegacyPromptNames(dataRoot string, report *ValidationReport) {
 		return
 	}
 	_ = filepath.Walk(promptsDir, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || isExtractedSidecar(p) || filepath.Ext(p) != ".md" {
-			return err
+		if err != nil {
+			return reportWalkError(dataRoot, p, info, err, report)
+		}
+		if info.IsDir() || isExtractedSidecar(p) || filepath.Ext(p) != ".md" {
+			return nil
 		}
 		rel := relTo(dataRoot, p)
 		base := filepath.Base(p)
@@ -46,38 +50,14 @@ func isLegacyPromptInFilename(rel, base string) bool {
 
 func validateLegacyInstructionLiterals(dataRoot string, report *ValidationReport) {
 	canonicalQuestionSteps := canonicalQuestionStepLiterals(dataRoot)
-	for _, subdir := range []string{"agents", "prompts", "skills"} {
-		root := filepath.Join(dataRoot, subdir)
-		if _, err := os.Stat(root); err != nil {
-			continue
-		}
-		scanLegacyInstructionDir(dataRoot, root, canonicalQuestionSteps, report)
-	}
-}
-
-func scanLegacyInstructionDir(dataRoot, root string, canonicalQuestionSteps map[string]bool, report *ValidationReport) {
-	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || isExtractedSidecar(p) {
-			return err
-		}
-		ext := filepath.Ext(p)
-		if ext != ".md" && ext != ".tmpl" {
-			return nil
-		}
-		data, readErr := os.ReadFile(p)
-		if readErr != nil {
-			report.AddIssue(IssueLevelError, relTo(dataRoot, p), fmt.Sprintf("read: %v", readErr))
-			return nil
-		}
-		rel := relTo(dataRoot, p)
-		for _, literal := range legacyInstructionLiterals(rel, string(data), canonicalQuestionSteps) {
+	walkInstructionFiles(dataRoot, []string{"agents", "prompts", "skills"}, report, func(rel, content string) {
+		for _, literal := range legacyInstructionLiterals(rel, content, canonicalQuestionSteps) {
 			report.AddIssue(
 				IssueLevelError,
 				rel,
 				fmt.Sprintf("instruction contains removed legacy status literal %q", literal),
 			)
 		}
-		return nil
 	})
 }
 
@@ -132,36 +112,14 @@ func isTechDebtScopedPath(rel string) bool {
 }
 
 func validatePromptIncludes(dataRoot string, report *ValidationReport) {
-	promptsDir := filepath.Join(dataRoot, "prompts")
-	if _, err := os.Stat(promptsDir); err != nil {
-		return
-	}
-	_ = filepath.Walk(promptsDir, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || isExtractedSidecar(p) {
-			return err
+	walkInstructionFiles(dataRoot, []string{"prompts"}, report, func(rel, content string) {
+		for _, m := range IncludeDirectivePattern.FindAllStringSubmatch(content, -1) {
+			if len(m) != 3 {
+				continue
+			}
+			validateIncludeTarget(dataRoot, rel, strings.TrimSpace(m[2]), report)
 		}
-		ext := filepath.Ext(p)
-		if ext != ".md" && ext != ".tmpl" {
-			return nil
-		}
-		validatePromptIncludeFile(dataRoot, p, report)
-		return nil
 	})
-}
-
-func validatePromptIncludeFile(dataRoot, filePath string, report *ValidationReport) {
-	rel := relTo(dataRoot, filePath)
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		report.AddIssue(IssueLevelError, rel, fmt.Sprintf("read: %v", err))
-		return
-	}
-	for _, m := range IncludeDirectivePattern.FindAllStringSubmatch(string(data), -1) {
-		if len(m) != 3 {
-			continue
-		}
-		validateIncludeTarget(dataRoot, rel, strings.TrimSpace(m[2]), report)
-	}
 }
 
 func validateIncludeTarget(dataRoot, rel, target string, report *ValidationReport) {
@@ -205,8 +163,11 @@ func validateSkillFrontmatter(skillsDir string, report *ValidationReport) {
 	}
 	dataRoot := filepath.Dir(skillsDir)
 	_ = filepath.Walk(skillsDir, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || isExtractedSidecar(p) || filepath.Base(p) != "SKILL.md" {
-			return err
+		if err != nil {
+			return reportWalkError(dataRoot, p, info, err, report)
+		}
+		if info.IsDir() || isExtractedSidecar(p) || filepath.Base(p) != "SKILL.md" {
+			return nil
 		}
 		validateSkillFrontmatterFile(dataRoot, p, report)
 		return nil

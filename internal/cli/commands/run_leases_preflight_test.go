@@ -34,7 +34,7 @@ func TestPreflightRunnableActionRoute_RedactsCredentialEffort(t *testing.T) {
 	t.Run("accepts valid and normalized effort values", func(t *testing.T) {
 		assertValidPreflightEfforts(t, dispatchers)
 	})
-	t.Run("rejects invalid effort before claim", func(t *testing.T) {
+	t.Run("rejects invalid effort value", func(t *testing.T) {
 		assertInvalidPreflightEffort(t, dispatchers)
 	})
 	t.Run("rejects credential-bearing invalid effort without leaking secret", func(t *testing.T) {
@@ -74,6 +74,7 @@ func assertRedactedCredentialEfforts(t *testing.T, dispatchers map[string]runner
 	}{
 		{name: "password assignment", effort: "password=secret123", secret: "secret123"},
 		{name: "bearer token", effort: "bearer tok_xyz", secret: "tok_xyz"},
+		{name: "tab-separated bearer token", effort: "bearer\ttok_tab_secret99", secret: "tok_tab_secret99"},
 		{name: "api key assignment", effort: "api_key=abc123", secret: "abc123"},
 	}
 	for _, tc := range cases {
