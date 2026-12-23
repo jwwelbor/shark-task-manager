@@ -1,6 +1,28 @@
 package db
 
-import "database/sql"
+import (
+	"database/sql"
+	"time"
+)
+
+const (
+	// TursoMaxOpenConns caps concurrent open connections to a Turso/libSQL server.
+	TursoMaxOpenConns = 10
+	// TursoMaxIdleConns keeps idle HTTP/libSQL connections warm for reuse.
+	TursoMaxIdleConns = 5
+	// TursoConnMaxLifetime recycles connections periodically to avoid stale remote sessions.
+	TursoConnMaxLifetime = 5 * time.Minute
+	// TursoConnMaxIdleTime evicts idle connections before remote proxies drop them.
+	TursoConnMaxIdleTime = 1 * time.Minute
+)
+
+// configureTursoConnectionPool sets bounded sql.DB connection pool parameters for Turso (libSQL).
+func configureTursoConnectionPool(db *sql.DB) {
+	db.SetMaxOpenConns(TursoMaxOpenConns)
+	db.SetMaxIdleConns(TursoMaxIdleConns)
+	db.SetConnMaxLifetime(TursoConnMaxLifetime)
+	db.SetConnMaxIdleTime(TursoConnMaxIdleTime)
+}
 
 // configureConnectionPool sets sql.DB connection pool parameters optimized for SQLite.
 //

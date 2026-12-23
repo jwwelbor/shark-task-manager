@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -288,5 +289,156 @@ func TestGetDatabaseConfig_IgnoresAmbientDatabaseOverrideEnv(t *testing.T) {
 	}
 	if dbConfig.AuthTokenFile != "" {
 		t.Fatalf("auth_token_file = %q, want empty", dbConfig.AuthTokenFile)
+	}
+}
+
+func TestGetDatabaseConfig_LoadErrorReturnsError(t *testing.T) {
+	clearDBOverrideEnv(t)
+
+	// config.Manager.Load() returns an empty Config on os.IsNotExist, so use
+	// malformed JSON to exercise FallbackOnLoadError: false.
+	configPath := filepath.Join(t.TempDir(), ".sharkconfig.json")
+	if err := os.WriteFile(configPath, []byte("{invalid json"), 0o644); err != nil {
+		t.Fatalf("failed to write malformed config: %v", err)
+	}
+	_, err := GetDatabaseConfig(configPath)
+	if err == nil {
+		t.Fatal("expected error for malformed config file, got nil")
+	}
+}
+
+func TestGetDatabaseConfig_FallbackUsesConfigDir(t *testing.T) {
+	clearDBOverrideEnv(t)
+
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, ".sharkconfig.json")
+	if err := os.WriteFile(configPath, []byte(`{"color_enabled":true}`), 0o644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+
+	dbConfig, err := GetDatabaseConfig(configPath)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	wantURL := filepath.Join(tempDir, "shark-tasks.db")
+	if dbConfig.Backend != "sqlite" || dbConfig.URL != wantURL {
+		t.Fatalf("got {Backend:%q URL:%q}, want {Backend:%q URL:%q}", dbConfig.Backend, dbConfig.URL, "sqlite", wantURL)
+	}
+}
+
+func TestGetDatabaseConfig_EnvExpansion(t *testing.T) {
+	clearDBOverrideEnv(t)
+
+	tempDir := t.TempDir()
+	t.Setenv("CLI_DB_BACKEND", "turso")
+	t.Setenv("CLI_DB_URL", "libsql://cli-expanded.turso.io")
+	t.Setenv("CLI_DB_TOKEN_FILE", "/tmp/cli-token")
+
+	cfg := map[string]interface{}{
+		"database": map[string]interface{}{
+			"backend":         "$CLI_DB_BACKEND",
+			"url":             "${CLI_DB_URL}",
+			"auth_token_file": "$CLI_DB_TOKEN_FILE",
+		},
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("failed to marshal config: %v", err)
+	}
+	configPath := filepath.Join(tempDir, ".sharkconfig.json")
+	if err := os.WriteFile(configPath, data, 0o644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+
+	dbConfig, err := GetDatabaseConfig(configPath)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if dbConfig.Backend != "turso" || dbConfig.URL != "libsql://cli-expanded.turso.io" || dbConfig.AuthTokenFile != "/tmp/cli-token" {
+		t.Fatalf("unexpected expanded config: %+v", dbConfig)
+	}
+}
+
+func TestInitializeDatabase_BackendLocalAlias(t *testing.T) {
+	clearDBOverrideEnv(t)
+
+	tempDir := t.TempDir()
+	cfg := map[string]interface{}{
+		"database": map[string]interface{}{
+			"backend": "local",
+			"url":     filepath.Join(tempDir, "local-alias.db"),
+		},
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("failed to marshal config: %v", err)
+	}
+	configPath := filepath.Join(tempDir, ".sharkconfig.json")
+	if err := os.WriteFile(configPath, data, 0o644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+
+	ctx := context.Background()
+	database, err := InitializeDatabaseFromConfig(ctx, configPath)
+	if err != nil {
+		t.Fatalf("expected no error for backend 'local', got: %v", err)
+	}
+	defer database.Close()
+
+	if err := database.Ping(ctx); err != nil {
+		t.Fatalf("expected ping success, got: %v", err)
+	}
+	if database.DriverName() != "sqlite" {
+		t.Fatalf("driver = %q, want %q", database.DriverName(), "sqlite")
+	}
+}
+
+func writeDBHelperTestConfig(t *testing.T, backend, rawURL string) string {
+	t.Helper()
+	cfg := map[string]interface{}{
+		"database": map[string]interface{}{"backend": backend, "url": rawURL},
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("failed to marshal config: %v", err)
+	}
+	configPath := filepath.Join(t.TempDir(), ".sharkconfig.json")
+	if err := os.WriteFile(configPath, data, 0o644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+	return configPath
+}
+
+func TestInitializeDatabase_RedactsAuthToken(t *testing.T) {
+	const secret = "SECRETTOK"
+	cases := []struct {
+		name     string
+		backend  string
+		url      string
+		envToken string
+	}{
+		{"malformed turso URL with env token", "turso", "libsql://exa mple.io", secret},
+		{"sqlite backend with libsql URL", "sqlite", "libsql://h.example?authToken=" + secret, ""},
+		{"turso backend with http URL", "turso", "http://h.example?authToken=" + secret, ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearDBOverrideEnv(t)
+			t.Setenv("TURSO_AUTH_TOKEN", tc.envToken)
+			configPath := writeDBHelperTestConfig(t, tc.backend, tc.url)
+
+			_, err := InitializeDatabaseFromConfig(context.Background(), configPath)
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			msg := err.Error()
+			if strings.Contains(msg, secret) {
+				t.Fatalf("error leaked secret token: %q", msg)
+			}
+			if !strings.Contains(msg, "[REDACTED]") {
+				t.Fatalf("error %q should contain [REDACTED]", msg)
+			}
+		})
 	}
 }

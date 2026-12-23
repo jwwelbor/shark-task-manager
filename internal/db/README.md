@@ -27,6 +27,8 @@ task_history (retained legacy table for N-1 rollback compatibility)
 
 Initializes the SQLite database with complete schema.
 
+> **Note:** Deferred SQLite write transactions (`_txlock=deferred`, the default used by legacy `InitDB`) are unsupported for Shark database handles because concurrent read transactions upgrading to writes under WAL fail with `SQLITE_BUSY` without honoring `busy_timeout`. Use `InitImmediateDB` for immediate write-lock acquisition (`_txlock=immediate`).
+
 **Parameters:**
 - `filepath` - Path to database file (e.g., "shark-tasks.db")
 

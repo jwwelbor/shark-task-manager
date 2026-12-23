@@ -43,6 +43,11 @@ import (
 const CurrentSchemaVersion = 37
 
 // InitDB initializes the SQLite database with complete schema.
+//
+// Deferred SQLite write transactions (the default _txlock=deferred used by
+// InitDB) are unsupported for Shark database handles because concurrent read
+// transactions upgrading to writes under WAL fail with SQLITE_BUSY without
+// honoring busy_timeout. Production callers must use InitImmediateDB.
 func InitDB(dbPath string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", dbPath+"?_foreign_keys=on")
 	if err != nil {

@@ -36,7 +36,7 @@ func (i *Initializer) createDatabase(ctx context.Context, dbPath string) (bool, 
 	}
 
 	// Create database with schema
-	database, err := db.InitDB(dbPath)
+	database, err := db.InitImmediateDB(dbPath)
 	if err != nil {
 		return false, err
 	}

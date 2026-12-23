@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"path/filepath"
 
-	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 )
@@ -44,13 +42,16 @@ func Init(ctx context.Context, opts Options) (*repository.DB, error) {
 		return nil, err
 	}
 
-	dbConfig, err := loadDatabaseConfig(configPath, projectRoot)
+	dbConfig, err := LoadDatabaseConfig(configPath, projectRoot, LoadConfigOptions{FallbackOnLoadError: true})
 	if err != nil {
 		return nil, fmt.Errorf("failed to load database config: %w", err)
 	}
 	if opts.DBPath != "" {
 		dbConfig.Backend = "sqlite"
 		dbConfig.URL = opts.DBPath
+	}
+	if err := dbConfig.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid database config: %w", err)
 	}
 
 	switch dbConfig.Backend {
@@ -97,88 +98,27 @@ func resolveRoots(opts Options) (projectRoot, configPath string, err error) {
 	return projectRoot, configPath, nil
 }
 
-// loadDatabaseConfig reads db.DatabaseConfig from configPath.
-// Falls back to a local SQLite default when the config file is absent or has
-// no database section.
-func loadDatabaseConfig(configPath, projectRoot string) (db.DatabaseConfig, error) {
-	configDir := filepath.Dir(configPath)
-
-	mgr := config.NewManager(configPath)
-	cfg, err := mgr.Load()
-	if err != nil {
-		// Config file missing or unreadable — use local default.
-		return db.DatabaseConfig{
-			Backend: "sqlite",
-			URL:     filepath.Join(projectRoot, "shark-tasks.db"),
-		}, nil
-	}
-
-	if cfg.RawData == nil {
-		return db.DatabaseConfig{
-			Backend: "sqlite",
-			URL:     filepath.Join(projectRoot, "shark-tasks.db"),
-		}, nil
-	}
-
-	dbConfigRaw, ok := cfg.RawData["database"]
-	if !ok {
-		return db.DatabaseConfig{
-			Backend: "sqlite",
-			URL:     filepath.Join(projectRoot, "shark-tasks.db"),
-		}, nil
-	}
-
-	dbConfigMap, ok := dbConfigRaw.(map[string]interface{})
-	if !ok {
-		return db.DatabaseConfig{}, fmt.Errorf("invalid database config format in %s", configPath)
-	}
-
-	return populateDBConfigFields(dbConfigMap, configDir), nil
-}
-
-func populateDBConfigFields(dbConfigMap map[string]interface{}, configDir string) db.DatabaseConfig {
-	dbConfig := db.DatabaseConfig{}
-	if backend, ok := dbConfigMap["backend"].(string); ok {
-		dbConfig.Backend = os.ExpandEnv(backend)
-	}
-	if url, ok := dbConfigMap["url"].(string); ok {
-		dbConfig.URL = os.ExpandEnv(url)
-	}
-	if authTokenFile, ok := dbConfigMap["auth_token_file"].(string); ok {
-		dbConfig.AuthTokenFile = os.ExpandEnv(authTokenFile)
-	}
-	if embeddedReplica, ok := dbConfigMap["embedded_replica"].(bool); ok {
-		dbConfig.EmbeddedReplica = embeddedReplica
-	}
-	if skipMigrations, ok := dbConfigMap["skip_migrations"].(bool); ok {
-		dbConfig.SkipMigrations = skipMigrations
-	}
-	if dbConfig.Backend == "" {
-		dbConfig.Backend = "sqlite"
-	}
-	if dbConfig.URL == "" {
-		dbConfig.URL = filepath.Join(configDir, "shark-tasks.db")
-	}
-	return dbConfig
-}
-
 // initLocal initialises a local SQLite database and wraps it in *repository.DB.
 func initLocal(dbConfig db.DatabaseConfig, backupPolicy BackupPolicy) (*repository.DB, error) {
 	dbPath := dbConfig.URL
 	if err := ensureLocalBackup(dbPath, backupPolicy); err != nil {
-		return nil, fmt.Errorf("failed to prepare local database backup for %q: %w", dbPath, err)
+		return nil, fmt.Errorf("failed to prepare local database backup for %q: %w", db.RedactDatabaseURL(dbPath), db.RedactAuthTokenInError(err))
 	}
 	sqlDB, err := db.InitImmediateDB(dbPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize local database at %q: %w", dbPath, err)
+		return nil, fmt.Errorf("failed to initialize local database at %q: %w", db.RedactDatabaseURL(dbPath), db.RedactAuthTokenInError(err))
 	}
 	return repository.NewDB(sqlDB), nil
+}
+
+type sqlDBProvider interface {
+	GetSQLDB() (*sql.DB, error)
 }
 
 // initTurso initialises a Turso cloud database, applies schema/migrations
 // (honouring skip_migrations), and wraps the result in *repository.DB.
 func initTurso(ctx context.Context, dbConfig db.DatabaseConfig) (*repository.DB, error) {
-	urlWithToken, err := resolveTursoURL(dbConfig)
+	urlWithToken, err := ResolveTursoURL(dbConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -199,12 +139,12 @@ func initTurso(ctx context.Context, dbConfig db.DatabaseConfig) (*repository.DB,
 		}
 	}()
 
-	tursoDriver, ok := database.(*db.TursoDriver)
+	provider, ok := database.(sqlDBProvider)
 	if !ok {
 		return nil, fmt.Errorf("expected TursoDriver for turso backend, got %T", database)
 	}
 
-	sqlDB, err := tursoDriver.GetSQLDB()
+	sqlDB, err := provider.GetSQLDB()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get sql.DB from Turso driver: %w", err)
 	}
@@ -214,20 +154,6 @@ func initTurso(ctx context.Context, dbConfig db.DatabaseConfig) (*repository.DB,
 	}
 	initialized = true
 	return repository.NewDB(sqlDB), nil
-}
-
-func resolveTursoURL(dbConfig db.DatabaseConfig) (string, error) {
-	if dbConfig.AuthTokenFile != "" {
-		authToken, err := db.LoadAuthToken(dbConfig.AuthTokenFile)
-		if err != nil {
-			return "", fmt.Errorf("failed to load Turso auth token: %w", err)
-		}
-		return db.BuildTursoConnectionString(dbConfig.URL, authToken), nil
-	}
-	if token := os.Getenv("TURSO_AUTH_TOKEN"); token != "" {
-		return db.BuildTursoConnectionString(dbConfig.URL, token), nil
-	}
-	return dbConfig.URL, nil
 }
 
 func applyTursoSchema(sqlDB *sql.DB, skipMigrations bool) error {

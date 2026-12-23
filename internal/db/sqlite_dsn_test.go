@@ -24,7 +24,20 @@ func TestSQLiteImmediateDSN_CanonicalParams(t *testing.T) {
 		{"preserves explicit overrides", "/tmp/shark.db?_txlock=deferred&_time_format=unix&_pragma=busy_timeout(1000)",
 			"/tmp/shark.db?_txlock=deferred&_time_format=unix&_pragma=busy_timeout(1000)&_foreign_keys=on&_pragma=foreign_keys(1)"},
 		{"preserves uri fragment", "file:/tmp/shark.db?mode=rwc#frag", "file:/tmp/shark.db?mode=rwc&" + full + "#frag"},
+		{"uppercase FILE uri with fragment", "FILE:/tmp/shark.db?mode=rwc#frag", "FILE:/tmp/shark.db?mode=rwc&" + full + "#frag"},
 		{"literal hash in plain path", "/tmp/subtest#02/shark.db", "/tmp/subtest#02/shark.db?" + full},
+		{"percent-encoded pragma", "/tmp/shark.db?_pragma=busy_timeout%281000%29",
+			"/tmp/shark.db?_pragma=busy_timeout%281000%29&_foreign_keys=on&_txlock=immediate&_time_format=sqlite&_pragma=foreign_keys(1)"},
+		{"equals pragma delimiter", "/tmp/shark.db?_pragma=busy_timeout=1000",
+			"/tmp/shark.db?_pragma=busy_timeout=1000&_foreign_keys=on&_txlock=immediate&_time_format=sqlite&_pragma=foreign_keys(1)"},
+		{"space pragma delimiter", "/tmp/shark.db?_pragma=busy_timeout 1000",
+			"/tmp/shark.db?_pragma=busy_timeout 1000&_foreign_keys=on&_txlock=immediate&_time_format=sqlite&_pragma=foreign_keys(1)"},
+		{"foreign_keys off cross-marks pragma", "/tmp/shark.db?_foreign_keys=off",
+			"/tmp/shark.db?_foreign_keys=off&_txlock=immediate&_time_format=sqlite&_pragma=busy_timeout(5000)"},
+		{"pragma foreign_keys 0 cross-marks key", "/tmp/shark.db?_pragma=foreign_keys(0)",
+			"/tmp/shark.db?_pragma=foreign_keys(0)&_txlock=immediate&_time_format=sqlite&_pragma=busy_timeout(5000)"},
+		{"percent-encoded pragma foreign_keys 0", "/tmp/shark.db?_pragma=foreign_keys%280%29",
+			"/tmp/shark.db?_pragma=foreign_keys%280%29&_txlock=immediate&_time_format=sqlite&_pragma=busy_timeout(5000)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -33,7 +46,31 @@ func TestSQLiteImmediateDSN_CanonicalParams(t *testing.T) {
 	}
 }
 
-func TestInitImmediateDB_SettingsAndSchemaVersion36(t *testing.T) {
+func TestSQLiteImmediateDSN_LiveForeignKeysOverrides(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		query string
+	}{
+		{"_foreign_keys=off", "?_foreign_keys=off"},
+		{"_pragma=foreign_keys(0)", "?_pragma=foreign_keys(0)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "fk-override.db")
+			dsn := SQLiteImmediateDSN(dbPath + tc.query)
+			sqlDB, err := sql.Open("sqlite", dsn)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sqlDB.Close() }) // teardown best-effort close
+
+			var fk int
+			require.NoError(t, sqlDB.QueryRow("PRAGMA foreign_keys;").Scan(&fk))
+			assert.Equal(t, 0, fk)
+		})
+	}
+}
+
+func TestInitImmediateDB_SettingsAndSchemaVersion37(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "immediate.db")
 	sqlDB, err := InitImmediateDB(dbPath)
@@ -82,11 +119,16 @@ func TestSQLiteImmediateDSN_ContentionProbeAndCounterfactual(t *testing.T) {
 		assertImmediateContentionProbe(t, ctx, dbPath, dbA)
 	})
 
-	t.Run("counterfactual_deferred_InitDB_allows_concurrent_BeginTx_before_write", func(t *testing.T) {
+	t.Run("counterfactual_deferred_txlock_allows_concurrent_BeginTx_before_write", func(t *testing.T) {
 		dbPath := filepath.Join(t.TempDir(), "probe-def.db")
-		dbA, err := InitDB(dbPath)
+		dbA, err := sql.Open("sqlite", SQLiteImmediateDSN(dbPath+"?_txlock=deferred"))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = dbA.Close() }) // teardown best-effort close
+		configureConnectionPool(dbA)
+		require.NoError(t, dbA.PingContext(ctx))
+		require.NoError(t, configureSQLite(dbA))
+		_, err = ApplySchemaIfNeeded(dbA)
+		require.NoError(t, err)
 
 		dbB, err := InitImmediateDB(dbPath)
 		require.NoError(t, err)
@@ -97,7 +139,7 @@ func TestSQLiteImmediateDSN_ContentionProbeAndCounterfactual(t *testing.T) {
 
 		txA, err := dbA.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		defer func() { _ = txA.Rollback() }() // no-op after close; test cleanup
+		defer func() { _ = txA.Rollback() }() // test cleanup; runs before t.Cleanup closes dbA
 
 		txB, err := dbB.BeginTx(ctx, nil)
 		require.NoError(t, err)
