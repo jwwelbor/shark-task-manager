@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
@@ -194,6 +193,11 @@ func init() {
 
 // runEpicList lists all epics with progress information.
 func runEpicList(cmd *cobra.Command, args []string) error {
+	if epicSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -203,15 +207,14 @@ func runEpicList(cmd *cobra.Command, args []string) error {
 	if statusFilter != "" {
 		validated, err := ParseEpicStatus(statusFilter)
 		if err != nil {
-			cli.Error(fmt.Sprintf("Error: %v", err))
-			os.Exit(1)
+			return silentCLIError(1, fmt.Sprintf("Error: %v", err), err)
 		}
 		statusFilter = validated
 	}
 
 	if sortBy != "" && sortBy != "key" && sortBy != "progress" && sortBy != "status" {
-		cli.Error(fmt.Sprintf("Error: Invalid sort-by '%s'. Must be one of: key, progress, status", sortBy))
-		os.Exit(1)
+		msg := fmt.Sprintf("Error: Invalid sort-by '%s'. Must be one of: key, progress, status", sortBy)
+		return silentCLIError(1, msg, fmt.Errorf("%s", msg))
 	}
 
 	// E28-F05 REQ-F-010: read the repeatable --tag flag; nil when absent (AC-T2).
@@ -244,17 +247,20 @@ func runEpicList(cmd *cobra.Command, args []string) error {
 
 // runEpicGet retrieves and displays a specific epic with its details.
 func runEpicGet(cmd *cobra.Command, args []string) error {
+	if epicSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
+	epicSvc := getEpicMutationService()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	epicKey := args[0]
 	// Use GetEpicWithTags for tag enrichment (REQ-F-014, REQ-F-015).
-	epicSvc := cli.GetEpicService()
 	epic, tags, err := epicSvc.GetEpicWithTags(ctx, epicKey)
 	if err != nil {
-		cli.Error(fmt.Sprintf("Error: Epic %s does not exist", epicKey))
-		cli.Info("Use 'shark epic list' to see available epics")
-		os.Exit(1)
+		return classifyCommandError(err, "epic", epicKey)
 	}
 
 	// REQ-F-015: JSON always has a "tags" key, never null.
@@ -269,8 +275,7 @@ func runEpicGet(cmd *cobra.Command, args []string) error {
 	if displayMode == services.DisplayModePlanning {
 		info, err := displaySvc.GetEpicDisplayInfo(ctx, epicKey)
 		if err != nil {
-			cli.Error(fmt.Sprintf("Error: Failed to get epic display info: %v", err))
-			os.Exit(2)
+			return silentCLIError(2, fmt.Sprintf("Error: Failed to get epic display info: %v", err), err)
 		}
 		info.ResolvedPath = resolveEpicPlanningPath(ctx, epic.Key)
 
@@ -307,11 +312,10 @@ func runEpicGet(cmd *cobra.Command, args []string) error {
 
 	data, err := buildEpicGetData(ctx, epic)
 	if err != nil {
-		cli.Error("Error: Database error. Run with --verbose for details.")
 		if cli.GlobalConfig.Verbose {
 			slog.Error("Failed to build epic data", "error", err)
 		}
-		os.Exit(2)
+		return silentCLIError(2, "Error: Database error. Run with --verbose for details.", err)
 	}
 
 	orchestratorAction := displaySvc.ResolveEpicAction(ctx, epic)
@@ -326,6 +330,11 @@ func runEpicGet(cmd *cobra.Command, args []string) error {
 
 // runEpicCreate creates a new epic.
 func runEpicCreate(cmd *cobra.Command, args []string) error {
+	if epicSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return performEpicCreate(ctx, args[0], cmd)
@@ -333,6 +342,11 @@ func runEpicCreate(cmd *cobra.Command, args []string) error {
 
 // runEpicComplete marks all tasks in an epic as completed.
 func runEpicComplete(cmd *cobra.Command, args []string) error {
+	if epicSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	force, _ := cmd.Flags().GetBool("force")
@@ -341,6 +355,11 @@ func runEpicComplete(cmd *cobra.Command, args []string) error {
 
 // runEpicDelete deletes an epic and all its children.
 func runEpicDelete(cmd *cobra.Command, args []string) error {
+	if epicSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	force, _ := cmd.Flags().GetBool("force")
@@ -349,6 +368,11 @@ func runEpicDelete(cmd *cobra.Command, args []string) error {
 
 // runEpicUpdate updates an epic's properties.
 func runEpicUpdate(cmd *cobra.Command, args []string) error {
+	if epicSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return performEpicUpdate(ctx, args[0], cmd)

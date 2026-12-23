@@ -35,8 +35,6 @@ func init() {
 }
 
 func runStatusResume(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	entityType, key, err := ParseGetArgs(args)
 	if err != nil {
 		return fmt.Errorf("invalid key format: %w", err)
@@ -44,6 +42,11 @@ func runStatusResume(cmd *cobra.Command, args []string) error {
 	if entityType == "change_card" {
 		entityType = "change"
 	}
+	if err := initCommandDB(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	reason, _ := cmd.Flags().GetString("reason")
 	agent, _ := cmd.Flags().GetString("agent")
 	svc, err := cli.GetReworkResumeService(ctx)

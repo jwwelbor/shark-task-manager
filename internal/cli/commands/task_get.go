@@ -14,6 +14,11 @@ import (
 
 // runTaskGet displays details for a single task with full rich output.
 func runTaskGet(cmd *cobra.Command, args []string) error {
+	if taskGetSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

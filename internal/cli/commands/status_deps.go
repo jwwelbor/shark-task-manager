@@ -7,10 +7,12 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
-// Replaceable dependencies of `status advance` and `task next-status`. Each
-// default is the production call; command tests substitute fakes.
+// Replaceable dependencies of `status advance` and `task next-status`.
+// advanceNextStatus defaults to nil so runStatusAdvance can distinguish a
+// production call (which runs initCommandDB before context.WithTimeout) from
+// a unit-test override.
 var (
-	advanceNextStatus      = dispatchNextStatus
+	advanceNextStatus      func(ctx context.Context, entityType, key string) (*services.NextStatusInfo, error)
 	advanceTransition      = dispatchTransition
 	advanceQuestionBlocker = func() questionBlockChecker { return cli.GetQuestionBlocker() }
 	advanceConfig          = cli.GetConfig

@@ -108,8 +108,7 @@ func resolveReasonDoc(reasonDoc string) (string, error) {
 		return "", nil
 	}
 	if err := ValidateRejectionReasonDocPath(reasonDoc); err != nil {
-		cli.Error(fmt.Sprintf("Invalid document path: %s", err.Error()))
-		os.Exit(1)
+		return "", silentCLIError(1, fmt.Sprintf("Invalid document path: %s", err.Error()), err)
 	}
 
 	projectRoot, findErr := cli.FindProjectRoot()
@@ -120,8 +119,10 @@ func resolveReasonDoc(reasonDoc string) (string, error) {
 	fullPath := filepath.Join(projectRoot, reasonDoc)
 	if _, statErr := os.Stat(fullPath); os.IsNotExist(statErr) {
 		cli.Error(fmt.Sprintf("Document not found: %s", reasonDoc))
-		cli.Info(fmt.Sprintf("Looked for file at: %s", fullPath))
-		os.Exit(1)
+		if !cli.GlobalConfig.JSON {
+			cli.Info(fmt.Sprintf("Looked for file at: %s", fullPath))
+		}
+		return "", cli.NewSilentExitError(1, statErr)
 	}
 	return reasonDoc, nil
 }
@@ -169,7 +170,10 @@ func runTaskNextStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	// Step 2: Call service to get current status and available transitions
-	svc := newTaskNextStatusService()
+	svc, err := safeCallGetter(newTaskNextStatusService)
+	if err != nil {
+		return err
+	}
 	getNextStatus := svc.GetNextStatus
 	if flags.force {
 		getNextStatus = svc.GetNextStatusIgnoringUnmetDependencies

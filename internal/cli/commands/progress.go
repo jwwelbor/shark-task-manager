@@ -53,6 +53,9 @@ func runProgress(cmd *cobra.Command, args []string) error {
 	}
 
 	// Ensure a usable context with timeout when none is provided (e.g., in tests)
+	if err := initCommandDB(); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	if ctx == nil {
 		var cancel func()

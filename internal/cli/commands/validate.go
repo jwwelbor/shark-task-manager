@@ -45,7 +45,10 @@ func init() {
 }
 
 func runValidate(cmd *cobra.Command, args []string) error {
-	// Step 1: Parse arguments
+	// Step 1: Initialize DB before starting timeout
+	if err := initCommandDB(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

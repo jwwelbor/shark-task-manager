@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -242,9 +241,9 @@ func dispatchNextStatus(ctx context.Context, entityType, key string) (*services.
 	}
 }
 
-// handleStatusTransitionError handles common error patterns for status transition commands.
-// Calls os.Exit for known error types (not found, reason required).
-func handleStatusTransitionError(entityType, key string, err error) {
+// handleStatusTransitionError maps known status transition errors onto typed
+// *cli.ExitError values and wraps unrecognized errors with the command verb.
+func handleStatusTransitionError(verb, entityType, key string, err error) error {
 	if errors.Is(err, services.ErrReasonRequired) ||
 		errors.Is(err, services.ErrForceReasonRequired) ||
 		errors.Is(err, services.ErrAdvanceGuardSessionRequired) ||
@@ -253,22 +252,21 @@ func handleStatusTransitionError(entityType, key string, err error) {
 		errors.Is(err, services.ErrAdvanceGuardForceRepeatReasonRequired) ||
 		errors.Is(err, services.ErrAdvanceGuardRepeatRejected) ||
 		errors.Is(err, services.ErrAdvanceGuardStaleFromStatus) {
-		cli.Error(err.Error())
-		os.Exit(3)
+		return silentCLIError(3, err.Error(), err)
+	}
+	if isSystemOrTimeoutError(err) {
+		return silentCLIError(2, fmt.Sprintf("Error: %v", err), err)
 	}
 	if strings.Contains(err.Error(), "not found") {
-		cli.Error(fmt.Sprintf("%s %s not found", displayEntityTypeName(entityType), key))
-		os.Exit(1)
+		return silentCLIError(1, fmt.Sprintf("%s %s not found", displayEntityTypeName(entityType), key), err)
 	}
+	return fmt.Errorf("failed to %s %s status: %w", verb, entityType, err)
 }
 
 // --- Command implementations ---
 
 // runStatusSet implements the `shark status set <key> <status>` command.
 func runStatusSet(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
 	// Step 1: Parse arguments
 	entityType, key, err := ParseGetArgs(args[:1])
 	if err != nil {
@@ -280,15 +278,29 @@ func runStatusSet(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("target status cannot be empty")
 	}
 
+	if !hasStatusServiceOverride(entityType) {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
 	// Step 2: Perform transition (idempotency is handled in the service layer)
 	transResult, err := dispatchTransition(ctx, entityType, key, targetStatus, statusSetOptions(cmd))
 	if err != nil {
-		handleStatusTransitionError(entityType, key, err)
-		return fmt.Errorf("failed to set %s status: %w", entityType, err)
+		return handleStatusTransitionError("set", entityType, key, err)
 	}
 
 	// Step 3: Format output
 	return outputStatusSet(entityType, transResult)
+}
+
+func hasStatusServiceOverride(entityType string) bool {
+	if (entityType == "change" || entityType == "change_card") && changeCardSvcOverride != nil {
+		return true
+	}
+	return entityType == "question" && questionSvcOverride != nil
 }
 
 // statusSetOptions reads the `status set` flags into transition options.

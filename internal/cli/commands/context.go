@@ -1,13 +1,28 @@
 package commands
 
 import (
+	"context"
 	"fmt"
-	"os"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/spf13/cobra"
 )
+
+type contextCommandServicer interface {
+	GetContext(ctx context.Context, entityType models.EntityType, key string) (*models.ContextData, error)
+	SetContextField(ctx context.Context, entityType models.EntityType, key, field, value string) error
+	ClearContext(ctx context.Context, entityType models.EntityType, key string) error
+}
+
+var contextSvcOverride contextCommandServicer
+
+func getContextCommandService() contextCommandServicer {
+	if contextSvcOverride != nil {
+		return contextSvcOverride
+	}
+	return cli.GetContextService()
+}
 
 // contextCmd is the top-level smart dispatcher for context operations.
 // It auto-detects entity type from the key format (E07=epic, E07-F01=feature, E07-F01-001=task).
@@ -121,13 +136,17 @@ func runContextGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Step 2: Call service
-	ctxSvc := cli.GetContextService()
+	// Step 2: Initialize DB (unless test mock is active) and call service
+	if contextSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
+	ctxSvc := getContextCommandService()
 
 	contextData, err := ctxSvc.GetContext(cmd.Context(), modelEntityType, key)
 	if err != nil {
-		cli.Error(fmt.Sprintf("%s %s not found", displayEntityTypeName(entityType), key))
-		os.Exit(1)
+		return classifyCommandError(err, entityType, key)
 	}
 
 	if contextData == nil {
@@ -166,7 +185,12 @@ func runContextSet(cmd *cobra.Command, args []string) error {
 	value, _ := cmd.Flags().GetString("value")
 
 	// Step 2: Call service
-	ctxSvc := cli.GetContextService()
+	if contextSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
+	ctxSvc := getContextCommandService()
 
 	if err := ctxSvc.SetContextField(cmd.Context(), modelEntityType, key, field, value); err != nil {
 		return fmt.Errorf("failed to set context field for %s %s: %w", entityType, key, err)
@@ -201,7 +225,12 @@ func runContextClear(cmd *cobra.Command, args []string) error {
 	}
 
 	// Step 2: Call service
-	ctxSvc := cli.GetContextService()
+	if contextSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
+	ctxSvc := getContextCommandService()
 
 	if err := ctxSvc.ClearContext(cmd.Context(), modelEntityType, key); err != nil {
 		return fmt.Errorf("failed to clear context for %s %s: %w", entityType, key, err)

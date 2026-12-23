@@ -1,8 +1,8 @@
 package commands
 
 import (
+	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -49,21 +49,35 @@ type ResumeContext struct {
 	CompletionMeta *models.CompletionMetadata   `json:"completion_metadata,omitempty"`
 }
 
+type resumeCommandServicer interface {
+	GetTaskResume(ctx context.Context, taskKey string) (*services.TaskResumeContext, error)
+}
+
+var resumeSvcOverride resumeCommandServicer
+
 // runTaskResume retrieves and displays comprehensive task context
 func runTaskResume(cmd *cobra.Command, args []string) error {
 	taskKey := args[0]
 
 	// Get resume service
-	svc, err := cli.GetResumeService(cmd.Context())
-	if err != nil {
-		return fmt.Errorf("failed to get resume service: %w", err)
+	var svc resumeCommandServicer
+	if resumeSvcOverride != nil {
+		svc = resumeSvcOverride
+	} else {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+		realSvc, err := cli.GetResumeService(cmd.Context())
+		if err != nil {
+			return cli.NewExitError(2, fmt.Errorf("failed to get resume service: %w", err))
+		}
+		svc = realSvc
 	}
 
 	// Get comprehensive task context from service
 	taskResume, err := svc.GetTaskResume(cmd.Context(), taskKey)
 	if err != nil {
-		cli.Error(fmt.Sprintf("Task %s not found", taskKey))
-		os.Exit(1)
+		return classifyCommandError(err, "task", taskKey)
 	}
 
 	// Map service DTO to CLI-layer struct for output

@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -107,6 +106,9 @@ func detectHistoryEntityKey(args []string) (entityType string, key string, isEnt
 // runEntityHistory handles `shark history <key>` for a specific entity.
 // It uses ParseGetArgs for key normalization (e.g., E21-F10-001 -> T-E21-F10-001).
 func runEntityHistory(cmd *cobra.Command, entityType string, key string) error {
+	if err := initCommandDB(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
@@ -118,9 +120,11 @@ func runEntityHistory(cmd *cobra.Command, entityType string, key string) error {
 	svc := cli.GetEntityHistoryService()
 	history, err := svc.GetHistory(ctx, models.EntityType(entityType), key)
 	if err != nil {
+		if isSystemOrTimeoutError(err) {
+			return silentCLIError(2, fmt.Sprintf("Error: %v", err), err)
+		}
 		if strings.Contains(err.Error(), "not found") {
-			cli.Error(fmt.Sprintf("%s %s not found", entityType, key))
-			os.Exit(1)
+			return silentCLIError(1, fmt.Sprintf("%s %s not found", entityType, key), err)
 		}
 		return fmt.Errorf("failed to get history: %w", err)
 	}

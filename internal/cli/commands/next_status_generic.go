@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -81,18 +80,23 @@ func readNextStatusFlags(cmd *cobra.Command) nextStatusFlags {
 
 func makeRunNextStatus(entityName string, getSvc func() nextStatusGetter) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
+		svc, err := safeCallGetter(getSvc)
+		if err != nil {
+			return err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
 		entityKey := strings.ToUpper(strings.TrimSpace(args[0]))
 		flags := readNextStatusFlags(cmd)
-		svc := getSvc()
 
 		info, err := svc.GetNextStatus(ctx, entityKey)
 		if err != nil {
+			if isSystemOrTimeoutError(err) {
+				return silentCLIError(2, fmt.Sprintf("Error: %v", err), err)
+			}
 			if strings.Contains(err.Error(), "not found") {
-				cli.Error(fmt.Sprintf("%s %s not found", displayEntityTypeName(entityName), entityKey))
-				os.Exit(1)
+				return silentCLIError(1, fmt.Sprintf("%s %s not found", displayEntityTypeName(entityName), entityKey), err)
 			}
 			return fmt.Errorf("failed to get %s status: %w", entityName, err)
 		}
@@ -191,6 +195,10 @@ Examples:
 
 func makeRunSetStatus(entityName string, getSvc func() entityTransitioner) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
+		svc, err := safeCallGetter(getSvc)
+		if err != nil {
+			return err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
@@ -200,8 +208,6 @@ func makeRunSetStatus(entityName string, getSvc func() entityTransitioner) func(
 		reason, _ := cmd.Flags().GetString("reason")
 		force, _ := cmd.Flags().GetBool("force")
 		agent, _ := cmd.Flags().GetString("agent")
-
-		svc := getSvc()
 
 		opts := services.TransitionOptions{
 			Force:  force,
@@ -225,13 +231,14 @@ func makeRunSetStatus(entityName string, getSvc func() entityTransitioner) func(
 
 // setStatusError maps a set-status failure to its exit code or returned error.
 func setStatusError(entityName, entityKey string, err error) error {
+	if isSystemOrTimeoutError(err) {
+		return silentCLIError(2, fmt.Sprintf("Error: %v", err), err)
+	}
 	if strings.Contains(err.Error(), "reason required") || strings.Contains(err.Error(), "reason is required") {
-		cli.Error(err.Error())
-		os.Exit(3)
+		return silentCLIError(3, err.Error(), err)
 	}
 	if strings.Contains(err.Error(), "not found") {
-		cli.Error(fmt.Sprintf("%s %s not found", displayEntityTypeName(entityName), entityKey))
-		os.Exit(1)
+		return silentCLIError(1, fmt.Sprintf("%s %s not found", displayEntityTypeName(entityName), entityKey), err)
 	}
 	return fmt.Errorf("failed to set %s status: %w", entityName, err)
 }

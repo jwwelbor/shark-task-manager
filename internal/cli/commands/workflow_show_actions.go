@@ -2,7 +2,6 @@ package commands
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -113,8 +112,9 @@ func runWorkflowShowActions(cmd *cobra.Command, args []string) error {
 	if showActionsLevel != "" {
 		validLevels := map[string]bool{"epic": true, "feature": true, "task": true}
 		if !validLevels[showActionsLevel] {
-			cli.Error(fmt.Sprintf("Invalid level '%s'. Valid levels: epic, feature, task", showActionsLevel))
-			os.Exit(1)
+			msg := fmt.Sprintf("Invalid level '%s'. Valid levels: epic, feature, task", showActionsLevel)
+			cli.Error(msg)
+			return cli.NewSilentExitError(1, fmt.Errorf("%s", msg))
 		}
 	}
 
@@ -133,8 +133,9 @@ func runWorkflowShowActions(cmd *cobra.Command, args []string) error {
 			"archive":         true,
 		}
 		if !validTypes[showActionsActionType] {
-			cli.Error(fmt.Sprintf("Invalid action type '%s'. Valid types: spawn_agent, pause, wait_for_triage, archive", showActionsActionType))
-			os.Exit(1)
+			msg := fmt.Sprintf("Invalid action type '%s'. Valid types: spawn_agent, pause, wait_for_triage, archive", showActionsActionType)
+			cli.Error(msg)
+			return cli.NewSilentExitError(1, fmt.Errorf("%s", msg))
 		}
 	}
 
@@ -172,8 +173,9 @@ func runWorkflowShowActions(cmd *cobra.Command, args []string) error {
 			totalActions += len(display.TaskActions.WorkflowActions)
 		}
 		if totalActions == 0 {
-			cli.Error(fmt.Sprintf("Status '%s' not found in workflow configuration", showActionsStatus))
-			os.Exit(1)
+			msg := fmt.Sprintf("Status '%s' not found in workflow configuration", showActionsStatus)
+			cli.Error(msg)
+			return cli.NewSilentExitError(1, fmt.Errorf("%s", msg))
 		}
 	}
 

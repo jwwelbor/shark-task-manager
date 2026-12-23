@@ -129,6 +129,11 @@ func init() {
 }
 
 func runClaim(cmd *cobra.Command, args []string) error {
+	if claimSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
@@ -178,6 +183,11 @@ func runClaim(cmd *cobra.Command, args []string) error {
 }
 
 func runUnclaim(cmd *cobra.Command, args []string) error {
+	if claimSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
@@ -213,6 +223,11 @@ func runUnclaim(cmd *cobra.Command, args []string) error {
 }
 
 func runHeartbeat(cmd *cobra.Command, args []string) error {
+	if claimSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
@@ -247,6 +262,11 @@ func runHeartbeat(cmd *cobra.Command, args []string) error {
 }
 
 func runClaims(cmd *cobra.Command, args []string) error {
+	if claimSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 

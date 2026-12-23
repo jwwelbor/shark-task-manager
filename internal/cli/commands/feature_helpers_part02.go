@@ -5,9 +5,9 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -170,17 +170,50 @@ func buildFeatureGetData(ctx context.Context, feature *models.Feature) (*Feature
 // (renderFeatureListTable, outputFeatureListJSON) that would otherwise re-issue the
 // same batch query — each remote round trip has fixed latency, so folding the
 // task-count derivation into this single breakdown fetch avoids an extra one.
+type featureCommandServicer interface {
+	ListFeatures(ctx context.Context, filters services.FeatureFilters) ([]*models.Feature, error)
+	ListFeaturesByEpicKey(ctx context.Context, filters services.FeatureFilters) ([]*models.Feature, error)
+	GetFeature(ctx context.Context, key string) (*models.Feature, error)
+	GetFeatureWithTags(ctx context.Context, key string) (*models.Feature, []string, error)
+	CreateFeature(ctx context.Context, input services.CreateFeatureInput) (*models.Feature, error)
+	ListTasksForFeature(ctx context.Context, featureID int64) ([]*models.Task, error)
+	DeleteFeature(ctx context.Context, key string) error
+	GetStatusBreakdownBatch(ctx context.Context, featureIDs []int64) (map[int64]map[models.TaskStatus]int, error)
+	GetFeatureDisplayData(ctx context.Context, feature *models.Feature, projectRoot string) (*services.FeatureDisplayData, error)
+	UpdateFeature(ctx context.Context, key string, updates services.FeatureUpdates) (*models.Feature, error)
+	UpdateFeatureKey(ctx context.Context, oldKey, newKey string) error
+	UpdateFeatureFilePath(ctx context.Context, key string, filePath *string) error
+	ResolveFeaturePath(ctx context.Context, key, projectRoot string) string
+}
+
+var featureSvcOverride featureCommandServicer
+
+func getFeatureCommandService() featureCommandServicer {
+	if featureSvcOverride != nil {
+		return featureSvcOverride
+	}
+	return cli.GetFeatureService()
+}
+
+func isTypedTagError(err error) bool {
+	var unreg *services.UnregisteredTagError
+	var req *services.TagRequiredError
+	var unavail *services.TagFilterUnavailableError
+	return errors.As(err, &unreg) || errors.As(err, &req) || errors.As(err, &unavail)
+}
+
 func fetchFeaturesWithTaskCount(ctx context.Context, epicFilter, statusFilter string, showAll bool, tagFilter []string) ([]FeatureWithTaskCount, map[int64]map[models.TaskStatus]int, error) {
-	featureSvc := cli.GetFeatureService()
+	featureSvc := getFeatureCommandService()
 
 	var features []*models.Feature
 	var err error
 	if epicFilter != "" {
 		features, err = featureSvc.ListFeaturesByEpicKey(ctx, services.FeatureFilters{EpicKey: epicFilter, Status: statusFilter, Tags: tagFilter})
 		if err != nil {
-			cli.Error(fmt.Sprintf("Error: Epic %s does not exist", epicFilter))
-			cli.Info("Use 'shark epic list' to see available epics")
-			os.Exit(1)
+			if isTypedTagError(err) {
+				return nil, nil, err
+			}
+			return nil, nil, classifyCommandError(err, "epic", epicFilter)
 		}
 	} else {
 		features, err = featureSvc.ListFeatures(ctx, services.FeatureFilters{Status: statusFilter, Tags: tagFilter})

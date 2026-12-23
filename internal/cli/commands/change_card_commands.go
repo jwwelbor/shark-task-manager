@@ -21,6 +21,11 @@ func runChangeCardGet(cmd *cobra.Command, args []string) error {
 // runChangeCardCreate creates a new change-card.
 // Called from runCreate when "change" or "change-card" entity type is given.
 func runChangeCardCreate(cmd *cobra.Command, args []string) error {
+	if changeCardSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
@@ -73,11 +78,16 @@ func runChangeCardCreate(cmd *cobra.Command, args []string) error {
 // runChangeCardDelete deletes a change-card by key.
 // Called from runDelete when a CC-### key is detected.
 func runChangeCardDelete(cmd *cobra.Command, args []string) error {
+	if changeCardSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
 	cardKey := args[0]
-	svc := cli.GetChangeCardService()
+	svc := getChangeCardService()
 	if err := svc.DeleteChangeCard(ctx, cardKey); err != nil {
 		return fmt.Errorf("failed to delete change-card %s: %w", cardKey, err)
 	}
