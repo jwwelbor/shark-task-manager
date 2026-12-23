@@ -69,9 +69,9 @@ func resolveFeatureSuffix(featureArg, rawArg string) (string, error) {
 	return "", InvalidFeatureKeyError(rawArg)
 }
 
-func isTaskKey(s string) bool                { return keys.IsTaskKey(s) }
-func parseTaskNumber(s string) (int, error)  { return keys.ParseTaskNumber(s) }
-func isShortTaskKey(s string) bool           { return keys.IsShortTaskKey(s) }
+func isTaskKey(s string) bool               { return keys.IsTaskKey(s) }
+func parseTaskNumber(s string) (int, error) { return keys.ParseTaskNumber(s) }
+func isShortTaskKey(s string) bool          { return keys.IsShortTaskKey(s) }
 
 // NormalizeTaskKey converts a task key to canonical format with T- prefix.
 func NormalizeTaskKey(input string) (string, error) {
