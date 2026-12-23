@@ -33,7 +33,11 @@ func TestSQLD_X15_F02_SprintViewerOverSQLD(t *testing.T) {
 	seedE44F02ExternalDepSprint(t, repoDB.DB)
 	writeE44F02ScopeFiles(t, root)
 
-	e44F02BindCLIToProjectRoot(t, root)
+	e43F02ClearDBEnv(t)
+	prevJSON := cli.GlobalConfig.JSON
+	cli.GlobalConfig.JSON = false
+	t.Cleanup(func() { cli.GlobalConfig.JSON = prevJSON })
+	e43F02ResetCLIAtDir(t, root)
 	cliSprintSvc := cli.GetSprintService()
 	readiness, err := cliSprintSvc.GetSprintReadiness(ctx, "S001")
 	require.NoError(t, err)
@@ -53,25 +57,4 @@ func TestSQLD_X15_F02_SprintViewerOverSQLD(t *testing.T) {
 
 	assertE44F02ViewerReads(t, ctx, container.ViewerService)
 	assertE44F02SharedFileScope(t, container.ViewerService, container.EditSvc)
-}
-
-func e44F02BindCLIToProjectRoot(t *testing.T, root string) {
-	t.Helper()
-	e43F02ClearDBEnv(t)
-	prevJSON := cli.GlobalConfig.JSON
-	prevCfgFile := cli.GlobalConfig.ConfigFile
-	prevDBPath := cli.GlobalConfig.DBPath
-	cli.GlobalConfig.JSON = false
-	cli.GlobalConfig.ConfigFile = ""
-	cli.GlobalConfig.DBPath = ""
-	cli.ResetDB()
-	cli.ResetServices()
-	t.Chdir(root)
-	t.Cleanup(func() {
-		cli.ResetDB()
-		cli.ResetServices()
-		cli.GlobalConfig.JSON = prevJSON
-		cli.GlobalConfig.ConfigFile = prevCfgFile
-		cli.GlobalConfig.DBPath = prevDBPath
-	})
 }

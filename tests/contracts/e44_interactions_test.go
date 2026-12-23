@@ -14,9 +14,15 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/cli/commands"
 	"github.com/jwwelbor/shark-task-manager/internal/db"
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
+	"github.com/jwwelbor/shark-task-manager/internal/keys"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	planhierarchyrepo "github.com/jwwelbor/shark-task-manager/internal/repository/planhierarchy"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	viewerserver "github.com/jwwelbor/shark-task-manager/internal/viewer/server"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -183,4 +189,175 @@ func assertE44F02SharedFileScope(t *testing.T, viewerSvc *services.ViewerService
 	require.ErrorAs(t, err, &secErr)
 	_, err = editSvc.WriteFile(ctx, "docs/ok.md", "updated\n")
 	require.NoError(t, err)
+}
+
+// TestTC_I04_WidenedKeysGatepersistAndPlanHierarchyCascade verifies
+// cross-feature contract I-04 (E44-F03 -> E44-F04): widened KeyService.Parse
+// and commands.DetectEntityType delegation, gatepersist rejecting
+// I-YYYY-MM-DD-## while allowing TD-###, and PlanHierarchyService
+// DescribeDispatchableChildren leaf short-circuit plus non-claim-filtering
+// dispatch over SQLite.
+func TestTC_I04_WidenedKeysGatepersistAndPlanHierarchyCascade(t *testing.T) {
+	assertI04WidenedKeysAndDelegation(t)
+	assertI04GatepersistKickbackTypes(t)
+	assertI04PlanHierarchyCascade(t)
+}
+
+func assertI04WidenedKeysAndDelegation(t *testing.T) {
+	t.Helper()
+	ks := keys.NewKeyService()
+	cases := []struct {
+		key  string
+		want keys.EntityType
+	}{
+		{"TD-001", keys.EntityTypeTechDebt},
+		{"I-2026-01-01-01", keys.EntityTypeIdea},
+		{"E07-2fa-login", keys.EntityTypeEpic},
+		{"F01-2fa", keys.EntityTypeFeature},
+		{"E07-F01-2fa", keys.EntityTypeFeature},
+		{"E07-F01-001-2fa", keys.EntityTypeTask},
+		{"T-E07-F01-001-2fa", keys.EntityTypeTask},
+		{"E07-", keys.EntityTypeUnknown},
+		{"E07--foo", keys.EntityTypeUnknown},
+		{"E07-foo-", keys.EntityTypeUnknown},
+		{"E07-F01-001-", keys.EntityTypeUnknown},
+		{"E07-F01-001-a--b", keys.EntityTypeUnknown},
+		{"E07-foo_bar", keys.EntityTypeUnknown},
+	}
+	for _, tc := range cases {
+		parsed := ks.Parse(tc.key)
+		require.Equal(t, tc.want, parsed.EntityType, "Parse type for %q", tc.key)
+		require.Equal(t, tc.want, ks.DetectEntityType(tc.key), "DetectEntityType for %q", tc.key)
+		require.Equal(t, string(tc.want), commands.DetectEntityType(tc.key), "commands.DetectEntityType parity for %q", tc.key)
+	}
+}
+
+type i04GateStub struct {
+	seenTargetType models.EntityType
+}
+
+func (s *i04GateStub) AddNoteWithMetadata(context.Context, models.EntityType, string, string, string, string, string) (*models.EntityNote, error) {
+	return &models.EntityNote{}, nil
+}
+func (s *i04GateStub) ListNotes(context.Context, models.EntityType, string, []string) ([]*models.EntityNote, error) {
+	return nil, nil
+}
+func (s *i04GateStub) GetHistory(context.Context, models.EntityType, string) ([]*models.EntityHistory, error) {
+	return nil, nil
+}
+func (s *i04GateStub) IsValidStatus(models.EntityType, string) bool { return true }
+func (s *i04GateStub) ResolveReworkOutcome(models.EntityType, string, string) (string, error) {
+	return "todo", nil
+}
+func (s *i04GateStub) Check(context.Context, models.EntityType, string) (*services.QuestionBlock, error) {
+	return nil, nil
+}
+func (s *i04GateStub) SupportsReviewReworkTarget(et models.EntityType) bool {
+	s.seenTargetType = et
+	return true
+}
+func (s *i04GateStub) TransitionReviewRework(context.Context, models.EntityType, string, string, string, string, string, services.ParentLeaseAuthority) (string, bool, error) {
+	return "in_review", true, nil
+}
+func (s *i04GateStub) Transition(context.Context, models.EntityType, string, string, string, string, gatepersist.TransitionGuard) (string, bool, error) {
+	return "in_review", true, nil
+}
+func (s *i04GateStub) Release(context.Context, string, string, string, string, bool) (bool, error) {
+	return true, nil
+}
+func (s *i04GateStub) CurrentStatus(context.Context, models.EntityType, string) (string, error) {
+	return "in_review", nil
+}
+func (s *i04GateStub) ResolveEntityID(_ context.Context, _ models.EntityType, key string) (int64, error) {
+	switch key {
+	case "TD-001":
+		return 200, nil
+	case "I-2026-01-01-01":
+		return 300, nil
+	default:
+		return 100, nil
+	}
+}
+
+func newI04GateRequest(t *testing.T, kickbackKey, targetStatus string) gatepersist.Request {
+	t.Helper()
+	result := &gateresult.GateResult{
+		SchemaVersion: gateresult.SchemaVersion1,
+		Summary:       "i04 kickback check",
+		Kickbacks: []gateresult.Kickback{
+			{EntityKey: kickbackKey, TargetStatus: targetStatus, Reason: "rework"},
+		},
+	}
+	env, err := json.Marshal(map[string]any{
+		"kind":                "final",
+		"recommended_outcome": "fail",
+		"gate_result":         result,
+	})
+	require.NoError(t, err)
+	return gatepersist.Request{
+		RunID:        "i04-run",
+		EntityKey:    "E01-F02",
+		EntityType:   models.EntityTypeFeature,
+		SourceStatus: "in_review",
+		Gate:         "code_review",
+		Session:      gatepersist.Session{ID: "i04-sess", Agent: "reviewer"},
+		EnvelopeJSON: env,
+		Result:       result,
+		Role:         gateresult.RoleKickbackRework,
+		OutcomeKey:   "fail",
+		TargetStatus: "in_development",
+	}
+}
+
+func assertI04GatepersistKickbackTypes(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+
+	ideaStub := &i04GateStub{}
+	ideaCoord := gatepersist.NewCoordinator(ideaStub, ideaStub, ideaStub, ideaStub, ideaStub, ideaStub, ideaStub, ideaStub)
+	ideaCoord.QuestionBlocker = ideaStub
+	_, err := ideaCoord.Persist(ctx, newI04GateRequest(t, "I-2026-01-01-01", "new"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `unsupported entity type "idea"`)
+
+	tdStub := &i04GateStub{}
+	tdCoord := gatepersist.NewCoordinator(tdStub, tdStub, tdStub, tdStub, tdStub, tdStub, tdStub, tdStub)
+	tdCoord.QuestionBlocker = tdStub
+	_, err = tdCoord.Persist(ctx, newI04GateRequest(t, "TD-001", "todo"))
+	require.NoError(t, err)
+	require.Equal(t, models.EntityTypeTechDebt, tdStub.seenTargetType)
+}
+
+func assertI04PlanHierarchyCascade(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	sqlDB, err := db.InitDB(":memory:")
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	repoDB := repository.NewDB(sqlDB)
+	t.Cleanup(func() { _ = repoDB.Close() })
+
+	epicID := e43ExecID(t, sqlDB, `INSERT INTO epics (key, title, status, priority) VALUES ('E07', 'Epic 7', 'active', 'medium')`)
+	featID := e43ExecID(t, sqlDB, `INSERT INTO features (epic_id, key, title, status) VALUES (?, 'E07-F01', 'Feature 1', 'active')`, epicID)
+	e43ExecID(t, sqlDB, `INSERT INTO tasks (feature_id, key, title, status, priority) VALUES (?, 'T-E07-F01-001', 'Claimed task', 'todo', 5)`, featID)
+	e43ExecID(t, sqlDB, `INSERT INTO tasks (feature_id, key, title, status, priority) VALUES (?, 'T-E07-F01-002', 'Done task', 'completed', 5)`, featID)
+	e43ExecID(t, sqlDB, `INSERT INTO entity_claims (entity_type, entity_key, claimed_by, session_id) VALUES ('task', 'T-E07-F01-001', 'agent-1', 'sess-1')`)
+
+	svc := services.NewPlanHierarchyService(
+		planhierarchyrepo.NewRepository(repoDB),
+		workflow.NewService(t.TempDir()),
+		nil,
+		services.PlanHierarchyEdgeReaders{},
+	)
+	leaf, err := svc.DescribeDispatchableChildren(ctx, "task", "T-E07-F01-001")
+	require.NoError(t, err)
+	require.Equal(t, services.CascadeChildrenState{}, leaf)
+
+	state, err := svc.DescribeDispatchableChildren(ctx, "feature", "E07-F01")
+	require.NoError(t, err)
+	require.Equal(t, 2, state.TotalChildren)
+	require.Equal(t, 1, state.NonTerminalChildren)
+	require.Equal(t, []services.CascadeChild{
+		{Key: "T-E07-F01-001", EntityType: models.EntityTypeTask},
+	}, state.Children)
 }
