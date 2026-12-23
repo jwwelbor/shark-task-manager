@@ -146,3 +146,54 @@ func TestTaskHistoryRepository_EntityHistoryIsolationAndSince_TC_F02_007(t *test
 	require.NoError(t, err)
 	require.Len(t, filtered, 2, "must include legacy +0000 UTC boundary row and canonical row, excluding earlier bare row and bug noise")
 }
+
+func TestTaskHistoryRepository_MixedLayoutChronologicalOrder(t *testing.T) {
+	ctx := context.Background()
+	db, repo, historyRepo, featureID := newTaskOwnershipDB(t)
+	tk := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E77-F01-003", Title: "MixedOrder"}, FeatureID: featureID, Status: "todo", Priority: 5}
+	require.NoError(t, repo.Create(ctx, tk))
+
+	// Insert intentionally out of chronological order with RFC3339 'T' > space ' '.
+	_, err := db.ExecContext(ctx, `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES
+		('task', ?, 'draft', 'middle', '2026-12-22 12:00:00+00:00'),
+		('task', ?, 'middle', 'latest', '2026-12-22 23:59:59+00:00'),
+		('task', ?, 'init', 'draft', '2026-12-22T01:00:00Z')`, tk.ID, tk.ID, tk.ID)
+	require.NoError(t, err)
+
+	desc, err := historyRepo.ListByTask(ctx, tk.ID)
+	require.NoError(t, err)
+	require.Len(t, desc, 3)
+	require.Equal(t, []string{"latest", "middle", "draft"}, []string{desc[0].NewStatus, desc[1].NewStatus, desc[2].NewStatus})
+
+	asc, err := historyRepo.GetHistoryByTaskKey(ctx, tk.Key)
+	require.NoError(t, err)
+	require.Equal(t, []string{"draft", "middle", "latest"}, []string{asc[0].NewStatus, asc[1].NewStatus, asc[2].NewStatus})
+
+	filtered, err := historyRepo.ListWithFilters(ctx, HistoryFilters{Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, []string{"latest", "middle", "draft"}, []string{filtered[0].NewStatus, filtered[1].NewStatus, filtered[2].NewStatus})
+}
+
+func TestTaskRepository_DirectUpdateMethodsWriteEntityHistory(t *testing.T) {
+	ctx := context.Background()
+	db, repo, _, featureID := newTaskOwnershipDB(t)
+	tk := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E77-F01-004", Title: "Methods"}, FeatureID: featureID, Status: "todo", Priority: 5}
+	require.NoError(t, repo.Create(ctx, tk))
+
+	note := "n"
+	require.NoError(t, repo.UpdateStatus(ctx, tk.ID, "in_progress", nil, &note))
+	require.NoError(t, repo.UpdateStatusForced(ctx, tk.ID, "completed", nil, &note, &note, nil, true))
+	updated, err := repo.UpdateStatusIfCurrent(ctx, tk.ID, "completed", "in_progress")
+	require.NoError(t, err)
+	require.True(t, updated)
+	tx, err := db.BeginTxContext(ctx)
+	require.NoError(t, err)
+	require.NoError(t, repo.UpdateStatusTx(ctx, tx, tk.ID, "completed", nil, &note))
+	require.NoError(t, tx.Commit())
+
+	var ehCount, thCount int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?`, tk.ID).Scan(&ehCount))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_history WHERE task_id=?`, tk.ID).Scan(&thCount))
+	require.Equal(t, 4, ehCount)
+	require.Zero(t, thCount)
+}

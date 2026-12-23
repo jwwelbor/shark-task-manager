@@ -339,3 +339,41 @@ func TestPerformance_MultiEntityAnalytics(t *testing.T) {
 
 	t.Logf("GetCompletionEvents=%s (%d rows), GetCycleTimeByPhase=%s (%d phases)", evElapsed, len(events), phElapsed, len(phases))
 }
+
+func TestSprintAnalytics_ReassignedItemDeduplicated(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, repo := openIsolatedAnalyticsDB(t)
+	start := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
+
+	_, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (id, key, title, status, priority) VALUES (1, 'E01', 'Epic 1', 'active', 'medium')`)
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO features (id, epic_id, key, title, status) VALUES (1, 1, 'E01-F01', 'Feature 1', 'active')`)
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO tasks (id, feature_id, key, title, status, size) VALUES (1, 1, 'T-DUP-1', 'Dup', 'completed', 5)`)
+	require.NoError(t, err)
+	res, err := sqlDB.ExecContext(ctx, `INSERT INTO sprints (key, name, goal, start_date, end_date, status, slug, file_path) VALUES ('S-DUP', 'Dup', 'G', ?, ?, 'completed', 's-dup', '')`, dbconn.FormatTime(start), dbconn.FormatTime(end))
+	require.NoError(t, err)
+	sid, err := res.LastInsertId()
+	require.NoError(t, err)
+	// First assignment soft-removed, then re-assigned to the same sprint.
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO sprint_assignments (sprint_id, entity_type, entity_id, assigned_at, removed_at) VALUES (?, 'task', 1, ?, ?)`, sid, dbconn.FormatTime(start), dbconn.FormatTime(start.Add(time.Hour)))
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO sprint_assignments (sprint_id, entity_type, entity_id, assigned_at) VALUES (?, 'task', 1, ?)`, sid, dbconn.FormatTime(start.Add(2*time.Hour)))
+	require.NoError(t, err)
+	// Single transition pair: development -> review (1d) -> completed (3d).
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES
+		('task', 1, 'development', 'review', ?),
+		('task', 1, 'review', 'completed', ?)`, dbconn.FormatTime(start), dbconn.FormatTime(start.AddDate(0, 0, 1)))
+	require.NoError(t, err)
+
+	events, err := repo.GetCompletionEvents(ctx, sid, start, end)
+	require.NoError(t, err)
+	require.Len(t, events, 2, "re-assigned entity must not emit duplicate completion events")
+
+	phases, err := repo.GetCycleTimeByPhase(ctx, sid)
+	require.NoError(t, err)
+	require.Len(t, phases, 1)
+	assert.Equal(t, "development", phases[0].Phase)
+	assert.InDelta(t, 1.0, phases[0].AverageDays, 1e-6)
+}

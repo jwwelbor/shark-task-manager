@@ -85,7 +85,7 @@ func (r *TaskHistoryRepository) ListByTask(ctx context.Context, taskID int64) ([
 		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, changed_at
 		FROM entity_history
 		WHERE entity_type = 'task' AND entity_id = ?
-		ORDER BY changed_at DESC
+		ORDER BY ` + historyEpochMillisExpr("changed_at") + ` DESC, id DESC
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, taskID)
@@ -104,7 +104,7 @@ func (r *TaskHistoryRepository) ListRecent(ctx context.Context, limit int) ([]*m
 		SELECT id, entity_id, from_status, to_status, changed_by, notes, changed_at
 		FROM entity_history
 		WHERE entity_type = 'task'
-		ORDER BY changed_at DESC
+		ORDER BY ` + historyEpochMillisExpr("changed_at") + ` DESC, id DESC
 		LIMIT ?
 	`
 
@@ -205,7 +205,7 @@ func buildListWithFiltersQuery(filters HistoryFilters) (string, []interface{}) {
 	conditions, args = appendHistoryScopeFilters(filters, conditions, args)
 
 	query += "\nWHERE " + strings.Join(conditions, " AND ")
-	query += "\nORDER BY eh.changed_at DESC"
+	query += "\nORDER BY " + historyEpochMillisExpr("eh.changed_at") + " DESC, eh.id DESC"
 	query += "\nLIMIT ? OFFSET ?"
 	args = append(args, filters.Limit, filters.Offset)
 	return query, args
@@ -259,7 +259,7 @@ func (r *TaskHistoryRepository) GetHistoryByTaskKey(ctx context.Context, taskKey
 		FROM entity_history eh
 		INNER JOIN tasks t ON eh.entity_id = t.id
 		WHERE eh.entity_type = 'task' AND t.key = ?
-		ORDER BY eh.changed_at ASC
+		ORDER BY ` + historyEpochMillisExpr("eh.changed_at") + ` ASC, eh.id ASC
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, taskKey)
@@ -305,7 +305,7 @@ func (r *TaskHistoryRepository) GetRejectionHistoryForTask(ctx context.Context, 
 		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, changed_at
 		FROM entity_history
 		WHERE entity_type = 'task' AND entity_id = ? AND rejection_reason IS NOT NULL
-		ORDER BY changed_at DESC
+		ORDER BY ` + historyEpochMillisExpr("changed_at") + ` DESC, id DESC
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, taskID)

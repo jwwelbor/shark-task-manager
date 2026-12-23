@@ -72,15 +72,18 @@ type taskRejectionNoteRecorder interface {
 // EntityService records the entity_history row so the note links to the real
 // non-zero entity_history.id. Non-transactional transitions leave note creation
 // to EntityService.createTransitionNote.
-func (a *taskEntityRepoAdapter) RecordPostHistoryNote(ctx context.Context, historyID int64) error {
-	if a.tx == nil || !a.skipHistory || a.opts == nil || a.opts.suppressRejection || a.opts.reason == nil {
-		return nil
+func (a *taskEntityRepoAdapter) RecordPostHistoryNote(ctx context.Context, historyID int64) (bool, error) {
+	if a.tx == nil || !a.skipHistory {
+		return false, nil
+	}
+	if a.opts == nil || a.opts.suppressRejection || a.opts.reason == nil {
+		return true, nil
 	}
 	recorder, ok := a.repo.(taskRejectionNoteRecorder)
 	if !ok {
-		return nil
+		return true, nil
 	}
-	return recorder.RecordRejectionNoteWithTx(
+	return true, recorder.RecordRejectionNoteWithTx(
 		ctx, a.tx, a.lastTaskID, historyID, a.lastOldStatus, a.lastNewStatus,
 		a.opts.reason, a.opts.agent, a.opts.documentPath,
 	)

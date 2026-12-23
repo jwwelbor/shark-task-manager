@@ -20,6 +20,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/sprint"
 	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	viewerserver "github.com/jwwelbor/shark-task-manager/internal/viewer/server"
 )
@@ -313,33 +314,16 @@ type e43F02EQPCase struct {
 }
 
 func e43F02ExplainQueryPlanCases() []e43F02EQPCase {
-	epoch := "CAST(round(unixepoch(replace(CAST(eh.changed_at AS TEXT), ' +0000 UTC', 'Z'), 'subsec') * 1000.0) AS INTEGER)"
-	bEpoch := "CAST(round(unixepoch(replace(CAST(? AS TEXT), ' +0000 UTC', 'Z'), 'subsec') * 1000.0) AS INTEGER)"
-
 	return []e43F02EQPCase{
 		{
-			name: "GetCompletionEvents",
-			query: `SELECT eh.entity_id, sa.entity_type, eh.to_status, eh.changed_at
-				FROM sprint_assignments sa
-				JOIN entity_history eh
-				  ON eh.entity_type = CASE WHEN sa.entity_type = 'change_card' THEN 'change' ELSE sa.entity_type END
-				 AND eh.entity_id = sa.entity_id
-				WHERE sa.sprint_id = ?
-				  AND sa.entity_type IN ('task', 'bug', 'change_card', 'tech_debt')
-				  AND ` + epoch + ` >= ` + bEpoch + ` AND ` + epoch + ` <= ` + bEpoch,
-			args: []any{int64(1), "2026-05-01T00:00:00Z", "2026-05-10T00:00:00Z"},
+			name:  "GetCompletionEvents",
+			query: sprint.CompletionEventsSQL(),
+			args:  []any{int64(1), "2026-05-01T00:00:00Z", "2026-05-10T00:00:00Z"},
 		},
 		{
-			name: "GetCycleTimeByPhase",
-			query: `WITH sprint_items AS (
-					SELECT CASE WHEN sa.entity_type = 'change_card' THEN 'change' ELSE sa.entity_type END AS eh_type, sa.entity_id
-					FROM sprint_assignments sa
-					WHERE sa.sprint_id = ? AND sa.entity_type IN ('task', 'bug', 'change_card', 'tech_debt')
-				)
-				SELECT eh.entity_type, eh.entity_id, eh.from_status, ` + epoch + ` AS changed_ms
-				FROM sprint_items si
-				JOIN entity_history eh ON eh.entity_type = si.eh_type AND eh.entity_id = si.entity_id`,
-			args: []any{int64(1)},
+			name:  "GetCycleTimeByPhase",
+			query: sprint.CycleTimeByPhaseSQL(),
+			args:  []any{int64(1)},
 		},
 	}
 }

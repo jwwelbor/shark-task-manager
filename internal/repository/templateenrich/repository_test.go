@@ -245,3 +245,29 @@ func TestTemplateEnrichmentRepository_NonExistentEntity(t *testing.T) {
 		t.Errorf("Expected zero-valued struct for non-existent epic, got sibling_total=%d", eData.SiblingTotal)
 	}
 }
+
+func TestTemplateEnrichmentRepository_MixedTimestampOrder(t *testing.T) {
+	ctx := context.Background()
+	database := test.GetTestDB()
+	repo := NewTemplateEnrichmentRepository(dbconn.NewDB(database))
+
+	epicID := mustInsertID(t, ctx, database, "epics", `INSERT INTO epics (key, title, status, priority) VALUES ('E-MIX', 'Mix', 'active', 'medium')`)
+	featureID := mustInsertID(t, ctx, database, "features", `INSERT INTO features (epic_id, key, title, status) VALUES (?, 'E-MIX-F01', 'F', 'active')`, epicID)
+	taskID := mustInsertID(t, ctx, database, "tasks", `INSERT INTO tasks (feature_id, key, title, status, priority) VALUES (?, 'T-E-MIX-F01-001', 'T', 'review', 5)`, featureID)
+	t.Cleanup(func() {
+		_, _ = database.ExecContext(ctx, `DELETE FROM entity_history WHERE entity_type='task' AND entity_id=?`, taskID)
+	})
+
+	// Older RFC3339 row ('T' ASCII 84) inserted with higher id than newer space-separated row (' ' ASCII 32).
+	mustExecEnrich(t, ctx, database, "seed mixed entity_history", `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES
+		('task', ?, 'development', 'review', '2026-12-22 23:59:59+00:00'),
+		('task', ?, 'draft', 'development', '2026-12-22T01:00:00Z')`, taskID, taskID)
+
+	data, err := repo.GetTaskEnrichment(ctx, taskID)
+	if err != nil {
+		t.Fatalf("GetTaskEnrichment() error = %v", err)
+	}
+	if data.PreviousStatus != "development" {
+		t.Fatalf("PreviousStatus = %q, want %q (normalized UTC order)", data.PreviousStatus, "development")
+	}
+}

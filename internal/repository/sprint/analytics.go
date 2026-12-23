@@ -261,18 +261,31 @@ func epochMillisExpr(col string) string {
 	return "CAST(round(unixepoch(replace(CAST(" + col + " AS TEXT), ' +0000 UTC', 'Z'), 'subsec') * 1000.0) AS INTEGER)"
 }
 
+// CompletionEventsSQL returns the production query used by GetCompletionEvents.
+func CompletionEventsSQL() string { return completionEventsQuery() }
+
+// CycleTimeByPhaseSQL returns the production query used by GetCycleTimeByPhase.
+func CycleTimeByPhaseSQL() string { return cycleTimeByPhaseQuery() }
+
 func completionEventsQuery() string {
 	changedMS := epochMillisExpr("eh.changed_at")
 	boundMS := epochMillisExpr("?")
 	return `
-		SELECT eh.entity_id, sa.entity_type, eh.to_status, eh.changed_at
-		FROM sprint_assignments sa
+		WITH sprint_items AS (
+			SELECT DISTINCT
+				sa.entity_type AS sa_type,
+				CASE WHEN sa.entity_type = 'change_card' THEN 'change' ELSE sa.entity_type END AS eh_type,
+				sa.entity_id
+			FROM sprint_assignments sa
+			WHERE sa.sprint_id = ?
+			  AND sa.entity_type IN ('task', 'bug', 'change_card', 'tech_debt')
+		)
+		SELECT eh.entity_id, si.sa_type, eh.to_status, eh.changed_at
+		FROM sprint_items si
 		JOIN entity_history eh
-		  ON eh.entity_type = CASE WHEN sa.entity_type = 'change_card' THEN 'change' ELSE sa.entity_type END
-		 AND eh.entity_id = sa.entity_id
-		WHERE sa.sprint_id = ?
-		  AND sa.entity_type IN ('task', 'bug', 'change_card', 'tech_debt')
-		  AND ` + changedMS + ` >= ` + boundMS + `
+		  ON eh.entity_type = si.eh_type
+		 AND eh.entity_id = si.entity_id
+		WHERE ` + changedMS + ` >= ` + boundMS + `
 		  AND ` + changedMS + ` <= ` + boundMS + `
 		ORDER BY ` + changedMS + ` ASC, eh.id ASC
 	`
@@ -337,7 +350,7 @@ func (r *SprintAnalyticsRepository) GetCompletionEvents(
 func cycleTimeByPhaseQuery() string {
 	return `
 		WITH sprint_items AS (
-			SELECT
+			SELECT DISTINCT
 				CASE WHEN sa.entity_type = 'change_card' THEN 'change' ELSE sa.entity_type END AS eh_type,
 				sa.entity_id
 			FROM sprint_assignments sa

@@ -174,13 +174,22 @@ func TestTC001_I01_F02AlreadyV37Reconciliation(t *testing.T) {
 		assert.Equal(t, 8, e43Count(t, repoDB2.DB, `SELECT COUNT(*) FROM entity_history WHERE entity_type='task'`))
 	})
 
-	t.Run("Counterfactual_WithoutReconciliation_LeavesUnmatched", func(t *testing.T) {
-		sqlDB, _ := e43InitV37(t, "f02_i01_counterfactual.db")
-		e43F02SeedInterveningLegacyTH(t, sqlDB)
-		unmatched := e43Count(t, sqlDB, `SELECT COUNT(*) FROM (`+db.UnmatchedTaskHistoryQuery+`)`)
-		assert.Greater(t, unmatched, 0, "already-v37 DB without running reconciliation must have unmatched task_history rows")
-		assert.Equal(t, 4, unmatched)
-	})
+	t.Run("Counterfactual_WithoutReconciliation_LeavesUnmatched", e43F02AssertCounterfactualUnreconciled)
+}
+
+func e43F02AssertCounterfactualUnreconciled(t *testing.T) {
+	t.Helper()
+	sqlDB, dbPath := e43InitV37(t, "f02_i01_counterfactual.db")
+	e43F02SeedInterveningLegacyTH(t, sqlDB)
+	require.NoError(t, sqlDB.Close())
+
+	// Reopen via raw driver (bypassing InitImmediateDB / dbinit.Init reconciliation):
+	// drift persists untouched until a reconciling startup path runs.
+	rawDB, err := sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	defer func() { _ = rawDB.Close() }()
+	unmatched := e43Count(t, rawDB, `SELECT COUNT(*) FROM (`+db.UnmatchedTaskHistoryQuery+`)`)
+	assert.Equal(t, 4, unmatched, "already-v37 DB reopened without reconciliation must keep unmatched task_history rows")
 }
 
 // TestTC004_I04EntityHistoryAndTemplateEnrichContract verifies I-04 / REQ-F-003

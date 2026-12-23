@@ -120,7 +120,7 @@ func (s *EntityService) HasHistoryRepo() bool {
 }
 
 type postHistoryNoteRecorder interface {
-	RecordPostHistoryNote(ctx context.Context, historyID int64) error
+	RecordPostHistoryNote(ctx context.Context, historyID int64) (bool, error)
 }
 
 type historySkipAwareEntityRepo interface {
@@ -198,13 +198,12 @@ func (s *EntityService) transitionStatus(
 }
 
 func (s *EntityService) prepareTransitionRepo(repo EntityRepository, tx *sql.Tx) EntityRepository {
-	repo = wrapEntityRepoWithTx(repo, tx)
 	if s.historyRepo != nil {
 		if aware, ok := repo.(historySkipAwareEntityRepo); ok {
 			repo = aware.withSkipHistory(true)
 		}
 	}
-	return repo
+	return wrapEntityRepoWithTx(repo, tx)
 }
 
 func resolveTransitionAction(entity models.Entity, target string, features TransitionFeatures, resolveActionFn ResolveActionFn) *config.PopulatedAction {
@@ -362,21 +361,18 @@ func (s *EntityService) persistTransition(ctx context.Context, t *transition, fe
 	if err := s.recordTransitionHistory(ctx, t); err != nil {
 		return err
 	}
-	if err := recordPostHistoryNote(ctx, t.repo, t.historyID); err != nil {
+	handled, err := recordPostHistoryNote(ctx, t.repo, t.historyID)
+	if err != nil || handled || !s.shouldCreateRejectionNote(t, features) {
 		return err
-	}
-	// Step 8: Create rejection note (opt-in, if backward/forced with reason)
-	if !s.shouldCreateRejectionNote(t, features) {
-		return nil
 	}
 	return s.createTransitionNote(ctx, t)
 }
 
-func recordPostHistoryNote(ctx context.Context, repo EntityRepository, historyID int64) error {
+func recordPostHistoryNote(ctx context.Context, repo EntityRepository, historyID int64) (bool, error) {
 	if postNote, ok := repo.(postHistoryNoteRecorder); ok {
 		return postNote.RecordPostHistoryNote(ctx, historyID)
 	}
-	return nil
+	return false, nil
 }
 
 func (s *EntityService) shouldCreateRejectionNote(t *transition, features TransitionFeatures) bool {

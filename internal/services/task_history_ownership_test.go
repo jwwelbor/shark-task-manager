@@ -235,3 +235,65 @@ func assertAdapterHistoryOwnership(t *testing.T) {
 	require.NoError(t, err)
 	assertHistoryRowCounts(t, ctx, db, tk.ID, 3)
 }
+
+func TestTaskRepositoryAdapter_TransitionStatusWithTx_MaxOpenConns1(t *testing.T) {
+	ctx := context.Background()
+	db, taskRepo, entitySvc, _, tk := newHistoryOwnershipFixture(t, true, true, false)
+	db.SetMaxOpenConns(1)
+	adapter := NewTaskRepositoryAdapter(taskRepo)
+
+	t.Run("commits inside tx without deadlock and writes single history row", func(t *testing.T) {
+		tx, err := db.BeginTxContext(ctx)
+		require.NoError(t, err)
+		opts := TransitionOptions{Force: true, Reason: "tx adapter commit", Agent: "test-agent"}
+		_, err = entitySvc.TransitionStatusWithTx(ctx, tx, adapter, models.EntityTypeTask, tk.Key, "completed", opts, DefaultTransitionFeatures(), nil)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit())
+
+		got, err := taskRepo.GetByID(ctx, tk.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.TaskStatus("completed"), got.Status)
+		assertHistoryRowCounts(t, ctx, db, tk.ID, 1)
+	})
+
+	t.Run("rollback reverts status history and note atomically", func(t *testing.T) {
+		tx, err := db.BeginTxContext(ctx)
+		require.NoError(t, err)
+		opts := TransitionOptions{Force: true, Reason: "tx adapter rollback", Agent: "test-agent"}
+		_, err = entitySvc.TransitionStatusWithTx(ctx, tx, adapter, models.EntityTypeTask, tk.Key, "development", opts, DefaultTransitionFeatures(), nil)
+		require.NoError(t, err)
+		require.NoError(t, tx.Rollback())
+
+		got, err := taskRepo.GetByID(ctx, tk.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.TaskStatus("completed"), got.Status)
+		assertHistoryRowCounts(t, ctx, db, tk.ID, 1)
+		var noteCount int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM entity_notes WHERE entity_type='task' AND entity_id=?`, tk.ID).Scan(&noteCount))
+		require.Equal(t, 1, noteCount)
+	})
+}
+
+func TestTaskEntityRepoAdapter_RecordPostHistoryNoteHandled(t *testing.T) {
+	ctx := context.Background()
+	db, taskRepo, entitySvc, _, tk := newHistoryOwnershipFixture(t, true, true, false)
+	svc := NewTaskService(taskRepo, entitySvc, nil)
+	tx, err := db.BeginTxContext(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+
+	// Even if a caller passes CreateRejectionNotes: true on a tx transition,
+	// handled=true prevents a second rejection note.
+	adapter := svc.makeTaskEntityAdapter(TransitionOptions{Force: true, Reason: "single note", Agent: "agent"})
+	adapter.tx = tx
+	features := DefaultTransitionFeatures()
+	features.CreateRejectionNotes = true
+	_, err = entitySvc.TransitionStatusWithTx(ctx, tx, adapter, models.EntityTypeTask, tk.Key, "completed",
+		TransitionOptions{Force: true, Reason: "single note", Agent: "agent"}, features, nil)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+
+	var noteCount int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM entity_notes WHERE entity_type='task' AND entity_id=? AND note_type='rejection'`, tk.ID).Scan(&noteCount))
+	require.Equal(t, 1, noteCount)
+}
