@@ -3,8 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -121,13 +120,9 @@ func assertPreflightCases(t *testing.T, preflight func(DispatchInput) error, cas
 
 func TestDispatch_RejectsInvalidAndCredentialEffortWithoutSubprocess(t *testing.T) {
 	const secret = "disp_secret_456"
-	marker := filepath.Join(t.TempDir(), "launched")
-	fakeBin := t.TempDir()
-	for _, name := range []string{"claude", "codex"} {
-		script := "#!/bin/sh\necho launched > " + marker + "\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(fakeBin, name), []byte(script), 0o700); err != nil {
-			t.Fatalf("write fake %s: %v", name, err)
-		}
+	failLaunch := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		t.Errorf("unexpected launch of %s", name)
+		return exec.CommandContext(ctx, "false")
 	}
 	dispatchers := []struct {
 		name     string
@@ -136,7 +131,10 @@ func TestDispatch_RejectsInvalidAndCredentialEffortWithoutSubprocess(t *testing.
 		{
 			name: "claude",
 			dispatch: func(input DispatchInput) error {
-				d := &ClaudeDispatcher{lookPathFunc: func(string) (string, error) { return filepath.Join(fakeBin, "claude"), nil }}
+				d := &ClaudeDispatcher{
+					lookPathFunc: func(string) (string, error) { return "/bin/claude", nil },
+					cmdFactory:   failLaunch,
+				}
 				_, err := d.Dispatch(context.Background(), input)
 				return err
 			},
@@ -144,7 +142,10 @@ func TestDispatch_RejectsInvalidAndCredentialEffortWithoutSubprocess(t *testing.
 		{
 			name: "codex",
 			dispatch: func(input DispatchInput) error {
-				d := &CodexDispatcher{lookPathFunc: func(string) (string, error) { return filepath.Join(fakeBin, "codex"), nil }}
+				d := &CodexDispatcher{
+					lookPathFunc: func(string) (string, error) { return "/bin/codex", nil },
+					cmdFactory:   failLaunch,
+				}
 				_, err := d.Dispatch(context.Background(), input)
 				return err
 			},
@@ -159,9 +160,6 @@ func TestDispatch_RejectsInvalidAndCredentialEffortWithoutSubprocess(t *testing.
 				}
 				if strings.Contains(err.Error(), secret) {
 					t.Fatalf("error leaked secret: %v", err)
-				}
-				if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
-					t.Fatalf("expected subprocess not to start; marker stat err = %v", statErr)
 				}
 			})
 		}

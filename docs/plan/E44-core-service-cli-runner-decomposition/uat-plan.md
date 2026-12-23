@@ -55,7 +55,7 @@ last_updated: 2026-12-23
   - `internal/sharkdata/` contains no file `> 500` LOC and no duplicated validator constants; `expectedWorkflowFiles` includes `"question.yaml"` alongside the other 7 workflow YAMLs (missing `question.yaml` surfaces a validation error).
   - `internal/workercontrol/envelope.go`, `internal/gateresult/{gateresult,text}.go`, and `internal/models/question.go` import `internal/envelopeguards` with zero duplicated bounds/redaction constants and zero import cycles.
   - `DispatchPreflighter.Preflight(DispatchInput)` rejects invalid effort values (outside `"" | "low" | "medium" | "high" | "xhigh"`) and NUL-byte `Model` or `Effort` inputs prior to claim acquisition in `ClaudeDispatcher`, `CodexDispatcher`, and `run_leases.go` pre-claim route preflight (note `8584`), while keeping `routeDiagnosticText` credential redaction intact.
-  - `internal/runner/outcome_routing.go` and `controller_question.go:82-106` carry a formal deprecation boundary comment listing active callers and contract tests; all 33 `internal/runner/` and 11 `tests/contracts/` test files plus `B127`/`B128` regression tests pass untouched.
+  - `internal/runner/outcome_routing.go` carries a formal deprecation boundary comment (`RECOMMENDED OUTCOME:`, listing legacy shipped callers and all 3 active `guardedTransitionOptions` callers), and `controller_question.go` documents `QUESTION_RESPONSE_JSON:` as the active Question-entity handoff boundary (not for non-Question workflows); all 33 `internal/runner/` and 11 `tests/contracts/` test files plus `B127`/`B128` regression tests pass untouched.
 
 ### UAT-05 — `X-15` Consumer Contract Coverage, `X-18` Readiness, and Quality Gates
 - **Verify:**

@@ -67,13 +67,20 @@ func TestValidateAt_UnreadableSubdirReportsError(t *testing.T) {
 	_, err := InitAt(dest)
 	require.NoError(t, err)
 
-	unreadable := filepath.Join(dest, "prompts", "task")
-	require.NoError(t, os.Chmod(unreadable, 0o000))
+	unreadable := filepath.Join(dest, "prompts", "zz-unreferenced")
+	require.NoError(t, os.Mkdir(unreadable, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o755) })
 
 	report, err := ValidateAt(dest)
 	require.NoError(t, err)
-	assert.True(t, report.HasErrors(), "expected error issue for unreadable prompts/task directory")
+	found := false
+	for _, issue := range report.Issues {
+		if issue.Level == IssueLevelError && issue.Path == "prompts/zz-unreferenced" && strings.HasPrefix(issue.Message, "walk:") {
+			found = true
+			break
+		}
+	}
+	assert.True(t, found, "expected walk: error for unreadable prompts/zz-unreferenced, got: %+v", report.Issues)
 }
 
 func TestValidateAt_RosterMemberFieldChecks(t *testing.T) {

@@ -25,6 +25,7 @@ func validateLegacyPromptNames(dataRoot string, report *ValidationReport) {
 	if _, err := os.Stat(promptsDir); err != nil {
 		return
 	}
+	// Callbacks report every error as an issue and return only nil or SkipDir.
 	_ = filepath.Walk(promptsDir, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
 			return reportWalkError(dataRoot, p, info, err, report)
@@ -162,6 +163,7 @@ func validateSkillFrontmatter(skillsDir string, report *ValidationReport) {
 		return
 	}
 	dataRoot := filepath.Dir(skillsDir)
+	// Callbacks report every error as an issue and return only nil or SkipDir.
 	_ = filepath.Walk(skillsDir, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
 			return reportWalkError(dataRoot, p, info, err, report)

@@ -158,6 +158,7 @@ func walkInstructionFiles(dataRoot string, subdirs []string, report *ValidationR
 		if _, err := os.Stat(root); err != nil {
 			continue
 		}
+		// Callbacks report every error as an issue and return only nil or SkipDir.
 		_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
 			if err != nil {
 				return reportWalkError(dataRoot, p, info, err, report)

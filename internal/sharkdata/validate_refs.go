@@ -329,6 +329,7 @@ func validateUnreferencedPrompts(workflowDir, dataRoot string, manifest *bundleM
 		partialsPrefix = strings.TrimSuffix(manifest.PromptNamespaces.Partials, "/") + "/"
 	}
 	referencedSet := collectReferencedPromptSet(workflowDir, report)
+	// Callbacks report every error as an issue and return only nil or SkipDir.
 	_ = filepath.Walk(promptsDir, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
 			return reportWalkError(dataRoot, p, info, err, report)

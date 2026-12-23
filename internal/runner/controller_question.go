@@ -76,9 +76,10 @@ func (c *RunController) persistQuestionResponse(ctx context.Context, key string,
 const questionResponseHandoffPrefix = "QUESTION_RESPONSE_JSON:"
 
 // Question-entity handoff boundary: QUESTION_RESPONSE_JSON: is the current
-// Question-entity worker handoff contract (routed via controller_question.go:54
-// before generic result_contract dispatch, distinct from gate_result_v1).
-// Do not adopt this line-scanned format for non-Question workflows.
+// Question-entity worker handoff contract (routed via controller_spawn.go:75
+// and parsed at controller_question.go:54 before generic result_contract
+// dispatch, distinct from gate_result_v1). Do not adopt this line-scanned
+// format for non-Question workflows.
 //
 // parseQuestionResponseHandoff accepts exactly one line of compact worker
 // output. Keeping the marker line-oriented prevents surrounding explanation

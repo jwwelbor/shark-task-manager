@@ -126,7 +126,7 @@ DURATION: <ms>ms
 
 **Permissions**: the run directory is created with mode `0755`; each transcript file with mode `0644`.
 
-**Event correlation**: on success, `run.stage.complete` (and, on dispatch failures, `run.stage.error`) carries a `transcript_path` attribute whose value is the project-relative path of the file. Cross-reference the `run_id` attribute on the slog event with the directory name to locate the forensic record for a given stage.
+**Event correlation**: on success, `run.stage.complete` (and, on dispatch failures after launch, `run.stage.error`) carries a `transcript_path` attribute whose value is the project-relative path of the file. Failures detected during preflight before launch omit `transcript_path`. Cross-reference the `run_id` attribute on the slog event with the directory name to locate the forensic record for a given stage.
 
 **Non-fatal write failures**: if the transcript directory or file cannot be created (permissions, read-only filesystem, disk full), the `/run` invocation is **not** aborted. The runner emits a single `run.transcript.warning` event the first time a write fails in the run, then sets a run-scoped latch that suppresses all further transcript write attempts for the remainder of that run. Subsequent `run.stage.complete` and `run.stage.error` events for that run therefore omit `transcript_path`. Each new `/run` invocation starts fresh with the latch cleared.
 

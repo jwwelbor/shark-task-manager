@@ -168,11 +168,8 @@ func (c *RunController) dispatchAgent(ctx context.Context, stage spawnStage, dis
 	// the EXACT CLI invocation (e.g. "claude -p ...") that will be executed. The
 	// command is truncated inside emitStageDispatch.
 	//
-	// BuildCommand can fail when an argument cannot be represented as a POSIX
-	// shell word (currently: NUL-byte in any argv element — see
-	// errShellQuoteNUL in shell_quote.go). os/exec would reject such argv
-	// with EINVAL anyway, so we surface the condition as a run.stage.error
-	// with phase="shell_quote" and skip Dispatch entirely.
+	// Check before building or logging the command. Dispatch repeats this check,
+	// but by then a raw invalid effort would already appear in the event log.
 	if preflighter, ok := dispatcher.(DispatchPreflighter); ok {
 		if err := preflighter.Preflight(input); err != nil {
 			phase := "dispatch"
@@ -183,6 +180,12 @@ func (c *RunController) dispatchAgent(ctx context.Context, stage spawnStage, dis
 			return dispatched{}, false
 		}
 	}
+
+	// BuildCommand can fail when an argument cannot be represented as a POSIX
+	// shell word (currently: NUL-byte in any argv element — see
+	// errShellQuoteNUL in shell_quote.go). os/exec would reject such argv
+	// with EINVAL anyway, so we surface the condition as a run.stage.error
+	// with phase="shell_quote" and skip Dispatch entirely.
 	dispatchCmd, buildErr := dispatcher.BuildCommand(input)
 	if buildErr != nil {
 		stage.fail(ctx, "shell_quote", buildErr.Error())
