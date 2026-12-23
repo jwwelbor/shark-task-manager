@@ -83,52 +83,62 @@ func TestExitCodeSweep_TimeoutOrderAfterInit(t *testing.T) {
 		}
 		f, parseErr := parser.ParseFile(fset, e.Name(), nil, 0)
 		require.NoError(t, parseErr)
-		ast.Inspect(f, func(n ast.Node) bool {
-			var body *ast.BlockStmt
-			switch fn := n.(type) {
-			case *ast.FuncDecl:
-				body = fn.Body
-			case *ast.FuncLit:
-				body = fn.Body
-			default:
-				return true
-			}
-			if body == nil {
-				return true
-			}
-			firstTimeout := findFirstCallPos(body, func(c *ast.CallExpr) bool {
-				sel, ok := c.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return false
-				}
-				ident, ok2 := sel.X.(*ast.Ident)
-				return ok2 && ident.Name == "context" && sel.Sel.Name == "WithTimeout"
-			})
-			if firstTimeout == token.NoPos {
-				return true
-			}
-			firstInit := findFirstCallPos(body, func(c *ast.CallExpr) bool {
-				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "initCommandDB" {
-					return true
-				}
-				if idx, ok := c.Fun.(*ast.IndexExpr); ok {
-					if id, ok2 := idx.X.(*ast.Ident); ok2 && id.Name == "safeCallGetter" {
-						return true
-					}
-				}
-				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "safeCallGetter" {
-					return true
-				}
-				return false
-			})
-			checked++
-			if firstInit == token.NoPos || firstInit > firstTimeout {
-				t.Errorf("%s: context.WithTimeout at %s is not preceded by initCommandDB/safeCallGetter", e.Name(), fset.Position(firstTimeout))
-			}
-			return true
-		})
+		checked += checkFileTimeoutOrder(t, fset, e.Name(), f)
 	}
 	require.GreaterOrEqual(t, checked, 29, "expected at least 29 timeout handlers checked")
+}
+
+func checkFileTimeoutOrder(t *testing.T, fset *token.FileSet, name string, f *ast.File) int {
+	t.Helper()
+	checked := 0
+	ast.Inspect(f, func(n ast.Node) bool {
+		body := funcBody(n)
+		if body == nil {
+			return true
+		}
+		firstTimeout := findFirstCallPos(body, isWithTimeoutCall)
+		if firstTimeout == token.NoPos {
+			return true
+		}
+		checked++
+		firstInit := findFirstCallPos(body, isPreInitCall)
+		if firstInit == token.NoPos || firstInit > firstTimeout {
+			t.Errorf("%s: context.WithTimeout at %s is not preceded by initCommandDB/safeCallGetter", name, fset.Position(firstTimeout))
+		}
+		return true
+	})
+	return checked
+}
+
+func funcBody(n ast.Node) *ast.BlockStmt {
+	switch fn := n.(type) {
+	case *ast.FuncDecl:
+		return fn.Body
+	case *ast.FuncLit:
+		return fn.Body
+	default:
+		return nil
+	}
+}
+
+func isWithTimeoutCall(c *ast.CallExpr) bool {
+	sel, ok := c.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	ident, ok2 := sel.X.(*ast.Ident)
+	return ok2 && ident.Name == "context" && sel.Sel.Name == "WithTimeout"
+}
+
+func isPreInitCall(c *ast.CallExpr) bool {
+	if id, ok := c.Fun.(*ast.Ident); ok {
+		return id.Name == "initCommandDB" || id.Name == "safeCallGetter"
+	}
+	if idx, ok := c.Fun.(*ast.IndexExpr); ok {
+		id, ok2 := idx.X.(*ast.Ident)
+		return ok2 && id.Name == "safeCallGetter"
+	}
+	return false
 }
 
 func findFirstCallPos(root ast.Node, match func(*ast.CallExpr) bool) token.Pos {

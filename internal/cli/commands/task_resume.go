@@ -103,12 +103,18 @@ func runTaskResume(cmd *cobra.Command, args []string) error {
 
 // printResumeContext prints human-readable resume context
 func printResumeContext(ctx *ResumeContext) {
-	// Header
 	fmt.Printf("═══════════════════════════════════════════════════════════════\n")
 	fmt.Printf("Task Resume Context: %s\n", ctx.Task.Key)
 	fmt.Printf("═══════════════════════════════════════════════════════════════\n\n")
+	printResumeOverview(ctx)
+	printResumeContextSections(ctx.ContextData)
+	printResumeWorkSessions(ctx)
+	printResumeNotes(ctx.Notes)
+	printResumeCompletionMeta(ctx.CompletionMeta)
+	printResumeNextSteps(ctx)
+}
 
-	// Task Overview
+func printResumeOverview(ctx *ResumeContext) {
 	fmt.Printf("┌─ TASK OVERVIEW ─────────────────────────────────────────────\n")
 	fmt.Printf("│ Title:    %s\n", ctx.Task.Title)
 	fmt.Printf("│ Status:   %s\n", ctx.Task.Status)
@@ -118,8 +124,7 @@ func printResumeContext(ctx *ResumeContext) {
 	}
 	if ctx.Task.Description != nil && *ctx.Task.Description != "" {
 		fmt.Printf("│\n│ Description:\n")
-		lines := strings.Split(*ctx.Task.Description, "\n")
-		for _, line := range lines {
+		for _, line := range strings.Split(*ctx.Task.Description, "\n") {
 			fmt.Printf("│   %s\n", line)
 		}
 	}
@@ -132,182 +137,220 @@ func printResumeContext(ctx *ResumeContext) {
 		}
 	}
 	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
 
-	// Progress Section (from context data)
-	if ctx.ContextData != nil && ctx.ContextData.Progress != nil {
-		fmt.Printf("┌─ PROGRESS ──────────────────────────────────────────────────\n")
-		if ctx.ContextData.Progress.CurrentStep != nil {
-			fmt.Printf("│ ➤ CURRENT: %s\n│\n", *ctx.ContextData.Progress.CurrentStep)
-		}
-		if len(ctx.ContextData.Progress.CompletedSteps) > 0 {
-			fmt.Printf("│ ✓ COMPLETED:\n")
-			for _, step := range ctx.ContextData.Progress.CompletedSteps {
-				fmt.Printf("│   • %s\n", step)
-			}
-			fmt.Printf("│\n")
-		}
-		if len(ctx.ContextData.Progress.RemainingSteps) > 0 {
-			fmt.Printf("│ ☐ REMAINING:\n")
-			for _, step := range ctx.ContextData.Progress.RemainingSteps {
-				fmt.Printf("│   • %s\n", step)
-			}
-		}
-		fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+func printResumeContextSections(data *models.ContextData) {
+	if data == nil {
+		return
 	}
+	printResumeProgress(data.Progress)
+	printResumeOpenQuestions(data.OpenQuestions)
+	printResumeBlockers(data.Blockers)
+	printResumeDecisions(data.ImplementationDecisions)
+}
 
-	// Open Questions (highlighted)
-	if ctx.ContextData != nil && len(ctx.ContextData.OpenQuestions) > 0 {
-		fmt.Printf("┌─ ⚠ OPEN QUESTIONS ⚠ ───────────────────────────────────────\n")
-		for i, q := range ctx.ContextData.OpenQuestions {
-			fmt.Printf("│ %d. %s\n", i+1, q)
-		}
-		fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+func printResumeProgress(progress *models.ProgressContext) {
+	if progress == nil {
+		return
 	}
-
-	// Blockers (highlighted)
-	if ctx.ContextData != nil && len(ctx.ContextData.Blockers) > 0 {
-		fmt.Printf("┌─ 🚧 BLOCKERS 🚧 ────────────────────────────────────────────\n")
-		for _, b := range ctx.ContextData.Blockers {
-			fmt.Printf("│ • %s\n", b.Description)
-			fmt.Printf("│   Type: %s | Since: %s\n", b.BlockerType, b.BlockedSince.Format("2006-01-02 15:04"))
-		}
-		fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+	fmt.Printf("┌─ PROGRESS ──────────────────────────────────────────────────\n")
+	if progress.CurrentStep != nil {
+		fmt.Printf("│ ➤ CURRENT: %s\n│\n", *progress.CurrentStep)
 	}
-
-	// Implementation Decisions
-	if ctx.ContextData != nil && len(ctx.ContextData.ImplementationDecisions) > 0 {
-		fmt.Printf("┌─ IMPLEMENTATION DECISIONS ──────────────────────────────────\n")
-		for key, value := range ctx.ContextData.ImplementationDecisions {
-			fmt.Printf("│ %s:\n│   %s\n", key, value)
+	if len(progress.CompletedSteps) > 0 {
+		fmt.Printf("│ ✓ COMPLETED:\n")
+		for _, step := range progress.CompletedSteps {
+			fmt.Printf("│   • %s\n", step)
 		}
-		fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+		fmt.Printf("│\n")
 	}
-
-	// Work Sessions
-	if len(ctx.WorkSessions) > 0 {
-		fmt.Printf("┌─ WORK SESSIONS ─────────────────────────────────────────────\n")
-		fmt.Printf("│ Total Sessions: %d\n", len(ctx.WorkSessions))
-		if ctx.SessionStats != nil {
-			fmt.Printf("│ Total Time:     %s\n", formatDuration(ctx.SessionStats.TotalDuration))
-			if ctx.SessionStats.AverageDuration > 0 {
-				fmt.Printf("│ Average:        %s\n", formatDuration(ctx.SessionStats.AverageDuration))
-			}
-		}
-		if ctx.ActiveSession != nil {
-			fmt.Printf("│\n│ ⏱ ACTIVE SESSION:\n")
-			fmt.Printf("│   Started: %s\n", ctx.ActiveSession.StartedAt.Format("2006-01-02 15:04"))
-			fmt.Printf("│   Duration: %s\n", formatDuration(ctx.ActiveSession.Duration()))
-		}
-		fmt.Printf("│\n│ Session History:\n")
-		for i, session := range ctx.WorkSessions {
-			if i >= 5 {
-				fmt.Printf("│   ... (%d more sessions)\n", len(ctx.WorkSessions)-5)
-				break
-			}
-			startTime := session.StartedAt.Format("01/02 15:04")
-			var endTime, duration, outcome string
-			if session.EndedAt.Valid {
-				endTime = session.EndedAt.Time.Format("15:04")
-				duration = formatDuration(session.Duration())
-				if session.Outcome != nil {
-					outcome = string(*session.Outcome)
-				} else {
-					outcome = "unknown"
-				}
-				fmt.Printf("│   %d. %s - %s (%s) → %s\n", i+1, startTime, endTime, duration, outcome)
-			} else {
-				fmt.Printf("│   %d. %s - active (%s)\n", i+1, startTime, formatDuration(session.Duration()))
-			}
-			if session.SessionNotes != nil && *session.SessionNotes != "" {
-				fmt.Printf("│      Note: %s\n", *session.SessionNotes)
-			}
-		}
-		fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
-	}
-
-	// Recent Notes
-	if len(ctx.Notes) > 0 {
-		fmt.Printf("┌─ RECENT NOTES ──────────────────────────────────────────────\n")
-		// Show last 5 notes
-		start := 0
-		if len(ctx.Notes) > 5 {
-			start = len(ctx.Notes) - 5
-			fmt.Printf("│ Showing last 5 of %d notes\n│\n", len(ctx.Notes))
-		}
-		for i := start; i < len(ctx.Notes); i++ {
-			note := ctx.Notes[i]
-			timestamp := note.CreatedAt.Format("2006-01-02 15:04")
-			author := "unknown"
-			if note.CreatedBy != nil {
-				author = *note.CreatedBy
-			}
-			fmt.Printf("│ [%s] %s (%s):\n", timestamp, note.NoteType, author)
-			lines := strings.Split(note.Content, "\n")
-			for _, line := range lines {
-				if line != "" {
-					fmt.Printf("│   %s\n", line)
-				}
-			}
-			if i < len(ctx.Notes)-1 {
-				fmt.Printf("│\n")
-			}
-		}
-		fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
-	}
-
-	// Completion Metadata (if completed)
-	if ctx.CompletionMeta != nil {
-		fmt.Printf("┌─ COMPLETION DETAILS ────────────────────────────────────────\n")
-		if ctx.CompletionMeta.CompletedBy != nil {
-			fmt.Printf("│ Completed By: %s\n", *ctx.CompletionMeta.CompletedBy)
-		}
-		fmt.Printf("│ Tests Passed: %t\n", ctx.CompletionMeta.TestsPassed)
-		fmt.Printf("│ Verification: %s\n", ctx.CompletionMeta.VerificationStatus)
-		if ctx.CompletionMeta.TimeSpentMinutes != nil {
-			fmt.Printf("│ Time Spent:   %d minutes\n", *ctx.CompletionMeta.TimeSpentMinutes)
-		}
-		if len(ctx.CompletionMeta.FilesChanged) > 0 {
-			fmt.Printf("│ Files Changed: %d\n", len(ctx.CompletionMeta.FilesChanged))
-		}
-		if ctx.CompletionMeta.CompletionNotes != nil && *ctx.CompletionMeta.CompletionNotes != "" {
-			fmt.Printf("│\n│ Notes:\n│   %s\n", *ctx.CompletionMeta.CompletionNotes)
-		}
-		fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
-	}
-
-	// Next Steps (derived from context)
-	fmt.Printf("┌─ NEXT STEPS ────────────────────────────────────────────────\n")
-	if ctx.ContextData != nil && ctx.ContextData.Progress != nil {
-		if ctx.ContextData.Progress.CurrentStep != nil {
-			fmt.Printf("│ Continue: %s\n", *ctx.ContextData.Progress.CurrentStep)
-		}
-		if len(ctx.ContextData.Progress.RemainingSteps) > 0 {
-			fmt.Printf("│ Then:\n")
-			for i, step := range ctx.ContextData.Progress.RemainingSteps {
-				if i < 3 {
-					fmt.Printf("│   %d. %s\n", i+1, step)
-				} else if i == 3 {
-					fmt.Printf("│   ... and %d more steps\n", len(ctx.ContextData.Progress.RemainingSteps)-3)
-					break
-				}
-			}
-		}
-	} else {
-		switch ctx.Task.Status {
-		case models.TaskStatus("todo"):
-			fmt.Printf("│ Run: shark task next-status %s\n", ctx.Task.Key)
-		case models.TaskStatus("in_progress"):
-			fmt.Printf("│ Continue implementation\n")
-			fmt.Printf("│ When done: shark task next-status %s\n", ctx.Task.Key)
-		case models.TaskStatus("ready_for_review"):
-			fmt.Printf("│ Awaiting review\n│ To approve: shark task next-status %s\n", ctx.Task.Key)
-		case models.TaskStatus("completed"):
-			fmt.Printf("│ Task completed\n")
-		case models.TaskStatus("blocked"):
-			fmt.Printf("│ Resolve blocker, then: shark task unblock %s\n", ctx.Task.Key)
+	if len(progress.RemainingSteps) > 0 {
+		fmt.Printf("│ ☐ REMAINING:\n")
+		for _, step := range progress.RemainingSteps {
+			fmt.Printf("│   • %s\n", step)
 		}
 	}
 	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
+
+func printResumeOpenQuestions(questions []string) {
+	if len(questions) == 0 {
+		return
+	}
+	fmt.Printf("┌─ ⚠ OPEN QUESTIONS ⚠ ───────────────────────────────────────\n")
+	for i, q := range questions {
+		fmt.Printf("│ %d. %s\n", i+1, q)
+	}
+	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
+
+func printResumeBlockers(blockers []models.BlockerContext) {
+	if len(blockers) == 0 {
+		return
+	}
+	fmt.Printf("┌─ 🚧 BLOCKERS 🚧 ────────────────────────────────────────────\n")
+	for _, b := range blockers {
+		fmt.Printf("│ • %s\n", b.Description)
+		fmt.Printf("│   Type: %s | Since: %s\n", b.BlockerType, b.BlockedSince.Format("2006-01-02 15:04"))
+	}
+	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
+
+func printResumeDecisions(decisions map[string]string) {
+	if len(decisions) == 0 {
+		return
+	}
+	fmt.Printf("┌─ IMPLEMENTATION DECISIONS ──────────────────────────────────\n")
+	for key, value := range decisions {
+		fmt.Printf("│ %s:\n│   %s\n", key, value)
+	}
+	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
+
+func printResumeWorkSessions(ctx *ResumeContext) {
+	if len(ctx.WorkSessions) == 0 {
+		return
+	}
+	fmt.Printf("┌─ WORK SESSIONS ─────────────────────────────────────────────\n")
+	fmt.Printf("│ Total Sessions: %d\n", len(ctx.WorkSessions))
+	printResumeSessionStats(ctx.SessionStats)
+	if ctx.ActiveSession != nil {
+		fmt.Printf("│\n│ ⏱ ACTIVE SESSION:\n")
+		fmt.Printf("│   Started: %s\n", ctx.ActiveSession.StartedAt.Format("2006-01-02 15:04"))
+		fmt.Printf("│   Duration: %s\n", formatDuration(ctx.ActiveSession.Duration()))
+	}
+	fmt.Printf("│\n│ Session History:\n")
+	printResumeSessionHistory(ctx.WorkSessions)
+	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
+
+func printResumeSessionStats(stats *services.ResumeSessionStats) {
+	if stats == nil {
+		return
+	}
+	fmt.Printf("│ Total Time:     %s\n", formatDuration(stats.TotalDuration))
+	if stats.AverageDuration > 0 {
+		fmt.Printf("│ Average:        %s\n", formatDuration(stats.AverageDuration))
+	}
+}
+
+func printResumeSessionHistory(sessions []*models.WorkSession) {
+	for i, session := range sessions {
+		if i >= 5 {
+			fmt.Printf("│   ... (%d more sessions)\n", len(sessions)-5)
+			return
+		}
+		startTime := session.StartedAt.Format("01/02 15:04")
+		if session.EndedAt.Valid {
+			outcome := "unknown"
+			if session.Outcome != nil {
+				outcome = string(*session.Outcome)
+			}
+			fmt.Printf("│   %d. %s - %s (%s) → %s\n", i+1, startTime, session.EndedAt.Time.Format("15:04"), formatDuration(session.Duration()), outcome)
+		} else {
+			fmt.Printf("│   %d. %s - active (%s)\n", i+1, startTime, formatDuration(session.Duration()))
+		}
+		if session.SessionNotes != nil && *session.SessionNotes != "" {
+			fmt.Printf("│      Note: %s\n", *session.SessionNotes)
+		}
+	}
+}
+
+func printResumeNotes(notes []*models.EntityNote) {
+	if len(notes) == 0 {
+		return
+	}
+	fmt.Printf("┌─ RECENT NOTES ──────────────────────────────────────────────\n")
+	start := 0
+	if len(notes) > 5 {
+		start = len(notes) - 5
+		fmt.Printf("│ Showing last 5 of %d notes\n│\n", len(notes))
+	}
+	for i := start; i < len(notes); i++ {
+		printResumeNoteEntry(notes[i], i < len(notes)-1)
+	}
+	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
+
+func printResumeNoteEntry(note *models.EntityNote, addBlankLine bool) {
+	author := "unknown"
+	if note.CreatedBy != nil {
+		author = *note.CreatedBy
+	}
+	fmt.Printf("│ [%s] %s (%s):\n", note.CreatedAt.Format("2006-01-02 15:04"), note.NoteType, author)
+	for _, line := range strings.Split(note.Content, "\n") {
+		if line != "" {
+			fmt.Printf("│   %s\n", line)
+		}
+	}
+	if addBlankLine {
+		fmt.Printf("│\n")
+	}
+}
+
+func printResumeCompletionMeta(meta *models.CompletionMetadata) {
+	if meta == nil {
+		return
+	}
+	fmt.Printf("┌─ COMPLETION DETAILS ────────────────────────────────────────\n")
+	if meta.CompletedBy != nil {
+		fmt.Printf("│ Completed By: %s\n", *meta.CompletedBy)
+	}
+	fmt.Printf("│ Tests Passed: %t\n", meta.TestsPassed)
+	fmt.Printf("│ Verification: %s\n", meta.VerificationStatus)
+	if meta.TimeSpentMinutes != nil {
+		fmt.Printf("│ Time Spent:   %d minutes\n", *meta.TimeSpentMinutes)
+	}
+	if len(meta.FilesChanged) > 0 {
+		fmt.Printf("│ Files Changed: %d\n", len(meta.FilesChanged))
+	}
+	if meta.CompletionNotes != nil && *meta.CompletionNotes != "" {
+		fmt.Printf("│\n│ Notes:\n│   %s\n", *meta.CompletionNotes)
+	}
+	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
+
+func printResumeNextSteps(ctx *ResumeContext) {
+	fmt.Printf("┌─ NEXT STEPS ────────────────────────────────────────────────\n")
+	if ctx.ContextData != nil && ctx.ContextData.Progress != nil {
+		printResumeProgressNextSteps(ctx.ContextData.Progress)
+	} else {
+		printResumeStatusNextSteps(ctx.Task)
+	}
+	fmt.Printf("└─────────────────────────────────────────────────────────────\n\n")
+}
+
+func printResumeProgressNextSteps(progress *models.ProgressContext) {
+	if progress.CurrentStep != nil {
+		fmt.Printf("│ Continue: %s\n", *progress.CurrentStep)
+	}
+	if len(progress.RemainingSteps) == 0 {
+		return
+	}
+	fmt.Printf("│ Then:\n")
+	for i, step := range progress.RemainingSteps {
+		if i == 3 {
+			fmt.Printf("│   ... and %d more steps\n", len(progress.RemainingSteps)-3)
+			return
+		}
+		fmt.Printf("│   %d. %s\n", i+1, step)
+	}
+}
+
+func printResumeStatusNextSteps(task *models.Task) {
+	switch task.Status {
+	case models.TaskStatus("todo"):
+		fmt.Printf("│ Run: shark task next-status %s\n", task.Key)
+	case models.TaskStatus("in_progress"):
+		fmt.Printf("│ Continue implementation\n")
+		fmt.Printf("│ When done: shark task next-status %s\n", task.Key)
+	case models.TaskStatus("ready_for_review"):
+		fmt.Printf("│ Awaiting review\n│ To approve: shark task next-status %s\n", task.Key)
+	case models.TaskStatus("completed"):
+		fmt.Printf("│ Task completed\n")
+	case models.TaskStatus("blocked"):
+		fmt.Printf("│ Resolve blocker, then: shark task unblock %s\n", task.Key)
+	}
 }
 
 // formatDuration formats a duration in a human-readable way

@@ -101,53 +101,51 @@ func StartServer(ctx context.Context, opts Options) error {
 		defer repoDB.Close()
 	}
 
-	projectRoot := opts.ProjectRoot
-	if projectRoot == "" {
-		projectRoot, _ = projectroot.FindProjectRoot()
-		if projectRoot == "" {
-			projectRoot = "."
-		}
-	}
-
 	ln, ownsListener, err := listenOrDefault(opts)
 	if err != nil {
 		return err
 	}
-	closeOwnedListener := func() {
+	srv, err := buildStartHTTPServer(repoDB, ln, resolveStartProjectRoot(opts.ProjectRoot))
+	if err != nil {
 		if ownsListener {
-			// Best-effort close on startup failure; return the primary error.
 			_ = ln.Close()
 		}
-	}
-	boundPort, err := listenerPort(ln)
-	if err != nil {
-		closeOwnedListener()
 		return err
 	}
-	sessionToken, err := generateSessionToken()
-	if err != nil {
-		closeOwnedListener()
-		return err
-	}
-
-	servicesContainer, err := WireServicesWithConfig(repoDB, projectRoot)
-	if err != nil {
-		closeOwnedListener()
-		return err
-	}
-
-	mux, err := buildMux(repoDB, servicesContainer, boundPort, sessionToken)
-	if err != nil {
-		closeOwnedListener()
-		return err
-	}
-
-	srv := newHTTPServer(mux, boundPort)
 	if opts.Ready != nil {
 		close(opts.Ready)
 	}
-
 	return serveUntilDone(ctx, srv, ln)
+}
+
+func resolveStartProjectRoot(configured string) string {
+	if configured != "" {
+		return configured
+	}
+	if root, _ := projectroot.FindProjectRoot(); root != "" {
+		return root
+	}
+	return "."
+}
+
+func buildStartHTTPServer(repoDB *repository.DB, ln net.Listener, projectRoot string) (*http.Server, error) {
+	boundPort, err := listenerPort(ln)
+	if err != nil {
+		return nil, err
+	}
+	sessionToken, err := generateSessionToken()
+	if err != nil {
+		return nil, err
+	}
+	servicesContainer, err := WireServicesWithConfig(repoDB, projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	mux, err := buildMux(repoDB, servicesContainer, boundPort, sessionToken)
+	if err != nil {
+		return nil, err
+	}
+	return newHTTPServer(mux, boundPort), nil
 }
 
 func newHTTPServer(mux http.Handler, boundPort string) *http.Server {

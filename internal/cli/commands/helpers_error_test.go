@@ -79,30 +79,31 @@ func TestClassifyCommandError_NotFoundVsTimeoutAndDB(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cli.GlobalConfig.JSON = false
-			var errC, errH error
-			outC := captureFD(t, &os.Stderr, func() {
-				errC = classifyCommandError(tc.err, "feature", "E99-F99")
-			})
-			var exitC *cli.ExitError
-			require.ErrorAs(t, errC, &exitC)
-			require.Equal(t, tc.wantClassify, exitC.Code)
-			require.True(t, exitC.Silent)
-			if tc.wantNoDNE {
-				require.NotContains(t, outC, "not found:")
-			}
-
-			outH := captureFD(t, &os.Stderr, func() {
-				errH = handleServiceError(tc.err, "feature", "E99-F99")
-			})
-			var exitH *cli.ExitError
-			require.ErrorAs(t, errH, &exitH)
-			require.Equal(t, tc.wantHandle, exitH.Code)
-			require.True(t, exitH.Silent)
-			if tc.wantNoDNE {
-				require.NotContains(t, outH, "not found:")
-			}
+			assertClassifyCase(t, tc.err, tc.wantClassify, tc.wantHandle, tc.wantNoDNE)
 		})
+	}
+}
+
+func assertClassifyCase(t *testing.T, err error, wantClassify, wantHandle int, wantNoDNE bool) {
+	t.Helper()
+	cli.GlobalConfig.JSON = false
+	var errC, errH error
+	outC := captureFD(t, &os.Stderr, func() { errC = classifyCommandError(err, "feature", "E99-F99") })
+	var exitC *cli.ExitError
+	require.ErrorAs(t, errC, &exitC)
+	require.Equal(t, wantClassify, exitC.Code)
+	require.True(t, exitC.Silent)
+	if wantNoDNE {
+		require.NotContains(t, outC, "not found:")
+	}
+
+	outH := captureFD(t, &os.Stderr, func() { errH = handleServiceError(err, "feature", "E99-F99") })
+	var exitH *cli.ExitError
+	require.ErrorAs(t, errH, &exitH)
+	require.Equal(t, wantHandle, exitH.Code)
+	require.True(t, exitH.Silent)
+	if wantNoDNE {
+		require.NotContains(t, outH, "not found:")
 	}
 }
 

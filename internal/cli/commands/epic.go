@@ -201,38 +201,18 @@ func runEpicList(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	sortBy, _ := cmd.Flags().GetString("sort-by")
-	statusFilter, _ := cmd.Flags().GetString("status")
-
-	if statusFilter != "" {
-		validated, err := ParseEpicStatus(statusFilter)
-		if err != nil {
-			return silentCLIError(1, fmt.Sprintf("Error: %v", err), err)
-		}
-		statusFilter = validated
+	sortBy, statusFilter, tagFilter, err := parseEpicListFlags(cmd)
+	if err != nil {
+		return err
 	}
 
-	if sortBy != "" && sortBy != "key" && sortBy != "progress" && sortBy != "status" {
-		msg := fmt.Sprintf("Error: Invalid sort-by '%s'. Must be one of: key, progress, status", sortBy)
-		return silentCLIError(1, msg, fmt.Errorf("%s", msg))
-	}
-
-	// E28-F05 REQ-F-010: read the repeatable --tag flag; nil when absent (AC-T2).
-	var tagFilter []string
-	if rawTags, tagErr := cmd.Flags().GetStringSlice("tag"); tagErr == nil && len(rawTags) > 0 {
-		tagFilter = rawTags
-	}
 	epics, err := cli.GetEpicService().ListEpics(ctx, services.EpicFilters{Status: statusFilter, Tags: tagFilter})
 	if err != nil {
 		return handleEntityServiceError(cmd, cli.GetTagService(), err, models.EntityTypeEpic, "")
 	}
 
 	if len(epics) == 0 {
-		if cli.GlobalConfig.JSON {
-			return cli.OutputJSON(map[string]interface{}{"results": []interface{}{}, "count": 0})
-		}
-		cli.Info("No epics found")
-		return nil
+		return outputEmptyEpicList()
 	}
 
 	epicsWithProgress := buildEpicsWithProgress(ctx, epics)
@@ -242,6 +222,39 @@ func runEpicList(cmd *cobra.Command, args []string) error {
 		return cli.OutputJSON(map[string]interface{}{"results": epicsWithProgress, "count": len(epicsWithProgress)})
 	}
 	renderEpicListTable(epicsWithProgress)
+	return nil
+}
+
+func parseEpicListFlags(cmd *cobra.Command) (string, string, []string, error) {
+	sortBy, _ := cmd.Flags().GetString("sort-by")
+	statusFilter, _ := cmd.Flags().GetString("status")
+
+	if statusFilter != "" {
+		validated, err := ParseEpicStatus(statusFilter)
+		if err != nil {
+			return "", "", nil, silentCLIError(1, fmt.Sprintf("Error: %v", err), err)
+		}
+		statusFilter = validated
+	}
+
+	if sortBy != "" && sortBy != "key" && sortBy != "progress" && sortBy != "status" {
+		msg := fmt.Sprintf("Error: Invalid sort-by '%s'. Must be one of: key, progress, status", sortBy)
+		return "", "", nil, silentCLIError(1, msg, fmt.Errorf("%s", msg))
+	}
+
+	// E28-F05 REQ-F-010: read the repeatable --tag flag; nil when absent (AC-T2).
+	var tagFilter []string
+	if rawTags, tagErr := cmd.Flags().GetStringSlice("tag"); tagErr == nil && len(rawTags) > 0 {
+		tagFilter = rawTags
+	}
+	return sortBy, statusFilter, tagFilter, nil
+}
+
+func outputEmptyEpicList() error {
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(map[string]interface{}{"results": []interface{}{}, "count": 0})
+	}
+	cli.Info("No epics found")
 	return nil
 }
 
@@ -264,50 +277,11 @@ func runEpicGet(cmd *cobra.Command, args []string) error {
 	}
 
 	// REQ-F-015: JSON always has a "tags" key, never null.
-	jsonTags := tags
-	if jsonTags == nil {
-		jsonTags = []string{}
-	}
+	jsonTags := normalizeJSONTags(tags)
 
 	displaySvc := cli.GetDisplayService()
-	displayMode := displaySvc.DetermineEpicDisplayMode(epic)
-
-	if displayMode == services.DisplayModePlanning {
-		info, err := displaySvc.GetEpicDisplayInfo(ctx, epicKey)
-		if err != nil {
-			return silentCLIError(2, fmt.Sprintf("Error: Failed to get epic display info: %v", err), err)
-		}
-		info.ResolvedPath = resolveEpicPlanningPath(ctx, epic.Key)
-
-		// Populate valid transitions for planning mode
-		workflowCfg := cli.GetWorkflowService().ForLevel("epic").GetWorkflow()
-		info.ValidTransitions = GetValidTransitions(string(epic.Status), workflowCfg)
-		info.OrchestratorAction = displaySvc.ResolveEpicAction(ctx, epic)
-
-		if cli.GlobalConfig.JSON {
-			// Add "tags" to the planning JSON envelope.
-			infoJSON, marshalErr := json.Marshal(info)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			var infoMap map[string]interface{}
-			if unmarshalErr := json.Unmarshal(infoJSON, &infoMap); unmarshalErr != nil {
-				return unmarshalErr
-			}
-			infoMap["tags"] = jsonTags
-			// B032 / E07-F42 REQ-F-006/007: always surface size and size_label at
-			// the top level (null when unset) so `--field size` / `--field
-			// size_label` work for planning-mode epics and JSON is consistent
-			// across entity types.
-			ensureSizeFieldsAlwaysPresent(infoMap, epic)
-			// BUG-2: planning-mode JSON nests the epic under "epic", so
-			// promote key/title/status/description to the top level too, the
-			// same way aggregation mode already exposes them.
-			promoteEntityScalarFields(infoMap, epic)
-			return cli.OutputJSON(infoMap)
-		}
-		renderEpicPlanningWithTags(info, tags)
-		return nil
+	if displaySvc.DetermineEpicDisplayMode(epic) == services.DisplayModePlanning {
+		return renderEpicPlanningMode(ctx, displaySvc, epic, epicKey, tags, jsonTags)
 	}
 
 	data, err := buildEpicGetData(ctx, epic)
@@ -326,6 +300,51 @@ func runEpicGet(cmd *cobra.Command, args []string) error {
 	}
 	renderEpicDetailsWithTags(epic, data, orchestratorAction, tags)
 	return nil
+}
+
+func normalizeJSONTags(tags []string) []string {
+	if tags == nil {
+		return []string{}
+	}
+	return tags
+}
+
+func renderEpicPlanningMode(ctx context.Context, displaySvc *services.DisplayService, epic *models.Epic, epicKey string, tags, jsonTags []string) error {
+	info, err := displaySvc.GetEpicDisplayInfo(ctx, epicKey)
+	if err != nil {
+		return silentCLIError(2, fmt.Sprintf("Error: Failed to get epic display info: %v", err), err)
+	}
+	info.ResolvedPath = resolveEpicPlanningPath(ctx, epic.Key)
+
+	// Populate valid transitions for planning mode
+	workflowCfg := cli.GetWorkflowService().ForLevel("epic").GetWorkflow()
+	info.ValidTransitions = GetValidTransitions(string(epic.Status), workflowCfg)
+	info.OrchestratorAction = displaySvc.ResolveEpicAction(ctx, epic)
+
+	if !cli.GlobalConfig.JSON {
+		renderEpicPlanningWithTags(info, tags)
+		return nil
+	}
+	// Add "tags" to the planning JSON envelope.
+	infoJSON, marshalErr := json.Marshal(info)
+	if marshalErr != nil {
+		return marshalErr
+	}
+	var infoMap map[string]interface{}
+	if unmarshalErr := json.Unmarshal(infoJSON, &infoMap); unmarshalErr != nil {
+		return unmarshalErr
+	}
+	infoMap["tags"] = jsonTags
+	// B032 / E07-F42 REQ-F-006/007: always surface size and size_label at
+	// the top level (null when unset) so `--field size` / `--field
+	// size_label` work for planning-mode epics and JSON is consistent
+	// across entity types.
+	ensureSizeFieldsAlwaysPresent(infoMap, epic)
+	// BUG-2: planning-mode JSON nests the epic under "epic", so
+	// promote key/title/status/description to the top level too, the
+	// same way aggregation mode already exposes them.
+	promoteEntityScalarFields(infoMap, epic)
+	return cli.OutputJSON(infoMap)
 }
 
 // runEpicCreate creates a new epic.

@@ -96,13 +96,7 @@ func runStatusHistory(cmd *cobra.Command, args []string) error {
 	svc := cli.GetEntityHistoryService()
 	history, err := svc.GetHistory(ctx, models.EntityType(entityType), key)
 	if err != nil {
-		if isSystemOrTimeoutError(err) {
-			return silentCLIError(2, fmt.Sprintf("Error: %v", err), err)
-		}
-		if strings.Contains(err.Error(), "not found") {
-			return silentCLIError(1, fmt.Sprintf("%s %s not found", displayEntityTypeName(entityType), key), err)
-		}
-		return fmt.Errorf("failed to get status history: %w", err)
+		return classifyStatusHistoryError(entityType, key, err)
 	}
 
 	// Step 4: Apply limit (keep most recent entries; history is ordered DESC)
@@ -122,14 +116,22 @@ func runStatusHistory(cmd *cobra.Command, args []string) error {
 	if cli.GlobalConfig.JSON {
 		return cli.OutputJSON(result)
 	}
-
 	if len(entries) == 0 {
 		cli.Info(fmt.Sprintf("No status history found for %s %s", displayEntityTypeName(entityType), key))
 		return nil
 	}
-
 	printStatusHistory(entityType, key, entries)
 	return nil
+}
+
+func classifyStatusHistoryError(entityType, key string, err error) error {
+	if isSystemOrTimeoutError(err) {
+		return silentCLIError(2, fmt.Sprintf("Error: %v", err), err)
+	}
+	if strings.Contains(err.Error(), "not found") {
+		return silentCLIError(1, fmt.Sprintf("%s %s not found", displayEntityTypeName(entityType), key), err)
+	}
+	return fmt.Errorf("failed to get status history: %w", err)
 }
 
 // toStatusHistoryEntries maps history records to their output form.

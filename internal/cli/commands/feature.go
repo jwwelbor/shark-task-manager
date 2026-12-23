@@ -197,17 +197,7 @@ func runFeatureList(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(featuresWithTaskCount) == 0 {
-		if cli.GlobalConfig.JSON {
-			return cli.OutputJSON(map[string]interface{}{"results": []interface{}{}, "count": 0})
-		}
-		message := "No features found"
-		if epicFilter != "" {
-			message = fmt.Sprintf("No features found for epic %s", epicFilter)
-		} else if statusFilter != "" {
-			message = fmt.Sprintf("No features found with status %s", statusFilter)
-		}
-		cli.Info(message)
-		return nil
+		return outputEmptyFeatureList(epicFilter, statusFilter)
 	}
 
 	// Acquire the task workflow once at the production boundary. Feature-list
@@ -221,6 +211,20 @@ func runFeatureList(cmd *cobra.Command, args []string) error {
 		return outputFeatureListJSON(featuresWithTaskCount, statusBreakdownBatch, cfg)
 	}
 	renderFeatureListTable(featuresWithTaskCount, statusBreakdownBatch, cfg)
+	return nil
+}
+
+func outputEmptyFeatureList(epicFilter, statusFilter string) error {
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(map[string]interface{}{"results": []interface{}{}, "count": 0})
+	}
+	message := "No features found"
+	if epicFilter != "" {
+		message = fmt.Sprintf("No features found for epic %s", epicFilter)
+	} else if statusFilter != "" {
+		message = fmt.Sprintf("No features found with status %s", statusFilter)
+	}
+	cli.Info(message)
 	return nil
 }
 

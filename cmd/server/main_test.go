@@ -151,20 +151,16 @@ func TestGracefulShutdown_StopsAcceptingNewConnections(t *testing.T) {
 // TestGracefulShutdown_InFlightRequestsComplete verifies that a request that
 // started before Shutdown() is called is allowed to finish before the server
 // stops.
-func TestGracefulShutdown_InFlightRequestsComplete(t *testing.T) {
-	const requestDelay = 100 * time.Millisecond
-
-	// requestStarted is closed once the handler begins executing, so the test
-	// knows it's safe to call Shutdown.
+func startSlowTestServer(t *testing.T, delay time.Duration) (*http.Server, string, <-chan struct{}, func() time.Time) {
+	t.Helper()
 	requestStarted := make(chan struct{})
-	// requestDone records the time the handler wrote its response.
 	var requestFinished time.Time
 	var mu sync.Mutex
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
 		close(requestStarted)
-		time.Sleep(requestDelay) // simulate work in progress
+		time.Sleep(delay)
 		mu.Lock()
 		requestFinished = time.Now()
 		mu.Unlock()
@@ -176,12 +172,18 @@ func TestGracefulShutdown_InFlightRequestsComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to listen: %v", err)
 	}
-	addr := ln.Addr().String()
-
 	srv := &http.Server{Handler: mux}
 	go func() { _ = srv.Serve(ln) }()
+	getFinished := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return requestFinished
+	}
+	return srv, ln.Addr().String(), requestStarted, getFinished
+}
 
-	// Fire the slow request in the background.
+func TestGracefulShutdown_InFlightRequestsComplete(t *testing.T) {
+	srv, addr, requestStarted, getFinished := startSlowTestServer(t, 100*time.Millisecond)
 	var (
 		respStatus int
 		clientErr  error
@@ -199,7 +201,6 @@ func TestGracefulShutdown_InFlightRequestsComplete(t *testing.T) {
 		respStatus = resp.StatusCode
 	}()
 
-	// Wait until the handler is executing before triggering shutdown.
 	select {
 	case <-requestStarted:
 	case <-time.After(3 * time.Second):
@@ -207,17 +208,12 @@ func TestGracefulShutdown_InFlightRequestsComplete(t *testing.T) {
 	}
 
 	shutdownStarted := time.Now()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-
 	if err := srv.Shutdown(ctx); err != nil {
 		t.Fatalf("Shutdown() returned unexpected error: %v", err)
 	}
-
 	shutdownFinished := time.Now()
-
-	// Wait for the HTTP client goroutine to finish.
 	wg.Wait()
 
 	if clientErr != nil {
@@ -226,12 +222,7 @@ func TestGracefulShutdown_InFlightRequestsComplete(t *testing.T) {
 	if respStatus != http.StatusOK {
 		t.Errorf("expected response status 200, got %d", respStatus)
 	}
-
-	mu.Lock()
-	rf := requestFinished
-	mu.Unlock()
-
-	// The handler must have written its response before Shutdown returned.
+	rf := getFinished()
 	if rf.IsZero() {
 		t.Error("handler never finished — response was not written")
 	}

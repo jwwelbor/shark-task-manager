@@ -45,7 +45,10 @@ func extractExitCode(err error, fallback int) int {
 	if errors.As(err, &notFound) || repoerr.IsNotFound(err) {
 		return 1
 	}
-	msg := err.Error()
+	return parseExitCodePrefix(err.Error(), fallback)
+}
+
+func parseExitCodePrefix(msg string, fallback int) int {
 	const prefix = "exit code "
 	if !strings.HasPrefix(msg, prefix) {
 		return fallback

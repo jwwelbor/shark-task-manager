@@ -345,14 +345,9 @@ func performEpicUpdate(ctx context.Context, epicKey string, cmd *cobra.Command) 
 	if _, err := epicSvc.GetEpic(ctx, epicKey); err != nil {
 		return classifyCommandError(err, "epic", epicKey)
 	}
-	updates, changed, err := buildEpicUpdatesFromFlags(cmd)
+	changed, err := applyEpicFieldUpdates(ctx, epicSvc, epicKey, cmd)
 	if err != nil {
 		return err
-	}
-	if changed && hasEpicFieldUpdates(updates) {
-		if _, err := epicSvc.UpdateEpic(ctx, epicKey, updates); err != nil {
-			return handleEntityServiceError(cmd, resolveTagService(nil), err, models.EntityTypeEpic, epicKey)
-		}
 	}
 	renamed, err := applyEpicKeyRename(ctx, epicSvc, epicKey, cmd)
 	if err != nil {
@@ -368,6 +363,19 @@ func performEpicUpdate(ctx context.Context, epicKey string, cmd *cobra.Command) 
 	}
 	cli.Success(fmt.Sprintf("Epic %s updated successfully", epicKey))
 	return nil
+}
+
+func applyEpicFieldUpdates(ctx context.Context, epicSvc epicMutationServicer, epicKey string, cmd *cobra.Command) (bool, error) {
+	updates, changed, err := buildEpicUpdatesFromFlags(cmd)
+	if err != nil {
+		return false, err
+	}
+	if changed && hasEpicFieldUpdates(updates) {
+		if _, err := epicSvc.UpdateEpic(ctx, epicKey, updates); err != nil {
+			return false, handleEntityServiceError(cmd, resolveTagService(nil), err, models.EntityTypeEpic, epicKey)
+		}
+	}
+	return changed, nil
 }
 
 func buildEpicUpdatesFromFlags(cmd *cobra.Command) (services.EpicUpdates, bool, error) {

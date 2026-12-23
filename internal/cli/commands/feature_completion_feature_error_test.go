@@ -31,50 +31,50 @@ func TestFeatureCompleteKeepsFeatureAggregationErrorProjection(t *testing.T) {
 	for _, stage := range []string{"preliminary", "admitted"} {
 		for _, jsonMode := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/json=%v", stage, jsonMode), func(t *testing.T) {
-				cli.GlobalConfig.JSON = jsonMode
-				cli.GlobalConfig.NoColor = true
-				calls := 0
-				featureCompletionCall = func(context.Context, string, bool) (*services.FeatureCompleteResult, error) {
-					calls++
-					if stage == "admitted" && calls == 1 {
-						return &services.FeatureCompleteResult{RequiresForce: true}, nil
-					}
-					return nil, fmt.Errorf("aggregate failure: %w", &workflowconfig.AmbiguousSelectionError{
-						Selection:  "feature reopen",
-						Candidates: []string{"secret_a", "secret_b"},
-					})
-				}
-				cmd := &cobra.Command{}
-				cmd.Flags().Bool("force", true, "")
-				var runErr error
-				stream := &os.Stderr
-				if jsonMode {
-					stream = &os.Stdout
-				}
-				text := captureFD(t, stream, func() {
-					runErr = runFeatureComplete(cmd, []string{"E01-F01"})
-				})
-				var exitErr *cli.ExitError
-				require.ErrorAs(t, runErr, &exitErr)
-				require.Equal(t, 2, exitErr.Code)
-				require.True(t, exitErr.Silent)
-				require.Contains(t, text, "internal workflow configuration error")
-				require.NotContains(t, text, "does not exist")
-				require.NotContains(t, text, "shark feature list")
-				require.NotContains(t, text, "secret_a")
-				require.NotContains(t, text, "secret_b")
-				require.NotContains(t, text, "primary: true")
-				if jsonMode {
-					var parsed cli.CLIError
-					require.NoError(t, json.Unmarshal([]byte(text), &parsed), "expected single JSON object, got: %s", text)
-					require.Equal(t, cli.ErrCodeCommandError, parsed.Code)
-				}
-				expected := 1
-				if stage == "admitted" {
-					expected = 2
-				}
-				require.Equal(t, expected, calls)
+				assertB115AggregationProjection(t, stage, jsonMode)
 			})
 		}
 	}
+}
+
+func assertB115AggregationProjection(t *testing.T, stage string, jsonMode bool) {
+	t.Helper()
+	cli.GlobalConfig.JSON, cli.GlobalConfig.NoColor = jsonMode, true
+	calls := 0
+	featureCompletionCall = func(context.Context, string, bool) (*services.FeatureCompleteResult, error) {
+		calls++
+		if stage == "admitted" && calls == 1 {
+			return &services.FeatureCompleteResult{RequiresForce: true}, nil
+		}
+		return nil, fmt.Errorf("aggregate failure: %w", &workflowconfig.AmbiguousSelectionError{
+			Selection:  "feature reopen",
+			Candidates: []string{"secret_a", "secret_b"},
+		})
+	}
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("force", true, "")
+	var runErr error
+	stream := &os.Stderr
+	if jsonMode {
+		stream = &os.Stdout
+	}
+	text := captureFD(t, stream, func() { runErr = runFeatureComplete(cmd, []string{"E01-F01"}) })
+	var exitErr *cli.ExitError
+	require.ErrorAs(t, runErr, &exitErr)
+	require.Equal(t, 2, exitErr.Code)
+	require.True(t, exitErr.Silent)
+	require.Contains(t, text, "internal workflow configuration error")
+	for _, forbidden := range []string{"does not exist", "shark feature list", "secret_a", "secret_b", "primary: true"} {
+		require.NotContains(t, text, forbidden)
+	}
+	if jsonMode {
+		var parsed cli.CLIError
+		require.NoError(t, json.Unmarshal([]byte(text), &parsed), "expected single JSON object, got: %s", text)
+		require.Equal(t, cli.ErrCodeCommandError, parsed.Code)
+	}
+	expected := 1
+	if stage == "admitted" {
+		expected = 2
+	}
+	require.Equal(t, expected, calls)
 }

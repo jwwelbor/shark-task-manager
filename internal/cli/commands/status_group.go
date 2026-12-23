@@ -241,17 +241,30 @@ func dispatchNextStatus(ctx context.Context, entityType, key string) (*services.
 	}
 }
 
+var statusTransitionUserErrors = []error{
+	services.ErrReasonRequired,
+	services.ErrForceReasonRequired,
+	services.ErrAdvanceGuardSessionRequired,
+	services.ErrAdvanceGuardFromStatusRequired,
+	services.ErrAdvanceGuardForceRepeatNotAllowed,
+	services.ErrAdvanceGuardForceRepeatReasonRequired,
+	services.ErrAdvanceGuardRepeatRejected,
+	services.ErrAdvanceGuardStaleFromStatus,
+}
+
+func isStatusTransitionUserError(err error) bool {
+	for _, target := range statusTransitionUserErrors {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}
+
 // handleStatusTransitionError maps known status transition errors onto typed
 // *cli.ExitError values and wraps unrecognized errors with the command verb.
 func handleStatusTransitionError(verb, entityType, key string, err error) error {
-	if errors.Is(err, services.ErrReasonRequired) ||
-		errors.Is(err, services.ErrForceReasonRequired) ||
-		errors.Is(err, services.ErrAdvanceGuardSessionRequired) ||
-		errors.Is(err, services.ErrAdvanceGuardFromStatusRequired) ||
-		errors.Is(err, services.ErrAdvanceGuardForceRepeatNotAllowed) ||
-		errors.Is(err, services.ErrAdvanceGuardForceRepeatReasonRequired) ||
-		errors.Is(err, services.ErrAdvanceGuardRepeatRejected) ||
-		errors.Is(err, services.ErrAdvanceGuardStaleFromStatus) {
+	if isStatusTransitionUserError(err) {
 		return silentCLIError(3, err.Error(), err)
 	}
 	if isSystemOrTimeoutError(err) {

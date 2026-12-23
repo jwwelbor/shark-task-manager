@@ -118,31 +118,13 @@ func buildCreateChangeCardInput(title string) services.CreateChangeCardInput {
 
 func buildChangeCardUpdates(cmd *cobra.Command) (services.ChangeCardUpdates, error) {
 	updates := services.ChangeCardUpdates{}
-	if cmd.Flags().Changed("title") {
-		title, _ := cmd.Flags().GetString("title")
-		updates.Title = &title
-	}
-	if cmd.Flags().Changed("description") {
-		desc, _ := cmd.Flags().GetString("description")
-		updates.Description = &desc
-	}
+	applyChangeCardStringUpdates(cmd, &updates)
 	if cmd.Flags().Changed("priority") {
 		pri, err := readPriorityIntFromFlag(cmd)
 		if err != nil {
 			return updates, err
 		}
 		updates.Priority = &pri
-	}
-	if cmd.Flags().Changed("requested-by") {
-		v, _ := cmd.Flags().GetString("requested-by")
-		updates.RequestedBy = &v
-	}
-	if cmd.Flags().Changed("assigned-to") {
-		v, _ := cmd.Flags().GetString("assigned-to")
-		updates.AssignedTo = &v
-	}
-	if v := getFileFlagValue(cmd); v != "" {
-		updates.FilePath = &v
 	}
 	if cmd.Flags().Changed("tag") {
 		if tags, err := cmd.Flags().GetStringSlice("tag"); err == nil {
@@ -157,6 +139,28 @@ func buildChangeCardUpdates(cmd *cobra.Command) (services.ChangeCardUpdates, err
 		updates.Size, updates.ClearSize = sizePtr, clearSize
 	}
 	return updates, nil
+}
+
+func applyChangeCardStringUpdates(cmd *cobra.Command, updates *services.ChangeCardUpdates) {
+	if cmd.Flags().Changed("title") {
+		title, _ := cmd.Flags().GetString("title")
+		updates.Title = &title
+	}
+	if cmd.Flags().Changed("description") {
+		desc, _ := cmd.Flags().GetString("description")
+		updates.Description = &desc
+	}
+	if cmd.Flags().Changed("requested-by") {
+		v, _ := cmd.Flags().GetString("requested-by")
+		updates.RequestedBy = &v
+	}
+	if cmd.Flags().Changed("assigned-to") {
+		v, _ := cmd.Flags().GetString("assigned-to")
+		updates.AssignedTo = &v
+	}
+	if v := getFileFlagValue(cmd); v != "" {
+		updates.FilePath = &v
+	}
 }
 
 func confirmChangeDelete(card *models.ChangeCard) bool {

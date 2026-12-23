@@ -143,10 +143,19 @@ func TestGetWorkflowService_FallsBackToDefaults(t *testing.T) {
 	}
 }
 
-func TestGetWorkflowService_LoadsFromConfig(t *testing.T) {
-	// Setup: Create temp directory with a .sharkconfig.json
+func chdirTempWorkflowDir(t *testing.T) string {
+	t.Helper()
 	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
+	t.Cleanup(func() {
+		ResetWorkflowService()
+		config.ClearWorkflowCache()
+	})
+	return tmpDir
+}
 
+func TestGetWorkflowService_LoadsFromConfig(t *testing.T) {
+	tmpDir := chdirTempWorkflowDir(t)
 	configContent := `{
 		"status_metadata": {
 			"custom_status": {
@@ -176,31 +185,11 @@ func TestGetWorkflowService_LoadsFromConfig(t *testing.T) {
 	if err := os.WriteFile(tmpDir+"/.sharkconfig.json", []byte(configContent), 0644); err != nil {
 		t.Fatalf("Failed to write test config: %v", err)
 	}
-
-	origWd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Failed to get current working directory: %v", err)
-	}
-	defer func() {
-		if err := os.Chdir(origWd); err != nil {
-			t.Errorf("Failed to restore working directory: %v", err)
-		}
-	}()
-	if err := os.Chdir(tmpDir); err != nil {
-		t.Fatalf("Failed to change to temp directory: %v", err)
-	}
-
-	defer ResetWorkflowService()
-	defer config.ClearWorkflowCache()
-
 	svc := GetWorkflowService()
 	if svc == nil {
 		t.Fatal("Expected non-nil workflow service, got nil")
 	}
-
-	// Verify the custom config was loaded
-	defaultStatus := svc.GetDefaultStatus()
-	if defaultStatus != "custom_status" {
+	if defaultStatus := svc.GetDefaultStatus(); defaultStatus != "custom_status" {
 		t.Errorf("Expected default status 'custom_status' from config, got %q", defaultStatus)
 	}
 }
@@ -249,26 +238,7 @@ func writeWorkflowServiceConfig(t *testing.T, path, start string) {
 }
 
 func TestGetWorkflowService_ThreadSafety(t *testing.T) {
-	// Setup: Use temp directory
-	tmpDir := t.TempDir()
-
-	origWd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Failed to get current working directory: %v", err)
-	}
-	defer func() {
-		if err := os.Chdir(origWd); err != nil {
-			t.Errorf("Failed to restore working directory: %v", err)
-		}
-	}()
-	if err := os.Chdir(tmpDir); err != nil {
-		t.Fatalf("Failed to change to temp directory: %v", err)
-	}
-
-	defer ResetWorkflowService()
-	defer config.ClearWorkflowCache()
-
-	// Launch multiple goroutines all calling GetWorkflowService concurrently
+	chdirTempWorkflowDir(t)
 	const numGoroutines = 20
 	var wg sync.WaitGroup
 	results := make(chan *struct{ ptr uintptr }, numGoroutines)
@@ -278,34 +248,24 @@ func TestGetWorkflowService_ThreadSafety(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			svc := GetWorkflowService()
-			// Use uintptr to capture the pointer value for comparison
-			// (unsafe.Pointer is not needed; we just compare the service directly)
 			if svc == nil {
 				t.Error("GetWorkflowService returned nil in goroutine")
 			}
-			results <- &struct{ ptr uintptr }{ptr: 0} // placeholder
+			results <- &struct{ ptr uintptr }{ptr: 0}
 		}()
 	}
-
-	// Wait for all goroutines to complete
 	go func() {
 		wg.Wait()
 		close(results)
 	}()
-
-	// Drain results
 	count := 0
 	for range results {
 		count++
 	}
-
 	if count != numGoroutines {
 		t.Errorf("Expected %d results, got %d", numGoroutines, count)
 	}
-
-	// Verify we can still get the service after concurrent access
-	svc := GetWorkflowService()
-	if svc == nil {
+	if svc := GetWorkflowService(); svc == nil {
 		t.Fatal("Expected non-nil workflow service after concurrent access")
 	}
 }

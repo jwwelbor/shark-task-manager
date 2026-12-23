@@ -112,13 +112,11 @@ func classifyError(err error, entityType, key string, allowLeafTextNotFound bool
 		emitNotFoundError(entityType, key)
 		return cli.NewSilentExitError(1, err)
 	}
-	errMsg := err.Error()
-	if allowLeafTextNotFound && errors.Unwrap(err) == nil &&
-		(strings.Contains(errMsg, "not found") || strings.Contains(errMsg, "does not exist")) {
+	if isLeafTextNotFound(err, allowLeafTextNotFound) {
 		emitNotFoundError(entityType, key)
 		return cli.NewSilentExitError(1, err)
 	}
-	if isValidationOrConflictMessage(errMsg) {
+	if isValidationOrConflictMessage(err.Error()) {
 		cli.Error(fmt.Sprintf("Error: %v", err))
 		return cli.NewSilentExitError(3, err)
 	}
@@ -127,4 +125,12 @@ func classifyError(err error, entityType, key string, allowLeafTextNotFound bool
 		slog.Debug("Error details", "error", err)
 	}
 	return cli.NewSilentExitError(2, err)
+}
+
+func isLeafTextNotFound(err error, allowLeafTextNotFound bool) bool {
+	if !allowLeafTextNotFound || errors.Unwrap(err) != nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "not found") || strings.Contains(msg, "does not exist")
 }

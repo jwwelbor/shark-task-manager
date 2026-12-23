@@ -126,13 +126,17 @@ func parseSingleListArg(raw string) (string, *string, *string, error) {
 	if IsEpicKey(normalized) {
 		return "feature", &normalized, nil, nil
 	}
+	return "", nil, nil, invalidSingleListArgError(raw, normalized)
+}
+
+func invalidSingleListArgError(raw, normalized string) error {
 	if len(normalized) > 0 && normalized[0] == 'E' {
-		return "", nil, nil, InvalidEpicKeyError(raw)
+		return InvalidEpicKeyError(raw)
 	}
 	if strings.Contains(normalized, "-") || (len(normalized) > 0 && normalized[0] == 'F') {
-		return "", nil, nil, InvalidFeatureKeyError(raw)
+		return InvalidFeatureKeyError(raw)
 	}
-	return "", nil, nil, InvalidPositionalArgsError("list",
+	return InvalidPositionalArgsError("list",
 		fmt.Sprintf("invalid key format %q - expected E##, E##-F##, bugs, changes, tech-debt, or ideas", raw),
 		[]string{"shark list E07", "shark list E07-F01", "shark list bugs", "shark list changes", "shark list tech-debt"})
 }
@@ -217,6 +221,13 @@ func parseSingleGetScope(raw string) (*parsedScope, error) {
 }
 
 func matchKnownSingleScope(normalized string) (*parsedScope, error) {
+	if ps, err := matchWorkItemScope(normalized); ps != nil || err != nil {
+		return ps, err
+	}
+	return matchHierarchyScope(normalized), nil
+}
+
+func matchWorkItemScope(normalized string) (*parsedScope, error) {
 	if keys.NewKeyService().Parse(normalized).EntityType == keys.EntityTypeQuestion {
 		return &parsedScope{Type: scopeQuestion, Key: normalized}, nil
 	}
@@ -236,38 +247,61 @@ func matchKnownSingleScope(normalized string) (*parsedScope, error) {
 	if IsTechDebtKey(normalized) {
 		return &parsedScope{Type: scopeTechDebt, Key: normalized}, nil
 	}
-	if isTaskKey(normalized) {
-		return &parsedScope{Type: scopeTask, Key: normalized}, nil
-	}
-	if normalizedTaskKey, err := NormalizeTaskKey(normalized); err == nil {
-		return &parsedScope{Type: scopeTask, Key: normalizedTaskKey}, nil
-	}
-	if IsFeatureKey(normalized) {
-		return &parsedScope{Type: scopeFeature, Key: normalized}, nil
-	}
-	if IsEpicKey(normalized) {
-		return &parsedScope{Type: scopeEpic, Key: normalized}, nil
-	}
-	if IsSprintKey(normalized) {
-		return &parsedScope{Type: scopeSprint, Key: normalized}, nil
-	}
 	return nil, nil
 }
 
+func matchHierarchyScope(normalized string) *parsedScope {
+	if isTaskKey(normalized) {
+		return &parsedScope{Type: scopeTask, Key: normalized}
+	}
+	if normalizedTaskKey, err := NormalizeTaskKey(normalized); err == nil {
+		return &parsedScope{Type: scopeTask, Key: normalizedTaskKey}
+	}
+	if IsFeatureKey(normalized) {
+		return &parsedScope{Type: scopeFeature, Key: normalized}
+	}
+	if IsEpicKey(normalized) {
+		return &parsedScope{Type: scopeEpic, Key: normalized}
+	}
+	if IsSprintKey(normalized) {
+		return &parsedScope{Type: scopeSprint, Key: normalized}
+	}
+	return nil
+}
+
 func singleScopeFormatError(raw, normalized string) error {
+	if err := hierarchyScopeFormatError(raw, normalized); err != nil {
+		return err
+	}
+	if err := workItemScopeFormatError(raw, normalized); err != nil {
+		return err
+	}
+	return InvalidPositionalArgsError("get",
+		fmt.Sprintf("invalid key format %q - expected E## (epic), E##-F## (feature), E##-F##-### (task), B### (bug), CC-### (change card, C###/CC### aliases accepted), TD-### (tech debt), or S### (sprint)", raw),
+		[]string{"shark get E07", "shark get E07-F01", "shark get T-E07-F01-001", "shark get B001", "shark get CC-001", "shark get TD-001", "shark get S001"})
+}
+
+func hierarchyScopeFormatError(raw, normalized string) error {
+	if len(normalized) == 0 {
+		return nil
+	}
+	if normalized[0] == 'T' && !strings.HasPrefix(normalized, "TD") {
+		return InvalidTaskKeyError(raw)
+	}
+	if normalized[0] == 'E' && !strings.Contains(normalized, "-") {
+		return InvalidEpicKeyError(raw)
+	}
+	if strings.Contains(normalized, "-") && !strings.HasPrefix(normalized, "TD") || normalized[0] == 'F' {
+		return InvalidFeatureKeyError(raw)
+	}
+	return nil
+}
+
+func workItemScopeFormatError(raw, normalized string) error {
 	if strings.HasPrefix(normalized, "TD") {
 		return InvalidPositionalArgsError("get",
 			fmt.Sprintf("invalid tech-debt key format %q - expected TD-### (e.g., TD-001)", raw),
 			[]string{"shark get TD-001", "shark get TD-042", "shark td get TD-001"})
-	}
-	if len(normalized) > 0 && normalized[0] == 'T' {
-		return InvalidTaskKeyError(raw)
-	}
-	if len(normalized) > 0 && normalized[0] == 'E' && !strings.Contains(normalized, "-") {
-		return InvalidEpicKeyError(raw)
-	}
-	if strings.Contains(normalized, "-") || (len(normalized) > 0 && normalized[0] == 'F') {
-		return InvalidFeatureKeyError(raw)
 	}
 	if len(normalized) > 0 && normalized[0] == 'B' {
 		return InvalidPositionalArgsError("get",
@@ -279,9 +313,7 @@ func singleScopeFormatError(raw, normalized string) error {
 			fmt.Sprintf("invalid change card key format %q - expected CC-### (also accepts C### or CC### aliases)", raw),
 			[]string{"shark get CC-001", "shark get C001", "shark change get CC001"})
 	}
-	return InvalidPositionalArgsError("get",
-		fmt.Sprintf("invalid key format %q - expected E## (epic), E##-F## (feature), E##-F##-### (task), B### (bug), CC-### (change card, C###/CC### aliases accepted), TD-### (tech debt), or S### (sprint)", raw),
-		[]string{"shark get E07", "shark get E07-F01", "shark get T-E07-F01-001", "shark get B001", "shark get CC-001", "shark get TD-001", "shark get S001"})
+	return nil
 }
 
 // ParseFeatureCreateArgs parses positional arguments for feature create command.

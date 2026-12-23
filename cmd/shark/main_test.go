@@ -90,27 +90,37 @@ func TestHandleExecuteError_ExitErrorAndDatabaseClassification(t *testing.T) {
 	}
 
 	t.Run("silent_json_suppresses_duplicate_output", func(t *testing.T) {
-		cli.GlobalConfig.JSON = true
-		var code int
-		out := captureStream(t, &os.Stdout, func() {
-			code = handleExecuteError(cli.NewSilentExitError(2, errors.New("already printed")))
-		})
-		require.Equal(t, 2, code)
-		require.Empty(t, out)
+		assertSilentJSONOutput(t)
 	})
 
 	t.Run("non_silent_json_emits_single_object", func(t *testing.T) {
-		cli.GlobalConfig.JSON = true
-		var code int
-		out := captureStream(t, &os.Stdout, func() {
-			code = handleExecuteError(cli.NewExitError(3, errors.New("bad input")))
-		})
-		require.Equal(t, 3, code)
-		var parsed cli.CLIError
-		require.NoError(t, json.Unmarshal([]byte(out), &parsed))
-		require.True(t, parsed.Error)
-		require.Equal(t, cli.ErrCodeCommandError, parsed.Code)
+		assertNonSilentJSONOutput(t)
 	})
+}
+
+func assertSilentJSONOutput(t *testing.T) {
+	t.Helper()
+	cli.GlobalConfig.JSON = true
+	var code int
+	out := captureStream(t, &os.Stdout, func() {
+		code = handleExecuteError(cli.NewSilentExitError(2, errors.New("already printed")))
+	})
+	require.Equal(t, 2, code)
+	require.Empty(t, out)
+}
+
+func assertNonSilentJSONOutput(t *testing.T) {
+	t.Helper()
+	cli.GlobalConfig.JSON = true
+	var code int
+	out := captureStream(t, &os.Stdout, func() {
+		code = handleExecuteError(cli.NewExitError(3, errors.New("bad input")))
+	})
+	require.Equal(t, 3, code)
+	var parsed cli.CLIError
+	require.NoError(t, json.Unmarshal([]byte(out), &parsed))
+	require.True(t, parsed.Error)
+	require.Equal(t, cli.ErrCodeCommandError, parsed.Code)
 }
 
 func TestRunCLI_ErrorPathRunsExecuteCleanup(t *testing.T) {

@@ -39,39 +39,10 @@ func buildEpicGetData(ctx context.Context, epic *models.Epic) (*EpicGetData, err
 		return nil, fmt.Errorf("failed to get epic display data: %w", err)
 	}
 
-	var workflowCfg *config.WorkflowConfig
-	if configPath, _ := cli.GetConfigPath(); configPath != "" {
-		if cfg, cfgErr := config.LoadWorkflowConfig(configPath); cfgErr == nil {
-			workflowCfg = cfg
-		}
-	}
-
-	var epicContext *models.ContextData
-	if epic.ContextData != nil && *epic.ContextData != "" {
-		epicContext = &models.ContextData{}
-		_ = json.Unmarshal([]byte(*epic.ContextData), epicContext)
-	}
-
-	var dirPath, filename string
-	if displayData.RelPath != "" {
-		dirPath = filepath.Dir(displayData.RelPath) + "/"
-		filename = filepath.Base(displayData.RelPath)
-	}
-
-	featuresWithDetails := make([]FeatureWithDetails, 0, len(displayData.Features))
-	for _, feature := range displayData.Features {
-		isPlanning := displaySvc.DetermineFeatureDisplayMode(feature) == services.DisplayModePlanning
-		featurePhase := ""
-		if isPlanning {
-			featurePhase = displaySvc.GetFeaturePhase(string(feature.Status))
-		}
-		featuresWithDetails = append(featuresWithDetails, FeatureWithDetails{
-			Feature:    feature,
-			TaskCount:  displayData.FeatureTaskCounts[feature.ID],
-			IsPlanning: isPlanning,
-			Phase:      featurePhase,
-		})
-	}
+	workflowCfg := loadEpicWorkflowConfig()
+	epicContext := decodeEpicContextData(epic.ContextData)
+	dirPath, filename := splitDisplayRelPath(displayData.RelPath)
+	featuresWithDetails := buildFeaturesWithDetails(displaySvc, displayData.Features, displayData.FeatureTaskCounts)
 
 	return &EpicGetData{
 		ResolvedPath:         displayData.RelPath,
@@ -88,6 +59,52 @@ func buildEpicGetData(ctx context.Context, epic *models.Epic) (*EpicGetData, err
 		EpicContext:          epicContext,
 		WorkflowCfg:          workflowCfg,
 	}, nil
+}
+
+func loadEpicWorkflowConfig() *config.WorkflowConfig {
+	configPath, _ := cli.GetConfigPath()
+	if configPath == "" {
+		return nil
+	}
+	cfg, err := config.LoadWorkflowConfig(configPath)
+	if err != nil {
+		return nil
+	}
+	return cfg
+}
+
+func decodeEpicContextData(raw *string) *models.ContextData {
+	if raw == nil || *raw == "" {
+		return nil
+	}
+	epicContext := &models.ContextData{}
+	_ = json.Unmarshal([]byte(*raw), epicContext)
+	return epicContext
+}
+
+func splitDisplayRelPath(relPath string) (string, string) {
+	if relPath == "" {
+		return "", ""
+	}
+	return filepath.Dir(relPath) + "/", filepath.Base(relPath)
+}
+
+func buildFeaturesWithDetails(displaySvc *services.DisplayService, features []*models.Feature, counts map[int64]int) []FeatureWithDetails {
+	result := make([]FeatureWithDetails, 0, len(features))
+	for _, feature := range features {
+		isPlanning := displaySvc.DetermineFeatureDisplayMode(feature) == services.DisplayModePlanning
+		featurePhase := ""
+		if isPlanning {
+			featurePhase = displaySvc.GetFeaturePhase(string(feature.Status))
+		}
+		result = append(result, FeatureWithDetails{
+			Feature:    feature,
+			TaskCount:  counts[feature.ID],
+			IsPlanning: isPlanning,
+			Phase:      featurePhase,
+		})
+	}
+	return result
 }
 
 func buildEpicGetJSON(epic *models.Epic, data *EpicGetData, orchestratorAction interface{}) map[string]interface{} {
