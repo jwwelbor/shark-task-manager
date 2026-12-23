@@ -1,36 +1,14 @@
 # Sizing Guide
 
-Sizing in Shark is used to estimate effort and track velocity. Shark uses a canonical Fibonacci set for numeric sizes, which can also be represented as T-shirt labels.
+A size estimates how much execution one work item needs. Shark uses it for sprint capacity, readiness and velocity.
 
-## Size Scales
+The scale, the guardrails and the split policy have one definition, which Shark's prompts also use:
 
-Shark supports two primary development models: **Human-Centric** and **AI-Native**. The interpretation of "size" differs significantly between them.
+```bash
+shark skill get assessment references/work-item-sizing.md
+```
 
-### AI-Native Sizing (Autonomous Agents)
-
-For AI coding agents, sizes are measured in **Active Cycle Time** (time spent in `in_development` or `in_review` statuses). AI agents maintain deep focus but are bound by context windows and token limits.
-
-| Label | Points | AI Active Time | Workflow Guidance |
-| :--- | :--- | :--- | :--- |
-| **XS** | 1 | < 5 mins | Atomic updates: documentation, single-line fixes, config tweaks. |
-| **S** | 2 | 5 - 20 mins | Simple logic: adding a struct field, writing a single unit test. |
-| **M** | 3 | 20 - 60 mins | Standard implementation: service/repository methods, feature logic. |
-| **L** | 5 | 1 - 2 hours | Complex work: multi-file features, large test suites, integrations. |
-| **XL** | 8 | 2 - 5 hours | Major refactoring or foundation for new modules. |
-| **XXL** | 13 | > 5 hours | **CRITICAL RISK.** High chance of context drift. **MUST BE DECOMPOSED.** |
-
-### Human-Centric Sizing
-
-For human developers, sizes typically map to traditional agile "days of effort."
-
-| Label | Points | Human Effort | Guidance |
-| :--- | :--- | :--- | :--- |
-| **XS** | 1 | < 4 hours | Quick task, minimal overhead. |
-| **S** | 2 | 4 - 8 hours | Solid 1-day task. |
-| **M** | 3 | 1 - 2 days | Standard task size. |
-| **L** | 5 | 2 - 4 days | Complex task; watch for blockers. |
-| **XL** | 8 | 4 - 7 days | Large effort; decomposition recommended. |
-| **XXL** | 13 | > 7 days | **MUST BE DECOMPOSED.** |
+A size does not set the complexity tier. That definition is in `references/complexity-tiers.md` of the same skill.
 
 ---
 
@@ -64,7 +42,7 @@ shark task update T-E07-F01-001 --size=clear
 Sizes are critical for effective sprint planning and agentic execution:
 1. **Velocity**: Run `shark sprint velocity` to see your team's historical capacity.
 2. **Readiness**: `shark sprint readiness` checks if your sprint is over-capacity or has too many "unsized" items.
-3. **Decomposition**: Any entity sized **XXL (13)** should be flagged for breakdown into smaller, more manageable units.
+3. **Oversized items**: Readiness flags items sized **XL (8)** or larger so that you can review them before the sprint starts.
 
 ---
 
@@ -76,4 +54,4 @@ Shark automatically tracks active time for every task based on status transition
 shark sprint summary <key> --detailed
 ```
 
-Look at the **Cycle Time by Phase** and **Size Distribution** sections to see if your "M" tasks are actually taking "L" amounts of time. This data should be used in **Agentic Retrospectives** to refine planning prompts.
+Look at the **Cycle Time by Phase** and **Size Distribution** sections to see whether larger sizes really take longer. Time in a status can include waiting, so it is not the same as active effort. This data should be used in **Agentic Retrospectives** to refine planning prompts.

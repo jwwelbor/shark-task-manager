@@ -22,7 +22,7 @@ shark get <key> --json
 
 # 3. RETURN: bounded evidence and directives for the parent loop to persist
 #    {
-#      "outcome": "pass" | "fail" | "blocked",
+#      "outcome": "pass" | "fail" | "blocked" | <an outcome the prompt names>,
 #      "summary": "...",
 #      "evidence": ["tests: make test", "docs: docs/design.md"],
 #      "note": "a concise handoff or decision"
@@ -75,7 +75,7 @@ needs to persist and route the work:
 
 - A summary and bounded evidence, such as a test command and relevant artifact
   paths.
-- A `PARENT NOTE: <text>` or `COMPLEXITY NOTE: <text>` directive when the
+- A `PARENT NOTE: <text>` directive when the
   parent should record a decision, handoff, or gate result.
 - A blocker reason with `RECOMMENDED OUTCOME: blocked` when work cannot
   continue. The parent records the blocker and applies the configured route.
@@ -103,6 +103,8 @@ result:
 - `pass` — the step's goal is met; parent routes via `outcomes[pass]`.
 - `fail` — needs rework; parent routes back via `outcomes[fail]`.
 - `blocked` — external blocker; parent routes to the blocked/parking step.
+- Any other outcome the step's prompt names, such as `simple`, `standard` or
+  `escalate` — return that word exactly; parent routes via `outcomes[<word>]`.
 
 ## `gate_result_v1` steps (structured gate results)
 

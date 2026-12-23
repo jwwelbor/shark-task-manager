@@ -143,8 +143,10 @@ type transition struct {
 	// step's `aliases:` list instead of failing validation.
 	source, target string
 	opts           TransitionOptions
-	isBackward     bool
-	historyID      int64
+	isBackward bool
+	historyID  int64
+	// tier is the complexity tier decided by a feature's research report.
+	tier string
 }
 
 func (s *EntityService) transitionStatus(
@@ -330,9 +332,11 @@ func (s *EntityService) checkTransition(ctx context.Context, t *transition, feat
 		}
 		t.target = target
 	}
-	if err := s.validateTransitionEvidenceWithTx(ctx, t.tx, t.entityType, t.key, t.entity, t.source, t.target, t.opts); err != nil {
+	tier, err := s.validateTransitionEvidenceWithTx(ctx, t.tx, t.entityType, t.key, t.entity, t.source, t.target, t.opts)
+	if err != nil {
 		return err
 	}
+	t.tier = tier
 	// Step 5: Enforce reason for forced transitions
 	if t.opts.Force && t.opts.Reason == "" {
 		return ErrForceReasonRequired
@@ -353,8 +357,12 @@ func (s *EntityService) isStaleBugAdmission(t *transition) bool {
 	return t.opts.FromStatus == "" || !strings.EqualFold(t.source, s.workflowSvc.NormalizeStatus(t.opts.FromStatus))
 }
 
-// persistTransition writes the status, then its history and rejection note.
+// persistTransition writes the feature tier and the status, then the history and
+// rejection note.
 func (s *EntityService) persistTransition(ctx context.Context, t *transition, features TransitionFeatures) error {
+	if err := s.storeTier(ctx, t); err != nil {
+		return err
+	}
 	if err := s.updateTransitionStatus(ctx, t.tx, t.repo, t.entityType, t.entity.GetID(), t.from, t.target, t.opts, t.opts.reviewRework); err != nil {
 		return err
 	}

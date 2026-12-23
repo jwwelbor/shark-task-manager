@@ -85,7 +85,7 @@ Use research workflows:
 
 10. **consult-related-work** - `workflows/consult-related-work.md`
     - Mechanically discover prior art (sibling features, related epics, ADRs) before starting any new feature, epic refinement, or task spec
-    - Use for: MANDATORY first step at research/refinement routing points and Step 1 of epic-tech-plan / feature-tech-plan
+    - Use for: MANDATORY first step at research/refinement routing points
     - Output: a Capability Map section in the entity's unified `research-report.md`, with REUSE / EXTEND / NEW decisions and link relationships for reused siblings
     - Prevents: Re-implementing capabilities a sibling feature already established (the F35→F30 duplication failure mode)
 

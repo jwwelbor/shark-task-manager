@@ -159,7 +159,7 @@ and perform it, using `shark` only for the data reads/writes it calls out.
 
 | Capability | Recipe |
 |-----------|--------|
-| Capture & classify an item | `/shark-rider triage "desc"` → read `skills/triage/SKILL.md`; dedup via `shark list <type>` per candidate → confirm → `shark create <type> …` → `verbs/triage.md` |
+| Capture & classify an item | `/shark-rider triage "desc"` → read `skills/triage/SKILL.md`; dedup via `shark list <type> --all` per candidate → confirm → `shark create <type> …` → `verbs/triage.md` |
 | Multi-angle code review | `/shark-rider deep-review [effort] [--fix] [--comment] [target]` (aliases `comprehensive-review`, `pr-review`) → read `skills/shark-rider/skills/deep-review/SKILL.md`; 6 subagents + consolidator → PASS/FAIL triage → `verbs/deep-review.md` |
 | Spec ↔ tasks ↔ status audit | `/shark-rider revalidate <key>` → inline audit from `shark get`/`shark list`; optional `shark skill get quality workflows/validate-*.md` → READY/WARNINGS/NOT READY → `verbs/revalidate.md` |
 | Evidence-based demo preparation | `/shark-rider demo <epic-key|feature-key|sprint-key> [--draft]` → collect documented state and linked guidance, retrieve `demo-script`, and create a traceable demo artifact without becoming a UAT gate → `verbs/demo.md` |
@@ -252,7 +252,7 @@ Host-local AI-orchestration procedures that Mode-3 verbs read directly.
 |-----------|-------------|---------|
 | `brownfield-analysis` | `/brownfield-analysis` or `/shark-rider brownfield-analysis` | Deep analysis and documentation of an existing codebase — architecture, business logic, technical debt, security, migration readiness. Read `skills/brownfield-analysis/SKILL.md`. |
 | `deep-review` | `/deep-review` or `/shark-rider deep-review` | Multi-angle parallel code review. Six specialist subagents (bugs, removed behavior, contracts, reuse, tests, standards) then a consolidator produce a PASS/FAIL report with Blocker/Non-blocker/Nit triage. Flags: `--fix`, `--comment`. Aliases: `/comprehensive-review`, `/pr-review`. Read `shark-rider/skills/deep-review/SKILL.md`. |
-| `triage` | `/triage` or `/shark-rider triage` | Quick-capture and classify a discovered work item under the right parent. Dedups first, confirms before creating. Read `skills/triage/SKILL.md`. |
+| `triage` | `/triage` or `/shark-rider triage` | Quick-capture and classify a discovered work item, up to one epic, under the right parent. Dedups first, confirms before creating. Read `skills/triage/SKILL.md`. |
 
 ## Detailed references
 

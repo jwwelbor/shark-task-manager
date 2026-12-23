@@ -2,6 +2,7 @@ package templates
 
 import (
 	"bytes"
+	"os"
 	"testing"
 	"text/template"
 
@@ -9,37 +10,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPartialTemplates_Syntax(t *testing.T) {
-	tests := []struct {
-		name         string
-		templateFile string
-		templateName string
-		expectedText string
-	}{
-		{
-			name:         "TDD process partial",
-			templateFile: canonicalPromptPath("_partials", "_tdd_process.md"),
-			templateName: "_tdd_process",
-			expectedText: "TDD PROCESS:",
-		},
-		{
-			name:         "Sizing scale partial",
-			templateFile: canonicalPromptPath("_partials", "_sizing.md"),
-			templateName: "_sizing_scale",
-			expectedText: "SIZE SCALE",
-		},
-		{
-			name:         "Advance command partial",
-			templateFile: canonicalPromptPath("_partials", "_commands.md"),
-			templateName: "advance",
-			expectedText: "shark status advance",
-		},
-	}
+var partialSyntaxCases = []struct {
+	name         string
+	templateFile string
+	templateName string
+	expectedText string
+}{
+	{
+		name:         "TDD process partial",
+		templateFile: canonicalPromptPath("_partials", "_tdd_process.md"),
+		templateName: "_tdd_process",
+		expectedText: "TDD PROCESS:",
+	},
+	{
+		name:         "Sizing scale partial",
+		templateFile: canonicalPromptPath("_partials", "_sizing.md"),
+		templateName: "_sizing_scale",
+		expectedText: "# Work-Item Sizing",
+	},
+	{
+		name:         "Advance command partial",
+		templateFile: canonicalPromptPath("_partials", "_commands.md"),
+		templateName: "advance",
+		expectedText: "shark status advance",
+	},
+}
 
-	for _, tt := range tests {
+func TestPartialTemplates_Syntax(t *testing.T) {
+	for _, tt := range partialSyntaxCases {
 		t.Run(tt.name, func(t *testing.T) {
 			// Parse the partial template
-			tmpl, err := template.ParseFiles(tt.templateFile)
+			source, err := os.ReadFile(tt.templateFile)
+			require.NoError(t, err)
+			resolved, err := NewIncludeResolverWithEmbed("").Resolve(string(source))
+			require.NoError(t, err, "Template includes should resolve")
+			tmpl, err := template.New(tt.templateName).Parse(resolved)
 			require.NoError(t, err, "Template should parse without errors")
 			require.NotNil(t, tmpl, "Template should not be nil")
 

@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,7 +204,7 @@ func TestRunNext_InlinesSkillContent(t *testing.T) {
 
 	// The workflow body has a stable H1 that proves the file was inlined,
 	// not merely referenced by path.
-	assert.Contains(t, out, "# Workflow: Complexity Triage",
+	assert.Contains(t, out, "# Work-Item Scope",
 		"rendered prompt must inline the selected assessment workflow via {{include:}}")
 	assert.NotContains(t, out, "Load skill: ",
 		"path-reference idiom should not appear in the rendered prompt")
@@ -312,38 +311,7 @@ func TestResolveNext_ReturnsSelfContainedPrompt(t *testing.T) {
 	vars["file_path"] = "docs/plan/E99/E99-F01/feature.md"
 	vars["is_resume"] = "false"
 
-	actionSvc := &action.MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, gotVars map[string]string) (*action.PopulatedAction, error) {
-			require.Equal(t, "assessment", status)
-			rendered, err := renderer.Render("feature/assessment.md", gotVars)
-			require.NoError(t, err)
-			return &action.PopulatedAction{
-				Action:      "spawn_agent",
-				AgentType:   "researcher",
-				Provider:    "anthropic",
-				Model:       "haiku",
-				Instruction: rendered,
-			}, nil
-		},
-	}
-
-	cache := &nextAdapterCache{
-		entries: map[string]*nextAdapters{
-			"feature": {
-				transitioner: fixedNextTransitioner{info: &services.NextStatusInfo{
-					CurrentStatus: "assessment",
-					IsTerminal:    false,
-					AvailableTransitions: []services.TransitionInfoWithAction{
-						{TransitionInfo: workflow.TransitionInfo{TargetStatus: "research"}},
-					},
-				}},
-				generator: fixedNextPlaceholders{vars: vars},
-				actionSvc: actionSvc,
-			},
-		},
-		actionSvcRoot: actionSvc,
-	}
-
+	cache := assessmentDispatchCache(t, renderer, vars)
 	resp, err := resolveNext(context.Background(), cache, "feature", "E99-F01", 0)
 	require.NoError(t, err)
 
@@ -357,7 +325,7 @@ func TestResolveNext_ReturnsSelfContainedPrompt(t *testing.T) {
 		"response.prompt must explicitly constrain nested worker spawning by default")
 	assert.Contains(t, resp.Prompt, "# Researcher Agent",
 		"response.prompt must include Shark agent persona content")
-	assert.Contains(t, resp.Prompt, "# Workflow: Complexity Triage",
+	assert.Contains(t, resp.Prompt, "# Work-Item Scope",
 		"response.prompt must include workflow skill content")
 	assert.Contains(t, resp.Prompt, `Assess feature E99-F01: "Self-contained dispatch contract".`,
 		"response.prompt must include rendered workflow prompt content")
@@ -365,7 +333,7 @@ func TestResolveNext_ReturnsSelfContainedPrompt(t *testing.T) {
 		"response.prompt must not leave include directives for the harness")
 	assert.Less(t,
 		strings.Index(resp.Prompt, "# Researcher Agent"),
-		strings.Index(resp.Prompt, "# Workflow: Complexity Triage"),
+		strings.Index(resp.Prompt, "# Work-Item Scope"),
 		"agent persona should be prepended before the workflow prompt")
 }
 
@@ -398,31 +366,9 @@ func TestResolveNext_CascadeParentAutoAdvancesWhenAllChildrenAreTerminal(t *test
 		}, nil
 	}
 
-	actionSvc := &action.MockActionService{
-		GetStatusActionPopulatedFunc: func(ctx context.Context, status string, vars map[string]string) (*action.PopulatedAction, error) {
-			switch status {
-			case "active":
-				return &action.PopulatedAction{
-					Action:      "cascade",
-					Instruction: "delegate child work",
-				}, nil
-			case "code_review":
-				return &action.PopulatedAction{
-					Action:      "spawn_agent",
-					AgentType:   "tech-lead",
-					Provider:    "anthropic",
-					Model:       "sonnet",
-					Instruction: "review completed feature E03-F02",
-				}, nil
-			default:
-				return nil, nil
-			}
-		},
-	}
-
 	cache := &nextAdapterCache{
 		entries:       map[string]*nextAdapters{},
-		actionSvcRoot: actionSvc,
+		actionSvcRoot: cascadeParentActions,
 	}
 
 	resp, err := resolveNext(context.Background(), cache, "feature", "E03-F02", 0)
@@ -462,50 +408,7 @@ func (f *failingCascadeTransitioner) GetNextStatus(ctx context.Context, key stri
 // a childless parent pauses quietly; an all-terminal parent with no forward
 // transition pauses with a descriptive error; a failing transition propagates.
 func TestResolveNext_CascadeGuardBranches(t *testing.T) {
-	forwardTransitions := []services.TransitionInfoWithAction{
-		{TransitionInfo: workflow.TransitionInfo{TargetStatus: "code_review"}},
-		{TransitionInfo: workflow.TransitionInfo{TargetStatus: "blocked"}},
-	}
-
-	tests := []struct {
-		name          string
-		childrenState services.PlanHierarchyChildrenState
-		transitioner  *failingCascadeTransitioner
-		wantAction    string
-		wantErrField  string // substring of resp.Error; "" means must be empty
-		wantErr       bool   // hard error returned from resolveNext
-	}{
-		{
-			name:          "childless parent pauses without error",
-			childrenState: services.PlanHierarchyChildrenState{TotalChildren: 0, NonTerminalChildren: 0},
-			transitioner:  &failingCascadeTransitioner{transitions: forwardTransitions},
-			wantAction:    "pause",
-		},
-		{
-			name:          "non-terminal children but none dispatchable pauses",
-			childrenState: services.PlanHierarchyChildrenState{TotalChildren: 3, NonTerminalChildren: 2},
-			transitioner:  &failingCascadeTransitioner{transitions: forwardTransitions},
-			wantAction:    "pause",
-		},
-		{
-			name:          "all terminal but no forward transition pauses with error",
-			childrenState: services.PlanHierarchyChildrenState{TotalChildren: 3, NonTerminalChildren: 0},
-			transitioner:  &failingCascadeTransitioner{transitions: nil},
-			wantAction:    "pause",
-			wantErrField:  "no forward transition",
-		},
-		{
-			name:          "transition failure propagates as hard error",
-			childrenState: services.PlanHierarchyChildrenState{TotalChildren: 3, NonTerminalChildren: 0},
-			transitioner: &failingCascadeTransitioner{
-				transitions:   forwardTransitions,
-				transitionErr: errors.New("simulated transition failure"),
-			},
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
+	for _, tt := range cascadeGuardCases {
 		t.Run(tt.name, func(t *testing.T) {
 			origTransitionerBuilder := nextBuildTransitioner
 			origPlaceholderBuilder := nextBuildPlaceholderGenerator
@@ -556,49 +459,12 @@ func TestRenderedDispatchPromptsDoNotTellWorkersToTransitionSharkState(t *testin
 	require.NoError(t, err)
 
 	vars := standardVars()
-	dispatchPrompts := []string{
-		"epic/assessment.md",
-		"epic/decomposition.md",
-		"epic/design.md",
-		"epic/feature_review.md",
-		"epic/refinement.md",
-		"epic/research.md",
-		"feature/assessment.md",
-		"feature/approval.md",
-		"feature/code_review.md",
-		"feature/qa.md",
-		"feature/research.md",
-		"feature/specification.md",
-		"feature/task_generation.md",
-		"feature/task_review.md",
-		"feature/test_planning.md",
-		"task/development.md",
-		"bug/development.md",
-		"change/development.md",
-		"tech_debt/identified.md",
-		"tech_debt/in_progress.md",
-		"tech_debt/triaged.md",
-		"sprint/planning.md",
-		"sprint/active.md",
-		"sprint/closing.md",
-	}
-	forbidden := []string{
-		"shark status advance",
-		"shark status set",
-		"shark task next-status",
-		"shark task set-status",
-		"shark feature next-status",
-		"shark epic next-status",
-		"shark claim",
-		"shark heartbeat",
-		"shark release",
-	}
 
 	for _, tmplName := range dispatchPrompts {
 		t.Run(tmplName, func(t *testing.T) {
 			rendered, err := renderer.Render(tmplName, vars)
 			require.NoError(t, err, "render %s", tmplName)
-			for _, snippet := range forbidden {
+			for _, snippet := range workflowStateCommands {
 				assert.NotContainsf(t, rendered, snippet,
 					"dispatch prompt %s must not instruct the worker to mutate Shark workflow state directly", tmplName)
 			}

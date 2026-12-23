@@ -46,7 +46,9 @@ Key wire fields on `response`:
 
 ### `spawn_agent`
 
-Inspect live host workers and `shark claims --json` before claiming, and never dispatch into an unretired lingering worker for `response.entity_key`. Choose one of two adapter branches:
+Inspect live host workers and `shark claims --json` before claiming, and never dispatch into an unretired lingering worker for `response.entity_key`. Choose an adapter branch:
+
+**Verification steps run on the requested provider.** For `code_review`, `qa`, `task_review`, `approval`, `feature_review` and `integration_review`, use Branch A only when this host's own subagents run `response.provider` models (Claude Code for `anthropic`). On any other host, including agy and Codex, use Branch B, so the host's model never verifies its own work in place of Claude.
 
 **Branch A — Host-native subagent dispatch (`Agent` tool):**
 1. Claim before spawning:
@@ -71,7 +73,7 @@ Inspect live host workers and `shark claims --json` before claiming, and never d
      shark run {response.entity_key} --apply-result "$RESULT_FILE" --run-id "$RUN_ID" --session "$SID" [--workdir "$WORKDIR"]
      ```
      Apply structured review kickbacks through the coordinator. The coordinator validates findings and role-specific kickback rules deterministically (`kickback_rework` requires non-empty `kickbacks`; `route_rework` forbids `kickbacks`), then applies the parent outcome transition. If `--apply-result` rejects a malformed result, record a blocker note and surface the error to the user.
-   - **Legacy steps:** resolve the workflow-configured outcome (`RECOMMENDED OUTCOME: <key>`; No outcome at all → treat as `blocked` and record a blocker note; persist `PARENT NOTE:`/`COMPLEXITY NOTE:` via `shark create note --session "$SID"`), then advance:
+   - **Legacy steps:** resolve the workflow-configured outcome (`RECOMMENDED OUTCOME: <key>`; No outcome at all → treat as `blocked` and record a blocker note; persist `PARENT NOTE:` via `shark create note --session "$SID"`), then advance:
      ```bash
      shark status advance {response.entity_key} --outcome "$OUTCOME" --session "$SID" --from-status "{response.status}" [--workdir "$WORKDIR"]
      ```
@@ -81,12 +83,14 @@ Inspect live host workers and `shark claims --json` before claiming, and never d
    ```
    and terminate the host worker session (`TaskStop` or host equivalent). If the worker fails or throws, still release the lease, record a blocker note if possible, and stop.
 
-**Branch B — External CLI / Codex route (`shark run --once`):**
-- When delegating execution to Shark's external runner (or when the requested Claude route is unavailable and Codex CLI is selected), invoke:
-  ```bash
-  shark run "$KEY" --once [--workdir "$WORKDIR"]
-  ```
-- When falling back from an unavailable Claude route to Codex CLI, discover an available model explicitly through the same Codex CLI using the owner-defined tier analogies (`Codex Astra ↔ Claude Fable`, `Codex Sol ↔ Claude Opus`, `Codex Terra ↔ Claude Sonnet`, `Codex Luna ↔ Claude Haiku`) and pass `--harness codex --harness-model <selected-model>`.
+**Branch B — External CLI (`shark run --once`):** launches the CLI for the provider the workflow names (`anthropic` starts the Claude CLI, `openai` starts Codex) and owns the claim, heartbeat, result and release:
+```bash
+shark run "$KEY" --once [--workdir "$WORKDIR"]
+```
+
+**Branch C — Codex fallback**, only when the Claude route is unavailable: follow `context/host-adapter-contract.md` "Codex fallback".
+
+On Branches B and C:
 - Record explicit route metadata (`requested_provider`, `requested_model`, `dispatched_provider`, `dispatched_model`, `fallback_used: true|false`, and fallback reason) on the note/result. Never silently substitute a route, assert cross-provider semantic equivalence, or scrape `$CODEX_HOME/sessions` JSONL logs.
 
 Return to Step 1 with `{KEY}` (for bugs, stop and report if the resulting status equals the dispatched status).

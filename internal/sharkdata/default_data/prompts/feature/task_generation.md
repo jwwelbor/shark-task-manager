@@ -5,7 +5,9 @@
 
 Generate tasks for feature {{.id}}: "{{.title}}".
 
-Check for existing tasks: {{template "list_json" .}}. If tasks exist covering all feature requirements with proper sequencing, advance immediately.
+Check for existing tasks: {{template "list_json" .}}. If tasks exist covering all feature requirements with proper sequencing, advance immediately unless the re-entry check below says otherwise.
+
+{{template "_reentry_check" .}}
 
 ---
 
@@ -13,10 +15,10 @@ Check for existing tasks: {{template "list_json" .}}. If tasks exist covering al
 
 ## Step 0: Determine Complexity Tier
 
-Check `shark feature notes {{.id}}` (or {{template "get_json" .}}) for the most recent `COMPLEXITY: <TIER>` decision note — assessment records one, and an escalation below may have added a later, superseding one. **The latest such note wins.**
+{{template "_complexity_tier" .}}
 
 - **SIMPLE** -> follow "SIMPLE-lite mode" below; the spec and test-plan gates are waived, but validated research is never waived.
-- **STANDARD**, **COMPLEX**, or no COMPLEXITY note found -> the included workflow's Hard Gates apply as written.
+- **STANDARD** or **COMPLEX** -> the included workflow's Hard Gates apply as written.
 
 Required planning artifacts — SIMPLE: `feature.md`, `research-report.md`; STANDARD: `spec.md`, `test-plan.md`; COMPLEX: `spec.md`, `test-plan.md` (canonical source: `skills/quality/context/tier-matrix.md`).
 
@@ -32,15 +34,17 @@ runtime caller-path, decision-table, or wording-mutation tests.
 A SIMPLE feature does not require `spec.md` or `test-plan.md` before tasks can be written. It does require the validated unified `research-report.md` and its Capability map. Instead:
 
 - Each task file's Acceptance Criteria and Test Cases sections are written **inline and concrete** rather than by TC-ID reference: for code changes, enumerable pass/fail conditions; for doc-only tasks, verification steps (links resolve, lint/format passes, reviewer checklist).
-- Use the research report's Capability map to prevent duplicate work; do not substitute assessment grep output.
+- Use the research report's Capability map to prevent duplicate work.
 
-**Escalation valve**: if lite decomposition would need more than 3 tasks, or any task is sized 5 or larger, this feature is not actually SIMPLE. Stop immediately, explain the reason, and include BOTH of these lines in your final response so the parent loop can persist the superseding decision and route back through test_planning:
+**Escalation**: if decomposition shows that the feature is not SIMPLE, stop. Do not continue generating tasks. Use this definition, and count only a signal that the research report did not already account for:
 
-`COMPLEXITY NOTE: COMPLEXITY: STANDARD (supersedes SIMPLE; task-generation found <reason>)`
+{{include: skills/assessment/references/complexity-tiers.md}}
 
-`RECOMMENDED OUTCOME: fail`
+Append a `## Tier escalation` section to `research-report.md` naming the signal and where you found it, then end with:
 
-Do not continue generating lite tasks after escalating — test_planning will produce the missing test-plan.md before task_generation runs again.
+`RECOMMENDED OUTCOME: escalate`
+
+This returns the feature to research, which decides the tier again.
 
 {{include: skills/specification-writing/workflows/write-task.md}}
 
@@ -178,8 +182,8 @@ EXIT GATE:
 - Every task references spec.md and test-plan.md sections
 - Every implementation task's Scope includes its own test file(s); no
   standalone "write tests for X" task follows an "implement X" task
-- Every task carries a non-empty size; no task is sized 8/XL or 13/XXL
-  (decompose first — `shark list --json | jq` to verify sizes)
+- Every task carries a size and follows the split policy above
+  (`shark list --json | jq` to verify sizes)
 - Multi-feature epic: every I-## this feature produces or consumes appears in
   the relevant task spec's "Integration Contracts > Cross-feature" subsection
 - Every X-## this feature produces, consumes, or validates appears in the

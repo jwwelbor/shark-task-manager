@@ -16,27 +16,17 @@ READ:
 
 Is this genuinely an EPIC?
 
-EPIC = 2+ meaningful features, needs architecture/design decisions, multi-capability, code- or product-bearing.
+{{include: skills/assessment/references/scope.md}}
 
-DISQUALIFIERS (any one is enough to reclassify):
-- Docs-only work with no runtime code or product surface (e.g. "write architecture decisions", "canonicalize vocabulary")
-- Process, governance, or config change not tied to user/product value
-- Single atomic change
-- Single multi-step capability that doesn't need architecture decisions or a second feature
+Apply the scope reference above. An epic fails this check when it does not meet the epic row, when nobody can see its result working, or when its result is only visible after a later epic ships.
 
-If none of the disqualifiers apply, skip to Step 3.
+If it is an epic, skip to Step 3.
+
+If only the demoable result is missing but the work is otherwise epic-sized, do not refile it: name the missing person, action, or result in your final response and end with `RECOMMENDED OUTCOME: blocked`.
 
 ## Step 2: Reclassify If Misfiled
 
-Classify using these signals, scoped to the EPIC-vs-lighter-entity decision:
-
-| Signal | Classification |
-|--------|----------------|
-| Process / infra / docs-governance change (or "chore") not tied to product value | **Change Card** |
-| Documentation or architecture debt (quality/maintainability, not new capability) | **Tech Debt** |
-| Single atomic change | **Task** (under an existing feature) |
-| Single multi-step capability, no second feature or architecture decision needed | **Feature** (under a related epic) |
-| Speculative / future concept not yet committed | **Idea** |
+Choose the target type from the table in the scope reference above.
 
 An epic has no natural existing container, so **Feature** and **Task** targets need a container chosen first:
 

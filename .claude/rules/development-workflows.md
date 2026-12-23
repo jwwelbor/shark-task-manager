@@ -147,7 +147,7 @@ dev-artifacts/2025-12-18-fix-database-bug/
 ### Specifications or Planning
 - **DO NOT** include development time estimates or estimated hours/weeks
 - **DO include** task complexity sizing using t-shirt sizes (XS, S, M, L, XL, XXL) or story points (1, 2, 3, 5, 8, 13)
-- Tasks rated L, XL, XXL, 5, 8, or 13 must be broken down into smaller chunks
+- Follow the scale and split policy in `internal/sharkdata/default_data/skills/assessment/references/work-item-sizing.md`
 - Use `/docs/PRP_WORKFLOW.md` as reference for development workflows
 
 ### Development Artifacts

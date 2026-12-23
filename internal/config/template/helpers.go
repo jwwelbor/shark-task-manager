@@ -388,6 +388,11 @@ func FeaturePlaceholders(feature *models.Feature) map[string]string {
 		m["execution_order"] = fmt.Sprintf("%d", *feature.ExecutionOrder)
 	}
 
+	// complexity_tier is stored when the feature leaves research.
+	if tier := storedComplexityTier(feature.ContextData); tier != "" {
+		m["complexity_tier"] = tier
+	}
+
 	// Size placeholders (REQ-F-011): independent of complexity_tier (REQ-F-012 / D6).
 	applySizePlaceholders(feature.Size, m)
 

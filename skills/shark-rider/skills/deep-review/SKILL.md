@@ -15,7 +15,7 @@ mode; a manual or partial review is never silently promoted to a six-angle autom
 | Priority | Capability | `runner_mode` | Pre-merge status |
 |---|---|---|---|
 | 1 | Host subagent dispatch | `dispatched-six-angle` | Complete when 6 angle reviewers and the consolidator finish |
-| 2 | Alternate/comparable CLI (`codex exec --sandbox read-only`, or Claude CLI in read-only mode) | `adversarial-cli` | Complete when one bounded comparable CLI review returns a complete result |
+| 2 | Separate read-only CLI (Claude first, then Codex) | `adversarial-cli` | Complete when one bounded comparable CLI review returns a complete result |
 | 3 | Local/manual review | `manual-diagnostic` | Diagnostic only; stop before merge unless the user explicitly authorizes an exception |
 | none | No valid automated evidence | `incomplete` | Stop before CI/merge |
 
@@ -136,12 +136,11 @@ The review is INCOMPLETE without this.
 Build one read-only adversarial prompt containing the Review scope commands, the
 standards path, task context, and the craft rubric (`craft-rubric.md`, which the
 reviewer reads with `shark skill get quality context/craft-rubric.md` or from the
-extracted `skills/quality/context/craft-rubric.md`). Run it in read-only mode with a
-bounded timeout, for example `codex exec --sandbox read-only` or the Claude CLI's
-read-only/plan mode. Prefer the CLI opposite the host (Codex-hosted sessions prefer
-Claude; Claude-hosted sessions prefer Codex). If the preferred CLI is unavailable,
-unauthenticated, exits non-zero, times out, or returns malformed output, retry once
-with the host's own comparable CLI when it is installed. Ask for the output contract:
+extracted `skills/quality/context/craft-rubric.md`). Run it with the commands, order and
+limits in `independent-review-cli.md`, read with
+`shark skill get quality context/independent-review-cli.md`: the Claude CLI first on every
+host, then Codex. The Claude reviewer has no shell, so write the output of the Review scope
+commands, the standards and the rubric to files and name them in the prompt. Ask for the output contract:
 
 ```text
 Return a JSON object containing `report` (the Markdown review, including

@@ -51,7 +51,7 @@ Mark any AC whose TC asserts cross-component wiring (e.g., "calls X.method() on 
 **Coverage rules:**
 - Every task MUST reference at least one TC-ID.
 - Every TC-ID in `09-test-plan.md` MUST be referenced by at least one task (the test-planning workflow's first-task coverage check enforces this).
-- Do NOT add task-local ACs that don't appear in the test plan. If a real AC is missing, fix it in the test plan (and re-run codex red-team), then come back here.
+- Do NOT add task-local ACs that don't appear in the test plan. If a real AC is missing, fix it in the test plan (and re-run the test-plan red-team), then come back here.
 
 ## Implementation Guidance
 
@@ -290,7 +290,7 @@ Workflow status is managed by the active workflow and stored in the project data
 
 **dependencies**: List of Task files that must complete before this one can start
 
-**size**: Story point estimate using Fibonacci (1/2/3/5/8/13) or T-shirt size (XS/S/M/L/XL/XXL). Typical task sizes: XS=1pt, S=2pt, M=3pt, L=5pt, XL=8pt, XXL=13pt.
+**size**: Points or label from the scale in `skills/assessment/references/work-item-sizing.md`.
 
 ## Quality Standards
 
@@ -342,18 +342,18 @@ This folder contains agent-executable tasks that implement the {feature-key} fea
 |-----|----------------|--------------|------|
 | [T-E##-F##-001](./T-E##-F##-001.md) | architect | None | XS |
 | [T-E##-F##-002](./T-E##-F##-002.md) | developer | T-E##-F##-001 | M |
-| [T-E##-F##-003](./T-E##-F##-003.md) | developer | T-E##-F##-001, T-E##-F##-002 | L |
-| [T-E##-F##-004](./T-E##-F##-004.md) | developer | T-E##-F##-001, T-E##-F##-003 | L |
+| [T-E##-F##-003](./T-E##-F##-003.md) | developer | T-E##-F##-001, T-E##-F##-002 | M |
+| [T-E##-F##-004](./T-E##-F##-004.md) | developer | T-E##-F##-001, T-E##-F##-003 | M |
 | [T-E##-F##-005](./T-E##-F##-005.md) | developer | T-E##-F##-004 | M |
 
 ## Workflow
 
 ### Execution Order
-1. **Task 001**: Contract Validation (1 hour) - MUST complete first
-2. **Task 002**: Database Setup (4 hours) - Depends on 001
-3. **Task 003**: API Implementation (8 hours) - Depends on 001, 002
-4. **Task 004**: Frontend Development (8 hours) - Depends on 001, 003
-5. **Task 005**: Integration Testing (6 hours) - Depends on 004
+1. **Task 001**: Contract Validation - MUST complete first
+2. **Task 002**: Database Setup - Depends on 001
+3. **Task 003**: API Implementation - Depends on 001, 002
+4. **Task 004**: Frontend Development - Depends on 001, 003
+5. **Task 005**: Integration Testing - Depends on 004
 
 ## Lifecycle state
 

@@ -3,8 +3,8 @@ All tasks for feature E07-F01 ("Sample feature for golden test") have completed 
 Launch tech-lead with quality skill to perform the feature verification gate.
 
 TIER CHECK (determines scope of this gate):
-Read feature metadata: shark get E07-F01 --json → `complexity_tier` (also recorded as a "COMPLEXITY:" decision note from assessment).
-- **SIMPLE / STANDARD** (or tier unknown): this is the ONLY same-model verification gate — perform ALL FOUR parts below in this single pass. Do not slim it: there is no separate QA pass behind you, and tasks receive no per-task review.
+Complexity tier: not stored for this feature. Use `rigor` in its `research-report.md` (simple, standard or complex). If there is no report, treat the feature as STANDARD and say so in your final response.
+- **SIMPLE / STANDARD**: this is the ONLY same-model verification gate — perform ALL FOUR parts below in this single pass. Do not slim it: there is no separate QA pass behind you, and tasks receive no per-task review.
 - **COMPLEX**: perform Part 1 (craft review) only; Parts 2–4 run as a separate deep QA gate next.
 
 Required gates — SIMPLE: `code_review`, `approval`; STANDARD: `code_review`, `approval`; COMPLEX: `code_review`, `qa`, `approval` (canonical source: `skills/quality/context/tier-matrix.md`).
@@ -34,7 +34,7 @@ This workflow does **craft review** only. It does NOT re-verify what other phase
 | Idiomatic language patterns | Frontend visual verification |
 | Complexity, size, hotspots | Test execution (running the project's test suite, linter, or type-checker) |
 | Reuse search across codebase | E2E reachability |
-| Tests **design** review (coverage, boundaries, missing cases) | Codex red-team for spec fidelity |
+| Tests **design** review (coverage, boundaries, missing cases) | Independent red-team for spec fidelity |
 
 If you find yourself re-running tests or re-verifying ACs against the PRD, **stop** — that's QA's job. Trust the phase contract; if QA is doing its job, you don't need to re-do it.
 
@@ -174,10 +174,11 @@ For each: severity, evidence, and a concrete mitigation.
 
 Use the host's independent multi-angle review procedure and its capability ladder.
 The host runs six dispatched angle reviewers and a consolidator, or a comparable
-read-only CLI (`codex exec --sandbox read-only`) only when dispatch is unavailable.
+read-only CLI (`skills/quality/context/independent-review-cli.md`: Claude first, then
+Codex) only when dispatch is unavailable.
 A failed or partial six-angle run is INCOMPLETE and cannot be replaced by a single
 CLI pass. Manual diagnostics are not an unattended pass. Do not launch a separate
-nested Codex craft review. Angle reviewers produce evidence only; the parent
+nested craft review. Angle reviewers produce evidence only; the parent
 retains the lease, heartbeats, transitions and result ingestion.
 
 Review the active scope directly from Git: `git status --short`, `git diff HEAD`

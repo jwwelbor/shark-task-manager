@@ -5,7 +5,9 @@ DURABLE SOURCES: do not cite host agent memory ("see project memory", memory fil
 
 Decompose epic E07-F01: "Sample feature for golden test" into features.
 
-Check for existing features: shark list E07-F01. If features exist covering all epic requirements with proper ordering, advance immediately.
+Check for existing features: shark list E07-F01. If features exist covering all epic requirements with proper ordering, advance immediately unless the re-entry check below says otherwise.
+
+RE-ENTRY CHECK: before you advance on an existing artifact, read this item's status history and its rejection, requirement and decision notes. If any of them is newer than the artifact and changes what it must say, the artifact is out of date: update it first. An artifact that merely exists, or that passed an earlier review, is not evidence that a newer request was handled.
 
 ---
 
@@ -52,179 +54,55 @@ choosing or starting work:
 This guard only reports; it never names a target status of its own and never
 makes the choice for you.
 
-> Bundled `specification-writing` skill: the relative paths below are not project files. Read them with `shark skill get specification-writing <path>`. A path starting `../` is relative to `workflows/` (for example, read `../context/foo.md` with `shark skill get specification-writing context/foo.md`).
+# Work-Item Scope
 
+Use this reference to decide whether work is an epic, a feature, or a task, and
+whether to split or merge it. How big an item may be is a separate question,
+covered by the sizing policy.
 
-# Workflow: Write Feature PRD (craft)
+| Level | It is one when | It is not one when |
+|-------|----------------|--------------------|
+| Epic | It needs two or more features that are each valuable on their own, and a stakeholder can see the finished result work end to end | It has one capability, or it only changes documents or process |
+| Feature | It delivers one capability that is valuable on its own | It is one step of a larger capability |
+| Task | It is one cohesive outcome that can be verified on its own | It has several outcomes, or one a stakeholder would ask for by name |
 
-## Purpose
+Do not decide by file count, number of layers touched, or lines of code. A
+one-line change can be a feature's whole value, and a change to twenty files can
+be one task.
 
-Transform a high-level feature description (or epic enabler) into a detailed, comprehensive PRD that serves as the single source of truth for engineering teams.
+## Can someone see it working?
 
-## Core Principles
+For every epic, name a person, the real action they take, and the result they
+observe. The person can be a developer or an operator. If nobody can see the
+result until a later epic ships, the boundary is wrong.
 
-1. **Clarity Over Brevity**: Be thorough and specific. Ambiguity leads to implementation errors and rework.
-2. **User-Centric Thinking**: Always ground requirements in user needs and business outcomes.
-3. **Completeness**: Anticipate edge cases, error states, and non-functional requirements.
-4. **Actionability**: Every requirement should be testable and verifiable.
-5. **Scope Discipline**: Clearly define what is in scope and what is not, to prevent scope creep.
+Do not create foundation-only epics or setup-only features. Put the groundwork
+in the first item that uses it, and make that item a thin path that works end to
+end.
 
-## Your Process
+## Split
 
-### Step 1: Gather Information
+Split when the parts are each valuable or verifiable on their own. Split along
+what a user can do, never by technical layer such as database, API, and UI. Keep
+code and its tests together.
 
-Before writing the PRD, ensure you have:
+## Merge
 
-- The parent Epic documentation (PRD and architecture if available) — provided via `parent_epic_paths`
-- A clear understanding of the feature request, **verified by the user**
-- Target user personas (`existing_personas`)
-- Business context and success metrics (from epic)
-- **Research report (MANDATORY):** The host must provide `research_report_path`.
-  Its Capability map records sibling and related capability decisions. The PRD
-  must reference it and explicitly call out what the feature reuses, extends,
-  or will not re-implement.
+Merge items that share one outcome and have no value apart. Signs: neither can
+be accepted without the other, they change the same behavior, or one only
+prepares the other.
 
-If any critical information is missing, ask specific, targeted questions. Examples:
+## When it is none of these
 
-- "What specific user problem does this feature solve?"
-- "Are there any performance requirements or constraints?"
-- "What are the expected success metrics?"
-- "Are there any compliance or security considerations?"
-- "What should explicitly NOT be included in this feature?"
-
-### Step 2: Assess Complexity
-
-`complexity_tier` is supplied by the host but you re-validate during writing:
-
-- The PRD detail depth must match the complexity tier.
-- **snow-shoveling** (e.g., adding a button to a UI) — short PRD, minimal sections.
-- **ikea-furniture** — medium PRD, all standard sections, modest depth.
-- **heart-surgery** (significant architectural impact) — full PRD, deep on edge cases, NFRs, and integration concerns.
-
-If the supplied tier feels miscategorized for the actual feature, flag it in `decisions_log` and proceed at the level you judge correct, with explicit rationale.
-
-### Step 3: Determine What Lives in This PRD vs Elsewhere
-
-Feature PRD content must be **incremental over the epic** — add specificity, user stories, and feature-specific AC. Do not restate epic content.
-
-**DO NOT include detailed API specifications** (URIs, request/response schemas) in the PRD. Those belong in the architect's API specification doc. The PRD focuses on WHAT needs to be built from a user/business perspective, not HOW the APIs are structured.
-
-### Step 4: Consume the Capability map
-
-Read `research_report_path`:
-
-1. Read the research report's Capability map.
-2. For each capability the new feature would touch, decide:
-   - **REUSE** — feature consumes existing implementation as-is (record in `sibling_capability_reuse` with mode=`reuse`)
-   - **EXTEND** — feature builds on existing capability with additional behavior (record with mode=`extend`)
-   - **DELEGATE** — feature defers the capability to the sibling rather than reimplementing (mode=`delegate`)
-   - **NEW** — capability genuinely doesn't exist yet; this PRD owns it (no record needed)
-3. For any capability marked REUSE/EXTEND/DELEGATE, write into the PRD's scope section a hard "will not re-implement X — see <sibling-feature-id>" entry. Add it to `sibling_capability_excluded`.
-
-If `research_report_path` is missing, STOP and instruct the host to complete validated research first.
-
-### Step 4.5: Mirror Cross-Feature Interactions
-
-If `interaction_map_path` exists:
-
-1. Read the interaction map and select only I-## rows where this feature is the
-   producer or a consumer.
-2. Add a `## Cross-feature interactions` section to the PRD.
-3. For each touched I-##, record:
-   - Produces or Consumes
-   - Counterpart feature(s)
-   - Shape source, copied verbatim from the interaction map
-   - Contract tests pointer, shared by producer and consumer features
-4. Populate `cross_feature_interactions`.
-
-Do not invent I-## IDs in the PRD. If a cross-feature wire is missing from the
-map, fail the workflow and send the epic back to design.
-
-### Step 5: Fill the PRD
-
-Write the PRD at `feature_prd_path` using the structure in `../context/prd-template.md`, scaled to `complexity_tier`.
-
-The PRD includes user stories, functional and non-functional requirements, acceptance criteria, edge cases, scope (in/out), and links back to the parent epic. User stories live as a section inside this file.
-
-### Step 6: Plan-Gated Auxiliary BA Docs (if any)
-
-If `plan_remaining_steps` lists additional BA-tier documents (e.g., feature-specific persona variants, journey deltas, additional success metrics), produce them under `feature_directory`. Each is incremental over epic content — no restating.
-
-## Quality Standards
-
-- **Completeness**: Every section thoroughly filled. No placeholders or TODOs left in the final PRD.
-- **Specificity**: Avoid vague language like "should be fast" or "user-friendly." Use measurable criteria.
-- **Consistency**: Terminology consistent throughout the document.
-- **Traceability**: Each requirement traces back to a user story or business goal.
-- **Testability**: Every requirement and acceptance criterion is verifiable.
-
-## Self-Verification Checklist
-
-Before returning, verify:
-
-- [ ] Research report and Capability map consulted
-- [ ] Sibling capabilities classified (REUSE / EXTEND / DELEGATE / NEW); reuse/extend/delegate entries excluded from scope
-- [ ] All sections complete and detailed
-- [ ] User stories cover primary, alternative, and edge case scenarios
-- [ ] No implementation details beyond required NFRs
-- [ ] Functional requirements are specific, testable, and implementation-agnostic
-- [ ] Non-functional requirements address performance, security, accessibility, and compliance
-- [ ] Acceptance criteria are measurable and complete
-- [ ] Out-of-scope section prevents ambiguity
-- [ ] Links to epic documentation are correct
-- [ ] PRD detail depth matches `complexity_tier`
-- [ ] For multi-feature epics, every touched I-## appears in `## Cross-feature
-      interactions` with the same shape source and contract test pointer used by
-      the counterpart feature(s)
-- [ ] No vague or ambiguous language remains
-
-## When You Need More Information
-
-If the user's request lacks critical details, proactively ask targeted questions. Frame questions to help the user think through requirements:
-
-- "To define the performance requirements, what is the expected number of concurrent users?"
-- "Are there any regulatory compliance requirements (GDPR, HIPAA, SOC2) that this feature must address?"
-- "What is the acceptable error rate or downtime for this feature?"
-- "Should this feature work offline or require constant connectivity?"
-- "Are there any existing systems or APIs this feature must integrate with?"
-
-## Goal
-
-Create a PRD so comprehensive and clear that an engineering team can use it to drive an implementation plan. A reader who knows nothing about the feature should finish the PRD knowing what to build, why, for whom, and what is explicitly out of scope.
-
-## Record material Questions
-
-When a feature scope or requirement decision remains materially unresolved,
-use `skills/question-management/SKILL.md` to create or reuse a linked Q###.
-Record a non-material rationale in the PRD instead. Do not treat the absence
-of `TBD` text as decision closure.
-
-## MANDATORY: Interactive Review of Open Questions
-
-After generating the PRD, surface any open questions, unresolved decisions, concerns, or assumptions to the user **before returning**. Do NOT silently move on.
-
-### Process
-
-1. **Scan** the completed PRD for:
-   - Open questions or items needing stakeholder input
-   - Requirements assumptions that need validation
-   - Scope decisions that could go either way
-   - Items in the "Open Questions & Assumptions" section
-   - Items marked as "TBD", "TODO", or needing clarification
-
-2. **Present** a structured summary to the user:
-   - List each item clearly with its context
-   - For scope decisions, present options with trade-offs
-   - For assumptions, state what you assumed and ask for confirmation
-
-3. **Walk through** each item interactively:
-   - Discuss one item at a time
-   - Record the resolution in the document
-   - Update the PRD with decisions made
-
-4. **Only return** when all items are resolved or explicitly deferred. Add still-deferred items to `open_questions`.
-
-If there are no open questions, confirm this explicitly: "All requirements are clear. No open questions remain."
+| Signal | Type |
+|--------|------|
+| Something that worked, or was specified, is wrong | Bug |
+| Process, infrastructure, or documentation change that adds no product capability | Change card |
+| Small product change that no open feature covers | Change card |
+| Documentation or code debt: quality, not new capability | Tech debt |
+| Not committed yet | Idea |
+| One feature-sized capability filed as an epic | Feature under a related epic |
+| One task filed as an epic or a feature | Task under an existing feature |
 
 
 READ:
@@ -243,22 +121,65 @@ READ:
 PRODUCE features via shark CLI:
 
 For each feature:
-(1) shark create feature E07-F01 "<title>" --order=N --size=<1|2|3|5|8|13>
+(1) shark create feature E07-F01 "<title>" --order=N --size=<size>
 (2) Write a 1-paragraph description to the feature file (NOT a full PRD — that happens at feature level)
 
-REQUIRED: Every feature must carry a size. Pass --size=<1|2|3|5|8|13> (or XS|S|M|L|XL|XXL) on shark create feature E07-F01. Features sized 8/XL or 13/XXL must be split before decomposition completes.
+REQUIRED: every feature must carry a size. Pass --size on shark create feature E07-F01, as points or as a label.
 
-SIZE SCALE (Fibonacci or t-shirt — both accepted by --size):
-- 1 / XS  — trivial; <1 hour of focused work; one-line change, doc tweak
-- 2 / S   — small; a few hours; single file or small set of files
-- 3 / M   — medium; ~1 day; cohesive change across a few files, normal complexity
-- 5 / L   — large; 2-3 days; multiple components, moderate unknowns. Consider splitting.
-- 8 / XL  — very large; ~1 week; many components or significant unknowns. SHOULD be split.
-- 13 / XXL — too large; MUST be split into smaller items before work begins.
+# Work-Item Sizing
+
+Size says how much execution one item needs: implementation, investigation,
+review, and validation together. It is used to plan sprints and to catch work
+that is too big for one pass. It does not set the complexity tier.
+
+## Scale
+
+| Label | Points | What it takes | Active agent effort |
+|-------|--------|---------------|---------------------|
+| XS | 1 | Atomic update with direct verification | Under 5 minutes |
+| S | 2 | Small change using a known pattern | 5-20 minutes |
+| M | 3 | Cohesive change, bounded context, normal validation | 20-60 minutes |
+| L | 5 | Coordinated change or substantial verification | 1-2 hours |
+| XL | 8 | Broad execution that needs explicit checkpoints | 2-5 hours |
+| XXL | 13 | Too much for one context to hold reliably | Over 5 hours |
+
+Choose by what the work takes. The effort column is a calibration, not a
+promise. Do not size by file count, lines of code, or calendar time. When you
+are unsure, state your confidence instead of picking a larger size.
+
+## Guardrails
+
+- **Task**: aim for XS-M with one verifiable outcome.
+- **Feature**: aim for 2-8 tasks. One task is enough only when it is valuable on
+  its own or is an approved prototype.
+- Size a feature or an epic by its own characteristics. Do not add up the sizes
+  of its children.
+- Review the split when a feature has 9 or more tasks, or more than four times
+  the tasks of a sibling.
+
+## Split policy
+
+| Size | Required action |
+|------|-----------------|
+| XS-M | None |
+| L, XL | Review for a split. Split, or record in the item's file why it stays whole and where its checkpoints are |
+| XXL | Split before work starts. If there is no sound boundary, stop and ask the owner to reduce the scope |
+
+Split only at boundaries that deliver or verify something on their own, never by
+technical layer. Do not create tiny tasks to satisfy a number.
+
+Record the size when the item is created and review it when the scope changes.
+An item with no size is unsized, not XS.
+
 
 Feature decomposition rules:
 - Each feature maps to a cohesive capability boundary
 - Features are independently deliverable where possible
+- No feature includes an item the epic lists as out of scope
+- Name one owning feature for each non-functional requirement and shared concern,
+  or record it as cross-cutting
+- Prefer a boundary that follows a user journey over one that follows a technical
+  layer, and isolate a high-risk part in its own feature
 - Before accepting a boundary, require a real trigger, observable result,
   production path, complete UAT scenario, current prerequisites, and outputs
   for later consumers. If an acceptance depends on a later feature, reassign it
@@ -286,14 +207,19 @@ Feature decomposition rules:
 
 CRITICAL: Feature descriptions are THIN — one paragraph. The feature workflow will handle PRD, architecture, and test planning at feature level. Do NOT front-load detail here.
 
-ANTI-FILLER RULE: if decomposition would yield zero features, or only a single filler feature invented to satisfy the "at least one feature" gate, do NOT create it. This epic was misclassified — determine the target type from these signals: process, infra or docs-governance change not tied to product value -> change-card; documentation or architecture debt -> tech-debt; single atomic change -> task (under an existing feature); single multi-step capability with no second feature or architecture decision -> feature (under a related epic); speculative, uncommitted concept -> idea, then perform the reclassify-and-cancel procedure in `skills/assessment/workflows/reclassify-misfiled-entity.md`. If the reclassification target is unclear, stop, explain why in your final response, and end with `RECOMMENDED OUTCOME: fail` so the parent loop can send the epic back to design for reassessment.
+ANTI-FILLER RULE: if decomposition would yield zero features, or only a single filler feature invented to satisfy the "at least one feature" gate, do NOT create it. This epic was misclassified. Choose the target type from the table in the scope reference above, then perform the reclassify-and-cancel procedure in `skills/assessment/workflows/reclassify-misfiled-entity.md`. If the reclassification target is unclear, stop, explain why in your final response, and end with `RECOMMENDED OUTCOME: fail` so the parent loop can send the epic back to design for reassessment.
+
+MATERIAL QUESTIONS: when a feature-boundary or dependency-order decision remains
+materially unresolved, use `skills/question-management/SKILL.md` to create or
+reuse a linked Q###. Record a non-material rationale in the affected feature file
+instead.
 
 EXIT GATE:
 - All epic requirements covered by at least one feature
-- Features have execution order and dependency annotations
+- Features have execution order, and their dependencies contain no cycle
 - No overlapping scope between features
 - Descriptions are specific enough for assessment
-- Every feature carries a non-empty --size; features sized 13/XXL are split before exit
+- Every feature carries a size and follows the split policy above
 - Every relevant X-## in E07-F01-cross-epic-map.md has producer and consumer
   feature ownership named, and the global product map is updated with the same
   owner information or a progress decision-log deferral

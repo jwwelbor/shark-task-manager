@@ -184,7 +184,7 @@ func TestCreateUnifiedSubcommands_SizeFlagRegistered(t *testing.T) {
 		t.Fatal("create command not found")
 	}
 
-	subcommandNames := []string{"epic", "feature", "task", "bug", "change"}
+	subcommandNames := []string{"epic", "feature", "task", "bug", "change", "tech-debt", "idea"}
 	for _, name := range subcommandNames {
 		t.Run(name, func(t *testing.T) {
 			var sub *cobra.Command

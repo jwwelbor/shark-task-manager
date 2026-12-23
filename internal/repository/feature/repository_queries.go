@@ -297,8 +297,22 @@ func (r *FeatureRepository) GetContextData(ctx context.Context, featureID int64)
 
 // UpdateContextData updates the context data JSON string for a feature
 func (r *FeatureRepository) UpdateContextData(ctx context.Context, featureID int64, contextData *string) error {
+	return updateContextData(ctx, r.db, featureID, contextData)
+}
+
+// UpdateContextDataTx updates the context data JSON string inside tx.
+func (r *FeatureRepository) UpdateContextDataTx(ctx context.Context, tx *sql.Tx, featureID int64, contextData *string) error {
+	if tx == nil {
+		return fmt.Errorf("update feature context data: transaction is required")
+	}
+	return updateContextData(ctx, tx, featureID, contextData)
+}
+
+func updateContextData(ctx context.Context, db interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, featureID int64, contextData *string) error {
 	query := `UPDATE features SET context_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
-	result, err := r.db.ExecContext(ctx, query, contextData, featureID)
+	result, err := db.ExecContext(ctx, query, contextData, featureID)
 	if err != nil {
 		return fmt.Errorf("failed to update feature context data: %w", err)
 	}

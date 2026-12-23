@@ -45,7 +45,7 @@ Based on what needs validation, invoke the appropriate workflow:
 ### Task Readiness Validation
 **When**: Validating tasks are complete and ready for implementation
 **Invoke**: `workflows/validate-tasks.md`
-**Inputs**: `task_specs` (`{task_id, spec_path, ac_list, depends_on, assigned_agent, estimated_time}`), `feature_prd_path`, `design_doc_paths`, `interaction_map_path` (optional), `tasks_index_path`
+**Inputs**: `task_specs` (`{task_id, spec_path, ac_list, depends_on, assigned_agent, size}`), `feature_prd_path`, `design_doc_paths`, `interaction_map_path` (optional), `tasks_index_path`
 **Output**: `validation_report`, `blockers`/`warnings` (`{task_id, issue_type, description}`), `dependency_graph`, `integration_coverage`, `verdict` (`READY | READY_WITH_WARNINGS | NOT_READY`)
 **Use case**: Verify tasks are properly structured and sequenced
 
@@ -59,8 +59,8 @@ Based on what needs validation, invoke the appropriate workflow:
 ### Test Planning (Shift-Left QA)
 **When**: Reviewing task specifications BEFORE development begins
 **Invoke**: `workflows/test-planning.md`
-**Inputs**: `task_spec_path`, `feature_prd_path`, `ac_list`, `impl_signals` (optional), `is_first_task_in_feature` (gates the Step 4.5 coverage check), `sibling_task_specs` (when first task), `codex_command`
-**Output**: `test_plan_doc`, `tc_list` (`{tc_id, ac_id, scenario, technique, iso_characteristics, ...}`), `cross_feature_contract_tests`, `drift_findings`, `codex_verdict` (`PASS | CONCERNS | FAIL`), `verdict` (`APPROVED | NEEDS_REFINEMENT`)
+**Inputs**: `task_spec_path`, `feature_prd_path`, `ac_list`, `impl_signals` (optional), `is_first_task_in_feature` (gates the Step 4.5 coverage check), `sibling_task_specs` (when first task)
+**Output**: `test_plan_doc`, `tc_list` (`{tc_id, ac_id, scenario, technique, iso_characteristics, ...}`), `cross_feature_contract_tests`, `drift_findings`, `red_team_verdict` (`PASS | CONCERNS | FAIL`), `verdict` (`APPROVED | NEEDS_REFINEMENT`)
 **Use case**: Compare task spec against feature PRD for drift, write test plan that becomes the developer's source of truth. This is the quality gate between planning and development.
 
 ### QA Testing (Post-Development)

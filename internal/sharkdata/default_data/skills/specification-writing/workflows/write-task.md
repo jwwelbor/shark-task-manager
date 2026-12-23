@@ -92,7 +92,7 @@ Several inputs must be present before tasks can be written. The host should alre
 
 ## SIMPLE-tier mode
 
-The host determines the feature's complexity tier from the latest `COMPLEXITY:` decision note and tells you when a feature is SIMPLE. When it is, the following Hard Gates above are **waived** — do not STOP on their absence:
+The host supplies the complexity tier that research decided and tells you when a feature is SIMPLE. When it is, the following Hard Gates above are **waived** — do not STOP on their absence:
 
 - **Gate 1 (Feature PRD / spec.md)** — waived. A SIMPLE feature does not require a full spec.md before tasks can be written.
 - **Gate 2 (Feature test plan / test-plan.md)** — waived, including its TC-ID, Caller-Path Contracts, ISTQB matrix, and ISO 25010 matrix requirements (BUG-7: those matrices exist to size STANDARD/COMPLEX test surfaces and do not apply to XS/SIMPLE work).
@@ -348,7 +348,7 @@ Each task must meet:
 5. **Concise**: 50–100 lines maximum (excluding frontmatter).
 6. **Agent-Appropriate**: assigned to the right specialized agent.
 7. **Dependency-Aware**: clearly states what must complete first.
-8. **Time-Bounded**: realistic effort estimate (2–12 hours typically).
+8. **Sized**: it follows the split policy in `skills/assessment/references/work-item-sizing.md`.
 9. **AC Quality**: every AC is concrete (file:line / contract / explicit I/O / enumerated set), not open-ended robustness.
 
 ## Common Mistakes to Avoid

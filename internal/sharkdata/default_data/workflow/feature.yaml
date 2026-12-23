@@ -26,7 +26,9 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: uat-agent
-    provider: openai
+    provider: anthropic
+    model: opus
+    effort: high
     skills: [quality, uat]
     prompt: feature/approval.md
     result_contract: gate_result_v1
@@ -45,7 +47,7 @@ steps:
     phase: triage
     color: orange
     display_token: ASM
-    description: Ready for scope validation and complexity triage
+    description: "Ready for scope check: right entity type, small enough to continue"
     progress_weight: 0.02
     responsibility: agent
     is_planning: true
@@ -246,6 +248,7 @@ steps:
     prompt: feature/task_generation.md
     outcomes:
       blocked: blocked
+      escalate: research
       fail: test_planning
       on_hold: on_hold
       pass: task_review
@@ -254,14 +257,16 @@ steps:
     phase: review
     color: magenta
     display_token: TRV
-    description: Ready for codex review of tasks against feature spec
+    description: Ready for independent review of tasks against feature spec
     progress_weight: 0.55
     responsibility: agent
     is_planning: true
     rework_limit: 3
     action: spawn_agent
     agent: uat-agent
-    provider: openai
+    provider: anthropic
+    model: opus
+    effort: medium
     skills: [quality, specification-writing]
     prompt: feature/task_review.md
     result_contract: gate_result_v1
