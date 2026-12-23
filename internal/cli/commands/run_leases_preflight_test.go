@@ -75,7 +75,17 @@ func assertRedactedCredentialEfforts(t *testing.T, dispatchers map[string]runner
 		{name: "password assignment", effort: "password=secret123", secret: "secret123"},
 		{name: "bearer token", effort: "bearer tok_xyz", secret: "tok_xyz"},
 		{name: "tab-separated bearer token", effort: "bearer\ttok_tab_secret99", secret: "tok_tab_secret99"},
+		{name: "colon bearer token", effort: "bearer:SEKRIT_COLON", secret: "SEKRIT_COLON"},
+		{name: "colon-space bearer token", effort: "bearer: SEKRIT_COLON_SP", secret: "SEKRIT_COLON_SP"},
+		{name: "equals bearer token", effort: "bearer=SEKRIT_EQ", secret: "SEKRIT_EQ"},
+		{name: "password comma tail", effort: "password=abc,SEKRIT_COMMA", secret: "SEKRIT_COMMA"},
+		{name: "password space tail", effort: "password=abc SEKRIT_SPACE", secret: "SEKRIT_SPACE"},
+		{name: "quoted password space", effort: `password="abc SEKRIT_QUOTED"`, secret: "SEKRIT_QUOTED"},
+		{name: "client_secret assignment", effort: "client_secret=SEKRIT_CLIENT", secret: "SEKRIT_CLIENT"},
+		{name: "auth_token assignment", effort: "auth_token=SEKRIT_AUTH", secret: "SEKRIT_AUTH"},
+		{name: "space password", effort: "password SEKRIT_BARE_PW", secret: "SEKRIT_BARE_PW"},
 		{name: "api key assignment", effort: "api_key=abc123", secret: "abc123"},
+		{name: "bare unlabelled secret", effort: "SEKRIT_UNLABELLED_VALUE", secret: "SEKRIT_UNLABELLED_VALUE"},
 	}
 	for _, tc := range cases {
 		for provider := range dispatchers {

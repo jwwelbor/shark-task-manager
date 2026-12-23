@@ -138,20 +138,33 @@ func replaceDevelopmentEffort(t *testing.T, dir, effortValue string) {
 
 func assertRunPreClaimRedactsCredentialEffort(t *testing.T) {
 	t.Helper()
-	secret := "tok_cr01_tab_secret_789"
-	c, auditDB := tc008Fixture(t, b119RecordingCLI(t), "anthropic", "sonnet")
-	replaceDevelopmentEffort(t, c.dir, "bearer\t"+secret)
+	cases := []struct {
+		name   string
+		effort string
+		secret string
+	}{
+		{name: "tab-separated bearer", effort: "bearer\ttok_cr01_tab_secret_789", secret: "tok_cr01_tab_secret_789"},
+		{name: "colon-separated bearer", effort: "bearer:tok_cr01_colon_secret_321", secret: "tok_cr01_colon_secret_321"},
+		{name: "password comma tail", effort: "password=abc,tok_cr01_comma_secret_654", secret: "tok_cr01_comma_secret_654"},
+		{name: "bare unlabelled secret", effort: "tok_cr01_unlabelled_secret_987", secret: "tok_cr01_unlabelled_secret_987"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, auditDB := tc008Fixture(t, b119RecordingCLI(t), "anthropic", "sonnet")
+			replaceDevelopmentEffort(t, c.dir, tc.effort)
 
-	out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--json")
-	require.Error(t, err, "stdout=%s stderr=%s", string(out), stderr)
-	_ = decodeSingleJSONObject(t, string(out))
-	combined := string(out) + stderr
-	assert.Contains(t, combined, "invalid effort")
-	assert.Contains(t, combined, "requested_effort")
-	assert.Contains(t, combined, "redacted")
-	assert.NotContains(t, combined, secret)
-	assert.Zero(t, tc008Claims(t, auditDB))
-	assert.Empty(t, c.launches(t))
+			out, stderr, err := c.command(t, "run", "T-E01-F01-001", "--json")
+			require.Error(t, err, "stdout=%s stderr=%s", string(out), stderr)
+			_ = decodeSingleJSONObject(t, string(out))
+			combined := string(out) + stderr
+			assert.Contains(t, combined, "invalid effort")
+			assert.Contains(t, combined, "requested_effort")
+			assert.Contains(t, combined, "redacted")
+			assert.NotContains(t, combined, tc.secret)
+			assert.Zero(t, tc008Claims(t, auditDB))
+			assert.Empty(t, c.launches(t))
+		})
+	}
 }
 
 func assertRunMidRunRedactsCredentialEffort(t *testing.T) {
