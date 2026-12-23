@@ -31,9 +31,10 @@ func startTestViewerServer(t *testing.T) (string, func()) {
 
 	go func() {
 		srvDone <- viewerserver.StartServer(ctx, viewerserver.Options{
-			Listener: ln,
-			DB:       repoDB,
-			Ready:    ready,
+			Listener:    ln,
+			DB:          repoDB,
+			ProjectRoot: t.TempDir(),
+			Ready:       ready,
 		})
 	}()
 

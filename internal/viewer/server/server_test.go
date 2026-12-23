@@ -50,9 +50,10 @@ func TestStartServer_TC012_ReadySignal(t *testing.T) {
 	srvDone := make(chan error, 1)
 	go func() {
 		srvDone <- viewerserver.StartServer(ctx, viewerserver.Options{
-			Listener: ln,
-			DB:       repoDB,
-			Ready:    ready,
+			Listener:    ln,
+			DB:          repoDB,
+			ProjectRoot: t.TempDir(),
+			Ready:       ready,
 		})
 	}()
 
@@ -98,9 +99,10 @@ func TestStartServer_TC013_GracefulShutdown(t *testing.T) {
 	srvDone := make(chan error, 1)
 	go func() {
 		srvDone <- viewerserver.StartServer(ctx, viewerserver.Options{
-			Listener: ln,
-			DB:       repoDB,
-			Ready:    ready,
+			Listener:    ln,
+			DB:          repoDB,
+			ProjectRoot: t.TempDir(),
+			Ready:       ready,
 		})
 	}()
 
@@ -140,9 +142,10 @@ func TestStartServer_TC014b_CallerProvidedDB(t *testing.T) {
 	srvDone := make(chan error, 1)
 	go func() {
 		srvDone <- viewerserver.StartServer(ctx, viewerserver.Options{
-			Listener: ln,
-			DB:       repoDB,
-			Ready:    ready,
+			Listener:    ln,
+			DB:          repoDB,
+			ProjectRoot: t.TempDir(),
+			Ready:       ready,
 		})
 	}()
 
@@ -187,9 +190,10 @@ func TestStartServer_TC018_ReadyWithin500ms(t *testing.T) {
 	srvDone := make(chan error, 1)
 	go func() {
 		srvDone <- viewerserver.StartServer(ctx, viewerserver.Options{
-			Listener: ln,
-			DB:       repoDB,
-			Ready:    ready,
+			Listener:    ln,
+			DB:          repoDB,
+			ProjectRoot: t.TempDir(),
+			Ready:       ready,
 		})
 	}()
 
@@ -220,9 +224,10 @@ func TestStartServer_MutationRoute_ReachableWithLocalCORS(t *testing.T) {
 	srvDone := make(chan error, 1)
 	go func() {
 		srvDone <- viewerserver.StartServer(ctx, viewerserver.Options{
-			Listener: ln,
-			DB:       repoDB,
-			Ready:    ready,
+			Listener:    ln,
+			DB:          repoDB,
+			ProjectRoot: t.TempDir(),
+			Ready:       ready,
 		})
 	}()
 
@@ -335,8 +340,9 @@ func TestStartServer_DefaultAddr(t *testing.T) {
 	srvDone := make(chan error, 1)
 	go func() {
 		srvDone <- viewerserver.StartServer(ctx, viewerserver.Options{
-			DB:    repoDB,
-			Ready: ready,
+			DB:          repoDB,
+			ProjectRoot: t.TempDir(),
+			Ready:       ready,
 		})
 	}()
 

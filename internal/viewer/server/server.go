@@ -23,6 +23,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/api"
 	"github.com/jwwelbor/shark-task-manager/internal/api/viewer"
 	"github.com/jwwelbor/shark-task-manager/internal/dbinit"
+	"github.com/jwwelbor/shark-task-manager/internal/projectroot"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	viewerassets "github.com/jwwelbor/shark-task-manager/internal/viewer"
 
@@ -102,7 +103,10 @@ func StartServer(ctx context.Context, opts Options) error {
 
 	projectRoot := opts.ProjectRoot
 	if projectRoot == "" {
-		projectRoot = "."
+		projectRoot, _ = projectroot.FindProjectRoot()
+		if projectRoot == "" {
+			projectRoot = "."
+		}
 	}
 
 	ln, ownsListener, err := listenOrDefault(opts)
@@ -126,7 +130,13 @@ func StartServer(ctx context.Context, opts Options) error {
 		return err
 	}
 
-	mux, err := buildMux(repoDB, WireServices(repoDB, projectRoot), boundPort, sessionToken)
+	servicesContainer, err := WireServicesWithConfig(repoDB, projectRoot)
+	if err != nil {
+		closeOwnedListener()
+		return err
+	}
+
+	mux, err := buildMux(repoDB, servicesContainer, boundPort, sessionToken)
 	if err != nil {
 		closeOwnedListener()
 		return err

@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -70,13 +72,31 @@ func TestOtelhttpMiddlewarePreservesRouting(t *testing.T) {
 }
 
 func TestLoadObservabilityConfig_MissingFile(t *testing.T) {
-	// loadObservabilityConfig should return a zero-value config (disabled)
-	// when no .sharkconfig.json is present. Since tests run from a temp
-	// directory or the project root without the expected config, this
-	// verifies graceful fallback.
-	cfg := loadObservabilityConfig()
+	cfg := loadObservabilityConfig(t.TempDir())
 	if cfg.Enabled {
 		t.Error("expected observability to be disabled when config is missing")
+	}
+}
+
+func TestLoadObservabilityConfig_UsesProjectRoot(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+	cfgJSON := `{"observability":{"enabled":true,"service_name":"root-svc"}}`
+	if err := os.WriteFile(filepath.Join(root, ".sharkconfig.json"), []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Chdir(nested)
+
+	resolved := resolveServerRoot()
+	if resolved != root {
+		t.Fatalf("resolveServerRoot() = %q, want %q", resolved, root)
+	}
+	cfg := loadObservabilityConfig(resolved)
+	if !cfg.Enabled || cfg.ServiceName != "root-svc" {
+		t.Fatalf("loadObservabilityConfig(%q) = %+v, want enabled root-svc", resolved, cfg)
 	}
 }
 

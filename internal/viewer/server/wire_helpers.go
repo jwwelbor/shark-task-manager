@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	viewerapi "github.com/jwwelbor/shark-task-manager/internal/api/viewer"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	claimrepo "github.com/jwwelbor/shark-task-manager/internal/repository/claim"
@@ -23,9 +24,11 @@ import (
 // wireDeps bundles the shared repositories and infrastructure services that
 // the individual service constructors in WireServices depend on.
 type wireDeps struct {
-	db          *repository.DB
-	projectRoot string
-	workflowSvc *workflow.Service
+	db            *repository.DB
+	projectRoot   string
+	cfg           *config.Config
+	authTokenPath string
+	workflowSvc   *workflow.Service
 
 	taskRepo     *repository.TaskRepository
 	questionRepo *repository.QuestionRepository
@@ -52,8 +55,8 @@ type wireDeps struct {
 
 // newWireDeps constructs the workflow service, repositories and shared
 // infrastructure (entity service, registry, history, tags, search).
-func newWireDeps(db *repository.DB, projectRoot string) *wireDeps {
-	d := &wireDeps{db: db, projectRoot: projectRoot}
+func newWireDeps(db *repository.DB, projectRoot string, cfg *config.Config, authTokenPath string) *wireDeps {
+	d := &wireDeps{db: db, projectRoot: projectRoot, cfg: cfg, authTokenPath: authTokenPath}
 	// Step 1: Initialize workflow service (shared dependency)
 	d.workflowSvc = workflow.NewService(projectRoot)
 	d.initRepositories()
@@ -106,9 +109,13 @@ func (d *wireDeps) initEntityCore() {
 func (d *wireDeps) initHistoryTagsSearch() {
 	d.entityHistoryRepo = repository.NewEntityHistoryRepository(d.db)
 	d.entitySvc.SetHistoryRepo(d.entityHistoryRepo)
-	d.entitySvc.SetAdvanceGuard(loadAdvanceGuardConfig(d.projectRoot), repository.NewAdvanceGuardRepository(d.db))
+	var advGuard config.AdvanceGuardConfig
+	if d.cfg != nil {
+		advGuard = d.cfg.GetAdvanceGuard()
+	}
+	d.entitySvc.SetAdvanceGuard(advGuard, repository.NewAdvanceGuardRepository(d.db))
 
-	tagEnforcementCfg := loadTagEnforcementConfig(d.projectRoot)
+	tagEnforcementCfg := tagEnforcementFromConfig(d.cfg)
 	d.tagSvc = services.NewTagService(
 		tagrepo.NewTagRepository(d.db),
 		tagrepo.NewEntityTagRepository(d.db),
@@ -127,7 +134,7 @@ func (d *wireDeps) wireTaskAndQuestion(c *ServiceContainer) {
 	}
 	questionService.SetHistoryRepo(d.entityHistoryRepo)
 	questionService.SetSearchIndexer(d.searchRepo)
-	questionService.SetClaimReader(services.NewClaimService(claimrepo.NewRepository(d.db), loadClaimTTL(d.projectRoot)))
+	questionService.SetClaimReader(services.NewClaimService(claimrepo.NewRepository(d.db), claimTTLFromConfig(d.cfg)))
 	questionService.SetFocusedReadDependencies(entityrel.NewEntityRelationshipRepository(d.db), d.registry)
 	questionService.SetEntityTransitioner(d.entitySvc, d.registry.MustGetRepository(models.EntityTypeQuestion))
 	questionService.SetProjectRoot(d.projectRoot)
@@ -286,9 +293,12 @@ func (d *wireDeps) newViewerService(sprintSvc *services.SprintService, sprintAna
 	viewerService.WithDocByEntityRepo(entitydoc.NewEntityDocumentRepository(d.db))
 	viewerService.WithSprintService(sprintSvc)
 	viewerService.WithSprintAnalyticsService(sprintAnalyticsSvc)
-	viewerService.WithBrowsableFolders(loadBrowsableFoldersConfig(d.projectRoot))
-	authTokenFile := loadAuthTokenFileConfig(d.projectRoot)
-	viewerService.WithAuthTokenFile(authTokenFile)
+	var folders []config.BrowsableFolder
+	if d.cfg != nil {
+		folders = d.cfg.GetBrowsableFolders()
+	}
+	viewerService.WithBrowsableFolders(folders)
+	viewerService.WithAuthTokenFile(d.authTokenPath)
 	// Wire tag service for decoration and filtering (REQ-F-015, T-E28-F06-002).
 	viewerService.WithTagService(d.tagSvc)
 	return viewerService
@@ -298,6 +308,6 @@ func (d *wireDeps) newViewerService(sprintSvc *services.SprintService, sprintAna
 // SearchService with TagService wired for the tag post-filter (REQ-F-011,
 // spec §2.8.3).
 func (d *wireDeps) wireEditAndSearch(c *ServiceContainer) {
-	c.EditSvc = services.NewEditService(d.projectRoot).WithAuthTokenFile(loadAuthTokenFileConfig(d.projectRoot))
+	c.EditSvc = services.NewEditService(d.projectRoot).WithAuthTokenFile(d.authTokenPath)
 	c.SearchService = services.NewSearchService(d.searchRepo, d.tagSvc)
 }
