@@ -22,7 +22,7 @@ func NewTursoDriver() *TursoDriver {
 // Connect opens a connection to a Turso database
 // The DSN should include authToken: "libsql://db.turso.io?authToken=xxx"
 func (t *TursoDriver) Connect(ctx context.Context, dsn string) error {
-	db, err := sql.Open("libsql", dsn)
+	db, err := openTursoSQLDB(dsn)
 	if err != nil {
 		return RedactAuthTokenInError(err)
 	}
