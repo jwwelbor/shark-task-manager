@@ -16,3 +16,7 @@ Triggered by `shark validate`, `shark init` / `shark upgrade` bundle checks, `ga
 - **Interaction Map**: [E44-interaction-map.md](../E44-interaction-map.md)
 - **Cross-Epic Map**: [E44-cross-epic-map.md](../E44-cross-epic-map.md)
 - **Global Cross-Epic Map**: [cross-epic-integration-map.md](../../../product/cross-epic-integration-map.md)
+
+## Split review
+
+`E44-F04` (`size: 3`, `M`) stays whole as a single cohesive feature sequenced fourth in `E44` after `E44-F01` (`I-02`) and `E44-F03` (`I-04`). Its four implementation tasks (`T-E44-F04-001` `sharkdata` modularization & constant dedup, `T-E44-F04-002` `internal/envelopeguards` leaf extraction, `T-E44-F04-003` `DispatchPreflighter.Preflight(DispatchInput)` widening & `outcome_routing.go` deprecation boundary, and `T-E44-F04-004` `I-02`/`I-04` contract tests & pre-gate verification) share one quality-gate and `make test-bench` (`X-06`–`X-14`) closure boundary with zero schema changes and zero reverse dependencies. Splitting `E44-F04` into multiple features would add unnecessary review ceremony around a single 3-point cleanup wave.
