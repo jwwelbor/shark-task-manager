@@ -143,8 +143,8 @@ type transition struct {
 	// step's `aliases:` list instead of failing validation.
 	source, target string
 	opts           TransitionOptions
-	isBackward bool
-	historyID  int64
+	isBackward     bool
+	historyID      int64
 	// tier is the complexity tier decided by a feature's research report.
 	tier string
 }
