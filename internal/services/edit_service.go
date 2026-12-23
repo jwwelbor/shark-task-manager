@@ -67,47 +67,19 @@ func (s *EditService) resolveWriteTarget(relPath string) (string, string, error)
 		return "", "", err
 	}
 	absPath := filepath.Join(absRoot, relPath)
-	if !isContained(absRoot, absPath) {
-		return "", "", &SecurityError{Path: absPath}
-	}
 	denied := resolveDeniedPaths(absRoot, rootCanon, s.authTokenFile)
-	if err := checkPreflightEditScope(absRoot, absPath, denied); err != nil {
+	if err := checkPreflightScope(absRoot, rootCanon, absPath, fileScopeWrite, denied); err != nil {
 		return "", "", err
 	}
 	targetCanon, err := canonicalizeWriteTarget(absPath)
 	if err != nil {
 		return "", "", err
 	}
-	relFromRoot, err := verifyCanonicalEditScope(rootCanon, targetCanon, denied)
+	relFromRoot, err := verifyCanonicalScope(rootCanon, targetCanon, fileScopeWrite, denied)
 	if err != nil {
 		return "", "", err
 	}
 	return targetCanon, relFromRoot, nil
-}
-
-func checkPreflightEditScope(absRoot, absPath string, denied []string) error {
-	cleanRel, err := filepath.Rel(absRoot, absPath)
-	if err != nil {
-		return &SecurityError{Path: absPath}
-	}
-	if validateEditFileScope(cleanRel, denied...) != nil {
-		return &SecurityError{Path: absPath}
-	}
-	return nil
-}
-
-func verifyCanonicalEditScope(rootCanon, targetCanon string, denied []string) (string, error) {
-	if !isContained(rootCanon, targetCanon) {
-		return "", &SecurityError{Path: targetCanon}
-	}
-	relFromRoot, err := filepath.Rel(rootCanon, targetCanon)
-	if err != nil {
-		return "", fmt.Errorf("edit service: failed to compute relative path: %w", err)
-	}
-	if validateEditFileScope(relFromRoot, denied...) != nil {
-		return "", &SecurityError{Path: targetCanon}
-	}
-	return relFromRoot, nil
 }
 
 func canonicalizeWriteTarget(absPath string) (string, error) {

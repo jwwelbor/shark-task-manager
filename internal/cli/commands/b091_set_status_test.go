@@ -40,21 +40,24 @@ func TestB091SetStatus_P35_OtherError(t *testing.T) {
 }
 
 func TestB091SetStatus_P35_ReasonRequiredExits3(t *testing.T) {
-	b091ExitCode(t, 3, func() {
-		_, _ = b091RunSet(t, false, &b091Service{transErr: errors.New("a reason required here")}, "E16", "active")
-	})
+	_, err := b091RunSet(t, false, &b091Service{transErr: errors.New("a reason required here")}, "E16", "active")
+	var exitErr *cli.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 3, exitErr.Code)
 }
 
 func TestB091SetStatus_P35_ReasonIsRequiredExits3(t *testing.T) {
-	b091ExitCode(t, 3, func() {
-		_, _ = b091RunSet(t, false, &b091Service{transErr: errors.New("reason is required")}, "E16", "active")
-	})
+	_, err := b091RunSet(t, false, &b091Service{transErr: errors.New("reason is required")}, "E16", "active")
+	var exitErr *cli.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 3, exitErr.Code)
 }
 
 func TestB091SetStatus_P35_NotFoundExits1(t *testing.T) {
-	b091ExitCode(t, 1, func() {
-		_, _ = b091RunSet(t, false, &b091Service{transErr: errors.New("epic not found")}, "E16", "active")
-	})
+	_, err := b091RunSet(t, false, &b091Service{transErr: errors.New("epic not found")}, "E16", "active")
+	var exitErr *cli.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.Code)
 }
 
 func TestB091SetStatus_P36_Output(t *testing.T) {

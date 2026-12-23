@@ -15,10 +15,15 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/pathresolver"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
-	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
+
+// EntityHistoryTxCreator writes polymorphic entity history rows inside a
+// caller-owned transaction.
+type EntityHistoryTxCreator interface {
+	CreateTx(ctx context.Context, tx *sql.Tx, history *models.EntityHistory) error
+}
 
 // Creator orchestrates the complete task creation workflow
 type Creator struct {
@@ -28,7 +33,7 @@ type Creator struct {
 	renderer         *templates.Renderer
 	taskRepo         *repository.TaskRepository
 	taskKeyLookup    func(context.Context, string) (*models.Task, error)
-	historyRepo      *repository.TaskHistoryRepository //nolint:staticcheck // Deprecated: will migrate to EntityHistoryRepository
+	historyRepo      EntityHistoryTxCreator
 	epicRepo         *repository.EpicRepository
 	featureRepo      *repository.FeatureRepository
 	relationshipRepo *repository.EntityRelationshipRepository
@@ -56,7 +61,7 @@ func NewCreator(
 	validator *Validator,
 	renderer *templates.Renderer,
 	taskRepo *repository.TaskRepository,
-	historyRepo *repository.TaskHistoryRepository, //nolint:staticcheck // Deprecated: will migrate to EntityHistoryRepository
+	historyRepo EntityHistoryTxCreator,
 	epicRepo *repository.EpicRepository,
 	featureRepo *repository.FeatureRepository,
 	projectRoot string,
@@ -212,7 +217,7 @@ func (c *Creator) createAndPersistTask(
 	if err := c.persistTaskDependencies(ctx, tx, task.ID, validated.ValidatedDependencies); err != nil {
 		return nil, err
 	}
-	if err := insertTaskHistory(ctx, tx, task.ID, initialStatus, now); err != nil {
+	if err := c.insertTaskHistory(ctx, tx, task.ID, initialStatus, now); err != nil {
 		return nil, err
 	}
 	if c.afterCreateHook != nil {
@@ -291,21 +296,18 @@ func (c *Creator) persistTaskDependencies(ctx context.Context, tx *sql.Tx, taskI
 	return nil
 }
 
-func insertTaskHistory(ctx context.Context, tx *sql.Tx, taskID int64, initialStatus models.TaskStatus, now time.Time) error {
+func (c *Creator) insertTaskHistory(ctx context.Context, tx *sql.Tx, taskID int64, initialStatus models.TaskStatus, now time.Time) error {
 	agent := getCurrentUser()
-	history := &models.TaskHistory{
-		TaskID:    taskID,
-		OldStatus: nil,
-		NewStatus: string(initialStatus),
-		Agent:     &agent,
-		Notes:     stringPtr("Task created"),
-		Timestamp: now,
+	history := &models.EntityHistory{
+		EntityType: models.EntityTypeTask,
+		EntityID:   taskID,
+		FromStatus: nil,
+		ToStatus:   string(initialStatus),
+		ChangedBy:  &agent,
+		Notes:      stringPtr("Task created"),
+		ChangedAt:  now,
 	}
-	historyQuery := `
-		INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, changed_at)
-		VALUES ('task', ?, ?, ?, ?, ?, ?)
-	`
-	if _, err := tx.ExecContext(ctx, historyQuery, history.TaskID, history.OldStatus, history.NewStatus, history.Agent, history.Notes, dbconn.FormatTime(history.Timestamp)); err != nil {
+	if err := c.historyRepo.CreateTx(ctx, tx, history); err != nil {
 		return fmt.Errorf("failed to create history record: %w", err)
 	}
 	return nil

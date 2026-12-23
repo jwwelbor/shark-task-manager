@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -167,6 +168,19 @@ func (c *RunController) dispatchAgent(ctx context.Context, stage spawnStage, dis
 	// the EXACT CLI invocation (e.g. "claude -p ...") that will be executed. The
 	// command is truncated inside emitStageDispatch.
 	//
+	// Check before building or logging the command. Dispatch repeats this check,
+	// but by then a raw invalid effort would already appear in the event log.
+	if preflighter, ok := dispatcher.(DispatchPreflighter); ok {
+		if err := preflighter.Preflight(input); err != nil {
+			phase := "dispatch"
+			if errors.Is(err, errShellQuoteNUL) {
+				phase = "shell_quote"
+			}
+			stage.fail(ctx, phase, err.Error())
+			return dispatched{}, false
+		}
+	}
+
 	// BuildCommand can fail when an argument cannot be represented as a POSIX
 	// shell word (currently: NUL-byte in any argv element — see
 	// errShellQuoteNUL in shell_quote.go). os/exec would reject such argv

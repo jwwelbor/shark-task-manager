@@ -2,7 +2,6 @@ package commands
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -106,25 +105,37 @@ type MultiLevelActionsSummary struct {
 
 // runWorkflowShowActions implements the show-actions command
 func runWorkflowShowActions(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
-	_ = ctx // Context available for future use
-
-	// Validate --level flag
-	if showActionsLevel != "" {
-		validLevels := map[string]bool{"epic": true, "feature": true, "task": true}
-		if !validLevels[showActionsLevel] {
-			cli.Error(fmt.Sprintf("Invalid level '%s'. Valid levels: epic, feature, task", showActionsLevel))
-			os.Exit(1)
-		}
+	_ = cmd.Context()
+	if err := validateShowActionsFlags(); err != nil {
+		return err
 	}
-
-	// Get config path using centralized helper
 	configPath, err := cli.GetConfigPath()
 	if err != nil {
 		return fmt.Errorf("failed to get config path: %w", err)
 	}
+	multiWorkflow := config.LoadMultiLevelWorkflowOrDefault(configPath)
+	display := buildMultiLevelActionsDisplay(multiWorkflow)
+	if showActionsStatus != "" && countDisplayedWorkflowActions(display) == 0 {
+		msg := fmt.Sprintf("Status '%s' not found in workflow configuration", showActionsStatus)
+		cli.Error(msg)
+		return cli.NewSilentExitError(1, fmt.Errorf("%s", msg))
+	}
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(display)
+	}
+	displayMultiLevelActionsHumanReadable(display, multiWorkflow)
+	return nil
+}
 
-	// Validate action type filter
+func validateShowActionsFlags() error {
+	if showActionsLevel != "" {
+		validLevels := map[string]bool{"epic": true, "feature": true, "task": true}
+		if !validLevels[showActionsLevel] {
+			msg := fmt.Sprintf("Invalid level '%s'. Valid levels: epic, feature, task", showActionsLevel)
+			cli.Error(msg)
+			return cli.NewSilentExitError(1, fmt.Errorf("%s", msg))
+		}
+	}
 	if showActionsActionType != "" {
 		validTypes := map[string]bool{
 			"spawn_agent":     true,
@@ -133,59 +144,37 @@ func runWorkflowShowActions(cmd *cobra.Command, args []string) error {
 			"archive":         true,
 		}
 		if !validTypes[showActionsActionType] {
-			cli.Error(fmt.Sprintf("Invalid action type '%s'. Valid types: spawn_agent, pause, wait_for_triage, archive", showActionsActionType))
-			os.Exit(1)
+			msg := fmt.Sprintf("Invalid action type '%s'. Valid types: spawn_agent, pause, wait_for_triage, archive", showActionsActionType)
+			cli.Error(msg)
+			return cli.NewSilentExitError(1, fmt.Errorf("%s", msg))
 		}
 	}
+	return nil
+}
 
-	// Load multi-level workflow config
-	multiWorkflow := config.LoadMultiLevelWorkflowOrDefault(configPath)
-
-	// Build multi-level display
+func buildMultiLevelActionsDisplay(multiWorkflow *config.MultiLevelWorkflow) *MultiLevelActionsDisplay {
 	display := &MultiLevelActionsDisplay{}
-
 	if showActionsLevel == "" || showActionsLevel == "epic" {
-		epicWf := multiWorkflow.GetWorkflowForLevel("epic")
-		display.EpicActions = buildActionsDisplay(epicWf, showActionsStatus, showActionsActionType)
+		display.EpicActions = buildActionsDisplay(multiWorkflow.GetWorkflowForLevel("epic"), showActionsStatus, showActionsActionType)
 	}
 	if showActionsLevel == "" || showActionsLevel == "feature" {
-		featureWf := multiWorkflow.GetWorkflowForLevel("feature")
-		display.FeatureActions = buildActionsDisplay(featureWf, showActionsStatus, showActionsActionType)
+		display.FeatureActions = buildActionsDisplay(multiWorkflow.GetWorkflowForLevel("feature"), showActionsStatus, showActionsActionType)
 	}
 	if showActionsLevel == "" || showActionsLevel == "task" {
-		taskWf := multiWorkflow.GetWorkflowForLevel("task")
-		display.TaskActions = buildActionsDisplay(taskWf, showActionsStatus, showActionsActionType)
+		display.TaskActions = buildActionsDisplay(multiWorkflow.GetWorkflowForLevel("task"), showActionsStatus, showActionsActionType)
 	}
-
 	display.Summary = buildMultiLevelSummary(display)
+	return display
+}
 
-	// Check if status was requested but not found across all visible levels
-	if showActionsStatus != "" {
-		totalActions := 0
-		if display.EpicActions != nil {
-			totalActions += len(display.EpicActions.WorkflowActions)
-		}
-		if display.FeatureActions != nil {
-			totalActions += len(display.FeatureActions.WorkflowActions)
-		}
-		if display.TaskActions != nil {
-			totalActions += len(display.TaskActions.WorkflowActions)
-		}
-		if totalActions == 0 {
-			cli.Error(fmt.Sprintf("Status '%s' not found in workflow configuration", showActionsStatus))
-			os.Exit(1)
+func countDisplayedWorkflowActions(display *MultiLevelActionsDisplay) int {
+	total := 0
+	for _, level := range []*WorkflowActionsDisplay{display.EpicActions, display.FeatureActions, display.TaskActions} {
+		if level != nil {
+			total += len(level.WorkflowActions)
 		}
 	}
-
-	// Output as JSON if requested
-	if cli.GlobalConfig.JSON {
-		return cli.OutputJSON(display)
-	}
-
-	// Human-readable output
-	displayMultiLevelActionsHumanReadable(display, multiWorkflow)
-
-	return nil
+	return total
 }
 
 // buildActionsDisplay builds the display structure for actions

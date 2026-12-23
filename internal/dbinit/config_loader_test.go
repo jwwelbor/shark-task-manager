@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/db"
 )
 
@@ -145,5 +146,38 @@ func TestResolveTursoURL_EnvTokenAndPassthrough(t *testing.T) {
 	}
 	if plain != "libsql://example.turso.io" {
 		t.Fatalf("got %q, want unchanged URL", plain)
+	}
+}
+
+func TestParseDatabaseConfig(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, ".sharkconfig.json")
+
+	got, err := ParseDatabaseConfig(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("nil config error: %v", err)
+	}
+	if got.Backend != "sqlite" || got.URL != filepath.Join(dir, "shark-tasks.db") {
+		t.Fatalf("nil config default = %+v", got)
+	}
+
+	_, err = ParseDatabaseConfig(&config.Config{RawData: map[string]interface{}{"database": []string{"bad"}}}, cfgPath)
+	if err == nil {
+		t.Fatal("expected error for non-object database section")
+	}
+
+	t.Setenv("PARSE_DB_TOKEN_FILE", "/tmp/tok")
+	got, err = ParseDatabaseConfig(&config.Config{RawData: map[string]interface{}{
+		"database": map[string]interface{}{
+			"backend":         "turso",
+			"url":             "libsql://example.turso.io",
+			"auth_token_file": "$PARSE_DB_TOKEN_FILE",
+		},
+	}}, cfgPath)
+	if err != nil {
+		t.Fatalf("valid config error: %v", err)
+	}
+	if got.Backend != "turso" || got.AuthTokenFile != "/tmp/tok" {
+		t.Fatalf("unexpected parsed config: %+v", got)
 	}
 }

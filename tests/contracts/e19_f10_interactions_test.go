@@ -14,12 +14,23 @@ func TestTC001_E19F10SharedAdmissionConsumersRemainCentralized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	servicePath := filepath.Join(root, "..", "..", "internal", "services", "sprint_service.go")
-	content, err := os.ReadFile(servicePath)
+	matches, err := filepath.Glob(filepath.Join(root, "..", "..", "internal", "services", "sprint_*.go"))
 	if err != nil {
-		t.Fatalf("read sprint service: %v", err)
+		t.Fatalf("glob sprint services: %v", err)
 	}
-	source := string(content)
+	var builder strings.Builder
+	for _, path := range matches {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		content, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatalf("read %s: %v", path, readErr)
+		}
+		builder.Write(content)
+		builder.WriteByte('\n')
+	}
+	source := builder.String()
 	for _, want := range []string{
 		"func (s *SprintService) AddEntityToSprint", "s.admissionSvc.Evaluate(ctx, input.EntityKey)",
 		"func (s *SprintService) BulkAddToSprint", "func (s *SprintService) SelectSprint",

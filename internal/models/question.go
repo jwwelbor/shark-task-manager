@@ -7,7 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/jwwelbor/shark-task-manager/internal/envelopeguards"
 )
 
 // QuestionStatus represents a Question workflow status. Valid status values are
@@ -27,16 +28,10 @@ const (
 )
 
 const (
-	questionIdentityMaxBytes = 256
-	questionResponseMaxBytes = 1000
-	questionPointerMaxBytes  = 2048
+	questionIdentityMaxBytes = envelopeguards.IdentityMaxBytes
+	questionResponseMaxBytes = envelopeguards.SummaryMaxBytes
+	questionPointerMaxBytes  = envelopeguards.PointerMaxBytes
 )
-
-var questionCredentialLabelPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)password\s*=`),
-	regexp.MustCompile(`(?i)authorization\s*:`),
-	regexp.MustCompile(`(?i)bearer(?:\s|:)`),
-}
 
 // QuestionResponderStatus is the bounded lifecycle state of one configured
 // responder. It is private to QuestionState rather than generic context.
@@ -92,60 +87,89 @@ func (s QuestionState) Validate() error {
 	if len(s.Responders) < 1 || len(s.Responders) > 10 {
 		return fmt.Errorf("responders must contain 1 through 10 ordered identities; use a typed note or authoritative record pointer for additional detail")
 	}
-	seenResponders := make(map[string]struct{}, len(s.Responders))
+	responses, err := s.validateResponses()
+	if err != nil {
+		return err
+	}
+	if err := s.validateResponders(responses); err != nil {
+		return err
+	}
+	if s.CurrentResponder() == "" && len(s.Responses) != len(s.Responders) {
+		return fmt.Errorf("responders has no pending responder before all responders completed; use a typed note or authoritative record pointer")
+	}
+	return s.validateResolutionProvenance()
+}
+
+func (s QuestionState) validateResponses() (map[string]QuestionResponse, error) {
 	responses := make(map[string]QuestionResponse, len(s.Responses))
 	for _, response := range s.Responses {
-		if err := ValidateQuestionBoundedText("responses.session_id", response.SessionID, 1, questionIdentityMaxBytes); err != nil {
-			return err
-		}
-		if err := ValidateQuestionBoundedText("responses.responder", response.Responder, 1, questionIdentityMaxBytes); err != nil {
-			return err
-		}
-		if _, exists := responses[response.Responder]; exists {
-			return fmt.Errorf("responses contains duplicate responder; use a typed note or authoritative record pointer")
-		}
-		if err := ValidateQuestionBoundedText("responses.summary", response.Summary, 1, questionResponseMaxBytes); err != nil {
-			return err
-		}
-		if err := ValidateQuestionBoundedText("responses.evidence_pointer", response.EvidencePointer, 1, questionPointerMaxBytes); err != nil {
-			return err
-		}
-		if response.RecordedAt.IsZero() {
-			return fmt.Errorf("responses.recorded_at is required; use a typed note or authoritative record pointer")
+		if err := response.validate(responses); err != nil {
+			return nil, err
 		}
 		responses[response.Responder] = response
 	}
+	return responses, nil
+}
+
+func (r QuestionResponse) validate(seen map[string]QuestionResponse) error {
+	if err := ValidateQuestionBoundedText("responses.session_id", r.SessionID, 1, questionIdentityMaxBytes); err != nil {
+		return err
+	}
+	if err := ValidateQuestionBoundedText("responses.responder", r.Responder, 1, questionIdentityMaxBytes); err != nil {
+		return err
+	}
+	if _, exists := seen[r.Responder]; exists {
+		return fmt.Errorf("responses contains duplicate responder; use a typed note or authoritative record pointer")
+	}
+	if err := ValidateQuestionBoundedText("responses.summary", r.Summary, 1, questionResponseMaxBytes); err != nil {
+		return err
+	}
+	if err := ValidateQuestionBoundedText("responses.evidence_pointer", r.EvidencePointer, 1, questionPointerMaxBytes); err != nil {
+		return err
+	}
+	if r.RecordedAt.IsZero() {
+		return fmt.Errorf("responses.recorded_at is required; use a typed note or authoritative record pointer")
+	}
+	return nil
+}
+
+func (s QuestionState) validateResponders(responses map[string]QuestionResponse) error {
+	seenResponders := make(map[string]struct{}, len(s.Responders))
 	for _, responder := range s.Responders {
-		if err := ValidateQuestionBoundedText("responders.identity", responder.Identity, 1, questionIdentityMaxBytes); err != nil {
+		_, hasResponse := responses[responder.Identity]
+		if err := responder.validate(seenResponders, hasResponse); err != nil {
 			return err
 		}
-		if _, exists := seenResponders[responder.Identity]; exists {
-			return fmt.Errorf("responders contains duplicate identity; use a typed note or authoritative record pointer")
-		}
 		seenResponders[responder.Identity] = struct{}{}
-		_, hasResponse := responses[responder.Identity]
-		switch responder.Status {
-		case QuestionResponderPending:
-			if hasResponse {
-				return fmt.Errorf("responders pending responder has a response; use a typed note or authoritative record pointer")
-			}
-		case QuestionResponderCompleted:
-			if !hasResponse {
-				return fmt.Errorf("responders completed responder requires exactly one response; use a typed note or authoritative record pointer")
-			}
-		default:
-			return fmt.Errorf("responders.status must be pending or completed; use a typed note or authoritative record pointer")
-		}
 	}
 	for responder := range responses {
 		if _, exists := seenResponders[responder]; !exists {
 			return fmt.Errorf("responses has unknown responder; use a typed note or authoritative record pointer")
 		}
 	}
-	if s.CurrentResponder() == "" && len(s.Responses) != len(s.Responders) {
-		return fmt.Errorf("responders has no pending responder before all responders completed; use a typed note or authoritative record pointer")
+	return nil
+}
+
+func (r QuestionResponder) validate(seen map[string]struct{}, hasResponse bool) error {
+	if err := ValidateQuestionBoundedText("responders.identity", r.Identity, 1, questionIdentityMaxBytes); err != nil {
+		return err
 	}
-	return s.validateResolutionProvenance()
+	if _, exists := seen[r.Identity]; exists {
+		return fmt.Errorf("responders contains duplicate identity; use a typed note or authoritative record pointer")
+	}
+	switch r.Status {
+	case QuestionResponderPending:
+		if hasResponse {
+			return fmt.Errorf("responders pending responder has a response; use a typed note or authoritative record pointer")
+		}
+	case QuestionResponderCompleted:
+		if !hasResponse {
+			return fmt.Errorf("responders completed responder requires exactly one response; use a typed note or authoritative record pointer")
+		}
+	default:
+		return fmt.Errorf("responders.status must be pending or completed; use a typed note or authoritative record pointer")
+	}
+	return nil
 }
 
 // validateResolutionProvenance makes QuestionState self-validating across its
@@ -182,28 +206,18 @@ func (s QuestionState) validateResolutionProvenance() error {
 // QuestionService's terminal-reason validation so the marker allowlist has a
 // single source of truth.
 func ValidateQuestionBoundedText(field, value string, minBytes, maxBytes int) error {
-	trimmed := strings.TrimSpace(value)
-	if trimmed != value {
+	switch envelopeguards.CheckBoundedText(value, minBytes, maxBytes) {
+	case envelopeguards.BoundedTextNotTrimmed:
 		return fmt.Errorf("%s must be trimmed; use a typed note or authoritative record pointer", field)
-	}
-	if !utf8.ValidString(value) {
+	case envelopeguards.BoundedTextInvalidUTF8:
 		return fmt.Errorf("%s must be valid UTF-8; use a typed note or authoritative record pointer", field)
-	}
-	if bytes := len(value); bytes < minBytes || bytes > maxBytes {
+	case envelopeguards.BoundedTextOutOfBounds:
 		return fmt.Errorf("%s must contain %d through %d UTF-8 bytes; use a typed note or authoritative record pointer", field, minBytes, maxBytes)
+	case envelopeguards.BoundedTextForbidden:
+		return fmt.Errorf("%s contains forbidden credential, rendered prompt, or transcript material; use a typed note or authoritative record pointer", field)
+	default:
+		return nil
 	}
-	for _, pattern := range questionCredentialLabelPatterns {
-		if pattern.MatchString(value) {
-			return fmt.Errorf("%s contains forbidden credential, rendered prompt, or transcript material; use a typed note or authoritative record pointer", field)
-		}
-	}
-	lower := strings.ToLower(value)
-	for _, marker := range []string{"api_key", "system prompt", "user prompt", "assistant:"} {
-		if strings.Contains(lower, marker) {
-			return fmt.Errorf("%s contains forbidden credential, rendered prompt, or transcript material; use a typed note or authoritative record pointer", field)
-		}
-	}
-	return nil
 }
 
 // DecodeQuestionState reads only the Question-owned field while retaining the

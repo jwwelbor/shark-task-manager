@@ -23,7 +23,7 @@ func (s *TaskService) refreshTaskAffectedAggregates(ctx context.Context, tx *sql
 	if result.Transitioned && s.taskTransitionRegresses(result) {
 		kind = "regression"
 	}
-	rootTrigger := cascadeTrigger{triggerKey: root.Key, triggerKind: kind, triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: root.FeatureID}
+	rootTrigger := cascadeTrigger{triggerKey: root.Key, triggerKind: kind, triggerType: models.EntityTypeTask}
 	triggers := map[int64]cascadeTrigger{root.FeatureID: rootTrigger}
 	for _, change := range changes {
 		if change.FeatureID == root.FeatureID {
@@ -37,7 +37,7 @@ func (s *TaskService) refreshTaskAffectedAggregates(ctx context.Context, tx *sql
 		if change.Kind == models.TaskDependencyBlocked {
 			changeKind = "regression"
 		}
-		triggers[change.FeatureID] = cascadeTrigger{triggerKey: change.TaskKey, triggerKind: changeKind, triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: change.FeatureID}
+		triggers[change.FeatureID] = cascadeTrigger{triggerKey: change.TaskKey, triggerKind: changeKind, triggerType: models.EntityTypeTask}
 	}
 	ids := make([]int64, 0, len(triggers))
 	for id := range triggers {
@@ -83,7 +83,7 @@ func selectTaskEpicTrigger(current cascadeTrigger, selected bool, feature taskFe
 	if selected || !feature.reopened {
 		return current, selected
 	}
-	return cascadeTrigger{triggerKey: feature.key, triggerKind: "regression", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.epicID}, true
+	return cascadeTrigger{triggerKey: feature.key, triggerKind: "regression", triggerType: models.EntityTypeFeature}, true
 }
 
 type taskFeatureRefresh struct {
@@ -111,7 +111,7 @@ func (c *AggregateMutationCoordinator) refreshOneDependencyFeature(ctx context.C
 	}
 	result.changed = beforeStatus != after.Status
 	wf := coordinator.workflowSvc.ForLevel(workflow.LevelFeature)
-	result.reopened = result.changed && wf.IsTerminalStatus(string(beforeStatus)) && !wf.IsTerminalStatus(string(after.Status))
+	result.reopened = result.changed && isWorkflowTerminalRegression(wf, string(beforeStatus), string(after.Status))
 	return result, nil
 }
 
@@ -130,26 +130,6 @@ func (c *AggregateMutationCoordinator) refreshDependencyEpic(ctx context.Context
 		return false, fmt.Errorf("reload affected epic %d: %w", epicID, err)
 	}
 	return beforeStatus != after.Status, nil
-}
-
-func (s *TaskService) refreshLegacyTaskDependents(ctx context.Context, root *models.Task, changes []models.TaskDependencyChange) {
-	seen := map[int64]bool{}
-	if root != nil {
-		seen[root.FeatureID] = true
-	}
-	for _, change := range changes {
-		if seen[change.FeatureID] {
-			continue
-		}
-		seen[change.FeatureID] = true
-		s.recalculateFeatureProgress(ctx, change.FeatureID)
-		if change.Kind == models.TaskDependencyBlocked && s.cascadeEnabled() {
-			cascadeParentReopens(ctx, s.cascadeDepsBundle(), cascadeTrigger{
-				triggerKey: change.TaskKey, triggerKind: "regression", triggerType: models.EntityTypeTask,
-				startLeg: cascadeLegFeature, featureID: change.FeatureID,
-			})
-		}
-	}
 }
 
 func (s *TaskService) indexTaskDependencyChanges(ctx context.Context, rootID int64, changes []models.TaskDependencyChange, aggregates []taskAggregateIndexChange) {

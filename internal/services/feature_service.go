@@ -108,12 +108,6 @@ type FeatureService struct {
 
 	// sizeCfg is optional — nil disables size enforcement on create.
 	sizeCfg SizeEnforcementConfig
-
-	// Cascade reopen dependencies (all optional; cascade fires only when all are non-nil).
-	cascadeDB          txBeginner
-	cascadeEpicRepo    CascadeEpicRepo
-	cascadeHistQuerier ParentReopenHistoryQuerier
-	cascadeHistTx      EntityHistoryTxRecorder
 }
 
 // NewFeatureService creates a new FeatureService.
@@ -207,39 +201,6 @@ func (s *FeatureService) SetAggregateMutationCoordinator(coordinator *AggregateM
 // accepts nil Size silently.
 func (s *FeatureService) SetSizeEnforcement(cfg SizeEnforcementConfig) {
 	s.sizeCfg = cfg
-}
-
-// SetCascadeDeps wires the optional cascade reopen dependencies for FeatureService.
-// All four parameters must be non-nil for the cascade to fire; any nil value
-// disables the cascade silently (graceful degradation per AC-T5).
-// Note: FeatureService does not need a CascadeFeatureRepo because the cascade from
-// a feature transition starts directly at the epic leg.
-func (s *FeatureService) SetCascadeDeps(db txBeginner, er CascadeEpicRepo, hq ParentReopenHistoryQuerier, ht EntityHistoryTxRecorder) {
-	s.cascadeDB = db
-	s.cascadeEpicRepo = er
-	s.cascadeHistQuerier = hq
-	s.cascadeHistTx = ht
-}
-
-// cascadeEnabled returns true iff all four cascade dependencies are non-nil.
-func (s *FeatureService) cascadeEnabled() bool {
-	return s.cascadeDB != nil && s.cascadeEpicRepo != nil && s.cascadeHistQuerier != nil && s.cascadeHistTx != nil
-}
-
-// cascadeDepsBundle packages the cascade dependencies into the cascadeDeps struct.
-// The featureCascadeReadAdapter satisfies CascadeFeatureRepo for the feature+epic path
-// (cascadeLegFeature), which still needs to look up the feature to get feature.EpicID.
-// For the epic-only path (cascadeLegEpic + epicID != 0), the cascade skips featureRepo
-// entirely, so the adapter is never called — it exists only to satisfy the interface.
-func (s *FeatureService) cascadeDepsBundle() cascadeDeps {
-	return cascadeDeps{
-		db:             s.cascadeDB,
-		featureRepo:    &featureCascadeReadAdapter{repo: s.repo},
-		epicRepo:       s.cascadeEpicRepo,
-		historyQuerier: s.cascadeHistQuerier,
-		historyTx:      s.cascadeHistTx,
-		workflowSvc:    &workflowProviderAdapter{svc: s.entitySvc.GetWorkflowService()},
-	}
 }
 
 // SetWritableDocRepo sets the writable document repository on the service.

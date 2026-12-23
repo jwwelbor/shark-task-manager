@@ -13,41 +13,14 @@ func TestDisplayEntityTypeName(t *testing.T) {
 		entityType string
 		want       string
 	}{
-		{
-			name:       "TC-DEN-001: bug maps to Bug",
-			entityType: "bug",
-			want:       "Bug",
-		},
-		{
-			name:       "TC-DEN-002: change maps to Change Card (with space)",
-			entityType: "change",
-			want:       "Change Card",
-		},
-		{
-			name:       "TC-DEN-003: epic maps to Epic (existing behavior)",
-			entityType: "epic",
-			want:       "Epic",
-		},
-		{
-			name:       "TC-DEN-004: feature maps to Feature (existing behavior)",
-			entityType: "feature",
-			want:       "Feature",
-		},
-		{
-			name:       "TC-DEN-005: task maps to Task (existing behavior)",
-			entityType: "task",
-			want:       "Task",
-		},
-		{
-			name:       "TC-DEN-006: empty string handled gracefully",
-			entityType: "",
-			want:       "",
-		},
-		{
-			name:       "TC-DEN-007: unknown type uses capitalize fallback",
-			entityType: "idea",
-			want:       "Idea",
-		},
+		{name: "TC-DEN-001: bug maps to Bug", entityType: "bug", want: "Bug"},
+		{name: "TC-DEN-002: change maps to Change Card (with space)", entityType: "change", want: "Change Card"},
+		{name: "TC-DEN-002b: change_card maps to Change Card (with space)", entityType: "change_card", want: "Change Card"},
+		{name: "TC-DEN-003: epic maps to Epic (existing behavior)", entityType: "epic", want: "Epic"},
+		{name: "TC-DEN-004: feature maps to Feature (existing behavior)", entityType: "feature", want: "Feature"},
+		{name: "TC-DEN-005: task maps to Task (existing behavior)", entityType: "task", want: "Task"},
+		{name: "TC-DEN-006: empty string handled gracefully", entityType: "", want: ""},
+		{name: "TC-DEN-007: unknown type uses capitalize fallback", entityType: "idea", want: "Idea"},
 	}
 
 	for _, tt := range tests {

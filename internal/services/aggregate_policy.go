@@ -19,12 +19,16 @@ func calculateFeatureProgressInfo(key string, breakdown map[models.TaskStatus]in
 	totalTasks := 0
 	completedTasks := 0
 	for status, count := range breakdown {
-		statusCounts[string(status)] = count
-		if taskWorkflow.GetStatusMetadata(string(status)).ExcludeFromProgress {
+		canonical := string(status)
+		if taskWorkflow != nil && taskWorkflow.GetWorkflow() != nil {
+			canonical = taskWorkflow.NormalizeStatus(canonical)
+		}
+		statusCounts[canonical] += count
+		if taskWorkflow.GetStatusMetadata(canonical).ExcludeFromProgress {
 			continue
 		}
 		totalTasks += count
-		if taskWorkflow.IsTerminalStatus(string(status)) {
+		if taskWorkflow.IsTerminalStatus(canonical) {
 			completedTasks += count
 		}
 	}
@@ -54,22 +58,34 @@ func deriveFeatureProgressStatus(feature *models.Feature, progressInfo *FeatureP
 	}
 
 	featureWorkflow := workflowSvc.ForLevel(workflow.LevelFeature)
+	isCompletion, err := featureWorkflow.IsCompletionTerminalStatus(string(feature.Status))
+	if err != nil {
+		return "", err
+	}
 	if progressInfo.WeightedProgress >= 100.0 {
-		if featureWorkflow.IsTerminalStatus(string(feature.Status)) && feature.Status != models.FeatureStatusCompleted {
-			return feature.Status, nil
-		}
-		if !featureWorkflow.HasOrchestratorAction(string(feature.Status), config.ActionCascade) {
-			return feature.Status, nil
-		}
-		if nextStatus, ok := featureWorkflow.GetSingleNextStatus(string(feature.Status)); ok {
-			return models.FeatureStatus(nextStatus), nil
-		}
-		return feature.Status, nil
+		return deriveCompletedFeatureStatus(feature, featureWorkflow, isCompletion), nil
 	}
 
-	if feature.Status != models.FeatureStatusCompleted {
+	if !isCompletion {
 		return feature.Status, nil
 	}
+	return resolveFeatureReopenStatus(featureWorkflow)
+}
+
+func deriveCompletedFeatureStatus(feature *models.Feature, featureWorkflow *workflow.Service, isCompletion bool) models.FeatureStatus {
+	if isWorkflowTerminalNormalized(featureWorkflow, string(feature.Status)) && !isCompletion {
+		return feature.Status
+	}
+	if !featureWorkflow.HasOrchestratorAction(string(feature.Status), config.ActionCascade) {
+		return feature.Status
+	}
+	if nextStatus, ok := featureWorkflow.GetSingleNextStatus(string(feature.Status)); ok {
+		return models.FeatureStatus(nextStatus)
+	}
+	return feature.Status
+}
+
+func resolveFeatureReopenStatus(featureWorkflow *workflow.Service) (models.FeatureStatus, error) {
 	reopenStatus, err := featureWorkflow.PrimaryAggregationStatus()
 	if err == nil {
 		return models.FeatureStatus(reopenStatus), nil

@@ -3,10 +3,12 @@ package services
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 // ResumeEpicRepository defines the epic repository interface needed by ResumeService.
@@ -124,6 +126,7 @@ type ResumeService struct {
 	noteRepo    ResumeEntityNoteRepository
 	sessionRepo ResumeWorkSessionRepository
 	registry    *EntityRegistry
+	workflowSvc *workflow.Service
 }
 
 // NewResumeService creates a new ResumeService with injected dependencies.
@@ -143,6 +146,18 @@ func NewResumeService(epicRepo ResumeEpicRepository, featureRepo ResumeFeatureRe
 // SetSessionRepo sets the optional work session repository for task resume support.
 func (s *ResumeService) SetSessionRepo(repo ResumeWorkSessionRepository) {
 	s.sessionRepo = repo
+}
+
+// SetWorkflowService configures the workflow service used for status checks.
+func (s *ResumeService) SetWorkflowService(wf *workflow.Service) {
+	s.workflowSvc = wf
+}
+
+func (s *ResumeService) taskWorkflow() *workflow.Service {
+	if s.workflowSvc != nil {
+		return s.workflowSvc.ForLevel(workflow.LevelTask)
+	}
+	return workflow.NewServiceFromMultiLevel(nil).ForLevel(workflow.LevelTask)
 }
 
 // GetBugResume aggregates all context needed to resume work on a bug.
@@ -208,60 +223,62 @@ func (s *ResumeService) GetEpicResume(ctx context.Context, epicKey string) (*Epi
 		return nil, fmt.Errorf("epic not found: %s: %w", epicKey, err)
 	}
 
-	resumeCtx := &EpicResumeContext{
-		Epic: epic,
+	resumeCtx := &EpicResumeContext{Epic: epic}
+	if contextJSON, ctxErr := s.epicRepo.GetContextData(ctx, epic.ID); ctxErr == nil {
+		resumeCtx.ContextData = parseOptionalResumeContext(contextJSON)
 	}
-
-	// Get context data
-	contextJSON, err := s.epicRepo.GetContextData(ctx, epic.ID)
-	if err == nil && contextJSON != nil && *contextJSON != "" && *contextJSON != "{}" {
-		contextData, parseErr := models.FromJSON(*contextJSON)
-		if parseErr == nil {
-			resumeCtx.ContextData = contextData
-		}
-	}
-
-	// Get notes
-	notes, err := s.noteRepo.GetByEntity(ctx, models.EntityTypeEpic, epic.ID)
-	if err == nil {
+	if notes, noteErr := s.noteRepo.GetByEntity(ctx, models.EntityTypeEpic, epic.ID); noteErr == nil {
 		resumeCtx.Notes = notes
 	}
-
-	// Get features with summaries
-	features, err := s.featureRepo.ListByEpic(ctx, epic.ID)
-	if err == nil {
-		summaries := make([]*FeatureSummary, 0, len(features))
-		for _, f := range features {
-			tasks, taskErr := s.taskRepo.ListByFeature(ctx, f.ID)
-			taskCount := 0
-			if taskErr == nil {
-				taskCount = len(tasks)
-			}
-			summaries = append(summaries, &FeatureSummary{
-				Key:       f.Key,
-				Title:     f.Title,
-				Status:    string(f.Status),
-				TaskCount: taskCount,
-				Progress:  f.ProgressPct,
-			})
-		}
-		resumeCtx.Features = summaries
+	resumeCtx.Features = s.buildEpicFeatureSummaries(ctx, epic.ID)
+	if allTasks, taskErr := s.taskRepo.ListByEpic(ctx, epicKey); taskErr == nil {
+		resumeCtx.TaskSummary = buildTaskRollup(allTasks)
 	}
-
-	// Build task rollup across all features
-	allTasks, err := s.taskRepo.ListByEpic(ctx, epicKey)
-	if err == nil {
-		rollup := &TaskRollup{
-			Total:    len(allTasks),
-			ByStatus: make(map[string]int),
-		}
-		for _, t := range allTasks {
-			rollup.ByStatus[string(t.Status)]++
-		}
-		resumeCtx.TaskSummary = rollup
-	}
-
 	return resumeCtx, nil
+}
+
+func parseOptionalResumeContext(contextJSON *string) *models.ContextData {
+	if contextJSON == nil || *contextJSON == "" || *contextJSON == "{}" {
+		return nil
+	}
+	contextData, err := models.FromJSON(*contextJSON)
+	if err != nil {
+		return nil
+	}
+	return contextData
+}
+
+func (s *ResumeService) buildEpicFeatureSummaries(ctx context.Context, epicID int64) []*FeatureSummary {
+	features, err := s.featureRepo.ListByEpic(ctx, epicID)
+	if err != nil {
+		return nil
+	}
+	summaries := make([]*FeatureSummary, 0, len(features))
+	for _, f := range features {
+		taskCount := 0
+		if tasks, taskErr := s.taskRepo.ListByFeature(ctx, f.ID); taskErr == nil {
+			taskCount = len(tasks)
+		}
+		summaries = append(summaries, &FeatureSummary{
+			Key:       f.Key,
+			Title:     f.Title,
+			Status:    string(f.Status),
+			TaskCount: taskCount,
+			Progress:  f.ProgressPct,
+		})
+	}
+	return summaries
+}
+
+func buildTaskRollup(tasks []*models.Task) *TaskRollup {
+	rollup := &TaskRollup{
+		Total:    len(tasks),
+		ByStatus: make(map[string]int),
+	}
+	for _, t := range tasks {
+		rollup.ByStatus[string(t.Status)]++
+	}
+	return rollup
 }
 
 // GetFeatureResume aggregates all context needed to resume work on a feature.
@@ -322,73 +339,76 @@ func (s *ResumeService) GetTaskResume(ctx context.Context, taskKey string) (*Tas
 	}
 
 	resumeCtx := &TaskResumeContext{
-		Task: task,
+		Task:         task,
+		ContextData:  parseOptionalResumeContext(task.ContextData),
+		Dependencies: parseTaskDependencies(task.DependsOn),
 	}
-
-	// Parse context data from task field
-	if task.ContextData != nil && *task.ContextData != "" && *task.ContextData != "{}" {
-		contextData, parseErr := models.FromJSON(*task.ContextData)
-		if parseErr == nil {
-			resumeCtx.ContextData = contextData
-		}
-	}
-
-	// Get notes
-	notes, err := s.noteRepo.GetByEntity(ctx, models.EntityTypeTask, task.ID)
-	if err == nil {
+	if notes, noteErr := s.noteRepo.GetByEntity(ctx, models.EntityTypeTask, task.ID); noteErr == nil {
 		resumeCtx.Notes = notes
 	}
-
-	// Get work sessions and statistics (optional - degrade gracefully if sessionRepo is nil)
-	if s.sessionRepo != nil {
-		sessions, sessErr := s.sessionRepo.GetByTaskID(ctx, task.ID)
-		if sessErr == nil {
-			resumeCtx.WorkSessions = sessions
-		}
-
-		stats, statsErr := s.sessionRepo.GetSessionStatsByTaskID(ctx, task.ID)
-		if statsErr == nil {
-			resumeCtx.SessionStats = stats
-		}
-
-		activeSession, activeErr := s.sessionRepo.GetActiveSessionByTaskID(ctx, task.ID)
-		if activeErr == nil && activeSession != nil {
-			resumeCtx.ActiveSession = activeSession
-		}
+	s.populateTaskSessions(ctx, task.ID, resumeCtx)
+	if s.shouldIncludeCompletionMeta(task.Status) {
+		resumeCtx.CompletionMeta = buildTaskCompletionMeta(task)
 	}
-
-	// Parse dependencies from task field
-	if task.DependsOn != nil && *task.DependsOn != "" {
-		deps := strings.Split(strings.Trim(*task.DependsOn, "[]"), ",")
-		parsed := make([]string, 0, len(deps))
-		for _, dep := range deps {
-			dep = strings.Trim(strings.Trim(dep, "\""), " ")
-			if dep != "" {
-				parsed = append(parsed, dep)
-			}
-		}
-		resumeCtx.Dependencies = parsed
-	}
-
-	// Build completion metadata if task is completed or ready for review
-	if task.Status == models.TaskStatus("completed") || task.Status == models.TaskStatus("ready_for_review") {
-		completionMeta := &models.CompletionMetadata{
-			CompletedBy:      task.CompletedBy,
-			CompletionNotes:  task.CompletionNotes,
-			TestsPassed:      task.TestsPassed,
-			TimeSpentMinutes: task.TimeSpentMinutes,
-		}
-		if task.VerificationStatus != nil {
-			completionMeta.VerificationStatus = *task.VerificationStatus
-		}
-		if task.FilesChanged != nil && *task.FilesChanged != "" {
-			if parseErr := completionMeta.FromJSON(*task.FilesChanged); parseErr == nil {
-				resumeCtx.CompletionMeta = completionMeta
-			}
-		} else {
-			resumeCtx.CompletionMeta = completionMeta
-		}
-	}
-
 	return resumeCtx, nil
+}
+
+func (s *ResumeService) populateTaskSessions(ctx context.Context, taskID int64, resumeCtx *TaskResumeContext) {
+	if s.sessionRepo == nil {
+		return
+	}
+	if sessions, err := s.sessionRepo.GetByTaskID(ctx, taskID); err == nil {
+		resumeCtx.WorkSessions = sessions
+	}
+	if stats, err := s.sessionRepo.GetSessionStatsByTaskID(ctx, taskID); err == nil {
+		resumeCtx.SessionStats = stats
+	}
+	if activeSession, err := s.sessionRepo.GetActiveSessionByTaskID(ctx, taskID); err == nil && activeSession != nil {
+		resumeCtx.ActiveSession = activeSession
+	}
+}
+
+func parseTaskDependencies(dependsOn *string) []string {
+	if dependsOn == nil || *dependsOn == "" {
+		return nil
+	}
+	deps := strings.Split(strings.Trim(*dependsOn, "[]"), ",")
+	parsed := make([]string, 0, len(deps))
+	for _, dep := range deps {
+		if cleaned := strings.Trim(strings.Trim(dep, "\""), " "); cleaned != "" {
+			parsed = append(parsed, cleaned)
+		}
+	}
+	return parsed
+}
+
+func (s *ResumeService) shouldIncludeCompletionMeta(status models.TaskStatus) bool {
+	taskWf := s.taskWorkflow()
+	isComp, err := taskWf.IsCompletionTerminalStatus(string(status))
+	if err == nil && isComp {
+		return true
+	}
+	if err != nil && !isNoCandidateError(err) {
+		slog.Warn("resume: failed to resolve task completion terminal", "status", status, "error", err)
+	}
+	phase := taskWf.GetStatusMetadata(taskWf.NormalizeStatus(string(status))).Phase
+	return strings.EqualFold(phase, "review")
+}
+
+func buildTaskCompletionMeta(task *models.Task) *models.CompletionMetadata {
+	completionMeta := &models.CompletionMetadata{
+		CompletedBy:      task.CompletedBy,
+		CompletionNotes:  task.CompletionNotes,
+		TestsPassed:      task.TestsPassed,
+		TimeSpentMinutes: task.TimeSpentMinutes,
+	}
+	if task.VerificationStatus != nil {
+		completionMeta.VerificationStatus = *task.VerificationStatus
+	}
+	if task.FilesChanged != nil && *task.FilesChanged != "" {
+		if err := completionMeta.FromJSON(*task.FilesChanged); err != nil {
+			return nil
+		}
+	}
+	return completionMeta
 }

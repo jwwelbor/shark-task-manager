@@ -121,7 +121,7 @@ func newTestCreator(
 		NewValidator(epicRepo, featureRepo, taskRepo),
 		templates.NewRenderer(templates.NewLoader("")),
 		taskRepo,
-		repository.NewTaskHistoryRepository(db),
+		repository.NewEntityHistoryRepository(db),
 		epicRepo,
 		featureRepo,
 		tempDir,

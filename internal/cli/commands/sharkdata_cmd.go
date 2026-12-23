@@ -2,7 +2,7 @@
 //
 // This file wires the shark-data lifecycle commands (install-shark-data /
 // upgrade / validate-data) into the cobra command tree under `shark admin`.
-// The actual logic lives in internal/sharkdata/embed.go; these handlers are
+// The actual logic lives in internal/sharkdata/; these handlers are
 // thin adapters.
 //
 // Spec: F3/E6-E9 of E02 (Shark 2.0 — Single-Artifact Consolidation).
@@ -380,38 +380,51 @@ func runSharkValidate(cmd *cobra.Command, _ []string) error {
 	}
 
 	if cli.GlobalConfig.JSON {
-		issues := make([]map[string]interface{}, 0, len(report.Issues))
-		for _, issue := range report.Issues {
-			issues = append(issues, map[string]interface{}{
-				"level":   issue.Level,
-				"path":    issue.Path,
-				"message": issue.Message,
-			})
+		if err := outputSharkValidateJSON(report); err != nil {
+			return err
 		}
-		return cli.OutputJSON(map[string]interface{}{
-			"path":   report.Path,
-			"issues": issues,
-			"ok":     !report.HasErrors(),
-		})
-	} else {
-		if len(report.Issues) == 0 {
-			fmt.Printf("shark-data/ at %s validated successfully (0 issues)\n", report.Path)
-		} else {
-			fmt.Printf("shark-data/ at %s — %d issue(s):\n", report.Path, len(report.Issues))
-			for _, issue := range report.Issues {
-				path := issue.Path
-				if path == "" {
-					path = "<tree>"
-				}
-				fmt.Printf("  [%s] %s: %s\n", issue.Level, path, issue.Message)
-			}
+		if report.HasErrors() {
+			return cli.NewSilentExitError(1, fmt.Errorf("validation found %d error(s)", countErrors(report)))
 		}
+		return nil
 	}
 
+	printSharkValidateText(report)
 	if report.HasErrors() {
-		return fmt.Errorf("exit code 1: validation found %d error(s)", countErrors(report))
+		return cli.NewExitError(1, fmt.Errorf("validation found %d error(s)", countErrors(report)))
 	}
 	return nil
+}
+
+func outputSharkValidateJSON(report *sharkdata.ValidationReport) error {
+	issues := make([]map[string]interface{}, 0, len(report.Issues))
+	for _, issue := range report.Issues {
+		issues = append(issues, map[string]interface{}{
+			"level":   issue.Level,
+			"path":    issue.Path,
+			"message": issue.Message,
+		})
+	}
+	return cli.OutputJSON(map[string]interface{}{
+		"path":   report.Path,
+		"issues": issues,
+		"ok":     !report.HasErrors(),
+	})
+}
+
+func printSharkValidateText(report *sharkdata.ValidationReport) {
+	if len(report.Issues) == 0 {
+		fmt.Printf("shark-data/ at %s validated successfully (0 issues)\n", report.Path)
+		return
+	}
+	fmt.Printf("shark-data/ at %s — %d issue(s):\n", report.Path, len(report.Issues))
+	for _, issue := range report.Issues {
+		p := issue.Path
+		if p == "" {
+			p = "<tree>"
+		}
+		fmt.Printf("  [%s] %s: %s\n", issue.Level, p, issue.Message)
+	}
 }
 
 func countErrors(r *sharkdata.ValidationReport) int {

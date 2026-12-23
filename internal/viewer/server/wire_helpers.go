@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	viewerapi "github.com/jwwelbor/shark-task-manager/internal/api/viewer"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	claimrepo "github.com/jwwelbor/shark-task-manager/internal/repository/claim"
@@ -23,9 +24,11 @@ import (
 // wireDeps bundles the shared repositories and infrastructure services that
 // the individual service constructors in WireServices depend on.
 type wireDeps struct {
-	db          *repository.DB
-	projectRoot string
-	workflowSvc *workflow.Service
+	db            *repository.DB
+	projectRoot   string
+	cfg           *config.Config
+	authTokenPath string
+	workflowSvc   *workflow.Service
 
 	taskRepo     *repository.TaskRepository
 	questionRepo *repository.QuestionRepository
@@ -33,7 +36,6 @@ type wireDeps struct {
 	epicRepo     *repository.EpicRepository
 	techDebtRepo *techdebtrepo.TechDebtRepository
 	noteRepo     *repository.EntityNoteRepository
-	historyRepo  *repository.TaskHistoryRepository //nolint:staticcheck // Deprecated: will migrate to EntityHistoryRepository
 
 	creatorSvc     *taskcreation.Creator
 	entitySvc      *services.EntityService
@@ -52,8 +54,8 @@ type wireDeps struct {
 
 // newWireDeps constructs the workflow service, repositories and shared
 // infrastructure (entity service, registry, history, tags, search).
-func newWireDeps(db *repository.DB, projectRoot string) *wireDeps {
-	d := &wireDeps{db: db, projectRoot: projectRoot}
+func newWireDeps(db *repository.DB, projectRoot string, cfg *config.Config, authTokenPath string) *wireDeps {
+	d := &wireDeps{db: db, projectRoot: projectRoot, cfg: cfg, authTokenPath: authTokenPath}
 	// Step 1: Initialize workflow service (shared dependency)
 	d.workflowSvc = workflow.NewService(projectRoot)
 	d.initRepositories()
@@ -71,7 +73,7 @@ func (d *wireDeps) initRepositories() {
 	d.epicRepo = repository.NewEpicRepository(d.db)
 	d.techDebtRepo = techdebtrepo.NewTechDebtRepository(d.db)
 	d.noteRepo = repository.NewEntityNoteRepository(d.db)
-	d.historyRepo = repository.NewTaskHistoryRepository(d.db) //nolint:staticcheck // Deprecated: will migrate to EntityHistoryRepository
+	d.entityHistoryRepo = repository.NewEntityHistoryRepository(d.db)
 }
 
 // initCreator constructs the taskcreation.Creator for task file creation.
@@ -79,7 +81,7 @@ func (d *wireDeps) initCreator() {
 	keygen := taskcreation.NewKeyGenerator(d.taskRepo, d.featureRepo)
 	validator := taskcreation.NewValidator(d.epicRepo, d.featureRepo, d.taskRepo)
 	renderer := templates.NewRenderer(templates.NewLoader("")) // use embedded templates
-	d.creatorSvc = taskcreation.NewCreator(d.db, keygen, validator, renderer, d.taskRepo, d.historyRepo, d.epicRepo, d.featureRepo, d.projectRoot, d.workflowSvc)
+	d.creatorSvc = taskcreation.NewCreator(d.db, keygen, validator, renderer, d.taskRepo, d.entityHistoryRepo, d.epicRepo, d.featureRepo, d.projectRoot, d.workflowSvc)
 }
 
 // initEntityCore constructs EntityService and EntityRegistry (shared infrastructure).
@@ -104,11 +106,14 @@ func (d *wireDeps) initEntityCore() {
 // fallback disables enforcement if config load fails), the search repository
 // and the aggregate mutation coordinator.
 func (d *wireDeps) initHistoryTagsSearch() {
-	d.entityHistoryRepo = repository.NewEntityHistoryRepository(d.db)
 	d.entitySvc.SetHistoryRepo(d.entityHistoryRepo)
-	d.entitySvc.SetAdvanceGuard(loadAdvanceGuardConfig(d.projectRoot), repository.NewAdvanceGuardRepository(d.db))
+	var advGuard config.AdvanceGuardConfig
+	if d.cfg != nil {
+		advGuard = d.cfg.GetAdvanceGuard()
+	}
+	d.entitySvc.SetAdvanceGuard(advGuard, repository.NewAdvanceGuardRepository(d.db))
 
-	tagEnforcementCfg := loadTagEnforcementConfig(d.projectRoot)
+	tagEnforcementCfg := tagEnforcementFromConfig(d.cfg)
 	d.tagSvc = services.NewTagService(
 		tagrepo.NewTagRepository(d.db),
 		tagrepo.NewEntityTagRepository(d.db),
@@ -127,7 +132,7 @@ func (d *wireDeps) wireTaskAndQuestion(c *ServiceContainer) {
 	}
 	questionService.SetHistoryRepo(d.entityHistoryRepo)
 	questionService.SetSearchIndexer(d.searchRepo)
-	questionService.SetClaimReader(services.NewClaimService(claimrepo.NewRepository(d.db), loadClaimTTL(d.projectRoot)))
+	questionService.SetClaimReader(services.NewClaimService(claimrepo.NewRepository(d.db), claimTTLFromConfig(d.cfg)))
 	questionService.SetFocusedReadDependencies(entityrel.NewEntityRelationshipRepository(d.db), d.registry)
 	questionService.SetEntityTransitioner(d.entitySvc, d.registry.MustGetRepository(models.EntityTypeQuestion))
 	questionService.SetProjectRoot(d.projectRoot)
@@ -139,8 +144,8 @@ func (d *wireDeps) wireTaskAndQuestion(c *ServiceContainer) {
 	c.QuestionService = questionService
 }
 
-// wireFeature constructs FeatureService and cross-wires it with TaskService
-// (auto-reopen behavior and cascade reopen dependencies).
+// wireFeature constructs FeatureService and attaches its repositories and
+// aggregate mutation coordinator.
 func (d *wireDeps) wireFeature(c *ServiceContainer) {
 	featureService := services.NewFeatureService(
 		d.featureRepo, d.entitySvc,
@@ -151,13 +156,6 @@ func (d *wireDeps) wireFeature(c *ServiceContainer) {
 	featureService.SetTagService(d.tagSvc)
 	featureService.SetSearchIndexer(d.searchRepo)
 	featureService.SetAggregateMutationCoordinator(d.aggregateCoordinator)
-
-	// Wire FeatureService into TaskService for auto-reopen behavior
-	c.TaskService.SetFeatureService(featureService)
-
-	// Wire cascade reopen dependencies
-	c.TaskService.SetCascadeDeps(d.db, d.featureRepo, d.epicRepo, d.entityHistoryRepo, d.entityHistoryRepo)
-	featureService.SetCascadeDeps(d.db, d.epicRepo, d.entityHistoryRepo, d.entityHistoryRepo)
 	c.FeatureService = featureService
 }
 
@@ -222,6 +220,7 @@ func (d *wireDeps) wireNoteContextResume(c *ServiceContainer) {
 	if err != nil {
 		panic(fmt.Sprintf("failed to create ResumeService: %v", err))
 	}
+	resumeService.SetWorkflowService(d.workflowSvc)
 	c.NoteService = noteService
 	c.ContextService = contextService
 	c.ResumeService = resumeService
@@ -238,6 +237,7 @@ func (d *wireDeps) wireViewer(c *ServiceContainer) {
 	sprintRepo := sprintrepo.NewSprintRepository(d.db)
 	sprintAnalyticsRepo := sprintrepo.NewSprintAnalyticsRepository(d.db)
 	sprintSvc := services.NewSprintService(sprintRepo, d.workflowSvc, sprintRepo, sprintRepo, nil, d.db)
+	sprintSvc.SetExternalTaskLookupRepo(d.taskRepo)
 	sprintAnalyticsSvc := services.NewSprintAnalyticsService(&sprintAnalyticsAdapter{repo: sprintAnalyticsRepo}, sprintRepo)
 	sprintAnalyticsSvc.SetWorkflow(d.workflowSvc)
 
@@ -286,9 +286,12 @@ func (d *wireDeps) newViewerService(sprintSvc *services.SprintService, sprintAna
 	viewerService.WithDocByEntityRepo(entitydoc.NewEntityDocumentRepository(d.db))
 	viewerService.WithSprintService(sprintSvc)
 	viewerService.WithSprintAnalyticsService(sprintAnalyticsSvc)
-	viewerService.WithBrowsableFolders(loadBrowsableFoldersConfig(d.projectRoot))
-	authTokenFile := loadAuthTokenFileConfig(d.projectRoot)
-	viewerService.WithAuthTokenFile(authTokenFile)
+	var folders []config.BrowsableFolder
+	if d.cfg != nil {
+		folders = d.cfg.GetBrowsableFolders()
+	}
+	viewerService.WithBrowsableFolders(folders)
+	viewerService.WithAuthTokenFile(d.authTokenPath)
 	// Wire tag service for decoration and filtering (REQ-F-015, T-E28-F06-002).
 	viewerService.WithTagService(d.tagSvc)
 	return viewerService
@@ -298,6 +301,6 @@ func (d *wireDeps) newViewerService(sprintSvc *services.SprintService, sprintAna
 // SearchService with TagService wired for the tag post-filter (REQ-F-011,
 // spec §2.8.3).
 func (d *wireDeps) wireEditAndSearch(c *ServiceContainer) {
-	c.EditSvc = services.NewEditService(d.projectRoot).WithAuthTokenFile(loadAuthTokenFileConfig(d.projectRoot))
+	c.EditSvc = services.NewEditService(d.projectRoot).WithAuthTokenFile(d.authTokenPath)
 	c.SearchService = services.NewSearchService(d.searchRepo, d.tagSvc)
 }

@@ -44,7 +44,7 @@ func (s *runInvocation) prepare(ctx context.Context) (paused bool, err error) {
 	}
 	w.actionSvc = narrowActionServiceForEntity(w.actionSvcRoot, s.entityType)
 	w.blocker = cli.GetQuestionBlocker()
-	w.childrenSvc = cli.GetCascadeService()
+	w.childrenSvc = cli.GetPlanHierarchyService()
 	w.workflowSvc = cli.GetWorkflowService()
 	w.dispatchers = defaultDispatchers()
 	return s.preflightAndClaim(ctx)

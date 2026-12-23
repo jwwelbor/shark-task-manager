@@ -428,3 +428,26 @@ func TestDecode_NoKickbackReasonBoundedWhenPresent(t *testing.T) {
 		t.Fatalf("expected oversized no_kickback_reason to be rejected")
 	}
 }
+
+func TestValidateRole_SelfTargetNormalizationTechDebtAndIdea(t *testing.T) {
+	cases := []struct {
+		name     string
+		mainKey  string
+		kickback string
+	}{
+		{name: "tech_debt lowercase alias", mainKey: "TD-001", kickback: "td-001"},
+		{name: "idea lowercase alias", mainKey: "I-2026-01-01-01", kickback: "i-2026-01-01-01"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := &GateResult{
+				SchemaVersion: SchemaVersion1,
+				Summary:       "rework required",
+				Kickbacks:     []Kickback{{EntityKey: tc.kickback, Reason: "self-target"}},
+			}
+			if err := ValidateRole(RoleKickbackRework, res, tc.mainKey); err == nil {
+				t.Fatalf("expected self-target kickback %q for main entity %q to be rejected", tc.kickback, tc.mainKey)
+			}
+		})
+	}
+}

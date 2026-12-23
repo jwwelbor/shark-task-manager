@@ -22,8 +22,6 @@ type LoadConfigOptions struct {
 // When loading configPath fails, it falls back to defaultDir if
 // opts.FallbackOnLoadError is true; otherwise it returns the wrapped load error.
 func LoadDatabaseConfig(configPath, defaultDir string, opts LoadConfigOptions) (db.DatabaseConfig, error) {
-	configDir := filepath.Dir(configPath)
-
 	mgr := config.NewManager(configPath)
 	cfg, err := mgr.Load()
 	if err != nil {
@@ -33,6 +31,15 @@ func LoadDatabaseConfig(configPath, defaultDir string, opts LoadConfigOptions) (
 		return db.DatabaseConfig{}, fmt.Errorf("failed to load config: %w", err)
 	}
 
+	return ParseDatabaseConfig(cfg, configPath)
+}
+
+// ParseDatabaseConfig extracts db.DatabaseConfig from an already-loaded
+// *config.Config without re-reading configPath from disk. When cfg is nil,
+// cfg.RawData is nil, or the "database" key is absent, it returns a local
+// SQLite default rooted at filepath.Dir(configPath).
+func ParseDatabaseConfig(cfg *config.Config, configPath string) (db.DatabaseConfig, error) {
+	configDir := filepath.Dir(configPath)
 	if cfg == nil || cfg.RawData == nil {
 		return defaultLocalConfig(configDir), nil
 	}

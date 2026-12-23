@@ -155,14 +155,16 @@ func findTransition(transitions []services.TransitionInfoWithAction, status stri
 // rejectTransition reports a target that is not a valid transition.
 func rejectTransition(info *services.NextStatusInfo, targetStatus string) error {
 	cli.Error(fmt.Sprintf("Invalid transition: '%s' -> '%s'", info.CurrentStatus, targetStatus))
-	fmt.Println()
-	fmt.Println("Valid transitions from current status:")
-	for _, t := range info.AvailableTransitions {
-		fmt.Printf("  - %s\n", t.TargetStatus)
+	if !cli.GlobalConfig.JSON {
+		fmt.Println()
+		fmt.Println("Valid transitions from current status:")
+		for _, t := range info.AvailableTransitions {
+			fmt.Printf("  - %s\n", t.TargetStatus)
+		}
+		fmt.Println()
+		fmt.Println("Use --force to bypass workflow validation")
 	}
-	fmt.Println()
-	fmt.Println("Use --force to bypass workflow validation")
-	return fmt.Errorf("invalid transition")
+	return cli.NewSilentExitError(1, fmt.Errorf("invalid transition"))
 }
 
 // printTransitionSummary prints the human result of setting a status.

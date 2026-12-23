@@ -52,7 +52,7 @@ type creatorCommitRepositories struct {
 	epic    *repository.EpicRepository
 	feature *repository.FeatureRepository
 	task    *repository.TaskRepository
-	history *repository.TaskHistoryRepository
+	history *repository.EntityHistoryRepository
 }
 
 // B114: transaction compensation must only remove documents this invocation wrote.
@@ -162,7 +162,7 @@ func newCreatorCommitRepositories(t *testing.T, ctx context.Context) creatorComm
 	repos.epic = repository.NewEpicRepository(repos.db)
 	repos.feature = repository.NewFeatureRepository(repos.db)
 	repos.task = repository.NewTaskRepository(repos.db)
-	repos.history = repository.NewTaskHistoryRepository(repos.db)
+	repos.history = repository.NewEntityHistoryRepository(repos.db)
 	seedCreatorCommitEntities(t, ctx, repos)
 	createCreatorCommitFailureTables(t, ctx, raw)
 	return repos

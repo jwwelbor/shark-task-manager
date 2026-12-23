@@ -23,6 +23,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/api"
 	"github.com/jwwelbor/shark-task-manager/internal/api/viewer"
 	"github.com/jwwelbor/shark-task-manager/internal/dbinit"
+	"github.com/jwwelbor/shark-task-manager/internal/projectroot"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	viewerassets "github.com/jwwelbor/shark-task-manager/internal/viewer"
 
@@ -83,7 +84,7 @@ type Options struct {
 //  1. If opts.DB is nil:  call dbinit.Init to obtain *repository.DB.
 //  2. Bind listener (opts.Listener if provided, else opts.Addr / "127.0.0.1:8080").
 //  3. Generate a 32-byte per-session CSRF token and derive allowed origins from the bound port.
-//  4. Call WireServices(db, projectRoot) to build the service graph.
+//  4. Call WireServicesWithConfig(db, projectRoot) to build the service graph.
 //  5. Build http.ServeMux: SPA at GET / (with CSRF meta + security headers), vendored JS, health,
 //     and /api/v1/* wrapped in WithAPISecurity.
 //  6. Wrap otelhttp.NewHandler(mux) in outermost WithHostAllowlist(boundPort).
@@ -100,44 +101,51 @@ func StartServer(ctx context.Context, opts Options) error {
 		defer repoDB.Close()
 	}
 
-	projectRoot := opts.ProjectRoot
-	if projectRoot == "" {
-		projectRoot = "."
-	}
-
 	ln, ownsListener, err := listenOrDefault(opts)
 	if err != nil {
 		return err
 	}
-	closeOwnedListener := func() {
+	srv, err := buildStartHTTPServer(repoDB, ln, resolveStartProjectRoot(opts.ProjectRoot))
+	if err != nil {
 		if ownsListener {
-			// Best-effort close on startup failure; return the primary error.
 			_ = ln.Close()
 		}
-	}
-	boundPort, err := listenerPort(ln)
-	if err != nil {
-		closeOwnedListener()
 		return err
 	}
-	sessionToken, err := generateSessionToken()
-	if err != nil {
-		closeOwnedListener()
-		return err
-	}
-
-	mux, err := buildMux(repoDB, WireServices(repoDB, projectRoot), boundPort, sessionToken)
-	if err != nil {
-		closeOwnedListener()
-		return err
-	}
-
-	srv := newHTTPServer(mux, boundPort)
 	if opts.Ready != nil {
 		close(opts.Ready)
 	}
-
 	return serveUntilDone(ctx, srv, ln)
+}
+
+func resolveStartProjectRoot(configured string) string {
+	if configured != "" {
+		return configured
+	}
+	if root, _ := projectroot.FindProjectRoot(); root != "" {
+		return root
+	}
+	return "."
+}
+
+func buildStartHTTPServer(repoDB *repository.DB, ln net.Listener, projectRoot string) (*http.Server, error) {
+	boundPort, err := listenerPort(ln)
+	if err != nil {
+		return nil, err
+	}
+	sessionToken, err := generateSessionToken()
+	if err != nil {
+		return nil, err
+	}
+	servicesContainer, err := WireServicesWithConfig(repoDB, projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	mux, err := buildMux(repoDB, servicesContainer, boundPort, sessionToken)
+	if err != nil {
+		return nil, err
+	}
+	return newHTTPServer(mux, boundPort), nil
 }
 
 func newHTTPServer(mux http.Handler, boundPort string) *http.Server {

@@ -44,7 +44,11 @@ func (s *DisplayService) ResolveEpicAction(ctx context.Context, epic *models.Epi
 		if dir == "" {
 			dir = "."
 		}
-		(&epicBaseCommit{history: s.deps.HistoryRepo, git: execGit, dir: dir}).applyPlaceholder(ctx, epic, placeholders)
+		var epicWf *workflow.Service
+		if s.workflowSvc != nil {
+			epicWf = s.workflowSvc.ForLevel(workflow.LevelEpic)
+		}
+		(&epicBaseCommit{history: s.deps.HistoryRepo, git: execGit, dir: dir, epicWf: epicWf}).applyPlaceholder(ctx, epic, placeholders)
 	}
 
 	// Display context (shark get): entity is already in this status, so show RESUME CONTEXT preamble.

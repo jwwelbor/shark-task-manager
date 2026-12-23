@@ -175,7 +175,6 @@ type TaskService struct {
 	sessionRepo          WorkSessionRepository
 	epicRepo             AnalyticsEpicRepository
 	featureRepo          AnalyticsFeatureRepository
-	featureService       *FeatureService               // optional: triggers progress recalc on status change
 	aggregateCoordinator *AggregateMutationCoordinator // optional: owns transactional parent aggregate maintenance
 	enrichRepo           config.TemplateEnrichmentRepository
 	docSvc               *EntityDocumentService // shared document operations; built by SetWritableDocRepo
@@ -188,13 +187,6 @@ type TaskService struct {
 	// When set, CreateTask requires input.Size when EntityTypeTask is listed
 	// in cfg.SizeRequiredFor(). Mirrors tag enforcement.
 	sizeCfg SizeEnforcementConfig
-
-	// Cascade reopen dependencies (all optional; cascade fires only when all are non-nil).
-	cascadeDB          txBeginner
-	cascadeFeatureRepo CascadeFeatureRepo
-	cascadeEpicRepo    CascadeEpicRepo
-	cascadeHistQuerier ParentReopenHistoryQuerier
-	cascadeHistTx      EntityHistoryTxRecorder
 
 	// Sub-services for delegating extracted functionality.
 	// When non-nil, method calls are delegated to the sub-service instead of
@@ -259,6 +251,9 @@ func (s *TaskService) SetEnrichRepo(enrichRepo config.TemplateEnrichmentReposito
 // When set, calls to ListTasks, GetTasksByStatus, GetTasksByAgent, GetBlockedTasks,
 // SearchByFile, and GetTaskDisplayData are delegated to the sub-service.
 func (s *TaskService) SetQueryService(svc *TaskQueryService) {
+	if svc != nil && s.entitySvc != nil {
+		svc.SetWorkflowService(s.entitySvc.GetWorkflowService())
+	}
 	s.queryService = svc
 }
 
@@ -288,6 +283,9 @@ func (s *TaskService) getTracer() trace.Tracer {
 func (s *TaskService) getOrInitQueryService() *TaskQueryService {
 	if s.queryService == nil {
 		s.queryService = NewTaskQueryService(s.repo)
+		if s.entitySvc != nil {
+			s.queryService.SetWorkflowService(s.entitySvc.GetWorkflowService())
+		}
 	}
 	return s.queryService
 }
@@ -355,14 +353,9 @@ func (s *TaskService) SetSizeEnforcement(cfg SizeEnforcementConfig) {
 	s.sizeCfg = cfg
 }
 
-// SetFeatureService sets the feature service for write-through progress recalculation.
-// When set, every status-mutating operation on a task triggers a progress recalculation
-// on the parent feature. This is non-fatal: logs a warning on error.
-// This is used by CLI global accessors to wire the optional feature service
-// after initial construction via NewTaskService.
-func (s *TaskService) SetFeatureService(featureService *FeatureService) {
-	s.featureService = featureService
-}
+// SetFeatureService is retained as a compatibility no-op. Parent aggregate
+// maintenance is owned exclusively by SetAggregateMutationCoordinator.
+func (s *TaskService) SetFeatureService(_ *FeatureService) {}
 
 // SetAggregateMutationCoordinator wires the transactional aggregate-maintenance
 // seam for progress-affecting task writes. The creator hook runs inside the
@@ -375,7 +368,7 @@ func (s *TaskService) SetAggregateMutationCoordinator(coordinator *AggregateMuta
 				return nil
 			}
 			return coordinator.RefreshFeatureAndEpic(ctx, tx, task.FeatureID, cascadeTrigger{
-				triggerKey: task.Key, triggerKind: "creation", triggerType: models.EntityTypeTask, startLeg: cascadeLegFeature, featureID: task.FeatureID,
+				triggerKey: task.Key, triggerKind: "creation", triggerType: models.EntityTypeTask,
 			})
 		})
 	}

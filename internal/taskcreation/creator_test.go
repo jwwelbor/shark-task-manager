@@ -100,7 +100,7 @@ func TestCreator_CreateTask_PersistsDependencyRelationship(t *testing.T) {
 	epicRepo := repository.NewEpicRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	taskRepo := repository.NewTaskRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E96", Title: "Dependency test"}, Status: models.EpicStatusDraft, Priority: models.PriorityMedium}
 	require.NoError(t, epicRepo.Create(ctx, epic))
 	featurePath := "docs/plan/E96-dependency/E96-F01/feature.md"
@@ -143,7 +143,7 @@ func TestCreator_CreateTask_CustomKeyPropagatesLookupError(t *testing.T) {
 	epicRepo := repository.NewEpicRepository(db)
 	featureRepo := repository.NewFeatureRepository(db)
 	taskRepo := repository.NewTaskRepository(db)
-	historyRepo := repository.NewTaskHistoryRepository(db)
+	historyRepo := repository.NewEntityHistoryRepository(db)
 	epic := &models.Epic{BaseEntity: models.BaseEntity{Key: "E97", Title: "Lookup error epic"}, Status: models.EpicStatusDraft, Priority: models.PriorityMedium}
 	require.NoError(t, epicRepo.Create(ctx, epic))
 	feature := &models.Feature{BaseEntity: models.BaseEntity{Key: "E97-F01", Title: "Lookup error feature"}, EpicID: epic.ID, Status: models.FeatureStatusDraft}

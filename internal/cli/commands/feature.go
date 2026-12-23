@@ -3,8 +3,8 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
@@ -174,32 +174,30 @@ func init() {
 
 // runFeatureList lists features with optional epic and status filtering.
 func runFeatureList(cmd *cobra.Command, args []string) error {
+	if featureSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	epicFilter, statusFilter, sortBy, showAll, tagFilter, err := parseFeatureListFlags(cmd, args)
 	if err != nil {
-		cli.Error(fmt.Sprintf("Error: %v", err))
-		os.Exit(1)
+		return silentCLIError(1, fmt.Sprintf("Error: %v", err), err)
 	}
 
 	featuresWithTaskCount, statusBreakdownBatch, err := fetchFeaturesWithTaskCount(ctx, epicFilter, statusFilter, showAll, tagFilter)
 	if err != nil {
-		return handleEntityServiceError(cmd, cli.GetTagService(), err, models.EntityTypeFeature, "")
+		var exitErr *cli.ExitError
+		if errors.As(err, &exitErr) {
+			return err
+		}
+		return handleEntityServiceError(cmd, resolveTagService(nil), err, models.EntityTypeFeature, "")
 	}
 
 	if len(featuresWithTaskCount) == 0 {
-		if cli.GlobalConfig.JSON {
-			return cli.OutputJSON(map[string]interface{}{"results": []interface{}{}, "count": 0})
-		}
-		message := "No features found"
-		if epicFilter != "" {
-			message = fmt.Sprintf("No features found for epic %s", epicFilter)
-		} else if statusFilter != "" {
-			message = fmt.Sprintf("No features found with status %s", statusFilter)
-		}
-		cli.Info(message)
-		return nil
+		return outputEmptyFeatureList(epicFilter, statusFilter)
 	}
 
 	// Acquire the task workflow once at the production boundary. Feature-list
@@ -216,6 +214,20 @@ func runFeatureList(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+func outputEmptyFeatureList(epicFilter, statusFilter string) error {
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(map[string]interface{}{"results": []interface{}{}, "count": 0})
+	}
+	message := "No features found"
+	if epicFilter != "" {
+		message = fmt.Sprintf("No features found for epic %s", epicFilter)
+	} else if statusFilter != "" {
+		message = fmt.Sprintf("No features found with status %s", statusFilter)
+	}
+	cli.Info(message)
+	return nil
+}
+
 // featureListTaskWorkflow returns the one canonical workflow used by every
 // feature-list progress consumer. Keeping acquisition at the command boundary
 // makes the configured-or-embedded fallback explicit and injects the same
@@ -226,16 +238,20 @@ func featureListTaskWorkflow() *config.WorkflowConfig {
 
 // runFeatureGet displays detailed information about a feature.
 func runFeatureGet(cmd *cobra.Command, args []string) error {
+	if featureSvcOverride == nil {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
+	featureSvc := getFeatureCommandService()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	featureKey := args[0]
 	// Use GetFeatureWithTags for tag enrichment (REQ-F-014, REQ-F-015).
-	featureSvc := cli.GetFeatureService()
 	feature, tags, err := featureSvc.GetFeatureWithTags(ctx, featureKey)
 	if err != nil {
-		handleServiceError(err, "feature", featureKey)
-		return nil
+		return handleServiceError(err, "feature", featureKey)
 	}
 
 	// REQ-F-015: JSON always has a "tags" key, never null.
@@ -252,8 +268,7 @@ func runFeatureGet(cmd *cobra.Command, args []string) error {
 
 	data, err := buildFeatureGetData(ctx, feature)
 	if err != nil {
-		handleServiceError(err, "feature", featureKey)
-		return nil
+		return handleServiceError(err, "feature", featureKey)
 	}
 
 	orchestratorAction := displaySvc.ResolveFeatureAction(ctx, feature)
@@ -323,8 +338,7 @@ func renderFeatureGetPlanning(ctx context.Context, feature *models.Feature, tags
 
 	info, err := displaySvc.GetFeatureDisplayInfo(ctx, featureKey)
 	if err != nil {
-		cli.Error(fmt.Sprintf("Error: Failed to get feature display info: %v", err))
-		os.Exit(2)
+		return silentCLIError(2, fmt.Sprintf("Error: Failed to get feature display info: %v", err), err)
 	}
 	info.ResolvedPath = resolveFeaturePath(ctx, feature)
 	if cli.GlobalConfig.JSON {

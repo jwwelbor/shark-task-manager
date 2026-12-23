@@ -9,6 +9,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,12 +44,21 @@ func twoAggregationFeatureConfig(primaryTagged bool) string {
 	}`, primary)
 }
 
-// --- Site #1: TaskService.legacyMaybeReopenParentFeature -------------------
+type stubReopenAggregateRepo struct {
+	AggregateMutationRepository
+	found bool
+}
+
+func (r stubReopenAggregateRepo) GetLastNonTerminalStatusTx(context.Context, *sql.Tx, models.EntityType, int64, []string) (string, bool, error) {
+	return "", r.found, nil
+}
+
+// --- Sites #1/#2/#3: AggregateMutationCoordinator.resolveReopenTargetTx ----
 
 // A workflow with no aggregation statuses must fall back to the initial
 // status, matching the other reopen paths, instead of skipping the reopen and
 // leaving the parent terminal.
-func TestLegacyMaybeReopenParentFeature_NoAggregationStatuses_FallsBackToInitial(t *testing.T) {
+func TestResolveReopenTargetTx_NoAggregationStatuses_FallsBackToInitial(t *testing.T) {
 	ctx := context.Background()
 
 	// Legacy feature workflow with a terminal "completed" and no _aggregation_.
@@ -71,64 +81,30 @@ func TestLegacyMaybeReopenParentFeature_NoAggregationStatuses_FallsBackToInitial
 			}
 		}
 	}`)
-
-	repo := &mockFeatureRepo{
-		getByKeyFn: func(ctx context.Context, key string) (*models.Feature, error) {
-			return &models.Feature{
-				BaseEntity: models.BaseEntity{ID: 7, Key: "E01-F01"},
-				Status:     models.FeatureStatusCompleted,
-			}, nil
-		},
-		updateFn: func(ctx context.Context, feature *models.Feature) error {
-			if feature.Status != models.FeatureStatus("draft") {
-				t.Errorf("expected fallback reopen to initial status %q, got %q", "draft", feature.Status)
-			}
-			return nil
-		},
-	}
-	entitySvc := NewEntityService(wfSvc)
-	featureSvc := NewFeatureService(repo, entitySvc, featureRepoAsEntityRepo(repo), nil, nil)
-
-	taskSvc := NewTaskService(&MockTaskRepository{}, entitySvc, nil)
-	taskSvc.SetFeatureService(featureSvc)
-
-	// Must not panic and must reopen to the initial status.
-	taskSvc.legacyMaybeReopenParentFeature(ctx, "E01-F01", "T-E01-F01-001")
+	coordinator := NewAggregateMutationCoordinator(stubReopenAggregateRepo{}, wfSvc)
+	status, fallbackKind, err := coordinator.resolveReopenTargetTx(ctx, nil, models.EntityTypeFeature, 7, wfSvc.ForLevel(workflow.LevelFeature))
+	require.NoError(t, err)
+	assert.Equal(t, "initial", fallbackKind)
+	assert.Equal(t, "draft", status)
 }
 
-// --- Sites #2/#3: reopen target picks the designated aggregation status ----
-
-func TestResolveReopenTarget_PicksPrimaryTaggedAggregation(t *testing.T) {
+func TestResolveReopenTargetTx_PicksPrimaryTaggedAggregation(t *testing.T) {
 	ctx := context.Background()
-
-	histQuerier := &mockParentReopenHistoryQuerier{
-		GetLastNonTerminalStatusFunc: func(_ context.Context, _ models.EntityType, _ int64, _ []string) (string, bool, error) {
-			return "", false, nil // no history: force the aggregation fallback
-		},
-	}
-
 	wfSvc := newFeatureProgressWorkflowService(t, twoAggregationFeatureConfig(true))
-	levelWf := (&workflowProviderAdapter{svc: wfSvc}).ForLevel("feature")
+	coordinator := NewAggregateMutationCoordinator(stubReopenAggregateRepo{}, wfSvc)
 
-	status, fallbackKind, err := resolveReopenTarget(ctx, histQuerier, models.EntityTypeFeature, 42, levelWf)
+	status, fallbackKind, err := coordinator.resolveReopenTargetTx(ctx, nil, models.EntityTypeFeature, 42, wfSvc.ForLevel(workflow.LevelFeature))
 	require.NoError(t, err)
 	assert.Equal(t, "aggregation", fallbackKind)
 	assert.Equal(t, "reopen", status, "must pick the primary-tagged step, not the alphabetical first")
 }
 
-func TestResolveReopenTarget_AmbiguousAggregation_Errors(t *testing.T) {
+func TestResolveReopenTargetTx_AmbiguousAggregation_Errors(t *testing.T) {
 	ctx := context.Background()
-
-	histQuerier := &mockParentReopenHistoryQuerier{
-		GetLastNonTerminalStatusFunc: func(_ context.Context, _ models.EntityType, _ int64, _ []string) (string, bool, error) {
-			return "", false, nil
-		},
-	}
-
 	wfSvc := newFeatureProgressWorkflowService(t, twoAggregationFeatureConfig(false))
-	levelWf := (&workflowProviderAdapter{svc: wfSvc}).ForLevel("feature")
+	coordinator := NewAggregateMutationCoordinator(stubReopenAggregateRepo{}, wfSvc)
 
-	_, _, err := resolveReopenTarget(ctx, histQuerier, models.EntityTypeFeature, 42, levelWf)
+	_, _, err := coordinator.resolveReopenTargetTx(ctx, nil, models.EntityTypeFeature, 42, wfSvc.ForLevel(workflow.LevelFeature))
 	require.Error(t, err, "ambiguous aggregation designation must surface, never resolve to an arbitrary pick")
 	assert.Contains(t, err.Error(), "primary: true")
 }
@@ -173,19 +149,7 @@ func TestFeatureProgress_AmbiguousAggregation_ErrorsWithoutStatusChange(t *testi
 
 // --- Sites #4/#5: sprint lifecycle statuses --------------------------------
 
-// twoExecutionSprintWorkflow writes a sprint workflow in which every sprint
-// lifecycle selection (execution phase, review phase, terminal) has TWO
-// candidates whose alphabetical order contradicts semantic order, into a temp
-// project root, and returns a workflow.Service for it. With primaryTagged,
-// the semantically right candidate of each pair carries primary: true.
-func twoExecutionSprintWorkflow(t *testing.T, primaryTagged bool) *workflow.Service {
-	t.Helper()
-
-	primary := ""
-	if primaryTagged {
-		primary = "\n    primary: true"
-	}
-	sprintYAML := fmt.Sprintf(`version: "1.0"
+const twoExecutionSprintYAMLTemplate = `version: "1.0"
 start: planning
 steps:
   planning:
@@ -229,7 +193,21 @@ steps:
   closed_out:
     phase: done%[1]s
     terminal: true
-`, primary)
+`
+
+// twoExecutionSprintWorkflow writes a sprint workflow in which every sprint
+// lifecycle selection (execution phase, review phase, terminal) has TWO
+// candidates whose alphabetical order contradicts semantic order, into a temp
+// project root, and returns a workflow.Service for it. With primaryTagged,
+// the semantically right candidate of each pair carries primary: true.
+func twoExecutionSprintWorkflow(t *testing.T, primaryTagged bool) *workflow.Service {
+	t.Helper()
+
+	primary := ""
+	if primaryTagged {
+		primary = "\n    primary: true"
+	}
+	sprintYAML := fmt.Sprintf(twoExecutionSprintYAMLTemplate, primary)
 
 	projectRoot := t.TempDir()
 	workflowDir := filepath.Join(projectRoot, "shark-data", "workflow")

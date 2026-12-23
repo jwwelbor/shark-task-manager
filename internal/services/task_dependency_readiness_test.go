@@ -34,11 +34,10 @@ func TestTaskDependencyReadinessReadersAgreeOnStoredAliases(t *testing.T) {
 		t.Run(tc.status, func(t *testing.T) {
 			ctx := context.Background()
 			repo := readinessTaskRepo{status: models.TaskStatus(tc.status)}
-			cascade := NewCascadeService(repo, nil, nil, wf)
-			state, err := cascade.DescribeDispatchableChildren(ctx, "feature", "E01-F01")
+			hierarchy := NewPlanHierarchyService(readinessSnapshot{status: tc.status}, wf, nil, PlanHierarchyEdgeReaders{})
+			state, err := hierarchy.DescribeDispatchableChildren(ctx, "feature", "E01-F01")
 			require.NoError(t, err)
 			require.Equal(t, tc.ready, len(state.Children) == 1)
-			hierarchy := NewPlanHierarchyService(readinessSnapshot{status: tc.status}, wf, nil, PlanHierarchyEdgeReaders{})
 			planned, err := hierarchy.DescribeChildren(ctx, "feature", "E01-F01")
 			require.NoError(t, err)
 			require.Equal(t, tc.ready, len(planned.Children) == 1)

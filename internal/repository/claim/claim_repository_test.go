@@ -5,6 +5,7 @@ package claim_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -346,6 +347,24 @@ func TestClaim_ForceClaim(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Equal(t, "sess-2", got.SessionID)
+}
+
+func TestForceClaim_SuppressedInsertReturnsErrNoRows(t *testing.T) {
+	repo, db := setup(t)
+	ctx := context.Background()
+
+	_, err := db.ExecContext(ctx, `
+		CREATE TRIGGER suppress_force_claim_insert
+		BEFORE INSERT ON entity_claims
+		BEGIN
+			SELECT RAISE(IGNORE);
+		END
+	`)
+	require.NoError(t, err)
+
+	got, err := repo.ForceClaim(ctx, newClaim("E01-F01-099"))
+	require.Nil(t, got)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 func TestClaim_LegacyHeartbeatFormatConsistentAcrossTTLChecks(t *testing.T) {

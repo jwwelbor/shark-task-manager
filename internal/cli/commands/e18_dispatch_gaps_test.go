@@ -135,45 +135,58 @@ func TestParseScope_BugChangeDoNotMatchOtherTypes(t *testing.T) {
 // Dispatch parity: DetectEntityType (commands pkg) vs KeyService (keys pkg)
 // ---------------------------------------------------------------------------
 
+type detectParityCase struct {
+	input            string
+	wantCommandsType string // DetectEntityType output
+	wantKeysType     string // keys.EntityType string value
+}
+
+var detectEntityTypeParityCases = []detectParityCase{
+	{"B001", "bug", "bug"},
+	{"B42", "bug", "bug"},
+	{"B1000", "bug", "bug"},
+	{"C001", "change", "change"},
+	{"C15", "change", "change"},
+	{"CC001", "change", "change"},
+	{"CC-001", "change", "change"},
+	{"E07", "epic", "epic"},
+	{"E07-F01", "feature", "feature"},
+	{"E07-F01-001", "task", "task"},
+	{"T-E07-F01-001", "task", "task"},
+	{"TD-001", "tech_debt", "tech_debt"},
+	{"I-2026-01-01-01", "idea", "idea"},
+	{"S001", "sprint", "sprint"},
+	{"Q001", "question", "question"},
+	{"E07-2fa-login", "epic", "epic"},
+	{"F01-2fa", "feature", "feature"},
+	{"E07-F01-2fa", "feature", "feature"},
+	{"E07-F01-001-2fa", "task", "task"},
+	{"T-E07-F01-001-2fa", "task", "task"},
+	{"E07-", "unknown", "unknown"},
+	{"E07--foo", "unknown", "unknown"},
+	{"E07-foo-", "unknown", "unknown"},
+	{"E07-F01-001-", "unknown", "unknown"},
+	{"E07-F01-001-a--b", "unknown", "unknown"},
+	{"E07-foo_bar", "unknown", "unknown"},
+}
+
 // TestDetectEntityType_ParityWithKeyService verifies that the two detection
 // paths produce consistent results (F06-REQ-004 parity requirement).
 // Architecture dispatch points #18 (helpers.go) and #16 (keys/service.go).
 func TestDetectEntityType_ParityWithKeyService(t *testing.T) {
 	ks := keys.NewKeyService()
-
-	tests := []struct {
-		input            string
-		wantCommandsType string // DetectEntityType output
-		wantKeysType     string // keys.EntityType string value
-	}{
-		{"B001", "bug", "bug"},
-		{"B42", "bug", "bug"},
-		{"B1000", "bug", "bug"},
-		{"C001", "change", "change"},
-		{"C15", "change", "change"},
-		{"CC001", "change", "change"},
-		{"CC-001", "change", "change"},
-		{"E07", "epic", "epic"},
-		{"E07-F01", "feature", "feature"},
-		{"E07-F01-001", "task", "task"},
-		{"T-E07-F01-001", "task", "task"},
-	}
-
-	for _, tt := range tests {
+	for _, tt := range detectEntityTypeParityCases {
 		t.Run(tt.input, func(t *testing.T) {
 			gotCommands := DetectEntityType(tt.input)
 			if gotCommands != tt.wantCommandsType {
 				t.Errorf("commands.DetectEntityType(%q) = %q, want %q",
 					tt.input, gotCommands, tt.wantCommandsType)
 			}
-
 			gotKeys := string(ks.DetectEntityType(tt.input))
 			if gotKeys != tt.wantKeysType {
 				t.Errorf("keys.KeyService.DetectEntityType(%q) = %q, want %q",
 					tt.input, gotKeys, tt.wantKeysType)
 			}
-
-			// Parity check: both paths must agree
 			if gotCommands != gotKeys {
 				t.Errorf("PARITY DIVERGENCE for %q: commands=%q, keys=%q",
 					tt.input, gotCommands, gotKeys)
@@ -380,57 +393,54 @@ func TestDispatchInventory_NAPointsVerified(t *testing.T) {
 // Full dispatch inventory status summary
 // ---------------------------------------------------------------------------
 
+type dispatchPointStatus struct {
+	point  string
+	file   string
+	status string // HANDLED, GAP, N/A
+	notes  string
+}
+
+var dispatchInventory = []dispatchPointStatus{
+	{"#1", "get.go runGet()", "HANDLED", "bug and change cases present"},
+	{"#2", "delete_dispatch.go dispatchDelete()", "HANDLED", "GAP-001 fixed: case \"change\" routes to runChangeCardDelete"},
+	{"#3", "update_dispatch.go dispatchUpdate()", "HANDLED", "bug and change cases present"},
+	{"#4", "status_group.go dispatchTransition()", "HANDLED", "GAP-002 fixed: case \"change\" uses getChangeCardService().TransitionStatus"},
+	{"#5", "status_group.go dispatchNextStatus()", "HANDLED", "GAP-003 fixed: case \"change\" uses getChangeCardService().GetNextStatus"},
+	{"#6", "context.go toModelEntityType()", "HANDLED", "change_card/change and bug cases present"},
+	{"#7", "render_common.go displayEntityTypeName()", "HANDLED", "bug and change cases present"},
+	{"#8", "errors.go NotFoundError()", "HANDLED", "bug and change cases present"},
+	{"#9", "validators.go validateEntityType()", "HANDLED", "delegates to keys package"},
+	{"#10", "note_service.go GetEntityDetails()", "HANDLED", "EntityTypeBug and EntityTypeChange cases"},
+	{"#11", "note_service.go GetNotes()", "HANDLED", "EntityTypeBug and EntityTypeChange cases"},
+	{"#12", "context_service.go", "HANDLED", "EntityTypeBug and EntityTypeChange cases"},
+	{"#13", "resume_service.go", "HANDLED", "GetBugResume and GetChangeResume implemented"},
+	{"#14", "models/entity_note.go EntityTypeBug", "HANDLED", "constant defined"},
+	{"#15", "models/entity_note.go EntityTypeChange", "HANDLED", "constant defined; ValidEntityTypes updated"},
+	{"#16", "keys/service.go EntityTypeBug/EntityTypeChange", "HANDLED", "constants and DetectEntityType"},
+	{"#17", "keys/validation.go IsBugKey/IsChangeKey", "HANDLED", "regex validators present"},
+	{"#18", "helpers.go DetectEntityType()", "HANDLED", "delegates to keys package"},
+	{"#19", "scope/interpreter.go ParseScope()", "HANDLED", "ScopeBug and ScopeChange cases"},
+	{"#20", "scope/interpreter.go parseGetArgsLogic()", "HANDLED", "IsBugKey and IsChangeKey checks"},
+	{"#21", "repository/search_repository.go bug UNION", "HANDLED", "bugs table in search SQL"},
+	{"#22", "repository/search_repository.go change UNION", "HANDLED", "change_cards table in search SQL"},
+	{"#23", "services_global.go GetBugService/GetChangeCardService", "HANDLED", "accessors present"},
+	{"#24", "render_common.go renderHeader()", "HANDLED", "uses displayEntityTypeName"},
+	{"#25", "view_service.go GetFilePath()", "HANDLED", "ScopeBug and ScopeChange cases"},
+	{"#26", "output.go FormatEntityType()", "HANDLED", "bug and change cases"},
+	{"#27", "output.go GetEntityColor()", "HANDLED", "bug and change cases"},
+	{"#28-30", "config.go filesystem patterns", "N/A", "bugs/changes not filesystem-discovered"},
+	{"#31", "list.go hierarchical list", "N/A", "bugs/changes are flat entities"},
+	{"#32", "notes_search.go", "N/A", "auto-handled via ValidEntityTypes"},
+	{"#33", "config/workflow_multilevel.go", "HANDLED", "bug and change cases present"},
+	{"#34-35", "patterns/ filesystem", "N/A", "not applicable"},
+	{"#36-37", "reporting/scan_report.go", "N/A", "not applicable"},
+}
+
 // TestDispatchInventory_FullStatus provides a summary of all 37 dispatch points.
 // This is the canonical record for T-E18-F06-006 acceptance criteria AC-01.
 func TestDispatchInventory_FullStatus(t *testing.T) {
-	type pointStatus struct {
-		point  string
-		file   string
-		status string // HANDLED, GAP, N/A
-		notes  string
-	}
-
-	inventory := []pointStatus{
-		{"#1", "get.go runGet()", "HANDLED", "bug and change cases present"},
-		{"#2", "delete_dispatch.go dispatchDelete()", "HANDLED", "GAP-001 fixed: case \"change\" routes to runChangeCardDelete"},
-		{"#3", "update_dispatch.go dispatchUpdate()", "HANDLED", "bug and change cases present"},
-		{"#4", "status_group.go dispatchTransition()", "HANDLED", "GAP-002 fixed: case \"change\" uses getChangeCardService().TransitionStatus"},
-		{"#5", "status_group.go dispatchNextStatus()", "HANDLED", "GAP-003 fixed: case \"change\" uses getChangeCardService().GetNextStatus"},
-		{"#6", "context.go toModelEntityType()", "HANDLED", "change_card/change and bug cases present"},
-		{"#7", "render_common.go displayEntityTypeName()", "HANDLED", "bug and change cases present"},
-		{"#8", "errors.go NotFoundError()", "HANDLED", "bug and change cases present"},
-		{"#9", "validators.go validateEntityType()", "HANDLED", "delegates to keys package"},
-		{"#10", "note_service.go GetEntityDetails()", "HANDLED", "EntityTypeBug and EntityTypeChange cases"},
-		{"#11", "note_service.go GetNotes()", "HANDLED", "EntityTypeBug and EntityTypeChange cases"},
-		{"#12", "context_service.go", "HANDLED", "EntityTypeBug and EntityTypeChange cases"},
-		{"#13", "resume_service.go", "HANDLED", "GetBugResume and GetChangeResume implemented"},
-		{"#14", "models/entity_note.go EntityTypeBug", "HANDLED", "constant defined"},
-		{"#15", "models/entity_note.go EntityTypeChange", "HANDLED", "constant defined; ValidEntityTypes updated"},
-		{"#16", "keys/service.go EntityTypeBug/EntityTypeChange", "HANDLED", "constants and DetectEntityType"},
-		{"#17", "keys/validation.go IsBugKey/IsChangeKey", "HANDLED", "regex validators present"},
-		{"#18", "helpers.go DetectEntityType()", "HANDLED", "delegates to keys package"},
-		{"#19", "scope/interpreter.go ParseScope()", "HANDLED", "ScopeBug and ScopeChange cases"},
-		{"#20", "scope/interpreter.go parseGetArgsLogic()", "HANDLED", "IsBugKey and IsChangeKey checks"},
-		{"#21", "repository/search_repository.go bug UNION", "HANDLED", "bugs table in search SQL"},
-		{"#22", "repository/search_repository.go change UNION", "HANDLED", "change_cards table in search SQL"},
-		{"#23", "services_global.go GetBugService/GetChangeCardService", "HANDLED", "accessors present"},
-		{"#24", "render_common.go renderHeader()", "HANDLED", "uses displayEntityTypeName"},
-		{"#25", "view_service.go GetFilePath()", "HANDLED", "ScopeBug and ScopeChange cases"},
-		{"#26", "output.go FormatEntityType()", "HANDLED", "bug and change cases"},
-		{"#27", "output.go GetEntityColor()", "HANDLED", "bug and change cases"},
-		{"#28-30", "config.go filesystem patterns", "N/A", "bugs/changes not filesystem-discovered"},
-		{"#31", "list.go hierarchical list", "N/A", "bugs/changes are flat entities"},
-		{"#32", "notes_search.go", "N/A", "auto-handled via ValidEntityTypes"},
-		{"#33", "config/workflow_multilevel.go", "HANDLED", "bug and change cases present"},
-		{"#34-35", "patterns/ filesystem", "N/A", "not applicable"},
-		{"#36-37", "reporting/scan_report.go", "N/A", "not applicable"},
-	}
-
-	handled := 0
-	gaps := 0
-	na := 0
-
-	for _, p := range inventory {
+	handled, gaps, na := 0, 0, 0
+	for _, p := range dispatchInventory {
 		switch p.status {
 		case "HANDLED":
 			handled++
@@ -441,17 +451,11 @@ func TestDispatchInventory_FullStatus(t *testing.T) {
 			na++
 		}
 	}
-
 	t.Logf("Dispatch inventory summary: %d HANDLED, %d GAPs, %d N/A (total %d points checked)",
-		handled, gaps, na, len(inventory))
-
+		handled, gaps, na, len(dispatchInventory))
 	if gaps > 0 {
 		t.Errorf("UNEXPECTED GAPS: %d dispatch gaps remain — all 4 gaps were fixed in T-E18-F06-007", gaps)
 	}
-
-	// All 4 previously documented gaps (GAP-001 through GAP-004) were fixed in
-	// T-E18-F06-007. The inventory now shows 0 GAPs and this test will FAIL if
-	// any item is marked GAP, catching regressions.
 }
 
 // ---------------------------------------------------------------------------

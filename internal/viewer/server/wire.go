@@ -2,14 +2,14 @@ package server
 
 import (
 	"context"
-	"encoding/json"
-	"os"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	viewerapi "github.com/jwwelbor/shark-task-manager/internal/api/viewer"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/dbinit"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/bug"
@@ -22,11 +22,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 )
 
-func applyTemplateConfig(projectRoot string) {
-	configPath := filepath.Join(projectRoot, ".sharkconfig.json")
-	mgr := config.NewManager(configPath)
-	cfg, _ := mgr.Load()
-
+func applyTemplateConfigFromConfig(cfg *config.Config, configPath string) {
 	templateDir := ""
 	sharkDataPath := config.DefaultSharkDataPath
 	if cfg != nil {
@@ -44,33 +40,31 @@ func applyTemplateConfig(projectRoot string) {
 	templates.ResetOrchestratorEngine()
 }
 
-// loadTagEnforcementConfig reads .sharkconfig.json from projectRoot and
-// returns a services.TagEnforcementConfig. If the file is missing or fails
-// to parse, an empty fallback is returned so wiring never fails at startup.
-func loadTagEnforcementConfig(projectRoot string) services.TagEnforcementConfig {
-	configPath := filepath.Join(projectRoot, ".sharkconfig.json")
-	mgr := config.NewManager(configPath)
-	cfg, err := mgr.Load()
-	if err != nil || cfg == nil {
+func tagEnforcementFromConfig(cfg *config.Config) services.TagEnforcementConfig {
+	if cfg == nil {
 		return services.EmptyTagEnforcementConfig{}
 	}
 	return cfg
 }
 
-// loadClaimTTLSeconds returns the project's configured lease TTL, or nil to
-// preserve ClaimService's environment/default fallback when configuration is
-// unavailable.
-func loadClaimTTL(projectRoot string) *time.Duration {
-	mgr := config.NewManager(filepath.Join(projectRoot, ".sharkconfig.json"))
-	cfg, err := mgr.Load()
-	if err != nil || cfg == nil {
-		return nil
-	}
-	if cfg.ClaimTTLSeconds == nil {
+func claimTTLFromConfig(cfg *config.Config) *time.Duration {
+	if cfg == nil || cfg.ClaimTTLSeconds == nil {
 		return nil
 	}
 	ttl := time.Duration(*cfg.ClaimTTLSeconds) * time.Second
 	return &ttl
+}
+
+// loadClaimTTL returns the project's configured lease TTL, or nil to preserve
+// ClaimService's environment/default fallback when configuration is unavailable.
+// Kept as a thin wrapper for existing tests in wire_test.go.
+func loadClaimTTL(projectRoot string) *time.Duration {
+	mgr := config.NewManager(filepath.Join(projectRoot, ".sharkconfig.json"))
+	cfg, err := mgr.Load()
+	if err != nil {
+		return nil
+	}
+	return claimTTLFromConfig(cfg)
 }
 
 // Compile-time interface satisfaction checks for adapters.
@@ -353,19 +347,44 @@ type ServiceContainer struct {
 	QuestionService *services.QuestionService
 }
 
-// WireServices constructs all services with their dependencies.
-// This is the dependency injection root for the HTTP API and the shark web CLI command.
-//
-// Parameters:
-//   - db: database connection (shared across all services)
-//   - projectRoot: path to project root for workflow config
-//
-// Returns:
-//   - *ServiceContainer: all services ready to inject into handlers
-func WireServices(db *repository.DB, projectRoot string) *ServiceContainer {
-	applyTemplateConfig(projectRoot)
+// WireServicesWithConfig loads projectRoot/.sharkconfig.json once via
+// config.Manager, parses the database section with dbinit.ParseDatabaseConfig,
+// and wires all services using that single loaded configuration.
+// Returns an error if .sharkconfig.json or its "database" section is invalid.
+func WireServicesWithConfig(db *repository.DB, projectRoot string) (*ServiceContainer, error) {
+	cfgPath := filepath.Join(projectRoot, ".sharkconfig.json")
+	cfg, err := config.NewManager(cfgPath).Load()
+	if err != nil {
+		return nil, fmt.Errorf("load project config %s: %w", cfgPath, err)
+	}
+	dbCfg, err := dbinit.ParseDatabaseConfig(cfg, cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	return wireServicesFromConfig(db, projectRoot, cfgPath, cfg, authTokenPathFromDBConfig(dbCfg.AuthTokenFile)), nil
+}
 
-	d := newWireDeps(db, projectRoot)
+// WireServices constructs all services with their dependencies.
+// Retained as a backward-compatible fallback wrapper for existing callers/tests.
+func WireServices(db *repository.DB, projectRoot string) *ServiceContainer {
+	if c, err := WireServicesWithConfig(db, projectRoot); err == nil {
+		return c
+	}
+	cfgPath := filepath.Join(projectRoot, ".sharkconfig.json")
+	return wireServicesFromConfig(db, projectRoot, cfgPath, nil, "")
+}
+
+func authTokenPathFromDBConfig(raw string) string {
+	// Match internal/db/auth.go:22: skip direct JWT values without pre-check TrimSpace.
+	if raw == "" || strings.HasPrefix(raw, "eyJ") {
+		return ""
+	}
+	return raw
+}
+
+func wireServicesFromConfig(db *repository.DB, projectRoot, cfgPath string, cfg *config.Config, authTokenPath string) *ServiceContainer {
+	applyTemplateConfigFromConfig(cfg, cfgPath)
+	d := newWireDeps(db, projectRoot, cfg, authTokenPath)
 	c := &ServiceContainer{TagService: d.tagSvc}
 	d.wireTaskAndQuestion(c)
 	d.wireFeature(c)
@@ -375,50 +394,4 @@ func WireServices(db *repository.DB, projectRoot string) *ServiceContainer {
 	d.wireViewer(c)
 	d.wireEditAndSearch(c)
 	return c
-}
-
-func loadAdvanceGuardConfig(projectRoot string) config.AdvanceGuardConfig {
-	cfgPath := filepath.Join(projectRoot, ".sharkconfig.json")
-	mgr := config.NewManager(cfgPath)
-	cfg, err := mgr.Load()
-	if err != nil || cfg == nil {
-		return config.AdvanceGuardConfig{}
-	}
-	return cfg.GetAdvanceGuard()
-}
-
-// loadBrowsableFoldersConfig returns dashboard navigation folders configured
-// for this project. Path safety remains the ViewerService's responsibility,
-// where each path is checked against the project root before exposure.
-func loadBrowsableFoldersConfig(projectRoot string) []config.BrowsableFolder {
-	cfgPath := filepath.Join(projectRoot, ".sharkconfig.json")
-	mgr := config.NewManager(cfgPath)
-	cfg, err := mgr.Load()
-	if err != nil || cfg == nil {
-		return nil
-	}
-	return cfg.GetBrowsableFolders()
-}
-
-// loadAuthTokenFileConfig returns the expanded database.auth_token_file path
-// from .sharkconfig.json so ViewerService and EditService can block it if it
-// resolves inside projectRoot. Empty values and direct JWT tokens are skipped.
-func loadAuthTokenFileConfig(projectRoot string) string {
-	data, err := os.ReadFile(filepath.Join(projectRoot, ".sharkconfig.json"))
-	if err != nil {
-		return ""
-	}
-	var raw struct {
-		Database *struct {
-			AuthTokenFile string `json:"auth_token_file"`
-		} `json:"database"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil || raw.Database == nil {
-		return ""
-	}
-	tokenFile := os.ExpandEnv(raw.Database.AuthTokenFile)
-	if strings.HasPrefix(strings.TrimSpace(tokenFile), "eyJ") {
-		return ""
-	}
-	return tokenFile
 }

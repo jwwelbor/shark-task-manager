@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -55,7 +54,7 @@ func (s *FeatureService) deleteFeatureWithAggregates(ctx context.Context, key st
 		return fmt.Errorf("failed to delete feature %s: %w", key, err)
 	}
 	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{
-		triggerKey: feature.Key, triggerKind: "deletion", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.EpicID,
+		triggerKey: feature.Key, triggerKind: "deletion", triggerType: models.EntityTypeFeature,
 	}); err != nil {
 		return fmt.Errorf("failed to maintain epic aggregate: %w", err)
 	}
@@ -313,35 +312,4 @@ func populateFeatureDisplayContext(result *FeatureDisplayData, feature *models.F
 			result.ContextData = cd
 		}
 	}
-}
-
-// ============================================================
-// featureCascadeReadAdapter — adapts FeatureRepository to CascadeFeatureRepo
-// ============================================================
-
-// featureCascadeReadAdapter wraps FeatureRepository and satisfies CascadeFeatureRepo.
-// When a FeatureService cascade starts at cascadeLegEpic, the cascade helper still
-// calls featureRepo.GetByID once to obtain feature.EpicID, but never calls
-// GetByIDTx or UpdateStatusTx on the feature itself (those are only reachable when
-// featureNeedsReopen is true, which requires startLeg == cascadeLegFeature).
-// The Tx stubs are therefore unreachable in practice; they exist only to satisfy the
-// CascadeFeatureRepo interface.
-type featureCascadeReadAdapter struct {
-	repo FeatureRepository
-}
-
-func (a *featureCascadeReadAdapter) GetByID(ctx context.Context, id int64) (*models.Feature, error) {
-	return a.repo.GetByID(ctx, id)
-}
-
-// GetByIDTx is unreachable for cascadeLegEpic triggers but is required by the
-// CascadeFeatureRepo interface. Delegates to the non-Tx variant.
-func (a *featureCascadeReadAdapter) GetByIDTx(ctx context.Context, _ *sql.Tx, id int64) (*models.Feature, error) {
-	return a.repo.GetByID(ctx, id)
-}
-
-// UpdateStatusTx is unreachable for cascadeLegEpic triggers but is required by the
-// CascadeFeatureRepo interface. Returns an error to make any accidental call visible.
-func (a *featureCascadeReadAdapter) UpdateStatusTx(_ context.Context, _ *sql.Tx, _ int64, _ string, _ *string, _ *string) error {
-	return fmt.Errorf("featureCascadeReadAdapter.UpdateStatusTx: unreachable for cascadeLegEpic triggers")
 }

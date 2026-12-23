@@ -7,14 +7,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
+	workflowconfig "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
-var featureCompletionCall = func(ctx context.Context, key string, force bool) (*services.FeatureCompleteResult, error) {
+// featureCompletionCall defaults to nil so runFeatureComplete can skip
+// initCommandDB when unit tests inject a fake completion call.
+var featureCompletionCall func(ctx context.Context, key string, force bool) (*services.FeatureCompleteResult, error)
+
+func invokeFeatureCompletion(ctx context.Context, key string, force bool) (*services.FeatureCompleteResult, error) {
+	if featureCompletionCall != nil {
+		return featureCompletionCall(ctx, key, force)
+	}
 	return cli.GetFeatureService().CompleteFeature(ctx, key, force)
 }
 
@@ -27,7 +34,7 @@ func performFeatureComplete(ctx context.Context, featureKey string, force bool) 
 		}
 	}
 
-	result, err := featureCompletionCall(ctx, featureKey, force)
+	result, err := invokeFeatureCompletion(ctx, featureKey, force)
 	if err != nil {
 		return featureCompletionError(featureKey, err)
 	}
@@ -67,7 +74,7 @@ func prepareFeatureCompletionBackup(ctx context.Context, featureKey string) erro
 	// We do a preliminary check by calling the service without force to see if there
 	// are incomplete tasks. If force is set and there are incomplete tasks, back up first.
 	// Do a dry-run check: call without force to detect incomplete tasks.
-	dryResult, err := featureCompletionCall(ctx, featureKey, false)
+	dryResult, err := invokeFeatureCompletion(ctx, featureKey, false)
 	var rejected *services.TransitionRejectedError
 	if errors.As(err, &rejected) {
 		return nil // the forced call overrides the workflow route; no tasks change
@@ -79,14 +86,12 @@ func prepareFeatureCompletionBackup(ctx context.Context, featureKey string) erro
 		// There are incomplete tasks — back up database before force-completing.
 		dbPath, canBackup, err := cli.GetDatabasePathForBackup()
 		if err != nil {
-			cli.Error(fmt.Sprintf("Error: failed to get database path for backup: %v", err))
-			os.Exit(2)
+			return silentCLIError(2, fmt.Sprintf("Error: failed to get database path for backup: %v", err), err)
 		}
 		if canBackup {
 			backupPath, backupErr := CreateBackupIfForce(true, dbPath, "force complete feature")
 			if backupErr != nil {
-				cli.Error(fmt.Sprintf("Error: %v", backupErr))
-				os.Exit(2)
+				return silentCLIError(2, fmt.Sprintf("Error: %v", backupErr), backupErr)
 			}
 			if backupPath != "" && !cli.GlobalConfig.JSON {
 				cli.Info(fmt.Sprintf("Database backup created: %s", backupPath))
@@ -98,32 +103,33 @@ func prepareFeatureCompletionBackup(ctx context.Context, featureKey string) erro
 }
 
 func renderIncompleteFeatureCompletion(result *services.FeatureCompleteResult) error {
-	// Incomplete tasks but force not set — show warning and exit.
-	if result.RequiresForce {
-		incompleteTasks := result.AffectedTasks
-		cli.Warning("Cannot complete feature with incomplete tasks")
-		fmt.Printf("  Status breakdown: %d todo, %d in_progress, %d blocked, %d ready_for_review\n",
-			result.StatusBreakdown["todo"], result.StatusBreakdown["in_progress"],
-			result.StatusBreakdown["blocked"], result.StatusBreakdown["ready_for_review"])
-		fmt.Println("\nAffected tasks:")
-		maxTasks := 10
-		if len(incompleteTasks) < maxTasks {
-			maxTasks = len(incompleteTasks)
-		}
-		for i := 0; i < maxTasks; i++ {
-			fmt.Printf("  - %s\n", incompleteTasks[i])
-		}
-		if len(incompleteTasks) > 10 {
-			fmt.Printf("  ... and %d more\n", len(incompleteTasks)-10)
-		}
-		cli.Info("Use --force to complete all tasks regardless of status")
-		if cli.GlobalConfig.JSON {
-			return cli.OutputJSON(result)
-		}
-		os.Exit(3)
+	if !result.RequiresForce {
+		return nil
 	}
-
-	return nil
+	if cli.GlobalConfig.JSON {
+		if err := cli.OutputJSON(result); err != nil {
+			return err
+		}
+		return cli.NewSilentExitError(3, fmt.Errorf("cannot complete feature with incomplete tasks"))
+	}
+	incompleteTasks := result.AffectedTasks
+	cli.Warning("Cannot complete feature with incomplete tasks")
+	fmt.Printf("  Status breakdown: %d todo, %d in_progress, %d blocked, %d ready_for_review\n",
+		result.StatusBreakdown["todo"], result.StatusBreakdown["in_progress"],
+		result.StatusBreakdown["blocked"], result.StatusBreakdown["ready_for_review"])
+	fmt.Println("\nAffected tasks:")
+	maxTasks := 10
+	if len(incompleteTasks) < maxTasks {
+		maxTasks = len(incompleteTasks)
+	}
+	for i := 0; i < maxTasks; i++ {
+		fmt.Printf("  - %s\n", incompleteTasks[i])
+	}
+	if len(incompleteTasks) > 10 {
+		fmt.Printf("  ... and %d more\n", len(incompleteTasks)-10)
+	}
+	cli.Info("Use --force to complete all tasks regardless of status")
+	return cli.NewSilentExitError(3, fmt.Errorf("cannot complete feature with incomplete tasks"))
 }
 
 func featureCompletionError(featureKey string, err error) error {
@@ -135,8 +141,12 @@ func featureCompletionError(featureKey string, err error) error {
 	if errors.As(err, &rejected) {
 		return err
 	}
-	cli.Error(fmt.Sprintf("Error: Feature %s does not exist", featureKey))
-	cli.Info("Use 'shark feature list' to see available features")
-	os.Exit(1)
-	return nil
+	// B115 R10 §F23 divergence (E44-F01 spec REQ-F-003): never leak internal
+	// workflow candidate names or primary: true text, while exiting 2 with no
+	// "does not exist" misreport or --json cli.Info hint.
+	var ambiguous *workflowconfig.AmbiguousSelectionError
+	if errors.As(err, &ambiguous) {
+		return silentCLIError(2, fmt.Sprintf("Error: failed to complete feature %s: internal workflow configuration error", featureKey), err)
+	}
+	return classifyCommandError(err, "feature", featureKey)
 }

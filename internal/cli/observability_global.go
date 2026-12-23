@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/observability"
@@ -22,6 +21,7 @@ import (
 // entire container atomically instead of reassigning individual sync.Once
 // values (which would be a data race if any goroutine is mid-initialization).
 type obsContainer struct {
+	mu           sync.Mutex
 	shutdown     observability.ShutdownFunc
 	initOnce     sync.Once
 	initErr      error
@@ -40,24 +40,25 @@ type obsContainer struct {
 // observability function, without requiring a separate mutex.
 //
 //nolint:gochecknoglobals // Intentional package-level singleton for CLI entry points.
-var globalObsContainer unsafe.Pointer // *obsContainer
-
-// cmdStartTime is a package-level alias kept for test compatibility.
-// Tests in command_metrics_test.go reference this variable directly.
-//
-//nolint:gochecknoglobals // Alias for test backward compatibility.
-var cmdStartTime time.Time
+var globalObsContainer atomic.Pointer[obsContainer]
 
 func init() {
 	storeObsContainer(new(obsContainer))
 }
 
 func loadObsContainer() *obsContainer {
-	return (*obsContainer)(atomic.LoadPointer(&globalObsContainer))
+	if c := globalObsContainer.Load(); c != nil {
+		return c
+	}
+	c := new(obsContainer)
+	if globalObsContainer.CompareAndSwap(nil, c) {
+		return c
+	}
+	return globalObsContainer.Load()
 }
 
 func storeObsContainer(c *obsContainer) {
-	atomic.StorePointer(&globalObsContainer, unsafe.Pointer(c))
+	globalObsContainer.Store(c)
 }
 
 // InitObservability initializes the global observability providers (logger + OTel).
@@ -82,9 +83,14 @@ func InitObservability(cfg config.ObservabilityConfig) error {
 
 		// Always initialize logger first (even on failure, we need a logger).
 		// Capture the io.Closer so ShutdownObservability can close the log file.
-		c.logFile = observability.InitLoggerWithRoot(cfg, projectRoot)
+		logFile := observability.InitLoggerWithRoot(cfg, projectRoot)
+		c.mu.Lock()
+		c.logFile = logFile
+		c.mu.Unlock()
 
 		shutdown, err := observability.InitProviderWithRoot(cfg, projectRoot)
+		c.mu.Lock()
+		defer c.mu.Unlock()
 		if err != nil {
 			// Fall back to noop; record error for caller
 			c.shutdown = observability.NoopProvider()
@@ -93,7 +99,10 @@ func InitObservability(cfg config.ObservabilityConfig) error {
 		}
 		c.shutdown = shutdown
 	})
-	return c.initErr
+	c.mu.Lock()
+	err := c.initErr
+	c.mu.Unlock()
+	return err
 }
 
 // ShutdownObservability flushes pending spans/metrics and shuts down OTel providers.
@@ -104,48 +113,58 @@ func InitObservability(cfg config.ObservabilityConfig) error {
 func ShutdownObservability() error {
 	c := loadObsContainer()
 
+	c.mu.Lock()
+	logFile := c.logFile
+	c.logFile = nil
+	shutdown := c.shutdown
+	c.mu.Unlock()
+
 	// Close the log file descriptor (if any) so we don't leak it. We do this
 	// regardless of whether c.shutdown is set -- the logger is initialized
 	// independently of the OTel provider. Clear the field after closing so
 	// repeat calls don't attempt a double-close.
-	if c.logFile != nil {
-		if err := c.logFile.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+	if logFile != nil {
+		if err := logFile.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 			// Suppress already-closed errors (idempotent shutdown). Other errors
 			// are swallowed here because shutdown must not abort; higher layers
 			// can surface issues via log output.
 			_ = err
 		}
-		c.logFile = nil
 	}
 
-	if c.shutdown == nil {
+	if shutdown == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return c.shutdown(ctx)
+	return shutdown(ctx)
 }
 
 // ResetObservability clears the global observability state.
 // For testing only -- DO NOT use in production code.
 // Called from ResetServices() to ensure test isolation.
 func ResetObservability() {
-	c := loadObsContainer()
-	if c.shutdown != nil {
-		_ = c.shutdown(context.Background())
-	}
-	// Close any log file opened by InitLoggerWithRoot so tests don't leak
-	// file descriptors between cases. Suppress os.ErrClosed to stay idempotent.
-	if c.logFile != nil {
-		if err := c.logFile.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-			_ = err
-		}
+	// Atomically swap so only one caller takes ownership of the old container.
+	c := globalObsContainer.Swap(new(obsContainer))
+	if c != nil {
+		c.initOnce.Do(func() {})
+		c.mu.Lock()
+		shutdown := c.shutdown
+		logFile := c.logFile
+		c.shutdown = nil
 		c.logFile = nil
+		c.mu.Unlock()
+		if shutdown != nil {
+			_ = shutdown(context.Background())
+		}
+		// Close any log file opened by InitLoggerWithRoot so tests don't leak
+		// file descriptors between cases. Suppress os.ErrClosed to stay idempotent.
+		if logFile != nil {
+			if err := logFile.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+				_ = err
+			}
+		}
 	}
-	// Swap to a fresh container
-	storeObsContainer(new(obsContainer))
-	// Sync the package-level alias for test backward compatibility
-	cmdStartTime = time.Time{}
 	// Re-install noop providers so OTel global state is clean for next test
 	_ = observability.NoopProvider()
 }
@@ -176,10 +195,10 @@ func InitCommandMetrics() {
 		// Non-fatal: zero-value CommandMetrics is safe (all methods are no-ops)
 		return
 	}
+	c.mu.Lock()
 	c.cmdMetrics = m
 	c.cmdStartTime = time.Now()
-	// Sync the package-level alias for test backward compatibility
-	cmdStartTime = c.cmdStartTime
+	c.mu.Unlock()
 }
 
 // RecordCommandMetrics records invocation count and duration for the completed command.
@@ -188,14 +207,29 @@ func InitCommandMetrics() {
 // so metrics can be flushed.
 func RecordCommandMetrics(ctx context.Context, cmdName string, cmdErr error) {
 	c := loadObsContainer()
-	duration := time.Since(c.cmdStartTime)
-	c.cmdMetrics.RecordDuration(ctx, cmdName, duration, cmdErr)
-	c.cmdMetrics.RecordInvocation(ctx, cmdName, cmdErr)
+	c.mu.Lock()
+	start := c.cmdStartTime
+	m := c.cmdMetrics
+	c.mu.Unlock()
+	duration := time.Since(start)
+	m.RecordDuration(ctx, cmdName, duration, cmdErr)
+	m.RecordInvocation(ctx, cmdName, cmdErr)
 }
 
 // GetCommandMetrics returns the current CommandMetrics instance.
 // Returns the zero value if InitCommandMetrics was not called or failed.
 func GetCommandMetrics() observability.CommandMetrics {
 	c := loadObsContainer()
-	return c.cmdMetrics
+	c.mu.Lock()
+	m := c.cmdMetrics
+	c.mu.Unlock()
+	return m
+}
+
+func getCommandStartTime() time.Time {
+	c := loadObsContainer()
+	c.mu.Lock()
+	t := c.cmdStartTime
+	c.mu.Unlock()
+	return t
 }

@@ -16,4 +16,5 @@ import (
 var (
 	_ status.BugDashboardRepository        = (*repository.BugRepository)(nil)
 	_ status.ChangeCardDashboardRepository = (*repository.ChangeCardRepository)(nil)
+	_ SprintExternalTaskLookupRepo         = (*repository.TaskRepository)(nil)
 )

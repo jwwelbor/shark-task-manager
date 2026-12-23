@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -107,6 +106,9 @@ func detectHistoryEntityKey(args []string) (entityType string, key string, isEnt
 // runEntityHistory handles `shark history <key>` for a specific entity.
 // It uses ParseGetArgs for key normalization (e.g., E21-F10-001 -> T-E21-F10-001).
 func runEntityHistory(cmd *cobra.Command, entityType string, key string) error {
+	if err := initCommandDB(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
@@ -118,9 +120,11 @@ func runEntityHistory(cmd *cobra.Command, entityType string, key string) error {
 	svc := cli.GetEntityHistoryService()
 	history, err := svc.GetHistory(ctx, models.EntityType(entityType), key)
 	if err != nil {
+		if isSystemOrTimeoutError(err) {
+			return silentCLIError(2, fmt.Sprintf("Error: %v", err), err)
+		}
 		if strings.Contains(err.Error(), "not found") {
-			cli.Error(fmt.Sprintf("%s %s not found", entityType, key))
-			os.Exit(1)
+			return silentCLIError(1, fmt.Sprintf("%s %s not found", entityType, key), err)
 		}
 		return fmt.Errorf("failed to get history: %w", err)
 	}
@@ -130,6 +134,25 @@ func runEntityHistory(cmd *cobra.Command, entityType string, key string) error {
 		history = history[:historyLimit]
 	}
 
+	entries := buildEntityHistoryEntries(history)
+	result := &StatusHistoryResult{
+		EntityType: entityType,
+		EntityKey:  key,
+		History:    entries,
+		Total:      len(entries),
+	}
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(result)
+	}
+	if len(entries) == 0 {
+		cli.Info(fmt.Sprintf("No history found for %s %s", entityType, key))
+		return nil
+	}
+	renderEntityHistoryTable(entityType, key, entries)
+	return nil
+}
+
+func buildEntityHistoryEntries(history []*models.EntityHistory) []StatusHistoryEntry {
 	entries := make([]StatusHistoryEntry, 0, len(history))
 	for _, h := range history {
 		entry := StatusHistoryEntry{
@@ -147,29 +170,15 @@ func runEntityHistory(cmd *cobra.Command, entityType string, key string) error {
 		}
 		entries = append(entries, entry)
 	}
+	return entries
+}
 
-	result := &StatusHistoryResult{
-		EntityType: entityType,
-		EntityKey:  key,
-		History:    entries,
-		Total:      len(entries),
-	}
-
-	if cli.GlobalConfig.JSON {
-		return cli.OutputJSON(result)
-	}
-
-	if len(entries) == 0 {
-		cli.Info(fmt.Sprintf("No history found for %s %s", entityType, key))
-		return nil
-	}
-
+func renderEntityHistoryTable(entityType, key string, entries []StatusHistoryEntry) {
 	fmt.Printf("\nHistory for %s %s (%d entries)\n", entityType, key, len(entries))
 	fmt.Println(strings.Repeat("-", 80))
 
 	headers := []string{"Timestamp", "Old Status", "New Status", "Agent", "Notes"}
 	const notesColIdx = 4
-
 	notesText := make([]string, 0, len(entries))
 	rows := make([][]string, 0, len(entries))
 	for _, e := range entries {
@@ -180,20 +189,16 @@ func runEntityHistory(cmd *cobra.Command, entityType string, key string) error {
 		notesText = append(notesText, e.Notes)
 		rows = append(rows, []string{e.Timestamp, oldStatus, e.NewStatus, e.Agent, ""})
 	}
-
 	notesMax := availableTitleWidth(cli.GetConsoleWidth(), headers, rows, notesColIdx)
 	for i := range rows {
 		rows[i][notesColIdx] = truncateToWidth(notesText[i], notesMax)
 	}
-
 	cli.OutputTable(headers, rows)
-	return nil
 }
 
 func runHistory(cmd *cobra.Command, args []string) error {
 	// Check if the argument is a specific entity key (task, feature, epic, bug, change-card)
 	if _, _, isEntity := detectHistoryEntityKey(args); isEntity {
-		// Use ParseGetArgs for proper key normalization (e.g., E21-F10-001 -> T-E21-F10-001)
 		entityType, key, err := ParseGetArgs(args)
 		if err != nil {
 			return fmt.Errorf("invalid key format: %w", err)
@@ -202,46 +207,51 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	}
 
 	ctx := cmd.Context()
-
-	// Parse positional arguments for project-wide history (0 args or 2 args: EPIC FEATURE)
 	_, positionalEpic, positionalFeature, err := ParseListArgs(args)
 	if err != nil {
 		return err
 	}
-
-	// Build service-layer filters
-	filters := services.HistoryFilters{
-		Limit:  historyLimit,
-		Offset: historyOffset,
+	filters, err := buildProjectHistoryFilters(positionalEpic, positionalFeature)
+	if err != nil {
+		return err
 	}
 
-	// Parse timestamp if provided
+	svc := cli.GetTaskServiceWithHistory()
+	histories, err := svc.ListHistory(ctx, filters)
+	if err != nil {
+		return fmt.Errorf("failed to retrieve history: %w", err)
+	}
+	if historyFormat != "" {
+		return outputHistoryExport(ctx, histories, svc, historyFormat)
+	}
+	if cli.GlobalConfig.JSON {
+		return cli.OutputJSON(histories)
+	}
+	if len(histories) == 0 {
+		cli.Info("No history records found")
+		return nil
+	}
+	renderProjectHistoryTable(ctx, histories, svc)
+	return nil
+}
+
+func buildProjectHistoryFilters(positionalEpic, positionalFeature *string) (services.HistoryFilters, error) {
+	filters := services.HistoryFilters{Limit: historyLimit, Offset: historyOffset}
 	if historySince != "" {
 		sinceTime, err := time.Parse(time.RFC3339, historySince)
 		if err != nil {
-			return fmt.Errorf("invalid timestamp format, expected ISO 8601 (RFC3339): %w", err)
+			return filters, fmt.Errorf("invalid timestamp format, expected ISO 8601 (RFC3339): %w", err)
 		}
 		filters.Since = &sinceTime
 	}
-
-	// Set optional filters
 	if historyAgent != "" {
 		filters.Agent = &historyAgent
 	}
-
-	// Positional arguments take priority over flags for epic and feature
-	epicKey := historyEpic
-	if positionalEpic != nil {
-		epicKey = *positionalEpic
-	}
+	epicKey := pickScopeFilter(positionalEpic, historyEpic)
 	if epicKey != "" {
 		filters.EpicKey = &epicKey
 	}
-
-	featureKey := historyFeature
-	if positionalFeature != nil {
-		featureKey = *positionalFeature
-	}
+	featureKey := pickScopeFilter(positionalFeature, historyFeature)
 	if featureKey != "" {
 		filters.FeatureKey = &featureKey
 	}
@@ -251,103 +261,49 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	if historyNewStatus != "" {
 		filters.NewStatus = &historyNewStatus
 	}
+	return filters, nil
+}
 
-	// Retrieve history via service
-	svc := cli.GetTaskServiceWithHistory()
-	histories, err := svc.ListHistory(ctx, filters)
-	if err != nil {
-		return fmt.Errorf("failed to retrieve history: %w", err)
+func pickScopeFilter(positional *string, flagVal string) string {
+	if positional != nil {
+		return *positional
 	}
+	return flagVal
+}
 
-	// Handle format-based export
-	if historyFormat != "" {
-		return outputHistoryExport(ctx, histories, svc, historyFormat)
-	}
-
-	// Output based on format
-	if cli.GlobalConfig.JSON {
-		return cli.OutputJSON(histories)
-	}
-
-	// Human-readable table output
-	if len(histories) == 0 {
-		cli.Info("No history records found")
-		return nil
-	}
-
-	// Build enhanced history records with task information
-	type HistoryDisplay struct {
-		Timestamp string `json:"timestamp"`
-		TaskKey   string `json:"task_key"`
-		OldStatus string `json:"old_status,omitempty"`
-		NewStatus string `json:"new_status"`
-		Agent     string `json:"agent,omitempty"`
-		Notes     string `json:"notes,omitempty"`
-	}
-
-	var displayRecords []HistoryDisplay
+func renderProjectHistoryTable(ctx context.Context, histories []*models.TaskHistory, svc taskByIDGetter) {
+	headers := []string{"Timestamp", "Task", "Old Status", "New Status", "Agent", "Notes"}
+	const notesColIdx = 5
+	notesText := make([]string, 0, len(histories))
+	var rows [][]string
 	for _, h := range histories {
 		task, err := svc.GetTaskByID(ctx, h.TaskID)
 		if err != nil {
-			continue // Skip if task not found
+			continue
 		}
-
-		record := HistoryDisplay{
-			Timestamp: h.Timestamp.Format("2006-01-02 15:04:05"),
-			TaskKey:   task.Key,
-			NewStatus: h.NewStatus,
-		}
-
+		oldStatus, agent, notes := "(initial)", "", ""
 		if h.OldStatus != nil {
-			record.OldStatus = *h.OldStatus
-		} else {
-			record.OldStatus = "(initial)"
+			oldStatus = *h.OldStatus
 		}
-
 		if h.Agent != nil {
-			record.Agent = *h.Agent
+			agent = *h.Agent
 		}
-
 		if h.Notes != nil {
-			record.Notes = *h.Notes
+			notes = *h.Notes
 		}
-
-		displayRecords = append(displayRecords, record)
+		notesText = append(notesText, notes)
+		rows = append(rows, []string{h.Timestamp.Format("2006-01-02 15:04:05"), task.Key, oldStatus, h.NewStatus, agent, ""})
 	}
-
-	// Print table
-	headers := []string{"Timestamp", "Task", "Old Status", "New Status", "Agent", "Notes"}
-	const notesColIdx = 5
-
-	notesText := make([]string, 0, len(displayRecords))
-	var rows [][]string
-	for _, record := range displayRecords {
-		notesText = append(notesText, record.Notes)
-		rows = append(rows, []string{
-			record.Timestamp,
-			record.TaskKey,
-			record.OldStatus,
-			record.NewStatus,
-			record.Agent,
-			"",
-		})
-	}
-
 	notesMax := availableTitleWidth(cli.GetConsoleWidth(), headers, rows, notesColIdx)
 	for i := range rows {
 		rows[i][notesColIdx] = truncateToWidth(notesText[i], notesMax)
 	}
-
 	cli.OutputTable(headers, rows)
-
-	// Print summary
 	if len(histories) == historyLimit {
 		cli.Info(fmt.Sprintf("Showing %d records (limit reached, use --offset to see more)", len(histories)))
 	} else {
 		cli.Info(fmt.Sprintf("Showing %d records", len(histories)))
 	}
-
-	return nil
 }
 
 // taskByIDGetter is a minimal interface for retrieving a task by database ID.

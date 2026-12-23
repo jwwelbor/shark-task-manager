@@ -89,7 +89,7 @@ func writeFeatureFile(content []byte, featureFilePath, projectRoot string) (bool
 		Content:        content,
 		ProjectRoot:    projectRoot,
 		FilePath:       featureFilePath,
-		Verbose:        cli.GlobalConfig.Verbose,
+		Verbose:        cli.GlobalConfig.Verbose && !cli.GlobalConfig.JSON,
 		EntityType:     "feature",
 		UseAtomicWrite: false,
 		Logger:         func(message string) { cli.Info(message) },
@@ -120,29 +120,30 @@ func resolveFeatureFilePath(feature *models.Feature, epicKey, projectRoot string
 
 // performFeatureDelete handles the core delete logic for a feature.
 func performFeatureDelete(ctx context.Context, featureKey string, force bool) error {
-	featureSvc := cli.GetFeatureService()
+	featureSvc := getFeatureCommandService()
 
 	feature, err := featureSvc.GetFeature(ctx, featureKey)
 	if err != nil {
-		cli.Error(fmt.Sprintf("Error: Feature %s does not exist", featureKey))
-		cli.Info("Use 'shark feature list' to see available features")
-		os.Exit(1)
+		return classifyCommandError(err, "feature", featureKey)
 	}
 
 	tasks, err := featureSvc.ListTasksForFeature(ctx, feature.ID)
 	if err != nil {
-		cli.Error(fmt.Sprintf("Error: Failed to check for tasks: %v", err))
-		os.Exit(1)
+		return silentCLIError(2, fmt.Sprintf("Error: Failed to check for tasks: %v", err), err)
 	}
 
 	if len(tasks) > 0 && !force {
 		cli.Error(fmt.Sprintf("Error: Feature %s has %d task(s)", featureKey, len(tasks)))
-		cli.Warning("This will CASCADE DELETE all tasks and their history")
-		cli.Info(fmt.Sprintf("Use --force to confirm deletion: shark feature delete %s --force", featureKey))
-		os.Exit(1)
+		if !cli.GlobalConfig.JSON {
+			cli.Warning("This will CASCADE DELETE all tasks and their history")
+			cli.Info(fmt.Sprintf("Use --force to confirm deletion: shark feature delete %s --force", featureKey))
+		}
+		return cli.NewSilentExitError(1, fmt.Errorf("feature %s has %d task(s)", featureKey, len(tasks)))
 	}
 
-	backupFeatureBeforeDelete(len(tasks))
+	if err := backupFeatureBeforeDelete(len(tasks)); err != nil {
+		return err
+	}
 
 	if err := featureSvc.DeleteFeature(ctx, featureKey); err != nil {
 		return err
@@ -157,7 +158,7 @@ func performFeatureDelete(ctx context.Context, featureKey string, force bool) er
 
 // performFeatureUpdate handles the core update logic for a feature.
 func performFeatureUpdate(ctx context.Context, featureKey string, cmd *cobra.Command) error {
-	featureSvc := cli.GetFeatureService()
+	featureSvc := getFeatureCommandService()
 	changed := false
 	updates := services.FeatureUpdates{}
 
@@ -182,7 +183,10 @@ func performFeatureUpdate(ctx context.Context, featureKey string, cmd *cobra.Com
 		}
 	}
 
-	identityChanged := updateFeatureIdentity(ctx, featureKey, cmd)
+	identityChanged, err := updateFeatureIdentity(ctx, featureKey, cmd)
+	if err != nil {
+		return err
+	}
 	changed = changed || identityChanged
 
 	if !changed {
@@ -264,25 +268,24 @@ func buildFeatureGetJSON(feature *models.Feature, data *FeatureGetData, orchestr
 	return result
 }
 
-func backupFeatureBeforeDelete(taskCount int) {
-	if taskCount > 0 {
-		dbPath, canBackup, err := cli.GetDatabasePathForBackup()
+func backupFeatureBeforeDelete(taskCount int) error {
+	if taskCount <= 0 {
+		return nil
+	}
+	dbPath, canBackup, err := cli.GetDatabasePathForBackup()
+	if err != nil {
+		return silentCLIError(2, fmt.Sprintf("Error: failed to get database path for backup: %v", err), err)
+	}
+	if canBackup {
+		backupPath, err := db.BackupDatabase(dbPath)
 		if err != nil {
-			cli.Error(fmt.Sprintf("Error: failed to get database path for backup: %v", err))
-			os.Exit(2)
+			return silentCLIError(2, fmt.Sprintf("Error: Failed to create backup before deletion: %v", err), err)
 		}
-		if canBackup {
-			backupPath, err := db.BackupDatabase(dbPath)
-			if err != nil {
-				cli.Error(fmt.Sprintf("Error: Failed to create backup before deletion: %v", err))
-				os.Exit(2)
-			}
-			if !cli.GlobalConfig.JSON {
-				cli.Info(fmt.Sprintf("Database backup created: %s", backupPath))
-			}
+		if !cli.GlobalConfig.JSON {
+			cli.Info(fmt.Sprintf("Database backup created: %s", backupPath))
 		}
 	}
-
+	return nil
 }
 
 func applyFeatureUpdateFlags(cmd *cobra.Command, updates *services.FeatureUpdates) (bool, error) {
@@ -339,32 +342,25 @@ func validateFeatureListSort(value string) error {
 	return nil
 }
 
-func updateFeatureIdentity(ctx context.Context, featureKey string, cmd *cobra.Command) bool {
-	featureSvc := cli.GetFeatureService()
+func updateFeatureIdentity(ctx context.Context, featureKey string, cmd *cobra.Command) (bool, error) {
+	featureSvc := getFeatureCommandService()
 	changed := false
-	// Handle key update
 	if newKey, _ := cmd.Flags().GetString("key"); newKey != "" {
 		if err := ValidateNoSpaces(newKey, "feature"); err != nil {
-			cli.Error(fmt.Sprintf("Error: %v", err))
-			os.Exit(1)
+			return false, silentCLIError(1, fmt.Sprintf("Error: %v", err), err)
 		}
 		if newKey != featureKey {
 			if err := featureSvc.UpdateFeatureKey(ctx, featureKey, newKey); err != nil {
-				cli.Error(fmt.Sprintf("Error: %v", err))
-				os.Exit(1)
+				return false, silentCLIError(1, fmt.Sprintf("Error: %v", err), err)
 			}
 			changed = true
 		}
 	}
-
-	// Handle file path update
 	if customFile := getFileFlagValue(cmd); customFile != "" {
 		if err := featureSvc.UpdateFeatureFilePath(ctx, featureKey, &customFile); err != nil {
-			cli.Error(fmt.Sprintf("Error: Failed to update feature file path: %v", err))
-			os.Exit(1)
+			return false, silentCLIError(1, fmt.Sprintf("Error: Failed to update feature file path: %v", err), err)
 		}
 		changed = true
 	}
-
-	return changed
+	return changed, nil
 }

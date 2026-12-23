@@ -403,7 +403,7 @@ func reportNextResolutionError(span trace.Span, entityType, normalizedKey string
 			attribute.String("exit_status", "error"),
 		)
 		fmt.Fprintf(os.Stderr, "[shark next] %s (entity %s)\n", tokErr.Error(), normalizedKey)
-		os.Exit(3)
+		return cli.NewSilentExitError(3, tokErr)
 	}
 	span.SetStatus(codes.Error, err.Error())
 	span.SetAttributes(

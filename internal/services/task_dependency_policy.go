@@ -44,19 +44,27 @@ func taskStatusesWithAliases(statuses []string, aliases map[string]string) []str
 	return members
 }
 
-// taskTerminalStatuses includes accepted stored aliases without changing
-// terminal classification for other workflow levels.
-func taskTerminalStatuses(wf *workflow.Service) []string {
+// workflowTerminalStatusesWithAliases returns a level workflow's terminal
+// statuses expanded with non-step aliases that resolve to them.
+func workflowTerminalStatusesWithAliases(wf *workflow.Service) []string {
 	if wf == nil {
 		return nil
 	}
 	aliases := wf.StatusAliasMap()
-	for alias := range aliases {
-		if _, isStep := wf.GetWorkflow().GetStep(alias); isStep {
-			delete(aliases, alias)
+	if cfg := wf.GetWorkflow(); cfg != nil {
+		for alias := range aliases {
+			if _, isStep := cfg.GetStep(alias); isStep {
+				delete(aliases, alias)
+			}
 		}
 	}
 	return taskStatusesWithAliases(wf.GetTerminalStatuses(), aliases)
+}
+
+// taskTerminalStatuses includes accepted stored aliases without changing
+// terminal classification for other workflow levels.
+func taskTerminalStatuses(wf *workflow.Service) []string {
+	return workflowTerminalStatusesWithAliases(wf)
 }
 
 func taskTerminalStatusMatches(statuses []string, status string) bool {

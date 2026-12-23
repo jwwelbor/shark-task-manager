@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -15,20 +14,24 @@ import (
 
 // runStatusTransitions implements the `shark status transitions <key>` command.
 func runStatusTransitions(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
 	// Step 1: Parse arguments
 	entityType, key, err := ParseGetArgs(args)
 	if err != nil {
 		return fmt.Errorf("invalid key format: %w", err)
 	}
 
+	if !hasStatusServiceOverride(entityType) {
+		if err := initCommandDB(); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
 	// Step 2: Get current status info
 	info, err := dispatchNextStatus(ctx, entityType, key)
 	if err != nil {
-		handleStatusTransitionError(entityType, key, err)
-		return fmt.Errorf("failed to get %s status: %w", entityType, err)
+		return handleStatusTransitionError("get", entityType, key, err)
 	}
 
 	// Step 3: Build result (read-only, never transitioned)
@@ -70,14 +73,17 @@ func printStatusTransitions(entityType string, info *services.NextStatusInfo, re
 
 // runStatusHistory implements the `shark status history <key>` command.
 func runStatusHistory(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
 	// Step 1: Parse arguments
 	entityType, key, err := ParseGetArgs(args)
 	if err != nil {
 		return fmt.Errorf("invalid key format: %w", err)
 	}
+
+	if err := initCommandDB(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Step 2: Normalize entity type (ADR-1: change_card -> change)
 	if entityType == "change_card" {
@@ -90,11 +96,7 @@ func runStatusHistory(cmd *cobra.Command, args []string) error {
 	svc := cli.GetEntityHistoryService()
 	history, err := svc.GetHistory(ctx, models.EntityType(entityType), key)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			cli.Error(fmt.Sprintf("%s %s not found", displayEntityTypeName(entityType), key))
-			os.Exit(1)
-		}
-		return fmt.Errorf("failed to get status history: %w", err)
+		return classifyStatusHistoryError(entityType, key, err)
 	}
 
 	// Step 4: Apply limit (keep most recent entries; history is ordered DESC)
@@ -114,14 +116,22 @@ func runStatusHistory(cmd *cobra.Command, args []string) error {
 	if cli.GlobalConfig.JSON {
 		return cli.OutputJSON(result)
 	}
-
 	if len(entries) == 0 {
 		cli.Info(fmt.Sprintf("No status history found for %s %s", displayEntityTypeName(entityType), key))
 		return nil
 	}
-
 	printStatusHistory(entityType, key, entries)
 	return nil
+}
+
+func classifyStatusHistoryError(entityType, key string, err error) error {
+	if isSystemOrTimeoutError(err) {
+		return silentCLIError(2, fmt.Sprintf("Error: %v", err), err)
+	}
+	if strings.Contains(err.Error(), "not found") {
+		return silentCLIError(1, fmt.Sprintf("%s %s not found", displayEntityTypeName(entityType), key), err)
+	}
+	return fmt.Errorf("failed to get status history: %w", err)
 }
 
 // toStatusHistoryEntries maps history records to their output form.

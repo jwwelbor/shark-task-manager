@@ -113,107 +113,10 @@ const featureWorkflowCascadeConfigJSON = `{
   }
 }`
 
-// featureWorkflowForwardAdvancedConfigJSON defines an epic workflow with a
-// non-terminal ready_for_code_review status between active and completed.
-const featureWorkflowForwardAdvancedConfigJSON = `{
-  "feature_workflow": {
-    "status_flow_version": "1.0",
-    "special_statuses": {
-      "_start_": ["draft"],
-      "_complete_": ["completed"]
-    },
-    "status_flow": {
-      "draft": ["active"],
-      "active": ["completed"],
-      "completed": []
-    },
-    "status_metadata": {
-      "draft": {"phase": "planning"},
-      "active": {"phase": "execution"},
-      "completed": {"phase": "done"}
-    }
-  },
-  "epic_workflow": {
-    "status_flow_version": "1.0",
-    "special_statuses": {
-      "_start_": ["draft"],
-      "_complete_": ["completed"],
-      "_aggregation_": ["active"]
-    },
-    "status_flow": {
-      "draft": ["active"],
-      "active": ["ready_for_code_review"],
-      "ready_for_code_review": ["completed"],
-      "completed": []
-    },
-    "status_metadata": {
-      "draft": {"phase": "planning"},
-      "active": {"phase": "execution"},
-      "ready_for_code_review": {"phase": "review"},
-      "completed": {"phase": "done"}
-    }
-  }
-}`
-
-// featureWorkflowCustomAggregationConfigJSON defines custom _complete_ and
-// _aggregation_ statuses for the epic workflow.
-const featureWorkflowCustomAggregationConfigJSON = `{
-		"feature_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["draft"],
-				"_complete_": ["completed"]
-			},
-			"status_flow": {
-				"draft": ["active"],
-				"active": ["completed"],
-				"completed": []
-			}
-		},
-		"epic_workflow": {
-			"status_flow_version": "1.0",
-			"special_statuses": {
-				"_start_": ["draft"],
-				"_complete_": ["done", "abandoned"],
-				"_aggregation_": ["tracking"]
-			},
-			"status_flow": {
-				"draft": ["tracking"],
-				"tracking": ["done"],
-				"done": [],
-				"abandoned": []
-			}
-		}
-	}`
-
 // newFeatureSvcDefaultWorkflowForTest builds a FeatureService over the default
 // test workflow with no task counter or epic lookup.
 func newFeatureSvcDefaultWorkflowForTest(repo *mockFeatureRepo) *FeatureService {
 	return NewFeatureService(repo, NewEntityService(newTestFeatureWorkflowService()), featureRepoAsEntityRepo(repo), nil, nil)
-}
-
-// newFeatureCreateFixtureForTest returns an epic with the given status, a lookup
-// that always returns it, and a feature repo that assigns ID 100 on create.
-func newFeatureCreateFixtureForTest(epicStatus string) (*models.Epic, *mockFeatureEpicLookup, *mockFeatureRepo) {
-	theEpic := &models.Epic{
-		BaseEntity: models.BaseEntity{ID: 1, Key: "E01", Title: "Test Epic"},
-		Status:     models.EpicStatus(epicStatus),
-	}
-	epicLookup := &mockFeatureEpicLookup{
-		getByKeyFn: func(ctx context.Context, key string) (*models.Epic, error) {
-			return theEpic, nil
-		},
-	}
-	featureRepo := &mockFeatureRepo{
-		listByEpicFn: func(ctx context.Context, epicID int64) ([]*models.Feature, error) {
-			return []*models.Feature{}, nil
-		},
-		createFn: func(ctx context.Context, feature *models.Feature) error {
-			feature.ID = 100
-			return nil
-		},
-	}
-	return theEpic, epicLookup, featureRepo
 }
 
 // newEpicLookupWithFilePathForTest returns a lookup yielding an active epic E01
@@ -306,23 +209,5 @@ func assertFeatureDisplayDocsAndNotesForTest(t *testing.T, data *FeatureDisplayD
 	}
 	if data.Notes[0].Content != "Started work" {
 		t.Errorf("expected note content 'Started work', got %s", data.Notes[0].Content)
-	}
-}
-
-// assertAutoReopenHistoryForTest checks the cascade history row written when an
-// epic is auto-reopened to "active" from "completed".
-func assertAutoReopenHistoryForTest(t *testing.T, h *models.EntityHistory, theEpic *models.Epic) {
-	t.Helper()
-	if h.EntityType != models.EntityTypeEpic {
-		t.Errorf("expected entity_type 'epic', got %q", h.EntityType)
-	}
-	if h.EntityID != theEpic.ID {
-		t.Errorf("expected entity_id %d, got %d", theEpic.ID, h.EntityID)
-	}
-	if h.FromStatus == nil || *h.FromStatus != "completed" {
-		t.Errorf("expected from_status 'completed', got %v", h.FromStatus)
-	}
-	if h.ToStatus != "active" {
-		t.Errorf("expected to_status 'active', got %q", h.ToStatus)
 	}
 }

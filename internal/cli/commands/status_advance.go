@@ -94,13 +94,10 @@ func readAdvanceFlags(cmd *cobra.Command) advanceFlags {
 
 // runStatusAdvance implements the `shark status advance <key>` command.
 func runStatusAdvance(cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
 	// Start OTel span for this advance operation. The tracer returns a no-op
 	// span when OTel is disabled, so no guard is needed.
 	tracer := cli.GetTracer("shark.cli")
-	ctx, span := tracer.Start(ctx, "shark.advance")
+	spanCtx, span := tracer.Start(context.Background(), "shark.advance")
 	defer span.End()
 
 	// Step 1: Parse arguments
@@ -110,12 +107,24 @@ func runStatusAdvance(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid key format: %w", err)
 	}
 
+	if advanceNextStatus == nil && !hasStatusServiceOverride(entityType) {
+		if err := initCommandDB(); err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(spanCtx, 30*time.Second)
+	defer cancel()
+
 	// Step 2: Get current status info
-	info, err := advanceNextStatus(ctx, entityType, key)
+	nextFn := advanceNextStatus
+	if nextFn == nil {
+		nextFn = dispatchNextStatus
+	}
+	info, err := nextFn(ctx, entityType, key)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		handleStatusTransitionError(entityType, key, err)
-		return fmt.Errorf("failed to get %s status: %w", entityType, err)
+		return handleStatusTransitionError("get", entityType, key, err)
 	}
 
 	// Build result for JSON output
@@ -231,7 +240,7 @@ func reportUnknownOutcome(info *services.NextStatusInfo, outcome string) error {
 	} else {
 		cli.Error(fmt.Sprintf("Unknown outcome '%s' for status '%s'. Valid outcomes: %s", outcome, info.CurrentStatus, strings.Join(sortedOutcomeKeys(info.Outcomes), ", ")))
 	}
-	return fmt.Errorf("unknown outcome %q", outcome)
+	return cli.NewSilentExitError(1, fmt.Errorf("unknown outcome %q", outcome))
 }
 
 // advanceRoute is the chosen transition of one `status advance`.

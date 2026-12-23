@@ -19,7 +19,7 @@ const sharkDataFileTemplatesLeaf = "file_templates"
 func sharkDataFileTemplatesSubdir() string {
 	root := configuredSharkDataPath
 	if root == "" {
-		root = defaultSharkDataDirName
+		root = sharkdata.SharkDataDirName
 	}
 	root = pathutil.ExpandHome(root)
 	return filepath.Join(root, sharkDataFileTemplatesLeaf)
@@ -78,7 +78,7 @@ func cleanFileTemplateName(filename string) (string, error) {
 func findFileTemplatesDataRoot() string {
 	root := configuredSharkDataPath
 	if root == "" {
-		root = defaultSharkDataDirName
+		root = sharkdata.SharkDataDirName
 	}
 	root = pathutil.ExpandHome(root)
 	if filepath.IsAbs(root) {

@@ -49,9 +49,10 @@ func TestInitCommandMetrics_SetsStartTime(t *testing.T) {
 	InitCommandMetrics()
 	after := time.Now()
 
+	start := getCommandStartTime()
 	// cmdStartTime should be between before and after
-	assert.False(t, cmdStartTime.Before(before), "cmdStartTime should be >= before")
-	assert.False(t, cmdStartTime.After(after), "cmdStartTime should be <= after")
+	assert.False(t, start.Before(before), "cmdStartTime should be >= before")
+	assert.False(t, start.After(after), "cmdStartTime should be <= after")
 }
 
 func TestRecordCommandMetrics_Success(t *testing.T) {
@@ -121,12 +122,12 @@ func TestResetObservability_ClearsCommandMetrics(t *testing.T) {
 	assert.NoError(t, err)
 
 	InitCommandMetrics()
-	assert.False(t, cmdStartTime.IsZero(), "cmdStartTime should be set after init")
+	assert.False(t, getCommandStartTime().IsZero(), "cmdStartTime should be set after init")
 
 	ResetObservability()
 
 	// After reset, cmdStartTime should be zero
-	assert.True(t, cmdStartTime.IsZero(), "cmdStartTime should be zero after reset")
+	assert.True(t, getCommandStartTime().IsZero(), "cmdStartTime should be zero after reset")
 
 	// GetCommandMetrics should return zero value
 	cm := GetCommandMetrics()

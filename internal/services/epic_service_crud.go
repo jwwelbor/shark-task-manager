@@ -44,7 +44,7 @@ func (s *EpicService) ListRelatedDocumentsByKey(ctx context.Context, epicKey str
 // CreateEpic creates a new epic.
 //
 // The epic key is auto-generated unless input.CustomKey is provided.
-// Status defaults to "draft" and priority defaults to "medium" if not specified.
+// Status defaults to the epic workflow's initial status and priority defaults to "medium" if not specified.
 //
 // Parameters:
 //   - ctx: context for cancellation and timeout
@@ -66,7 +66,7 @@ func (s *EpicService) CreateEpic(ctx context.Context, input CreateEpicInput) (*m
 		return nil, err
 	}
 
-	epic := buildNewEpic(input, epicKey, filePath)
+	epic := buildNewEpic(input, epicKey, filePath, s.entitySvc.GetWorkflowService())
 	if err := epic.Validate(); err != nil {
 		return nil, fmt.Errorf("epic validation failed: %w", err)
 	}
@@ -201,27 +201,28 @@ func (s *EpicService) CompleteEpic(ctx context.Context, epicKey string, force bo
 		return emptyEpicCompleteResult(epic.Key, len(features)), nil
 	}
 
-	completedCount := stats.totalBreakdown[models.TaskStatus("completed")]
-	allDoneCount := completedCount + stats.totalBreakdown[models.TaskStatus("ready_for_review")]
-	hasIncomplete := allDoneCount < len(stats.allTasks)
-
-	if hasIncomplete && !force {
-		return incompleteEpicCompleteResult(epic, features, stats, completedCount), nil
+	targets, err := resolveEpicCompletionTargets(s.entitySvc.GetWorkflowService())
+	if err != nil {
+		return nil, err
 	}
+	return s.executeEpicCompletion(ctx, epic, features, stats, epicKey, force, targets)
+}
 
+func (s *EpicService) executeEpicCompletion(ctx context.Context, epic *models.Epic, features []*models.Feature, stats *epicTaskStats, epicKey string, force bool, targets completionTargets) (*EpicCompleteResult, error) {
+	completedCount, allDoneCount := countEpicTaskCompletion(stats.totalBreakdown, targets)
+	hasIncomplete := allDoneCount < len(stats.allTasks)
+	if hasIncomplete && !force {
+		return incompleteEpicCompleteResult(epic, features, stats, completedCount, targets), nil
+	}
 	if err := s.requireEpicCompletionRoutes(epic, features, force); err != nil {
 		return nil, err
 	}
-
-	// Complete child features and tasks in one repository-owned transaction.
-	affectedTaskKeys, newCompletedCount := affectedEpicTasks(stats.allTasks, completedCount)
-	if err := s.persistEpicCompletion(ctx, epic, features, epicKey, len(affectedTaskKeys) > 0); err != nil {
+	affectedTaskKeys, newCompletedCount := affectedEpicTasks(stats.allTasks, completedCount, targets)
+	if err := s.persistEpicCompletion(ctx, epic, features, epicKey, len(affectedTaskKeys) > 0, targets); err != nil {
 		return nil, err
 	}
-
 	statusBreakdownMap := taskBreakdownToStrings(stats.totalBreakdown)
-	statusBreakdownMap["completed"] = newCompletedCount
-
+	statusBreakdownMap[string(targets.taskStatus)] = stats.totalBreakdown[targets.taskStatus] + len(affectedTaskKeys)
 	return &EpicCompleteResult{
 		EpicKey:         epic.Key,
 		FeatureCount:    len(features),
@@ -233,7 +234,7 @@ func (s *EpicService) CompleteEpic(ctx context.Context, epicKey string, force bo
 	}, nil
 }
 
-func (s *EpicService) completeEpicWithAggregateTx(ctx context.Context, epic *models.Epic, features []*models.Feature) error {
+func (s *EpicService) completeEpicWithAggregateTx(ctx context.Context, epic *models.Epic, features []*models.Feature, targets completionTargets) error {
 	statusRepo, ok := s.repo.(epicStatusTxRepository)
 	if !ok {
 		return fmt.Errorf("epic repository does not support transactional status updates")
@@ -243,17 +244,23 @@ func (s *EpicService) completeEpicWithAggregateTx(ctx context.Context, epic *mod
 		return fmt.Errorf("failed to begin epic completion transaction: %w", err)
 	}
 	defer rollbackAfterAggregateMutation(tx)
-	if err := s.repo.CascadeStatusToFeaturesAndTasksWithTx(ctx, tx, epic.ID, models.FeatureStatusCompleted, models.TaskStatus("completed")); err != nil {
-		return fmt.Errorf("failed to complete child features and tasks for epic %s: %w", epic.Key, err)
+	var cascadeErr error
+	if completer, ok := s.repo.(epicFeaturesAndTasksCompleterTx); ok {
+		cascadeErr = completer.CompleteFeaturesAndTasksWithTx(ctx, tx, epic.ID, targets.featureStatus, targets.taskStatus, targets.completedTaskStatuses)
+	} else {
+		cascadeErr = s.repo.CascadeStatusToFeaturesAndTasksWithTx(ctx, tx, epic.ID, targets.featureStatus, targets.taskStatus)
+	}
+	if cascadeErr != nil {
+		return fmt.Errorf("failed to complete child features and tasks for epic %s: %w", epic.Key, cascadeErr)
 	}
 	for _, feature := range features {
 		if err := s.aggregateCoordinator.RefreshFeature(ctx, tx, feature.ID, cascadeTrigger{
-			triggerKey: epic.Key, triggerKind: "completion", triggerType: models.EntityTypeEpic, startLeg: cascadeLegFeature, featureID: feature.ID, epicID: epic.ID,
+			triggerKey: epic.Key, triggerKind: "completion", triggerType: models.EntityTypeEpic,
 		}); err != nil {
 			return fmt.Errorf("failed to refresh feature %s after epic completion: %w", feature.Key, err)
 		}
 	}
-	if err := statusRepo.UpdateStatusTx(ctx, tx, epic.ID, string(models.EpicStatusCompleted), nil, nil); err != nil {
+	if err := statusRepo.UpdateStatusTx(ctx, tx, epic.ID, string(targets.epicStatus), nil, nil); err != nil {
 		return fmt.Errorf("failed to complete epic %s: %w", epic.Key, err)
 	}
 	if err := tx.Commit(); err != nil {

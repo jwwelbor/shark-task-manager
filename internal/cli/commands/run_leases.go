@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	configaction "github.com/jwwelbor/shark-task-manager/internal/config/action"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -164,8 +166,8 @@ func preflightRunnableActionRoute(action *config.OrchestratorAction, dispatchers
 	if !ok {
 		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s: dispatcher does not support local preflight", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()))
 	}
-	if err := preflighter.Preflight(action.Model); err != nil {
-		return fmt.Errorf("requested_provider=%s requested_model=%s effective_dispatcher=%s effective_model=%s: %s", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticValue(dispatcher.Name()), routeDiagnosticValue(action.Model), routeDiagnosticText(err.Error()))
+	if err := preflighter.Preflight(runner.DispatchInput{Model: action.Model, Effort: action.Effort}); err != nil {
+		return fmt.Errorf("requested_provider=%s requested_model=%s requested_effort=%s effective_dispatcher=%s effective_model=%s: %s", routeDiagnosticValue(action.Provider), routeDiagnosticValue(action.Model), routeDiagnosticEffort(action.Effort), routeDiagnosticValue(dispatcher.Name()), routeDiagnosticValue(action.Model), routeDiagnosticText(err.Error()))
 	}
 	return nil
 }
@@ -205,6 +207,14 @@ func routeDiagnosticValue(value string) string {
 		value += "..."
 	}
 	return strconv.Quote(value)
+}
+
+func routeDiagnosticEffort(value string) string {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "" || slices.Contains(configaction.ValidEffortLevels, normalized) {
+		return strconv.Quote(normalized)
+	}
+	return strconv.Quote("<redacted>")
 }
 
 func runActionDoesNotDispatch(action string) bool {

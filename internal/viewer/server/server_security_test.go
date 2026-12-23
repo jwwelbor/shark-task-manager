@@ -167,7 +167,9 @@ func TestStartServer_HealthRedactsDatabaseErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	done := make(chan error, 1)
-	go func() { done <- StartServer(ctx, Options{Listener: ln, DB: repoDB, Ready: ready}) }()
+	go func() {
+		done <- StartServer(ctx, Options{Listener: ln, DB: repoDB, ProjectRoot: t.TempDir(), Ready: ready})
+	}()
 	<-ready
 	require.NoError(t, repoDB.Close())
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + ln.Addr().String() + "/health") //nolint:noctx
@@ -254,7 +256,7 @@ func TestStartServer_DoesNotCloseCallerOwnedListenerOnError(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, repoDB.Close()) })
 
 	ln := &badAddrListener{}
-	err = StartServer(context.Background(), Options{Listener: ln, DB: repoDB})
+	err = StartServer(context.Background(), Options{Listener: ln, DB: repoDB, ProjectRoot: t.TempDir()})
 	require.Error(t, err)
 	assert.False(t, ln.closed, "StartServer must not close a caller-supplied Listener on setup error")
 }

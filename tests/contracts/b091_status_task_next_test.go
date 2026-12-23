@@ -94,7 +94,7 @@ func b091NextStatusFlag(p *b091Project) {
 	key := p.task()
 	p.fails(1, []string{
 		"Invalid transition: 'draft' -> 'completed'", "Valid transitions from current status:", "  - development",
-		"Use --force to bypass workflow validation", "invalid transition",
+		"Use --force to bypass workflow validation",
 	}, "task", "next-status", key, "--status=completed")
 	require.Empty(p.t, p.history("task", key))
 	p.ok("task", "next-status", key, "--status=DEVELOPMENT")

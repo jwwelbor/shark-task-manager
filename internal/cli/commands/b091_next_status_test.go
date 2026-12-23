@@ -2,8 +2,10 @@ package commands
 
 import (
 	"errors"
+	"os"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -116,9 +118,14 @@ func TestB091NextStatus_P32_ReadError(t *testing.T) {
 }
 
 func TestB091NextStatus_P32_NotFoundExits1(t *testing.T) {
-	out := b091ExitCode(t, 1, func() {
-		svc := &b091Service{infoErr: errors.New("epic not found")}
-		_, _ = b091RunNext(t, false, svc, "e16")
+	svc := &b091Service{infoErr: errors.New("epic not found")}
+	var err error
+	stderr := captureFD(t, &os.Stderr, func() {
+		_, err = b091RunNext(t, false, svc, "e16")
 	})
-	assert.Contains(t, out, "Epic E16 not found")
+	var exitErr *cli.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.Code)
+	assert.True(t, exitErr.Silent)
+	assert.Contains(t, stderr, "Epic E16 not found")
 }

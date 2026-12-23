@@ -33,6 +33,12 @@ const (
 	// EntityTypeQuestion identifies a question key in the closed Q001-Q999 domain.
 	EntityTypeQuestion EntityType = "question"
 
+	// EntityTypeTechDebt identifies a tech-debt key (e.g., TD-001).
+	EntityTypeTechDebt EntityType = "tech_debt"
+
+	// EntityTypeIdea identifies an idea key (e.g., I-2026-01-01-01).
+	EntityTypeIdea EntityType = "idea"
+
 	// EntityTypeUnknown indicates the key format could not be recognized
 	EntityTypeUnknown EntityType = "unknown"
 )
@@ -78,6 +84,18 @@ type ParsedKey struct {
 	// It is populated only for the closed Q001-Q999 key domain.
 	QuestionNum string
 
+	// TechDebtNum is the 3-digit numeric part of a tech-debt key (e.g., "001" from TD-001).
+	// Empty for non-tech-debt keys.
+	TechDebtNum string
+
+	// IdeaDate is the YYYY-MM-DD date part of an idea key (e.g., "2026-01-01" from I-2026-01-01-01).
+	// Empty for non-idea keys.
+	IdeaDate string
+
+	// IdeaNum is the 2-digit sequence number of an idea key (e.g., "01" from I-2026-01-01-01).
+	// Empty for non-idea keys.
+	IdeaNum string
+
 	// Slug is the optional human-readable suffix (e.g., "user-management" from E07-user-management).
 	// Empty if no slug is present. Stored in lowercase.
 	Slug string
@@ -86,20 +104,20 @@ type ParsedKey struct {
 // Compiled regex patterns for slug-aware key parsing.
 // These extend the base patterns in validation.go with optional slug support.
 var (
-	// epicSlugPattern matches E## with optional slug: E07, E07-user-management
-	epicSlugPattern = regexp.MustCompile(`^E(\d{2})(?:-([A-Z](?:[A-Z0-9-]*[A-Z0-9])?))?$`)
+	// epicSlugPattern matches E## with optional slug: E07, E07-user-management, E07-2fa-login
+	epicSlugPattern = regexp.MustCompile(`^E(\d{2})(?:-([A-Z0-9]+(?:-[A-Z0-9]+)*))?$`)
 
-	// featureFullSlugPattern matches E##-F## with optional slug: E07-F01, E07-F01-auth-module
-	featureFullSlugPattern = regexp.MustCompile(`^E(\d{2})-F(\d{2})(?:-([A-Z](?:[A-Z0-9-]*[A-Z0-9])?))?$`)
+	// featureFullSlugPattern matches E##-F## with optional slug: E07-F01, E07-F01-auth-module, E07-F01-2fa
+	featureFullSlugPattern = regexp.MustCompile(`^E(\d{2})-F(\d{2})(?:-([A-Z0-9]+(?:-[A-Z0-9]+)*))?$`)
 
-	// featureSuffixSlugPattern matches F## with optional slug: F01, F01-some-feature
-	featureSuffixSlugPattern = regexp.MustCompile(`^F(\d{2})(?:-([A-Z](?:[A-Z0-9-]*[A-Z0-9])?))?$`)
+	// featureSuffixSlugPattern matches F## with optional slug: F01, F01-some-feature, F01-2fa
+	featureSuffixSlugPattern = regexp.MustCompile(`^F(\d{2})(?:-([A-Z0-9]+(?:-[A-Z0-9]+)*))?$`)
 
-	// taskFullSlugPattern matches T-E##-F##-### with optional slug: T-E07-F01-001, T-E07-F01-001-impl-jwt
-	taskFullSlugPattern = regexp.MustCompile(`^T-E(\d{2})-F(\d{2})-(\d{3})(?:-([A-Z](?:[A-Z0-9-]*[A-Z0-9])?))?$`)
+	// taskFullSlugPattern matches T-E##-F##-### with optional slug: T-E07-F01-001, T-E07-F01-001-impl-jwt, T-E07-F01-001-2fa
+	taskFullSlugPattern = regexp.MustCompile(`^T-E(\d{2})-F(\d{2})-(\d{3})(?:-([A-Z0-9]+(?:-[A-Z0-9]+)*))?$`)
 
-	// taskShortSlugPattern matches E##-F##-### with optional slug: E07-F01-001, E07-F01-001-impl-jwt
-	taskShortSlugPattern = regexp.MustCompile(`^E(\d{2})-F(\d{2})-(\d{3})(?:-([A-Z](?:[A-Z0-9-]*[A-Z0-9])?))?$`)
+	// taskShortSlugPattern matches E##-F##-### with optional slug: E07-F01-001, E07-F01-001-impl-jwt, E07-F01-001-2fa
+	taskShortSlugPattern = regexp.MustCompile(`^E(\d{2})-F(\d{2})-(\d{3})(?:-([A-Z0-9]+(?:-[A-Z0-9]+)*))?$`)
 
 	// bugVariablePattern matches B followed by 1+ digits (variable): B1, B42, B001, B1000
 	bugVariablePattern = regexp.MustCompile(`^B(\d+)$`)
@@ -133,111 +151,92 @@ func NewKeyService() *KeyService {
 //
 // Supported formats:
 //
-//	Epic:    E07, e07, E07-user-management
-//	Feature: E07-F01, F01, e07-f01, E07-F01-auth, F01-my-feature
-//	Task:    T-E07-F01-001, E07-F01-001, e07-f01-001, E07-F01-001-task-name
+//	Epic:      E07, e07, E07-user-management, E07-2fa-login
+//	Feature:   E07-F01, F01, e07-f01, E07-F01-auth, F01-2fa
+//	Task:      T-E07-F01-001, E07-F01-001, e07-f01-001, E07-F01-001-2fa
+//	TechDebt:  TD-001, td-001
+//	Idea:      I-2026-01-01-01, i-2026-01-01-01
 //
 // For unrecognized formats, returns a ParsedKey with EntityType == EntityTypeUnknown.
 func (ks *KeyService) Parse(key string) ParsedKey {
-	result := ParsedKey{
-		Raw:        key,
-		EntityType: EntityTypeUnknown,
-	}
-
 	if key == "" {
-		return result
+		return ParsedKey{Raw: key, EntityType: EntityTypeUnknown}
 	}
-
 	upper := strings.ToUpper(key)
+	// Try hierarchical patterns first (taskFull > taskShort > featureFull > featureSuffix > epic).
+	if parsed, ok := parseHierarchicalKey(key, upper); ok {
+		return parsed
+	}
+	if parsed, ok := parseStandaloneKey(key, upper); ok {
+		return parsed
+	}
+	return ParsedKey{Raw: key, EntityType: EntityTypeUnknown}
+}
 
-	// Try task patterns first (most specific - avoids misidentifying E07-F01-001 as feature)
+func newTaskParsedKey(raw string, m []string) ParsedKey {
+	return ParsedKey{
+		Raw:        raw,
+		EntityType: EntityTypeTask,
+		EpicNum:    m[1],
+		FeatureNum: m[2],
+		TaskNum:    m[3],
+		Slug:       toLowerSlug(m[4]),
+		Normalized: fmt.Sprintf("T-E%s-F%s-%s", m[1], m[2], m[3]),
+	}
+}
 
-	// Full task key: T-E##-F##-### with optional slug
+func parseHierarchicalKey(raw, upper string) (ParsedKey, bool) {
 	if m := taskFullSlugPattern.FindStringSubmatch(upper); m != nil {
-		result.EntityType = EntityTypeTask
-		result.EpicNum = m[1]
-		result.FeatureNum = m[2]
-		result.TaskNum = m[3]
-		result.Slug = toLowerSlug(m[4])
-		result.Normalized = fmt.Sprintf("T-E%s-F%s-%s", m[1], m[2], m[3])
-		return result
+		return newTaskParsedKey(raw, m), true
 	}
-
-	// Short task key: E##-F##-### with optional slug
 	if m := taskShortSlugPattern.FindStringSubmatch(upper); m != nil {
-		result.EntityType = EntityTypeTask
-		result.EpicNum = m[1]
-		result.FeatureNum = m[2]
-		result.TaskNum = m[3]
-		result.Slug = toLowerSlug(m[4])
-		result.Normalized = fmt.Sprintf("T-E%s-F%s-%s", m[1], m[2], m[3])
-		return result
+		return newTaskParsedKey(raw, m), true
 	}
-
-	// Feature full key: E##-F## with optional slug
 	if m := featureFullSlugPattern.FindStringSubmatch(upper); m != nil {
-		result.EntityType = EntityTypeFeature
-		result.EpicNum = m[1]
-		result.FeatureNum = m[2]
-		result.Slug = toLowerSlug(m[3])
-		result.Normalized = fmt.Sprintf("E%s-F%s", m[1], m[2])
-		return result
+		return ParsedKey{
+			Raw: raw, EntityType: EntityTypeFeature,
+			EpicNum: m[1], FeatureNum: m[2], Slug: toLowerSlug(m[3]),
+			Normalized: fmt.Sprintf("E%s-F%s", m[1], m[2]),
+		}, true
 	}
-
-	// Feature suffix: F## with optional slug
 	if m := featureSuffixSlugPattern.FindStringSubmatch(upper); m != nil {
-		result.EntityType = EntityTypeFeature
-		result.FeatureNum = m[1]
-		result.Slug = toLowerSlug(m[2])
-		result.Normalized = fmt.Sprintf("F%s", m[1])
-		return result
+		return ParsedKey{
+			Raw: raw, EntityType: EntityTypeFeature,
+			FeatureNum: m[1], Slug: toLowerSlug(m[2]),
+			Normalized: fmt.Sprintf("F%s", m[1]),
+		}, true
 	}
-
-	// Epic key: E## with optional slug
 	if m := epicSlugPattern.FindStringSubmatch(upper); m != nil {
-		// Guard against matching feature suffixes that start with F##
-		// The regex already handles this since it requires E prefix, but double check
-		// that the slug doesn't accidentally match a feature pattern
-		result.EntityType = EntityTypeEpic
-		result.EpicNum = m[1]
-		result.Slug = toLowerSlug(m[2])
-		result.Normalized = fmt.Sprintf("E%s", m[1])
-		return result
+		return ParsedKey{
+			Raw: raw, EntityType: EntityTypeEpic,
+			EpicNum: m[1], Slug: toLowerSlug(m[2]),
+			Normalized: fmt.Sprintf("E%s", m[1]),
+		}, true
 	}
+	return ParsedKey{}, false
+}
 
-	// Bug key: B followed by 1+ digits (variable): B1, B42, B001, B1000
+func parseStandaloneKey(raw, upper string) (ParsedKey, bool) {
 	if m := bugVariablePattern.FindStringSubmatch(upper); m != nil {
-		result.EntityType = EntityTypeBug
-		result.BugNum = m[1]
-		result.Normalized = fmt.Sprintf("B%s", m[1])
-		return result
+		return ParsedKey{Raw: raw, EntityType: EntityTypeBug, BugNum: m[1], Normalized: fmt.Sprintf("B%s", m[1])}, true
 	}
-
-	// Change-card key aliases: CC-001, CC001, C001, C1
 	if m := changeVariablePattern.FindStringSubmatch(upper); m != nil {
-		result.EntityType = EntityTypeChange
-		result.ChangeNum = m[1]
-		result.Normalized, _ = NormalizeChangeKey(upper)
-		return result
+		normalized, _ := NormalizeChangeKey(upper)
+		return ParsedKey{Raw: raw, EntityType: EntityTypeChange, ChangeNum: m[1], Normalized: normalized}, true
 	}
-
-	// Sprint key: S followed by exactly 3 digits (strict): S001, S024, S999
 	if m := sprintKeyPattern.FindStringSubmatch(upper); m != nil {
-		result.EntityType = EntityTypeSprint
-		result.SprintNum = m[1]
-		result.Normalized = fmt.Sprintf("S%s", m[1])
-		return result
+		return ParsedKey{Raw: raw, EntityType: EntityTypeSprint, SprintNum: m[1], Normalized: fmt.Sprintf("S%s", m[1])}, true
 	}
-
-	// Question key: Q001 through Q999 (strict ASCII, no slugs).
 	if m := questionKeyPattern.FindStringSubmatch(upper); m != nil && m[1] != "000" {
-		result.EntityType = EntityTypeQuestion
-		result.QuestionNum = m[1]
-		result.Normalized = fmt.Sprintf("Q%s", m[1])
-		return result
+		return ParsedKey{Raw: raw, EntityType: EntityTypeQuestion, QuestionNum: m[1], Normalized: fmt.Sprintf("Q%s", m[1])}, true
 	}
-
-	return result
+	if techDebtKeyPattern.MatchString(upper) {
+		return ParsedKey{Raw: raw, EntityType: EntityTypeTechDebt, TechDebtNum: upper[3:], Normalized: upper}, true
+	}
+	if ideaKeyPattern.MatchString(upper) {
+		return ParsedKey{Raw: raw, EntityType: EntityTypeIdea, IdeaDate: upper[2:12], IdeaNum: upper[13:], Normalized: upper}, true
+	}
+	return ParsedKey{}, false
 }
 
 // DetectEntityType returns the entity type for a key without full parsing.
@@ -291,41 +290,70 @@ func (ks *KeyService) IsValid(key string) bool {
 //	{EntityTypeTask, EpicNum: "07", FeatureNum: "01", TaskNum: "001"} -> "T-E07-F01-001"
 //	{EntityTypeUnknown}                                       -> ""
 func (ks *KeyService) Format(parsed ParsedKey) string {
+	if formatted, ok := formatHierarchicalKey(parsed); ok {
+		return formatted
+	}
+	return formatStandaloneKey(parsed)
+}
+
+func formatHierarchicalKey(parsed ParsedKey) (string, bool) {
 	switch parsed.EntityType {
 	case EntityTypeEpic:
-		return fmt.Sprintf("E%s", parsed.EpicNum)
-
+		return fmt.Sprintf("E%s", parsed.EpicNum), true
 	case EntityTypeFeature:
 		if parsed.EpicNum != "" {
-			return fmt.Sprintf("E%s-F%s", parsed.EpicNum, parsed.FeatureNum)
+			return fmt.Sprintf("E%s-F%s", parsed.EpicNum, parsed.FeatureNum), true
 		}
-		return fmt.Sprintf("F%s", parsed.FeatureNum)
-
+		return fmt.Sprintf("F%s", parsed.FeatureNum), true
 	case EntityTypeTask:
-		return fmt.Sprintf("T-E%s-F%s-%s", parsed.EpicNum, parsed.FeatureNum, parsed.TaskNum)
+		return fmt.Sprintf("T-E%s-F%s-%s", parsed.EpicNum, parsed.FeatureNum, parsed.TaskNum), true
+	default:
+		return "", false
+	}
+}
 
+func formatStandaloneKey(parsed ParsedKey) string {
+	switch parsed.EntityType {
 	case EntityTypeBug:
 		return fmt.Sprintf("B%s", parsed.BugNum)
-
 	case EntityTypeChange:
-		if parsed.ChangeNum == "" {
-			return ""
-		}
-		normalized, err := NormalizeChangeKey("C" + parsed.ChangeNum)
-		if err != nil {
-			return ""
-		}
-		return normalized
-
+		return formatChangeKey(parsed.ChangeNum)
 	case EntityTypeSprint:
 		return fmt.Sprintf("S%s", parsed.SprintNum)
-
 	case EntityTypeQuestion:
 		return fmt.Sprintf("Q%s", parsed.QuestionNum)
-
+	case EntityTypeTechDebt:
+		return formatTechDebtKey(parsed.TechDebtNum)
+	case EntityTypeIdea:
+		return formatIdeaKey(parsed.IdeaDate, parsed.IdeaNum)
 	default:
 		return ""
 	}
+}
+
+func formatChangeKey(changeNum string) string {
+	if changeNum == "" {
+		return ""
+	}
+	normalized, err := NormalizeChangeKey("C" + changeNum)
+	if err != nil {
+		return ""
+	}
+	return normalized
+}
+
+func formatTechDebtKey(num string) string {
+	if num == "" {
+		return ""
+	}
+	return fmt.Sprintf("TD-%s", num)
+}
+
+func formatIdeaKey(date, num string) string {
+	if date == "" || num == "" {
+		return ""
+	}
+	return fmt.Sprintf("I-%s-%s", date, num)
 }
 
 // NormalizeTaskKey handles both T-E##-F##-### and E##-F##-### formats,

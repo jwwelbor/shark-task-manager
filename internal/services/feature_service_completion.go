@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,14 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
+
+type featureTaskCompleter interface {
+	CompleteTasks(ctx context.Context, featureID int64, targetTaskStatus models.TaskStatus, skipStatuses []models.TaskStatus) error
+}
+
+type featureTaskCompleterTx interface {
+	CompleteTasksWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, skipStatuses []models.TaskStatus) error
+}
 
 // UpdateFeatureKey renames a feature key. Returns an error if the new key is already in use.
 func (s *FeatureService) UpdateFeatureKey(ctx context.Context, oldKey string, newKey string) error {
@@ -91,11 +100,11 @@ func (s *FeatureService) updateFeatureStatusWithAggregates(ctx context.Context, 
 	if updated {
 		triggerKind := "status_update"
 		featureWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature)
-		if featureWf.IsTerminalStatus(string(feature.Status)) && !featureWf.IsTerminalStatus(string(newStatus)) {
+		if isWorkflowTerminalRegression(featureWf, string(feature.Status), string(newStatus)) {
 			triggerKind = "regression"
 		}
 		if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{
-			triggerKey: feature.Key, triggerKind: triggerKind, triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.EpicID,
+			triggerKey: feature.Key, triggerKind: triggerKind, triggerType: models.EntityTypeFeature,
 		}); err != nil {
 			return false, fmt.Errorf("failed to maintain feature aggregates: %w", err)
 		}
@@ -126,7 +135,7 @@ func (s *FeatureService) CascadeFeatureStatusToTasks(ctx context.Context, featur
 			return fmt.Errorf("failed to cascade status to tasks for feature %s: %w", featureKey, err)
 		}
 		if err := s.aggregateCoordinator.RefreshFeatureAndEpic(ctx, tx, feature.ID, cascadeTrigger{
-			triggerKey: feature.Key, triggerKind: "task_cascade", triggerType: models.EntityTypeFeature, startLeg: cascadeLegFeature, featureID: feature.ID,
+			triggerKey: feature.Key, triggerKind: "task_cascade", triggerType: models.EntityTypeFeature,
 		}); err != nil {
 			return fmt.Errorf("failed to maintain feature aggregates: %w", err)
 		}
@@ -227,6 +236,10 @@ func (s *FeatureService) CompleteFeature(ctx context.Context, featureKey string,
 			return s.completeFeatureAtomically(ctx, feature, force, repo)
 		}
 	}
+	return s.completeFeatureNonAtomic(ctx, featureKey, feature, force)
+}
+
+func (s *FeatureService) completeFeatureNonAtomic(ctx context.Context, featureKey string, feature *models.Feature, force bool) (*FeatureCompleteResult, error) {
 	tasks, err := s.featureCompletionTasks(ctx, feature)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list tasks for feature %s: %w", featureKey, err)
@@ -234,15 +247,19 @@ func (s *FeatureService) CompleteFeature(ctx context.Context, featureKey string,
 	if len(tasks) == 0 {
 		return s.completeEmptyFeature(ctx, featureKey, feature, force)
 	}
+	targets, err := resolveTaskCompletionTargets(s.entitySvc.GetWorkflowService())
+	if err != nil {
+		return nil, err
+	}
 	statusBreakdown, err := s.repo.GetTaskStatusBreakdown(ctx, feature.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get task status breakdown for feature %s: %w", featureKey, err)
 	}
-	result := featureCompletionResult(featureKey, tasks, statusBreakdown, force)
+	result := featureCompletionResult(featureKey, tasks, statusBreakdown, force, targets)
 	if result.RequiresForce {
 		return result, nil
 	}
-	if err := s.completeFeatureTasks(ctx, featureKey, feature, result.AffectedTasks); err != nil {
+	if err := s.completeFeatureTasks(ctx, featureKey, feature, result.AffectedTasks, targets); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -255,27 +272,29 @@ func (s *FeatureService) featureCompletionTasks(ctx context.Context, feature *mo
 	return s.taskRepo.ListByFeature(ctx, feature.ID)
 }
 
-func featureCompletionResult(featureKey string, tasks []*models.Task, breakdown map[models.TaskStatus]int, force bool) *FeatureCompleteResult {
+func partitionCompletionTasks(tasks []*models.Task, targets completionTargets) (incompleteKeys []string, satisfiedCount int) {
+	for _, task := range tasks {
+		if targets.isTaskSatisfiedForComplete(task.Status) {
+			satisfiedCount++
+			continue
+		}
+		incompleteKeys = append(incompleteKeys, task.Key)
+	}
+	return incompleteKeys, satisfiedCount
+}
+
+func featureCompletionResult(featureKey string, tasks []*models.Task, breakdown map[models.TaskStatus]int, force bool, targets completionTargets) *FeatureCompleteResult {
 	counts := make(map[string]int, len(breakdown))
 	for key, value := range breakdown {
 		counts[string(key)] = value
 	}
-	var incomplete []*models.Task
-	for _, task := range tasks {
-		if task.Status != models.TaskStatus("completed") && task.Status != models.TaskStatus("ready_for_review") {
-			incomplete = append(incomplete, task)
-		}
-	}
-	if len(incomplete) > 0 && !force {
-		keys := make([]string, len(incomplete))
-		for i, task := range incomplete {
-			keys[i] = task.Key
-		}
-		return &FeatureCompleteResult{FeatureKey: featureKey, TotalCount: len(tasks), CompletedCount: counts["completed"] + counts["ready_for_review"], AffectedTasks: keys, StatusBreakdown: counts, RequiresForce: true}
+	incompleteKeys, satisfiedCount := partitionCompletionTasks(tasks, targets)
+	if len(incompleteKeys) > 0 && !force {
+		return &FeatureCompleteResult{FeatureKey: featureKey, TotalCount: len(tasks), CompletedCount: satisfiedCount, AffectedTasks: incompleteKeys, StatusBreakdown: counts, RequiresForce: true}
 	}
 	affected := make([]string, 0)
 	for _, task := range tasks {
-		if task.Status != models.TaskStatus("completed") {
+		if !targets.isTaskCompleted(task.Status) {
 			affected = append(affected, task.Key)
 		}
 	}
@@ -286,12 +305,16 @@ func (s *FeatureService) completeEmptyFeature(ctx context.Context, featureKey st
 	if err := s.requireFeatureCompletionRoute(feature, force); err != nil {
 		return nil, err
 	}
+	featureStatus, err := resolveFeatureCompletionTarget(s.entitySvc.GetWorkflowService())
+	if err != nil {
+		return nil, err
+	}
 	if s.aggregateCoordinator != nil {
-		if err := s.completeEmptyFeatureWithAggregates(ctx, featureKey, feature); err != nil {
+		if err := s.completeEmptyFeatureWithAggregates(ctx, featureKey, feature, featureStatus); err != nil {
 			return nil, err
 		}
 	} else {
-		feature.Status = models.FeatureStatusCompleted
+		feature.Status = featureStatus
 		if err := s.repo.Update(ctx, feature); err != nil {
 			return nil, fmt.Errorf("failed to complete feature %s: %w", featureKey, err)
 		}
@@ -299,7 +322,7 @@ func (s *FeatureService) completeEmptyFeature(ctx context.Context, featureKey st
 	return &FeatureCompleteResult{FeatureKey: featureKey, TotalCount: 0, CompletedCount: 0, AffectedTasks: []string{}, StatusBreakdown: map[string]int{}}, nil
 }
 
-func (s *FeatureService) completeEmptyFeatureWithAggregates(ctx context.Context, featureKey string, feature *models.Feature) error {
+func (s *FeatureService) completeEmptyFeatureWithAggregates(ctx context.Context, featureKey string, feature *models.Feature, featureStatus models.FeatureStatus) error {
 	txRepo, ok := s.repo.(featureAggregateTxRepository)
 	if !ok {
 		return fmt.Errorf("feature repository does not support aggregate transactions")
@@ -309,10 +332,10 @@ func (s *FeatureService) completeEmptyFeatureWithAggregates(ctx context.Context,
 		return fmt.Errorf("failed to begin feature completion transaction: %w", err)
 	}
 	defer rollbackAfterAggregateMutation(tx)
-	if err := txRepo.UpdateStatusTx(ctx, tx, feature.ID, string(models.FeatureStatusCompleted), nil, nil); err != nil {
+	if err := txRepo.UpdateStatusTx(ctx, tx, feature.ID, string(featureStatus), nil, nil); err != nil {
 		return fmt.Errorf("failed to complete feature %s: %w", featureKey, err)
 	}
-	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{triggerKey: feature.Key, triggerKind: "completion", triggerType: models.EntityTypeFeature, startLeg: cascadeLegEpic, epicID: feature.EpicID}); err != nil {
+	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{triggerKey: feature.Key, triggerKind: "completion", triggerType: models.EntityTypeFeature}); err != nil {
 		return fmt.Errorf("failed to maintain feature aggregates: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -321,12 +344,18 @@ func (s *FeatureService) completeEmptyFeatureWithAggregates(ctx context.Context,
 	return nil
 }
 
-func (s *FeatureService) completeFeatureTasks(ctx context.Context, featureKey string, feature *models.Feature, affectedKeys []string) error {
+func (s *FeatureService) completeFeatureTasks(ctx context.Context, featureKey string, feature *models.Feature, affectedKeys []string, targets completionTargets) error {
 	if s.aggregateCoordinator != nil {
-		return s.completeFeatureTasksWithAggregates(ctx, featureKey, feature, affectedKeys)
+		return s.completeFeatureTasksWithAggregates(ctx, featureKey, feature, affectedKeys, targets)
 	}
 	if len(affectedKeys) > 0 {
-		if err := s.repo.CascadeStatusToTasks(ctx, feature.ID, models.TaskStatus("completed")); err != nil {
+		var err error
+		if completer, ok := s.repo.(featureTaskCompleter); ok {
+			err = completer.CompleteTasks(ctx, feature.ID, targets.taskStatus, targets.completedTaskStatuses)
+		} else {
+			err = s.repo.CascadeStatusToTasks(ctx, feature.ID, targets.taskStatus)
+		}
+		if err != nil {
 			return fmt.Errorf("failed to complete tasks for feature %s: %w", featureKey, err)
 		}
 	}
@@ -336,7 +365,7 @@ func (s *FeatureService) completeFeatureTasks(ctx context.Context, featureKey st
 	return nil
 }
 
-func (s *FeatureService) completeFeatureTasksWithAggregates(ctx context.Context, featureKey string, feature *models.Feature, affectedKeys []string) error {
+func (s *FeatureService) completeFeatureTasksWithAggregates(ctx context.Context, featureKey string, feature *models.Feature, affectedKeys []string, targets completionTargets) error {
 	txRepo, ok := s.repo.(featureAggregateTxRepository)
 	if !ok {
 		return fmt.Errorf("feature repository does not support aggregate transactions")
@@ -347,15 +376,22 @@ func (s *FeatureService) completeFeatureTasksWithAggregates(ctx context.Context,
 	}
 	defer rollbackAfterAggregateMutation(tx)
 	if len(affectedKeys) > 0 {
-		if err := txRepo.CascadeStatusToTasksWithTx(ctx, tx, feature.ID, models.TaskStatus("completed")); err != nil {
+		if err := completeFeatureTasksInTx(ctx, tx, s.repo, txRepo, feature.ID, targets); err != nil {
 			return fmt.Errorf("failed to complete tasks for feature %s: %w", featureKey, err)
 		}
 	}
-	if err := s.aggregateCoordinator.RefreshFeatureAndEpic(ctx, tx, feature.ID, cascadeTrigger{triggerKey: feature.Key, triggerKind: "completion", triggerType: models.EntityTypeFeature, startLeg: cascadeLegFeature, featureID: feature.ID}); err != nil {
+	if err := s.aggregateCoordinator.RefreshFeatureAndEpic(ctx, tx, feature.ID, cascadeTrigger{triggerKey: feature.Key, triggerKind: "completion", triggerType: models.EntityTypeFeature}); err != nil {
 		return fmt.Errorf("failed to maintain feature aggregates: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit feature completion: %w", err)
 	}
 	return nil
+}
+
+func completeFeatureTasksInTx(ctx context.Context, tx *sql.Tx, repo FeatureRepository, txRepo featureAggregateTxRepository, featureID int64, targets completionTargets) error {
+	if completer, ok := repo.(featureTaskCompleterTx); ok {
+		return completer.CompleteTasksWithTx(ctx, tx, featureID, targets.taskStatus, targets.completedTaskStatuses)
+	}
+	return txRepo.CascadeStatusToTasksWithTx(ctx, tx, featureID, targets.taskStatus)
 }

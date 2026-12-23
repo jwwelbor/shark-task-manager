@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -279,5 +280,29 @@ func TestErrorCodeConstants(t *testing.T) {
 			t.Errorf("duplicate error code constant: %s", code)
 		}
 		seen[code] = true
+	}
+}
+
+func TestExitError_ErrorUnwrapAndSilentFlag(t *testing.T) {
+	inner := errors.New("boom")
+	e := NewExitError(3, inner)
+	if e.Code != 3 || e.Silent || e.Error() != "boom" || !errors.Is(e, inner) {
+		t.Fatalf("NewExitError unexpected: %+v", e)
+	}
+	s := NewSilentExitError(2, inner)
+	if s.Code != 2 || !s.Silent || !errors.Is(s, inner) {
+		t.Fatalf("NewSilentExitError unexpected: %+v", s)
+	}
+	assertExitErrorNilCases(t)
+}
+
+func assertExitErrorNilCases(t *testing.T) {
+	t.Helper()
+	if got := NewExitError(4, nil).Error(); got != "exit code 4" {
+		t.Errorf("nil Err Error() = %q, want %q", got, "exit code 4")
+	}
+	var nilExit *ExitError
+	if nilExit.Error() != "" || nilExit.Unwrap() != nil {
+		t.Errorf("nil receiver should return empty string and nil unwrap")
 	}
 }

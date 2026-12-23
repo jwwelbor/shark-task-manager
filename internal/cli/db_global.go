@@ -2,12 +2,17 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
-	"unsafe"
 
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 )
+
+// errDBContainerClosed marks a retiring dbContainer whose ownership was taken
+// by CloseDB/ResetDB before initialization began, signaling concurrent GetDB
+// callers to retry against the newly swapped container.
+var errDBContainerClosed = errors.New("database closed before initialization completed")
 
 // dbContainer holds the database connection and its initialization state.
 // Using a container struct makes ResetDB() safe: we swap the entire
@@ -25,18 +30,25 @@ type dbContainer struct {
 // GetDB(), without requiring a separate mutex.
 //
 //nolint:gochecknoglobals // Intentional package-level singleton for CLI entry points.
-var globalDBContainer unsafe.Pointer // *dbContainer
+var globalDBContainer atomic.Pointer[dbContainer]
 
 func init() {
 	storeDBContainer(new(dbContainer))
 }
 
 func loadDBContainer() *dbContainer {
-	return (*dbContainer)(atomic.LoadPointer(&globalDBContainer))
+	if c := globalDBContainer.Load(); c != nil {
+		return c
+	}
+	c := new(dbContainer)
+	if globalDBContainer.CompareAndSwap(nil, c) {
+		return c
+	}
+	return globalDBContainer.Load()
 }
 
 func storeDBContainer(c *dbContainer) {
-	atomic.StorePointer(&globalDBContainer, unsafe.Pointer(c))
+	globalDBContainer.Store(c)
 }
 
 // GetDB returns the global database connection, initializing it if needed.
@@ -57,28 +69,34 @@ func GetDB(ctx context.Context) (*repository.DB, error) {
 		ctx = context.Background()
 	}
 
-	c := loadDBContainer()
-	c.initOnce.Do(func() {
-		c.db, c.initErr = initDatabase(ctx)
-	})
-
-	if c.initErr != nil {
-		return nil, c.initErr
+	for {
+		c := loadDBContainer()
+		c.initOnce.Do(func() {
+			c.db, c.initErr = initDatabase(ctx)
+		})
+		if errors.Is(c.initErr, errDBContainerClosed) {
+			continue
+		}
+		if c.initErr != nil {
+			return nil, c.initErr
+		}
+		return c.db, nil
 	}
-
-	return c.db, nil
 }
 
 // CloseDB closes the global database connection.
 // Called automatically by root command's PersistentPostRunE hook.
 // It's safe to call multiple times (subsequent calls are no-ops).
 func CloseDB() error {
-	c := loadDBContainer()
+	c := globalDBContainer.Swap(new(dbContainer))
+	if c == nil {
+		return nil
+	}
+	c.initOnce.Do(func() {
+		c.initErr = errDBContainerClosed
+	})
 	if c.db != nil {
-		err := c.db.Close()
-		// Swap to a fresh container so subsequent calls see clean state
-		storeDBContainer(new(dbContainer))
-		return err
+		return c.db.Close()
 	}
 	return nil
 }
@@ -87,9 +105,5 @@ func CloseDB() error {
 // This is intended for testing only - DO NOT use in production code.
 // It allows tests to reset state between test cases.
 func ResetDB() {
-	c := loadDBContainer()
-	if c.db != nil {
-		c.db.Close()
-	}
-	storeDBContainer(new(dbContainer))
+	_ = CloseDB()
 }

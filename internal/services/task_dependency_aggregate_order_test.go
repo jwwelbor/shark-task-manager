@@ -24,7 +24,7 @@ func TestFeatureBatchEpicRegressionRecognizesTerminalStatusCase(t *testing.T) {
 	root := cascadeTrigger{triggerKey: feature.Key, triggerType: models.EntityTypeFeature}
 	policy := models.TaskDependencyStatusPolicy{TerminalStatuses: []string{"shipped", "legacy_done"}}
 	transitions := []models.TaskStatusTransition{{TaskKey: "T-E01-F01-001", From: "LEGACY_DONE", To: "completed"}}
-	got := completionEpicTrigger(root, feature, transitions, policy)
+	got := completionEpicTrigger(root, transitions, policy)
 	require.Equal(t, models.EntityTypeTask, got.triggerType)
 	require.Equal(t, "T-E01-F01-001", got.triggerKey)
 	require.Equal(t, "regression", got.triggerKind)
