@@ -31,7 +31,7 @@ func TestB100PlanBackwardTaskRequiresReasonWithoutWrites(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	var beforeHistory, beforeNotes, beforeGuard int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&beforeHistory))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task'").Scan(&beforeHistory))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&beforeNotes))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&beforeGuard))
 	out, stderr, err := c.command(t, "plan", "T-E01-F01-001")
@@ -46,7 +46,7 @@ func TestB100PlanBackwardTaskRequiresReasonWithoutWrites(t *testing.T) {
 	var history, notes, guard int
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
 	require.Equal(t, "review", status)
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&history))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task'").Scan(&history))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_notes").Scan(&notes))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&guard))
 	require.Equal(t, beforeHistory, history)

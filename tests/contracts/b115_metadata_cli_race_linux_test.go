@@ -137,6 +137,7 @@ func b115ReadMetadataSnapshot(t *testing.T, db *sql.DB) b115MetadataSnapshot {
 	var s b115MetadataSnapshot
 	require.NoError(t, db.QueryRow(`SELECT title,status,blocked_reason,blocked_at FROM tasks WHERE key='T-E01-F01-002'`).Scan(&s.title, &s.status, &s.reason, &s.blockedAt))
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&s.taskHistory))
+	require.Zero(t, s.taskHistory)
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM entity_history`).Scan(&s.entityHistory))
 	require.NoError(t, db.QueryRow(`SELECT progress_pct FROM features WHERE key='E01-F01'`).Scan(&s.progress))
 	return s

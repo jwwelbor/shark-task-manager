@@ -8,6 +8,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 )
 
 // EntityRelationshipRepository provides data access for the entity_relationships table.
@@ -51,18 +52,18 @@ func createRelationship(ctx context.Context, executor relationshipExecutor, rel 
 		rel.RelationshipType,
 	)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			return fmt.Errorf("relationship already exists: %s(%d) -[%s]-> %s(%d)",
+		if repoerr.IsSQLiteUniqueViolation(err) {
+			return fmt.Errorf("relationship already exists: %s(%d) -[%s]-> %s(%d): %w",
 				rel.FromEntityType, rel.FromEntityID,
 				rel.RelationshipType,
-				rel.ToEntityType, rel.ToEntityID)
+				rel.ToEntityType, rel.ToEntityID, err)
 		}
-		return fmt.Errorf("failed to create entity relationship: %w", err)
+		return fmt.Errorf("failed to create entity relationship: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	id, err := result.LastInsertId()
 	if err != nil {
-		return fmt.Errorf("failed to get last insert id: %w", err)
+		return fmt.Errorf("failed to get last insert id: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	rel.ID = id
 	return nil
@@ -85,14 +86,14 @@ func (r *EntityRelationshipRepository) Delete(ctx context.Context, id int64) err
 	result, err := r.db.ExecContext(ctx,
 		`DELETE FROM entity_relationships WHERE id = ?`, id)
 	if err != nil {
-		return fmt.Errorf("failed to delete entity relationship: %w", err)
+		return fmt.Errorf("failed to delete entity relationship: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
+		return fmt.Errorf("failed to get rows affected: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("entity relationship not found with id %d", id)
+		return fmt.Errorf("entity relationship not found with id %d: %w", id, repoerr.ErrNotFound)
 	}
 	return nil
 }
@@ -112,15 +113,15 @@ func (r *EntityRelationshipRepository) DeleteByEntitiesAndType(
 		fromType, fromID, toType, toID, relType,
 	)
 	if err != nil {
-		return fmt.Errorf("failed to delete entity relationship: %w", err)
+		return fmt.Errorf("failed to delete entity relationship: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
+		return fmt.Errorf("failed to get rows affected: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("relationship not found: %s(%d) -[%s]-> %s(%d)",
-			fromType, fromID, relType, toType, toID)
+		return fmt.Errorf("relationship not found: %s(%d) -[%s]-> %s(%d): %w",
+			fromType, fromID, relType, toType, toID, repoerr.ErrNotFound)
 	}
 	return nil
 }
@@ -142,7 +143,7 @@ func (r *EntityRelationshipRepository) GetByEntity(
 	rows, err := r.db.QueryContext(ctx, query,
 		entityType, entityID, entityType, entityID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query entity relationships: %w", err)
+		return nil, fmt.Errorf("failed to query entity relationships: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 	return r.scanRelationships(rows)
@@ -173,7 +174,7 @@ func (r *EntityRelationshipRepository) GetOutgoing(
 		ORDER BY created_at ASC`, filterClause)
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query outgoing relationships: %w", err)
+		return nil, fmt.Errorf("failed to query outgoing relationships: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 	return r.scanRelationships(rows)
@@ -204,7 +205,7 @@ func (r *EntityRelationshipRepository) GetIncoming(
 		ORDER BY created_at ASC`, filterClause)
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query incoming relationships: %w", err)
+		return nil, fmt.Errorf("failed to query incoming relationships: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 	return r.scanRelationships(rows)
@@ -241,7 +242,7 @@ func (r *EntityRelationshipRepository) GetIncomingWithTx(
 		ORDER BY created_at ASC`, filterClause)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query incoming entity relationships in transaction: %w", err)
+		return nil, fmt.Errorf("failed to query incoming entity relationships in transaction: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 	return r.scanRelationships(rows)
@@ -284,7 +285,7 @@ func (r *EntityRelationshipRepository) GetIncomingPage(
 		LIMIT ? OFFSET ?`, filterClause)
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query incoming relationship page: %w", err)
+		return nil, fmt.Errorf("failed to query incoming relationship page: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 	return r.scanRelationships(rows)
@@ -305,12 +306,12 @@ func (r *EntityRelationshipRepository) scanRelationships(
 			&rel.CreatedAt,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("failed to scan entity relationship: %w", err)
+			return nil, fmt.Errorf("failed to scan entity relationship: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		rels = append(rels, rel)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating entity relationships: %w", err)
+		return nil, fmt.Errorf("error iterating entity relationships: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	return rels, nil
 }
@@ -342,7 +343,7 @@ func (a *EntityRelTaskKeyAdapter) ListRelatedTaskKeys(ctx context.Context, taskI
 	`
 	rows, err := a.db.QueryContext(ctx, query, taskID, taskID, taskID, taskID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list related task keys: %w", err)
+		return nil, fmt.Errorf("failed to list related task keys: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -350,12 +351,12 @@ func (a *EntityRelTaskKeyAdapter) ListRelatedTaskKeys(ctx context.Context, taskI
 	for rows.Next() {
 		var key string
 		if err := rows.Scan(&key); err != nil {
-			return nil, fmt.Errorf("failed to scan task key: %w", err)
+			return nil, fmt.Errorf("failed to scan task key: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		keys = append(keys, key)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating task keys: %w", err)
+		return nil, fmt.Errorf("error iterating task keys: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	if keys == nil {
 		keys = []string{}
@@ -397,7 +398,7 @@ func (a *EntityRelFeatureKeyAdapter) ListRelatedFeatureKeys(ctx context.Context,
 	`
 	rows, err := a.db.QueryContext(ctx, query, featureID, featureID, featureID, featureID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list related feature keys: %w", err)
+		return nil, fmt.Errorf("failed to list related feature keys: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -405,12 +406,12 @@ func (a *EntityRelFeatureKeyAdapter) ListRelatedFeatureKeys(ctx context.Context,
 	for rows.Next() {
 		var key string
 		if err := rows.Scan(&key); err != nil {
-			return nil, fmt.Errorf("failed to scan feature key: %w", err)
+			return nil, fmt.Errorf("failed to scan feature key: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		keys = append(keys, key)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating feature keys: %w", err)
+		return nil, fmt.Errorf("error iterating feature keys: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	if keys == nil {
 		keys = []string{}
@@ -452,7 +453,7 @@ func (a *EntityRelEpicKeyAdapter) ListRelatedEpicKeys(ctx context.Context, epicI
 	`
 	rows, err := a.db.QueryContext(ctx, query, epicID, epicID, epicID, epicID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list related epic keys: %w", err)
+		return nil, fmt.Errorf("failed to list related epic keys: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	defer rows.Close()
 
@@ -460,12 +461,12 @@ func (a *EntityRelEpicKeyAdapter) ListRelatedEpicKeys(ctx context.Context, epicI
 	for rows.Next() {
 		var key string
 		if err := rows.Scan(&key); err != nil {
-			return nil, fmt.Errorf("failed to scan epic key: %w", err)
+			return nil, fmt.Errorf("failed to scan epic key: %w: %w", repoerr.ErrDatabaseFailure, err)
 		}
 		keys = append(keys, key)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating epic keys: %w", err)
+		return nil, fmt.Errorf("error iterating epic keys: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 	if keys == nil {
 		keys = []string{}

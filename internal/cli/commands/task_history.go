@@ -45,6 +45,7 @@ type HistoryEntry struct {
 	Agent           *string `json:"agent,omitempty"`
 	Notes           *string `json:"notes,omitempty"`
 	RejectionReason *string `json:"rejection_reason,omitempty"`
+	Forced          bool    `json:"forced,omitempty"`
 }
 
 func runTaskHistory(cmd *cobra.Command, args []string) error {
@@ -111,6 +112,7 @@ func outputHistoryJSON(taskKey string, histories []*models.TaskHistory) error {
 			Agent:           h.Agent,
 			Notes:           h.Notes,
 			RejectionReason: h.RejectionReason,
+			Forced:          h.Forced,
 		}
 	}
 
@@ -123,65 +125,50 @@ func outputHistoryJSON(taskKey string, histories []*models.TaskHistory) error {
 }
 
 func outputHistoryTable(taskKey string, histories []*models.TaskHistory) error {
-	// Print title
 	cli.Title(fmt.Sprintf("Task History: %s", taskKey))
 	fmt.Println()
-
-	// Print timeline
 	for i, h := range histories {
-		// Timeline marker
-		if i == 0 {
-			fmt.Print(pterm.LightCyan("┌─"))
-		} else {
-			fmt.Print(pterm.LightCyan("├─"))
-		}
-
-		// Timestamp and relative age
-		timestamp := h.Timestamp.Format("2006-01-02 15:04:05")
-		relativeAge := utils.FormatRelativeTime(h.Timestamp)
-
-		// Status transition
-		var statusLine string
-		if h.OldStatus != nil {
-			statusLine = fmt.Sprintf("%s → %s",
-				formatStatus(*h.OldStatus),
-				formatStatus(h.NewStatus))
-		} else {
-			statusLine = fmt.Sprintf("created as %s", formatStatus(h.NewStatus))
-		}
-
-		// Print main line
-		fmt.Printf(" %s %s (%s)\n",
-			pterm.LightCyan(timestamp),
-			statusLine,
-			pterm.Gray(relativeAge))
-
-		// Print agent if present
-		if h.Agent != nil && *h.Agent != "" {
-			fmt.Printf(pterm.LightCyan("│  ")+"Agent: %s\n", pterm.LightYellow(*h.Agent))
-		}
-
-		// Print rejection reason if present
-		if h.RejectionReason != nil && *h.RejectionReason != "" {
-			fmt.Printf(pterm.LightCyan("│  ")+"Rejection: %s\n", pterm.LightRed(*h.RejectionReason))
-		}
-
-		// Print notes if present
-		if h.Notes != nil && *h.Notes != "" {
-			fmt.Printf(pterm.LightCyan("│  ")+"Notes: %s\n", *h.Notes)
-		}
-
-		// Add spacing between entries
-		if i < len(histories)-1 {
-			fmt.Println(pterm.LightCyan("│"))
-		}
+		printHistoryEntry(i, len(histories), h)
 	}
-
-	// Close timeline
 	fmt.Println(pterm.LightCyan("└─"))
-
 	fmt.Println()
 	return nil
+}
+
+func printHistoryEntry(i, total int, h *models.TaskHistory) {
+	marker := "├─"
+	if i == 0 {
+		marker = "┌─"
+	}
+	statusLine := fmt.Sprintf("created as %s", formatStatus(h.NewStatus))
+	if h.OldStatus != nil {
+		statusLine = fmt.Sprintf("%s → %s", formatStatus(*h.OldStatus), formatStatus(h.NewStatus))
+	}
+	fmt.Printf("%s %s %s (%s)\n",
+		pterm.LightCyan(marker),
+		pterm.LightCyan(h.Timestamp.Format("2006-01-02 15:04:05")),
+		statusLine,
+		pterm.Gray(utils.FormatRelativeTime(h.Timestamp)))
+	printHistoryEntryDetails(h)
+	if i < total-1 {
+		fmt.Println(pterm.LightCyan("│"))
+	}
+}
+
+func printHistoryEntryDetails(h *models.TaskHistory) {
+	prefix := pterm.LightCyan("│  ")
+	if h.Agent != nil && *h.Agent != "" {
+		fmt.Printf(prefix+"Agent: %s\n", pterm.LightYellow(*h.Agent))
+	}
+	if h.Forced {
+		fmt.Printf(prefix+"Forced: %s\n", pterm.LightRed("true"))
+	}
+	if h.RejectionReason != nil && *h.RejectionReason != "" {
+		fmt.Printf(prefix+"Rejection: %s\n", pterm.LightRed(*h.RejectionReason))
+	}
+	if h.Notes != nil && *h.Notes != "" {
+		fmt.Printf(prefix+"Notes: %s\n", *h.Notes)
+	}
 }
 
 // formatStatus formats a status string with color

@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/test"
 )
@@ -16,70 +15,30 @@ func TestUpdateStatusForced_BypassValidation(t *testing.T) {
 	database := test.GetTestDB()
 	db := NewDB(database)
 
-	// Create strict workflow (kept for backward compatibility with constructor)
-	customWorkflow := &config.WorkflowConfig{
-		Version: "1.0",
-		StatusFlow: map[string][]string{
-			"todo":             {"in_progress"},
-			"in_progress":      {"completed"},
-			"completed":        {},
-			"blocked":          {},
-			"ready_for_review": {},
-		},
-		SpecialStatuses: map[string][]string{
-			config.StartStatusKey:    {"todo"},
-			config.CompleteStatusKey: {"completed"},
-		},
-	}
-
-	repo := NewTaskRepositoryWithWorkflow(db, customWorkflow)
+	repo := NewTaskRepositoryWithWorkflow(db, newStrictWorkflowConfig(false))
 
 	test.SeedTestData()
-	task, err := repo.GetByKey(ctx, "T-E99-F99-001")
-	if err != nil {
-		t.Fatalf("Failed to get test task: %v", err)
-	}
-
-	// Reset to todo
-	_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("todo"), task.ID)
+	task := mustGetResetTask(t, ctx, database, repo, "T-E99-F99-001", models.TaskStatus("todo"))
 
 	agent := "force-test-agent"
 
 	// Test 1: Any transition succeeds now (validation in service layer)
-	err = repo.UpdateStatus(ctx, task.ID, models.TaskStatus("completed"), &agent, nil)
-	if err != nil {
+	if err := repo.UpdateStatus(ctx, task.ID, models.TaskStatus("completed"), &agent, nil); err != nil {
 		t.Errorf("Transition should succeed (validation moved to service): %v", err)
 	}
 
 	// Reset and clean history to avoid timestamp ordering issues
 	_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("todo"), task.ID)
-	_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id = ? AND new_status = ?", task.ID, models.TaskStatus("completed"))
+	_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND to_status = ?", task.ID, models.TaskStatus("completed"))
 
 	// Test 2: Same transition WITH force should also succeed
-	err = repo.UpdateStatusForced(ctx, task.ID, models.TaskStatus("completed"), &agent, nil, nil, nil, true)
-	if err != nil {
+	if err := repo.UpdateStatusForced(ctx, task.ID, models.TaskStatus("completed"), &agent, nil, nil, nil, true); err != nil {
 		t.Errorf("Forced transition should succeed, got error: %v", err)
 	}
-
-	// Verify status was updated
-	updatedTask, _ := repo.GetByID(ctx, task.ID)
-	if updatedTask.Status != models.TaskStatus("completed") {
-		t.Errorf("Expected status completed after forced transition, got %s", updatedTask.Status)
-	}
+	assertTaskStatusEquals(t, ctx, repo, task.ID, models.TaskStatus("completed"))
 
 	// Test 3: Verify history record has forced=true
-	var forced bool
-	err = database.QueryRowContext(ctx,
-		"SELECT forced FROM task_history WHERE task_id = ? AND new_status = ? ORDER BY timestamp DESC LIMIT 1",
-		task.ID, models.TaskStatus("completed")).Scan(&forced)
-
-	if err != nil {
-		t.Fatalf("Failed to query history: %v", err)
-	}
-
-	if !forced {
-		t.Error("Expected history record to have forced=true")
-	}
+	assertLatestHistoryForced(t, ctx, database, task.ID, models.TaskStatus("completed"), true)
 }
 
 // TestUpdateStatusForced_BlockTransition tests forced block transitions via UpdateStatusForced.
@@ -99,7 +58,7 @@ func TestUpdateStatusForced_BlockTransition(t *testing.T) {
 	}
 
 	// Clean up any existing history for this task from previous test runs
-	_, _ = database.ExecContext(ctx, "DELETE FROM task_history WHERE task_id = ? AND new_status = ?", task.ID, models.TaskStatus("blocked"))
+	_, _ = database.ExecContext(ctx, "DELETE FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND to_status = ?", task.ID, models.TaskStatus("blocked"))
 
 	// Set task to completed
 	_, _ = database.ExecContext(ctx, "UPDATE tasks SET status = ? WHERE id = ?", models.TaskStatus("completed"), task.ID)
@@ -122,7 +81,7 @@ func TestUpdateStatusForced_BlockTransition(t *testing.T) {
 	// Verify history has forced=true
 	var forced bool
 	err = database.QueryRowContext(ctx,
-		"SELECT forced FROM task_history WHERE task_id = ? AND new_status = ? ORDER BY timestamp DESC LIMIT 1",
+		"SELECT forced FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND to_status = ? ORDER BY changed_at DESC LIMIT 1",
 		task.ID, models.TaskStatus("blocked")).Scan(&forced)
 
 	if err != nil {
@@ -171,7 +130,7 @@ func TestUpdateStatusForced_ReopenTransition(t *testing.T) {
 	// Verify history has forced=true
 	var forced bool
 	err = database.QueryRowContext(ctx,
-		"SELECT forced FROM task_history WHERE task_id = ? AND new_status = ? ORDER BY timestamp DESC LIMIT 1",
+		"SELECT forced FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND to_status = ? ORDER BY changed_at DESC LIMIT 1",
 		task.ID, models.TaskStatus("in_progress")).Scan(&forced)
 
 	if err != nil {
@@ -220,7 +179,7 @@ func TestUpdateStatusForced_UnblockTransition(t *testing.T) {
 	// Verify history has forced=true
 	var forced bool
 	err = database.QueryRowContext(ctx,
-		"SELECT forced FROM task_history WHERE task_id = ? AND old_status = ? ORDER BY timestamp DESC LIMIT 1",
+		"SELECT forced FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND from_status = ? ORDER BY changed_at DESC LIMIT 1",
 		task.ID, models.TaskStatus("blocked")).Scan(&forced)
 
 	if err != nil {
@@ -260,7 +219,7 @@ func TestUpdateStatusForced_NormalTransitionsNotForced(t *testing.T) {
 	// Verify history has forced=false
 	var forced bool
 	err = database.QueryRowContext(ctx,
-		"SELECT forced FROM task_history WHERE task_id = ? AND new_status = ? ORDER BY timestamp DESC LIMIT 1",
+		"SELECT forced FROM entity_history WHERE entity_type = 'task' AND entity_id = ? AND to_status = ? ORDER BY changed_at DESC LIMIT 1",
 		task.ID, models.TaskStatus("in_progress")).Scan(&forced)
 
 	if err != nil {

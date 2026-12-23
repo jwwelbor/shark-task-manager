@@ -67,7 +67,7 @@ func b115ReworkWithIndexFailure(t *testing.T, fail bool) *services.TransitionRes
 		require.Empty(t, warnings.String())
 	}
 	require.Equal(t, map[int64]int{root: 1, child: 1}, calls)
-	require.Equal(t, 1, rowCount(t, fixture.db, "task_history", "task_id=? AND new_status='blocked'", child))
+	require.Equal(t, 1, rowCount(t, fixture.db, "entity_history", "entity_type='task' AND entity_id=? AND to_status='blocked'", child))
 	require.Equal(t, 1, rowCount(t, fixture.db, "advance_guard_consumptions", "entity_type='task' AND entity_id=?", root))
 	return result
 }
@@ -76,7 +76,7 @@ func b115AssertReworkCommitted(t *testing.T, observer *sql.DB, fixture *progress
 	t.Helper()
 	for _, taskID := range []int64{root, child} {
 		var count int
-		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&count))
+		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", taskID).Scan(&count))
 		require.Equal(t, 1, count)
 	}
 	var count int

@@ -114,6 +114,19 @@ type reviewReworkRoute struct {
 	questionBlocker ReviewReworkQuestionBlocker
 }
 
+// HasHistoryRepo reports whether EntityService records transition history.
+func (s *EntityService) HasHistoryRepo() bool {
+	return s != nil && s.historyRepo != nil
+}
+
+type postHistoryNoteRecorder interface {
+	RecordPostHistoryNote(ctx context.Context, historyID int64) (bool, error)
+}
+
+type historySkipAwareEntityRepo interface {
+	withSkipHistory(skip bool) EntityRepository
+}
+
 // transition is the state of one status change as it moves through the flow.
 type transition struct {
 	tx         *sql.Tx
@@ -131,6 +144,7 @@ type transition struct {
 	source, target string
 	opts           TransitionOptions
 	isBackward     bool
+	historyID      int64
 	// tier is the complexity tier decided by a feature's research report.
 	tier string
 }
@@ -149,7 +163,7 @@ func (s *EntityService) transitionStatus(
 	parent *ParentLeaseAuthority,
 	leaseVerifier ParentLeaseTxVerifier,
 ) (*TransitionResult, error) {
-	repo = wrapEntityRepoWithTx(repo, tx)
+	repo = s.prepareTransitionRepo(repo, tx)
 	// Step 1: Get entity
 	entity, err := loadTransitionEntity(ctx, repo, entityType, key)
 	if err != nil {
@@ -181,13 +195,24 @@ func (s *EntityService) transitionStatus(
 		return nil, err
 	}
 
-	// Step 9: Resolve orchestrator action (opt-in)
-	var action *config.PopulatedAction
-	if features.ResolveOrchestratorAction && resolveActionFn != nil {
-		action = resolveActionFn(entity, t.target)
+	// Step 9-10: Resolve orchestrator action (opt-in) and build result
+	return t.result(resolveTransitionAction(entity, t.target, features, resolveActionFn)), nil
+}
+
+func (s *EntityService) prepareTransitionRepo(repo EntityRepository, tx *sql.Tx) EntityRepository {
+	if s.historyRepo != nil {
+		if aware, ok := repo.(historySkipAwareEntityRepo); ok {
+			repo = aware.withSkipHistory(true)
+		}
 	}
-	// Step 10: Build result
-	return t.result(action), nil
+	return wrapEntityRepoWithTx(repo, tx)
+}
+
+func resolveTransitionAction(entity models.Entity, target string, features TransitionFeatures, resolveActionFn ResolveActionFn) *config.PopulatedAction {
+	if features.ResolveOrchestratorAction && resolveActionFn != nil {
+		return resolveActionFn(entity, target)
+	}
+	return nil
 }
 
 func loadTransitionEntity(ctx context.Context, repo EntityRepository, entityType models.EntityType, key string) (models.Entity, error) {
@@ -344,11 +369,25 @@ func (s *EntityService) persistTransition(ctx context.Context, t *transition, fe
 	if err := s.recordTransitionHistory(ctx, t); err != nil {
 		return err
 	}
-	// Step 8: Create rejection note (opt-in, if backward/forced with reason)
-	if !features.CreateRejectionNotes || t.opts.SuppressRejectionNote || s.noteRepo == nil || !(t.isBackward || t.opts.Force) || t.opts.Reason == "" {
-		return nil
+	handled, err := recordPostHistoryNote(ctx, t.repo, t.historyID)
+	if err != nil || handled || !s.shouldCreateRejectionNote(t, features) {
+		return err
 	}
 	return s.createTransitionNote(ctx, t)
+}
+
+func recordPostHistoryNote(ctx context.Context, repo EntityRepository, historyID int64) (bool, error) {
+	if postNote, ok := repo.(postHistoryNoteRecorder); ok {
+		return postNote.RecordPostHistoryNote(ctx, historyID)
+	}
+	return false, nil
+}
+
+func (s *EntityService) shouldCreateRejectionNote(t *transition, features TransitionFeatures) bool {
+	if !features.CreateRejectionNotes || t.opts.SuppressRejectionNote || s.noteRepo == nil {
+		return false
+	}
+	return (t.isBackward || t.opts.Force) && t.opts.Reason != ""
 }
 
 // recordTransitionHistory records the change. Transactional callers require
@@ -361,7 +400,7 @@ func (s *EntityService) recordTransitionHistory(ctx context.Context, t *transiti
 		UseAsRejection: t.isBackward && !t.opts.Force,
 	}
 	if t.tx == nil || s.historyRepo == nil {
-		recordEntityHistory(ctx, s.historyRepo, t.entityType, t.entity.GetID(), t.from, t.target, t.opts.Force, opts)
+		t.historyID = recordEntityHistory(ctx, s.historyRepo, t.entityType, t.entity.GetID(), t.from, t.target, t.opts.Force, opts)
 		return nil
 	}
 	historyTx, ok := s.historyRepo.(EntityHistoryTxRecorder)
@@ -372,6 +411,7 @@ func (s *EntityService) recordTransitionHistory(ctx context.Context, t *transiti
 	if err := historyTx.CreateTx(ctx, t.tx, history); err != nil {
 		return fmt.Errorf("record %s transition history: %w", t.entityType, err)
 	}
+	t.historyID = history.ID
 	return nil
 }
 
@@ -384,7 +424,7 @@ func (s *EntityService) createTransitionNote(ctx context.Context, t *transition)
 	}
 	if t.tx == nil {
 		if _, err := s.noteRepo.CreateRejectionNote(ctx, t.entityType, t.entity.GetID(),
-			0, t.from, t.target, t.opts.Reason, t.opts.Agent, docPath); err != nil {
+			t.historyID, t.from, t.target, t.opts.Reason, t.opts.Agent, docPath); err != nil {
 			slog.Warn("failed to create rejection note", "entity_type", t.entityType, "entity_id", t.entity.GetID(), "error", err)
 		}
 		return nil
@@ -394,7 +434,7 @@ func (s *EntityService) createTransitionNote(ctx context.Context, t *transition)
 		return fmt.Errorf("transactional %s transition requires transaction-aware rejection-note repository", t.entityType)
 	}
 	if _, err := noteTx.CreateRejectionNoteWithTx(ctx, t.tx, t.entityType, t.entity.GetID(),
-		0, t.from, t.target, t.opts.Reason, t.opts.Agent, docPath); err != nil {
+		t.historyID, t.from, t.target, t.opts.Reason, t.opts.Agent, docPath); err != nil {
 		return fmt.Errorf("create %s rejection note: %w", t.entityType, err)
 	}
 	return nil

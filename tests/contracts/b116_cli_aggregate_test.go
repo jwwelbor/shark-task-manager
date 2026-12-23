@@ -67,6 +67,7 @@ func b116TaskRecords(t *testing.T, db *sql.DB) b116Records {
 	t.Helper()
 	var r b116Records
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001')`).Scan(&r.taskHistory))
+	require.Zero(t, r.taskHistory)
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001')`).Scan(&r.entityHistory))
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM advance_guard_consumptions WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001')`).Scan(&r.guards))
 	return r

@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoutil"
 )
 
@@ -34,7 +35,7 @@ func (r *TaskRepository) UpdateStatus(ctx context.Context, taskID int64, newStat
 
 // UpdateStatusIfCurrent atomically updates task status only when the current
 // stored status still matches expectedStatus (case-insensitive), preserving the
-// task_history side effects of the normal status-update path.
+// entity_history side effects of the normal status-update path.
 func (r *TaskRepository) UpdateStatusIfCurrent(ctx context.Context, taskID int64, expectedStatus models.TaskStatus, newStatus models.TaskStatus) (bool, error) {
 	tx, err := r.db.BeginTxContext(ctx)
 	if err != nil {
@@ -241,14 +242,14 @@ func forcedStatusUpdateQuery(newStatus models.TaskStatus, startedAt, completedAt
 	return query, args
 }
 
-// insertStatusHistory writes the task_history row for a status change and
-// returns its ID.
+// insertStatusHistory writes the entity_history row for a task status change
+// and returns its ID.
 func insertStatusHistory(ctx context.Context, tx *sql.Tx, taskID int64, oldStatus string, newStatus models.TaskStatus, agent, notes, rejectionReason *string, force bool) (int64, error) {
 	historyQuery := `
-		INSERT INTO task_history (task_id, old_status, new_status, agent, notes, rejection_reason, forced)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, rejection_reason, forced, changed_at)
+		VALUES ('task', ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	result, err := tx.ExecContext(ctx, historyQuery, taskID, oldStatus, newStatus, agent, notes, rejectionReason, force)
+	result, err := tx.ExecContext(ctx, historyQuery, taskID, oldStatus, newStatus, agent, notes, rejectionReason, force, dbconn.FormatTime(time.Now()))
 	if err != nil {
 		return 0, fmt.Errorf("failed to create history record: %w", err)
 	}

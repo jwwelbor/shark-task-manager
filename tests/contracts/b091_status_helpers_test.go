@@ -266,9 +266,10 @@ var b091Tables = map[string]string{"task": "tasks", "bug": "bugs", "feature": "f
 // history returns an entity's rows in insertion order.
 func (p *b091Project) history(entityType, key string) []b091History {
 	p.t.Helper()
+	// Filter out NULL-origin creation rows so transition assertions only inspect status transitions.
 	query := `SELECT COALESCE(from_status,''), to_status, COALESCE(changed_by,''), COALESCE(notes,''),
 		COALESCE(rejection_reason,'') FROM entity_history WHERE entity_type = ? AND entity_id =
-		(SELECT id FROM ` + b091Tables[entityType] + ` WHERE key = ?) ORDER BY id`
+		(SELECT id FROM ` + b091Tables[entityType] + ` WHERE key = ?) AND from_status IS NOT NULL ORDER BY id`
 	rows, err := p.database().Query(query, entityType, key)
 	require.NoError(p.t, err)
 	defer rows.Close()

@@ -23,15 +23,16 @@ func LoadAuthToken(authTokenFile string) (string, error) {
 		return authTokenFile, nil
 	}
 
-	// Otherwise, treat as file path
+	// Otherwise, treat as file path. Never echo the raw configured value in errors:
+	// callers may accidentally supply a non-eyJ inline token instead of a path.
 	data, err := os.ReadFile(authTokenFile)
 	if err != nil {
-		return "", fmt.Errorf("failed to read auth token from %s: %w", authTokenFile, err)
+		return "", fmt.Errorf("failed to read configured auth token file")
 	}
 
 	token := strings.TrimSpace(string(data))
 	if token == "" {
-		return "", fmt.Errorf("auth token file %s is empty", authTokenFile)
+		return "", fmt.Errorf("configured auth token file is empty")
 	}
 
 	return token, nil

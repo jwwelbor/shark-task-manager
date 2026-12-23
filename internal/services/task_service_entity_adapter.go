@@ -51,6 +51,42 @@ type taskEntityRepoAdapter struct {
 	// The repository applies the workflow's phase and dependency classifications.
 	executionStatuses []string
 	dependencyPolicy  models.TaskDependencyStatusPolicy
+	// skipHistory suppresses TaskRepository's internal entity_history insert
+	// (and premature rejection note) when EntityService owns history recording.
+	skipHistory   bool
+	lastTaskID    int64
+	lastOldStatus string
+	lastNewStatus models.TaskStatus
+}
+
+func (a *taskEntityRepoAdapter) withSkipHistory(skip bool) EntityRepository {
+	a.skipHistory = skip
+	return a
+}
+
+type taskRejectionNoteRecorder interface {
+	RecordRejectionNoteWithTx(ctx context.Context, tx *sql.Tx, taskID, historyID int64, oldStatus string, newStatus models.TaskStatus, rejectionReason, agent, documentPath *string) error
+}
+
+// RecordPostHistoryNote writes the transactional rejection note after
+// EntityService records the entity_history row so the note links to the real
+// non-zero entity_history.id. Non-transactional transitions leave note creation
+// to EntityService.createTransitionNote.
+func (a *taskEntityRepoAdapter) RecordPostHistoryNote(ctx context.Context, historyID int64) (bool, error) {
+	if a.tx == nil || !a.skipHistory {
+		return false, nil
+	}
+	if a.opts == nil || a.opts.suppressRejection || a.opts.reason == nil {
+		return true, nil
+	}
+	recorder, ok := a.repo.(taskRejectionNoteRecorder)
+	if !ok {
+		return true, nil
+	}
+	return true, recorder.RecordRejectionNoteWithTx(
+		ctx, a.tx, a.lastTaskID, historyID, a.lastOldStatus, a.lastNewStatus,
+		a.opts.reason, a.opts.agent, a.opts.documentPath,
+	)
 }
 
 type taskTxReader interface {
@@ -106,6 +142,10 @@ func (a *taskEntityRepoAdapter) UpdateStatus(ctx context.Context, id int64, stat
 		if a.tx != nil {
 			return fmt.Errorf("taskEntityRepoAdapter.UpdateStatus: transition options are required inside a transaction")
 		}
+		if a.skipHistory {
+			_, err := updateTaskStatusSkipHistory(ctx, a.repo, id, "", status, false)
+			return err
+		}
 		// Fallback: simple status update without metadata
 		return a.repo.UpdateStatus(ctx, id, models.TaskStatus(status), nil, nil)
 	}
@@ -139,6 +179,9 @@ func (a *taskEntityRepoAdapter) UpdateStatusIfCurrent(ctx context.Context, id in
 	if a.opts == nil {
 		if a.tx != nil {
 			return false, fmt.Errorf("taskEntityRepoAdapter.UpdateStatusIfCurrent: transition options are required inside a transaction")
+		}
+		if a.skipHistory {
+			return updateTaskStatusSkipHistory(ctx, a.repo, id, expectedCurrentStatus, newStatus, true)
 		}
 		return a.repo.UpdateStatusIfCurrent(ctx, id, models.TaskStatus(expectedCurrentStatus), models.TaskStatus(newStatus))
 	}
@@ -175,6 +218,7 @@ func (a *taskEntityRepoAdapter) statusParams(id int64, task *models.Task, oldSta
 		RejectionReason: a.opts.reason,
 		DocumentPath:    a.opts.documentPath,
 		Force:           a.opts.force,
+		SkipHistory:     a.skipHistory,
 		OldStatus:       oldStatus,
 		TaskKey:         task.Key,
 		StartedAt:       task.StartedAt,
@@ -211,6 +255,9 @@ func (a *taskEntityRepoAdapter) writeStatus(ctx context.Context, params models.S
 		return err
 	}
 	a.unblockedKeys = unblockedKeys
+	a.lastTaskID = params.TaskID
+	a.lastOldStatus = params.OldStatus
+	a.lastNewStatus = params.NewStatus
 	return nil
 }
 
@@ -227,6 +274,9 @@ func (a *taskEntityRepoAdapter) writeDetailedStatus(ctx context.Context, repo ta
 	}
 	a.unblockedKeys = result.UnblockedKeys
 	a.dependencyChanges = result.Changes
+	a.lastTaskID = params.TaskID
+	a.lastOldStatus = params.OldStatus
+	a.lastNewStatus = params.NewStatus
 	return nil
 }
 
@@ -286,6 +336,7 @@ func (s *TaskService) makeTaskEntityAdapter(opts TransitionOptions) *taskEntityR
 		},
 		executionStatuses: s.taskExecutionStatuses(),
 		dependencyPolicy:  resolveTaskDependencyPolicy(s.entitySvc.GetWorkflowService()),
+		skipHistory:       s.entitySvc.HasHistoryRepo(),
 	}
 }
 

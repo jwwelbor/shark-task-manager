@@ -19,6 +19,7 @@ type HistoryExportRecord struct {
 	Agent           *string   `json:"agent,omitempty"`
 	Notes           *string   `json:"notes,omitempty"`
 	RejectionReason *string   `json:"rejection_reason,omitempty"`
+	Forced          bool      `json:"forced,omitempty"`
 }
 
 // HistoryWithTask combines a history record with its associated task key
@@ -83,6 +84,7 @@ func ConvertToExportRecords(histories []*models.TaskHistory, taskKey string) []H
 			Agent:           h.Agent,
 			Notes:           h.Notes,
 			RejectionReason: h.RejectionReason,
+			Forced:          h.Forced,
 		}
 	}
 	return records
@@ -100,6 +102,7 @@ func ConvertMultipleTasksToExportRecords(historyWithTasks []HistoryWithTask) []H
 			Agent:           ht.History.Agent,
 			Notes:           ht.History.Notes,
 			RejectionReason: ht.History.RejectionReason,
+			Forced:          ht.History.Forced,
 		}
 	}
 	return records

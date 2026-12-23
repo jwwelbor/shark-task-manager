@@ -48,40 +48,17 @@ func TestDetectBackend(t *testing.T) {
 
 // TestNewDatabase tests creating database instances from config
 func TestNewDatabase(t *testing.T) {
-	// Reset and register driver
 	ResetRegistry()
-	RegisterDriver("sqlite", func() Database {
-		return NewSQLiteDriver()
-	})
+	RegisterDriver("sqlite", func() Database { return NewSQLiteDriver() })
 
 	tests := []struct {
 		name      string
 		config    DatabaseConfig
 		shouldErr bool
 	}{
-		{
-			name: "SQLite with file path",
-			config: DatabaseConfig{
-				Backend: "sqlite",
-				URL:     "./test.db",
-			},
-			shouldErr: false,
-		},
-		{
-			name: "Auto-detect SQLite from file path",
-			config: DatabaseConfig{
-				URL: "./test.db",
-			},
-			shouldErr: false,
-		},
-		{
-			name: "Unknown backend",
-			config: DatabaseConfig{
-				Backend: "postgres",
-				URL:     "postgres://localhost",
-			},
-			shouldErr: true,
-		},
+		{"SQLite with file path", DatabaseConfig{Backend: "sqlite", URL: "./test.db"}, false},
+		{"Auto-detect SQLite from file path", DatabaseConfig{URL: "./test.db"}, false},
+		{"Unknown backend", DatabaseConfig{Backend: "postgres", URL: "postgres://localhost"}, true},
 	}
 
 	for _, tt := range tests {
@@ -91,13 +68,13 @@ func TestNewDatabase(t *testing.T) {
 				if err == nil {
 					t.Error("Expected error, got nil")
 				}
-			} else {
-				if err != nil {
-					t.Errorf("Unexpected error: %v", err)
-				}
-				if db == nil {
-					t.Error("Expected database instance, got nil")
-				}
+				return
+			}
+			if err != nil {
+				t.Errorf("Unexpected error: %v", err)
+			}
+			if db == nil {
+				t.Error("Expected database instance, got nil")
 			}
 		})
 	}
@@ -189,5 +166,35 @@ func TestGetRegisteredDrivers(t *testing.T) {
 	}
 	if !foundTurso {
 		t.Error("Turso driver not found in registered drivers")
+	}
+}
+
+// TestRegisterDefaultDrivers_AndLocalBackend verifies "local" maps to *SQLiteDriver
+// and RegisterDefaultDrivers restores "local", "sqlite", and "turso".
+func TestRegisterDefaultDrivers_AndLocalBackend(t *testing.T) {
+	t.Cleanup(RegisterDefaultDrivers)
+	ResetRegistry()
+	if len(GetRegisteredDrivers()) != 0 {
+		t.Fatalf("expected empty registry after ResetRegistry, got %v", GetRegisteredDrivers())
+	}
+
+	RegisterDefaultDrivers()
+
+	registered := make(map[string]bool)
+	for _, name := range GetRegisteredDrivers() {
+		registered[name] = true
+	}
+	for _, want := range []string{"local", "sqlite", "turso"} {
+		if !registered[want] {
+			t.Errorf("expected driver %q to be registered, got %v", want, GetRegisteredDrivers())
+		}
+	}
+
+	inst, err := NewDatabase(DatabaseConfig{Backend: "local", URL: "./test.db"})
+	if err != nil {
+		t.Fatalf("NewDatabase(local) returned error: %v", err)
+	}
+	if _, ok := inst.(*SQLiteDriver); !ok {
+		t.Errorf("NewDatabase(local) returned %T, want *SQLiteDriver", inst)
 	}
 }

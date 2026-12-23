@@ -34,7 +34,7 @@ func clearDBEnv(t *testing.T) {
 func TestLoadDatabaseConfig_NoFile(t *testing.T) {
 	clearDBEnv(t)
 	dir := t.TempDir()
-	cfg, err := loadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir)
+	cfg, err := LoadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir, LoadConfigOptions{FallbackOnLoadError: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestLoadDatabaseConfig_EmptyFile(t *testing.T) {
 	clearDBEnv(t)
 	dir := t.TempDir()
 	writeConfig(t, dir, map[string]interface{}{})
-	cfg, err := loadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir)
+	cfg, err := LoadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir, LoadConfigOptions{FallbackOnLoadError: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestLoadDatabaseConfig_LocalBackend(t *testing.T) {
 			"url":     "/tmp/custom.db",
 		},
 	})
-	cfg, err := loadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir)
+	cfg, err := LoadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir, LoadConfigOptions{FallbackOnLoadError: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestLoadDatabaseConfig_EnvExpansion(t *testing.T) {
 			"url":     "$TEST_DB_URL",
 		},
 	})
-	cfg, err := loadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir)
+	cfg, err := LoadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir, LoadConfigOptions{FallbackOnLoadError: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestLoadDatabaseConfig_TursoBackend(t *testing.T) {
 			"skip_migrations": true,
 		},
 	})
-	cfg, err := loadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir)
+	cfg, err := LoadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir, LoadConfigOptions{FallbackOnLoadError: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestLoadDatabaseConfig_IgnoresAmbientDatabaseOverrideEnv(t *testing.T) {
 	t.Setenv("SHARK_DB_BACKEND", "local")
 	t.Setenv("SHARK_DB_URL", filepath.Join(dir, "from-env.db"))
 
-	cfg, err := loadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir)
+	cfg, err := LoadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir, LoadConfigOptions{FallbackOnLoadError: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestLoadDatabaseConfig_InvalidFormat(t *testing.T) {
 	writeConfig(t, dir, map[string]interface{}{
 		"database": "not-a-map",
 	})
-	_, err := loadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir)
+	_, err := LoadDatabaseConfig(filepath.Join(dir, ".sharkconfig.json"), dir, LoadConfigOptions{FallbackOnLoadError: true})
 	if err == nil {
 		t.Error("expected error for invalid database config format, got nil")
 	}

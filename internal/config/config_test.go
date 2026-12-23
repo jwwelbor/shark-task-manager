@@ -215,10 +215,10 @@ func TestDetectBackendFromURL(t *testing.T) {
 	}{
 		{"libsql URL", "libsql://shark-tasks.turso.io", "turso"},
 		{"https URL", "https://shark-tasks.turso.io", "turso"},
-		{"relative file path", "./shark-tasks.db", "local"},
-		{"absolute file path", "/home/user/shark-tasks.db", "local"},
-		{"relative path", "data/shark.db", "local"},
-		{"empty string", "", "local"},
+		{"relative file path", "./shark-tasks.db", "sqlite"},
+		{"absolute file path", "/home/user/shark-tasks.db", "sqlite"},
+		{"relative path", "data/shark.db", "sqlite"},
+		{"empty string", "", "sqlite"},
 	}
 
 	for _, tt := range tests {

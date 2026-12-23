@@ -40,8 +40,8 @@ func TestB115ConfiguredWorkflowWithoutBlockedPhaseSkipsAutomaticHolds(t *testing
 	require.Equal(t, "doing", status)
 	require.Nil(t, reason)
 	require.Nil(t, blockedAt)
-	require.Equal(t, 1, rowCount(t, f.db, "task_history", `task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND old_status='shipped' AND new_status='doing'`))
-	require.Zero(t, rowCount(t, f.db, "task_history", `task_id=?`, dependent))
+	require.Equal(t, 1, rowCount(t, f.db, "entity_history", `entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND from_status='shipped' AND to_status='doing'`))
+	require.Zero(t, rowCount(t, f.db, "entity_history", `entity_type='task' AND entity_id=?`, dependent))
 	result, err = f.services.TaskService.TransitionStatus(context.Background(), "T-E01-F01-002", "shipped", services.TransitionOptions{Force: true, Reason: "completion"})
 	require.NoError(t, err)
 	require.True(t, result.Transitioned)
@@ -51,5 +51,5 @@ func TestB115ConfiguredWorkflowWithoutBlockedPhaseSkipsAutomaticHolds(t *testing
 	require.Equal(t, "doing", status)
 	require.Nil(t, reason)
 	require.Nil(t, blockedAt)
-	require.Zero(t, rowCount(t, f.db, "task_history", `task_id=?`, dependent))
+	require.Zero(t, rowCount(t, f.db, "entity_history", `entity_type='task' AND entity_id=?`, dependent))
 }

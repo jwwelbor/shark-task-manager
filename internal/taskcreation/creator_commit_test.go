@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 	testdb "github.com/jwwelbor/shark-task-manager/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -228,7 +230,7 @@ func assertCreatorCommitRows(t *testing.T, ctx context.Context, raw *sql.DB, fai
 	observer, err := sql.Open("sqlite", databasePath)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, observer.Close()) })
-	for _, query := range []string{"SELECT COUNT(*) FROM tasks", "SELECT COUNT(*) FROM task_history"} {
+	for _, query := range []string{"SELECT COUNT(*) FROM tasks", "SELECT COUNT(*) FROM entity_history WHERE entity_type = 'task'"} {
 		var count int
 		require.NoError(t, observer.QueryRowContext(ctx, query).Scan(&count))
 		if failCommit {
@@ -236,6 +238,19 @@ func assertCreatorCommitRows(t *testing.T, ctx context.Context, raw *sql.DB, fai
 		} else {
 			assert.Equal(t, 1, count, query)
 		}
+	}
+	var legacyCount int
+	require.NoError(t, observer.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_history").Scan(&legacyCount))
+	assert.Zero(t, legacyCount)
+	if !failCommit {
+		var fromStatus, notes sql.NullString
+		var toStatus, changedAt string
+		require.NoError(t, observer.QueryRowContext(ctx, `SELECT from_status, to_status, notes, CAST(changed_at AS TEXT) FROM entity_history WHERE entity_type = 'task'`).Scan(&fromStatus, &toStatus, &notes, &changedAt))
+		assert.False(t, fromStatus.Valid)
+		assert.Equal(t, "draft", toStatus)
+		assert.Equal(t, "Task created", notes.String)
+		_, parseErr := time.Parse(dbconn.TimeFormat, changedAt)
+		assert.NoError(t, parseErr, "changed_at %q must match dbconn.TimeFormat", changedAt)
 	}
 }
 

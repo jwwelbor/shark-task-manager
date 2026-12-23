@@ -44,14 +44,14 @@ func b117AssertUnblockState(t *testing.T, p *b091Project, db *sql.DB, f b117Unbl
 		require.NoError(t, db.QueryRow("SELECT blocked_reason FROM tasks WHERE key=?", fixture.key).Scan(&reason))
 		require.Equal(t, fixture.reason, reason)
 		var count int
-		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key=?) AND old_status IS NOT NULL", fixture.key).Scan(&count))
+		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key=?) AND from_status IS NOT NULL", fixture.key).Scan(&count))
 		require.Zero(t, count)
 	}
 	var reason *string
 	require.NoError(t, db.QueryRow("SELECT blocked_reason FROM tasks WHERE key=?", f.eligible).Scan(&reason))
 	require.Nil(t, reason)
 	var oldStatus, newStatus, notes string
-	require.NoError(t, db.QueryRow(`SELECT old_status, new_status, notes FROM task_history WHERE task_id=(SELECT id FROM tasks WHERE key=?) AND old_status='blocked'`, f.eligible).Scan(&oldStatus, &newStatus, &notes))
+	require.NoError(t, db.QueryRow(`SELECT from_status, to_status, notes FROM entity_history WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key=?) AND from_status='blocked'`, f.eligible).Scan(&oldStatus, &newStatus, &notes))
 	require.Equal(t, "blocked", oldStatus)
 	require.Equal(t, "draft", newStatus)
 	require.Equal(t, "Auto-unblocked: all dependencies satisfied", notes)

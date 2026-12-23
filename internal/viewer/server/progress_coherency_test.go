@@ -287,169 +287,74 @@ func TestProgressCoherency_TaskTransitionSuccessAndRollback(t *testing.T) {
 }
 
 func TestProgressCoherency_TaskTransitionAuxiliaryWritesShareTransaction(t *testing.T) {
+	noteOpts := services.TransitionOptions{Force: true, Reason: "verified rejection note transaction", Agent: "test-agent"}
 	t.Run("forced reason note commits with successful mutation", func(t *testing.T) {
 		fixture := newProgressCoherencyFixture(t, "active", "active", 0)
 		insertProgressTask(t, fixture.db, fixture.featureID, "todo")
-
-		_, err := fixture.services.TaskService.TransitionStatus(context.Background(), "T-E01-F01-001", "completed", services.TransitionOptions{
-			Force: true, Reason: "verified rejection note transaction", Agent: "test-agent",
-		})
-
+		_, err := fixture.services.TaskService.TransitionStatus(context.Background(), "T-E01-F01-001", "completed", noteOpts)
 		require.NoError(t, err)
-		assert.Equal(t, 1, rowCount(t, fixture.db, "entity_notes", "entity_type = 'task' AND note_type = 'rejection'"))
+		assertForcedRejectionNoteLinked(t, fixture.db, noteOpts.Reason, "")
 	})
-
 	t.Run("aggregate failure rolls back rejection note", func(t *testing.T) {
-		fixture := newProgressCoherencyFixture(t, "active", "active", 0)
-		taskID := insertProgressTask(t, fixture.db, fixture.featureID, "todo")
-		fixture.injectAggregateFailure(failFeatureRead)
-
-		_, err := fixture.services.TaskService.TransitionStatus(context.Background(), "T-E01-F01-001", "completed", services.TransitionOptions{
-			Force: true, Reason: "must roll back", Agent: "test-agent",
-		})
-
-		require.ErrorIs(t, err, errInjectedAggregateFailure)
-		assert.Equal(t, "todo", entityStatus(t, fixture.db, "tasks", taskID))
-		assert.Equal(t, 0, rowCount(t, fixture.db, "entity_notes", "entity_type = 'task' AND note_type = 'rejection'"))
+		opts := services.TransitionOptions{Force: true, Reason: "must roll back", Agent: "test-agent"}
+		assertTaskAuxTransitionRollback(t, opts, "entity_notes", "entity_type = 'task' AND note_type = 'rejection'")
 	})
-
-	guardOpts := services.TransitionOptions{
-		GuardAdvance: true,
-		SessionID:    "session-1",
-		FromStatus:   "todo",
-		Outcome:      "pass",
-	}
+	guardOpts := services.TransitionOptions{GuardAdvance: true, SessionID: "session-1", FromStatus: "todo", Outcome: "pass"}
 	t.Run("advance guard token commits with successful mutation", func(t *testing.T) {
 		fixture := newProgressCoherencyFixture(t, "active", "active", 0)
 		insertProgressTask(t, fixture.db, fixture.featureID, "todo")
-
 		_, err := fixture.services.TaskService.TransitionStatus(context.Background(), "T-E01-F01-001", "completed", guardOpts)
-
 		require.NoError(t, err)
 		assert.Equal(t, 1, rowCount(t, fixture.db, "advance_guard_consumptions", "session_id = 'session-1'"))
 	})
-
 	t.Run("aggregate failure rolls back advance guard token", func(t *testing.T) {
-		fixture := newProgressCoherencyFixture(t, "active", "active", 0)
-		taskID := insertProgressTask(t, fixture.db, fixture.featureID, "todo")
-		fixture.injectAggregateFailure(failFeatureRead)
-
-		_, err := fixture.services.TaskService.TransitionStatus(context.Background(), "T-E01-F01-001", "completed", guardOpts)
-
-		require.ErrorIs(t, err, errInjectedAggregateFailure)
-		assert.Equal(t, "todo", entityStatus(t, fixture.db, "tasks", taskID))
-		assert.Equal(t, 0, rowCount(t, fixture.db, "advance_guard_consumptions", "session_id = 'session-1'"))
+		assertTaskAuxTransitionRollback(t, guardOpts, "advance_guard_consumptions", "session_id = 'session-1'")
 	})
 }
 
 func TestProgressCoherency_FeatureCreateDeleteSuccessAndRollback(t *testing.T) {
 	t.Run("create success reopens terminal epic", func(t *testing.T) {
 		fixture := newProgressCoherencyFixture(t, "completed", "", 0)
-
-		feature, err := fixture.services.FeatureService.CreateFeature(context.Background(), services.CreateFeatureInput{
-			EpicKey: "E01", Title: "Created feature",
-		})
-
-		require.NoError(t, err)
-		require.NotNil(t, feature)
-		assert.Equal(t, "active", entityStatus(t, fixture.db, "epics", fixture.epicID))
-		assert.Equal(t, 1, rowCount(t, fixture.db, "entity_history", "entity_type = 'epic'"))
+		assertFeatureCreateOutcome(t, fixture, services.CreateFeatureInput{EpicKey: "E01", Title: "Created feature"}, "active", 1)
 	})
-
 	t.Run("creating an already completed feature preserves terminal epic", func(t *testing.T) {
 		fixture := newProgressCoherencyFixture(t, "completed", "", 0)
-
-		feature, err := fixture.services.FeatureService.CreateFeature(context.Background(), services.CreateFeatureInput{
-			EpicKey: "E01", Title: "Imported completed feature", Status: "completed",
-		})
-
-		require.NoError(t, err)
-		require.NotNil(t, feature)
-		assert.Equal(t, "completed", entityStatus(t, fixture.db, "epics", fixture.epicID))
-		assert.Equal(t, 0, rowCount(t, fixture.db, "entity_history", "entity_type = 'epic'"))
+		input := services.CreateFeatureInput{EpicKey: "E01", Title: "Imported completed feature", Status: "completed"}
+		assertFeatureCreateOutcome(t, fixture, input, "completed", 0)
 	})
-
 	t.Run("create aggregate failure rolls back feature", func(t *testing.T) {
 		fixture := newProgressCoherencyFixture(t, "completed", "", 0)
 		fixture.injectAggregateFailure(failEpicRead)
-
-		_, err := fixture.services.FeatureService.CreateFeature(context.Background(), services.CreateFeatureInput{
-			EpicKey: "E01", Title: "Rolled back feature",
-		})
-
+		_, err := fixture.services.FeatureService.CreateFeature(context.Background(), services.CreateFeatureInput{EpicKey: "E01", Title: "Rolled back feature"})
 		require.ErrorIs(t, err, errInjectedAggregateFailure)
 		assert.Equal(t, 0, rowCount(t, fixture.db, "features", "epic_id = ?", fixture.epicID))
 		assert.Equal(t, "completed", entityStatus(t, fixture.db, "epics", fixture.epicID))
 	})
-
 	t.Run("delete success", func(t *testing.T) {
 		fixture := newProgressCoherencyFixture(t, "active", "active", 0)
-
 		require.NoError(t, fixture.services.FeatureService.DeleteFeature(context.Background(), "E01-F01"))
-
 		assert.Equal(t, 0, rowCount(t, fixture.db, "features", "id = ?", fixture.featureID))
 	})
-
 	t.Run("delete aggregate failure rolls back feature", func(t *testing.T) {
 		fixture := newProgressCoherencyFixture(t, "active", "active", 0)
 		fixture.injectAggregateFailure(failEpicRead)
-
-		err := fixture.services.FeatureService.DeleteFeature(context.Background(), "E01-F01")
-
-		require.ErrorIs(t, err, errInjectedAggregateFailure)
+		require.ErrorIs(t, fixture.services.FeatureService.DeleteFeature(context.Background(), "E01-F01"), errInjectedAggregateFailure)
 		assert.Equal(t, 1, rowCount(t, fixture.db, "features", "id = ?", fixture.featureID))
 	})
 }
 
 func TestProgressCoherency_FeatureStatusMutationsSuccessAndRollback(t *testing.T) {
-	mutations := []struct {
-		name   string
-		mutate func(context.Context, *ServiceContainer) error
-	}{
-		{
-			name: "transition",
-			mutate: func(ctx context.Context, container *ServiceContainer) error {
-				_, err := container.FeatureService.TransitionStatus(ctx, "E01-F01", "completed", services.TransitionOptions{})
-				return err
-			},
-		},
-		{
-			name: "explicit update",
-			mutate: func(ctx context.Context, container *ServiceContainer) error {
-				status := models.FeatureStatusCompleted
-				_, err := container.FeatureService.UpdateFeature(ctx, "E01-F01", services.FeatureUpdates{Status: &status})
-				return err
-			},
-		},
-		{
-			name: "conditional update",
-			mutate: func(ctx context.Context, container *ServiceContainer) error {
-				updated, err := container.FeatureService.UpdateFeatureStatusIfNotOverridden(ctx, "E01-F01", models.FeatureStatusCompleted)
-				if err == nil && !updated {
-					return errors.New("conditional feature update was unexpectedly skipped")
-				}
-				return err
-			},
-		},
-	}
-
-	for _, mutation := range mutations {
+	for _, mutation := range featureStatusMutations() {
 		t.Run(mutation.name+" success", func(t *testing.T) {
 			fixture := newProgressCoherencyFixture(t, "active", "active", 0)
-
 			require.NoError(t, mutation.mutate(context.Background(), fixture.services))
-
 			assert.Equal(t, "completed", entityStatus(t, fixture.db, "features", fixture.featureID))
 			assert.Equal(t, "completed", entityStatus(t, fixture.db, "epics", fixture.epicID))
 		})
-
 		t.Run(mutation.name+" aggregate failure rolls back status", func(t *testing.T) {
 			fixture := newProgressCoherencyFixture(t, "active", "active", 0)
 			fixture.injectAggregateFailure(failEpicRead)
-
-			err := mutation.mutate(context.Background(), fixture.services)
-
-			require.ErrorIs(t, err, errInjectedAggregateFailure)
+			require.ErrorIs(t, mutation.mutate(context.Background(), fixture.services), errInjectedAggregateFailure)
 			assert.Equal(t, "active", entityStatus(t, fixture.db, "features", fixture.featureID))
 			assert.Equal(t, "active", entityStatus(t, fixture.db, "epics", fixture.epicID))
 			assert.Equal(t, 0, rowCount(t, fixture.db, "entity_history", "1 = 1"))
@@ -508,55 +413,21 @@ func TestProgressCoherency_FeatureCompleteSuccessAndRollback(t *testing.T) {
 }
 
 func TestProgressCoherency_FeatureCascadeAndRecalculateSuccessAndRollback(t *testing.T) {
-	mutations := []struct {
-		name       string
-		taskStatus string
-		mutate     func(context.Context, *ServiceContainer, int64) error
-	}{
-		{
-			name:       "task cascade",
-			taskStatus: "todo",
-			mutate: func(ctx context.Context, container *ServiceContainer, _ int64) error {
-				return container.FeatureService.CascadeFeatureStatusToTasks(ctx, "E01-F01", models.TaskStatus("completed"))
-			},
-		},
-		{
-			name:       "progress recalculation",
-			taskStatus: "completed",
-			mutate: func(ctx context.Context, container *ServiceContainer, featureID int64) error {
-				return container.FeatureService.RecalculateAndSetProgress(ctx, featureID)
-			},
-		},
-		{
-			name:       "progress recalculation by key",
-			taskStatus: "completed",
-			mutate: func(ctx context.Context, container *ServiceContainer, _ int64) error {
-				return container.FeatureService.RecalculateAndSetProgressByKey(ctx, "E01-F01")
-			},
-		},
-	}
-
-	for _, mutation := range mutations {
+	for _, mutation := range featureCascadeMutations() {
 		t.Run(mutation.name+" success", func(t *testing.T) {
 			fixture := newProgressCoherencyFixture(t, "active", "active", 0)
 			taskID := insertProgressTask(t, fixture.db, fixture.featureID, mutation.taskStatus)
-
 			require.NoError(t, mutation.mutate(context.Background(), fixture.services, fixture.featureID))
-
 			assert.Equal(t, "completed", entityStatus(t, fixture.db, "tasks", taskID))
 			assert.Equal(t, "completed", entityStatus(t, fixture.db, "features", fixture.featureID))
 			assert.Equal(t, 100.0, featureProgress(t, fixture.db, fixture.featureID))
 			assert.Equal(t, "completed", entityStatus(t, fixture.db, "epics", fixture.epicID))
 		})
-
 		t.Run(mutation.name+" aggregate failure rolls back", func(t *testing.T) {
 			fixture := newProgressCoherencyFixture(t, "active", "active", 0)
 			taskID := insertProgressTask(t, fixture.db, fixture.featureID, mutation.taskStatus)
 			fixture.injectAggregateFailure(failFeatureRead)
-
-			err := mutation.mutate(context.Background(), fixture.services, fixture.featureID)
-
-			require.ErrorIs(t, err, errInjectedAggregateFailure)
+			require.ErrorIs(t, mutation.mutate(context.Background(), fixture.services, fixture.featureID), errInjectedAggregateFailure)
 			assert.Equal(t, mutation.taskStatus, entityStatus(t, fixture.db, "tasks", taskID))
 			assert.Equal(t, "active", entityStatus(t, fixture.db, "features", fixture.featureID))
 			assert.Equal(t, 0.0, featureProgress(t, fixture.db, fixture.featureID))

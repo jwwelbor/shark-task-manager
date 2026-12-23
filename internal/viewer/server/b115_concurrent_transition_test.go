@@ -57,11 +57,11 @@ func b115AssertConcurrentRegression(t *testing.T, f *progressCoherencyFixture, r
 	require.Equal(t, rootStatus, root)
 	require.Equal(t, "blocked", dependent)
 	require.Contains(t, reason, "T-E01-F01-002")
-	require.Equal(t, rootHistory, rowCount(t, f.db, "task_history", `task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002')`))
-	require.Equal(t, 1, rowCount(t, f.db, "task_history", `task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001')`))
-	require.Equal(t, 1, rowCount(t, f.db, "task_history", `task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND old_status='completed' AND new_status='todo'`))
+	require.Equal(t, rootHistory, rowCount(t, f.db, "entity_history", `entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002')`))
+	require.Equal(t, 1, rowCount(t, f.db, "entity_history", `entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-001')`))
+	require.Equal(t, 1, rowCount(t, f.db, "entity_history", `entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND from_status='completed' AND to_status='todo'`))
 	if rootHistory == 2 {
-		require.Equal(t, 1, rowCount(t, f.db, "task_history", `task_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND old_status='todo' AND new_status='development'`))
+		require.Equal(t, 1, rowCount(t, f.db, "entity_history", `entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key='T-E01-F01-002') AND from_status='todo' AND to_status='development'`))
 	}
 	require.Zero(t, rowCount(t, f.db, "advance_guard_consumptions", "1=1"))
 }

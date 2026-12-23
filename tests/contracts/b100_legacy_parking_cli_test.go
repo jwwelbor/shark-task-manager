@@ -55,11 +55,13 @@ func b100LegacyParkingCLI(t *testing.T, binary string, guard, history bool) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	if !history {
+		_, err = db.Exec("DELETE FROM entity_history WHERE entity_type='task'")
+		require.NoError(t, err)
 		_, err = db.Exec("DELETE FROM task_history")
 		require.NoError(t, err)
 	}
 	var historyBefore int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&historyBefore))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task'").Scan(&historyBefore))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, f.binary, "run", "E01-F01-001", "--db", f.db, "--json")
@@ -78,6 +80,6 @@ func b100LegacyParkingCLI(t *testing.T, binary string, guard, history bool) {
 	var historyAfter int
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
 	require.Equal(t, "on_hold", status)
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&historyAfter))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task'").Scan(&historyAfter))
 	require.Equal(t, historyBefore, historyAfter)
 }

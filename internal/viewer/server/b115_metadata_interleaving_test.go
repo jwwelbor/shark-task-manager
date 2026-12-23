@@ -105,7 +105,7 @@ func TestB115MetadataEditInterleavesWithDependencyTransition(t *testing.T) {
 					require.NoError(t, transitionErr)
 					live, transitionErr = f.services.TaskService.GetTask(context.Background(), "T-E01-F01-001")
 					require.NoError(t, transitionErr)
-					history = rowCount(t, f.db, "task_history", "1 = 1")
+					history = rowCount(t, f.db, "entity_history", "entity_type = 'task'")
 					progress = featureProgress(t, f.db, f.featureID)
 				}})
 				t.Cleanup(func() { _ = measured.Close() })
@@ -163,6 +163,6 @@ func b115AssertMetadataRace(t *testing.T, f *progressCoherencyFixture, live, res
 	require.Equal(t, result.BlockedReason, persisted.BlockedReason)
 	require.Equal(t, result.BlockedAt, persisted.BlockedAt)
 	require.Positive(t, history)
-	require.Equal(t, history, rowCount(t, f.db, "task_history", "1 = 1"))
+	require.Equal(t, history, rowCount(t, f.db, "entity_history", "entity_type = 'task'"))
 	require.Equal(t, progress, featureProgress(t, f.db, f.featureID))
 }

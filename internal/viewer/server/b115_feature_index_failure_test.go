@@ -84,8 +84,10 @@ func b115AssertCompletionCommitted(t *testing.T, observer *sql.DB, fixture *prog
 		var count int
 		require.NoError(t, observer.QueryRow("SELECT status FROM tasks WHERE id=?", taskID).Scan(&status))
 		require.Equal(t, "completed", status)
-		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&count))
+		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=?", taskID).Scan(&count))
 		require.Equal(t, 1, count)
+		require.NoError(t, observer.QueryRow("SELECT COUNT(*) FROM task_history WHERE task_id=?", taskID).Scan(&count))
+		require.Zero(t, count)
 	}
 	var featureStatus, epicStatus string
 	var progress float64

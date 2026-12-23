@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 )
 
 // ReopenTaskWithAutoBlock reopens a task and automatically blocks all dependent tasks.
@@ -125,8 +127,8 @@ func (r *TaskRepository) reopenTaskInTx(ctx context.Context, tx *sql.Tx, taskID 
 	}
 
 	// Create history record
-	historyQuery := `INSERT INTO task_history (task_id, old_status, new_status, agent, notes, forced) VALUES (?, ?, ?, ?, ?, ?)`
-	_, err = tx.ExecContext(ctx, historyQuery, taskID, currentStatus, reopenStatus, agent, notes, false)
+	historyQuery := `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, changed_at) VALUES ('task', ?, ?, ?, ?, ?, ?, ?)`
+	_, err = tx.ExecContext(ctx, historyQuery, taskID, currentStatus, reopenStatus, agent, notes, false, dbconn.FormatTime(time.Now()))
 	if err != nil {
 		return fmt.Errorf("failed to create history record: %w", err)
 	}
@@ -183,8 +185,8 @@ func writeDependencyHold(ctx context.Context, tx *sql.Tx, task *models.Task, reo
 		return fmt.Errorf("failed to block task: %w", err)
 	}
 
-	historyQuery := `INSERT INTO task_history (task_id, old_status, new_status, agent, notes, forced) VALUES (?, ?, ?, ?, ?, ?)`
-	if _, err := tx.ExecContext(ctx, historyQuery, task.ID, task.Status, target, nil, reason, false); err != nil {
+	historyQuery := `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, changed_at) VALUES ('task', ?, ?, ?, ?, ?, ?, ?)`
+	if _, err := tx.ExecContext(ctx, historyQuery, task.ID, task.Status, target, nil, reason, false, dbconn.FormatTime(time.Now())); err != nil {
 		return fmt.Errorf("failed to create history record: %w", err)
 	}
 	return nil

@@ -109,8 +109,8 @@ func TestB117C05ForcedReasonThroughDirectCallers(t *testing.T) {
 			require.Equal(t, "completed", p.status(key))
 			require.Equal(t, []b091History{{From: "draft", To: "completed", By: tc.by, Notes: b117ForceReason}}, p.history("task", key))
 			var forced int
-			require.NoError(t, p.database().QueryRow(`SELECT forced FROM task_history
-				WHERE task_id=(SELECT id FROM tasks WHERE key=?) AND old_status IS NOT NULL`, key).Scan(&forced))
+			require.NoError(t, p.database().QueryRow(`SELECT forced FROM entity_history
+				WHERE entity_type='task' AND entity_id=(SELECT id FROM tasks WHERE key=?) AND from_status IS NOT NULL`, key).Scan(&forced))
 			require.Equal(t, 1, forced)
 			b117witness.Record(t, "C05.direct-caller-force-reason")
 		})

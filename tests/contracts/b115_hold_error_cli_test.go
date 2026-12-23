@@ -24,7 +24,7 @@ func TestB115TaskCommandsReportAmbiguousHoldWithoutSuccess(t *testing.T) {
 	_, err = db.Exec("UPDATE tasks SET status='shipped' WHERE key='T-E01-F01-001'")
 	require.NoError(t, err)
 	var before int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&before))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&before))
 	for _, command := range [][]string{
 		{"status", "set", "T-E01-F01-001", "completed", "--force", "--reason=fixture"},
 		{"task", "set-status", "T-E01-F01-001", "completed", "--force", "--notes=fixture"},
@@ -50,7 +50,7 @@ func TestB115TaskCommandsReportAmbiguousHoldWithoutSuccess(t *testing.T) {
 	require.Equal(t, "shipped", status)
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F02-001'").Scan(&status))
 	require.Equal(t, "draft", status)
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&after))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&after))
 	require.Equal(t, before, after)
 }
 

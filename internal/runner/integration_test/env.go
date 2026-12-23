@@ -142,37 +142,18 @@ func NewEnv(t *testing.T) *Env {
 	config.ClearWorkflowCache()
 
 	// Initialise isolated SQLite database.
-	sqlDB, err := db.InitDB(dbPath)
+	sqlDB, err := db.InitImmediateDB(dbPath)
 	if err != nil {
 		t.Fatalf("NewEnv: init db: %v", err)
-	}
-
-	wrappedDB := repository.NewDB(sqlDB)
-
-	// Build workflow service scoped to this config.
-	workflowSvc := workflow.NewService(dir)
-
-	// Default mock dispatcher: succeeds instantly, no real subprocess.
-	defaultDisp := NewMockDispatcher("default", &DispatchResult{
-		ExitCode: 0,
-		Stdout:   "task completed successfully (mock)",
-		Stderr:   "",
-	})
-
-	dispatchers := map[string]runner.AgentDispatcher{
-		"":          defaultDisp,
-		"anthropic": defaultDisp,
-		"codex":     NewMockDispatcher("codex", &DispatchResult{ExitCode: 0, Stdout: "codex done (mock)"}),
-		"openai":    NewMockDispatcher("openai", &DispatchResult{ExitCode: 0, Stdout: "openai done (mock)"}),
 	}
 
 	return &Env{
 		Dir:         dir,
 		DBPath:      dbPath,
 		ConfigPath:  configPath,
-		DB:          wrappedDB,
-		WorkflowSvc: workflowSvc,
-		Dispatchers: dispatchers,
+		DB:          repository.NewDB(sqlDB),
+		WorkflowSvc: workflow.NewService(dir),
+		Dispatchers: defaultEnvDispatchers(),
 		t:           t,
 	}
 }
@@ -202,35 +183,34 @@ func NewZeroConfigEnv(t *testing.T) *Env {
 	// workflow from a previous NewEnv/NewZeroConfigEnv call.
 	config.ClearWorkflowCache()
 
-	sqlDB, err := db.InitDB(dbPath)
+	sqlDB, err := db.InitImmediateDB(dbPath)
 	if err != nil {
 		t.Fatalf("NewZeroConfigEnv: init db: %v", err)
-	}
-
-	wrappedDB := repository.NewDB(sqlDB)
-	workflowSvc := workflow.NewService(dir)
-
-	defaultDisp := NewMockDispatcher("default", &DispatchResult{
-		ExitCode: 0,
-		Stdout:   "task completed successfully (mock)",
-		Stderr:   "",
-	})
-
-	dispatchers := map[string]runner.AgentDispatcher{
-		"":          defaultDisp,
-		"anthropic": defaultDisp,
-		"codex":     NewMockDispatcher("codex", &DispatchResult{ExitCode: 0, Stdout: "codex done (mock)"}),
-		"openai":    NewMockDispatcher("openai", &DispatchResult{ExitCode: 0, Stdout: "openai done (mock)"}),
 	}
 
 	return &Env{
 		Dir:         dir,
 		DBPath:      dbPath,
 		ConfigPath:  configPath,
-		DB:          wrappedDB,
-		WorkflowSvc: workflowSvc,
-		Dispatchers: dispatchers,
+		DB:          repository.NewDB(sqlDB),
+		WorkflowSvc: workflow.NewService(dir),
+		Dispatchers: defaultEnvDispatchers(),
 		t:           t,
+	}
+}
+
+// defaultEnvDispatchers returns the default mock agent dispatchers for test environments.
+func defaultEnvDispatchers() map[string]runner.AgentDispatcher {
+	defaultDisp := NewMockDispatcher("default", &DispatchResult{
+		ExitCode: 0,
+		Stdout:   "task completed successfully (mock)",
+		Stderr:   "",
+	})
+	return map[string]runner.AgentDispatcher{
+		"":          defaultDisp,
+		"anthropic": defaultDisp,
+		"codex":     NewMockDispatcher("codex", &DispatchResult{ExitCode: 0, Stdout: "codex done (mock)"}),
+		"openai":    NewMockDispatcher("openai", &DispatchResult{ExitCode: 0, Stdout: "openai done (mock)"}),
 	}
 }
 

@@ -1,36 +1,33 @@
 # Database Management - CRITICAL WARNINGS
 
-## ⚠️ MIGRATIONS AND skip_migrations FLAG
+## ⚠️ MIGRATIONS, BASELINE DDL, AND skip_migrations FLAG
 
-The project uses Turso cloud database with `"skip_migrations": true` in `.sharkconfig.json` to avoid ~2s DDL overhead on every command. **Bumping `CurrentSchemaVersion` is the only required step to make a new migration run on existing databases.**
+Schema initialization and upgrades use a **baseline + versioned migration registry** (`internal/db/migrations.go`, `internal/db/baseline_tables.go`, `internal/db/schema_repair.go`, `internal/db/db.go`). **Fresh databases initialize directly from the baseline DDL (`initializeFreshV37Schema`) and skip the migration list**, so bumping `CurrentSchemaVersion` alone does NOT give new databases a schema change.
 
 ### How it works
 
-When `skip_migrations: true`, the entry point calls `ApplySchemaIfNeeded` (in `internal/db/db.go`). That function reads the stored `schema_version` and compares it to `CurrentSchemaVersion`:
+- **Local SQLite (`db.InitImmediateDB`, `internal/db/sqlite_dsn.go:144`)** and **Turso with `skip_migrations: true`** call `ApplySchemaIfNeeded` (`internal/db/db.go:180`), which checks `lookupSchemaVersion` and `inspectSchemaHealth` (and `reconcileFutureVersionHistoryIfPresent` when stored version > `CurrentSchemaVersion`).
+- **Turso with `skip_migrations: false` (default)** calls `ApplySchemaAndMigrations` (`internal/db/db.go:104`). At `stored == CurrentSchemaVersion`, it still returns early **unless** `inspectSchemaHealth` detects structural drift, a missing table, or unmatched `task_history` rows — in which case `repairAndReconcileV37` runs atomically.
+- **Empty / uninitialized databases** call `initializeFreshV37Schema` (baseline DDL + `setSchemaVersionIfNeededExec` inside a transaction) and do **not** replay `versionedMigrations`.
+- **Existing databases behind `CurrentSchemaVersion`** call `ensureUpgradeBaseTables` (gated by `baselineTableIntroducedVersion` in `internal/db/schema_repair.go:14`) and `runVersionedMigrations` (`internal/db/migrations.go:231`), executing every entry in `versionedMigrations` with `currentVersion < version <= CurrentSchemaVersion`.
 
-- If the stored version is **behind** `CurrentSchemaVersion`, it calls `ApplySchemaAndMigrations` — running all migrations including your new one.
-- If the stored version is **equal or ahead**, it returns early (no DDL executed).
+### When You Add a Migration (new table, column, view, index, trigger, or constraint change)
 
-Bumping `CurrentSchemaVersion` (e.g., 13 → 14) is therefore **both necessary and sufficient** — the toggle is not a required per-migration step.
-
-### When You Add a Migration (new table, column, view, index, constraint change):
-
-1. Add the migration function in `internal/db/db.go` and call it from `runMigrations()`.
-2. **Bump `CurrentSchemaVersion`** in `internal/db/db.go` (e.g., 13 → 14). This is the only step required — `ApplySchemaIfNeeded` will automatically detect the version gap and run your migration on the next shark command, regardless of `skip_migrations`.
-3. _(Optional belt-and-braces)_ If you suspect a previous migration shipped without bumping the version and you need to force a full reapply, set `skip_migrations: false` in `.sharkconfig.json` for one run, then reset it to `true`. This forces `ApplySchemaAndMigrations` unconditionally, bypassing the version check entirely.
-
-### Why the toggle exists (but is not required per-migration)
-
-- `skip_migrations: false` bypasses `ApplySchemaIfNeeded` and calls `ApplySchemaAndMigrations` directly — useful as a manual fallback when the version bump was accidentally omitted in a prior release.
-- All migrations in this codebase use `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, and `CREATE TRIGGER IF NOT EXISTS`, making them safe to rerun.
-- The `$SHARK_DB_BACKEND=turso` environment variable activates this path; local SQLite always runs `ApplySchemaAndMigrations` unconditionally.
+1. Register a `versionedMigrations` entry in `internal/db/migrations.go` (do **not** use the removed `runMigrations()` function). **Inside its migration transaction, call `setSchemaVersionIfNeededExec(tx, <newVersion>)`** — `runVersionedMigrations` does not write `schema_version` automatically.
+2. Update the matching baseline DDL (`internal/db/baseline_tables.go`, `internal/db/baseline_triggers.go`, or view helpers) so fresh databases match upgraded databases identically.
+3. For any **new baseline table**, add it to `baselineTableIntroducedVersion` (`internal/db/schema_repair.go:14`) so older upgrades do not pre-create it before its migration runs.
+4. Update `inspectSchemaHealth` / `schemaHealthQuery` (and repair helpers in `internal/db/schema_repair.go`) if drift on the new object must trigger startup repair.
+5. Bump `CurrentSchemaVersion` in `internal/db/db.go` (e.g., `37 → 38`), and update version assertions in `internal/db/v37_cutover_test.go` and `internal/db/sqlite_dsn_test.go`.
+6. Verify fresh-vs-upgraded parity with `TestV37Parity_FreshVsUpgradedV36` (on both SQLite and `make test-sqld`).
 
 ### Checklist When Adding Any Migration
 
-- [ ] Added migration function in `internal/db/db.go`
-- [ ] Called migration from `runMigrations()`
-- [ ] Bumped `CurrentSchemaVersion` constant (e.g., 13 → 14) — **this is the key step**
-- [ ] (Optional) Set `skip_migrations: false` for one run if you need to force a reapply, then reset to `true`
+- [ ] Registered migration entry in `versionedMigrations` (`internal/db/migrations.go`) calling `setSchemaVersionIfNeededExec(tx, <newVersion>)`
+- [ ] Updated matching baseline DDL (tables/indexes/triggers/views) for `initializeFreshV37Schema`
+- [ ] Added any new table to `baselineTableIntroducedVersion` (`internal/db/schema_repair.go:14`)
+- [ ] Updated `inspectSchemaHealth` / repair logic if drift detection is needed
+- [ ] Bumped `CurrentSchemaVersion` constant and updated version assertions in `v37_cutover_test.go` / `sqlite_dsn_test.go`
+- [ ] Verified fresh-vs-upgraded parity on SQLite and `sqld` (`make test-sqld`)
 
 ---
 

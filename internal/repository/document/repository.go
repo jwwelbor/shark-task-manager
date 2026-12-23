@@ -8,6 +8,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 )
 
 // DocumentRepository manages document data access
@@ -27,7 +28,7 @@ func (r *DocumentRepository) CreateOrGet(ctx context.Context, title, filePath st
 	if err == nil {
 		return doc, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) && err.Error() != "document not found" {
+	if !errors.Is(err, repoerr.ErrNotFound) {
 		return nil, err
 	}
 
@@ -39,12 +40,15 @@ func (r *DocumentRepository) CreateOrGet(ctx context.Context, title, filePath st
 
 	result, err := r.db.ExecContext(ctx, query, title, filePath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create document: %w", err)
+		if repoerr.IsSQLiteUniqueViolation(err) {
+			return r.getByTitleAndPath(ctx, title, filePath)
+		}
+		return nil, fmt.Errorf("failed to create document: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	id, err := result.LastInsertId()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get last insert id: %w", err)
+		return nil, fmt.Errorf("failed to get last insert id: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	return &models.Document{
@@ -70,11 +74,11 @@ func (r *DocumentRepository) GetByID(ctx context.Context, id int64) (*models.Doc
 		&doc.CreatedAt,
 	)
 
-	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("document not found with id %d", id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("document not found with id %d: %w", id, repoerr.ErrNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to get document: %w", err)
+		return nil, fmt.Errorf("failed to get document: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	return doc, nil
@@ -96,11 +100,11 @@ func (r *DocumentRepository) getByTitleAndPath(ctx context.Context, title, fileP
 		&doc.CreatedAt,
 	)
 
-	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("document not found")
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("document not found: %w", repoerr.ErrNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to get document: %w", err)
+		return nil, fmt.Errorf("failed to get document: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	return doc, nil
@@ -122,11 +126,11 @@ func (r *DocumentRepository) GetByTitle(ctx context.Context, title string) (*mod
 		&doc.CreatedAt,
 	)
 
-	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("document not found")
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("document not found: %w", repoerr.ErrNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to get document: %w", err)
+		return nil, fmt.Errorf("failed to get document: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	return doc, nil
@@ -138,7 +142,7 @@ func (r *DocumentRepository) Delete(ctx context.Context, id int64) error {
 
 	_, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
-		return fmt.Errorf("failed to delete document: %w", err)
+		return fmt.Errorf("failed to delete document: %w: %w", repoerr.ErrDatabaseFailure, err)
 	}
 
 	return nil

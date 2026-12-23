@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -201,14 +202,32 @@ func newTaskListHintTestCommand(t *testing.T) *cobra.Command {
 
 func configureTaskListHintOutput(t *testing.T, jsonMode bool) {
 	t.Helper()
+	for _, key := range []string{
+		"SHARK_DB_BACKEND",
+		"SHARK_DB_URL",
+		"SHARK_DB_AUTH_TOKEN",
+		"TURSO_DATABASE_URL",
+		"TURSO_AUTH_TOKEN",
+	} {
+		t.Setenv(key, "")
+	}
 	previousJSON := cli.GlobalConfig.JSON
 	previousNoColor := cli.GlobalConfig.NoColor
 	previousField := cli.GlobalConfig.Field
+	previousDBPath := cli.GlobalConfig.DBPath
+	previousConfigFile := cli.GlobalConfig.ConfigFile
+	cli.ResetServices()
 	t.Cleanup(func() {
 		cli.GlobalConfig.JSON = previousJSON
 		cli.GlobalConfig.NoColor = previousNoColor
 		cli.GlobalConfig.Field = previousField
+		cli.GlobalConfig.DBPath = previousDBPath
+		cli.GlobalConfig.ConfigFile = previousConfigFile
+		cli.ResetServices()
 	})
+	tmpDir := t.TempDir()
+	cli.GlobalConfig.DBPath = filepath.Join(tmpDir, "hint-test.db")
+	cli.GlobalConfig.ConfigFile = filepath.Join(tmpDir, ".sharkconfig.json")
 	cli.GlobalConfig.JSON = jsonMode
 	cli.GlobalConfig.NoColor = true
 	cli.GlobalConfig.Field = ""

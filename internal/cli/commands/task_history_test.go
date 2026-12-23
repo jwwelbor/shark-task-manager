@@ -2,10 +2,14 @@ package commands
 
 import (
 	"encoding/json"
+	"io"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 )
 
 // Test that HistoryEntry includes RejectionReason field
@@ -193,5 +197,54 @@ func TestFormatHistoryTableWithRejectionReason(t *testing.T) {
 	if emptyReason == "" {
 		// Should skip display if empty
 		t.Logf("Empty reason correctly skipped")
+	}
+}
+
+func TestHistoryEntryForcedJSON(t *testing.T) {
+	marshalMap := func(e HistoryEntry) map[string]any {
+		raw, err := json.Marshal(e)
+		if err != nil {
+			t.Fatalf("marshal entry: %v", err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatalf("unmarshal entry: %v", err)
+		}
+		return m
+	}
+	forced := marshalMap(HistoryEntry{Timestamp: "2026-12-22T12:00:00Z", NewStatus: "in_progress", Forced: true})
+	if got, ok := forced["forced"].(bool); !ok || !got {
+		t.Fatalf("expected forced=true in JSON, got %v", forced)
+	}
+	normal := marshalMap(HistoryEntry{Timestamp: "2026-12-22T12:00:00Z", NewStatus: "in_progress", Forced: false})
+	if _, exists := normal["forced"]; exists {
+		t.Fatalf("expected forced omitted when false, got %v", normal)
+	}
+}
+
+func TestOutputHistoryTablePrintsForcedTrue(t *testing.T) {
+	old := "ready_for_review"
+	note := "admin override"
+	histories := []*models.TaskHistory{{
+		ID: 1, TaskID: 1, OldStatus: &old, NewStatus: "in_progress", Notes: &note, Forced: true,
+		Timestamp: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC),
+	}}
+	oldStdout := os.Stdout
+	r, w, err := testcapture.NewDrainingPipe()
+	if err != nil {
+		t.Fatalf("NewDrainingPipe: %v", err)
+	}
+	os.Stdout = w
+	err = outputHistoryTable("T-E01-F01-001", histories)
+	_ = w.Close()
+	os.Stdout = oldStdout
+	outBytes, readErr := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil || readErr != nil {
+		t.Fatalf("table render/read failed: err=%v readErr=%v", err, readErr)
+	}
+	out := string(outBytes)
+	if !strings.Contains(out, "Forced:") || !strings.Contains(out, "true") {
+		t.Fatalf("expected table output to show Forced: true, got:\n%s", out)
 	}
 }

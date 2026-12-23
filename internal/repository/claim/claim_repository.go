@@ -39,7 +39,11 @@ func normalizeClaimEntityKey(entityKey string) string {
 // single-grab guarantee. Returns the created claim on success.
 func (r *Repository) Claim(ctx context.Context, c *models.EntityClaim) (*models.EntityClaim, error) {
 	if c != nil {
-		c.EntityKey = normalizeClaimEntityKey(c.EntityKey)
+		canonical, _, err := resolveCanonicalEntityKeyWithExec(ctx, r.db, c.EntityType, c.EntityKey)
+		if err != nil {
+			return nil, err
+		}
+		c.EntityKey = canonical
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -74,7 +78,11 @@ const heartbeatAgeSecondsExpr = `unixepoch(CURRENT_TIMESTAMP) - COALESCE(unixepo
 // second SELECT that could race a concurrent Release or ForceClaim.
 func (r *Repository) ForceClaim(ctx context.Context, c *models.EntityClaim) (*models.EntityClaim, error) {
 	if c != nil {
-		c.EntityKey = normalizeClaimEntityKey(c.EntityKey)
+		canonical, _, err := resolveCanonicalEntityKeyWithExec(ctx, r.db, c.EntityType, c.EntityKey)
+		if err != nil {
+			return nil, err
+		}
+		c.EntityKey = canonical
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -104,7 +112,10 @@ func (r *Repository) ForceClaim(ctx context.Context, c *models.EntityClaim) (*mo
 
 // Get returns the claim for an entity, or (nil, nil) when unclaimed.
 func (r *Repository) Get(ctx context.Context, entityType, entityKey string) (*models.EntityClaim, error) {
-	entityKey = normalizeClaimEntityKey(entityKey)
+	entityKey, _, err := resolveCanonicalEntityKeyWithExec(ctx, r.db, entityType, entityKey)
+	if err != nil {
+		return nil, err
+	}
 	const q = `
 		SELECT id, entity_type, entity_key, claimed_by, session_id, claimed_at, last_heartbeat, progress, note, harness, harness_version, harness_model
 		FROM entity_claims WHERE entity_type = ? AND entity_key = ?
@@ -117,9 +128,12 @@ func (r *Repository) Get(ctx context.Context, entityType, entityKey string) (*mo
 // that proceeds to a child mutation in the same transaction cannot race a
 // release, reissue, or expiry-reclaim between this check and commit.
 func (r *Repository) VerifySessionWithTx(ctx context.Context, tx *sql.Tx, entityType, entityKey, sessionID string, ttl time.Duration) (bool, error) {
-	entityKey = normalizeClaimEntityKey(entityKey)
 	if tx == nil {
-		return false, fmt.Errorf("verify claim %s/%s: transaction is required", entityType, entityKey)
+		return false, fmt.Errorf("verify claim %s/%s: transaction is required", entityType, normalizeClaimEntityKey(entityKey))
+	}
+	entityKey, _, err := resolveCanonicalEntityKeyWithExec(ctx, tx, entityType, entityKey)
+	if err != nil {
+		return false, err
 	}
 	const q = `
 		UPDATE entity_claims SET session_id = session_id
@@ -140,7 +154,10 @@ func (r *Repository) VerifySessionWithTx(ctx context.Context, tx *sql.Tx, entity
 // Release deletes the claim for an entity regardless of session. Returns true
 // when a row was removed. Used by administrative/force release.
 func (r *Repository) Release(ctx context.Context, entityType, entityKey string) (bool, error) {
-	entityKey = normalizeClaimEntityKey(entityKey)
+	entityKey, _, err := resolveCanonicalEntityKeyWithExec(ctx, r.db, entityType, entityKey)
+	if err != nil {
+		return false, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`DELETE FROM entity_claims WHERE entity_type = ? AND entity_key = ?`, entityType, entityKey)
 	if err != nil {
@@ -157,7 +174,10 @@ func (r *Repository) Release(ctx context.Context, entityType, entityKey string) 
 // This is the safe sync-release used on agent exit: it will not steal a claim
 // that has since been reclaimed and re-issued to a different session.
 func (r *Repository) ReleaseSession(ctx context.Context, entityType, entityKey, sessionID string) (bool, error) {
-	entityKey = normalizeClaimEntityKey(entityKey)
+	entityKey, _, err := resolveCanonicalEntityKeyWithExec(ctx, r.db, entityType, entityKey)
+	if err != nil {
+		return false, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`DELETE FROM entity_claims WHERE entity_type = ? AND entity_key = ? AND session_id = ?`,
 		entityType, entityKey, sessionID)
@@ -175,7 +195,10 @@ func (r *Repository) ReleaseSession(ctx context.Context, entityType, entityKey, 
 // the given session. Returns true when a row was updated. A heartbeat does
 // triple duty: lease renewal, progress reporting, and telemetry source.
 func (r *Repository) Renew(ctx context.Context, entityType, entityKey, sessionID string, progress *float64, note string, ttl time.Duration) (bool, error) {
-	entityKey = normalizeClaimEntityKey(entityKey)
+	entityKey, _, err := resolveCanonicalEntityKeyWithExec(ctx, r.db, entityType, entityKey)
+	if err != nil {
+		return false, err
+	}
 	const q = `
 		UPDATE entity_claims
 		SET last_heartbeat = CURRENT_TIMESTAMP,

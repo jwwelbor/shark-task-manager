@@ -12,8 +12,9 @@ epics (top-level projects)
 features (mid-level components)
   ↓ 1:N CASCADE DELETE
 tasks (atomic work units)
-  ↓ 1:N CASCADE DELETE
-task_history (audit trail)
+  ↓ polymorphic audit trail
+entity_history (active status history across all entity types)
+task_history (retained legacy table for N-1 rollback compatibility)
 ```
 
 ## Files
@@ -25,6 +26,8 @@ task_history (audit trail)
 ### InitDB(filepath string) (*sql.DB, error)
 
 Initializes the SQLite database with complete schema.
+
+> **Note:** Deferred SQLite write transactions (`_txlock=deferred`, the default used by legacy `InitDB`) are unsupported for Shark database handles because concurrent read transactions upgrading to writes under WAL fail with `SQLITE_BUSY` without honoring `busy_timeout`. Use `InitImmediateDB` for immediate write-lock acquisition (`_txlock=immediate`).
 
 **Parameters:**
 - `filepath` - Path to database file (e.g., "shark-tasks.db")
@@ -41,7 +44,7 @@ Initializes the SQLite database with complete schema.
 
 **Example:**
 ```go
-db, err := db.InitDB("shark-tasks.db")
+db, err := db.InitImmediateDB("shark-tasks.db")
 if err != nil {
     log.Fatal(err)
 }
@@ -69,7 +72,7 @@ Creates all database tables, indexes, and triggers.
 1. **epics** - Top-level project organization
 2. **features** - Mid-level components within epics
 3. **tasks** - Atomic work units within features
-4. **task_history** - Audit trail of task status changes
+4. **entity_history** - Polymorphic runtime audit trail of status changes across all entity types (`task_history` is retained in Schema v37 for N-1 rollback compatibility and startup reconciliation)
 
 **Indexes created (10 total):**
 - `idx_epics_key` - UNIQUE index on epic key
@@ -83,8 +86,8 @@ Creates all database tables, indexes, and triggers.
 - `idx_tasks_agent_type` - Filter by agent type
 - `idx_tasks_status_priority` - Composite index for common queries
 - `idx_tasks_priority` - Sort by priority
-- `idx_task_history_task_id` - Task history lookup
-- `idx_task_history_timestamp` - Recent history queries
+- `idx_entity_history_lookup` - Entity history lookup by `(entity_type, entity_id)`
+- `idx_entity_history_entity_time` - Entity history lookup by entity and timestamp
 
 **Triggers created (3 total):**
 - `epics_updated_at` - Auto-update epic.updated_at on change
@@ -175,21 +178,9 @@ Atomic work units within features.
 - CHECK agent_type enum
 - CHECK priority range 1-10
 
-### Table: task_history
+### Table: entity_history (active) / task_history (legacy rollback table)
 
-Audit trail of task status changes.
-
-**Columns:**
-- `id` INTEGER PRIMARY KEY - Auto-increment ID
-- `task_id` INTEGER NOT NULL - Foreign key to tasks
-- `old_status` TEXT - Previous status (NULL for creation)
-- `new_status` TEXT NOT NULL - New status
-- `agent` TEXT - Who made the change
-- `notes` TEXT - Optional change notes
-- `timestamp` TIMESTAMP - When change occurred
-
-**Constraints:**
-- FOREIGN KEY task_id → tasks(id) CASCADE DELETE
+`entity_history` is the active polymorphic audit trail for all status changes across entities (`entity_type`, `entity_id`, `from_status`, `to_status`, `changed_by`, `notes`, `forced`, `rejection_reason`, `changed_at`). `task_history` is retained unmodified in Schema v37 solely for N-1 rollback compatibility and startup reconciliation.
 
 ## Usage Examples
 
@@ -199,7 +190,7 @@ Audit trail of task status changes.
 import "github.com/jwwelbor/shark-task-manager/internal/db"
 
 // Initialize with default settings
-database, err := db.InitDB("shark-tasks.db")
+database, err := db.InitImmediateDB("shark-tasks.db")
 if err != nil {
     log.Fatal("Failed to init database:", err)
 }
@@ -215,14 +206,14 @@ if err := db.CheckIntegrity(database); err != nil {
 
 ```go
 // Use :memory: for fast in-memory testing
-database, err := db.InitDB(":memory:")
+database, err := db.InitImmediateDB(":memory:")
 ```
 
 ### Custom Path
 
 ```go
 // Specify custom path
-database, err := db.InitDB("/var/data/tasks.db")
+database, err := db.InitImmediateDB("/var/data/tasks.db")
 ```
 
 ## Performance Characteristics
@@ -242,7 +233,7 @@ With the configured settings:
 The package returns descriptive errors:
 
 ```go
-db, err := db.InitDB("shark-tasks.db")
+db, err := db.InitImmediateDB("shark-tasks.db")
 if err != nil {
     // Possible errors:
     // - "failed to open database: ..."

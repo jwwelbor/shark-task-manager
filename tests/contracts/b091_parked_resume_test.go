@@ -115,6 +115,9 @@ func TestB091ParkedAdvanceWithoutHistoryFails(t *testing.T) {
 	_, err := p.database().Exec(`DELETE FROM entity_history WHERE entity_type = 'task'
 		AND entity_id = (SELECT id FROM tasks WHERE key = ?)`, key)
 	require.NoError(t, err)
+	_, err = p.database().Exec(`DELETE FROM task_history
+		WHERE task_id = (SELECT id FROM tasks WHERE key = ?)`, key)
+	require.NoError(t, err)
 	for _, command := range [][]string{{"status", "advance", key}, {"task", "next-status", key}} {
 		p.fails(1, []string{
 			key, `"blocked"`, "shark status history " + key,

@@ -36,7 +36,7 @@ func b100CascadeParkingChild(t *testing.T, binary string, guard bool) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	var before, ledgerBefore int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&before))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task'").Scan(&before))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&ledgerBefore))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -56,7 +56,7 @@ func b100CascadeParkingChild(t *testing.T, binary string, guard bool) {
 	var after int
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
 	require.Equal(t, "on_hold", status)
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM task_history").Scan(&after))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history WHERE entity_type='task'").Scan(&after))
 	require.Equal(t, before, after)
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM advance_guard_consumptions").Scan(&after))
 	require.Equal(t, ledgerBefore, after)

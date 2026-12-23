@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -146,14 +147,14 @@ func (r *FeatureRepository) CascadeStatusToTasksObservedWithTx(ctx context.Conte
 
 func (r *FeatureRepository) cascadeStatusToTasksWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, expectedCount int) error {
 	historyQuery := `
-		INSERT INTO task_history (task_id, old_status, new_status, agent, notes, forced)
-		SELECT id, status, ?, ?, ?, ?
+		INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, changed_at)
+		SELECT 'task', id, status, ?, ?, ?, ?, ?
 		FROM tasks
 		WHERE feature_id = ? AND status <> ?
 	`
 	agent := "shark-cli"
 	notes := "Force-completed via feature cascade"
-	if _, err := tx.ExecContext(ctx, historyQuery, targetTaskStatus, agent, notes, true, featureID, targetTaskStatus); err != nil {
+	if _, err := tx.ExecContext(ctx, historyQuery, targetTaskStatus, agent, notes, true, dbconn.FormatTime(time.Now()), featureID, targetTaskStatus); err != nil {
 		return fmt.Errorf("failed to create cascade task history: %w", err)
 	}
 
