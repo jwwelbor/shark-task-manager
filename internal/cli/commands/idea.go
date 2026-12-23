@@ -135,7 +135,11 @@ var ideaConvertEpicCmd = &cobra.Command{
 	Long: `Convert an idea to a new epic.
 
 The idea's title and description are copied to the epic.
-A new epic key is auto-generated (E##).`,
+A new epic key is auto-generated (E##).
+
+Examples:
+  shark idea convert epic I-2026-01-01-01
+  shark idea convert epic I-2026-01-01-01 --json`,
 	Args: cobra.ExactArgs(1),
 	RunE: runIdeaConvertEpic,
 }
@@ -146,7 +150,11 @@ var ideaConvertFeatureCmd = &cobra.Command{
 	Long: `Convert an idea to a feature in a specified epic.
 
 The idea's title and description are copied to the feature.
-Requires --epic flag to specify the target epic.`,
+Requires --epic flag to specify the target epic.
+
+Examples:
+  shark idea convert feature I-2026-01-01-01 --epic=E10
+  shark idea convert feature I-2026-01-01-01 --epic=E10 --json`,
 	Args: cobra.ExactArgs(1),
 	RunE: runIdeaConvertFeature,
 }
@@ -157,7 +165,11 @@ var ideaConvertTaskCmd = &cobra.Command{
 	Long: `Convert an idea to a task in a specified epic and feature.
 
 The idea's title, description, and priority are copied to the task.
-Requires --epic and --feature flags to specify the target location.`,
+Requires --epic and --feature flags to specify the target location.
+
+Examples:
+  shark idea convert task I-2026-01-01-01 --epic=E10 --feature=E10-F02
+  shark idea convert task I-2026-01-01-01 --epic=E10 --feature=E10-F02 --json`,
 	Args: cobra.ExactArgs(1),
 	RunE: runIdeaConvertTask,
 }

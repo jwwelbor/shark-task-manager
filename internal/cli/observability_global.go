@@ -147,6 +147,7 @@ func ResetObservability() {
 	// Atomically swap so only one caller takes ownership of the old container.
 	c := globalObsContainer.Swap(new(obsContainer))
 	if c != nil {
+		c.initOnce.Do(func() {})
 		c.mu.Lock()
 		shutdown := c.shutdown
 		logFile := c.logFile

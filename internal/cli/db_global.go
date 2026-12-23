@@ -2,11 +2,17 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 )
+
+// errDBContainerClosed marks a retiring dbContainer whose ownership was taken
+// by CloseDB/ResetDB before initialization began, signaling concurrent GetDB
+// callers to retry against the newly swapped container.
+var errDBContainerClosed = errors.New("database closed before initialization completed")
 
 // dbContainer holds the database connection and its initialization state.
 // Using a container struct makes ResetDB() safe: we swap the entire
@@ -63,16 +69,19 @@ func GetDB(ctx context.Context) (*repository.DB, error) {
 		ctx = context.Background()
 	}
 
-	c := loadDBContainer()
-	c.initOnce.Do(func() {
-		c.db, c.initErr = initDatabase(ctx)
-	})
-
-	if c.initErr != nil {
-		return nil, c.initErr
+	for {
+		c := loadDBContainer()
+		c.initOnce.Do(func() {
+			c.db, c.initErr = initDatabase(ctx)
+		})
+		if errors.Is(c.initErr, errDBContainerClosed) {
+			continue
+		}
+		if c.initErr != nil {
+			return nil, c.initErr
+		}
+		return c.db, nil
 	}
-
-	return c.db, nil
 }
 
 // CloseDB closes the global database connection.
@@ -80,7 +89,13 @@ func GetDB(ctx context.Context) (*repository.DB, error) {
 // It's safe to call multiple times (subsequent calls are no-ops).
 func CloseDB() error {
 	c := globalDBContainer.Swap(new(dbContainer))
-	if c != nil && c.db != nil {
+	if c == nil {
+		return nil
+	}
+	c.initOnce.Do(func() {
+		c.initErr = errDBContainerClosed
+	})
+	if c.db != nil {
 		return c.db.Close()
 	}
 	return nil
@@ -90,8 +105,5 @@ func CloseDB() error {
 // This is intended for testing only - DO NOT use in production code.
 // It allows tests to reset state between test cases.
 func ResetDB() {
-	c := globalDBContainer.Swap(new(dbContainer))
-	if c != nil && c.db != nil {
-		_ = c.db.Close()
-	}
+	_ = CloseDB()
 }

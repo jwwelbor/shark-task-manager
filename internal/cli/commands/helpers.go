@@ -122,6 +122,8 @@ func detectStandaloneEntityType(normalized string) string {
 		return "idea"
 	case IsTechDebtKey(normalized):
 		return "tech_debt"
+	// Check sprint key (S###) — strict 3-digit format so notes/links/etc.
+	// resolve sprint keys via DetectEntityType (B030).
 	case IsSprintKey(normalized):
 		return "sprint"
 	default:
@@ -152,6 +154,8 @@ func normalizeEntityTypeForWorkflow(entityType string) string {
 	return action.NormalizeEntityType(entityType)
 }
 
+// narrowActionServiceForEntity applies normalizeEntityTypeForWorkflow once so
+// `shark next` and `shark run` share one seam for the B034 fix.
 func narrowActionServiceForEntity(root action.ActionService, entityType string) action.ActionService {
 	return root.ForEntity(normalizeEntityTypeForWorkflow(entityType))
 }
@@ -173,6 +177,9 @@ func applySizeLabelToMap(result map[string]interface{}, sizable interface{}) {
 	}
 }
 
+// ensureSizeFieldsAlwaysPresent guarantees both "size" and "size_label" keys
+// exist in the JSON map (null when unset) so callers can rely on `--field size`
+// / `--field size_label` and `jq has("size")` (B032).
 func ensureSizeFieldsAlwaysPresent(result map[string]interface{}, sizable interface{}) {
 	type sizeGetter interface {
 		GetSize() *int

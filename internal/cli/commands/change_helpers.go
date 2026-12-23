@@ -75,6 +75,8 @@ func outputChangeGetJSON(card *models.ChangeCard, tags []string, action *config.
 		tags = []string{}
 	}
 	result["tags"] = tags
+	// B032: size/size_label keys are always present (null when unset) so JSON
+	// consumers can rely on `--field size` and `jq has("size")`.
 	ensureSizeFieldsAlwaysPresent(result, card)
 	return cli.OutputJSON(result)
 }
@@ -116,6 +118,9 @@ func buildCreateChangeCardInput(title string) services.CreateChangeCardInput {
 	return input
 }
 
+// buildChangeCardUpdates reads values via cmd.Flags().Get* (not package-level
+// globals) so it works under both `shark change update` and unified
+// `shark update <KEY>` dispatch (B031), where updateCmd owns its flag set.
 func buildChangeCardUpdates(cmd *cobra.Command) (services.ChangeCardUpdates, error) {
 	updates := services.ChangeCardUpdates{}
 	applyChangeCardStringUpdates(cmd, &updates)

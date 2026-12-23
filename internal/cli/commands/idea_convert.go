@@ -290,6 +290,10 @@ func marshalIdeaCreateLists(input *services.CreateIdeaInput) error {
 	return nil
 }
 
+// parseUpdateIdeaInput reads values via cmd.Flags().Get* (not package-level
+// globals like ideaDescription / ideaStatus / ...) so it works under both
+// `shark idea update` and unified `shark update <KEY>` dispatch (B031), where
+// updateCmd registers its own flag set and package globals would be stale.
 func parseUpdateIdeaInput(cmd *cobra.Command) (services.UpdateIdeaInput, error) {
 	input := services.UpdateIdeaInput{}
 	applyIdeaScalarUpdateFlags(cmd, &input)

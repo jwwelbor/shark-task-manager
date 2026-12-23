@@ -115,7 +115,7 @@ func displayEntityTypeName(entityType string) string {
 	switch entityType {
 	case "bug":
 		return "Bug"
-	case "change":
+	case "change", "change_card":
 		return "Change Card"
 	case "tech_debt":
 		return "Tech Debt"
@@ -201,16 +201,7 @@ func availableTitleWidth(consoleWidth int, headers []string, rows [][]string, ti
 		if i == titleColIdx {
 			continue
 		}
-		maxW := displayCellWidth(h)
-		for _, r := range rows {
-			if i >= len(r) {
-				continue
-			}
-			if w := displayCellWidth(r[i]); w > maxW {
-				maxW = w
-			}
-		}
-		nonTitleSum += maxW
+		nonTitleSum += columnDisplayWidth(h, rows, i)
 	}
 
 	separatorTotal := (len(headers) - 1) * separatorWidth
@@ -225,6 +216,19 @@ func availableTitleWidth(consoleWidth int, headers []string, rows [][]string, ti
 		}
 	}
 	return available
+}
+
+func columnDisplayWidth(header string, rows [][]string, colIdx int) int {
+	maxW := displayCellWidth(header)
+	for _, r := range rows {
+		if colIdx >= len(r) {
+			continue
+		}
+		if w := displayCellWidth(r[colIdx]); w > maxW {
+			maxW = w
+		}
+	}
+	return maxW
 }
 
 // displayCellWidth measures the rendered width of a single-line cell, in

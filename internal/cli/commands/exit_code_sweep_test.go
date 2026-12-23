@@ -414,4 +414,14 @@ func TestRenderIncompleteEpicCompletion_IncludesFeatureBreakdown(t *testing.T) {
 	require.ErrorAs(t, err, &exitErr)
 	require.Equal(t, 3, exitErr.Code)
 	require.Contains(t, out, "E01-F01: 3 tasks (3 incomplete) (2 todo, 1 blocked)")
+
+	cli.GlobalConfig.JSON = true
+	var jsonErr error
+	jsonOut := captureFD(t, &os.Stdout, func() { jsonErr = renderIncompleteEpicCompletion(result) })
+	var jsonExit *cli.ExitError
+	require.ErrorAs(t, jsonErr, &jsonExit)
+	require.Equal(t, 3, jsonExit.Code)
+	var parsed map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &parsed))
+	require.Equal(t, true, parsed["requires_force"])
 }
