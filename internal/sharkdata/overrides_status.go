@@ -63,7 +63,7 @@ func newOverrideStatusReport() *OverrideStatusReport {
 // normalizeOverrideRelPath rejects an absolute path or any path containing a
 // ".." segment, returning the POSIX-normalized (forward-slash) relative path
 // otherwise. This mirrors the relative-path normalization
-// validatePromptIncludes already applies to prompt includes in embed.go, and
+// validatePromptIncludes already applies to prompt includes in validate_templates.go, and
 // must be called — and must reject unsafe input — before a walked override
 // path is ever joined onto dataRoot or looked up via ReadEmbedded.
 func normalizeOverrideRelPath(relPath string) (string, error) {
@@ -131,68 +131,10 @@ func OverrideStatusAt(dataRoot string) (*OverrideStatusReport, error) {
 	// A missing or invalid manifest must never fail the whole status call —
 	// every affected path simply has no trustworthy baseline entry, which
 	// classifyOverride already treats as baseline_unknown.
-	manifest, manifestErr := LoadOverrideBaselines(dataRoot)
-	if manifestErr != nil {
-		manifest = &OverrideBaselineManifest{
-			SchemaVersion: baselineManifestSchemaVersion,
-			Baselines:     map[string]string{},
-		}
-	}
+	manifest := loadOverrideManifestOrEmpty(dataRoot)
 
 	walkErr := filepath.WalkDir(overridesDir, func(p string, d fs.DirEntry, walkEntryErr error) error {
-		if walkEntryErr != nil {
-			// A directory-entry-level walk error (e.g. permission denied
-			// listing a subdirectory, or an Lstat failure) must degrade to a
-			// per-entry baseline_unknown row exactly like a file-level read
-			// failure below (Step 0/os.ReadFile branch), rather than
-			// propagating the error out of WalkDir and discarding every row
-			// already collected for sibling paths. d is nil only when the
-			// root path itself could not be Lstat'd (a TOCTOU race after the
-			// caller's own os.Stat above); guard against that before calling
-			// d.IsDir().
-			relOS, relErr := filepath.Rel(overridesDir, p)
-			if relErr != nil {
-				relOS = p
-			}
-			report.addRow(OverrideRow{
-				Path:            filepath.ToSlash(relOS),
-				Classification:  ClassificationBaselineUnknown,
-				SuggestedAction: fmt.Sprintf("failed to walk path %q: %s", filepath.ToSlash(relOS), sanitizeWalkErrText(walkEntryErr)),
-			})
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() {
-			return nil
-		}
-		relOS, relErr := filepath.Rel(overridesDir, p)
-		if relErr != nil {
-			return relErr
-		}
-		// Only overrides/.gitkeep is the installer-created directory marker,
-		// not override content. A nested .gitkeep remains ordinary user content
-		// and is classified normally.
-		if relOS == ".gitkeep" && d.Type().IsRegular() {
-			return nil
-		}
-
-		// Path-safety normalization must run before this path is joined
-		// onto dataRoot again (for reading the override file) or used as a
-		// lookup key against the embedded canonical tree.
-		safePath, safeErr := normalizeOverrideRelPath(relOS)
-		if safeErr != nil {
-			report.addRow(OverrideRow{
-				Path:            filepath.ToSlash(relOS),
-				Classification:  ClassificationBaselineUnknown,
-				SuggestedAction: fmt.Sprintf("unsafe override path rejected: %v", safeErr),
-			})
-			return nil
-		}
-
-		report.addRow(classifyOverride(overridesDir, safePath, d, manifest))
-		return nil
+		return handleOverrideWalkEntry(overridesDir, manifest, report, p, d, walkEntryErr)
 	})
 	if walkErr != nil {
 		return nil, fmt.Errorf("failed to walk overrides directory %q: %w", overridesDir, walkErr)
@@ -203,6 +145,69 @@ func OverrideStatusAt(dataRoot string) (*OverrideStatusReport, error) {
 	})
 
 	return report, nil
+}
+
+func loadOverrideManifestOrEmpty(dataRoot string) *OverrideBaselineManifest {
+	manifest, manifestErr := LoadOverrideBaselines(dataRoot)
+	if manifestErr != nil {
+		return &OverrideBaselineManifest{
+			SchemaVersion: baselineManifestSchemaVersion,
+			Baselines:     map[string]string{},
+		}
+	}
+	return manifest
+}
+
+func handleOverrideWalkEntry(overridesDir string, manifest *OverrideBaselineManifest, report *OverrideStatusReport, p string, d fs.DirEntry, walkEntryErr error) error {
+	if walkEntryErr != nil {
+		return handleOverrideWalkError(overridesDir, p, d, walkEntryErr, report)
+	}
+	if d.IsDir() {
+		return nil
+	}
+	relOS, relErr := filepath.Rel(overridesDir, p)
+	if relErr != nil {
+		return relErr
+	}
+	// Only overrides/.gitkeep is the installer-created directory marker,
+	// not override content. A nested .gitkeep remains ordinary user content
+	// and is classified normally.
+	if relOS == ".gitkeep" && d.Type().IsRegular() {
+		return nil
+	}
+	// Path-safety normalization must run before this path is joined
+	// onto dataRoot again (for reading the override file) or used as a
+	// lookup key against the embedded canonical tree.
+	safePath, safeErr := normalizeOverrideRelPath(relOS)
+	if safeErr != nil {
+		report.addRow(OverrideRow{
+			Path:            filepath.ToSlash(relOS),
+			Classification:  ClassificationBaselineUnknown,
+			SuggestedAction: fmt.Sprintf("unsafe override path rejected: %v", safeErr),
+		})
+		return nil
+	}
+	report.addRow(classifyOverride(overridesDir, safePath, d, manifest))
+	return nil
+}
+
+func handleOverrideWalkError(overridesDir, p string, d fs.DirEntry, walkEntryErr error, report *OverrideStatusReport) error {
+	// Degrade directory-entry walk errors to a per-entry baseline_unknown row
+	// rather than discarding rows already collected for sibling paths. d is nil
+	// only when the root path itself could not be Lstat'd.
+	relOS, relErr := filepath.Rel(overridesDir, p)
+	if relErr != nil {
+		relOS = p
+	}
+	report.addRow(OverrideRow{
+		Path:            filepath.ToSlash(relOS),
+		Classification:  ClassificationBaselineUnknown,
+		SuggestedAction: fmt.Sprintf("failed to walk path %q: %s", filepath.ToSlash(relOS), sanitizeWalkErrText(walkEntryErr)),
+	})
+	if d != nil && d.IsDir() {
+		return fs.SkipDir
+	}
+	return nil
 }
 
 // addRow appends row to the report and increments its classification's
@@ -227,21 +232,14 @@ func (r *OverrideStatusReport) addRow(row OverrideRow) {
 //     upstream_changed.
 //  5. baseline SHA-256 equals current canonical SHA-256 -> current.
 func classifyOverride(overridesDir, relPath string, d fs.DirEntry, manifest *OverrideBaselineManifest) OverrideRow {
-	row := OverrideRow{Path: relPath}
-
 	// Step 0: symlink (or any other non-regular file) — never read, and
 	// classified before any counterpart check so a symlinked path is never
 	// misclassified as orphaned when a counterpart does exist.
 	if !d.Type().IsRegular() {
-		row.Classification = ClassificationBaselineUnknown
-		if d.Type()&fs.ModeSymlink != 0 {
-			row.SuggestedAction = "replace symlink with a regular file"
-		} else {
-			row.SuggestedAction = "replace non-regular file with a regular file"
-		}
-		return row
+		return classifyNonRegularOverride(relPath, d.Type())
 	}
 
+	row := OverrideRow{Path: relPath}
 	overridePath := filepath.Join(overridesDir, filepath.FromSlash(relPath))
 	overrideBytes, err := os.ReadFile(overridePath)
 	if err != nil {
@@ -259,19 +257,34 @@ func classifyOverride(overridesDir, relPath string, d fs.DirEntry, manifest *Ove
 		return row
 	}
 	row.CanonicalSHA256 = sha256Hex(canonicalBytes)
+	return classifyOverrideAgainstCanonical(row, manifest)
+}
 
+func classifyNonRegularOverride(relPath string, mode fs.FileMode) OverrideRow {
+	action := "replace non-regular file with a regular file"
+	if mode&fs.ModeSymlink != 0 {
+		action = "replace symlink with a regular file"
+	}
+	return OverrideRow{
+		Path:            relPath,
+		Classification:  ClassificationBaselineUnknown,
+		SuggestedAction: action,
+	}
+}
+
+func classifyOverrideAgainstCanonical(row OverrideRow, manifest *OverrideBaselineManifest) OverrideRow {
 	// Step 2 (spec.md step 3): bytes equality is definitive and checked
 	// before any baseline-entry lookup.
 	if row.OverrideSHA256 == row.CanonicalSHA256 {
 		row.Classification = ClassificationIdenticalRedundant
-		if baselineSHA, ok := manifest.Baselines[relPath]; ok {
+		if baselineSHA, ok := manifest.Baselines[row.Path]; ok {
 			row.BaselineSHA256 = baselineSHA
 		}
 		row.SuggestedAction = "override is byte-identical to canonical; consider removing it"
 		return row
 	}
 
-	baselineSHA, hasBaseline := manifest.Baselines[relPath]
+	baselineSHA, hasBaseline := manifest.Baselines[row.Path]
 	if !hasBaseline {
 		// Step 3 (spec.md step 2): no trustworthy baseline entry.
 		row.Classification = ClassificationBaselineUnknown
@@ -287,9 +300,7 @@ func classifyOverride(overridesDir, relPath string, d fs.DirEntry, manifest *Ove
 		return row
 	}
 
-	// Step 5: baseline matches current canonical (and bytes already
-	// confirmed to differ from canonical, else step 2 above would have
-	// matched).
+	// Step 5: baseline matches current canonical (and bytes differ).
 	row.Classification = ClassificationCurrent
 	return row
 }

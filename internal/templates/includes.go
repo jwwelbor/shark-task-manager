@@ -21,17 +21,8 @@ const IncludeDepthCap = 5
 // can spot prompts that have grown beyond a comfortable single-prompt budget.
 const IncludeSizeWarnBytes = 50 * 1024 // 50KB
 
-// includeDirectivePattern matches `{{include: <path>}}` or
-// `{{augment: <path>}}` directives. The path may contain forward slashes,
-// underscores, dots, and word characters. Whitespace around the colon and the
-// path is tolerated.
-//
-// Examples that match:
-//
-//	{{include: skills/quality/workflows/qa-testing.md}}
-//	{{include:  prompts/_partials/_advance.md  }}
-//	{{augment: skills/architecture/SKILL.md}}
-var includeDirectivePattern = regexp.MustCompile(`\{\{\s*(include|augment)\s*:\s*([^}\s]+(?:\s+[^}\s]+)*?)\s*\}\}`)
+// includeDirectivePattern is sourced from sharkdata.IncludeDirectivePattern
+// so static validation and render-time resolution share one regex definition.
 
 // skillRelativePathPattern spots a body that mentions a sibling file or
 // directory of its skill.
@@ -114,63 +105,55 @@ func (r *IncludeResolver) resolveDepth(content string, depth int, visited map[st
 		return "", fmt.Errorf("include resolution exceeded depth cap of %d (likely cycle or runaway recursion)", IncludeDepthCap)
 	}
 
-	// Walk every directive in `content`. Use a non-trivial loop so we can
-	// surface the first error rather than swallow it inside ReplaceAllString.
 	var firstErr error
-	result := includeDirectivePattern.ReplaceAllStringFunc(content, func(match string) string {
+	result := sharkdata.IncludeDirectivePattern.ReplaceAllStringFunc(content, func(match string) string {
 		if firstErr != nil {
 			return match
 		}
-		submatches := includeDirectivePattern.FindStringSubmatch(match)
-		if len(submatches) != 3 {
-			// Pattern didn't capture as expected — leave the directive
-			// in place rather than error.
-			return match
-		}
-		// directive := submatches[1]   // "include" or "augment" — same handling for now
-		path := submatches[2]
-
-		resolvedPath, fileContent, err := r.resolveContent(path)
+		resolved, err := r.resolveSingleDirective(match, depth, visited)
 		if err != nil {
 			firstErr = err
 			return match
 		}
-
-		// Use a stable key for cycle detection. For embedded content, the
-		// resolved path is a virtual "embed:<relPath>" string; for disk it's
-		// the absolute OS path.
-		if visited[resolvedPath] {
-			firstErr = fmt.Errorf("include cycle detected: %s already on the include stack", resolvedPath)
-			return match
-		}
-
-		if len(fileContent) > IncludeSizeWarnBytes && r.warnFn != nil {
-			r.warnFn(resolvedPath, len(fileContent))
-		}
-
-		// Strip frontmatter from .md includes — same rule as top-level prompts.
-		body := string(fileContent)
-		if filepath.Ext(resolvedPath) == ".md" || strings.HasSuffix(resolvedPath, ".md") {
-			body = stripFrontmatter(body)
-		}
-
-		// Recurse: included content may itself contain {{include:}} directives.
-		// The visited set is path-scoped: we add the current path before recursion
-		// and remove it after, so siblings can include the same partial.
-		visited[resolvedPath] = true
-		nested, err := r.resolveDepth(body, depth+1, visited)
-		delete(visited, resolvedPath)
-		if err != nil {
-			firstErr = err
-			return match
-		}
-		return bundledSkillNote(path, body) + nested
+		return resolved
 	})
 
 	if firstErr != nil {
 		return "", firstErr
 	}
 	return result, nil
+}
+
+func (r *IncludeResolver) resolveSingleDirective(match string, depth int, visited map[string]bool) (string, error) {
+	submatches := sharkdata.IncludeDirectivePattern.FindStringSubmatch(match)
+	if len(submatches) != 3 {
+		return match, nil
+	}
+	includePath := submatches[2]
+
+	resolvedPath, fileContent, err := r.resolveContent(includePath)
+	if err != nil {
+		return "", err
+	}
+	if visited[resolvedPath] {
+		return "", fmt.Errorf("include cycle detected: %s already on the include stack", resolvedPath)
+	}
+	if len(fileContent) > IncludeSizeWarnBytes && r.warnFn != nil {
+		r.warnFn(resolvedPath, len(fileContent))
+	}
+
+	body := string(fileContent)
+	if filepath.Ext(resolvedPath) == ".md" || strings.HasSuffix(resolvedPath, ".md") {
+		body = stripFrontmatter(body)
+	}
+
+	visited[resolvedPath] = true
+	nested, err := r.resolveDepth(body, depth+1, visited)
+	delete(visited, resolvedPath)
+	if err != nil {
+		return "", err
+	}
+	return bundledSkillNote(includePath, body) + nested, nil
 }
 
 // bundledSkillNote tells a worker how to read the files an inlined skill
@@ -198,44 +181,21 @@ func bundledSkillNote(includePath, body string) string {
 // Returns (resolvedKey, content, error). resolvedKey is the disk path for disk
 // files, or "embed:<relPath>" for embedded files (used for cycle detection).
 func (r *IncludeResolver) resolveContent(includePath string) (resolvedKey string, content []byte, err error) {
-	cleanedPath := strings.TrimSpace(includePath)
-	if cleanedPath == "" {
-		return "", nil, fmt.Errorf("include path is empty")
-	}
-	if filepath.IsAbs(cleanedPath) {
-		return "", nil, fmt.Errorf("include path must be relative to data root: %q", cleanedPath)
-	}
-	osPath := filepath.FromSlash(cleanedPath)
-	if cleaned := filepath.Clean(osPath); cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return "", nil, fmt.Errorf("include path must not escape the data root: %q", cleanedPath)
+	cleanedPath, osPath, err := cleanIncludePath(includePath)
+	if err != nil {
+		return "", nil, err
 	}
 
 	if r.dataRoot != "" {
-		// Override wins.
-		overridePath := filepath.Join(r.dataRoot, "overrides", osPath)
-		if _, statErr := os.Stat(overridePath); statErr == nil {
-			data, readErr := os.ReadFile(overridePath)
-			if readErr != nil {
-				return "", nil, fmt.Errorf("failed to read include %s: %w", overridePath, readErr)
-			}
-			return overridePath, data, nil
-		}
-
-		// Default disk location.
-		defaultPath := filepath.Join(r.dataRoot, osPath)
-		if _, statErr := os.Stat(defaultPath); statErr == nil {
-			data, readErr := os.ReadFile(defaultPath)
-			if readErr != nil {
-				return "", nil, fmt.Errorf("failed to read include %s: %w", defaultPath, readErr)
-			}
-			return defaultPath, data, nil
+		if key, data, found, diskErr := readDiskInclude(r.dataRoot, osPath); diskErr != nil {
+			return "", nil, diskErr
+		} else if found {
+			return key, data, nil
 		}
 	}
 
-	// Embed backstop.
 	if r.useEmbed {
-		data, readErr := sharkdata.ReadEmbedded(cleanedPath)
-		if readErr == nil {
+		if data, readErr := sharkdata.ReadEmbedded(cleanedPath); readErr == nil {
 			return "embed:" + cleanedPath, data, nil
 		}
 	}
@@ -244,4 +204,35 @@ func (r *IncludeResolver) resolveContent(includePath string) (resolvedKey string
 		return "", nil, fmt.Errorf("include not found: %s (looked under %s and %s/overrides/)", cleanedPath, r.dataRoot, r.dataRoot)
 	}
 	return "", nil, fmt.Errorf("include not found: %s (no disk data root and embed fallback %v)", cleanedPath, r.useEmbed)
+}
+
+func cleanIncludePath(includePath string) (cleanedPath, osPath string, err error) {
+	cleanedPath = strings.TrimSpace(includePath)
+	if cleanedPath == "" {
+		return "", "", fmt.Errorf("include path is empty")
+	}
+	if filepath.IsAbs(cleanedPath) {
+		return "", "", fmt.Errorf("include path must be relative to data root: %q", cleanedPath)
+	}
+	osPath = filepath.FromSlash(cleanedPath)
+	if cleaned := filepath.Clean(osPath); cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return "", "", fmt.Errorf("include path must not escape the data root: %q", cleanedPath)
+	}
+	return cleanedPath, osPath, nil
+}
+
+func readDiskInclude(dataRoot, osPath string) (resolvedKey string, content []byte, found bool, err error) {
+	for _, candidate := range []string{
+		filepath.Join(dataRoot, "overrides", osPath),
+		filepath.Join(dataRoot, osPath),
+	} {
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			data, readErr := os.ReadFile(candidate)
+			if readErr != nil {
+				return "", nil, false, fmt.Errorf("failed to read include %s: %w", candidate, readErr)
+			}
+			return candidate, data, true, nil
+		}
+	}
+	return "", nil, false, nil
 }

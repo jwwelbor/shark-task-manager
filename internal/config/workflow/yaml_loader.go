@@ -9,28 +9,18 @@ import (
 	"path/filepath"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jwwelbor/shark-task-manager/internal/sharkdata"
 )
 
 // YAMLWorkflowDir is the subdirectory under shark-data/ that holds per-entity
 // workflow YAML files.
 const YAMLWorkflowDir = "workflow"
 
-// yamlEntityFiles maps the MultiLevelWorkflow entity slot to its YAML filename
-// under shark-data/workflow/. Filenames use kebab-case to match the canonical
-// Shark 2.0 layout (tech-debt.yaml, not tech_debt.yaml).
-var yamlEntityFiles = []struct {
-	Slot     string // matches MultiLevelWorkflow.Sources keys ("epic", "feature", etc.)
-	Filename string // <slot>.yaml under shark-data/workflow/
-}{
-	{Slot: "epic", Filename: "epic.yaml"},
-	{Slot: "feature", Filename: "feature.yaml"},
-	{Slot: "task", Filename: "task.yaml"},
-	{Slot: "bug", Filename: "bug.yaml"},
-	{Slot: "change", Filename: "change.yaml"},
-	{Slot: "tech_debt", Filename: "tech-debt.yaml"},
-	{Slot: "question", Filename: "question.yaml"},
-	{Slot: "sprint", Filename: "sprint.yaml"},
-}
+// yamlEntityFiles maps each MultiLevelWorkflow entity slot to its YAML filename
+// under shark-data/workflow/. Derived from sharkdata.EntityWorkflowFiles() so
+// the validator and loader share one canonical list.
+var yamlEntityFiles = sharkdata.EntityWorkflowFiles()
 
 // LoadMultiLevelWorkflowFromYAML reads per-entity workflow YAML files from
 // <dataDir>/workflow/ and stitches them into a MultiLevelWorkflow.
@@ -98,59 +88,14 @@ func LoadMultiLevelWorkflowFromYAMLDir(workflowDir, overridesDir string) (*Multi
 	var loadErrs []error
 
 	for _, entry := range yamlEntityFiles {
-		// Override path takes precedence.
-		var overridePath string
-		if overridesDir != "" {
-			overridePath = filepath.Join(overridesDir, entry.Filename)
-		}
-		defaultPath := filepath.Join(workflowDir, entry.Filename)
-
-		var loadedFrom string
-		var data []byte
-		var err error
-
-		if overridePath != "" {
-			if info, statErr := os.Stat(overridePath); statErr == nil && !info.IsDir() {
-				data, err = os.ReadFile(overridePath)
-				if err != nil {
-					loadErrs = append(loadErrs, fmt.Errorf("failed to read override workflow %s: %w", overridePath, err))
-					continue
-				}
-				loadedFrom = overridePath
-			}
-		}
-		if loadedFrom == "" {
-			if info, statErr := os.Stat(defaultPath); statErr == nil && !info.IsDir() {
-				data, err = os.ReadFile(defaultPath)
-				if err != nil {
-					loadErrs = append(loadErrs, fmt.Errorf("failed to read workflow %s: %w", defaultPath, err))
-					continue
-				}
-				loadedFrom = defaultPath
-			}
-		}
-		if loadedFrom == "" {
-			// File absent — leave slot nil so GetWorkflowForLevel uses the
-			// embedded default. Emit a verbose-only trace log (slog.Debug,
-			// suppressed at the default Info level) so operators running with
-			// `log_level=debug` can diagnose divergence between expected and
-			// actual dispatch behavior when validate is bypassed or a YAML is
-			// moved after validation. See TD-024.
-			slog.Debug(
-				"workflow yaml not found; using built-in default",
-				"entity_type", entry.Slot,
-				"path", defaultPath,
-				"override_path", overridePath,
-			)
-			continue
-		}
-
-		cfg, err := parseWorkflowYAML(data, loadedFrom)
+		cfg, loadedFrom, err := loadSingleEntityWorkflowYAML(workflowDir, overridesDir, entry)
 		if err != nil {
-			loadErrs = append(loadErrs, fmt.Errorf("failed to parse workflow YAML %s: %w", loadedFrom, err))
+			loadErrs = append(loadErrs, err)
 			continue
 		}
-
+		if loadedFrom == "" {
+			continue
+		}
 		assignSlot(mlw, entry.Slot, cfg)
 		mlw.Sources[entry.Slot] = loadedFrom
 	}
@@ -159,6 +104,64 @@ func LoadMultiLevelWorkflowFromYAMLDir(workflowDir, overridesDir string) (*Multi
 		return mlw, errors.Join(loadErrs...)
 	}
 	return mlw, nil
+}
+
+func loadSingleEntityWorkflowYAML(workflowDir, overridesDir string, entry sharkdata.EntityWorkflowFile) (*WorkflowConfig, string, error) {
+	var overridePath string
+	if overridesDir != "" {
+		overridePath = filepath.Join(overridesDir, entry.Filename)
+	}
+	defaultPath := filepath.Join(workflowDir, entry.Filename)
+
+	data, loadedFrom, err := readWorkflowYAMLWithOverride(overridePath, defaultPath)
+	if err != nil {
+		return nil, "", err
+	}
+	if loadedFrom == "" {
+		// File absent — leave slot nil so GetWorkflowForLevel uses the
+		// embedded default. Emit debug trace for TD-024 diagnostics.
+		slog.Debug(
+			"workflow yaml not found; using built-in default",
+			"entity_type", entry.Slot,
+			"path", defaultPath,
+			"override_path", overridePath,
+		)
+		return nil, "", nil
+	}
+
+	cfg, err := parseWorkflowYAML(data, loadedFrom)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to parse workflow YAML %s: %w", loadedFrom, err)
+	}
+	return cfg, loadedFrom, nil
+}
+
+func readWorkflowYAMLWithOverride(overridePath, defaultPath string) ([]byte, string, error) {
+	if overridePath != "" {
+		if data, found, err := readWorkflowFileIfExists(overridePath); err != nil {
+			return nil, "", fmt.Errorf("failed to read override workflow %s: %w", overridePath, err)
+		} else if found {
+			return data, overridePath, nil
+		}
+	}
+	if data, found, err := readWorkflowFileIfExists(defaultPath); err != nil {
+		return nil, "", fmt.Errorf("failed to read workflow %s: %w", defaultPath, err)
+	} else if found {
+		return data, defaultPath, nil
+	}
+	return nil, "", nil
+}
+
+func readWorkflowFileIfExists(p string) ([]byte, bool, error) {
+	info, err := os.Stat(p)
+	if err != nil || info.IsDir() {
+		return nil, false, nil
+	}
+	data, readErr := os.ReadFile(p)
+	if readErr != nil {
+		return nil, false, readErr
+	}
+	return data, true, nil
 }
 
 // ParseWorkflowYAMLBytes converts YAML bytes into a *WorkflowConfig.

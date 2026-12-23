@@ -179,7 +179,7 @@ aborting an upgrade that may have already written files:
 
 ### shark admin validate-data
 
-Validate the on-disk `shark-data/` content bundle for correctness.
+Validate the on-disk `shark-data/` content bundle for correctness. Exits `0` when valid and `1` when validation errors are found in both text and `--json` modes.
 
 ```
 Usage:
