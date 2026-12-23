@@ -213,6 +213,7 @@ func GetResumeService(ctx context.Context) (*services.ResumeService, error) {
 			return
 		}
 		svc.SetSessionRepo(sessionRepo)
+		svc.SetWorkflowService(GetWorkflowService())
 		c.resumeService = svc
 	})
 

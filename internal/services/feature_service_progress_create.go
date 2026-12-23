@@ -156,10 +156,7 @@ func (s *FeatureService) CreateFeature(ctx context.Context, input CreateFeatureI
 	if err != nil {
 		return nil, err
 	}
-	statusStr := strings.TrimSpace(input.Status)
-	if statusStr == "" {
-		statusStr = "draft"
-	}
+	statusStr := s.resolveDefaultFeatureStatus(input.Status)
 	filePath, err := s.resolveCreateFeaturePath(ctx, input, epic, epicKey, featureKey)
 	if err != nil {
 		return nil, err
@@ -190,6 +187,16 @@ func (s *FeatureService) CreateFeature(ctx context.Context, input CreateFeatureI
 	}
 
 	return feature, nil
+}
+
+func (s *FeatureService) resolveDefaultFeatureStatus(raw string) string {
+	if trimmed := strings.TrimSpace(raw); trimmed != "" {
+		return trimmed
+	}
+	if s.entitySvc != nil && s.entitySvc.GetWorkflowService() != nil {
+		return s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature).GetInitialStatusString()
+	}
+	return "draft"
 }
 
 func (s *FeatureService) resolveCreateFeatureEpic(ctx context.Context, input CreateFeatureInput) (*models.Epic, string, error) {

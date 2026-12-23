@@ -223,6 +223,7 @@ func (d *wireDeps) wireNoteContextResume(c *ServiceContainer) {
 	if err != nil {
 		panic(fmt.Sprintf("failed to create ResumeService: %v", err))
 	}
+	resumeService.SetWorkflowService(d.workflowSvc)
 	c.NoteService = noteService
 	c.ContextService = contextService
 	c.ResumeService = resumeService

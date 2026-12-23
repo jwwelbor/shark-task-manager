@@ -251,6 +251,9 @@ func (s *TaskService) SetEnrichRepo(enrichRepo config.TemplateEnrichmentReposito
 // When set, calls to ListTasks, GetTasksByStatus, GetTasksByAgent, GetBlockedTasks,
 // SearchByFile, and GetTaskDisplayData are delegated to the sub-service.
 func (s *TaskService) SetQueryService(svc *TaskQueryService) {
+	if svc != nil && s.entitySvc != nil {
+		svc.SetWorkflowService(s.entitySvc.GetWorkflowService())
+	}
 	s.queryService = svc
 }
 
@@ -280,6 +283,9 @@ func (s *TaskService) getTracer() trace.Tracer {
 func (s *TaskService) getOrInitQueryService() *TaskQueryService {
 	if s.queryService == nil {
 		s.queryService = NewTaskQueryService(s.repo)
+		if s.entitySvc != nil {
+			s.queryService.SetWorkflowService(s.entitySvc.GetWorkflowService())
+		}
 	}
 	return s.queryService
 }

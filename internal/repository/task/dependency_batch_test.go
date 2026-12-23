@@ -72,7 +72,7 @@ func TestBatchDependenciesProtectExplicitTargetsAndDeduplicateHolds(t *testing.T
 }
 
 func TestBatchRegressionTraversesProtectedNonterminalChild(t *testing.T) {
-	for _, old := range []string{"active", "shipped"} {
+	for _, old := range []string{"active", "shipped", "legacy_done"} {
 		t.Run(old, func(t *testing.T) { checkProtectedBatchTraversal(t, old) })
 	}
 }
@@ -94,10 +94,12 @@ func checkProtectedBatchTraversal(t *testing.T, old string) {
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.Exec(`UPDATE tasks SET status='completed' WHERE id IN (?,?)`, root.ID, intermediary.ID)
 	require.NoError(t, err)
+	policy := configuredSelectionPolicy()
+	policy.TerminalStatuses = append(policy.TerminalStatuses, "legacy_done")
 	result, err := s.repo.ApplyTaskDependencyTransitionsWithTx(ctx, tx, []models.TaskStatusTransition{
 		{TaskID: root.ID, TaskKey: root.Key, FeatureID: root.FeatureID, From: "shipped", To: "completed"},
 		{TaskID: intermediary.ID, TaskKey: intermediary.Key, FeatureID: intermediary.FeatureID, From: models.TaskStatus(old), To: "completed"},
-	}, []string{root.Key, intermediary.Key}, configuredSelectionPolicy())
+	}, []string{root.Key, intermediary.Key}, policy)
 	require.NoError(t, err)
 	require.Equal(t, []models.TaskDependencyChange{{TaskID: dependent.ID, TaskKey: dependent.Key, FeatureID: other.ID, Kind: models.TaskDependencyBlocked}}, result.Changes)
 	require.NoError(t, tx.Commit())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -181,39 +182,71 @@ func (r *EpicRepository) CascadeStatusToFeaturesAndTasks(ctx context.Context, ep
 // transaction. This allows the service layer to own the transaction boundary when
 // this operation must be composed with other atomic operations.
 func (r *EpicRepository) CascadeStatusToFeaturesAndTasksWithTx(ctx context.Context, tx *sql.Tx, epicID int64, targetFeatureStatus models.FeatureStatus, targetTaskStatus models.TaskStatus) error {
-	featureQuery := `UPDATE features SET status = ? WHERE epic_id = ?`
-	if _, err := tx.ExecContext(ctx, featureQuery, targetFeatureStatus, epicID); err != nil {
+	setCompletedAt := targetTaskStatus == models.TaskStatus("completed")
+	return r.cascadeFeaturesAndTasksWithTx(ctx, tx, epicID, targetFeatureStatus, targetTaskStatus, []models.TaskStatus{targetTaskStatus}, setCompletedAt)
+}
+
+// CompleteFeaturesAndTasks updates child features and tasks (excluding
+// skipTaskStatuses) to the target completion statuses, stamping completed_at.
+func (r *EpicRepository) CompleteFeaturesAndTasks(ctx context.Context, epicID int64, targetFeatureStatus models.FeatureStatus, targetTaskStatus models.TaskStatus, skipTaskStatuses []models.TaskStatus) error {
+	tx, err := r.db.BeginTxContext(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := r.CompleteFeaturesAndTasksWithTx(ctx, tx, epicID, targetFeatureStatus, targetTaskStatus, skipTaskStatuses); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return nil
+}
+
+// CompleteFeaturesAndTasksWithTx completes child features and tasks inside tx,
+// preserving skipTaskStatuses and stamping completed_at when unset.
+func (r *EpicRepository) CompleteFeaturesAndTasksWithTx(ctx context.Context, tx *sql.Tx, epicID int64, targetFeatureStatus models.FeatureStatus, targetTaskStatus models.TaskStatus, skipTaskStatuses []models.TaskStatus) error {
+	return r.cascadeFeaturesAndTasksWithTx(ctx, tx, epicID, targetFeatureStatus, targetTaskStatus, skipTaskStatuses, true)
+}
+
+func buildEpicTaskNotInClause(target models.TaskStatus, skipStatuses []models.TaskStatus) (string, []interface{}) {
+	if len(skipStatuses) == 0 {
+		skipStatuses = []models.TaskStatus{target}
+	}
+	placeholders := make([]string, len(skipStatuses))
+	args := make([]interface{}, len(skipStatuses))
+	for i, s := range skipStatuses {
+		placeholders[i] = "LOWER(?)"
+		args[i] = s
+	}
+	return "LOWER(status) NOT IN (" + strings.Join(placeholders, ", ") + ")", args
+}
+
+func (r *EpicRepository) cascadeFeaturesAndTasksWithTx(ctx context.Context, tx *sql.Tx, epicID int64, targetFeatureStatus models.FeatureStatus, targetTaskStatus models.TaskStatus, skipTaskStatuses []models.TaskStatus, setCompletedAt bool) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE features SET status = ? WHERE epic_id = ?`, targetFeatureStatus, epicID); err != nil {
 		return fmt.Errorf("failed to cascade status to features: %w", err)
 	}
-
+	notInClause, skipArgs := buildEpicTaskNotInClause(targetTaskStatus, skipTaskStatuses)
 	historyQuery := `
 		INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, changed_at)
 		SELECT 'task', id, status, ?, ?, ?, ?, ?
 		FROM tasks
-		WHERE feature_id IN (SELECT id FROM features WHERE epic_id = ?)
-		  AND status <> ?
-	`
-	if _, err := tx.ExecContext(ctx, historyQuery, targetTaskStatus, "shark-cli", "Force-completed via epic cascade", true, dbconn.FormatTime(time.Now()), epicID, targetTaskStatus); err != nil {
+		WHERE feature_id IN (SELECT id FROM features WHERE epic_id = ?) AND ` + notInClause
+	historyArgs := append([]interface{}{targetTaskStatus, "shark-cli", "Force-completed via epic cascade", true, dbconn.FormatTime(time.Now()), epicID}, skipArgs...)
+	if _, err := tx.ExecContext(ctx, historyQuery, historyArgs...); err != nil {
 		return fmt.Errorf("failed to create cascade task history: %w", err)
 	}
-
-	taskQuery := `
-		UPDATE tasks
-		SET status = ?`
+	taskQuery := `UPDATE tasks SET status = ?`
 	args := []interface{}{targetTaskStatus}
-	if targetTaskStatus == models.TaskStatus("completed") {
+	if setCompletedAt {
 		taskQuery += `, completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)`
 	}
-	taskQuery += `
-		WHERE feature_id IN (SELECT id FROM features WHERE epic_id = ?)
-		  AND status <> ?
-	`
-	args = append(args, epicID, targetTaskStatus)
-
+	taskQuery += ` WHERE feature_id IN (SELECT id FROM features WHERE epic_id = ?) AND ` + notInClause
+	args = append(args, epicID)
+	args = append(args, skipArgs...)
 	if _, err := tx.ExecContext(ctx, taskQuery, args...); err != nil {
 		return fmt.Errorf("failed to cascade status to tasks: %w", err)
 	}
-
 	return nil
 }
 

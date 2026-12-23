@@ -83,6 +83,7 @@ func GetTaskService() *services.TaskService {
 
 	// Wire sub-services for query delegation.
 	querySvc := services.NewTaskQueryService(d.taskRepo)
+	querySvc.SetWorkflowService(d.entitySvc.GetWorkflowService())
 	svc.SetQueryService(querySvc)
 
 	return svc
@@ -103,6 +104,7 @@ func GetTaskServiceWithHistory() *services.TaskService {
 
 	// Wire sub-services for query and history delegation.
 	querySvc := services.NewTaskQueryService(d.taskRepo)
+	querySvc.SetWorkflowService(d.entitySvc.GetWorkflowService())
 	svc.SetQueryService(querySvc)
 
 	sessionRepo := &workSessionAdapter{repo: repository.NewWorkSessionRepository(d.db)}
@@ -156,6 +158,7 @@ func GetTaskServiceWithDocs() *services.TaskService {
 
 	// Wire sub-services for query delegation.
 	querySvc := services.NewTaskQueryService(d.taskRepo)
+	querySvc.SetWorkflowService(d.entitySvc.GetWorkflowService())
 	svc.SetQueryService(querySvc)
 
 	// Wire history sub-service for sessions/analytics.

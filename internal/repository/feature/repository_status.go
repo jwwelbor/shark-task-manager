@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -136,41 +137,78 @@ func (r *FeatureRepository) CascadeStatusToTasks(ctx context.Context, featureID 
 
 // CascadeStatusToTasksWithTx updates child task statuses and history inside tx.
 func (r *FeatureRepository) CascadeStatusToTasksWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus) error {
-	return r.cascadeStatusToTasksWithTx(ctx, tx, featureID, targetTaskStatus, -1)
+	setCompletedAt := targetTaskStatus == models.TaskStatus("completed")
+	return r.cascadeStatusToTasksWithTx(ctx, tx, featureID, targetTaskStatus, []models.TaskStatus{targetTaskStatus}, setCompletedAt, -1)
+}
+
+// CompleteTasks updates all child tasks not already in skipStatuses to
+// targetTaskStatus, stamping completed_at when unset.
+func (r *FeatureRepository) CompleteTasks(ctx context.Context, featureID int64, targetTaskStatus models.TaskStatus, skipStatuses []models.TaskStatus) error {
+	tx, err := r.db.BeginTxContext(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := r.CompleteTasksWithTx(ctx, tx, featureID, targetTaskStatus, skipStatuses); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit task completion cascade: %w", err)
+	}
+	return nil
+}
+
+// CompleteTasksWithTx completes child tasks inside tx, preserving skipStatuses
+// and stamping completed_at when unset.
+func (r *FeatureRepository) CompleteTasksWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, skipStatuses []models.TaskStatus) error {
+	return r.cascadeStatusToTasksWithTx(ctx, tx, featureID, targetTaskStatus, skipStatuses, true, -1)
 }
 
 // CascadeStatusToTasksObservedWithTx rejects a mutation that does not update
 // the transaction-visible affected set selected by the service.
-func (r *FeatureRepository) CascadeStatusToTasksObservedWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, expectedCount int) error {
-	return r.cascadeStatusToTasksWithTx(ctx, tx, featureID, targetTaskStatus, expectedCount)
+func (r *FeatureRepository) CascadeStatusToTasksObservedWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, skipStatuses []models.TaskStatus, expectedCount int) error {
+	return r.cascadeStatusToTasksWithTx(ctx, tx, featureID, targetTaskStatus, skipStatuses, true, expectedCount)
 }
 
-func (r *FeatureRepository) cascadeStatusToTasksWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, expectedCount int) error {
+func buildFeatureStatusNotInClause(target models.TaskStatus, skipStatuses []models.TaskStatus) (string, []interface{}) {
+	if len(skipStatuses) == 0 {
+		skipStatuses = []models.TaskStatus{target}
+	}
+	placeholders := make([]string, len(skipStatuses))
+	args := make([]interface{}, len(skipStatuses))
+	for i, s := range skipStatuses {
+		placeholders[i] = "LOWER(?)"
+		args[i] = s
+	}
+	return "LOWER(status) NOT IN (" + strings.Join(placeholders, ", ") + ")", args
+}
+
+func (r *FeatureRepository) cascadeStatusToTasksWithTx(ctx context.Context, tx *sql.Tx, featureID int64, targetTaskStatus models.TaskStatus, skipStatuses []models.TaskStatus, setCompletedAt bool, expectedCount int) error {
+	notInClause, skipArgs := buildFeatureStatusNotInClause(targetTaskStatus, skipStatuses)
 	historyQuery := `
 		INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, forced, changed_at)
 		SELECT 'task', id, status, ?, ?, ?, ?, ?
 		FROM tasks
-		WHERE feature_id = ? AND status <> ?
-	`
-	agent := "shark-cli"
-	notes := "Force-completed via feature cascade"
-	if _, err := tx.ExecContext(ctx, historyQuery, targetTaskStatus, agent, notes, true, dbconn.FormatTime(time.Now()), featureID, targetTaskStatus); err != nil {
+		WHERE feature_id = ? AND ` + notInClause
+	historyArgs := append([]interface{}{targetTaskStatus, "shark-cli", "Force-completed via feature cascade", true, dbconn.FormatTime(time.Now()), featureID}, skipArgs...)
+	if _, err := tx.ExecContext(ctx, historyQuery, historyArgs...); err != nil {
 		return fmt.Errorf("failed to create cascade task history: %w", err)
 	}
 
 	query := `UPDATE tasks SET status = ?`
 	args := []interface{}{targetTaskStatus}
-	if targetTaskStatus == models.TaskStatus("completed") {
+	if setCompletedAt {
 		query += `, completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)`
 	}
-	query += ` WHERE feature_id = ? AND status <> ?`
-	args = append(args, featureID, targetTaskStatus)
+	query += ` WHERE feature_id = ? AND ` + notInClause
+	args = append(args, featureID)
+	args = append(args, skipArgs...)
 
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("failed to cascade status to tasks: %w", err)
 	}
-
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
@@ -178,10 +216,6 @@ func (r *FeatureRepository) cascadeStatusToTasksWithTx(ctx context.Context, tx *
 	if expectedCount >= 0 && rows != int64(expectedCount) {
 		return fmt.Errorf("feature completion task set changed: expected %d updates, got %d", expectedCount, rows)
 	}
-
-	// Log the number of tasks updated (optional, for debugging)
-	_ = rows
-
 	return nil
 }
 

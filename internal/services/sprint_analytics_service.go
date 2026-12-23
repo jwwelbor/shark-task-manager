@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
@@ -275,11 +276,14 @@ func truncateToDay(t time.Time) time.Time {
 
 func (s *SprintAnalyticsService) isPlanningSprintStatus(status string) bool {
 	if s.workflowSvc != nil {
-		for _, candidate := range s.workflowSvc.ForLevel(workflow.LevelSprint).GetStatusesByPhase("planning") {
-			if candidate == status {
+		sprintWf := s.workflowSvc.ForLevel(workflow.LevelSprint)
+		norm := sprintWf.NormalizeStatus(status)
+		for _, candidate := range sprintWf.GetStatusesByPhase("planning") {
+			if strings.EqualFold(sprintWf.NormalizeStatus(candidate), norm) {
 				return true
 			}
 		}
+		return false
 	}
 	return status == "planning"
 }

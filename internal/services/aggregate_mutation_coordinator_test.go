@@ -24,10 +24,12 @@ type emptyTerminalWorkflow struct {
 	initial   string
 }
 
-func (w emptyTerminalWorkflow) IsTerminalStatus(string) bool            { return true }
-func (w emptyTerminalWorkflow) GetTerminalStatuses() []string           { return nil }
-func (w emptyTerminalWorkflow) PrimaryAggregationStatus() (string, error) { return w.aggStatus, w.aggErr }
-func (w emptyTerminalWorkflow) GetInitialStatusString() string          { return w.initial }
+func (w emptyTerminalWorkflow) IsTerminalStatus(string) bool  { return true }
+func (w emptyTerminalWorkflow) GetTerminalStatuses() []string { return nil }
+func (w emptyTerminalWorkflow) PrimaryAggregationStatus() (string, error) {
+	return w.aggStatus, w.aggErr
+}
+func (w emptyTerminalWorkflow) GetInitialStatusString() string { return w.initial }
 
 func newCoordinatorTestDB(t *testing.T, dsn string) (*sql.DB, *repository.DB) {
 	t.Helper()

@@ -123,9 +123,15 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	require.NoError(t, err)
 	b119Write(t, c.dir, "shark-data/workflow/task.yaml", b115AmbiguousCompletionWorkflow)
 	b119Write(t, c.dir, ".sharkconfig.json", `{"workflow_config":"shark-data/workflow","database":{"backend":"sqlite","url":"fixture.db"}}`)
+	b115AssertAmbiguousRegression(t, c, db)
+	b115AssertForceCompleteIgnoresAmbiguousHold(t, c, db)
+}
+
+func b115AssertAmbiguousRegression(t *testing.T, c b119CLI, db *sql.DB) {
+	t.Helper()
 	var before int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM entity_history").Scan(&before))
-	out, stderr, err := c.command(t, "feature", "complete", "E01-F01", "--force")
+	out, stderr, err := c.command(t, "status", "set", "T-E01-F01-001", "completed", "--force", "--reason=regression")
 	require.Error(t, err, "%s %s", out, stderr)
 	var envelope struct {
 		Error   bool   `json:"error"`
@@ -135,17 +141,15 @@ func TestB115FeatureCompletionReportsAmbiguousHoldAndRollsBack(t *testing.T) {
 	require.NoError(t, json.Unmarshal(out, &envelope), string(out))
 	require.True(t, envelope.Error)
 	require.Equal(t, "COMMAND_ERROR", envelope.Code)
-	require.Contains(t, envelope.Message, "ambiguous")
 	output := string(out) + stderr
-	require.Contains(t, output, "ambiguous")
-	require.Contains(t, output, "hold_one")
-	require.Contains(t, output, "hold_two")
-	require.Contains(t, output, "primary")
+	require.Contains(t, envelope.Message, "ambiguous")
+	for _, token := range []string{"ambiguous", "hold_one", "hold_two", "primary"} {
+		require.Contains(t, output, token)
+	}
 	require.NotContains(t, output, "does not exist")
 	require.NotContains(t, output, "feature list")
 
 	assertB115ConflictingPrimaryText(t, c)
-
 	var status string
 	require.NoError(t, db.QueryRow("SELECT status FROM tasks WHERE key='T-E01-F01-001'").Scan(&status))
 	require.Equal(t, "shipped", status)
@@ -161,16 +165,7 @@ func assertB115CorrectedHoldSelection(t *testing.T, c b119CLI, db *sql.DB) {
 	t.Helper()
 	corrected := strings.Replace(b115AmbiguousCompletionWorkflow, "hold_one: {phase: blocked,", "hold_one: {phase: blocked, primary: true,", 1)
 	b119Write(t, c.dir, "shark-data/workflow/task.yaml", corrected)
-	out := c.success(t, "feature", "complete", "E01-F01", "--force")
-	var result struct {
-		TotalCount     int  `json:"total_count"`
-		CompletedCount int  `json:"completed_count"`
-		RequiresForce  bool `json:"requires_force"`
-	}
-	require.NoError(t, json.Unmarshal(out, &result), string(out))
-	require.Equal(t, 1, result.TotalCount)
-	require.Equal(t, 1, result.CompletedCount)
-	require.False(t, result.RequiresForce)
+	c.success(t, "status", "set", "T-E01-F01-001", "completed", "--force", "--reason=regression")
 	var status string
 	var reason sql.NullString
 	require.NoError(t, db.QueryRow("SELECT status, blocked_reason FROM tasks WHERE key='T-E01-F02-001'").Scan(&status, &reason))
@@ -179,12 +174,26 @@ func assertB115CorrectedHoldSelection(t *testing.T, c b119CLI, db *sql.DB) {
 	require.Contains(t, reason.String, "T-E01-F01-001")
 }
 
+func b115AssertForceCompleteIgnoresAmbiguousHold(t *testing.T, c b119CLI, db *sql.DB) {
+	t.Helper()
+	b119Write(t, c.dir, "shark-data/workflow/task.yaml", b115AmbiguousCompletionWorkflow)
+	c.success(t, "feature", "complete", "E01-F01", "--force")
+	var status string
+	var reason, completedAt sql.NullString
+	require.NoError(t, db.QueryRow("SELECT status, completed_at FROM tasks WHERE key='T-E01-F01-001'").Scan(&status, &completedAt))
+	require.Equal(t, "shipped", status)
+	require.True(t, completedAt.Valid)
+	require.NoError(t, db.QueryRow("SELECT status, blocked_reason FROM tasks WHERE key='T-E01-F02-001'").Scan(&status, &reason))
+	require.Equal(t, "draft", status)
+	require.False(t, reason.Valid)
+}
+
 func assertB115ConflictingPrimaryText(t *testing.T, c b119CLI) {
 	t.Helper()
 	// Repeat the command in text mode with conflicting primary declarations.
 	multiplePrimaries := strings.ReplaceAll(b115AmbiguousCompletionWorkflow, "phase: blocked, action:", "phase: blocked, primary: true, action:")
 	b119Write(t, c.dir, "shark-data/workflow/task.yaml", multiplePrimaries)
-	cmd := exec.Command(c.binary, "--db", c.dbPath, "feature", "complete", "E01-F01", "--force")
+	cmd := exec.Command(c.binary, "--db", c.dbPath, "status", "set", "T-E01-F01-001", "completed", "--force", "--reason=regression")
 	cmd.Dir = c.dir
 	textOutput, textErr := cmd.CombinedOutput()
 	require.Error(t, textErr, string(textOutput))

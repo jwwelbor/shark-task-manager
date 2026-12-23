@@ -2,13 +2,16 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 // gitRunner runs `git args...` in dir and returns trimmed stdout. It is the
@@ -34,20 +37,60 @@ type epicBaseCommit struct {
 	history EpicHistoryLister
 	git     gitRunner
 	dir     string
+	epicWf  *workflow.Service
+}
+
+// resolveEpicActiveStatus returns the epic workflow's primary aggregation status,
+// falling back to "active" when the workflow is nil or defines no candidate.
+func resolveEpicActiveStatus(epicWf *workflow.Service) string {
+	if epicWf == nil {
+		return "active"
+	}
+	status, err := epicWf.ForLevel(workflow.LevelEpic).PrimaryAggregationStatus()
+	if err == nil && strings.TrimSpace(status) != "" {
+		return status
+	}
+	var noCandidate *config.NoCandidateError
+	if err != nil && !errors.As(err, &noCandidate) {
+		slog.Warn("failed to resolve primary epic aggregation status", "error", err)
+		return ""
+	}
+	return "active"
 }
 
 // SetBaseCommitSupport enables write-once base_commit stamping on the first
 // transition to active and the entity_history fallback for epics that predate
 // it. projectRoot is the git working directory. Optional: nil disables both.
 func (s *EpicService) SetBaseCommitSupport(history EpicHistoryLister, projectRoot string) {
-	s.baseCommit = &epicBaseCommit{history: history, git: execGit, dir: projectRoot}
+	var epicWf *workflow.Service
+	if s.entitySvc != nil {
+		epicWf = s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelEpic)
+	}
+	s.baseCommit = &epicBaseCommit{history: history, git: execGit, dir: projectRoot, epicWf: epicWf}
+}
+
+func matchesEpicActiveStatus(epicWf *workflow.Service, status string) bool {
+	activeStatus := resolveEpicActiveStatus(epicWf)
+	if activeStatus == "" {
+		return false
+	}
+	if epicWf != nil {
+		return strings.EqualFold(epicWf.NormalizeStatus(status), epicWf.NormalizeStatus(activeStatus))
+	}
+	return strings.EqualFold(status, activeStatus)
 }
 
 // stampBaseCommitIfActive stamps base_commit when result is a real transition
 // to active. Never fails the transition: stamping problems are only logged.
 func (s *EpicService) stampBaseCommitIfActive(ctx context.Context, result *TransitionResult) {
-	if s.baseCommit == nil || result == nil || !result.Transitioned ||
-		!strings.EqualFold(result.ToStatus, "active") {
+	if s.baseCommit == nil || result == nil || !result.Transitioned {
+		return
+	}
+	epicWf := s.baseCommit.epicWf
+	if epicWf == nil && s.entitySvc != nil {
+		epicWf = s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelEpic)
+	}
+	if !matchesEpicActiveStatus(epicWf, result.ToStatus) {
 		return
 	}
 	if err := s.stampBaseCommit(ctx, result.EntityID); err != nil {
@@ -136,7 +179,8 @@ func (b *epicBaseCommit) fromHistory(ctx context.Context, epicID int64) string {
 		slog.Warn("epic base_commit fallback: history unavailable", "error", err)
 		return ""
 	}
-	first, ok := earliestActive(rows)
+	activeStatus := resolveEpicActiveStatus(b.epicWf)
+	first, ok := earliestActive(rows, activeStatus)
 	if !ok {
 		return ""
 	}
@@ -148,13 +192,16 @@ func (b *epicBaseCommit) fromHistory(ctx context.Context, epicID int64) string {
 	return sha
 }
 
-// earliestActive returns the UTC-normalized earliest to_status='active'
-// timestamp; times are compared as instants, not as stored strings.
-func earliestActive(rows []*models.EntityHistory) (time.Time, bool) {
+// earliestActive returns the UTC-normalized earliest transition timestamp
+// matching activeStatus; times are compared as instants, not as stored strings.
+func earliestActive(rows []*models.EntityHistory, activeStatus string) (time.Time, bool) {
+	if activeStatus == "" {
+		return time.Time{}, false
+	}
 	var earliest time.Time
 	found := false
 	for _, row := range rows {
-		if !strings.EqualFold(row.ToStatus, "active") {
+		if !strings.EqualFold(row.ToStatus, activeStatus) {
 			continue
 		}
 		if t := row.ChangedAt.UTC(); !found || t.Before(earliest) {

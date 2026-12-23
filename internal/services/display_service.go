@@ -270,6 +270,7 @@ func buildOrderedStatuses(wfCfg *config.WorkflowConfig) []string {
 	}
 
 	// Build the "happy path" by following first transitions
+	wfSvc := workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Task: wfCfg}).ForLevel(workflow.LevelTask)
 	seen := make(map[string]bool)
 	var ordered []string
 	current := startStatuses[0] //shark:ordered _start_ preserves the author's declaration order
@@ -287,7 +288,7 @@ func buildOrderedStatuses(wfCfg *config.WorkflowConfig) []string {
 		}
 
 		// Follow first transition (happy path), skip special statuses
-		next := nextHappyStatus(transitions)
+		next := nextHappyStatus(transitions, wfSvc)
 		if next == "" {
 			break
 		}
@@ -297,14 +298,22 @@ func buildOrderedStatuses(wfCfg *config.WorkflowConfig) []string {
 	return ordered
 }
 
-func nextHappyStatus(transitions []string) string {
-	specialStatuses := map[string]bool{"blocked": true, "on_hold": true, "cancelled": true}
+func nextHappyStatus(transitions []string, wfSvc *workflow.Service) string {
 	for _, t := range transitions {
-		if !specialStatuses[t] {
-			return t
+		if isSkippedHappyStatus(t, wfSvc) {
+			continue
 		}
+		return t
 	}
 	return ""
+}
+
+func isSkippedHappyStatus(status string, wfSvc *workflow.Service) bool {
+	if wfSvc.IsParkingStatus(status) || wfSvc.IsBlockedStatus(status) {
+		return true
+	}
+	meta := wfSvc.GetStatusMetadata(status)
+	return meta.ExcludeFromProgress || strings.EqualFold(meta.Phase, "paused")
 }
 
 // GetEpicDisplayInfo assembles all data needed to display an epic.

@@ -10,6 +10,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/utils"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 // validateCreateEpicInput checks the title and the configured size/tag
@@ -66,11 +67,11 @@ func (s *EpicService) resolveNewEpicFilePath(ctx context.Context, input CreateEp
 }
 
 // buildNewEpic assembles the epic to persist, applying the default status
-// (draft) and priority (medium).
-func buildNewEpic(input CreateEpicInput, epicKey string, filePath *string) *models.Epic {
+// from the epic workflow and default priority (medium).
+func buildNewEpic(input CreateEpicInput, epicKey string, filePath *string, wfSvc *workflow.Service) *models.Epic {
 	statusStr := input.Status
 	if statusStr == "" {
-		statusStr = "draft"
+		statusStr = wfSvc.ForLevel(workflow.LevelEpic).GetInitialStatusString()
 	}
 	priorityStr := input.Priority
 	if priorityStr == "" {
@@ -181,29 +182,45 @@ func taskBreakdownToStrings(breakdown map[models.TaskStatus]int) map[string]int 
 	return out
 }
 
+func countEpicTaskCompletion(breakdown map[models.TaskStatus]int, targets completionTargets) (completedCount, allDoneCount int) {
+	for status, count := range breakdown {
+		if targets.isTaskCompleted(status) {
+			completedCount += count
+			allDoneCount += count
+		} else if targets.isTaskReviewReady(status) {
+			allDoneCount += count
+		}
+	}
+	return completedCount, allDoneCount
+}
+
+func buildFeatureIncompleteDetails(breakdown map[models.TaskStatus]int, total int, targets completionTargets) (FeatureIncompleteDetails, bool) {
+	_, satisfied := countEpicTaskCompletion(breakdown, targets)
+	incomplete := total - satisfied
+	if incomplete <= 0 {
+		return FeatureIncompleteDetails{}, false
+	}
+	breakdownStr := make(map[string]int)
+	for st, count := range breakdown {
+		if !targets.isTaskSatisfiedForComplete(st) {
+			breakdownStr[string(st)] = count
+		}
+	}
+	return FeatureIncompleteDetails{
+		TotalTasks:      total,
+		CompletedTasks:  satisfied,
+		IncompleteCount: incomplete,
+		StatusBreakdown: breakdownStr,
+	}, true
+}
+
 // incompleteEpicCompleteResult builds the RequiresForce result listing the
 // incomplete tasks per feature.
-func incompleteEpicCompleteResult(epic *models.Epic, features []*models.Feature, stats *epicTaskStats, completedCount int) *EpicCompleteResult {
+func incompleteEpicCompleteResult(epic *models.Epic, features []*models.Feature, stats *epicTaskStats, completedCount int, targets completionTargets) *EpicCompleteResult {
 	incompleteDetails := make(map[string]FeatureIncompleteDetails)
 	for _, feature := range features {
-		breakdown := stats.featureBreakdown[feature.Key]
-		total := stats.featureCounts[feature.Key]
-		completed := breakdown[models.TaskStatus("completed")] + breakdown[models.TaskStatus("ready_for_review")]
-		incomplete := total - completed
-		if incomplete <= 0 {
-			continue
-		}
-		breakdownStr := make(map[string]int)
-		for st, count := range breakdown {
-			if st != models.TaskStatus("completed") && st != models.TaskStatus("ready_for_review") {
-				breakdownStr[string(st)] = count
-			}
-		}
-		incompleteDetails[feature.Key] = FeatureIncompleteDetails{
-			TotalTasks:      total,
-			CompletedTasks:  completed,
-			IncompleteCount: incomplete,
-			StatusBreakdown: breakdownStr,
+		if detail, ok := buildFeatureIncompleteDetails(stats.featureBreakdown[feature.Key], stats.featureCounts[feature.Key], targets); ok {
+			incompleteDetails[feature.Key] = detail
 		}
 	}
 
@@ -219,13 +236,21 @@ func incompleteEpicCompleteResult(epic *models.Epic, features []*models.Feature,
 	}
 }
 
+type epicFeaturesAndTasksCompleter interface {
+	CompleteFeaturesAndTasks(ctx context.Context, epicID int64, targetFeatureStatus models.FeatureStatus, targetTaskStatus models.TaskStatus, skipTaskStatuses []models.TaskStatus) error
+}
+
+type epicFeaturesAndTasksCompleterTx interface {
+	CompleteFeaturesAndTasksWithTx(ctx context.Context, tx *sql.Tx, epicID int64, targetFeatureStatus models.FeatureStatus, targetTaskStatus models.TaskStatus, skipTaskStatuses []models.TaskStatus) error
+}
+
 // affectedEpicTasks returns the keys of tasks that are not yet completed and
 // the completed count after they are force-completed.
-func affectedEpicTasks(tasks []*models.Task, completedCount int) ([]string, int) {
+func affectedEpicTasks(tasks []*models.Task, completedCount int, targets completionTargets) ([]string, int) {
 	affected := []string{}
 	newCompleted := completedCount
 	for _, task := range tasks {
-		if task.Status == models.TaskStatus("completed") {
+		if targets.isTaskCompleted(task.Status) {
 			continue
 		}
 		newCompleted++
@@ -236,18 +261,24 @@ func affectedEpicTasks(tasks []*models.Task, completedCount int) ([]string, int)
 
 // persistEpicCompletion completes the epic's child features/tasks and the epic
 // itself, atomically when aggregate coordination is wired.
-func (s *EpicService) persistEpicCompletion(ctx context.Context, epic *models.Epic, features []*models.Feature, epicKey string, hasAffectedTasks bool) error {
+func (s *EpicService) persistEpicCompletion(ctx context.Context, epic *models.Epic, features []*models.Feature, epicKey string, hasAffectedTasks bool, targets completionTargets) error {
 	if s.aggregateCoordinator != nil {
-		return s.completeEpicWithAggregateTx(ctx, epic, features)
+		return s.completeEpicWithAggregateTx(ctx, epic, features, targets)
 	}
 	if hasAffectedTasks || len(features) > 0 {
-		if err := s.repo.CascadeStatusToFeaturesAndTasks(ctx, epic.ID, models.FeatureStatusCompleted, models.TaskStatus("completed")); err != nil {
+		var err error
+		if completer, ok := s.repo.(epicFeaturesAndTasksCompleter); ok {
+			err = completer.CompleteFeaturesAndTasks(ctx, epic.ID, targets.featureStatus, targets.taskStatus, targets.completedTaskStatuses)
+		} else {
+			err = s.repo.CascadeStatusToFeaturesAndTasks(ctx, epic.ID, targets.featureStatus, targets.taskStatus)
+		}
+		if err != nil {
 			return fmt.Errorf("failed to complete child features and tasks for epic %s: %w", epicKey, err)
 		}
 	}
 
 	// Mark epic as completed
-	epic.Status = models.EpicStatusCompleted
+	epic.Status = targets.epicStatus
 	if err := s.repo.Update(ctx, epic); err != nil {
 		return fmt.Errorf("failed to complete epic %s: %w", epicKey, err)
 	}
