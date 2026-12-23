@@ -240,7 +240,7 @@ func reportUnknownOutcome(info *services.NextStatusInfo, outcome string) error {
 	} else {
 		cli.Error(fmt.Sprintf("Unknown outcome '%s' for status '%s'. Valid outcomes: %s", outcome, info.CurrentStatus, strings.Join(sortedOutcomeKeys(info.Outcomes), ", ")))
 	}
-	return fmt.Errorf("unknown outcome %q", outcome)
+	return cli.NewSilentExitError(1, fmt.Errorf("unknown outcome %q", outcome))
 }
 
 // advanceRoute is the chosen transition of one `status advance`.

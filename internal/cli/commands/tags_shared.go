@@ -90,6 +90,10 @@ func handleEntityServiceError(
 	if errors.As(err, &exitErr) {
 		return err
 	}
+	var fieldErr *cli.FieldNotFoundError
+	if errors.As(err, &fieldErr) {
+		return err
+	}
 
 	var unregistered *services.UnregisteredTagError
 	if errors.As(err, &unregistered) {

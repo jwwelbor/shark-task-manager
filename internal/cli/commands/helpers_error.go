@@ -126,6 +126,10 @@ func classifyError(err error, entityType, key string, allowLeafTextNotFound bool
 	if errors.As(err, &exitErr) {
 		return err
 	}
+	var fieldErr *cli.FieldNotFoundError
+	if errors.As(err, &fieldErr) {
+		return err
+	}
 	if isSystemOrTimeoutError(err) {
 		cli.Error(fmt.Sprintf("Error: %v", err))
 		return cli.NewSilentExitError(2, err)

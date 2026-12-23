@@ -109,6 +109,18 @@ func TestTC_I02_ValidateAndPreflightExitPropagation(t *testing.T) {
 	out, _, code := runIsolatedShark(t, binary, proj.dir, "admin", "validate", "--db", proj.db)
 	require.Equal(t, 1, code, "validate output: %s", out)
 
+	valJSONOut, valJSONErr, code := runIsolatedShark(t, binary, proj.dir, "admin", "validate", "--json", "--db", proj.db)
+	require.Equal(t, 1, code, "stdout=%s stderr=%s", valJSONOut, valJSONErr)
+	var valParsed map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(valJSONOut), &valParsed), "expected single JSON report, got: %s", valJSONOut)
+
+	valBadDir := t.TempDir()
+	valBadOut, valBadErr, code := runIsolatedShark(t, binary, proj.dir, "admin", "validate", "--json", "--db", valBadDir)
+	require.Equal(t, 2, code, "stdout=%s stderr=%s", valBadOut, valBadErr)
+	var valBadParsed map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(valBadOut), &valBadParsed), "expected single JSON error object, got: %s", valBadOut)
+	require.Equal(t, true, valBadParsed["error"])
+
 	stdout, _, code := runIsolatedShark(t, binary, proj.dir, "admin", "workflow", "validate-actions", "--level=bogus", "--json")
 	require.Equal(t, 1, code)
 	var parsed map[string]interface{}

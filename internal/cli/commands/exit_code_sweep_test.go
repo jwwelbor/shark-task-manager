@@ -425,3 +425,25 @@ func TestRenderIncompleteEpicCompletion_IncludesFeatureBreakdown(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(jsonOut), &parsed))
 	require.Equal(t, true, parsed["requires_force"])
 }
+
+func TestExitCodeSweep_CLIErrorReturnsSilent(t *testing.T) {
+	// Guard Q2: cli.Error calls in claim.go, status_advance.go, and
+	// status_shared.go must not be followed by a non-silent error return.
+	for _, fname := range []string{"claim.go", "status_advance.go", "status_shared.go"} {
+		raw, err := os.ReadFile(fname)
+		require.NoError(t, err)
+		lines := strings.Split(string(raw), "\n")
+		for i, line := range lines {
+			if !strings.Contains(line, "cli.Error(") {
+				continue
+			}
+			for j := i + 1; j < len(lines) && j <= i+12; j++ {
+				trimmed := strings.TrimSpace(lines[j])
+				if strings.HasPrefix(trimmed, "return ") {
+					require.Contains(t, trimmed, "NewSilentExitError", "%s:%d returns unsilenced error after cli.Error: %s", fname, j+1, trimmed)
+					break
+				}
+			}
+		}
+	}
+}

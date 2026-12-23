@@ -30,17 +30,13 @@ Examples:
 	RunE: runValidate,
 }
 
-var (
-	validateJSON    bool
-	validateVerbose bool
-)
+var validateVerbose bool
 
 func init() {
 	// Register validate command with root
 	adminCmd.AddCommand(validateCmd)
 
-	// Add flags
-	validateCmd.Flags().BoolVar(&validateJSON, "json", false, "Output results as JSON")
+	// Add flags (--json is inherited from the global persistent flag)
 	validateCmd.Flags().BoolVar(&validateVerbose, "verbose", false, "Show detailed validation information")
 }
 
@@ -64,7 +60,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	}
 
 	// Step 3: Format output
-	if validateJSON {
+	if cli.GlobalConfig.JSON {
 		if err := result.FormatJSON(os.Stdout); err != nil {
 			return fmt.Errorf("failed to format JSON output: %w", err)
 		}
@@ -74,9 +70,9 @@ func runValidate(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Exit with appropriate code
+	// Exit with appropriate code (silent: report was already written above)
 	if !result.IsSuccess() {
-		return fmt.Errorf("validation found %d issue(s)", result.Summary.TotalIssues)
+		return cli.NewSilentExitError(1, fmt.Errorf("validation found %d issue(s)", result.Summary.TotalIssues))
 	}
 
 	return nil

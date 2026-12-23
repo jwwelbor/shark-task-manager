@@ -141,7 +141,7 @@ func runClaim(cmd *cobra.Command, args []string) error {
 	entityType := DetectEntityType(key)
 	if entityType == "" {
 		cli.Error(fmt.Sprintf("Could not detect entity type from key %q", key))
-		return fmt.Errorf("unknown key format: %s", key)
+		return cli.NewSilentExitError(1, fmt.Errorf("unknown key format: %s", key))
 	}
 	by, _ := cmd.Flags().GetString("by")
 	session, _ := cmd.Flags().GetString("session")
@@ -171,7 +171,7 @@ func runClaim(cmd *cobra.Command, args []string) error {
 	})
 	if err != nil {
 		cli.Error(err.Error())
-		return err
+		return cli.NewSilentExitError(1, err)
 	}
 
 	if cli.GlobalConfig.JSON {
@@ -204,7 +204,7 @@ func runUnclaim(cmd *cobra.Command, args []string) error {
 	released, err := svc.Release(ctx, entityType, key, session, outcome, force)
 	if err != nil {
 		cli.Error(err.Error())
-		return err
+		return cli.NewSilentExitError(1, err)
 	}
 
 	if cli.GlobalConfig.JSON {
@@ -239,7 +239,7 @@ func runHeartbeat(cmd *cobra.Command, args []string) error {
 	session, _ := cmd.Flags().GetString("session")
 	if strings.TrimSpace(session) == "" {
 		cli.Error("--session is required for heartbeat")
-		return fmt.Errorf("missing --session")
+		return cli.NewSilentExitError(1, fmt.Errorf("missing --session"))
 	}
 	note, _ := cmd.Flags().GetString("note")
 	var progress *float64
@@ -247,7 +247,7 @@ func runHeartbeat(cmd *cobra.Command, args []string) error {
 		p, _ := cmd.Flags().GetFloat64("progress")
 		if p < 0.0 || p > 1.0 {
 			cli.Error("--progress must be between 0.0 and 1.0")
-			return fmt.Errorf("progress out of range: %v", p)
+			return cli.NewSilentExitError(1, fmt.Errorf("progress out of range: %v", p))
 		}
 		progress = &p
 	}
@@ -255,7 +255,7 @@ func runHeartbeat(cmd *cobra.Command, args []string) error {
 	svc := getClaimService()
 	if err := svc.Heartbeat(ctx, entityType, key, session, progress, note); err != nil {
 		cli.Error(err.Error())
-		return err
+		return cli.NewSilentExitError(1, err)
 	}
 	cli.Success(fmt.Sprintf("Renewed lease on %s %s", entityType, key))
 	return nil

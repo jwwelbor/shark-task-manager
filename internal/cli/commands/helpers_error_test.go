@@ -140,3 +140,24 @@ func TestEmitNotFoundError_TechDebtUsesTDCommand(t *testing.T) {
 	require.NotContains(t, errOut+stdOut, "tech_debt")
 	require.NotContains(t, errOut+stdOut, "Tech_debt")
 }
+
+func TestClassifyError_PassesThroughFieldNotFoundError(t *testing.T) {
+	origJSON, origNoColor := cli.GlobalConfig.JSON, cli.GlobalConfig.NoColor
+	t.Cleanup(func() {
+		cli.GlobalConfig.JSON = origJSON
+		cli.GlobalConfig.NoColor = origNoColor
+	})
+	cli.GlobalConfig.JSON, cli.GlobalConfig.NoColor = true, true
+
+	fieldErr := &cli.FieldNotFoundError{Field: "nonexistent"}
+	var gotClassify, gotHandle, gotEntity error
+	out := captureFD(t, &os.Stdout, func() {
+		gotClassify = classifyCommandError(fieldErr, "feature", "E01-F01")
+		gotHandle = handleServiceError(fieldErr, "feature", "E01-F01")
+		gotEntity = handleEntityServiceError(nil, nil, fieldErr, "feature", "E01-F01")
+	})
+	require.Same(t, fieldErr, gotClassify)
+	require.Same(t, fieldErr, gotHandle)
+	require.Same(t, fieldErr, gotEntity)
+	require.Empty(t, out)
+}

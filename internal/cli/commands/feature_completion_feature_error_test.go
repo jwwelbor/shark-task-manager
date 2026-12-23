@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
@@ -39,6 +40,16 @@ func TestFeatureCompleteKeepsFeatureAggregationErrorProjection(t *testing.T) {
 
 func assertB115AggregationProjection(t *testing.T, stage string, jsonMode bool) {
 	t.Helper()
+	// Run inside an isolated temp project configured for Turso so
+	// prepareFeatureCompletionBackup skips local file backup and never depends
+	// on (or copies) a repository-root shark-tasks.db (Q4).
+	tmpDir := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(tmpDir, ".sharkconfig.json"),
+		[]byte(`{"database":{"backend":"turso","url":"libsql://fixture.invalid"}}`),
+		0o600,
+	))
+	t.Chdir(tmpDir)
 	cli.GlobalConfig.JSON, cli.GlobalConfig.NoColor = jsonMode, true
 	calls := 0
 	featureCompletionCall = func(context.Context, string, bool) (*services.FeatureCompleteResult, error) {
