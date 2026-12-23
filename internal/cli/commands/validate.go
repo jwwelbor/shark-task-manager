@@ -48,7 +48,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if validateVerbose {
+	if validateVerbose && !cli.GlobalConfig.JSON {
 		cli.Info("Starting validation...")
 	}
 

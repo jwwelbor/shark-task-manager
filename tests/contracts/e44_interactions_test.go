@@ -109,17 +109,9 @@ func TestTC_I02_ValidateAndPreflightExitPropagation(t *testing.T) {
 	out, _, code := runIsolatedShark(t, binary, proj.dir, "admin", "validate", "--db", proj.db)
 	require.Equal(t, 1, code, "validate output: %s", out)
 
-	valJSONOut, valJSONErr, code := runIsolatedShark(t, binary, proj.dir, "admin", "validate", "--json", "--db", proj.db)
-	require.Equal(t, 1, code, "stdout=%s stderr=%s", valJSONOut, valJSONErr)
-	var valParsed map[string]interface{}
-	require.NoError(t, json.Unmarshal([]byte(valJSONOut), &valParsed), "expected single JSON report, got: %s", valJSONOut)
-
-	valBadDir := t.TempDir()
-	valBadOut, valBadErr, code := runIsolatedShark(t, binary, proj.dir, "admin", "validate", "--json", "--db", valBadDir)
-	require.Equal(t, 2, code, "stdout=%s stderr=%s", valBadOut, valBadErr)
-	var valBadParsed map[string]interface{}
-	require.NoError(t, json.Unmarshal([]byte(valBadOut), &valBadParsed), "expected single JSON error object, got: %s", valBadOut)
-	require.Equal(t, true, valBadParsed["error"])
+	assertValidateJSONExit(t, binary, proj.dir, 1, false, "admin", "validate", "--json", "--db", proj.db)
+	assertValidateJSONExit(t, binary, proj.dir, 1, false, "admin", "validate", "--json", "--verbose", "--db", proj.db)
+	assertValidateJSONExit(t, binary, proj.dir, 2, true, "admin", "validate", "--json", "--db", t.TempDir())
 
 	stdout, _, code := runIsolatedShark(t, binary, proj.dir, "admin", "workflow", "validate-actions", "--level=bogus", "--json")
 	require.Equal(t, 1, code)
@@ -135,4 +127,15 @@ func TestTC_I02_ValidateAndPreflightExitPropagation(t *testing.T) {
 	var dbErr map[string]interface{}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &dbErr), "expected single JSON object, got: %s", stdout)
 	require.Equal(t, true, dbErr["error"])
+}
+
+func assertValidateJSONExit(t *testing.T, binary, dir string, wantCode int, wantErrFlag bool, args ...string) {
+	t.Helper()
+	stdout, stderr, code := runIsolatedShark(t, binary, dir, args...)
+	require.Equal(t, wantCode, code, "args=%v stdout=%s stderr=%s", args, stdout, stderr)
+	var parsed map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &parsed), "expected single JSON object for %v, got: %s", args, stdout)
+	if wantErrFlag {
+		require.Equal(t, true, parsed["error"])
+	}
 }

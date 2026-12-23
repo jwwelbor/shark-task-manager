@@ -89,7 +89,7 @@ func writeFeatureFile(content []byte, featureFilePath, projectRoot string) (bool
 		Content:        content,
 		ProjectRoot:    projectRoot,
 		FilePath:       featureFilePath,
-		Verbose:        cli.GlobalConfig.Verbose,
+		Verbose:        cli.GlobalConfig.Verbose && !cli.GlobalConfig.JSON,
 		EntityType:     "feature",
 		UseAtomicWrite: false,
 		Logger:         func(message string) { cli.Info(message) },

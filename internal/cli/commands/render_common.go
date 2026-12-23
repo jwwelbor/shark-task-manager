@@ -106,7 +106,7 @@ func renderHeader(entityType, key string) {
 //
 // Mappings:
 //   - "bug"    -> "Bug"
-//   - "change" -> "Change Card" (space, not hyphen per ADR-F06-003)
+//   - "change", "change_card" -> "Change Card" (space, not hyphen per ADR-F06-003)
 //   - others   -> capitalize first letter (e.g., "epic" -> "Epic")
 //
 // This produces headers like "Bug: B001", "Change Card: CC-001",

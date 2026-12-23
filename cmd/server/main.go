@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -61,6 +62,7 @@ func main() {
 	defer stop()
 
 	if err := viewerserver.StartServer(ctx, viewerserver.Options{Addr: serverAddr(), ProjectRoot: root}); err != nil {
+		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 		slog.Error("Server stopped with error", "error", err)
 		os.Exit(1)
 	}

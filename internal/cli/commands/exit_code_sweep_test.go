@@ -330,6 +330,7 @@ func assertOuterSpecialExitCodes(t *testing.T) {
 
 	t.Run("feature_list_unregistered_tag_exit_3", func(t *testing.T) {
 		cli.GlobalConfig.JSON = false
+		withTagServiceFactory(t, func() tagServiceIface { return &mockTagService{} })
 		featureSvcOverride = &stubFeatureCmdSvc{listErr: &services.UnregisteredTagError{Name: "bogus"}}
 		cmd := newFeatureCmdWithFlags(false)
 		require.NoError(t, cmd.Flags().Set("tag", "bogus"))

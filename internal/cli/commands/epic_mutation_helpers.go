@@ -187,7 +187,7 @@ func writeEpicMarkdownFile(epicKey, epicTitle, actualFilePath, projectRoot, body
 	}
 	result, err := fileops.NewEntityFileWriter().WriteEntityFile(fileops.WriteOptions{
 		Content: rendered, ProjectRoot: projectRoot, FilePath: actualFilePath,
-		Verbose: cli.GlobalConfig.Verbose, EntityType: "epic", UseAtomicWrite: false,
+		Verbose: cli.GlobalConfig.Verbose && !cli.GlobalConfig.JSON, EntityType: "epic", UseAtomicWrite: false,
 		Logger: func(message string) { cli.Info(message) },
 	})
 	if err != nil {
@@ -236,7 +236,7 @@ func backupBeforeForceCompleteEpic(force bool) error {
 		return silentCLIError(2, fmt.Sprintf("Error: failed to get database path for backup: %v", backupErr), backupErr)
 	}
 	if !canBackup {
-		if cli.GlobalConfig.Verbose {
+		if cli.GlobalConfig.Verbose && !cli.GlobalConfig.JSON {
 			cli.Info("Using cloud database - backup handled by provider")
 		}
 		return nil
@@ -294,7 +294,7 @@ func backupBeforeEpicDelete() error {
 		return silentCLIError(2, fmt.Sprintf("Error: failed to get database path for backup: %v", err), err)
 	}
 	if !canBackup {
-		if cli.GlobalConfig.Verbose {
+		if cli.GlobalConfig.Verbose && !cli.GlobalConfig.JSON {
 			cli.Info("Using cloud database - backup handled by provider")
 		}
 		return nil

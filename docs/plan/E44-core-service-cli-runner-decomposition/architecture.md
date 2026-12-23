@@ -106,8 +106,8 @@ flowchart TB
   - Precedence in `cmd/shark/main.go` `handleExecuteError` / `extractExitCode`:
     - `err == nil` → exit `0`.
     - `errors.As(err, &fieldErr)` (`*cli.FieldNotFoundError`) → exit `4`.
-    - `errors.As(err, &exitErr)` (`*cli.ExitError`) → exit `exitErr.Code` (suppress duplicate stderr line when `Silent == true`; preserve `--json` stdout purity via `cli.ErrorJSON`).
     - `repoerr.IsDatabaseFailure(err)` or `errors.Is(err, context.DeadlineExceeded)` or `errors.Is(err, context.Canceled)` → exit `2`.
+    - `errors.As(err, &exitErr)` (`*cli.ExitError`) → exit `exitErr.Code` (suppress duplicate stderr line when `Silent == true`; preserve `--json` stdout purity via `cli.ErrorJSON`).
     - Legacy `"exit code <N>: ..."` prefix → parsed `<N>` (kept for compatibility until all callers migrate).
     - Default fallback → exit `1`.
 - **Pre-init timeout & unconditional not-found sweep:**
