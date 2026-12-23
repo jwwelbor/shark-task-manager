@@ -245,6 +245,7 @@ func (d *wireDeps) wireViewer(c *ServiceContainer) {
 	sprintRepo := sprintrepo.NewSprintRepository(d.db)
 	sprintAnalyticsRepo := sprintrepo.NewSprintAnalyticsRepository(d.db)
 	sprintSvc := services.NewSprintService(sprintRepo, d.workflowSvc, sprintRepo, sprintRepo, nil, d.db)
+	sprintSvc.SetExternalTaskLookupRepo(d.taskRepo)
 	sprintAnalyticsSvc := services.NewSprintAnalyticsService(&sprintAnalyticsAdapter{repo: sprintAnalyticsRepo}, sprintRepo)
 	sprintAnalyticsSvc.SetWorkflow(d.workflowSvc)
 

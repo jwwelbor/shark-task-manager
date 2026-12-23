@@ -228,6 +228,7 @@ func GetSprintService() *services.SprintService {
 	sprintRepo := repository.NewSprintRepository(db)
 	workflowSvc := GetWorkflowService()
 	svc := services.NewSprintService(sprintRepo, workflowSvc, sprintRepo, sprintRepo, cfg, db)
+	svc.SetExternalTaskLookupRepo(repository.NewTaskRepository(db))
 	// B059: wire generic status-transition dispatch for `shark next`/`shark status set|advance`.
 	svc.EnableWorkflowDispatch(GetEntityService(), services.NewSprintRepositoryAdapter(sprintRepo))
 	// B044: wire claim-awareness so GetNextTask never returns an actively-claimed item.
