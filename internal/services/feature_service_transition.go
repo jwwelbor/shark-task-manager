@@ -103,7 +103,7 @@ func (s *FeatureService) maintainFeatureAggregatesTx(ctx context.Context, tx *sq
 func (s *FeatureService) refreshFeatureEpicAggregateTx(ctx context.Context, tx *sql.Tx, epicID int64, featureKey string, result *TransitionResult) error {
 	triggerKind := "transition"
 	featureWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature)
-	if featureWf.IsTerminalStatus(result.FromStatus) && !featureWf.IsTerminalStatus(result.ToStatus) {
+	if isWorkflowTerminalRegression(featureWf, result.FromStatus, result.ToStatus) {
 		triggerKind = "regression"
 	}
 	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, epicID, cascadeTrigger{

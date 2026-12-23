@@ -73,7 +73,7 @@ func deriveFeatureProgressStatus(feature *models.Feature, progressInfo *FeatureP
 }
 
 func deriveCompletedFeatureStatus(feature *models.Feature, featureWorkflow *workflow.Service, isCompletion bool) models.FeatureStatus {
-	if featureWorkflow.IsTerminalStatus(string(feature.Status)) && !isCompletion {
+	if isWorkflowTerminalNormalized(featureWorkflow, string(feature.Status)) && !isCompletion {
 		return feature.Status
 	}
 	if !featureWorkflow.HasOrchestratorAction(string(feature.Status), config.ActionCascade) {

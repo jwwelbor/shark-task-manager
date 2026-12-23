@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 )
 
 // EntityHistoryTxRecorder writes history rows inside a caller-owned transaction.
@@ -43,4 +44,12 @@ func buildAutoReopenNotes(trigger cascadeTrigger, fallbackKind string) string {
 		return base + " [fallback: " + fallbackKind + "]"
 	}
 	return base
+}
+
+func isWorkflowTerminalNormalized(wf *workflow.Service, status string) bool {
+	return wf != nil && wf.IsTerminalStatus(wf.NormalizeStatus(status))
+}
+
+func isWorkflowTerminalRegression(wf *workflow.Service, fromStatus, toStatus string) bool {
+	return wf != nil && isWorkflowTerminalNormalized(wf, fromStatus) && !isWorkflowTerminalNormalized(wf, toStatus)
 }

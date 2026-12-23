@@ -124,16 +124,16 @@ func taskMatchesFilters(task *models.Task, filters TaskFilters, taskWf *workflow
 	return taskMatchesTextAndPriority(task, filters)
 }
 
-func isTaskBlockedForFilter(status string, taskWf *workflow.Service) bool {
-	if taskWf.IsBlockedStatus(status) {
+func isBlockedStatusWithLegacyFallback(wfSvc *workflow.Service, status string) bool {
+	if wfSvc.IsBlockedStatus(status) {
 		return true
 	}
-	return len(taskWf.GetStatusesByPhase("blocked")) == 0 &&
-		strings.EqualFold(taskWf.NormalizeStatus(status), "blocked")
+	return len(wfSvc.GetStatusesByPhase("blocked")) == 0 &&
+		strings.EqualFold(wfSvc.NormalizeStatus(status), "blocked")
 }
 
 func taskMatchesWorkflowFilters(status models.TaskStatus, filters TaskFilters, taskWf *workflow.Service, completedStatus string) bool {
-	if filters.Blocked && !isTaskBlockedForFilter(string(status), taskWf) {
+	if filters.Blocked && !isBlockedStatusWithLegacyFallback(taskWf, string(status)) {
 		return false
 	}
 	if !filters.ShowAll && filters.Status == "" && completedStatus != "" &&

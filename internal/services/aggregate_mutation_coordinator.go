@@ -101,8 +101,8 @@ func (c *AggregateMutationCoordinator) loadAndDeriveFeature(ctx context.Context,
 
 func (c *AggregateMutationCoordinator) applyFeatureReopenIfNeeded(ctx context.Context, tx *sql.Tx, feature *models.Feature, status models.FeatureStatus, trigger cascadeTrigger) (models.FeatureStatus, bool, string, error) {
 	featureWorkflow := c.workflowSvc.ForLevel(workflow.LevelFeature)
-	isReopen := featureWorkflow.IsTerminalStatus(featureWorkflow.NormalizeStatus(string(feature.Status))) &&
-		(triggerReopensAncestors(trigger) || !featureWorkflow.IsTerminalStatus(featureWorkflow.NormalizeStatus(string(status))))
+	isReopen := isWorkflowTerminalNormalized(featureWorkflow, string(feature.Status)) &&
+		(triggerReopensAncestors(trigger) || !isWorkflowTerminalNormalized(featureWorkflow, string(status)))
 	if !isReopen {
 		return status, false, "", nil
 	}
@@ -176,7 +176,7 @@ func (c *AggregateMutationCoordinator) resolveEpicNextStatus(ctx context.Context
 	// feature breakdown contains a non-terminal child. deriveEpicStatusFromFeatures
 	// intentionally preserves a terminal epic status, so its result cannot be
 	// used to distinguish a completed child import from a real regression.
-	isReopen := epicWorkflow.IsTerminalStatus(epicWorkflow.NormalizeStatus(string(epic.Status))) &&
+	isReopen := isWorkflowTerminalNormalized(epicWorkflow, string(epic.Status)) &&
 		hasNonTerminalFeature(breakdown, c.workflowSvc) &&
 		triggerReopensAncestors(trigger)
 	if !isReopen {
@@ -192,7 +192,7 @@ func (c *AggregateMutationCoordinator) resolveEpicNextStatus(ctx context.Context
 func hasNonTerminalFeature(breakdown map[models.FeatureStatus]int, workflowSvc *workflow.Service) bool {
 	featureWorkflow := workflowSvc.ForLevel(workflow.LevelFeature)
 	for status, count := range breakdown {
-		if count > 0 && !featureWorkflow.IsTerminalStatus(featureWorkflow.NormalizeStatus(string(status))) {
+		if count > 0 && !isWorkflowTerminalNormalized(featureWorkflow, string(status)) {
 			return true
 		}
 	}
@@ -205,7 +205,11 @@ func (c *AggregateMutationCoordinator) resolveEpicReopenTargetTx(ctx context.Con
 }
 
 func (c *AggregateMutationCoordinator) resolveReopenTargetTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityID int64, levelWf levelWorkflow) (string, string, error) {
-	if terminalSet := levelWf.GetTerminalStatuses(); len(terminalSet) > 0 {
+	terminalSet := levelWf.GetTerminalStatuses()
+	if wfSvc, ok := levelWf.(*workflow.Service); ok {
+		terminalSet = workflowTerminalStatusesWithAliases(wfSvc)
+	}
+	if len(terminalSet) > 0 {
 		status, found, err := c.repo.GetLastNonTerminalStatusTx(ctx, tx, entityType, entityID, terminalSet)
 		if err != nil {
 			return "", "", fmt.Errorf("query history: %w", err)

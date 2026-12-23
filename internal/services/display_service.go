@@ -320,7 +320,7 @@ func isSkippedHappyStatus(status string, wfSvc *workflow.Service) bool {
 }
 
 func isLegacySkippedHappyStatus(status string, wfSvc *workflow.Service) bool {
-	return (len(wfSvc.GetStatusesByPhase("blocked")) == 0 && strings.EqualFold(status, "blocked")) ||
+	return isBlockedStatusWithLegacyFallback(wfSvc, status) ||
 		(len(wfSvc.GetStatusesByPhase("paused")) == 0 && strings.EqualFold(status, "on_hold"))
 }
 

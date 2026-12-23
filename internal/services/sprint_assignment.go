@@ -80,7 +80,7 @@ func resolveEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKe
 	if spec, ok := byType[parsed.EntityType]; ok {
 		return lookupEntityID(ctx, spec.name, entityKey, parsed.Normalized, spec.fn)
 	}
-	return resolveFallbackEntityTypeAndID(ctx, repo, entityKey, parsed.EntityType)
+	return resolveFallbackEntityTypeAndID(entityKey, parsed.EntityType)
 }
 
 func lookupEntityID(ctx context.Context, entityType, rawKey, normalized string, fn func(context.Context, string) (int64, error)) (string, int64, error) {
@@ -91,11 +91,7 @@ func lookupEntityID(ctx context.Context, entityType, rawKey, normalized string, 
 	return entityType, id, nil
 }
 
-func resolveFallbackEntityTypeAndID(ctx context.Context, repo SprintRepository, entityKey string, parsedType keys.EntityType) (string, int64, error) {
-	normalized := strings.ToUpper(strings.TrimSpace(entityKey))
-	if keys.IsChangeCardKey(entityKey) {
-		return lookupEntityID(ctx, "change_card", entityKey, normalized, repo.GetChangeCardIDByKey)
-	}
+func resolveFallbackEntityTypeAndID(entityKey string, parsedType keys.EntityType) (string, int64, error) {
 	return "", 0, fmt.Errorf(
 		"unsupported entity type %q for sprint assignment: entity key %q must be a task, bug, change-card (canonical CC-###; C###/CC### aliases accepted), or tech-debt (TD-###) key",
 		parsedType, entityKey,

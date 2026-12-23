@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -289,4 +290,28 @@ func (s *BugService) ListRelatedDocumentsByKey(ctx context.Context, bugKey strin
 		return []*models.Document{}, nil
 	}
 	return s.docSvc.ListDocumentsByKey(ctx, bugKey)
+}
+
+// makeResolveActionFn returns a ResolveActionFn callback that generates
+// Bug-specific placeholders for orchestrator action resolution.
+func (s *BugService) makeResolveActionFn() ResolveActionFn {
+	return func(entity models.Entity, status string) *config.PopulatedAction {
+		bug, ok := entity.(*models.Bug)
+		if !ok {
+			return nil
+		}
+		placeholders := config.BugPlaceholders(bug)
+		// Fresh transition context: suppress RESUME CONTEXT preamble in templates.
+		// is_resume="true" is reserved for shark get (GetOrchestratorAction).
+		placeholders["is_resume"] = "false"
+		return s.entitySvc.ResolveActionForStatus(status, placeholders)
+	}
+}
+
+// GetOrchestratorAction returns the orchestrator action for the bug's current status.
+// Used by shark get — entity is already in this status, so RESUME CONTEXT preamble is shown.
+func (s *BugService) GetOrchestratorAction(bug *models.Bug) *config.PopulatedAction {
+	placeholders := config.BugPlaceholders(bug)
+	placeholders["is_resume"] = "true"
+	return s.entitySvc.ResolveActionForStatus(string(bug.Status), placeholders)
 }

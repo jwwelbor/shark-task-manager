@@ -111,7 +111,7 @@ func (c *AggregateMutationCoordinator) refreshOneDependencyFeature(ctx context.C
 	}
 	result.changed = beforeStatus != after.Status
 	wf := coordinator.workflowSvc.ForLevel(workflow.LevelFeature)
-	result.reopened = result.changed && wf.IsTerminalStatus(string(beforeStatus)) && !wf.IsTerminalStatus(string(after.Status))
+	result.reopened = result.changed && isWorkflowTerminalRegression(wf, string(beforeStatus), string(after.Status))
 	return result, nil
 }
 

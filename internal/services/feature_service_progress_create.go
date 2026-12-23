@@ -420,7 +420,7 @@ func (s *FeatureService) persistFeatureUpdateWithAggregates(ctx context.Context,
 	}
 	triggerKind := "status_update"
 	featureWf := s.entitySvc.GetWorkflowService().ForLevel(workflow.LevelFeature)
-	if featureWf.IsTerminalStatus(string(previousStatus)) && !featureWf.IsTerminalStatus(string(feature.Status)) {
+	if isWorkflowTerminalRegression(featureWf, string(previousStatus), string(feature.Status)) {
 		triggerKind = "regression"
 	}
 	if err := s.aggregateCoordinator.RefreshEpicStatus(ctx, tx, feature.EpicID, cascadeTrigger{
