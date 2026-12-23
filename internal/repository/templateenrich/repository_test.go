@@ -258,16 +258,20 @@ func TestTemplateEnrichmentRepository_MixedTimestampOrder(t *testing.T) {
 		_, _ = database.ExecContext(ctx, `DELETE FROM entity_history WHERE entity_type='task' AND entity_id=?`, taskID)
 	})
 
-	// Older RFC3339 row ('T' ASCII 84) inserted with higher id than newer space-separated row (' ' ASCII 32).
+	// Canonical reconciled id order with a same-second whole-second N-1 rollback row
+	// (18:05:05) after sub-second rows (18:05:05.100/.200/.300). Sorting by changed_at
+	// would wrongly select 'development'; sorting by id DESC selects 'blocked'.
 	mustExecEnrich(t, ctx, database, "seed mixed entity_history", `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES
-		('task', ?, 'development', 'review', '2026-12-22 23:59:59+00:00'),
-		('task', ?, 'draft', 'development', '2026-12-22T01:00:00Z')`, taskID, taskID)
+		('task', ?, NULL, 'created', '2026-12-22 18:05:05.100+00:00'),
+		('task', ?, 'created', 'development', '2026-12-22 18:05:05.200+00:00'),
+		('task', ?, 'development', 'blocked', '2026-12-22 18:05:05.300+00:00'),
+		('task', ?, 'blocked', 'completed', '2026-12-22 18:05:05')`, taskID, taskID, taskID, taskID)
 
 	data, err := repo.GetTaskEnrichment(ctx, taskID)
 	if err != nil {
 		t.Fatalf("GetTaskEnrichment() error = %v", err)
 	}
-	if data.PreviousStatus != "development" {
-		t.Fatalf("PreviousStatus = %q, want %q (normalized UTC order)", data.PreviousStatus, "development")
+	if data.PreviousStatus != "blocked" {
+		t.Fatalf("PreviousStatus = %q, want %q (reconciled id DESC order)", data.PreviousStatus, "blocked")
 	}
 }

@@ -17,7 +17,8 @@ This rule is loaded when working with database or repository files.
 - **tasks**: Atomic work items (T-E04-F06-001, etc.)
   - `file_path`: File location within project
   - `slug`: Human-readable key suffix
-- **task_history**: Audit trail of task status changes
+- **entity_history**: Polymorphic runtime audit trail of status changes across all entity types (`epic`, `feature`, `task`, `bug`, `change`, `tech_debt`, `question`)
+- **task_history**: Legacy task-only audit table retained read-only in Schema v37 for N-1 rollback compatibility and startup reconciliation
 
 ## SQLite Configuration
 

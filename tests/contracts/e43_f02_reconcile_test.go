@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/dbinit"
@@ -263,4 +264,127 @@ func TestTC_F02_020_RollbackAndRuntimeAudit(t *testing.T) {
 	} {
 		assert.Equal(t, 1, e43Count(t, sqlDB, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='task_history' AND name=?`, idx), "missing v36 index %s", idx)
 	}
+}
+
+func e43F02ResetCLIAtDir(t *testing.T, dir string) {
+	t.Helper()
+	prevCfgFile := cli.GlobalConfig.ConfigFile
+	prevDBPath := cli.GlobalConfig.DBPath
+	cli.GlobalConfig.ConfigFile = ""
+	cli.GlobalConfig.DBPath = ""
+	cli.ResetDB()
+	cli.ResetServices()
+	t.Chdir(dir)
+	t.Cleanup(func() {
+		cli.ResetDB()
+		cli.ResetServices()
+		cli.GlobalConfig.ConfigFile = prevCfgFile
+		cli.GlobalConfig.DBPath = prevDBPath
+	})
+}
+
+func assertReadersMatchCausalOrder(
+	t *testing.T,
+	ctx context.Context,
+	conn *dbconn.DB,
+	taskID int64,
+	taskKey string,
+	wantAsc []string,
+	wantPrevStatus string,
+	wantLastNonTerm string,
+) {
+	t.Helper()
+	wantDesc := make([]string, len(wantAsc))
+	for i := range wantAsc {
+		wantDesc[i] = wantAsc[len(wantAsc)-1-i]
+	}
+
+	byKey, err := cli.GetTaskServiceWithHistory().GetTaskHistory(ctx, taskKey)
+	require.NoError(t, err)
+	gotAsc := make([]string, len(byKey))
+	for i, h := range byKey {
+		gotAsc[i] = h.NewStatus
+	}
+	assert.Equal(t, wantAsc, gotAsc, "TaskService.GetTaskHistory (GetHistoryByTaskKey)")
+
+	ehRepo := ehrepo.NewEntityHistoryRepository(conn)
+	ehRows, err := ehRepo.ListByEntity(ctx, models.EntityTypeTask, taskID)
+	require.NoError(t, err)
+	gotEHDesc := make([]string, len(ehRows))
+	for i, h := range ehRows {
+		gotEHDesc[i] = h.ToStatus
+	}
+	assert.Equal(t, wantDesc, gotEHDesc, "EntityHistoryRepository.ListByEntity")
+
+	lastNonTerm, found, err := ehRepo.GetLastNonTerminalStatus(ctx, models.EntityTypeTask, taskID, []string{"completed"})
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, wantLastNonTerm, lastNonTerm, "EntityHistoryRepository.GetLastNonTerminalStatus")
+
+	enrich, err := templateenrich.NewTemplateEnrichmentRepository(conn).GetTaskEnrichment(ctx, taskID)
+	require.NoError(t, err)
+	assert.Equal(t, wantPrevStatus, enrich.PreviousStatus, "TemplateEnrichmentRepository.GetTaskEnrichment")
+}
+
+// TestE43F02_ReconciledOrderObservedByPublicReaders verifies F2: after startup
+// reconciliation permutes entity_history.id for L4 (same-second N-1 rollback)
+// and L3 (client clock-ahead creation), every single-entity public reader
+// returns the canonical causal order and previous_status.
+func TestE43F02_ReconciledOrderObservedByPublicReaders(t *testing.T) {
+	e43F02ClearDBEnv(t)
+	ctx := context.Background()
+	t.Run("L4_SameSecondRollback", func(t *testing.T) { runL4SameSecondReaderCheck(t, ctx) })
+	t.Run("L3_ClockAheadCreation", func(t *testing.T) { runL3ClockAheadReaderCheck(t, ctx) })
+}
+
+func runL4SameSecondReaderCheck(t *testing.T, ctx context.Context) {
+	t.Helper()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "shark-tasks.db")
+	sqlDB, err := db.InitImmediateDB(dbPath)
+	require.NoError(t, err)
+	_, _, taskID := e43SeedBaseHierarchy(t, sqlDB)
+	var taskKey string
+	require.NoError(t, sqlDB.QueryRow(`SELECT key FROM tasks WHERE id=?`, taskID).Scan(&taskKey))
+	_, err = sqlDB.Exec(`UPDATE tasks SET status='completed' WHERE id=?`, taskID)
+	require.NoError(t, err)
+	e43ExecID(t, sqlDB, `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES
+		('task', ?, NULL, 'created', '2026-12-22 18:05:05.100+00:00'),
+		('task', ?, 'created', 'development', '2026-12-22 18:05:05.200+00:00'),
+		('task', ?, 'development', 'blocked', '2026-12-22 18:05:05.300+00:00')`, taskID, taskID, taskID)
+	e43ExecID(t, sqlDB, `INSERT INTO task_history (task_id, old_status, new_status, timestamp) VALUES (?, 'blocked', 'completed', '2026-12-22 18:05:05')`, taskID)
+	require.NoError(t, sqlDB.Close())
+
+	reopened, err := db.InitImmediateDB(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = reopened.Close() }()
+	e43F02ResetCLIAtDir(t, dir)
+	assertReadersMatchCausalOrder(t, ctx, dbconn.NewDB(reopened), taskID, taskKey,
+		[]string{"created", "development", "blocked", "completed"}, "blocked", "blocked")
+}
+
+func runL3ClockAheadReaderCheck(t *testing.T, ctx context.Context) {
+	t.Helper()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "shark-tasks.db")
+	sqlDB, err := db.InitImmediateDB(dbPath)
+	require.NoError(t, err)
+	_, _, taskID := e43SeedBaseHierarchy(t, sqlDB)
+	var taskKey string
+	require.NoError(t, sqlDB.QueryRow(`SELECT key FROM tasks WHERE id=?`, taskID).Scan(&taskKey))
+	_, err = sqlDB.Exec(`UPDATE tasks SET status='in_progress' WHERE id=?`, taskID)
+	require.NoError(t, err)
+	e43ExecID(t, sqlDB, `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES
+		('task', ?, NULL, 'draft', '2026-12-22 21:09:23.050+00:00')`, taskID)
+	e43ExecID(t, sqlDB, `INSERT INTO task_history (task_id, old_status, new_status, timestamp) VALUES
+		(?, NULL, 'draft', '2026-12-22 21:09:23.050+00:00'),
+		(?, 'draft', 'in_progress', '2026-12-22 21:09:22')`, taskID, taskID)
+	require.NoError(t, sqlDB.Close())
+
+	reopened, err := db.InitImmediateDB(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = reopened.Close() }()
+	e43F02ResetCLIAtDir(t, dir)
+	assertReadersMatchCausalOrder(t, ctx, dbconn.NewDB(reopened), taskID, taskKey,
+		[]string{"draft", "in_progress"}, "draft", "in_progress")
 }

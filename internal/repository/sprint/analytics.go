@@ -383,7 +383,7 @@ func cycleTimeByPhaseQuery() string {
 			         AND eh3.entity_id = eh1.entity_id
 			         AND eh3.changed_ms > eh1.changed_ms
 			     )
-			WHERE eh1.from_status IS NOT NULL
+			WHERE NULLIF(eh1.from_status, '') IS NOT NULL
 		)
 		SELECT phase,
 		       AVG(days_elapsed) AS average_days

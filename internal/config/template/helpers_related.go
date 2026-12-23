@@ -282,7 +282,7 @@ func EpicPlaceholdersWithRelated(
 // All fields are optional (zero-value means "not fetched" or "not applicable").
 // This struct is constructed by the service layer and passed to *PlaceholdersWithRelated().
 type TemplateEnrichmentData struct {
-	// Previous status from task_history (tasks only in v1)
+	// Previous status from entity_history (tasks only in v1)
 	PreviousStatus string
 
 	// Parent entity titles for hierarchical context

@@ -17,7 +17,7 @@ type EntityHistoryQuerier interface {
 // It is a read-only service that queries the entity_history table.
 // History records are created by EntityService.TransitionStatus (T-E21-F08-006).
 //
-// This service exists alongside TaskHistoryService (which queries task_history).
+// This service exists alongside TaskHistoryService (which also queries entity_history for tasks).
 // TaskHistoryService is NOT modified -- see ADR-1 in the task spec.
 type EntityHistoryService struct {
 	historyRepo EntityHistoryQuerier

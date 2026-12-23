@@ -49,8 +49,8 @@ func (r *TaskHistoryRepository) Create(ctx context.Context, history *models.Task
 	}
 
 	query := `
-		INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, rejection_reason, changed_at)
-		VALUES ('task', ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_by, notes, rejection_reason, forced, changed_at)
+		VALUES ('task', ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 
 	result, err := r.db.ExecContext(ctx, query,
@@ -60,6 +60,7 @@ func (r *TaskHistoryRepository) Create(ctx context.Context, history *models.Task
 		history.Agent,
 		history.Notes,
 		history.RejectionReason,
+		history.Forced,
 		dbconn.FormatTime(ts),
 	)
 	if err != nil {
@@ -79,13 +80,14 @@ func (r *TaskHistoryRepository) Create(ctx context.Context, history *models.Task
 }
 
 // Deprecated: Use EntityHistoryRepository.ListByEntity instead.
-// ListByTask retrieves all history records for a task from entity_history.
+// ListByTask retrieves all history records for a task from entity_history in
+// canonical causal order (id DESC, matching startup reconciliation).
 func (r *TaskHistoryRepository) ListByTask(ctx context.Context, taskID int64) ([]*models.TaskHistory, error) {
 	query := `
-		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, changed_at
+		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, forced, changed_at
 		FROM entity_history
 		WHERE entity_type = 'task' AND entity_id = ?
-		ORDER BY ` + historyEpochMillisExpr("changed_at") + ` DESC, id DESC
+		ORDER BY id DESC
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, taskID)
@@ -101,7 +103,7 @@ func (r *TaskHistoryRepository) ListByTask(ctx context.Context, taskID int64) ([
 // ListRecent retrieves recent history records across all tasks from entity_history.
 func (r *TaskHistoryRepository) ListRecent(ctx context.Context, limit int) ([]*models.TaskHistory, error) {
 	query := `
-		SELECT id, entity_id, from_status, to_status, changed_by, notes, changed_at
+		SELECT id, entity_id, from_status, to_status, changed_by, notes, forced, changed_at
 		FROM entity_history
 		WHERE entity_type = 'task'
 		ORDER BY ` + historyEpochMillisExpr("changed_at") + ` DESC, id DESC
@@ -124,6 +126,7 @@ func (r *TaskHistoryRepository) ListRecent(ctx context.Context, limit int) ([]*m
 			&history.NewStatus,
 			&history.Agent,
 			&history.Notes,
+			&history.Forced,
 			&history.Timestamp,
 		)
 		if err != nil {
@@ -192,7 +195,7 @@ func buildListWithFiltersQuery(filters HistoryFilters) (string, []interface{}) {
 	}
 
 	query := `
-		SELECT DISTINCT eh.id, eh.entity_id, eh.from_status, eh.to_status, eh.changed_by, eh.notes, eh.rejection_reason, eh.changed_at
+		SELECT DISTINCT eh.id, eh.entity_id, eh.from_status, eh.to_status, eh.changed_by, eh.notes, eh.rejection_reason, eh.forced, eh.changed_at
 		FROM entity_history eh
 	`
 	if joins := appendHistoryFilterJoins(filters); len(joins) > 0 {
@@ -223,6 +226,7 @@ func scanTaskHistoryRows(rows *sql.Rows, scanErrLabel, iterErrLabel string) ([]*
 			&history.Agent,
 			&history.Notes,
 			&history.RejectionReason,
+			&history.Forced,
 			&history.Timestamp,
 		)
 		if err != nil {
@@ -252,14 +256,15 @@ func (r *TaskHistoryRepository) ListWithFilters(ctx context.Context, filters His
 }
 
 // Deprecated: Use EntityHistoryRepository.ListByEntity instead.
-// GetHistoryByTaskKey retrieves all history records for a task by its key from entity_history.
+// GetHistoryByTaskKey retrieves all history records for a task by its key from
+// entity_history in canonical causal order (id ASC, matching startup reconciliation).
 func (r *TaskHistoryRepository) GetHistoryByTaskKey(ctx context.Context, taskKey string) ([]*models.TaskHistory, error) {
 	query := `
-		SELECT eh.id, eh.entity_id, eh.from_status, eh.to_status, eh.changed_by, eh.notes, eh.rejection_reason, eh.changed_at
+		SELECT eh.id, eh.entity_id, eh.from_status, eh.to_status, eh.changed_by, eh.notes, eh.rejection_reason, eh.forced, eh.changed_at
 		FROM entity_history eh
 		INNER JOIN tasks t ON eh.entity_id = t.id
 		WHERE eh.entity_type = 'task' AND t.key = ?
-		ORDER BY ` + historyEpochMillisExpr("eh.changed_at") + ` ASC, eh.id ASC
+		ORDER BY eh.id ASC
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, taskKey)
@@ -275,7 +280,7 @@ func (r *TaskHistoryRepository) GetHistoryByTaskKey(ctx context.Context, taskKey
 // GetByID retrieves a single task history record by ID from entity_history.
 func (r *TaskHistoryRepository) GetByID(ctx context.Context, id int64) (*models.TaskHistory, error) {
 	query := `
-		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, changed_at
+		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, forced, changed_at
 		FROM entity_history
 		WHERE entity_type = 'task' AND id = ?
 	`
@@ -289,6 +294,7 @@ func (r *TaskHistoryRepository) GetByID(ctx context.Context, id int64) (*models.
 		&history.Agent,
 		&history.Notes,
 		&history.RejectionReason,
+		&history.Forced,
 		&history.Timestamp,
 	)
 	if err != nil {
@@ -299,13 +305,14 @@ func (r *TaskHistoryRepository) GetByID(ctx context.Context, id int64) (*models.
 }
 
 // Deprecated: Use EntityHistoryRepository instead.
-// GetRejectionHistoryForTask retrieves all rejection records (records with rejection_reason) for a task from entity_history.
+// GetRejectionHistoryForTask retrieves all rejection records (records with rejection_reason)
+// for a task from entity_history in canonical causal order (id DESC).
 func (r *TaskHistoryRepository) GetRejectionHistoryForTask(ctx context.Context, taskID int64) ([]*models.TaskHistory, error) {
 	query := `
-		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, changed_at
+		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, forced, changed_at
 		FROM entity_history
 		WHERE entity_type = 'task' AND entity_id = ? AND rejection_reason IS NOT NULL
-		ORDER BY ` + historyEpochMillisExpr("changed_at") + ` DESC, id DESC
+		ORDER BY id DESC
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, taskID)

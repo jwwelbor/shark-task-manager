@@ -120,49 +120,19 @@ func (s *SprintAnalyticsService) GetVelocity(ctx context.Context, n int) (*Veloc
 // GetBurndown returns burndown data for the sprint identified by sprintKey.
 // If sprintKey is empty, the current active sprint is used (AC-B-1, TC-B-01).
 //
-// The burndown is reconstructed from task_history events via
-// analyticsRepo.GetCompletionEvents (Decision 1 in spec §5). Non-task entities
-// use point-in-time current status — this limitation is documented in the DTO.
+// The burndown is reconstructed from multi-entity entity_history events
+// (task, bug, change_card mapped from 'change', tech_debt) via
+// analyticsRepo.GetCompletionEvents.
 //
 // ActualRemaining is nil for calendar days that fall after today's date
 // (AC-B-8, TC-B-12). IdealRemaining is always populated. The ideal line
 // resets piecewise whenever entities are added or removed mid-sprint
 // (AC-B-3, TC-B-06).
 func (s *SprintAnalyticsService) GetBurndown(ctx context.Context, sprintKey string) (*BurndownResult, error) {
-	// Step 1: Resolve the target sprint (AC-B-1, TC-B-01/02)
-	var sp *models.Sprint
-	var err error
-	if sprintKey == "" {
-		// No key provided → look up the active sprint
-		activeStatuses := []string{"active"}
-		if s.workflowSvc != nil {
-			activeStatuses = s.workflowSvc.ForLevel(workflow.LevelSprint).GetStatusesByPhase("execution")
-		}
-		var sprints []*models.Sprint
-		for _, activeStatus := range activeStatuses {
-			filters := &sprint.SprintListFilters{Status: sprintStatusPtr(activeStatus)}
-			listed, listErr := s.sprintRepo.List(ctx, filters)
-			if listErr != nil {
-				return nil, fmt.Errorf("failed to find active sprint: %w", listErr)
-			}
-			if len(listed) > 0 {
-				sprints = listed
-				break
-			}
-		}
-		if len(sprints) == 0 {
-			return nil, fmt.Errorf("no active sprint found")
-		}
-		sp = sprints[0]
-	} else {
-		sp, err = s.sprintRepo.GetByKey(ctx, sprintKey)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get sprint %q: %w", sprintKey, err)
-		}
+	sp, err := s.resolveBurndownSprint(ctx, sprintKey)
+	if err != nil {
+		return nil, err
 	}
-
-	// Step 2: Validate sprint status.
-	// Planning sprints have no meaningful burndown data (AC-B-2, TC-B-04).
 	if s.isPlanningSprintStatus(string(sp.Status)) {
 		return &BurndownResult{
 			SprintKey:  sp.Key,
@@ -170,21 +140,54 @@ func (s *SprintAnalyticsService) GetBurndown(ctx context.Context, sprintKey stri
 			DataPoints: []BurndownDataPoint{},
 		}, nil
 	}
-
-	// Step 3: Load all entity assignments (assigned + removed)
 	entities, err := s.analyticsRepo.GetSprintAssignedEntities(ctx, sp.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get assigned entities for sprint %q: %w", sp.Key, err)
 	}
-
-	// Step 4: Load completion events for task entities (within sprint window)
 	completionEvents, err := s.analyticsRepo.GetCompletionEvents(ctx, sp.ID, sp.StartDate, sp.EndDate)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get completion events for sprint %q: %w", sp.Key, err)
 	}
+	completedAt := s.buildCompletedAtMap(completionEvents)
+	startDay := truncateToDay(sp.StartDate)
+	initialTotal := computeSizeAtDay(entities, startDay)
+	unsizedTotal := countUnsizedAtDay(entities, startDay)
+	dataPoints := buildBurndownDataPoints(entities, completedAt, startDay, truncateToDay(sp.EndDate), truncateToDay(s.now()), initialTotal)
+	return &BurndownResult{
+		SprintKey:    sp.Key,
+		SprintName:   sp.Name,
+		TotalSize:    initialTotal,
+		UnsizedTotal: unsizedTotal,
+		DataPoints:   dataPoints,
+	}, nil
+}
 
-	// Build a map of entity completion timestamps.
-	// Key: (entityType, entityID) → earliest completion timestamp within the sprint.
+func (s *SprintAnalyticsService) resolveBurndownSprint(ctx context.Context, sprintKey string) (*models.Sprint, error) {
+	if sprintKey != "" {
+		sp, err := s.sprintRepo.GetByKey(ctx, sprintKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get sprint %q: %w", sprintKey, err)
+		}
+		return sp, nil
+	}
+	activeStatuses := []string{"active"}
+	if s.workflowSvc != nil {
+		activeStatuses = s.workflowSvc.ForLevel(workflow.LevelSprint).GetStatusesByPhase("execution")
+	}
+	for _, activeStatus := range activeStatuses {
+		filters := &sprint.SprintListFilters{Status: sprintStatusPtr(activeStatus)}
+		listed, err := s.sprintRepo.List(ctx, filters)
+		if err != nil {
+			return nil, fmt.Errorf("failed to find active sprint: %w", err)
+		}
+		if len(listed) > 0 {
+			return listed[0], nil
+		}
+	}
+	return nil, fmt.Errorf("no active sprint found")
+}
+
+func (s *SprintAnalyticsService) buildCompletedAtMap(completionEvents []AnalyticsCompletionEvent) map[burndownEntityKey]time.Time {
 	completedAt := make(map[burndownEntityKey]time.Time)
 	itemWorkflows := newSprintEntityWorkflowIndex(s.workflowSvc)
 	for _, ev := range completionEvents {
@@ -195,324 +198,56 @@ func (s *SprintAnalyticsService) GetBurndown(ctx context.Context, sprintKey stri
 			}
 		}
 	}
+	return completedAt
+}
 
-	// Step 5: Build day-by-day data points.
-	today := truncateToDay(s.now())
-	startDay := truncateToDay(sp.StartDate)
-	endDay := truncateToDay(sp.EndDate)
-
-	// Total sprint duration in days (inclusive: endDay-startDay+1)
+func buildBurndownDataPoints(
+	entities []AnalyticsAssignedEntity,
+	completedAt map[burndownEntityKey]time.Time,
+	startDay, endDay, today time.Time,
+	initialTotal int,
+) []BurndownDataPoint {
 	durationDays := int(endDay.Sub(startDay).Hours()/24) + 1
 	if durationDays < 1 {
 		durationDays = 1
 	}
-
-	// Pre-compute total sized and unsized at sprint start for initial ideal line.
-	// Initial total = Σ sizes of entities assigned at or before start_date and
-	// not removed before start_date.
-	initialTotal := computeSizeAtDay(entities, startDay)
-
-	// unsized count: count of currently-active unsized entities
-	unsizedTotal := countUnsizedAtDay(entities, startDay)
-
 	dataPoints := make([]BurndownDataPoint, 0, durationDays)
-
-	// idealCurrentSize tracks the remaining size at the start of the current
-	// ideal segment. It resets when entity adds/removes change the net total.
 	idealCurrentSize := float64(initialTotal)
 	idealSegmentStart := startDay
-
 	for dayOffset := 0; dayOffset < durationDays; dayOffset++ {
 		currentDay := startDay.AddDate(0, 0, dayOffset)
-
-		// Detect net size change: recompute total on this day and check if it
-		// changed versus yesterday (for piecewise ideal reset — AC-B-3, TC-B-06).
 		if dayOffset > 0 {
-			prevDay := startDay.AddDate(0, 0, dayOffset-1)
-			prevTotal := computeSizeAtDay(entities, prevDay)
-			currTotal := computeSizeAtDay(entities, currentDay)
-			if currTotal != prevTotal {
-				// Net size change: reset ideal segment from this day forward.
+			prevTotal := computeSizeAtDay(entities, startDay.AddDate(0, 0, dayOffset-1))
+			if currTotal := computeSizeAtDay(entities, currentDay); currTotal != prevTotal {
 				idealCurrentSize = float64(currTotal)
 				idealSegmentStart = currentDay
 			}
 		}
-
-		// Ideal remaining: linear burn from idealCurrentSize at idealSegmentStart
-		// to 0 at endDay. Formula: idealCurrentSize * (segmentDays - daysElapsed) / segmentDays
-		// which gives: day0=total, day(segmentDays-1) ≈ 0 (overridden to 0 exactly).
-		// This matches AC-B-7 example: total=42, day0=42, day1=42*13/14=39 (14-day sprint).
-		segmentDays := int(endDay.Sub(idealSegmentStart).Hours()/24) + 1
-		daysElapsed := int(currentDay.Sub(idealSegmentStart).Hours() / 24)
-		var idealRemaining float64
-		if segmentDays > 0 {
-			idealRemaining = idealCurrentSize * float64(segmentDays-daysElapsed) / float64(segmentDays)
-		}
-		// On the last day of the sprint (endDay), ideal = 0.0 exactly.
-		if currentDay.Equal(endDay) {
-			idealRemaining = 0.0
-		}
-
-		// UnsizedRemaining: count of currently-active unsized entities on this day.
-		unsizedRemaining := countUnsizedAtDay(entities, currentDay)
-
+		idealRemaining := computeIdealRemaining(idealCurrentSize, idealSegmentStart, currentDay, endDay)
 		dp := BurndownDataPoint{
 			Date:             currentDay,
 			IdealRemaining:   idealRemaining,
-			UnsizedRemaining: unsizedRemaining,
+			UnsizedRemaining: countUnsizedAtDay(entities, currentDay),
 		}
-
-		// ActualRemaining: only for today or past days (nil for future — AC-B-8, TC-B-12).
 		if !currentDay.After(today) {
-			activeSize := computeActualRemainingAtDay(entities, completedAt, currentDay)
-			f := float64(activeSize)
+			f := float64(computeActualRemainingAtDay(entities, completedAt, currentDay))
 			dp.ActualRemaining = &f
 		}
-
 		dataPoints = append(dataPoints, dp)
 	}
-
-	return &BurndownResult{
-		SprintKey:    sp.Key,
-		SprintName:   sp.Name,
-		TotalSize:    initialTotal,
-		UnsizedTotal: unsizedTotal,
-		DataPoints:   dataPoints,
-	}, nil
+	return dataPoints
 }
 
-// GetSummary returns a sprint summary report for the given sprint key.
-// When detailed is true, additional fields are populated: cycle time by phase,
-// size-band distribution, carryover entity list, mid-sprint add/remove counts.
-//
-// Spec reference: §4.4 — Summary calculation logic (5 numbered steps).
-//
-// Status validation: sprint must be in "completed" or "archived" status.
-// Any other status returns an error describing the restriction (informational;
-// the CLI layer renders this as a message rather than an error exit code — TC-S-02).
-//
-// Cycle-time graceful degradation (TC-S-06, AC-S-3): when GetCycleTimeByPhase
-// returns an empty slice, CycleTimeByPhase is set to nil (not empty slice) so
-// JSON callers can distinguish "no data" from "field not computed" (AC-S-4).
-//
-// Division-by-zero safety (TC-S-04): when planned_size=0, CompletionPctBySize
-// returns 0.0 without panicking.
-func (s *SprintAnalyticsService) GetSummary(ctx context.Context, sprintKey string, detailed bool) (*SprintSummaryResult, error) {
-	// Step 1: Load sprint.
-	sp, err := s.sprintRepo.GetByKey(ctx, sprintKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get sprint %s for summary: %w", sprintKey, err)
+func computeIdealRemaining(idealCurrentSize float64, segmentStart, currentDay, endDay time.Time) float64 {
+	if currentDay.Equal(endDay) {
+		return 0.0
 	}
-
-	// Step 2: Validate status is completed or archived (AC-S-1, TC-S-02).
-	status := string(sp.Status)
-	if !s.isTerminalSprintStatus(status) {
-		return nil, fmt.Errorf(
-			"sprint summary is available for completed or archived sprints only; sprint %s is in status %q",
-			sprintKey, status,
-		)
+	segmentDays := int(endDay.Sub(segmentStart).Hours()/24) + 1
+	daysElapsed := int(currentDay.Sub(segmentStart).Hours() / 24)
+	if segmentDays <= 0 {
+		return 0.0
 	}
-
-	// Step 3: Load all assigned entities.
-	entities, err := s.analyticsRepo.GetSprintAssignedEntities(ctx, sp.ID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get assigned entities for sprint %s: %w", sprintKey, err)
-	}
-
-	// Step 4: Compute planned Σ size and counts.
-	// "Planned" = entities assigned at or before start_date (assigned_at <= start_date).
-	// Entities added after start_date are "mid-sprint adds".
-	var (
-		plannedSize         int
-		plannedCount        int
-		unsizedPlanned      int
-		addedMidSprintCount int
-		addedMidSprintSize  int
-		removedCount        int
-		removedSize         int
-	)
-
-	for _, e := range entities {
-		isPlanned := !e.AssignedAt.After(sp.StartDate)
-		isRemoved := e.RemovedAt != nil
-
-		if isPlanned {
-			plannedCount++
-			if e.Size != nil {
-				plannedSize += *e.Size
-			} else {
-				unsizedPlanned++
-			}
-		} else {
-			// Mid-sprint add
-			addedMidSprintCount++
-			if e.Size != nil {
-				addedMidSprintSize += *e.Size
-			}
-		}
-
-		if isRemoved {
-			removedCount++
-			if e.Size != nil {
-				removedSize += *e.Size
-			}
-		}
-	}
-
-	// Step 4b: Summary completion is a current assigned-scope snapshot, not a
-	// count of transitions that happened during the sprint calendar window.
-	// This credits items that were completed before the sprint started and
-	// excludes terminal abandonment states.
-	itemWorkflows := newSprintEntityWorkflowIndex(s.workflowSvc)
-	completedSet := make(map[summaryEntityKey]bool, len(entities))
-	for _, e := range entities {
-		if itemWorkflows.isSuccessfulCompletion(e.EntityType, e.Status) {
-			completedSet[summaryEntityKey{e.EntityType, e.EntityID}] = true
-		}
-	}
-
-	// Compute completed Σ size and counts.
-	var (
-		completedSize    int
-		completedCount   int
-		unsizedCompleted int
-	)
-	for _, e := range entities {
-		if completedSet[summaryEntityKey{e.EntityType, e.EntityID}] {
-			completedCount++
-			if e.Size != nil {
-				completedSize += *e.Size
-			} else {
-				unsizedCompleted++
-			}
-		}
-	}
-
-	// Step 5: Compute trailing average velocity.
-	// Spec §4.4 step 5: call GetVelocityData(ctx, 6) to fetch up to 6 completed
-	// sprints, then exclude the current sprint from the rows and compute the
-	// average over the remaining ≤5 prior sprints. We do NOT use
-	// velocityResult.TrailingAverage because it includes the current sprint in
-	// its denominator.
-	var trailingAvgVelocity float64
-	priorRows, err := s.velocityRows(ctx, 6)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get velocity data for sprint %s summary: %w", sprintKey, err)
-	}
-	var priorTotal int
-	var priorCount int
-	for _, row := range priorRows {
-		if row.SprintKey == sp.Key {
-			continue // exclude the sprint being summarised
-		}
-		priorTotal += row.CompletedSize
-		priorCount++
-	}
-	if priorCount > 0 {
-		trailingAvgVelocity = float64(priorTotal) / float64(priorCount)
-	}
-
-	velocityThisSprint := completedSize
-	velocityDelta := float64(velocityThisSprint) - trailingAvgVelocity
-	var velocityDeltaPct float64
-	if trailingAvgVelocity != 0 {
-		velocityDeltaPct = velocityDelta / trailingAvgVelocity * 100
-	}
-
-	// CompletionPctBySize: completed_size / planned_size * 100.
-	// When planned_size = 0 → 0.0; no divide-by-zero panic (TC-S-04).
-	var completionPctBySize float64
-	if plannedSize > 0 {
-		completionPctBySize = float64(completedSize) / float64(plannedSize) * 100
-	}
-
-	result := &SprintSummaryResult{
-		SprintKey:           sp.Key,
-		SprintName:          sp.Name,
-		PlannedSize:         plannedSize,
-		CompletedSize:       completedSize,
-		CompletionPctBySize: completionPctBySize,
-		PlannedCount:        plannedCount,
-		CompletedCount:      completedCount,
-		VelocityThisSprint:  velocityThisSprint,
-		TrailingAvgVelocity: trailingAvgVelocity,
-		VelocityDelta:       velocityDelta,
-		VelocityDeltaPct:    velocityDeltaPct,
-		UnsizedPlanned:      unsizedPlanned,
-		UnsizedCompleted:    unsizedCompleted,
-		// All detailed pointer fields stay nil unless detailed=true (AC-S-4, TC-S-07).
-	}
-
-	// Step 6: Populate detailed fields when requested (TC-S-05, AC-S-3).
-	if detailed {
-		result.AddedMidSprintCount = &addedMidSprintCount
-		result.AddedMidSprintSize = &addedMidSprintSize
-		result.RemovedMidSprintCount = &removedCount
-		result.RemovedMidSprintSize = &removedSize
-
-		// Cycle-time by phase (Decision 4 in spec §5).
-		// Empty slice → nil in DTO (TC-S-06, AC-S-3).
-		phaseRows, ctErr := s.analyticsRepo.GetCycleTimeByPhase(ctx, sp.ID)
-		if ctErr == nil && len(phaseRows) > 0 {
-			phases := make([]PhaseTime, len(phaseRows))
-			for i, row := range phaseRows {
-				phases[i] = PhaseTime(row)
-			}
-			result.CycleTimeByPhase = phases
-		}
-		// else: CycleTimeByPhase stays nil (empty slice or error → nil per spec).
-
-		// Average completed size and size-band distribution.
-		sizeLabelMap := map[int]string{1: "XS", 2: "S", 3: "M", 5: "L", 8: "XL", 13: "XXL"}
-		sizeBands := map[string]int{}
-		var totalCompletedSized int
-		var completedSizedCount int
-
-		for _, e := range entities {
-			if completedSet[summaryEntityKey{e.EntityType, e.EntityID}] && e.Size != nil {
-				totalCompletedSized += *e.Size
-				completedSizedCount++
-				if label, ok := sizeLabelMap[*e.Size]; ok {
-					sizeBands[label]++
-				}
-			}
-		}
-
-		if completedSizedCount > 0 {
-			avg := float64(totalCompletedSized) / float64(completedSizedCount)
-			result.AvgCompletedSize = &avg
-		}
-
-		// Emit size bands with non-zero counts in canonical order.
-		// Result stays nil when no recognized size labels are present so that
-		// JSON serialises as null rather than [] (BUG-002 fix).
-		bandOrder := []string{"XS", "S", "M", "L", "XL", "XXL"}
-		var bands []SizeBand
-		for _, label := range bandOrder {
-			if count := sizeBands[label]; count > 0 {
-				bands = append(bands, SizeBand{Label: label, Count: count})
-			}
-		}
-		if len(bands) > 0 {
-			result.SizeBandDistribution = bands
-		}
-
-		// Carryover entities: assigned (not removed) and neither completed nor
-		// terminal abandonment (terminal items are closed and must not carry over).
-		var carryover []CarryoverEntity
-		for _, e := range entities {
-			if e.RemovedAt == nil && !completedSet[summaryEntityKey{e.EntityType, e.EntityID}] && !itemWorkflows.isTerminal(e.EntityType, e.Status) {
-				carryover = append(carryover, CarryoverEntity{
-					Key:        e.Key,
-					EntityType: e.EntityType,
-					Size:       e.Size,
-				})
-			}
-		}
-		result.CarryoverEntities = carryover
-	}
-
-	return result, nil
+	return idealCurrentSize * float64(segmentDays-daysElapsed) / float64(segmentDays)
 }
 
 // =============================================================================
@@ -522,13 +257,6 @@ func (s *SprintAnalyticsService) GetSummary(ctx context.Context, sprintKey strin
 // burndownEntityKey identifies an entity in the completion-event map used
 // during burndown reconstruction.
 type burndownEntityKey struct {
-	entityType string
-	entityID   int64
-}
-
-// summaryEntityKey identifies an entity in the completed-entity set used during
-// GetSummary calculations.
-type summaryEntityKey struct {
 	entityType string
 	entityID   int64
 }
@@ -661,11 +389,8 @@ func isActiveOnDay(e AnalyticsAssignedEntity, dayStart, dayEnd time.Time) bool {
 
 // computeActualRemainingAtDay computes the actual remaining Σ size on the
 // given calendar day. An entity is "remaining" if it has not reached a terminal
-// status as of end-of-day on that day.
-//
-// Only task entities have history events (per spec Decision 1); non-task entities
-// are treated as "completed on all days" if they appear in the completedAt map
-// (service layer applies point-in-time current status for non-task types).
+// status as of end-of-day on that day based on entity_history completion events
+// across all sprint-eligible entity types (task, bug, change_card, tech_debt).
 func computeActualRemainingAtDay(
 	entities []AnalyticsAssignedEntity,
 	completedAt map[burndownEntityKey]time.Time,

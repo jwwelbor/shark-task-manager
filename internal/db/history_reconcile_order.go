@@ -289,7 +289,10 @@ func reorderOneTaskHistory(tx *sql.Tx, taskID, prevMaxEHID int64, pairedByEH map
 		return compareEHOrderRows(sorted[i], sorted[j])
 	})
 	applyStatusChainTieBreaks(sorted)
-	return applyIDPermutation(tx, sorted, origIDs)
+	if err := applyIDPermutation(tx, sorted, origIDs); err != nil {
+		return err
+	}
+	return remapTaskRejectionNoteHistoryIDs(tx, taskID, sorted, origIDs)
 }
 
 func readCurrentTaskStatusTx(tx *sql.Tx, taskID int64) (string, bool, error) {

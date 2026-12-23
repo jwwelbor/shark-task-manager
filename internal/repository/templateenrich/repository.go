@@ -14,7 +14,7 @@ SELECT
     COALESCE(
         (SELECT from_status FROM entity_history
          WHERE entity_type = 'task' AND entity_id = t.id
-         ORDER BY CAST(round(unixepoch(replace(CAST(changed_at AS TEXT), ' +0000 UTC', 'Z'), 'subsec') * 1000.0) AS INTEGER) DESC, id DESC LIMIT 1),
+         ORDER BY id DESC LIMIT 1),
         ''
     ) AS previous_status,
     COALESCE(f.title, '') AS parent_title,

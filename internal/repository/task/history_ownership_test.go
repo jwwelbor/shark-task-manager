@@ -150,28 +150,99 @@ func TestTaskHistoryRepository_EntityHistoryIsolationAndSince_TC_F02_007(t *test
 func TestTaskHistoryRepository_MixedLayoutChronologicalOrder(t *testing.T) {
 	ctx := context.Background()
 	db, repo, historyRepo, featureID := newTaskOwnershipDB(t)
-	tk := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E77-F01-003", Title: "MixedOrder"}, FeatureID: featureID, Status: "todo", Priority: 5}
-	require.NoError(t, repo.Create(ctx, tk))
+	tk1 := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E77-F01-011", Title: "MixedOrder1"}, FeatureID: featureID, Status: "todo", Priority: 5}
+	tk2 := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E77-F01-012", Title: "MixedOrder2"}, FeatureID: featureID, Status: "todo", Priority: 5}
+	tk3 := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E77-F01-013", Title: "MixedOrder3"}, FeatureID: featureID, Status: "todo", Priority: 5}
+	require.NoError(t, repo.Create(ctx, tk1))
+	require.NoError(t, repo.Create(ctx, tk2))
+	require.NoError(t, repo.Create(ctx, tk3))
 
-	// Insert intentionally out of chronological order with RFC3339 'T' > space ' '.
+	// Cross-task queries must sort chronologically across mixed layouts (RFC3339 'T' > space ' ').
 	_, err := db.ExecContext(ctx, `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES
 		('task', ?, 'draft', 'middle', '2026-12-22 12:00:00+00:00'),
 		('task', ?, 'middle', 'latest', '2026-12-22 23:59:59+00:00'),
-		('task', ?, 'init', 'draft', '2026-12-22T01:00:00Z')`, tk.ID, tk.ID, tk.ID)
+		('task', ?, 'init', 'draft', '2026-12-22T01:00:00Z')`, tk1.ID, tk2.ID, tk3.ID)
 	require.NoError(t, err)
 
-	desc, err := historyRepo.ListByTask(ctx, tk.ID)
+	recent, err := historyRepo.ListRecent(ctx, 10)
 	require.NoError(t, err)
-	require.Len(t, desc, 3)
-	require.Equal(t, []string{"latest", "middle", "draft"}, []string{desc[0].NewStatus, desc[1].NewStatus, desc[2].NewStatus})
-
-	asc, err := historyRepo.GetHistoryByTaskKey(ctx, tk.Key)
-	require.NoError(t, err)
-	require.Equal(t, []string{"draft", "middle", "latest"}, []string{asc[0].NewStatus, asc[1].NewStatus, asc[2].NewStatus})
+	require.Len(t, recent, 3)
+	require.Equal(t, []string{"latest", "middle", "draft"}, []string{recent[0].NewStatus, recent[1].NewStatus, recent[2].NewStatus})
 
 	filtered, err := historyRepo.ListWithFilters(ctx, HistoryFilters{Limit: 10})
 	require.NoError(t, err)
 	require.Equal(t, []string{"latest", "middle", "draft"}, []string{filtered[0].NewStatus, filtered[1].NewStatus, filtered[2].NewStatus})
+}
+
+func TestTaskHistoryRepository_SingleTaskRespectsReconciledIDOrder(t *testing.T) {
+	ctx := context.Background()
+	db, repo, historyRepo, featureID := newTaskOwnershipDB(t)
+	tk := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E77-F01-014", Title: "IDOrder"}, FeatureID: featureID, Status: "completed", Priority: 5}
+	require.NoError(t, repo.Create(ctx, tk))
+
+	// Reconciled causal id order: clock-ahead creation (21:09:23.050) before DB-clock
+	// transition (21:09:22), and same-second sub-second rows before whole-second N-1 row.
+	_, err := db.ExecContext(ctx, `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES
+		('task', ?, NULL, 'created', '2026-12-22 21:09:23.050+00:00'),
+		('task', ?, 'created', 'development', '2026-12-22 21:09:22.100+00:00'),
+		('task', ?, 'development', 'blocked', '2026-12-22 21:09:22.300+00:00'),
+		('task', ?, 'blocked', 'completed', '2026-12-22 21:09:22')`, tk.ID, tk.ID, tk.ID, tk.ID)
+	require.NoError(t, err)
+
+	desc, err := historyRepo.ListByTask(ctx, tk.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"completed", "blocked", "development", "created"}, []string{
+		desc[0].NewStatus, desc[1].NewStatus, desc[2].NewStatus, desc[3].NewStatus,
+	})
+
+	asc, err := historyRepo.GetHistoryByTaskKey(ctx, tk.Key)
+	require.NoError(t, err)
+	require.Equal(t, []string{"created", "development", "blocked", "completed"}, []string{
+		asc[0].NewStatus, asc[1].NewStatus, asc[2].NewStatus, asc[3].NewStatus,
+	})
+}
+
+func TestTaskHistoryRepository_ForcedFlagRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	_, repo, historyRepo, featureID := newTaskOwnershipDB(t)
+	tk := &models.Task{BaseEntity: models.BaseEntity{Key: "T-E77-F01-005", Title: "Forced"}, FeatureID: featureID, Status: "todo", Priority: 5}
+	require.NoError(t, repo.Create(ctx, tk))
+
+	old := "ready_for_review"
+	note := "admin override"
+	h := &models.TaskHistory{
+		TaskID:    tk.ID,
+		OldStatus: &old,
+		NewStatus: "in_progress",
+		Notes:     &note,
+		Forced:    true,
+		Timestamp: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC),
+	}
+	require.NoError(t, historyRepo.Create(ctx, h))
+
+	got, err := historyRepo.GetByID(ctx, h.ID)
+	require.NoError(t, err)
+	require.True(t, got.Forced)
+
+	byTask, err := historyRepo.ListByTask(ctx, tk.ID)
+	require.NoError(t, err)
+	require.Len(t, byTask, 1)
+	require.True(t, byTask[0].Forced)
+
+	byKey, err := historyRepo.GetHistoryByTaskKey(ctx, tk.Key)
+	require.NoError(t, err)
+	require.Len(t, byKey, 1)
+	require.True(t, byKey[0].Forced)
+
+	recent, err := historyRepo.ListRecent(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, recent, 1)
+	require.True(t, recent[0].Forced)
+
+	filtered, err := historyRepo.ListWithFilters(ctx, HistoryFilters{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, filtered, 1)
+	require.True(t, filtered[0].Forced)
 }
 
 func TestTaskRepository_DirectUpdateMethodsWriteEntityHistory(t *testing.T) {

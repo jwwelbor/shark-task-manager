@@ -108,13 +108,13 @@ func (r *EntityHistoryRepository) Create(ctx context.Context, history *models.En
 }
 
 // ListByEntity retrieves all history records for a specific entity type and ID,
-// ordered by changed_at DESC (most recent first).
+// ordered by id DESC (canonical causal order, matching startup reconciliation).
 func (r *EntityHistoryRepository) ListByEntity(ctx context.Context, entityType models.EntityType, entityID int64) ([]*models.EntityHistory, error) {
 	return r.listByEntityWithExec(ctx, r.db, entityType, entityID)
 }
 
 // ListByEntityTx retrieves all history records for a specific entity type and
-// ID inside tx, ordered by changed_at DESC.
+// ID inside tx, ordered by id DESC.
 func (r *EntityHistoryRepository) ListByEntityTx(ctx context.Context, tx *sql.Tx, entityType models.EntityType, entityID int64) ([]*models.EntityHistory, error) {
 	if tx == nil {
 		return nil, fmt.Errorf("list entity history: transaction is required")
@@ -128,7 +128,7 @@ func (r *EntityHistoryRepository) listByEntityWithExec(ctx context.Context, exec
 		       changed_by, notes, forced, rejection_reason, changed_at
 		FROM entity_history
 		WHERE entity_type = ? AND entity_id = ?
-		ORDER BY changed_at DESC
+		ORDER BY id DESC
 	`
 
 	rows, err := exec.QueryContext(ctx, query, entityType, entityID)
@@ -172,7 +172,7 @@ func (r *EntityHistoryRepository) GetLastNonTerminalStatus(
 		query = `
 			SELECT to_status FROM entity_history
 			WHERE entity_type = ? AND entity_id = ?
-			ORDER BY changed_at DESC LIMIT 1
+			ORDER BY id DESC LIMIT 1
 		`
 		args = []interface{}{entityType, entityID}
 	} else {
@@ -184,7 +184,7 @@ func (r *EntityHistoryRepository) GetLastNonTerminalStatus(
 			SELECT to_status FROM entity_history
 			WHERE entity_type = ? AND entity_id = ?
 			  AND to_status NOT IN (%s)
-			ORDER BY changed_at DESC LIMIT 1
+			ORDER BY id DESC LIMIT 1
 		`, strings.Join(placeholders, ", "))
 		args = make([]interface{}, 0, 2+len(terminalStatuses))
 		args = append(args, entityType, entityID)
@@ -281,31 +281,35 @@ func (r *EntityHistoryRepository) ListRecentAcrossEntities(ctx context.Context, 
 	return scanRecentActivityRows(rows)
 }
 
+func ehEpochMillisExpr(expr string) string {
+	return "CAST(round(unixepoch(replace(CAST(" + expr + " AS TEXT), ' +0000 UTC', 'Z'), 'subsec') * 1000.0) AS INTEGER)"
+}
+
 // recentAcrossEntitiesUnionQuery joins each history row to its parent entity,
-// excluding orphaned rows. Each arm returns entity_type, key, title,
+// excluding orphaned rows. Each arm returns id, entity_type, key, title,
 // from_status, to_status and changed_at in that order.
 const recentAcrossEntitiesUnionQuery = `
-		SELECT 'epic'    AS entity_type, e.key, e.title, eh.from_status, eh.to_status, eh.changed_at
+		SELECT eh.id, 'epic'    AS entity_type, e.key, e.title, eh.from_status, eh.to_status, eh.changed_at
 		FROM entity_history eh
 		INNER JOIN epics e ON e.id = eh.entity_id AND eh.entity_type = 'epic'
 		UNION ALL
-		SELECT 'feature' AS entity_type, f.key, f.title, eh.from_status, eh.to_status, eh.changed_at
+		SELECT eh.id, 'feature' AS entity_type, f.key, f.title, eh.from_status, eh.to_status, eh.changed_at
 		FROM entity_history eh
 		INNER JOIN features f ON f.id = eh.entity_id AND eh.entity_type = 'feature'
 		UNION ALL
-		SELECT 'task'    AS entity_type, t.key, t.title, eh.from_status, eh.to_status, eh.changed_at
+		SELECT eh.id, 'task'    AS entity_type, t.key, t.title, eh.from_status, eh.to_status, eh.changed_at
 		FROM entity_history eh
 		INNER JOIN tasks t ON t.id = eh.entity_id AND eh.entity_type = 'task'
 		UNION ALL
-		SELECT 'bug'     AS entity_type, b.key, b.title, eh.from_status, eh.to_status, eh.changed_at
+		SELECT eh.id, 'bug'     AS entity_type, b.key, b.title, eh.from_status, eh.to_status, eh.changed_at
 		FROM entity_history eh
 		INNER JOIN bugs b ON b.id = eh.entity_id AND eh.entity_type = 'bug'
 		UNION ALL
-		SELECT 'change'  AS entity_type, cc.key, cc.title, eh.from_status, eh.to_status, eh.changed_at
+		SELECT eh.id, 'change'  AS entity_type, cc.key, cc.title, eh.from_status, eh.to_status, eh.changed_at
 		FROM entity_history eh
 		INNER JOIN change_cards cc ON cc.id = eh.entity_id AND eh.entity_type = 'change'
 		UNION ALL
-		SELECT 'question' AS entity_type, q.key, q.title, eh.from_status, eh.to_status, eh.changed_at
+		SELECT eh.id, 'question' AS entity_type, q.key, q.title, eh.from_status, eh.to_status, eh.changed_at
 		FROM entity_history eh
 		INNER JOIN questions q ON q.id = eh.entity_id AND eh.entity_type = 'question'
 	`
@@ -326,13 +330,11 @@ func recentAcrossEntitiesQuery(opts ListRecentAcrossEntitiesOptions) (string, []
 	}
 
 	if opts.Since != nil {
-		sb.WriteString(" AND changed_at > ?")
-		// Bind as canonical text so the comparison layout matches what Create
-		// stores (mixed layouts make SQLite's lexicographic compare unreliable).
+		sb.WriteString(" AND " + ehEpochMillisExpr("changed_at") + " > " + ehEpochMillisExpr("?"))
 		args = append(args, dbconn.FormatTime(*opts.Since))
 	}
 
-	sb.WriteString(" ORDER BY changed_at DESC LIMIT ?")
+	sb.WriteString(" ORDER BY " + ehEpochMillisExpr("changed_at") + " DESC, id DESC LIMIT ?")
 	args = append(args, opts.Limit)
 	return sb.String(), args
 }

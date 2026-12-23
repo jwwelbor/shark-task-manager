@@ -117,7 +117,7 @@ test-sqld:
 	echo "Using sqld: $$BIN"; \
 	export PATH=$$PATH:$$HOME/go/bin && \
 	$(CLEAR_DB_ENV) SHARK_SQLD_BIN="$$BIN" \
-		go test -tags=sqld -v ./internal/db -run '^TestSQLD_' -count=1
+		go test -tags=sqld -v ./internal/db ./tests/contracts -run '^TestSQLD_' -count=1
 
 # Run tests with coverage
 test-coverage:
@@ -142,8 +142,8 @@ lint:
 	@$(MAKE) lint-bench
 
 lint-sqld:
-	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=sqld ./internal/db/...
-	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=sqld --config=.golangci-limits.yml --whole-files ./internal/db/...
+	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=sqld ./internal/db/... ./tests/contracts/...
+	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=sqld --config=.golangci-limits.yml --whole-files ./internal/db/... ./tests/contracts/...
 
 lint-bench:
 	@export PATH=$$PATH:$$HOME/go/bin && golangci-lint run --build-tags=benchcontracts ./tests/contracts/...

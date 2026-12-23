@@ -84,12 +84,17 @@ func TestSQLD_TC_F02_010_AlreadyV37ReconcileSkipMigrationsFalse(t *testing.T) {
 	seedInterveningLegacyTHFixture(t, sqlDB, taskID)
 
 	// Counterfactual: before ApplySchemaAndMigrations runs, the already-v37 DB
-	// has 4 unmatched rows (skipping backfill leaves drift behind).
+	// has 4 unmatched rows and parity verification fails (skipping
+	// reconcileTaskHistoryIfNeeded leaves drift behind).
 	assert.Equal(t, int64(4), countUnmatchedTH(t, sqlDB))
 	state, missingTable, err := inspectSchemaHealth(sqlDB)
 	require.NoError(t, err)
 	assert.False(t, missingTable)
 	assert.True(t, state.unmigratedTaskHistory)
+	checkTx, err := sqlDB.Begin()
+	require.NoError(t, err)
+	require.Error(t, verifyTaskHistoryParityTx(checkTx), "without reconciliation, parity verification must fail on already-v37 sqld drift")
+	require.NoError(t, checkTx.Rollback())
 
 	// Reconcile via ApplySchemaAndMigrations (skip_migrations: false path).
 	require.NoError(t, ApplySchemaAndMigrations(sqlDB))

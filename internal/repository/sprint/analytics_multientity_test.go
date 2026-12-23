@@ -143,27 +143,28 @@ func TestGetCycleTimeByPhase_OverlappingIDs_IndependentTimelines(t *testing.T) {
 	base := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	sprintID := seedMixedEntitySprint(t, ctx, sqlDB, base, base.AddDate(0, 0, 30))
 
-	// task (id=1): create t0, dev 1d -> review 2d -> completed
+	// task (id=1): dev 1d -> review 2d -> completed (base+24h collides with bug's dev->review)
 	insertEH(t, ctx, sqlDB, "task", 1, nil, "development", dbconn.FormatTime(base.Add(-24*time.Hour)))
 	insertEH(t, ctx, sqlDB, "task", 1, strPtr("development"), "review", dbconn.FormatTime(base))
-	insertEH(t, ctx, sqlDB, "task", 1, strPtr("review"), "completed", dbconn.FormatTime(base.Add(1*24*time.Hour)))
-	insertEH(t, ctx, sqlDB, "task", 1, strPtr("completed"), "archived", dbconn.FormatTime(base.Add(3*24*time.Hour)))
+	insertEH(t, ctx, sqlDB, "task", 1, strPtr("review"), "completed", dbconn.FormatTime(base.Add(24*time.Hour)))
+	insertEH(t, ctx, sqlDB, "task", 1, strPtr("completed"), "archived", dbconn.FormatTime(base.Add(72*time.Hour)))
 
 	// bug (id=1): dev 3d -> review 4d -> completed (bare CURRENT_TIMESTAMP layout)
+	// Asymmetric collision: bug's development->review shares exact instant base+24h with task's review->completed.
 	insertEH(t, ctx, sqlDB, "bug", 1, nil, "development", base.Add(-12*time.Hour).Format("2006-01-02 15:04:05"))
-	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("development"), "review", base.Add(6*time.Hour).Format("2006-01-02 15:04:05"))
-	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("review"), "completed", base.Add(6*time.Hour+3*24*time.Hour).Format("2006-01-02 15:04:05"))
-	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("completed"), "archived", base.Add(6*time.Hour+7*24*time.Hour).Format("2006-01-02 15:04:05"))
+	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("development"), "review", base.Add(24*time.Hour).Format("2006-01-02 15:04:05"))
+	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("review"), "completed", base.Add(96*time.Hour).Format("2006-01-02 15:04:05"))
+	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("completed"), "archived", base.Add(192*time.Hour).Format("2006-01-02 15:04:05"))
 
 	// change (id=1): dev 5d -> review 6d -> completed (legacy +0000 UTC layout)
-	insertEH(t, ctx, sqlDB, "change", 1, strPtr("development"), "review", base.Add(12*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
-	insertEH(t, ctx, sqlDB, "change", 1, strPtr("review"), "completed", base.Add(12*time.Hour+5*24*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
-	insertEH(t, ctx, sqlDB, "change", 1, strPtr("completed"), "archived", base.Add(12*time.Hour+11*24*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	insertEH(t, ctx, sqlDB, "change", 1, strPtr("development"), "review", base.Add(-42*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	insertEH(t, ctx, sqlDB, "change", 1, strPtr("review"), "completed", base.Add(78*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	insertEH(t, ctx, sqlDB, "change", 1, strPtr("completed"), "archived", base.Add(222*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
 
 	// tech_debt (id=1): dev 7d -> review 8d -> completed
-	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("development"), "review", dbconn.FormatTime(base.Add(18*time.Hour)))
-	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("review"), "completed", dbconn.FormatTime(base.Add(18*time.Hour+7*24*time.Hour)))
-	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("completed"), "archived", dbconn.FormatTime(base.Add(18*time.Hour+15*24*time.Hour)))
+	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("development"), "review", dbconn.FormatTime(base.Add(-108*time.Hour)))
+	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("review"), "completed", dbconn.FormatTime(base.Add(60*time.Hour)))
+	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("completed"), "archived", dbconn.FormatTime(base.Add(252*time.Hour)))
 
 	// epic (id=1) noise row: must be excluded
 	insertEH(t, ctx, sqlDB, "epic", 1, strPtr("development"), "review", dbconn.FormatTime(base.Add(1*time.Hour)))
@@ -376,4 +377,116 @@ func TestSprintAnalytics_ReassignedItemDeduplicated(t *testing.T) {
 	require.Len(t, phases, 1)
 	assert.Equal(t, "development", phases[0].Phase)
 	assert.InDelta(t, 1.0, phases[0].AverageDays, 1e-6)
+}
+
+func TestGetCycleTimeByPhase_EmptyStringFromStatusExcluded(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, repo := openIsolatedAnalyticsDB(t)
+	base := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	sprintID := seedMixedEntitySprint(t, ctx, sqlDB, base, base.AddDate(0, 0, 14))
+
+	empty := ""
+	insertEH(t, ctx, sqlDB, "task", 1, &empty, "development", dbconn.FormatTime(base))
+	insertEH(t, ctx, sqlDB, "task", 1, strPtr("development"), "review", dbconn.FormatTime(base.Add(24*time.Hour)))
+	insertEH(t, ctx, sqlDB, "task", 1, strPtr("review"), "completed", dbconn.FormatTime(base.Add(72*time.Hour)))
+
+	phases, err := repo.GetCycleTimeByPhase(ctx, sprintID)
+	require.NoError(t, err)
+	require.Len(t, phases, 1, "legacy empty-string from_status must not emit a blank phase")
+	assert.Equal(t, "development", phases[0].Phase)
+	assert.InDelta(t, 2.0, phases[0].AverageDays, 1e-6)
+}
+
+func queryPhaseAveragesSQL(t *testing.T, ctx context.Context, sqlDB *sql.DB, query string, sprintID int64) map[string]float64 {
+	t.Helper()
+	rows, err := sqlDB.QueryContext(ctx, query, sprintID)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	out := map[string]float64{}
+	for rows.Next() {
+		var phase string
+		var avg float64
+		require.NoError(t, rows.Scan(&phase, &avg))
+		out[phase] = avg
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+func queryCompletionEntityTypesSQL(t *testing.T, ctx context.Context, sqlDB *sql.DB, query string, sprintID int64, start, end time.Time) []string {
+	t.Helper()
+	rows, err := sqlDB.QueryContext(ctx, query, sprintID, dbconn.FormatTime(start), dbconn.FormatTime(end))
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var eid int64
+		var et, toStatus, changedAt string
+		require.NoError(t, rows.Scan(&eid, &et, &toStatus, &changedAt))
+		out = append(out, et)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+// TestSprintAnalytics_AC04CounterfactualMutationsGoRed enforces the AC-04
+// counterfactual requirement: dropping entity_type from either cycle-time
+// clause or breaking completion-event type mapping/coverage must fail.
+func TestSprintAnalytics_AC04CounterfactualMutationsGoRed(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, _ := openIsolatedAnalyticsDB(t)
+	base := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	sprintID := seedMixedEntitySprint(t, ctx, sqlDB, base, base.AddDate(0, 0, 30))
+
+	insertEH(t, ctx, sqlDB, "task", 1, nil, "development", dbconn.FormatTime(base.Add(-24*time.Hour)))
+	insertEH(t, ctx, sqlDB, "task", 1, strPtr("development"), "review", dbconn.FormatTime(base))
+	insertEH(t, ctx, sqlDB, "task", 1, strPtr("review"), "completed", dbconn.FormatTime(base.Add(24*time.Hour)))
+	insertEH(t, ctx, sqlDB, "task", 1, strPtr("completed"), "archived", dbconn.FormatTime(base.Add(72*time.Hour)))
+	insertEH(t, ctx, sqlDB, "bug", 1, nil, "development", base.Add(-12*time.Hour).Format("2006-01-02 15:04:05"))
+	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("development"), "review", base.Add(24*time.Hour).Format("2006-01-02 15:04:05"))
+	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("review"), "completed", base.Add(96*time.Hour).Format("2006-01-02 15:04:05"))
+	insertEH(t, ctx, sqlDB, "bug", 1, strPtr("completed"), "archived", base.Add(192*time.Hour).Format("2006-01-02 15:04:05"))
+	insertEH(t, ctx, sqlDB, "change", 1, strPtr("development"), "review", base.Add(-42*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	insertEH(t, ctx, sqlDB, "change", 1, strPtr("review"), "completed", base.Add(78*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	insertEH(t, ctx, sqlDB, "change", 1, strPtr("completed"), "archived", base.Add(222*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("development"), "review", dbconn.FormatTime(base.Add(-108*time.Hour)))
+	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("review"), "completed", dbconn.FormatTime(base.Add(60*time.Hour)))
+	insertEH(t, ctx, sqlDB, "tech_debt", 1, strPtr("completed"), "archived", dbconn.FormatTime(base.Add(252*time.Hour)))
+
+	ctSQL := CycleTimeByPhaseSQL()
+	prodPhases := queryPhaseAveragesSQL(t, ctx, sqlDB, ctSQL, sprintID)
+	assert.InDelta(t, 4.0, prodPhases["development"], 1e-6)
+	assert.InDelta(t, 5.0, prodPhases["review"], 1e-6)
+
+	require.Contains(t, ctSQL, "ON eh2.entity_type = eh1.entity_type")
+	selfJoinMut := strings.Replace(ctSQL, "ON eh2.entity_type = eh1.entity_type", "ON 1=1", 1)
+	mutSelf := queryPhaseAveragesSQL(t, ctx, sqlDB, selfJoinMut, sprintID)
+	assert.InDelta(t, 3.4, mutSelf["development"], 1e-6, "dropping self-join entity_type must skew development mean from 4.0 to 3.4")
+
+	require.Contains(t, ctSQL, "WHERE eh3.entity_type = eh1.entity_type")
+	minSubMut := strings.Replace(ctSQL, "WHERE eh3.entity_type = eh1.entity_type", "WHERE 1=1", 1)
+	mutMin := queryPhaseAveragesSQL(t, ctx, sqlDB, minSubMut, sprintID)
+	devDelta := mutMin["development"] - 4.0
+	assert.True(t, devDelta < -1e-6 || devDelta > 1e-6, "dropping MIN subquery entity_type must alter development mean (got %v)", mutMin["development"])
+
+	assertCompletionEventCounterfactuals(t, ctx, sqlDB, sprintID, base.Add(-24*time.Hour), base.Add(15*24*time.Hour))
+}
+
+func assertCompletionEventCounterfactuals(t *testing.T, ctx context.Context, sqlDB *sql.DB, sprintID int64, start, end time.Time) {
+	t.Helper()
+	ceSQL := CompletionEventsSQL()
+	require.Contains(t, ceSQL, "SELECT eh.entity_id, si.sa_type")
+	mutEmit := strings.Replace(ceSQL, "SELECT eh.entity_id, si.sa_type", "SELECT eh.entity_id, si.eh_type", 1)
+	emitted := queryCompletionEntityTypesSQL(t, ctx, sqlDB, mutEmit, sprintID, start, end)
+	assert.Contains(t, emitted, "change")
+	assert.NotContains(t, emitted, "change_card")
+
+	const inClause = "IN ('task', 'bug', 'change_card', 'tech_debt')"
+	require.Contains(t, ceSQL, inClause)
+	for _, et := range []string{"task", "bug", "change_card", "tech_debt"} {
+		mutIn := strings.Replace(inClause, "'"+et+"'", "'__omitted__'", 1)
+		mutSQL := strings.Replace(ceSQL, inClause, mutIn, 1)
+		got := queryCompletionEntityTypesSQL(t, ctx, sqlDB, mutSQL, sprintID, start, end)
+		assert.NotContains(t, got, et, "omitting %s must drop its events", et)
+	}
 }

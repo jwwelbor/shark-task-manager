@@ -99,35 +99,39 @@ func e43F02SeedMixedSprint(t *testing.T, sqlDB *sql.DB) int64 {
 }
 
 // e43F02SeedMixedCycleTimelines seeds independent overlapping id = 1 timelines
-// with mixed timestamp layouts so exact means are:
+// with mixed timestamp layouts and an asymmetric collision between task's
+// review->completed (May 2 00:00) and bug's development->review (May 2 00:00)
+// so exact means are:
 //
 //	development: (1 + 3 + 5 + 7) / 4 = 4.0 days
 //	review:      (2 + 4 + 6 + 8) / 4 = 5.0 days
 //
-// Completion timestamps fall on May 2 (task, tech_debt) and May 3 (bug, change_card).
+// Completion timestamps fall on distinct days: May 2 (task, 5), May 3
+// (tech_debt, 8), May 4 (change_card, 2), and May 5 (bug, 3).
 func e43F02SeedMixedCycleTimelines(t *testing.T, sqlDB *sql.DB, start time.Time) {
 	t.Helper()
-	// task (id=1, size=5): NULL creation excluded; dev 1d -> review 2d -> completed (May 2).
-	e43F02InsertEH(t, sqlDB, "task", 1, nil, "development", dbconn.FormatTime(start.AddDate(0, 0, -1)))
+	// task (id=1, size=5): NULL creation excluded; dev 1d -> review 2d -> completed (May 2 00:00).
+	e43F02InsertEH(t, sqlDB, "task", 1, nil, "development", dbconn.FormatTime(start.Add(-24*time.Hour)))
 	e43F02InsertEH(t, sqlDB, "task", 1, e43F02StrPtr("development"), "review", dbconn.FormatTime(start))
-	e43F02InsertEH(t, sqlDB, "task", 1, e43F02StrPtr("review"), "completed", dbconn.FormatTime(start.AddDate(0, 0, 1)))
-	e43F02InsertEH(t, sqlDB, "task", 1, e43F02StrPtr("completed"), "archived", dbconn.FormatTime(start.AddDate(0, 0, 3)))
+	e43F02InsertEH(t, sqlDB, "task", 1, e43F02StrPtr("review"), "completed", dbconn.FormatTime(start.Add(24*time.Hour)))
+	e43F02InsertEH(t, sqlDB, "task", 1, e43F02StrPtr("completed"), "archived", dbconn.FormatTime(start.Add(72*time.Hour)))
 
-	// bug (id=1, size=3): bare CURRENT_TIMESTAMP; dev 3d -> review 4d -> completed (May 3).
-	e43F02InsertEH(t, sqlDB, "bug", 1, nil, "development", start.AddDate(0, 0, -2).Format("2006-01-02 15:04:05"))
-	e43F02InsertEH(t, sqlDB, "bug", 1, e43F02StrPtr("development"), "review", start.AddDate(0, 0, -1).Format("2006-01-02 15:04:05"))
-	e43F02InsertEH(t, sqlDB, "bug", 1, e43F02StrPtr("review"), "completed", start.AddDate(0, 0, 2).Format("2006-01-02 15:04:05"))
-	e43F02InsertEH(t, sqlDB, "bug", 1, e43F02StrPtr("completed"), "archived", start.AddDate(0, 0, 6).Format("2006-01-02 15:04:05"))
+	// bug (id=1, size=3): bare CURRENT_TIMESTAMP; dev 3d -> review 4d -> completed (May 5 00:00).
+	// Asymmetric collision: bug's development->review shares exact instant May 2 00:00 with task's review->completed.
+	e43F02InsertEH(t, sqlDB, "bug", 1, nil, "development", start.Add(-12*time.Hour).Format("2006-01-02 15:04:05"))
+	e43F02InsertEH(t, sqlDB, "bug", 1, e43F02StrPtr("development"), "review", start.Add(24*time.Hour).Format("2006-01-02 15:04:05"))
+	e43F02InsertEH(t, sqlDB, "bug", 1, e43F02StrPtr("review"), "completed", start.Add(96*time.Hour).Format("2006-01-02 15:04:05"))
+	e43F02InsertEH(t, sqlDB, "bug", 1, e43F02StrPtr("completed"), "archived", start.Add(192*time.Hour).Format("2006-01-02 15:04:05"))
 
-	// change (id=1, change_card size=2): legacy +0000 UTC; dev 5d -> review 6d -> completed (May 3).
-	e43F02InsertEH(t, sqlDB, "change", 1, e43F02StrPtr("development"), "review", start.AddDate(0, 0, -3).Format("2006-01-02 15:04:05")+" +0000 UTC")
-	e43F02InsertEH(t, sqlDB, "change", 1, e43F02StrPtr("review"), "completed", start.AddDate(0, 0, 2).Format("2006-01-02 15:04:05")+" +0000 UTC")
-	e43F02InsertEH(t, sqlDB, "change", 1, e43F02StrPtr("completed"), "archived", start.AddDate(0, 0, 8).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	// change (id=1, change_card size=2): legacy +0000 UTC; dev 5d -> review 6d -> completed (May 4 06:00).
+	e43F02InsertEH(t, sqlDB, "change", 1, e43F02StrPtr("development"), "review", start.Add(-42*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	e43F02InsertEH(t, sqlDB, "change", 1, e43F02StrPtr("review"), "completed", start.Add(78*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
+	e43F02InsertEH(t, sqlDB, "change", 1, e43F02StrPtr("completed"), "archived", start.Add(222*time.Hour).Format("2006-01-02 15:04:05")+" +0000 UTC")
 
-	// tech_debt (id=1, size=8): dbconn.FormatTime; dev 7d -> review 8d -> resolved (May 2; embedded tech-debt.yaml terminal status).
-	e43F02InsertEH(t, sqlDB, "tech_debt", 1, e43F02StrPtr("development"), "review", dbconn.FormatTime(start.AddDate(0, 0, -6)))
-	e43F02InsertEH(t, sqlDB, "tech_debt", 1, e43F02StrPtr("review"), "resolved", dbconn.FormatTime(start.AddDate(0, 0, 1)))
-	e43F02InsertEH(t, sqlDB, "tech_debt", 1, e43F02StrPtr("resolved"), "archived", dbconn.FormatTime(start.AddDate(0, 0, 9)))
+	// tech_debt (id=1, size=8): dbconn.FormatTime; dev 7d -> review 8d -> resolved (May 3 12:00; embedded tech-debt.yaml terminal status).
+	e43F02InsertEH(t, sqlDB, "tech_debt", 1, e43F02StrPtr("development"), "review", dbconn.FormatTime(start.Add(-108*time.Hour)))
+	e43F02InsertEH(t, sqlDB, "tech_debt", 1, e43F02StrPtr("review"), "resolved", dbconn.FormatTime(start.Add(60*time.Hour)))
+	e43F02InsertEH(t, sqlDB, "tech_debt", 1, e43F02StrPtr("resolved"), "archived", dbconn.FormatTime(start.Add(252*time.Hour)))
 
 	// epic (id=1) noise rows: must be excluded from both burndown and cycle time.
 	e43F02InsertEH(t, sqlDB, "epic", 1, e43F02StrPtr("development"), "review", dbconn.FormatTime(start))
@@ -172,14 +176,15 @@ func TestE43F02_X16_CompletionEventsAndBurndownCallerPaths(t *testing.T) {
 	assert.Equal(t, 18, cliBurndown.TotalSize, "epic must be excluded; 5+3+2+8=18")
 	require.Len(t, cliBurndown.DataPoints, 10)
 	// Day 0 (May 1): nothing completed -> 18.
-	// Day 1 (May 2): task (5) + tech_debt (8) completed -> 5.
-	// Day 2 (May 3): bug (3) + change_card (2) completed -> 0.
-	require.NotNil(t, cliBurndown.DataPoints[0].ActualRemaining)
-	require.NotNil(t, cliBurndown.DataPoints[1].ActualRemaining)
-	require.NotNil(t, cliBurndown.DataPoints[2].ActualRemaining)
-	assert.InDelta(t, 18.0, *cliBurndown.DataPoints[0].ActualRemaining, 1e-6)
-	assert.InDelta(t, 5.0, *cliBurndown.DataPoints[1].ActualRemaining, 1e-6)
-	assert.InDelta(t, 0.0, *cliBurndown.DataPoints[2].ActualRemaining, 1e-6)
+	// Day 1 (May 2): task (5) completed -> 13.
+	// Day 2 (May 3): tech_debt (8) resolved -> 5.
+	// Day 3 (May 4): change_card (2) completed -> 3.
+	// Day 4 (May 5): bug (3) completed -> 0.
+	wantRemaining := []float64{18.0, 13.0, 5.0, 3.0, 0.0}
+	for i, want := range wantRemaining {
+		require.NotNil(t, cliBurndown.DataPoints[i].ActualRemaining)
+		assert.InDelta(t, want, *cliBurndown.DataPoints[i].ActualRemaining, 1e-6, "cli day %d", i)
+	}
 
 	// 2. Viewer caller path (internal/viewer/server/wire.go + wire_helpers.go).
 	repoDB := repository.NewDB(sqlDB)
@@ -189,9 +194,10 @@ func TestE43F02_X16_CompletionEventsAndBurndownCallerPaths(t *testing.T) {
 	require.NotNil(t, report.Burndown)
 	assert.Equal(t, 18, report.Burndown.TotalSize)
 	require.Len(t, report.Burndown.DataPoints, 10)
-	assert.InDelta(t, 18.0, *report.Burndown.DataPoints[0].ActualRemaining, 1e-6)
-	assert.InDelta(t, 5.0, *report.Burndown.DataPoints[1].ActualRemaining, 1e-6)
-	assert.InDelta(t, 0.0, *report.Burndown.DataPoints[2].ActualRemaining, 1e-6)
+	for i, want := range wantRemaining {
+		require.NotNil(t, report.Burndown.DataPoints[i].ActualRemaining)
+		assert.InDelta(t, want, *report.Burndown.DataPoints[i].ActualRemaining, 1e-6, "viewer day %d", i)
+	}
 	assert.Equal(t, 0, e43Count(t, sqlDB, `SELECT COUNT(*) FROM task_history`))
 }
 
@@ -370,5 +376,73 @@ func TestE43F02_X16_ExplainQueryPlanCompositeIndexes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e43F02AssertExplainUsesCompositeIndex(t, sqlDB, tc)
 		})
+	}
+}
+
+func e43F02QueryPhaseMap(t *testing.T, sqlDB *sql.DB, query string, sprintID int64) map[string]float64 {
+	t.Helper()
+	rows, err := sqlDB.Query(query, sprintID)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	out := map[string]float64{}
+	for rows.Next() {
+		var phase string
+		var avg float64
+		require.NoError(t, rows.Scan(&phase, &avg))
+		out[phase] = avg
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+func e43F02QueryEventTypes(t *testing.T, sqlDB *sql.DB, query string, sprintID int64, start, end time.Time) []string {
+	t.Helper()
+	rows, err := sqlDB.Query(query, sprintID, dbconn.FormatTime(start), dbconn.FormatTime(end))
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var eid int64
+		var et, toStatus, changedAt string
+		require.NoError(t, rows.Scan(&eid, &et, &toStatus, &changedAt))
+		out = append(out, et)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+// TestE43F02_X16_CounterfactualClauseMutationsGoRed verifies AC-04 / TC-F02-014
+// counterfactual clauses directly on the mixed-entity contract fixture.
+func TestE43F02_X16_CounterfactualClauseMutationsGoRed(t *testing.T) {
+	_, sqlDB := e43F02SetupCLIProject(t)
+	sprintID := e43F02SeedMixedSprint(t, sqlDB)
+	start := time.Date(2026, 4, 25, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC)
+
+	ctSQL := sprint.CycleTimeByPhaseSQL()
+	prod := e43F02QueryPhaseMap(t, sqlDB, ctSQL, sprintID)
+	assert.InDelta(t, 4.0, prod["development"], 1e-6)
+	assert.InDelta(t, 5.0, prod["review"], 1e-6)
+
+	require.Contains(t, ctSQL, "ON eh2.entity_type = eh1.entity_type")
+	selfMut := e43F02QueryPhaseMap(t, sqlDB, strings.Replace(ctSQL, "ON eh2.entity_type = eh1.entity_type", "ON 1=1", 1), sprintID)
+	assert.InDelta(t, 3.4, selfMut["development"], 1e-6)
+
+	require.Contains(t, ctSQL, "WHERE eh3.entity_type = eh1.entity_type")
+	minMut := e43F02QueryPhaseMap(t, sqlDB, strings.Replace(ctSQL, "WHERE eh3.entity_type = eh1.entity_type", "WHERE 1=1", 1), sprintID)
+	devDelta := minMut["development"] - 4.0
+	assert.True(t, devDelta < -1e-6 || devDelta > 1e-6, "dropping MIN subquery entity_type must alter development mean (got %v)", minMut["development"])
+
+	ceSQL := sprint.CompletionEventsSQL()
+	require.Contains(t, ceSQL, "SELECT eh.entity_id, si.sa_type")
+	emitted := e43F02QueryEventTypes(t, sqlDB, strings.Replace(ceSQL, "SELECT eh.entity_id, si.sa_type", "SELECT eh.entity_id, si.eh_type", 1), sprintID, start, end)
+	assert.Contains(t, emitted, "change")
+	assert.NotContains(t, emitted, "change_card")
+
+	const inClause = "IN ('task', 'bug', 'change_card', 'tech_debt')"
+	require.Contains(t, ceSQL, inClause)
+	for _, et := range []string{"task", "bug", "change_card", "tech_debt"} {
+		mutSQL := strings.Replace(ceSQL, inClause, strings.Replace(inClause, "'"+et+"'", "'__omitted__'", 1), 1)
+		assert.NotContains(t, e43F02QueryEventTypes(t, sqlDB, mutSQL, sprintID, start, end), et)
 	}
 }
