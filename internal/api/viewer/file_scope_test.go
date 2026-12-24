@@ -145,7 +145,9 @@ func TestFileScope_PutFile(t *testing.T) {
 
 // TestFileScope_GetFile verifies TD-286 AC2 through ViewerHandler.File + real ViewerService.
 func TestFileScope_GetFile(t *testing.T) {
-	root := t.TempDir()
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	require.NoError(t, os.MkdirAll(root, 0o755))
 	h := newRealViewerHandler(t, root, nil)
 
 	cases := []struct {
@@ -189,10 +191,15 @@ func TestFileScope_GetFile(t *testing.T) {
 }
 
 func TestFileScope_MissingOutsideFolderAndDeniedSymlinks(t *testing.T) {
-	root := t.TempDir()
-	outside := t.TempDir()
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	outside := filepath.Join(base, "outside")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	writeScopeFixtureFile(t, root, "allowed.md", "# ok\n")
 	writeScopeFixtureFile(t, root, ".env", "SECRET=1\n")
 	writeScopeFixtureFile(t, outside, "ext.md", "external\n")
+	require.NoError(t, os.Symlink(filepath.Join(root, "allowed.md"), filepath.Join(root, "allowed-link.md")))
 	require.NoError(t, os.Symlink(filepath.Join(outside, "ext.md"), filepath.Join(root, "escape-link.md")))
 	require.NoError(t, os.Symlink(filepath.Join(root, ".env"), filepath.Join(root, "env-link.md")))
 
@@ -204,10 +211,41 @@ func TestFileScope_MissingOutsideFolderAndDeniedSymlinks(t *testing.T) {
 	require.Equal(t, http.StatusOK, listRec.Code)
 	var resp services.FolderFilesResponse
 	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &resp))
+	names := make([]string, 0, len(resp.Entries))
 	for _, e := range resp.Entries {
-		assert.NotEqual(t, "escape-link.md", e.Name)
-		assert.NotEqual(t, "env-link.md", e.Name)
+		names = append(names, e.Name)
 	}
+	assert.Contains(t, names, "allowed.md")
+	assert.Contains(t, names, "allowed-link.md")
+	assert.NotContains(t, names, "escape-link.md")
+	assert.NotContains(t, names, "env-link.md")
+}
+
+func TestFileScope_FolderFilesSymlinkLoopAndDanglingENOENT(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	writeScopeFixtureFile(t, root, "ok.md", "# ok\n")
+	require.NoError(t, os.Symlink(filepath.Join(root, "loop-b.md"), filepath.Join(root, "loop-a.md")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "loop-a.md"), filepath.Join(root, "loop-b.md")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "nonexistent-target.md"), filepath.Join(root, "dangling.md")))
+
+	h := newRealViewerHandler(t, root, nil)
+	listRec := getViewerFolder(h, ".")
+	require.Equal(t, http.StatusOK, listRec.Code, "body=%s", listRec.Body.String())
+	var resp services.FolderFilesResponse
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &resp))
+	names := make([]string, 0, len(resp.Entries))
+	for _, e := range resp.Entries {
+		names = append(names, e.Name)
+	}
+	assert.Contains(t, names, "ok.md")
+	assert.Contains(t, names, "dangling.md", "dangling ENOENT symlink has no target and must remain distinguishable from ELOOP")
+	assert.NotContains(t, names, "loop-a.md", "ELOOP symlink must fail closed and be omitted")
+	assert.NotContains(t, names, "loop-b.md", "ELOOP symlink must fail closed and be omitted")
+
+	loopFileRec := getViewerFile(h, "loop-a.md")
+	assert.GreaterOrEqual(t, loopFileRec.Code, http.StatusBadRequest, "ELOOP symlink read must not succeed")
 }
 
 func TestFileScope_SymlinkedRootAllowsCanonicalAbsDBPath(t *testing.T) {

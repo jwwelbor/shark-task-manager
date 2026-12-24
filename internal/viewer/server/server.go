@@ -46,9 +46,10 @@ const (
 )
 
 // viewerCSP is a defense-in-depth Content-Security-Policy for viewer.html.
-// 'unsafe-inline' remains until E45 modularizes the single-file SPA;
-// DOMPurify is the primary XSS mitigation for rendered Markdown.
-const viewerCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+// script-src 'self' blocks all inline scripts and event handlers; style-src
+// retains 'unsafe-inline' solely for vendored mermaid@10.9.8 (which creates
+// un-nonced <style> elements and SVG style= attributes) and runtime data styles.
+const viewerCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
 // Options configures StartServer behaviour.
 type Options struct {
@@ -209,6 +210,14 @@ func buildMux(repoDB *repository.DB, svcs *ServiceContainer, boundPort, sessionT
 }
 
 func registerStaticRoutes(mux *http.ServeMux, sessionToken string) error {
+	cssSub, err := fs.Sub(viewerassets.CSSFS, "assets/css")
+	if err != nil {
+		return fmt.Errorf("mount css assets: %w", err)
+	}
+	jsSub, err := fs.Sub(viewerassets.JSFS, "assets/js")
+	if err != nil {
+		return fmt.Errorf("mount js assets: %w", err)
+	}
 	vendorSub, err := fs.Sub(viewerassets.VendorFS, "assets/vendor")
 	if err != nil {
 		return fmt.Errorf("mount vendor assets: %w", err)
@@ -228,26 +237,34 @@ func registerStaticRoutes(mux *http.ServeMux, sessionToken string) error {
 		_, _ = w.Write(viewerHTML)
 	})
 
-	// Vendored JS assets: allowlist top-level .js files only (no directory listings).
+	// Flat embedded assets: allowlist top-level matching extensions only (no directory listings).
+	mux.HandleFunc("GET /assets/css/{file}", func(w http.ResponseWriter, r *http.Request) {
+		serveFlatAsset(w, r, cssSub, r.PathValue("file"), ".css", "text/css; charset=utf-8")
+	})
+	mux.HandleFunc("GET /assets/js/{file}", func(w http.ResponseWriter, r *http.Request) {
+		serveFlatAsset(w, r, jsSub, r.PathValue("file"), ".js", "text/javascript; charset=utf-8")
+	})
 	mux.HandleFunc("GET /assets/vendor/{file}", func(w http.ResponseWriter, r *http.Request) {
-		serveVendorJS(w, r, vendorSub, r.PathValue("file"))
+		serveFlatAsset(w, r, vendorSub, r.PathValue("file"), ".js", "text/javascript; charset=utf-8")
 	})
 	return nil
 }
 
-func serveVendorJS(w http.ResponseWriter, r *http.Request, vendorSub fs.FS, name string) {
-	if name == "" || !strings.HasSuffix(name, ".js") || strings.Contains(name, "/") {
+func serveFlatAsset(w http.ResponseWriter, r *http.Request, subFS fs.FS, name, ext, contentType string) {
+	if name == "" || !strings.HasSuffix(name, ext) || strings.ContainsAny(name, `/\`) {
 		http.NotFound(w, r)
 		return
 	}
-	info, err := fs.Stat(vendorSub, name)
+	info, err := fs.Stat(subFS, name)
 	if err != nil || info.IsDir() {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	http.ServeFileFS(w, r, vendorSub, name)
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Type", contentType)
+	http.ServeFileFS(w, r, subFS, name)
 }
 
 func registerHealthRoute(mux *http.ServeMux, repoDB *repository.DB) {
