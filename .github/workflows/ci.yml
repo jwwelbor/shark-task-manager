@@ -194,10 +194,41 @@ jobs:
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
+  # Headless Chromium E2E regression gate for the embedded web viewer (E45-F02)
+  e2e-viewer:
+    name: Viewer E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Playwright dev dependency
+        run: npm ci
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Run viewer Chromium E2E tests
+        run: make test-viewer-e2e
+
   # Summary job that requires all other jobs to pass
   ci-success:
     name: CI Passed
-    needs: [test, build, lint, govulncheck]
+    needs: [test, build, lint, govulncheck, e2e-viewer]
     runs-on: ubuntu-latest
     if: always()
 
@@ -207,7 +238,8 @@ jobs:
           if [ "${{ needs.test.result }}" != "success" ] || \
              [ "${{ needs.build.result }}" != "success" ] || \
              [ "${{ needs.lint.result }}" != "success" ] || \
-             [ "${{ needs.govulncheck.result }}" != "success" ]; then
+             [ "${{ needs.govulncheck.result }}" != "success" ] || \
+             [ "${{ needs.e2e-viewer.result }}" != "success" ]; then
             echo "❌ CI Failed"
             exit 1
           fi

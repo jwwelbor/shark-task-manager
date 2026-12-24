@@ -23,7 +23,7 @@ last_updated: 2026-12-23
   - Zero external CDN URLs exist in `ViewerHTML`, `CSSFS`, or `JSFS`; `VendorFS` embeds all 4 pinned vendor scripts matching `VENDOR.md` SHA-256 checksums (`marked@15.0.12`, `dompurify@3.5.2`, `mermaid@10.9.8`, `svg-pan-zoom@3.6.2`) and excludes `VENDOR.md`.
   - `GET /assets/css/{file}` and `GET /assets/js/{file}` return `200` with explicit `Content-Type` (`text/css; charset=utf-8` / `text/javascript; charset=utf-8`), `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store`.
   - Traversal attempts, directory listings, missing files, backslash separators, and wrong extensions return `404`/`400`; spoofed `Host` headers return `403` on `/`, `/assets/css/*`, `/assets/js/*`, and `/assets/vendor/*`.
-  - All 10 existing `internal/viewer/*_test.go` files pass under pure-Go `make test` with zero Node/npm requirement for `go build` or `make test`.
+  - All 10 existing `internal/viewer/*_test.go` files pass under `make test` with zero npm/package-install requirement for `go build` or `make test`; Tier 1 embedded JS syntax/behavior tests invoke the host `node` CLI (Node 18/20/22/24).
   - Live headless Chromium smoke check confirms the modular 6-CSS / 23-ES-module DAG, Markdown + Mermaid `10.9.8` rendering, and Sprint view load cleanly with `0` `pageerror`, `0` `console.error`, and `0` `securitypolicyviolation` events.
 
 ### UAT-02 — Strict `script-src 'self'` CSP, Zero Inline Code/Handlers & `S005` Notes (`E45-F01`)
