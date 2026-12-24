@@ -1,45 +1,71 @@
 ---
 epic_key: E45
 title: Viewer SPA Modularization & Strict CSP
-description: Split the 8,862-line viewer.html into embedded ES modules and stylesheets so the viewer CSP can drop 'unsafe-inline' (script-src 'self'), and wire the existing Playwright E2E suite into CI. Re-scoped 2026-12-21: API parity deferred to I-2026-12-21-01, release fixes moved to TD-290.
+description: Split the 8,862-line viewer.html into embedded CSS stylesheets and ES modules (each <= 500 LOC, 100% offline via //go:embed) so viewerCSP drops 'unsafe-inline' from script-src (script-src 'self', retaining style-src 'self' 'unsafe-inline' strictly for vendored mermaid@10.9.8 / svg-pan-zoom@3.6.2 and runtime data-driven styles), eliminate inline event handlers, harden DOMPurify against Markdown <style> tags, address 7 S005 deferred notes, wire a CI-gated Playwright Chromium E2E regression suite, and close X-18. Re-scoped 2026-12-21: API parity deferred to I-2026-12-21-01, release fixes moved to TD-290.
 ---
 
 # Viewer SPA Modularization & Strict CSP
 
-**Epic Key**: E45
+## 1. Problem statement and business justification
 
----
+`internal/viewer/assets/viewer.html` is a single 8,862-line HTML/CSS/JS monolith (`2,197` lines of inline CSS, `67` lines of HTML shell, and `6,586` lines of inline JavaScript). Because all scripts and styles are inline inside `viewer.html`, the viewer's `Content-Security-Policy` (`internal/viewer/server/server.go:50`) must allow `'unsafe-inline'` in both `script-src` and `style-src`:
 
-## Goal
+```text
+default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+```
 
-### Problem
-`internal/viewer/assets/viewer.html` is one 8,862-line HTML/CSS/JS file. Because its scripts and styles are inline, the viewer's Content-Security-Policy must allow `'unsafe-inline'` (`internal/viewer/server/server.go:50`). That leaves CSP doing little against XSS, even though the viewer renders agent-written markdown; DOMPurify (TD-284) is the only real layer. `playwright.config.js` exists but no CI workflow runs it, so viewer regressions are caught only by hand.
+That leaves CSP providing minimal second-layer protection against executable XSS even though the viewer renders untrusted agent-written Markdown alongside a session CSRF token (`<meta name="shark-csrf-token">`). In addition:
 
-### Solution
-1. **Modular embedded SPA:** Split `viewer.html` into ES modules and stylesheets embedded via `//go:embed`, still fully offline (no CDN).
-2. **Strict CSP:** Remove `'unsafe-inline'` from `script-src` and `style-src` once no inline script or style remains; move inline event handlers to listeners.
-3. **Browser regression tests in CI:** Wire Playwright into CI, covering XSS rendering, file edits, and status transitions.
+- **Inline handler & `<style>` tag gaps:** `viewer.html:7309` retains a dynamic HTML `onclick="selectSprintItem('${key}')"` attribute that also duplicates the delegated `[data-sprint-item-key]` click/keydown listener at `L7595`. `purify.min.js` (`v3.5.2`) with `USE_PROFILES: { html: true }` allows `<style>` inside wrapper elements (`<div><style>...</style></div>`), permitting untrusted Markdown UI-redressing unless `FORBID_TAGS: ['style']` is set.
+- **Zero automated browser regression gate:** `playwright.config.js` exists at repo root (`testDir: './tests/e2e'`), but `tests/e2e/` and `package.json` were removed in June 2026 (`d29e9ff9`) and no CI workflow runs Playwright. Viewer rendering, XSS blocking, Mermaid diagrams, CSRF-authenticated file edits, and workflow status transitions are verified manually rather than on every PR.
+- **Deferred `S005` test hardening & `X-18` consumer handoff:** Seven viewer/file-scope hardening notes from Sprint `S005` (`8564`, `8566`, `8567`, `8568`, `8569`, `8571`, `8573`) remain attached to `E45`, and downstream cross-epic handoff `X-18` (`E44 → E45`, closure key `X-18-E45-viewer-spa-consumer-coverage`) awaits consumer feature ownership and verification after `E44` delivered decomposed `SprintService`, `ViewerService`, `file_scope_policy.go`, `projectroot`-aware `StartServer`, and `WireServicesWithConfig`.
 
-### Out of scope (re-scoped 2026-12-21)
-- **HTTP `/api/v1` parity for all entity types:** deferred to idea `I-2026-12-21-01` until a real API consumer exists. Deferral notes NB-13 and NB-20 moved with it.
-- **Release fixes** (Linux `CGO_ENABLED=0`, drop `-p=1` in `release.yml`): tech debt `TD-290`.
+**Business value: Medium.** Eliminating `'unsafe-inline'` from `script-src` turns CSP into a real second defense layer against executable XSS and CSRF token theft, modularizing `viewer.html` removes Shark's last >1,000-LOC monolith while keeping zero-CDN single-binary distribution, and CI-gated Playwright E2E catches browser regressions automatically.
+
+## 2. Goals and success criteria
+
+1. **Modular offline embedded SPA (`E45-F01`):** Split `internal/viewer/assets/viewer.html` (`8,862` LOC) into a clean HTML shell, `6` embedded stylesheets (`internal/viewer/assets/css/*.css`), and `23` native browser ES modules (`internal/viewer/assets/js/*.js`) embedded via `//go:embed`, each non-vendor file **`<= 500` lines** (enforced by a Go test, because `scripts/check_file_length.go` scans `.go` files only). Zero external CDN references; `VendorFS` continues embedding the 4 pinned vendor bundles matching `VENDOR.md` SHA-256 checksums (`marked@15.0.12`, `dompurify@3.5.2`, `mermaid@10.9.8`, `svg-pan-zoom@3.6.2`) and excluding `VENDOR.md`. `GET /assets/css/{file}` and `GET /assets/js/{file}` serve with `text/css; charset=utf-8` / `text/javascript; charset=utf-8`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, strict single-segment allowlisting, and `WithHostAllowlist`.
+2. **Strict `script-src 'self'` CSP & zero inline code/handlers (`E45-F01`):** Eliminate 100% of inline `<script>...</script>` blocks, inline `<style>...</style>` blocks, and the `5` static `style=` attributes from `viewer.html`, and eliminate 100% of inline `on*=` event-handler attributes across `viewer.html` and `/assets/js/*.js` (removing the duplicate `onclick="selectSprintItem('${key}')"` at `L7309`). Enforce:
+   ```text
+   default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+   ```
+   Retain `style-src 'self' 'unsafe-inline'` strictly for vendored `mermaid.min.js` (`10.9.8`) `<style>`/SVG style injection, `svg-pan-zoom.min.js` (`3.6.2`), and runtime data-driven CSS values (workflow hex badge colors and progress bar widths), while egress directives block external CSS exfiltration. Harden `DOMPurify.sanitize` in `renderMarkdownFromString` with `FORBID_TAGS: ['style']` alongside `USE_PROFILES: { html: true }`.
+3. **Go asset test continuity & `S005` deferred note closure (`E45-F01`):** Keep all 10 existing `internal/viewer/*_test.go` files green under `make test` (`0` Node/npm requirement for `go build`; viewer Go asset/behavior tests invoke the host `node` CLI, see `.claude/rules/testing/architecture.md`) via a `CSS → HTML → JS` combined test reader and `export`-aware `extractJSFunction`, and close all 7 in-scope `S005` deferred notes (`8564`, `8566`, `8567`, `8568`, `8569`, `8571`, `8573`).
+4. **Playwright browser E2E regression suite in CI & Rule 7 reconciliation (`E45-F02`):** Add a minimal dev-only root `package.json` + `package-lock.json` (`@playwright/test` only), implement Chromium specs under `tests/e2e/*.spec.js` (`<= 500` LOC each) against an isolated loopback viewer server on a scratch SQLite DB covering (a) adversarial Markdown XSS + nested `<style>` tag neutralization + Mermaid `10.9.8` SVG rendering with `0` `securitypolicyviolation` / `pageerror` / `console.error` / off-origin requests, (b) CSRF-authenticated file edits (`PUT /api/v1/edit/file`) and `403` denylist rejections, and (c) delegated UI handlers (incl. `selectSprintItem`) and workflow status transitions. Wire an `e2e-viewer` job into `.github/workflows/ci.yml` required by `ci-success`, and supersede the stale June 2026 `## Viewer HTML Testing` prohibition in `.claude/rules/testing/architecture.md` per `CLAUDE.md` Rule 7.
+5. **Cross-epic `X-18` consumer closure & quality gates (`E45-F01`, `E45-F02`):** Add Go consumer contract coverage (`tests/contracts/e45_x18_consumer_test.go`) and Playwright E2E verification closing `X-18-E45-viewer-spa-consumer-coverage` across `E45-cross-epic-map.md`, `docs/product/cross-epic-integration-map.md`, and `docs/product/progress.md`. Pass `make fmt && make lint && make lint-sqld && make test && make test-bench`, `make check-file-length BASELINE=<base>`, and `make test-viewer-e2e` / CI `e2e-viewer` with `0` failures and `0` new undocumented `//nolint` directives.
+
+## 3. Scope
+
+**In scope:**
+- **`E45-F01` — Modular Embedded Viewer SPA & Strict `script-src 'self'` CSP:** Splitting `internal/viewer/assets/viewer.html` into embedded `viewer.html`, `6` CSS stylesheets (`internal/viewer/assets/css/*.css`), and `23` acyclic ES modules (`internal/viewer/assets/js/*.js`) each `<= 500` LOC; extending `internal/viewer/assets.go` (`CSSFS`, `JSFS`) and `internal/viewer/server/server.go` (`serveFlatAsset` for `/assets/css/{file}`, `/assets/js/{file}`, `/assets/vendor/{file}`); removing all inline `<script>`, `<style>`, static `style=`, and `on*=` attributes; tightening `viewerCSP` to drop `'unsafe-inline'` from `script-src` and adding `font-src 'self'; form-action 'none'`; adding `FORBID_TAGS: ['style']` to `DOMPurify.sanitize`; migrating `internal/viewer/*_test.go` plus adding `assets_modular_csp_test.go`; resolving `S005` deferred notes `8564` (`NB-19`), `8566` (`a-01`), `8567` (`d-01, e-05`), `8568` (`e-01`), `8569` (`e-02`), `8571` (`e-04`), and `8573` (`f-02`).
+- **`E45-F02` — Playwright Browser E2E Regression Suite, CI Gate & `X-18` Consumer Closure:** Root `package.json` + `package-lock.json` (`@playwright/test` devDependency only), `.gitignore` updates (`node_modules/`, `playwright-report/`), `playwright.config.js` wiring, `Makefile` `test-viewer-e2e` target, `tests/e2e/*.spec.js` (`<= 500` LOC each), `.github/workflows/ci.yml` `e2e-viewer` job gated by `ci-success`, `.claude/rules/testing/architecture.md` Rule 7 update documenting the two-tier viewer test model, `tests/contracts/e45_x18_consumer_test.go`, and closing `X-18` (`X-18-E45-viewer-spa-consumer-coverage`) across `E45-cross-epic-map.md`, `docs/product/cross-epic-integration-map.md`, and `docs/product/progress.md`.
+
+**Out of scope (re-scoped 2026-12-21, note `8631`):**
+- **HTTP `/api/v1` parity for all entity types:** deferred to idea `I-2026-12-21-01` until a real API consumer exists. Deferral notes `8563` (`NB-13`, `WithLocalCORS` duplication) and `8565` (`NB-20`, `mutationBodySizeLimit` duplication) moved with it.
+- **Release workflow fixes** (Linux `CGO_ENABLED=0`, dropping `-p=1` in `release.yml`): tracked as `TD-290`.
+- **Pooled-connection `SQLITE_BUSY` DSN flake (note `8574`):** already resolved by `TD-289` (PR `#337`, note `8587`).
 - **Dropping `viper` / `pterm`:** not scheduled.
+- **Modifying or upgrading vendored `mermaid.min.js` (`10.9.8`)** to patch CSP nonce support (would break `VENDOR.md` SHA-256 verification).
+- **Time-based delivery estimates:** per repo planning standards, all work is sized via t-shirt sizes / story points.
 
-### Impact
-- CSP becomes a real second layer against XSS (`script-src 'self'`).
-- Viewer code becomes testable per module, and browser regressions fail CI.
+## 4. Constraints and assumptions
 
----
+- **Upstream prerequisite satisfied (`X-18`):** `E44` (`E44-F01`–`E44-F04`, PR `#346`, squash commit `b7ca682d`) is `completed` on `main`, delivering decomposed `SprintService` / `ViewerService`, shared `file_scope_policy.go`, `projectroot`-aware `StartServer`, and `WireServicesWithConfig`.
+- **Vendored Mermaid `10.9.8` CSP constraint (non-material resolution):** Empirical headless Chromium verification proved `mermaid.min.js` (`10.9.8`, pinned in `internal/viewer/assets/vendor/VENDOR.md`) calls `document.createElement("style")` twice without a CSP nonce and emits inline SVG `style=` attributes. Under `style-src 'self'` (or `style-src-elem 'self'`), Chromium emits 40+ `securitypolicyviolation` errors and blacks out diagram nodes (`fill: rgb(0, 0, 0)`). Adding a `'nonce-...'` to `style-src` disables `'unsafe-inline'` under CSP Level 2/3 and breaks Mermaid anyway; client-side monkey-patching of `createElement` is brittle and redundant once `script-src 'self'` blocks unauthorized JS execution. Reconciling `style-src 'self' 'unsafe-inline'` preserves 100% of `E45`'s script-XSS security goal and Mermaid UX without escalating to a blocking `Q###`.
+- **Superseding stale `.claude/rules/testing/architecture.md` guidance (`CLAUDE.md` Rule 7):** Lines `86–103` of `.claude/rules/testing/architecture.md` (June 17, 2026, `d29e9ff9`) prohibited `package.json`/Playwright specs before CI integration existed. `E45`'s Dec 21–22, 2026 charter and Wave 6 validation criteria explicitly supersede that rule with a two-tier model (`make test` remains 100% Go-native; `make test-viewer-e2e` / CI `e2e-viewer` runs Playwright).
+- **Zero-build offline viewer invariant:** `go build` must remain 100% pure Go with zero Node/npm build step and zero runtime CDN requests. Viewer Go unit/behavior tests under `make test` require the host `node` CLI (without `npm`), and Playwright browser E2E runs separately via `make test-viewer-e2e` / CI `e2e-viewer`.
+- **Database and test isolation:** All Go and Playwright tests run against isolated scratch SQLite DBs / temp project roots on loopback `127.0.0.1` and never touch `shark-tasks.db` or `.sharkconfig.json`.
+- **Single-file PRD format & sizing:** Matching `E43` and `E44`, this engineering modernization epic (`size: 3` / `M`) keeps all business context inside `epic.md` and decomposes cleanly into two sequential, zero-overlap features (`E45-F01` `size: 3`, `E45-F02` `size: 2`).
 
-## Business Value
+## 5. Stakeholder impact
 
-**Rating**: Medium
+- **Viewer users & security posture:** Untrusted agent-written Markdown can no longer execute inline scripts, inline event handlers, or nested `<style>` tags to hijack the viewer or steal `<meta name="shark-csrf-token">`, while Mermaid diagrams, `svg-pan-zoom`, dark-slate theming, and all dashboard/sprint/entity workflows remain unchanged.
+- **Go maintainers & AI coding agents:** Shark's last >1,000-LOC monolith (`viewer.html`, 8,862 lines) becomes 29 cohesive `<= 500`-LOC stylesheets and ES modules arranged in an acyclic 4-layer DAG, with automated Go structural guards and CI-gated Chromium E2E catching UI and CSP regressions on every PR.
+- **Cross-epic consumers (`X-18`):** Confirms `E44`'s decomposed `ViewerService`, `SprintService`, `file_scope_policy.go`, `StartServer`, and `WireServicesWithConfig` contracts end-to-end in a real browser and Go contract test.
 
-The viewer renders untrusted agent-written content; strict CSP closes the gap DOMPurify alone leaves, and E2E coverage protects the most hand-tested surface.
+## 6. High-level acceptance criteria (UAT scenarios)
 
----
-
-## Supporting Research & References
-
-- Brownfield Modernization Plan (Epic C, `dev-artifacts/planning/2026-12-20-brownfield-modernization-plan.md`, gitignored local planning artifact)
-- [Component Migration Order (Wave 6)](../../brownfield-docs/migration/component-order.md)
+- **UAT-01 (Modular offline embedded SPA & Go test continuity — `E45-F01`):** Every non-vendor embedded asset (`assets/viewer.html`, `assets/css/*.css`, `assets/js/*.js`) is `<= 500` lines with zero external CDN references. `VendorFS` embeds all 4 pinned vendor JS files matching `VENDOR.md` SHA-256s and excludes `VENDOR.md`. `GET /assets/css/{file}` and `GET /assets/js/{file}` return `200` with explicit `Content-Type`, `nosniff`, and `no-store`, `404`/`400` on traversal/directory/extension mismatch, and `403` on spoofed `Host`. All migrated `internal/viewer/assets_*_test.go` and `vendor_test.go` tests pass under pure-Go `make test`.
+- **UAT-02 (Strict `script-src 'self'` CSP, zero inline code/handlers & `S005` hardening — `E45-F01`):** `viewer.html` contains `0` `<script>...</script>` inline blocks, `0` `<style>...</style>` blocks, and `0` static `style=` attributes; `viewer.html` and `/assets/js/*.js` contain `0` `on*=` HTML event-handler attributes (including `selectSprintItem`). `GET /` emits the exact target `viewerCSP` header (`script-src 'self'`, `font-src 'self'`, `form-action 'none'`, scoped `style-src 'self' 'unsafe-inline'`) and injects a 64-hex `<meta name="shark-csrf-token">`. `renderMarkdownFromString` strips nested `<style>` tags via `FORBID_TAGS: ['style']`. All 7 in-scope `S005` deferred notes (`8564`, `8566`, `8567`, `8568`, `8569`, `8571`, `8573`) are closed with automated Go tests (including exhaustive non-GET/HEAD `fetch(` CSRF verification and `ELOOP`/dangling symlink tests).
+- **UAT-03 (Playwright Chromium E2E regression suite — `E45-F02`):** Against a live seeded loopback viewer on an isolated scratch DB, Chromium passes all `tests/e2e/*.spec.js` specs with `0` `securitypolicyviolation` events, `0` `console.error` / `pageerror` events, and `0` off-origin requests: (a) XSS Markdown payloads (`<script>`, `<img onerror>`, `<svg onload>`, `javascript:`, nested `<div><style>`) execute zero JS while fenced Mermaid `10.9.8` diagrams render `<svg>` elements cleanly; (b) allowed `.md` edits via UI persist to disk and denied paths/extensions return `403` without mutating disk; (c) delegated UI handlers (incl. `selectSprintItem`) and CSRF-authenticated workflow status transitions update UI and SQLite state atomically.
+- **UAT-04 (CI `e2e-viewer` gate, Rule 7 reconciliation, `X-18` closure & repo quality gates — `E45-F01`, `E45-F02`):** `.github/workflows/ci.yml` defines `e2e-viewer` and requires it in `ci-success`. `.claude/rules/testing/architecture.md` reconciles `## Viewer HTML Testing` per `CLAUDE.md` Rule 7. `tests/contracts/e45_x18_consumer_test.go` passes and `X-18` (`X-18-E45-viewer-spa-consumer-coverage`) is marked `covered` across `E45-cross-epic-map.md`, `docs/product/cross-epic-integration-map.md`, and `docs/product/progress.md`. `make fmt && make lint && make lint-sqld && make test && make test-bench`, `make check-file-length BASELINE=<base>`, and `make test-viewer-e2e` pass with `0` failures and `0` new undocumented `//nolint` directives.

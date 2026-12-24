@@ -1,5 +1,5 @@
 ---
-paths: "**/*_test.go"
+paths: "{**/*_test.go,tests/e2e/**/*,playwright.config.js,package.json,internal/viewer/assets/**/*}"
 ---
 
 # Testing Architecture
@@ -85,17 +85,33 @@ go test -v ./internal/cli/commands
 
 ## Viewer HTML Testing
 
-The embedded web viewer (`internal/viewer/assets/viewer.html`) is tested through
-Go tests, not Playwright or npm-based browser tests.
+The embedded web viewer (`internal/viewer/assets/viewer.html`, `assets/css/*.css`,
+and `assets/js/*.js`) uses a **two-tier testing model**:
 
-- Use `internal/viewer/assets_test.go` for embedded HTML structure, required
-  markers, CSS/JS contracts, and regression checks.
-- Use `internal/api/viewer/*_test.go` and `internal/services/*viewer*_test.go`
-  for viewer API and service behavior.
-- Do not add `package.json`, `package-lock.json`, Playwright specs, or
-  `node_modules/` for viewer testing. Browser runtime checks are handled as
-  manual/UAT verification when needed, while `make test` remains the automated
-  quality gate.
+- **Tier 1 — Go unit & HTTP integration tests (`make test`, zero `npm install`):**
+  - `internal/viewer/*_test.go` checks embedded HTML/CSS/JS contracts, file-size
+    caps (`<= 500` LOC), offline/CSP invariants, acyclic ES imports, `DOMPurify`
+    hardening, and exhaustive CSRF `fetch(` coverage.
+  - `internal/viewer/server/*_test.go` verifies live loopback HTTP routes,
+    strict CSP/CSRF headers, `Host` allowlists, and `I-01` behavioral DOM-stub
+    probes.
+  - `internal/api/viewer/*_test.go` and `internal/services/*viewer*_test.go`
+    cover viewer HTTP handlers, file-scope policy, and service-layer behavior.
+  - **Prerequisite:** The host `node` CLI (Node 18/20/22/24) must be on `PATH`
+    for the embedded ESM syntax checks and DOM-stub behavioral probes. `go build`
+    requires no Node or npm tooling.
+- **Tier 2 — Playwright Chromium E2E (`make test-viewer-e2e`, CI `e2e-viewer`):**
+  - Dev-only `package.json` / `package-lock.json` (`@playwright/test` in
+    `devDependencies` only, zero runtime dependencies) drive
+    `tests/e2e/*.spec.js` against the compiled server on an ephemeral loopback
+    port with an isolated temp project root and scratch SQLite DB.
+  - Enforces `0` `securitypolicyviolation`, `0` `console.error`, `0` `pageerror`,
+    and `0` off-origin requests across XSS/Mermaid `10.9.8`/notes escaping, CSRF
+    `.md` edits + `403` denylist probes, and delegated sprint handlers + UI
+    workflow transitions.
+  - Do not add runtime npm dependencies or bundle steps for the viewer; keep
+    `node_modules/` and `playwright-report/` gitignored (`test-results/` is
+    already ignored).
 
 ## Test Database
 

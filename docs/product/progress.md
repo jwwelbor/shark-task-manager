@@ -15,7 +15,7 @@ last_refreshed: "2026-12-23"
 # Project Progress
 
 **Last updated:** 2026-12-23
-**Updated by:** E44 decomposition
+**Updated by:** E45 decomposition
 
 ## Setup Checklist
 
@@ -48,7 +48,7 @@ last_refreshed: "2026-12-23"
 
 - Present: [cross-epic-integration-map.md](./cross-epic-integration-map.md)
 - Last updated: 2026-12-23
-- Updater: E44 decomposition
+- Updater: E45 decomposition
 
 ## Decision log
 
@@ -69,3 +69,5 @@ last_refreshed: "2026-12-23"
 | 2026-12-22 | Cross-epic integrations | E43 Round 4 decomposition rework addressing `feature_review` FAIL (note `8623`, findings `8624`–`8626`): (8624) added exact `I-01`–`I-04` and `X-15`–`X-17` shared-contract shape-source citations across all four `E43-F01`–`E43-F04` `feature.md` files and Shark feature descriptions; (8625) added the omitted partial index `idx_task_history_rejection_reason` (`internal/db/db.go:2346`, `db_test.go:203,251`) to the retained v36 `task_history` baseline inventory across `architecture.md`, `uat-plan.md`, `E43-interaction-map.md`, and `E43-F01`; (8626) assigned `E43-F02` an explicit idempotent cutover reconciliation obligation (reusing `E43-F01`'s row-level backfill helper on `I-01`) for any intervening legacy `task_history` writes on already-v37 DBs and recorded that `E43-F01` is not released standalone ahead of `E43-F02`. Updated `E43-cross-epic-map.md` readiness status factually to `Pending Round 5 feature_review`. |
 | 2026-12-23 | Cross-epic integrations | `E44` design & decomposition updated `X-15` (`E43 → E44`, consumer activation owners `E44-F01`–`E44-F03`, `E44 uat-plan.md UAT-01, UAT-02, UAT-03, UAT-05`, closure key `X-15-E44-persistence-consumer-contract-coverage`; `E43` PR #343 & #345 delivered on `main`) and added `X-18` (`E44 → E45 — Viewer SPA Modularization & Strict CSP`, producers `E44-F01` & `E44-F02`, shape source `E44 architecture.md §3.1, §3.2`, consumer deferred to `E45` decomposition because `E45` is `draft` with `0` features, closure key `X-18-E45-viewer-spa-consumer-coverage`). Mirrored identically in `E44-cross-epic-map.md` and `docs/product/cross-epic-integration-map.md`. |
 | 2026-12-23 | Cross-epic integrations | `E44` (`E44-F01`–`E44-F04`) all `completed`. Closed `X-15-E44-persistence-consumer-contract-coverage` (`X-15` marked `covered` across `docs/product/cross-epic-integration-map.md` and `E44-cross-epic-map.md` via 6 dual-backend SQLite + `sqld 0.24.32` consumer contract tests with `0` skips). `X-18` producer seams (`E44-F01`, `E44-F02`) delivered & verified (`TestTC_I01_CLITypedExitSingletonsAndServerWiring`, `TestTC_I03_DecomposedSprintViewerAndFileScopeSeams`); consumer coverage deferred to `E45` decomposition (`X-18-E45-viewer-spa-consumer-coverage`). |
+| 2026-12-23 | Cross-epic integrations | `E45` design & decomposition assigned `X-18` (`E44 → E45`) consumer activation owners `E45-F01` and `E45-F02` (both `draft` under `E45`), with coverage planned under `E45 uat-plan.md UAT-01–UAT-04` (`internal/viewer/server/*_test.go`, `tests/contracts/e45_x18_consumer_test.go`, `tests/e2e/*.spec.js`; closure key `X-18-E45-viewer-spa-consumer-coverage`). Mirrored identically in `E45-cross-epic-map.md` and `docs/product/cross-epic-integration-map.md`. |
+| 2026-12-24 | Cross-epic integrations | Closed `X-18-E45-viewer-spa-consumer-coverage` (`X-18` marked `covered` across `docs/product/cross-epic-integration-map.md`, `E45-cross-epic-map.md`, and `E44-cross-epic-map.md`). Verified via `E45-F01` (`completed`), `make test-viewer-e2e` (3/3 Playwright Chromium specs, `0` CSP violations / `console.error` / `pageerror` / off-origin requests), and `tests/contracts/e45_x18_consumer_test.go` (`TestX18_E45ViewerSPAConsumerCoverage`). |

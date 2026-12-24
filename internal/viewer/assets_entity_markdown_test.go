@@ -3,14 +3,12 @@ package viewer_test
 import (
 	"strings"
 	"testing"
-
-	viewer "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
 // TestViewerHTMLEntityViewHelpers verifies helper functions for the entity view
 // are present. TC-VIS-08, TC-VIS-09.
 func TestViewerHTMLEntityViewHelpers(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	helpers := []string{
 		"findEntityByKey",
@@ -28,7 +26,7 @@ func TestViewerHTMLEntityViewHelpers(t *testing.T) {
 // TestViewerHTMLEntityViewToggle verifies that the Info/Transitions toggle
 // buttons and the entityViewTab state variable are present. TC-VIS-08.
 func TestViewerHTMLEntityViewToggle(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "entityViewTab") {
 		t.Error("viewer.html missing 'entityViewTab' state variable")
@@ -47,7 +45,7 @@ func TestViewerHTMLEntityViewToggle(t *testing.T) {
 // TestViewerHTMLPropertiesPanelFields verifies that the properties panel
 // renders the required metadata fields. TC-VIS-08.
 func TestViewerHTMLPropertiesPanelFields(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	requiredFields := []string{
 		"File Path",
@@ -68,7 +66,7 @@ func TestViewerHTMLPropertiesPanelFields(t *testing.T) {
 // TestViewerHTMLMarkdownRendering verifies that vendored Marked.js and DOMPurify
 // script tags, sanitization wiring, and fail-closed logic are present. TC-VIS-09, TC-API-08.
 func TestViewerHTMLMarkdownRendering(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Vendored script tags in <head> (no external CDN)
 	if !strings.Contains(content, "/assets/vendor/marked.min.js") {
@@ -109,7 +107,7 @@ func TestViewerHTMLMarkdownRendering(t *testing.T) {
 // TestViewerHTMLEntityViewPropertiesStatusBadge verifies that the properties
 // panel renders status as a colored badge using getStatusColor. TC-VIS-08.
 func TestViewerHTMLEntityViewPropertiesStatusBadge(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderPropertiesPanel must use status-badge class + getStatusColor
 	if !strings.Contains(content, "status-badge") {
@@ -120,7 +118,7 @@ func TestViewerHTMLEntityViewPropertiesStatusBadge(t *testing.T) {
 // TestViewerHTMLEntityViewHistoryTable verifies that the transitions/history
 // view renders a table with from/to badges. TC-VIS-08.
 func TestViewerHTMLEntityViewHistoryTable(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "history-table") {
 		t.Error("viewer.html missing 'history-table' CSS class in entity view history")
@@ -136,7 +134,7 @@ func TestViewerHTMLEntityViewHistoryTable(t *testing.T) {
 // TestViewerHTMLEntityViewFindEntityByKey verifies that findEntityByKey walks
 // epics, features and tasks to locate entities. TC-VIS-08.
 func TestViewerHTMLEntityViewFindEntityByKey(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "findEntityByKey") {
 		t.Error("viewer.html missing 'findEntityByKey' helper")
@@ -151,7 +149,7 @@ func TestViewerHTMLEntityViewFindEntityByKey(t *testing.T) {
 // implemented (not a stub) and contains the required structural elements.
 // TC-NAV-04: Clicking a doc node enters Doc View with plain markdown.
 func TestViewerHTMLDocViewImplemented(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must NOT still be a stub
 	if strings.Contains(content, "Doc View — coming in Task 7") {
@@ -183,7 +181,7 @@ func TestViewerHTMLDocViewImplemented(t *testing.T) {
 // expands ancestor nodes (epic → feature) before rendering.
 // TC-NAV-02, TC-NAV-03: ancestor expansion for cross-view navigation.
 func TestViewerHTMLNavigateToEntityAncestorExpansion(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// navigateToEntity must add to expandedEpics for feature/task navigation
 	if !strings.Contains(content, "expandedEpics.add") {
@@ -204,7 +202,7 @@ func TestViewerHTMLNavigateToEntityAncestorExpansion(t *testing.T) {
 // TestViewerHTMLDocNodeRouting verifies that sidebar doc node clicks are routed
 // to doc_view rather than entity_view. TC-NAV-04.
 func TestViewerHTMLDocNodeRouting(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The sidebar click handler must distinguish doc nodes by CSS class
 	if !strings.Contains(content, "tree-node-doc-epic") {
@@ -223,7 +221,7 @@ func TestViewerHTMLDocNodeRouting(t *testing.T) {
 // TestViewerHTMLEscapeKeyHandler verifies that the Escape key handler is
 // registered and handles both entity_view and doc_view states. TC-KB-01.
 func TestViewerHTMLEscapeKeyHandler(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must listen for keydown event
 	if !strings.Contains(content, "addEventListener('keydown'") {
@@ -253,7 +251,7 @@ func TestViewerHTMLEscapeKeyHandler(t *testing.T) {
 // TestViewerHTMLSpecTabLabel verifies that the toggle button reads "Spec" (not "Info").
 // TC-F08-007, AC-002.1.
 func TestViewerHTMLSpecTabLabel(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Button inner text must read ">Spec<"
 	if !strings.Contains(content, ">Spec<") {
@@ -274,7 +272,7 @@ func TestViewerHTMLSpecTabLabel(t *testing.T) {
 // TestViewerHTMLSpecTabInternalId verifies that ev-tab-info ID and renderMarkdownPane
 // are preserved after the rename. TC-F08-008, AC-002.2.
 func TestViewerHTMLSpecTabInternalId(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "ev-tab-info") {
 		t.Error("viewer.html missing \"ev-tab-info\" — internal tab ID must be preserved after Spec rename")
@@ -287,7 +285,7 @@ func TestViewerHTMLSpecTabInternalId(t *testing.T) {
 // TestViewerHTMLSpecTabHistoryState verifies that pushNavState and the 'info' state
 // value are preserved for history/hash compatibility. TC-F08-009, AC-002.3.
 func TestViewerHTMLSpecTabHistoryState(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "pushNavState") {
 		t.Error("viewer.html missing \"pushNavState\" — navigation history must be preserved")
@@ -301,7 +299,7 @@ func TestViewerHTMLSpecTabHistoryState(t *testing.T) {
 // TestViewerHTMLPropertiesPanelEpicFields verifies that the rewritten properties panel
 // includes epic-specific fields and the appendEpicFields function. TC-F08-010, AC-003.1.
 func TestViewerHTMLPropertiesPanelEpicFields(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	markers := []string{
 		"appendEpicFields",
@@ -322,7 +320,7 @@ func TestViewerHTMLPropertiesPanelEpicFields(t *testing.T) {
 // TestViewerHTMLPropertiesPanelFeatureFields verifies that the rewritten properties panel
 // includes feature-specific fields and the appendFeatureFields function. TC-F08-011, AC-003.2.
 func TestViewerHTMLPropertiesPanelFeatureFields(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	markers := []string{
 		"appendFeatureFields",
@@ -343,7 +341,7 @@ func TestViewerHTMLPropertiesPanelFeatureFields(t *testing.T) {
 // TestViewerHTMLPropertiesPanelTaskFields verifies that the rewritten properties panel
 // includes task-specific fields and the appendTaskFields function. TC-F08-012, AC-003.3.
 func TestViewerHTMLPropertiesPanelTaskFields(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	markers := []string{
 		"appendTaskFields",
@@ -365,7 +363,7 @@ func TestViewerHTMLPropertiesPanelTaskFields(t *testing.T) {
 // TestViewerHTMLPropertiesPanelBugFields verifies that the rewritten properties panel
 // includes bug-specific fields and the appendBugFields function. TC-F08-013, AC-003.4.
 func TestViewerHTMLPropertiesPanelBugFields(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	markers := []string{
 		"appendBugFields",
@@ -384,7 +382,7 @@ func TestViewerHTMLPropertiesPanelBugFields(t *testing.T) {
 // TestViewerHTMLPropertiesPanelChangeCardFields verifies that the rewritten properties panel
 // includes change card-specific fields and the appendChangeCardFields function. TC-F08-014, AC-003.5.
 func TestViewerHTMLPropertiesPanelChangeCardFields(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	markers := []string{
 		"appendChangeCardFields",
@@ -400,7 +398,7 @@ func TestViewerHTMLPropertiesPanelChangeCardFields(t *testing.T) {
 // TestViewerHTMLOrchestratorActionDisclosure verifies that the orchestrator action block
 // uses a native <details> element that defaults to collapsed. TC-F08-015, AC-003.6, Scenario 5.
 func TestViewerHTMLOrchestratorActionDisclosure(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	markers := []string{
 		"renderOrchestratorDetails",
@@ -430,7 +428,7 @@ func TestViewerHTMLOrchestratorActionDisclosure(t *testing.T) {
 // TestViewerHTMLPropertiesPanelNullGuard verifies that pushRow omits null/undefined/empty fields.
 // TC-F08-016, AC-003.7.
 func TestViewerHTMLPropertiesPanelNullGuard(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "function pushRow") {
 		t.Error("viewer.html missing \"function pushRow\" — helper must be defined")
@@ -444,7 +442,7 @@ func TestViewerHTMLPropertiesPanelNullGuard(t *testing.T) {
 // TestViewerHTMLPropertiesPanelStatusBadge verifies that the rewritten panel uses
 // statusBadgeCell and getContrastColor for status rendering. TC-F08-017, AC-003.8.
 func TestViewerHTMLPropertiesPanelStatusBadge(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "statusBadgeCell") {
 		t.Error("viewer.html missing \"statusBadgeCell\" helper function")
@@ -457,7 +455,7 @@ func TestViewerHTMLPropertiesPanelStatusBadge(t *testing.T) {
 // TestViewerHTMLPropertiesPanelCopyButton verifies that copyBtn helper is present
 // for File Path and Content Path. TC-F08-018, AC-003.9.
 func TestViewerHTMLPropertiesPanelCopyButton(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "copyBtn") {
 		t.Error("viewer.html missing \"copyBtn\" helper function in properties panel")

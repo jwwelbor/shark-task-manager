@@ -1,0 +1,408 @@
+    /* ============================================================
+       SIDEBAR TREE
+       ============================================================ */
+    .sidebar-filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sidebar-filter-main {
+      min-width: 0;
+      flex: 1;
+    }
+    .sidebar-filter-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--fg-dim);
+      user-select: none;
+    }
+    .sidebar-filter-actions {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .sidebar-filter-inline {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+    }
+    .sidebar-filter-inline input[type="checkbox"] {
+      cursor: pointer;
+    }
+    .sidebar-section {
+      border-bottom: 1px solid var(--border);
+    }
+    .sidebar-section-header {
+      background: var(--bg-2);
+      padding: 10px 12px 6px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .sidebar-section-title {
+      min-width: 0;
+      flex: 1;
+    }
+    .sidebar-collapse-btn {
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      font-size: 14px;
+      line-height: 14px;
+      text-align: center;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      background: var(--bg-2);
+      color: var(--fg-dim);
+      flex-shrink: 0;
+    }
+    .sidebar-collapse-btn:hover {
+      background: var(--bg-3, var(--border));
+      color: var(--fg);
+    }
+    .sidebar-section-body {
+      padding-bottom: 2px;
+    }
+    .sidebar-section.is-collapsed .sidebar-section-body {
+      display: none;
+    }
+    .sidebar-group-header {
+      background: var(--bg-3);
+      color: var(--fg);
+      font-size: 11px;
+      padding: 11px 12px 7px;
+    }
+    .sidebar-group-body > .sidebar-section:last-child {
+      border-bottom: 0;
+    }
+
+    .tree-node {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px 4px 0;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      transition: background var(--transition);
+      user-select: none;
+      position: relative;
+    }
+
+    .tree-node:hover {
+      background: var(--bg-3);
+    }
+
+    /* Selected state: dark tint + accent left border + primary text */
+    .tree-node.selected {
+      background: rgba(0, 0, 0, 0.35);
+      border-left: 3px solid var(--accent);
+    }
+
+    .tree-node.selected .tree-node-title {
+      color: var(--fg);
+    }
+
+    /* Adjust padding when border adds 3px to left */
+    .tree-node.selected {
+      padding-left: 0;
+    }
+
+    /* Tree indentation levels */
+    .tree-node-epic    { padding-left: 16px; font-weight: 600; }
+    .tree-node-feature { padding-left: 40px; }
+    .tree-node-task    { padding-left: 56px; }
+    .tree-node-flat    { padding-left: 18px; }
+
+    /* Doc nodes: italic + muted */
+    .tree-node-doc-epic    { padding-left: 16px; font-style: italic; }
+    .tree-node-doc-feature { padding-left: 40px; font-style: italic; }
+
+    .tree-node-doc-epic .tree-node-title,
+    .tree-node-doc-feature .tree-node-title {
+      color: var(--fg-dim);
+      font-style: italic;
+    }
+
+    /* Cancelled/inactive entities: dimmed text to de-emphasize without relying on color */
+    .entity-cancelled .tree-node-key,
+    .entity-cancelled .tree-node-title {
+      opacity: 0.4;
+      text-decoration: line-through;
+    }
+    .entity-cancelled:not(.selected) {
+      opacity: 0.55;
+    }
+    tr.entity-cancelled td {
+      opacity: 0.4;
+      text-decoration: line-through;
+    }
+
+    /* Completed entities: dimmed text only — no line-through (reserved for cancelled).
+       Provides a non-color affordance for colorblind users (WCAG 2.1 SC 1.4.1). */
+    .entity-completed .tree-node-key,
+    .entity-completed .tree-node-title {
+      opacity: 0.55;
+    }
+    tr.entity-completed td {
+      opacity: 0.55;
+    }
+
+    /* Compensate selected border for indented nodes */
+    .tree-node.selected.tree-node-epic    { padding-left: 13px; }
+    .tree-node.selected.tree-node-feature { padding-left: 37px; }
+    .tree-node.selected.tree-node-task    { padding-left: 53px; }
+    .tree-node.selected.tree-node-flat    { padding-left: 15px; }
+    .tree-node.selected.tree-node-doc-epic    { padding-left: 13px; }
+    .tree-node.selected.tree-node-doc-feature { padding-left: 37px; }
+
+    .tree-arrow {
+      width: 14px;
+      min-width: 14px;
+      font-size: 9px;
+      color: var(--fg-dim);
+      text-align: center;
+      transition: transform var(--transition);
+      flex-shrink: 0;
+    }
+
+    .tree-arrow-spacer {
+      width: 14px;
+      min-width: 14px;
+      flex-shrink: 0;
+    }
+
+    /* Status dot */
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      min-width: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+
+    .tree-node-key {
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', 'JetBrains Mono', monospace;
+      color: var(--accent);
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    .tree-node-title {
+      color: var(--fg-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+      flex: 1;
+    }
+
+    .tree-node-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    /* ============================================================
+       STATUS BADGES
+       ============================================================ */
+    .status-badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 2px 7px;
+      border-radius: 10px;
+      color: #fff;
+      white-space: nowrap;
+      line-height: 1.6;
+      /* background set via JS using getStatusColor() */
+    }
+
+    .status-badge-sm {
+      font-size: 9px;
+      padding: 1px 5px;
+    }
+
+    /* E27-F11: size badge — shown in sidebar tree nodes and detail panel */
+    .size-badge {
+      display: inline-block;
+      padding: 1px 6px;
+      margin-left: 6px;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: #cbd5e1;
+      background: #334155;
+      border-radius: 8px;
+      vertical-align: middle;
+    }
+    .props-row-size .props-cell-value { font-weight: 500; }
+
+    /* ============================================================
+       PICK FOLDER SCREEN
+       ============================================================ */
+    #pick-folder-screen {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 40px 20px;
+      text-align: center;
+      gap: 0;
+    }
+
+    .state-pick-folder #pick-folder-screen {
+      display: flex;
+    }
+
+    .pick-folder-icon {
+      opacity: 0.18;
+      margin-bottom: 28px;
+    }
+
+    .pick-folder-icon svg {
+      width: 96px;
+      height: 96px;
+    }
+
+    .pick-folder-heading {
+      font-size: 28px;
+      font-weight: 700;
+      color: var(--fg);
+      margin-bottom: 12px;
+      letter-spacing: -0.02em;
+    }
+
+    .pick-folder-instruction {
+      font-size: 14px;
+      color: var(--fg-muted);
+      margin-bottom: 28px;
+      max-width: 340px;
+      line-height: 1.6;
+    }
+
+    .pick-folder-btn {
+      background: var(--accent);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 10px 28px;
+      border-radius: var(--radius);
+      border: none;
+      cursor: pointer;
+      transition: background var(--transition), transform var(--transition);
+      box-shadow: 0 2px 12px rgba(77, 119, 255, 0.4);
+    }
+
+    .pick-folder-btn:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 16px rgba(77, 119, 255, 0.5);
+    }
+
+    .pick-folder-btn:active {
+      transform: translateY(0);
+    }
+
+    .pick-folder-note {
+      font-size: 11px;
+      color: var(--fg-dim);
+      margin-top: 16px;
+      max-width: 300px;
+    }
+
+    /* ============================================================
+       TAG CHIPS (E28-F06 REQ-F-016, AC-T1)
+       Uses existing theming tokens — no hardcoded colors.
+       ============================================================ */
+    .tag-chip {
+      display: inline-block;
+      padding: 2px 8px;
+      margin-right: 4px;
+      background: var(--accent-dim);
+      color: var(--fg);
+      border-radius: var(--radius-sm);
+      font-size: 0.85em;
+      font-weight: 500;
+    }
+
+    .entity-tags-row {
+      margin-top: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    /* ============================================================
+       TAG FILTER CONTROL (E28-F06 REQ-F-017)
+       Sidebar multi-select chip list.
+       ============================================================ */
+    .tag-filter-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .tag-filter-chips .chip {
+      cursor: pointer;
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-3);
+      color: var(--fg-muted);
+      user-select: none;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      transition: background var(--transition), color var(--transition);
+    }
+
+    .tag-filter-chips .chip:hover {
+      background: var(--bg-4);
+      color: var(--fg);
+    }
+
+    .tag-filter-chips .chip.selected {
+      background: var(--accent);
+      color: var(--fg);
+      border-color: var(--accent);
+    }
+
+    .tag-filter-chips .chip-empty {
+      color: var(--fg-dim);
+      font-style: italic;
+      font-size: 11px;
+      padding: 3px 0;
+      cursor: default;
+    }
+
+    .tag-filter-label {
+      display: block;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.10em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      padding: 8px 12px 4px;
+    }
+

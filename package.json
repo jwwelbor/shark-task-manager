@@ -1,0 +1,11 @@
+{
+  "name": "shark-task-manager-viewer-e2e",
+  "private": true,
+  "description": "Dev-only Playwright Chromium E2E test suite for the embedded Shark web viewer (go build and make test remain npm-free).",
+  "scripts": {
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0"
+  }
+}
