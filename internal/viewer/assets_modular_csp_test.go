@@ -208,33 +208,42 @@ func isCommentedFetch(src string, idx int) bool {
 	return strings.HasPrefix(prefix, "//") || strings.HasPrefix(prefix, "*") || strings.HasPrefix(prefix, "/*")
 }
 
+func isStandaloneFetchCall(src string, pos int) bool {
+	if isCommentedFetch(src, pos) {
+		return false
+	}
+	if pos == 0 {
+		return true
+	}
+	prev := src[pos-1]
+	return !((prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_')
+}
+
+func classifyFetchMethod(args string) string {
+	if m := fetchMethodRe.FindStringSubmatch(args); len(m) == 2 {
+		return strings.ToUpper(m[1])
+	}
+	if dynamicMethodRe.MatchString(args) {
+		return "DYNAMIC"
+	}
+	return "GET"
+}
+
 func scanModuleFetches(t *testing.T, name, text string) int {
 	t.Helper()
 	mutating := 0
-	offset := 0
-	for {
+	for offset := 0; ; {
 		idx := strings.Index(text[offset:], "fetch(")
 		if idx < 0 {
-			break
+			return mutating
 		}
 		pos := offset + idx
 		offset = pos + len("fetch(")
-		if isCommentedFetch(text, pos) {
+		if !isStandaloneFetchCall(text, pos) {
 			continue
 		}
-		if pos > 0 {
-			prev := text[pos-1]
-			if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' {
-				continue
-			}
-		}
 		args := extractFetchCallArgs(text, pos+len("fetch"))
-		method := "GET"
-		if m := fetchMethodRe.FindStringSubmatch(args); len(m) == 2 {
-			method = strings.ToUpper(m[1])
-		} else if dynamicMethodRe.MatchString(args) {
-			method = "DYNAMIC"
-		}
+		method := classifyFetchMethod(args)
 		if method == "GET" || method == "HEAD" {
 			continue
 		}
@@ -242,7 +251,6 @@ func scanModuleFetches(t *testing.T, name, text string) int {
 		assert.Contains(t, args, "headers: mutationHeaders(",
 			"%s: non-GET/HEAD fetch (method=%s) must attach headers: mutationHeaders(...): %s", name, method, args)
 	}
-	return mutating
 }
 
 func TestModularAssets_ZeroInlineAndExhaustiveCSRFFetchScan(t *testing.T) {

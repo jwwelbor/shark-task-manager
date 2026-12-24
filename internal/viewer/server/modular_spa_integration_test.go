@@ -66,6 +66,57 @@ func readEmbeddedBytes(t *testing.T, path string) (string, []byte) {
 	}
 }
 
+func walkCSSAssets(t *testing.T, baseURL, htmlText string) {
+	t.Helper()
+	cssMatches := htmlStylesheetHrefRe.FindAllStringSubmatch(htmlText, -1)
+	require.Len(t, cssMatches, 6, "shell must link 6 CSS stylesheets")
+	visited := make(map[string]bool, len(cssMatches))
+	for _, m := range cssMatches {
+		path := m[1]
+		wantCT, wantBytes := readEmbeddedBytes(t, path)
+		fetchAndVerifyAsset(t, baseURL, path, wantCT, wantBytes)
+		visited[strings.TrimPrefix(path, "/assets/css/")] = true
+	}
+	cssEntries, err := fs.ReadDir(viewerassets.CSSFS, "assets/css")
+	require.NoError(t, err)
+	assert.Len(t, visited, len(cssEntries), "every embedded CSS file must be linked by shell")
+}
+
+func walkScriptAndModuleAssets(t *testing.T, baseURL, htmlText string) {
+	t.Helper()
+	scriptMatches := htmlScriptSrcRe.FindAllStringSubmatch(htmlText, -1)
+	require.Len(t, scriptMatches, 5, "shell must load 4 vendor scripts and 1 entry ES module")
+	queue := make([]string, 0, 23)
+	for _, m := range scriptMatches {
+		path := m[1]
+		wantCT, wantBytes := readEmbeddedBytes(t, path)
+		fetchAndVerifyAsset(t, baseURL, path, wantCT, wantBytes)
+		if strings.HasPrefix(path, "/assets/js/") {
+			queue = append(queue, path)
+		}
+	}
+	visitedJS := make(map[string]bool)
+	for len(queue) > 0 {
+		path := queue[0]
+		queue = queue[1:]
+		if visitedJS[path] {
+			continue
+		}
+		visitedJS[path] = true
+		wantCT, wantBytes := readEmbeddedBytes(t, path)
+		body := fetchAndVerifyAsset(t, baseURL, path, wantCT, wantBytes)
+		for _, imp := range jsRelativeImportRe.FindAllStringSubmatch(string(body), -1) {
+			nextPath := "/assets/js/" + strings.TrimPrefix(imp[1], "./")
+			if !visitedJS[nextPath] {
+				queue = append(queue, nextPath)
+			}
+		}
+	}
+	jsEntries, err := fs.ReadDir(viewerassets.JSFS, "assets/js")
+	require.NoError(t, err)
+	assert.Len(t, visitedJS, len(jsEntries), "every embedded ES module must be reachable via HTTP imports from app.js")
+}
+
 func TestModularSPA_I01_EmbeddedAssetGraphStrictCSPAndCSRF(t *testing.T) {
 	baseURL, _, cleanup := startTestViewerServer(t)
 	defer cleanup()
@@ -85,52 +136,8 @@ func TestModularSPA_I01_EmbeddedAssetGraphStrictCSPAndCSRF(t *testing.T) {
 	assert.True(t, csrfMetaTagPattern.Match(rootBody), "GET / must inject 64-hex CSRF meta tag")
 	htmlText := string(rootBody)
 
-	cssMatches := htmlStylesheetHrefRe.FindAllStringSubmatch(htmlText, -1)
-	require.Len(t, cssMatches, 6, "shell must link 6 CSS stylesheets")
-	visitedCSS := make(map[string]bool, len(cssMatches))
-	for _, m := range cssMatches {
-		path := m[1]
-		wantCT, wantBytes := readEmbeddedBytes(t, path)
-		fetchAndVerifyAsset(t, baseURL, path, wantCT, wantBytes)
-		visitedCSS[strings.TrimPrefix(path, "/assets/css/")] = true
-	}
-	cssEntries, err := fs.ReadDir(viewerassets.CSSFS, "assets/css")
-	require.NoError(t, err)
-	assert.Len(t, visitedCSS, len(cssEntries), "every embedded CSS file must be linked by shell")
-
-	scriptMatches := htmlScriptSrcRe.FindAllStringSubmatch(htmlText, -1)
-	require.Len(t, scriptMatches, 5, "shell must load 4 vendor scripts and 1 entry ES module")
-	queue := make([]string, 0, 23)
-	for _, m := range scriptMatches {
-		path := m[1]
-		wantCT, wantBytes := readEmbeddedBytes(t, path)
-		fetchAndVerifyAsset(t, baseURL, path, wantCT, wantBytes)
-		if strings.HasPrefix(path, "/assets/js/") {
-			queue = append(queue, path)
-		}
-	}
-
-	visitedJS := make(map[string]bool)
-	for len(queue) > 0 {
-		path := queue[0]
-		queue = queue[1:]
-		if visitedJS[path] {
-			continue
-		}
-		visitedJS[path] = true
-		wantCT, wantBytes := readEmbeddedBytes(t, path)
-		body := fetchAndVerifyAsset(t, baseURL, path, wantCT, wantBytes)
-		for _, imp := range jsRelativeImportRe.FindAllStringSubmatch(string(body), -1) {
-			nextPath := "/assets/js/" + strings.TrimPrefix(imp[1], "./")
-			if !visitedJS[nextPath] {
-				queue = append(queue, nextPath)
-			}
-		}
-	}
-
-	jsEntries, err := fs.ReadDir(viewerassets.JSFS, "assets/js")
-	require.NoError(t, err)
-	assert.Len(t, visitedJS, len(jsEntries), "every embedded ES module must be reachable via HTTP imports from app.js")
+	walkCSSAssets(t, baseURL, htmlText)
+	walkScriptAndModuleAssets(t, baseURL, htmlText)
 }
 
 func seedX18Fixture(t *testing.T, repoDB *repository.DB, root string) {
@@ -181,15 +188,8 @@ func seedX18Fixture(t *testing.T, repoDB *repository.DB, root string) {
 	}
 }
 
-func TestModularSPA_X18_ConsumerMutationsAndScopedFileEdits(t *testing.T) {
-	root := t.TempDir()
-	baseURL, _, repoDB, cleanup := startTestViewerServerWithDB(t, root)
-	defer cleanup()
-
-	seedX18Fixture(t, repoDB, root)
-	token := fetchCSRFToken(t, baseURL)
-	client := &http.Client{Timeout: 5 * time.Second}
-
+func assertX18ReadRoutes(t *testing.T, baseURL string) {
+	t.Helper()
 	for _, path := range []string{
 		"/api/v1/viewer/summary",
 		"/api/v1/viewer/hierarchy",
@@ -208,16 +208,13 @@ func TestModularSPA_X18_ConsumerMutationsAndScopedFileEdits(t *testing.T) {
 			assert.Contains(t, string(body), "S001")
 		}
 	}
-
 	deniedRead := doGET(t, baseURL+"/api/v1/viewer/file/.env")
 	assert.NoError(t, deniedRead.Body.Close())
 	assert.Equal(t, http.StatusForbidden, deniedRead.StatusCode)
+}
 
-	authHeaders := map[string]string{
-		"Origin":        baseURL,
-		"Content-Type":  "application/json",
-		"X-Shark-Token": token,
-	}
+func assertX18ScopedEdits(t *testing.T, client *http.Client, baseURL, root string, authHeaders map[string]string) {
+	t.Helper()
 	okEdit := doRequest(t, client, http.MethodPut, baseURL+"/api/v1/edit/file", `{"path":"docs/plan/spec.md","content":"# Spec\nUpdated.\n"}`, authHeaders)
 	assert.NoError(t, okEdit.Body.Close())
 	assert.Equal(t, http.StatusOK, okEdit.StatusCode)
@@ -235,6 +232,24 @@ func TestModularSPA_X18_ConsumerMutationsAndScopedFileEdits(t *testing.T) {
 		require.NoError(t, readErr)
 		assert.Equal(t, before, after, "denied edit must leave %s untouched", denied)
 	}
+}
+
+func TestModularSPA_X18_ConsumerMutationsAndScopedFileEdits(t *testing.T) {
+	root := t.TempDir()
+	baseURL, _, repoDB, cleanup := startTestViewerServerWithDB(t, root)
+	defer cleanup()
+
+	seedX18Fixture(t, repoDB, root)
+	token := fetchCSRFToken(t, baseURL)
+	client := &http.Client{Timeout: 5 * time.Second}
+	authHeaders := map[string]string{
+		"Origin":        baseURL,
+		"Content-Type":  "application/json",
+		"X-Shark-Token": token,
+	}
+
+	assertX18ReadRoutes(t, baseURL)
+	assertX18ScopedEdits(t, client, baseURL, root, authHeaders)
 
 	noTok := doRequest(t, client, http.MethodPost, baseURL+"/api/v1/viewer/tasks/T-E01-F01-001/transition",
 		`{"target_status":"development"}`, map[string]string{"Origin": baseURL, "Content-Type": "application/json"})
