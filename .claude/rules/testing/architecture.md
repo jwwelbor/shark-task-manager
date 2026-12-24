@@ -1,5 +1,5 @@
 ---
-paths: "**/*_test.go"
+paths: "{**/*_test.go,tests/e2e/**/*,playwright.config.js,package.json,internal/viewer/assets/**/*}"
 ---
 
 # Testing Architecture
@@ -95,6 +95,8 @@ and `assets/js/*.js`) uses a **two-tier testing model**:
   - `internal/viewer/server/*_test.go` verifies live loopback HTTP routes,
     strict CSP/CSRF headers, `Host` allowlists, and `I-01` behavioral DOM-stub
     probes.
+  - `internal/api/viewer/*_test.go` and `internal/services/*viewer*_test.go`
+    cover viewer HTTP handlers, file-scope policy, and service-layer behavior.
   - **Prerequisite:** The host `node` CLI (Node 18/20/22/24) must be on `PATH`
     for the embedded ESM syntax checks and DOM-stub behavioral probes. `go build`
     requires no Node or npm tooling.

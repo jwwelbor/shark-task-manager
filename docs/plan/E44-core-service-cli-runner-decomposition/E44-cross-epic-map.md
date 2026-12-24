@@ -32,7 +32,14 @@ This file mirrors the global `X-##` rows in [docs/product/cross-epic-integration
 
 ### `X-18` (`E44` → `E45`, closed)
 - **Review status:** **Closed (`covered`).** Both producer (`E44-F01`, `E44-F02`) and consumer (`E45-F01` `completed`, `E45-F02` Playwright E2E + `tests/contracts/e45_x18_consumer_test.go`) are delivered and passing.
-- **Closure key:** `X-18-E45-viewer-spa-consumer-coverage` (**closed** in `docs/product/progress.md`).
+- **Owner decision:** Establish stable server/viewer/service seams in `E44-F01` and `E44-F02` ahead of `E45` ("Viewer SPA Modularization & Strict CSP"); close consumer coverage inside `E45-F01` and `E45-F02`.
+- **Open conditions:** None — `X-18-E45-viewer-spa-consumer-coverage` is closed in `docs/product/progress.md`.
+- **Gate mode:** `contract-only` (cross-epic staged handoff; `E44` shipped independently on `main`, `E45` consumes and closes it).
+- **Activation owners:** Producer: `E44-F01` (`completed`), `E44-F02` (`completed`); consumer: `E45-F01` (`completed`), `E45-F02`.
+- **Closure key:** `X-18-E45-viewer-spa-consumer-coverage` (**closed**).
+- **Counterpart status:** `E44` `completed` (`E44-F01` `completed`, `E44-F02` `completed`); `E45` `active` (`E45-F01` `completed`, `E45-F02` closing `X-18`).
+- **Shared-contract evidence:** E44 [architecture.md](architecture.md) §3.1, §3.2.
+- **Review basis:** `E44` `architecture.md` §3.1–§3.2, `E44` `uat-plan.md` `UAT-01`/`UAT-02`, `E44-F01`/`E44-F02` UAT PASS reports, `E45-F01` `code_review` R4 PASS + UAT APPROVED (`619e0ffa`), `E45-F02` `make test-viewer-e2e`, and `tests/contracts/e45_x18_consumer_test.go`.
 - **Demonstrability disposition:** **Delivered & verified** (`TestTC_I01_CLITypedExitSingletonsAndServerWiring`, `TestTC_I03_DecomposedSprintViewerAndFileScopeSeams`, `TestX18_E45ViewerSPAConsumerCoverage`, and `make test-viewer-e2e`).
 
 ## Preserved Existing Contracts (No New X-## Seam)

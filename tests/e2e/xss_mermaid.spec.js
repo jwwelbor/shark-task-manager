@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { EVIL_NOTE, startViewerFixture, attachPageGuards, openTaskInSidebar } = require('./viewer_harness');
+const { EVIL_NOTE, startViewerFixture, attachPageGuards, waitForAppReady, openTaskInSidebar } = require('./viewer_harness');
 
 const EXPECTED_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
@@ -19,6 +19,7 @@ test('XSS, nested <style>, Mermaid 10.9.8 SVG, and escaped notes stay safe under
   const rootResp = await page.goto(`${fixture.baseURL}/`, { waitUntil: 'networkidle' });
   expect(rootResp.status()).toBe(200);
   expect(rootResp.headers()['content-security-policy']).toBe(EXPECTED_CSP);
+  await waitForAppReady(page);
 
   await openTaskInSidebar(page, 'T-E01-F01-001');
 
@@ -26,8 +27,12 @@ test('XSS, nested <style>, Mermaid 10.9.8 SVG, and escaped notes stay safe under
   await page.locator('#ev-tab-overview').click();
   const showMore = page.locator('.notes-show-more');
   await expect(showMore).toBeVisible();
+  await expect(page.locator('.note-text', { hasText: EVIL_NOTE })).toHaveCount(0);
+  await expect(page.locator('meta[http-equiv="refresh"]')).toHaveCount(0);
+  expect(page.url().startsWith(fixture.baseURL)).toBe(true);
   await showMore.click();
   await expect(page.locator('.note-text', { hasText: EVIL_NOTE })).toBeVisible();
+  await expect(page.locator('meta[http-equiv="refresh"]')).toHaveCount(0);
   expect(page.url().startsWith(fixture.baseURL)).toBe(true);
 
   // Switch to Spec tab and inspect sanitized Markdown + Mermaid 10.9.8 SVG.

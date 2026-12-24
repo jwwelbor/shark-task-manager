@@ -17,7 +17,10 @@ function resolveChromiumExecutable() {
   for (const dir of dirs) {
     for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
       const candidate = path.join(cacheDir, dir, rel);
-      if (fs.existsSync(candidate)) return candidate;
+      if (fs.existsSync(candidate)) {
+        process.stderr.write(`[playwright.config] cached Chromium fallback: ${candidate} (expected ${expected})\n`);
+        return candidate;
+      }
     }
   }
   return undefined;
@@ -28,7 +31,7 @@ module.exports = defineConfig({
   timeout: 30_000,
   expect: { timeout: 10_000 },
   workers: 1,
-  retries: process.env.CI ? 1 : 0,
+  retries: 0,
   reporter: 'list',
   use: {
     browserName: 'chromium',

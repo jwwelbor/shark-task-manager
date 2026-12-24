@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect } = require('@playwright/test');
-const { startViewerFixture, attachPageGuards } = require('./viewer_harness');
+const { startViewerFixture, attachPageGuards, waitForAppReady } = require('./viewer_harness');
 
 let fixture;
 test.beforeAll(async () => {
@@ -17,6 +17,7 @@ test('UI Markdown edit persists via CSRF PUT and denied paths return 403 untouch
   const guards = await attachPageGuards(page, fixture.baseURL);
 
   await page.goto(`${fixture.baseURL}/`, { waitUntil: 'networkidle' });
+  await waitForAppReady(page);
 
   // Open docs/plan/editable.md via sidebar folder browser.
   await page.locator('#sidebar-content [data-folder-path="docs"]').click();
@@ -43,6 +44,7 @@ test('UI Markdown edit persists via CSRF PUT and denied paths return 403 untouch
 
   // Reload and confirm persistence in UI.
   await page.reload({ waitUntil: 'networkidle' });
+  await waitForAppReady(page);
   await page.locator('#sidebar-content [data-folder-path="docs"]').click();
   await page.locator('.folder-file-item[data-folder-path="docs/plan"]').click();
   await page.locator('.folder-file-item[data-file-path="docs/plan/editable.md"]').click();
@@ -66,6 +68,7 @@ test('UI Markdown edit persists via CSRF PUT and denied paths return 403 untouch
   const deniedTargets = [
     { rel: '.sharkconfig.json', disk: path.join(fixture.root, '.sharkconfig.json') },
     { rel: '.env', disk: path.join(fixture.root, '.env') },
+    { rel: '.shark/notes.md', disk: path.join(fixture.root, '.shark/notes.md') },
     { rel: 'cmd/shark/main.go', disk: path.join(fixture.root, 'cmd/shark/main.go') },
     { rel: '../escape.md', disk: fixture.escapePath },
   ];

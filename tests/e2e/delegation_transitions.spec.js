@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { startViewerFixture, attachPageGuards, openTaskInSidebar } = require('./viewer_harness');
+const { startViewerFixture, attachPageGuards, waitForAppReady, openTaskInSidebar } = require('./viewer_harness');
 
 let fixture;
 test.beforeAll(async () => {
@@ -15,32 +15,39 @@ test('delegated sprint selection fires once and UI workflow transition persists 
   const guards = await attachPageGuards(page, fixture.baseURL);
 
   await page.goto(`${fixture.baseURL}/`, { waitUntil: 'networkidle' });
+  await waitForAppReady(page);
 
   // Open Sprint view and verify single delegated click & Enter routing.
   await page.locator('#header-sprint-btn').click();
-  const row1 = page.locator('#content [data-sprint-item-key="T-E01-F01-001"]').first();
-  const row2 = page.locator('#content [data-sprint-item-key="T-E01-F01-002"]').first();
+  const drawer = page.locator('#content [data-sprint-drawer-for]');
+  await expect(drawer).toBeVisible();
+  const initialKey = await drawer.getAttribute('data-sprint-drawer-for');
+  const clickKey = initialKey === 'T-E01-F01-001' ? 'T-E01-F01-002' : 'T-E01-F01-001';
+  const enterKey = initialKey;
+
+  const row1 = page.locator(`#content [data-sprint-item-key="${clickKey}"]`).first();
+  const row2 = page.locator(`#content [data-sprint-item-key="${enterKey}"]`).first();
   await expect(row1).toBeVisible();
   await expect(row2).toBeVisible();
 
   let histCalls1 = 0;
   const onReq1 = (r) => {
-    if (r.url().includes('/api/v1/viewer/history/T-E01-F01-001')) histCalls1++;
+    if (r.url().includes(`/api/v1/viewer/history/${clickKey}`)) histCalls1++;
   };
   page.on('request', onReq1);
   await row1.click();
-  await expect(page.locator('#content')).toContainText('Adversarial Task');
+  await expect(page.locator(`#content [data-sprint-drawer-for="${clickKey}"]`)).toBeVisible();
   await page.waitForTimeout(250);
   page.off('request', onReq1);
   expect(histCalls1).toBe(1);
 
   let histCalls2 = 0;
   const onReq2 = (r) => {
-    if (r.url().includes('/api/v1/viewer/history/T-E01-F01-002')) histCalls2++;
+    if (r.url().includes(`/api/v1/viewer/history/${enterKey}`)) histCalls2++;
   };
   page.on('request', onReq2);
   await row2.press('Enter');
-  await expect(page.locator('#content')).toContainText('Blocked Sprint Task');
+  await expect(page.locator(`#content [data-sprint-drawer-for="${enterKey}"]`)).toBeVisible();
   await page.waitForTimeout(250);
   page.off('request', onReq2);
   expect(histCalls2).toBe(1);

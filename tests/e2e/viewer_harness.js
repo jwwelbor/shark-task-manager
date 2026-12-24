@@ -45,8 +45,13 @@ function resolveBinaries() {
     const repoRoot = path.resolve(__dirname, '../..');
     sharkBin = path.join(ownedDir, 'shark');
     serverBin = path.join(ownedDir, 'server');
-    execFileSync('go', ['build', '-o', sharkBin, './cmd/shark/main.go'], { cwd: repoRoot, env: cleanEnv(), stdio: 'pipe' });
-    execFileSync('go', ['build', '-o', serverBin, './cmd/server'], { cwd: repoRoot, env: cleanEnv(), stdio: 'pipe' });
+    try {
+      execFileSync('go', ['build', '-o', sharkBin, './cmd/shark/main.go'], { cwd: repoRoot, env: cleanEnv(), stdio: 'pipe' });
+      execFileSync('go', ['build', '-o', serverBin, './cmd/server'], { cwd: repoRoot, env: cleanEnv(), stdio: 'pipe' });
+    } catch (err) {
+      fs.rmSync(ownedDir, { recursive: true, force: true });
+      throw err;
+    }
   }
   return { sharkBin, serverBin, ownedDir };
 }
@@ -109,6 +114,7 @@ function seedProject(sharkBin, parentDir) {
     database: { backend: 'sqlite', url: dbPath, skip_migrations: false },
   }, null, 2) + '\n');
   writeFileEnsure(path.join(root, '.env'), 'SECRET=do-not-expose\n');
+  writeFileEnsure(path.join(root, '.shark/notes.md'), '# Denied dir with allowed .md ext\n');
   writeFileEnsure(path.join(root, 'cmd/shark/main.go'), 'package main\nfunc main() {}\n');
   writeFileEnsure(path.join(parentDir, 'escape.md'), '# Outside project root\n');
   writeFileEnsure(path.join(root, 'docs/plan/spec.md'), ADVERSARIAL_SPEC_MD);
@@ -120,10 +126,13 @@ function seedProject(sharkBin, parentDir) {
   runShark(sharkBin, root, dbPath, ['create', 'task', 'E01', 'F01', 'Blocked Sprint Task', '--key=T-E01-F01-002']);
   runShark(sharkBin, root, dbPath, ['status', 'set', 'T-E01-F01-002', 'blocked', '--force', '--reason=Seed blocked sprint task']);
 
+  // Seed EVIL_NOTE first with >1s gap so newest-first ordering places it strictly
+  // behind "Show more" (SQLite CURRENT_TIMESTAMP has 1s granularity, no id tie-break).
+  runShark(sharkBin, root, dbPath, ['notes', 'add', 'T-E01-F01-001', '--type=comment', EVIL_NOTE]);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
   for (let i = 1; i <= 5; i++) {
     runShark(sharkBin, root, dbPath, ['notes', 'add', 'T-E01-F01-001', '--type=comment', `Seed note ${i}`]);
   }
-  runShark(sharkBin, root, dbPath, ['notes', 'add', 'T-E01-F01-001', '--type=comment', EVIL_NOTE]);
 
   const start = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
   const end = new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10);
@@ -137,34 +146,49 @@ function seedProject(sharkBin, parentDir) {
 
 async function startViewerFixture() {
   const { sharkBin, serverBin, ownedDir } = resolveBinaries();
-  const parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shark-e2e-proj-'));
-  const { root, dbPath, escapePath } = seedProject(sharkBin, parentDir);
-  const port = await findFreePort();
-  const baseURL = `http://127.0.0.1:${port}`;
+  let parentDir = null;
+  let child = null;
+  try {
+    parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shark-e2e-proj-'));
+    const { root, dbPath, escapePath } = seedProject(sharkBin, parentDir);
+    const port = await findFreePort();
+    const baseURL = `http://127.0.0.1:${port}`;
 
-  const child = spawn(serverBin, [], {
-    cwd: root,
-    env: cleanEnv({ PORT: String(port), SHARK_DB_BACKEND: 'sqlite', SHARK_DB_URL: dbPath }),
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let serverStderr = '';
-  child.stderr.on('data', (chunk) => { serverStderr += chunk.toString(); });
+    child = spawn(serverBin, [], {
+      cwd: root,
+      env: cleanEnv({ PORT: String(port), SHARK_DB_BACKEND: 'sqlite', SHARK_DB_URL: dbPath }),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let serverStderr = '';
+    child.stderr.on('data', (chunk) => { serverStderr += chunk.toString(); });
 
-  await waitForHealth(baseURL).catch((err) => {
-    child.kill('SIGTERM');
-    throw new Error(`viewer failed to start: ${err.message}\n${serverStderr}`);
-  });
+    await waitForHealth(baseURL).catch((err) => {
+      throw new Error(`viewer failed to start: ${err.message}\n${serverStderr}`);
+    });
 
-  const stop = async () => {
-    if (!child.killed && child.exitCode === null) {
-      child.kill('SIGTERM');
-      await new Promise((res) => child.once('exit', res));
+    const stop = async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        await new Promise((res) => {
+          const timer = setTimeout(() => {
+            try { child.kill('SIGKILL'); } catch { /* already exited */ }
+          }, 3000);
+          child.once('exit', () => { clearTimeout(timer); res(); });
+          child.kill('SIGTERM');
+        });
+      }
+      fs.rmSync(parentDir, { recursive: true, force: true });
+      if (ownedDir) fs.rmSync(ownedDir, { recursive: true, force: true });
+    };
+
+    return { baseURL, root, dbPath, escapePath, sharkBin, stop, runShark: (args) => runShark(sharkBin, root, dbPath, args) };
+  } catch (err) {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGKILL'); } catch { /* already exited */ }
     }
-    fs.rmSync(parentDir, { recursive: true, force: true });
+    if (parentDir) fs.rmSync(parentDir, { recursive: true, force: true });
     if (ownedDir) fs.rmSync(ownedDir, { recursive: true, force: true });
-  };
-
-  return { baseURL, root, dbPath, escapePath, sharkBin, stop, runShark: (args) => runShark(sharkBin, root, dbPath, args) };
+    throw err;
+  }
 }
 
 async function attachPageGuards(page, baseURL) {
@@ -174,10 +198,10 @@ async function attachPageGuards(page, baseURL) {
   const cspViolations = [];
   const notFoundURLs = [];
 
+  await page.exposeFunction('__sharkRecordCSP', (v) => cspViolations.push(v));
   await page.addInitScript(() => {
-    window.__cspViolations = [];
     document.addEventListener('securitypolicyviolation', (e) => {
-      window.__cspViolations.push({
+      window.__sharkRecordCSP({
         directive: e.violatedDirective,
         blockedURI: e.blockedURI,
         sourceFile: e.sourceFile,
@@ -199,12 +223,6 @@ async function attachPageGuards(page, baseURL) {
   });
 
   const assertClean = async () => {
-    try {
-      const live = await page.evaluate(() => window.__cspViolations || []);
-      cspViolations.push(...live);
-    } catch {
-      // Page may have closed on test failure.
-    }
     const problems = [];
     if (pageErrors.length) problems.push(`pageerror: ${JSON.stringify(pageErrors)}`);
     if (consoleErrors.length) problems.push(`console.error: ${JSON.stringify(consoleErrors)} (http>=400: ${JSON.stringify(notFoundURLs)})`);
@@ -214,6 +232,10 @@ async function attachPageGuards(page, baseURL) {
   };
 
   return { assertClean };
+}
+
+async function waitForAppReady(page) {
+  await page.locator('#sidebar-content [data-key="E01"]').waitFor({ state: 'visible' });
 }
 
 async function openTaskInSidebar(page, taskKey) {
@@ -242,4 +264,4 @@ async function openTaskInSidebar(page, taskKey) {
   await taskNode.click();
 }
 
-module.exports = { EVIL_NOTE, startViewerFixture, attachPageGuards, openTaskInSidebar };
+module.exports = { EVIL_NOTE, startViewerFixture, attachPageGuards, waitForAppReady, openTaskInSidebar };

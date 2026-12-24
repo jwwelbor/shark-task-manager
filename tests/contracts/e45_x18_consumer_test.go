@@ -28,36 +28,23 @@ const expectedX18ViewerCSP = "default-src 'self'; script-src 'self'; style-src '
 
 var x18CSRFMetaRe = regexp.MustCompile(`<meta\s+name="shark-csrf-token"\s+content="([0-9a-f]{64})">`)
 
-func repoRootForX18(t *testing.T) string {
-	t.Helper()
-	wd, err := os.Getwd()
-	require.NoError(t, err)
-	return filepath.Clean(filepath.Join(wd, "..", ".."))
-}
-
 func startX18Server(t *testing.T, root string) (string, *repository.DB) {
 	t.Helper()
 	sqlDB, err := db.InitDB(":memory:")
 	require.NoError(t, err)
 	repoDB := repository.NewDB(sqlDB)
-
-	container, err := viewerserver.WireServicesWithConfig(repoDB, root)
-	require.NoError(t, err)
-	require.NotNil(t, container.ViewerService)
-	require.NotNil(t, container.EditSvc)
-	require.NotNil(t, container.MutationService)
+	seedX18ContractFixture(t, repoDB, root)
 
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
 
 	ready := make(chan struct{})
 	srvErr := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
 		srvErr <- viewerserver.StartServer(ctx, viewerserver.Options{
-			Addr:        addr,
+			Listener:    ln,
 			DB:          repoDB,
 			ProjectRoot: root,
 			Ready:       ready,
@@ -66,8 +53,10 @@ func startX18Server(t *testing.T, root string) (string, *repository.DB) {
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case <-srvErr:
+		case err := <-srvErr:
+			assert.NoError(t, err, "StartServer shutdown error")
 		case <-time.After(5 * time.Second):
+			t.Error("StartServer did not shut down within 5s")
 		}
 		// In-memory test DB holds no durable state.
 		_ = repoDB.Close()
@@ -157,7 +146,6 @@ func assertX18MapsClosed(t *testing.T, repoRoot string) {
 func TestX18_E45ViewerSPAConsumerCoverage(t *testing.T) {
 	root := t.TempDir()
 	baseURL, repoDB := startX18Server(t, root)
-	seedX18ContractFixture(t, repoDB, root)
 
 	code, hdrs, body := x18DoRequest(t, http.MethodGet, baseURL+"/", "", nil)
 	require.Equal(t, http.StatusOK, code)
@@ -193,5 +181,5 @@ func TestX18_E45ViewerSPAConsumerCoverage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.TaskStatus("development"), gotTask.Status)
 
-	assertX18MapsClosed(t, repoRootForX18(t))
+	assertX18MapsClosed(t, projectRootTC011(t))
 }
