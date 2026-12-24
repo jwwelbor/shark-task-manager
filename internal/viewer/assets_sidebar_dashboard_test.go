@@ -3,12 +3,10 @@ package viewer_test
 import (
 	"strings"
 	"testing"
-
-	viewer "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
 func TestViewerHTMLSprintTreeRendersCatalogRows(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	required := []string{
 		"sprintCatalogRows",
@@ -34,7 +32,7 @@ func TestViewerHTMLSprintTreeRendersCatalogRows(t *testing.T) {
 }
 
 func TestViewerHTMLMermaidPanZoomMarkers(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	required := []string{
 		"/assets/vendor/svg-pan-zoom.min.js",
@@ -78,7 +76,7 @@ func TestViewerHTMLMermaidPanZoomMarkers(t *testing.T) {
 // TestViewerHTMLSidebarSection verifies that the === SIDEBAR === section label
 // and the renderSidebar function are present. TC-TREE-01 (section present).
 func TestViewerHTMLSidebarSection(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "=== SIDEBAR ===") {
 		t.Error("viewer.html missing '=== SIDEBAR ===' section label")
@@ -91,7 +89,7 @@ func TestViewerHTMLSidebarSection(t *testing.T) {
 // TestViewerHTMLSidebarNodeBuilders verifies that all required node builder
 // functions are present. TC-TREE-02, TC-TREE-03, TC-TREE-05.
 func TestViewerHTMLSidebarNodeBuilders(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	builders := []string{
 		"buildEpicNodeHtml",
@@ -113,7 +111,7 @@ func TestViewerHTMLSidebarNodeBuilders(t *testing.T) {
 // TestViewerHTMLSidebarIndentationClasses verifies that the CSS classes
 // matching the spec §2.6.2 indentation table are present. TC-TREE-01 through TC-TREE-03.
 func TestViewerHTMLSidebarIndentationClasses(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Spec §2.6.2: epics=16px, features=40px, tasks=56px, flat=18px
 	indentClasses := []string{
@@ -132,7 +130,7 @@ func TestViewerHTMLSidebarIndentationClasses(t *testing.T) {
 // TestViewerHTMLSidebarSelectedState verifies that the selected state
 // CSS rules and JS logic are present. TC-TREE-04.
 func TestViewerHTMLSidebarSelectedState(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// CSS: selected class with dark tint and 3px accent border
 	if !strings.Contains(content, "tree-node.selected") {
@@ -151,7 +149,7 @@ func TestViewerHTMLSidebarSelectedState(t *testing.T) {
 // TestViewerHTMLScrollSidebarToKey verifies that the scrollSidebarToKey
 // helper is present. TC-TREE-04 (programmatic selection).
 func TestViewerHTMLScrollSidebarToKey(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "scrollSidebarToKey") {
 		t.Error("viewer.html missing 'scrollSidebarToKey' helper function")
@@ -164,7 +162,7 @@ func TestViewerHTMLScrollSidebarToKey(t *testing.T) {
 // TestViewerHTMLExpandCollapseState verifies that expand/collapse state sets
 // (expandedEpics, expandedFeatures) and arrow rendering are present. TC-TREE-02.
 func TestViewerHTMLExpandCollapseState(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "expandedEpics") {
 		t.Error("viewer.html missing 'expandedEpics' Set for expand/collapse state")
@@ -184,7 +182,7 @@ func TestViewerHTMLExpandCollapseState(t *testing.T) {
 // TestViewerHTMLStatusDotColorIntegration verifies that the status dot
 // uses getStatusColor() for its background. TC-COLOR-01.
 func TestViewerHTMLStatusDotColorIntegration(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "buildStatusDotHtml") {
 		t.Error("viewer.html missing 'buildStatusDotHtml' function")
@@ -198,7 +196,7 @@ func TestViewerHTMLStatusDotColorIntegration(t *testing.T) {
 // TestViewerHTMLSidebarRenderCall verifies that renderSidebar() is called
 // from the render() dispatcher for non-pick-folder states.
 func TestViewerHTMLSidebarRenderCall(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderSidebar must be called from render() for dashboard and entity_view
 	// We check that both appear in the same switch block
@@ -210,7 +208,7 @@ func TestViewerHTMLSidebarRenderCall(t *testing.T) {
 // TestViewerHTMLSidebarFlatSections verifies that Ideas and Change Cards flat
 // section rendering is wired. TC-TREE-05.
 func TestViewerHTMLSidebarFlatSections(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	flatSections := []string{
 		"Ideas",
@@ -228,7 +226,7 @@ func TestViewerHTMLSidebarFlatSections(t *testing.T) {
 // TestViewerHTMLDashboardSection verifies that the === DASHBOARD === section
 // label and the renderDashboard orchestrator are present. TC-VIS-04.
 func TestViewerHTMLDashboardSection(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "=== DASHBOARD ===") {
 		t.Error("viewer.html missing '=== DASHBOARD ===' section label")
@@ -241,7 +239,7 @@ func TestViewerHTMLDashboardSection(t *testing.T) {
 // TestViewerHTMLStatusBreakdownSection verifies that renderStatusBreakdown()
 // is present and uses summaryData to build entity type cards. TC-VIS-04.
 func TestViewerHTMLStatusBreakdownSection(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "renderStatusBreakdown") {
 		t.Error("viewer.html missing 'renderStatusBreakdown' function")
@@ -264,7 +262,7 @@ func TestViewerHTMLStatusBreakdownSection(t *testing.T) {
 // colors in the Status Breakdown section are derived from getStatusColor().
 // TC-COLOR-01, TC-VIS-05.
 func TestViewerHTMLStatusBreakdownUsesGetStatusColor(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderStatusBreakdown must call getStatusColor for badge background
 	if !strings.Contains(content, "getStatusColor") {
@@ -279,7 +277,7 @@ func TestViewerHTMLStatusBreakdownUsesGetStatusColor(t *testing.T) {
 // TestViewerHTMLFeatureProgressSection verifies that renderFeatureProgress()
 // is present and produces a progress bar list from treeData. TC-VIS-05.
 func TestViewerHTMLFeatureProgressSection(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "renderFeatureProgress") {
 		t.Error("viewer.html missing 'renderFeatureProgress' function")
@@ -301,7 +299,7 @@ func TestViewerHTMLFeatureProgressSection(t *testing.T) {
 // TestViewerHTMLFeatureProgressClickHandler verifies that clicking a feature
 // key in the Feature Progress list calls navigateToEntity(). TC-VIS-05.
 func TestViewerHTMLFeatureProgressClickHandler(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "navigateToEntity") {
 		t.Error("viewer.html missing 'navigateToEntity' stub function for feature key clicks")
@@ -311,7 +309,7 @@ func TestViewerHTMLFeatureProgressClickHandler(t *testing.T) {
 // TestViewerHTMLDashboardNullGuards verifies that the dashboard gracefully
 // handles null summaryData and empty treeData. TC-API-06.
 func TestViewerHTMLDashboardNullGuards(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Null summaryData guard — show inline message
 	if !strings.Contains(content, "Failed to load status data") {
@@ -327,7 +325,7 @@ func TestViewerHTMLDashboardNullGuards(t *testing.T) {
 // Transitions and Stale Entities sections are present (to be completed in
 // Task 5). TC-VIS-04.
 func TestViewerHTMLDashboardStubsForTask5(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "renderActiveTransitions") {
 		t.Error("viewer.html missing 'renderActiveTransitions' stub function (Task 5 target)")
@@ -340,7 +338,7 @@ func TestViewerHTMLDashboardStubsForTask5(t *testing.T) {
 // TestViewerHTMLActiveTransitionsImplementation verifies that
 // renderActiveTransitions() is fully implemented (Task 5). TC-VIS-06.
 func TestViewerHTMLActiveTransitionsImplementation(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must NOT still be a stub
 	if strings.Contains(content, "Active Transitions — coming in Task 5") {
@@ -379,7 +377,7 @@ func TestViewerHTMLActiveTransitionsImplementation(t *testing.T) {
 // TestViewerHTMLStaleEntitiesImplementation verifies that renderStaleEntities()
 // is fully implemented (Task 5). TC-STALE-01, TC-STALE-02, TC-STALE-03.
 func TestViewerHTMLStaleEntitiesImplementation(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must NOT still be a stub
 	if strings.Contains(content, "Stale Entities — coming in Task 5") {
@@ -420,7 +418,7 @@ func TestViewerHTMLStaleEntitiesImplementation(t *testing.T) {
 // TestViewerHTMLDataLoadingFixes verifies that the treeData and recentActivity
 // assignments correctly unpack the API response objects. TC-VIS-06, TC-STALE-01.
 func TestViewerHTMLDataLoadingFixes(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// treeData should unpack hierarchy.epics (not treat the whole response as an array)
 	if !strings.Contains(content, "hierarchy?.epics") {
@@ -436,7 +434,7 @@ func TestViewerHTMLDataLoadingFixes(t *testing.T) {
 // TestViewerHTMLEntityViewSection verifies that the === ENTITY VIEW === section
 // label and the renderEntityView function are fully implemented. TC-VIS-08.
 func TestViewerHTMLEntityViewSection(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "=== ENTITY VIEW ===") {
 		t.Error("viewer.html missing '=== ENTITY VIEW ===' section label")

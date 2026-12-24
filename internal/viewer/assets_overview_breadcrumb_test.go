@@ -3,14 +3,12 @@ package viewer_test
 import (
 	"strings"
 	"testing"
-
-	viewer "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
 // TestViewerHTMLBreadcrumbFunction verifies that renderBreadcrumb function is
 // defined and produces the correct structure. TC-F003-1, AC-003.1.
 func TestViewerHTMLBreadcrumbFunction(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderBreadcrumb function must be defined
 	if !strings.Contains(content, "function renderBreadcrumb(") {
@@ -31,7 +29,7 @@ func TestViewerHTMLBreadcrumbFunction(t *testing.T) {
 // TestViewerHTMLBreadcrumbNavigableSegments verifies that non-current segments
 // carry data-navigate-key and role="button". TC-F003-2, AC-003.2.
 func TestViewerHTMLBreadcrumbNavigableSegments(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Parent segments must carry data-navigate-key
 	if !strings.Contains(content, `data-navigate-key="${escapeHtml(seg.key)}"`) {
@@ -52,7 +50,7 @@ func TestViewerHTMLBreadcrumbNavigableSegments(t *testing.T) {
 // TestViewerHTMLBreadcrumbCurrentSegment verifies that the last segment (current
 // entity) has the .current class and no data-navigate-key. TC-F003-3, AC-003.3.
 func TestViewerHTMLBreadcrumbCurrentSegment(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Current segment must have .current class
 	if !strings.Contains(content, `breadcrumb-seg current`) {
@@ -69,7 +67,7 @@ func TestViewerHTMLBreadcrumbCurrentSegment(t *testing.T) {
 // TestViewerHTMLBreadcrumbSeparator verifies that the separator character › is
 // used between segments. TC-F003-4, AC-003.4.
 func TestViewerHTMLBreadcrumbSeparator(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Separator must use the › character
 	if !strings.Contains(content, "breadcrumb-sep") {
@@ -80,7 +78,7 @@ func TestViewerHTMLBreadcrumbSeparator(t *testing.T) {
 // TestViewerHTMLBreadcrumbInEntityView verifies that renderBreadcrumb is called
 // inside renderEntityView, between the title and the properties panel. AC-003.1.
 func TestViewerHTMLBreadcrumbInEntityView(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderBreadcrumb must be called in renderEntityView context
 	if !strings.Contains(content, "renderBreadcrumb(entity)") {
@@ -91,7 +89,7 @@ func TestViewerHTMLBreadcrumbInEntityView(t *testing.T) {
 // TestViewerHTMLBreadcrumbCSS verifies that the breadcrumb CSS rules are present.
 // TC-F003-1, AC-003.1.
 func TestViewerHTMLBreadcrumbCSS(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	cssRules := []string{
 		".breadcrumb",
@@ -108,7 +106,7 @@ func TestViewerHTMLBreadcrumbCSS(t *testing.T) {
 // TestViewerHTMLStatusAccentPropsGrid verifies that the properties panel
 // (.props-grid) gets a status-driven left-border accent. TC-F012-1, AC-012.1.
 func TestViewerHTMLStatusAccentPropsGrid(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// props-grid must include data-status-accent attribute when a status is known
 	if !strings.Contains(content, "data-status-accent") {
@@ -124,7 +122,7 @@ func TestViewerHTMLStatusAccentPropsGrid(t *testing.T) {
 // TestViewerHTMLStatusAccentBorderStyle verifies that the status accent uses
 // border-left inline style on the props-grid. TC-F012-1, AC-012.1.
 func TestViewerHTMLStatusAccentBorderStyle(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The renderPropertiesPanel must apply a border-left style using the status color
 	if !strings.Contains(content, "border-left") {
@@ -141,7 +139,7 @@ func TestViewerHTMLStatusAccentBorderStyle(t *testing.T) {
 // for Enter/Space on [data-navigate-key][role="button"] is added. TC-NF-002,
 // AC-NF-002.1, AC-T4.
 func TestViewerHTMLKeydownNavigationHandler(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must check for both Enter and Space keys
 	if !strings.Contains(content, `e.key === 'Enter'`) {
@@ -175,7 +173,7 @@ func TestViewerHTMLKeydownNavigationHandler(t *testing.T) {
 // required by the epic/feature Overview pane are present.
 // TC-F004-3, TC-F005-3 — derived from treeData, no new network call.
 func TestViewerHTMLOverviewSharedHelpers(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	helpers := []string{
 		"function countByStatus(",
@@ -195,7 +193,7 @@ func TestViewerHTMLOverviewSharedHelpers(t *testing.T) {
 // TestViewerHTMLFeatureRollupSection verifies that renderFeatureRollupSection is
 // present and uses getStatusColor for pill colors. TC-F004-1, TC-F004-2, AC-004.1–AC-004.4.
 func TestViewerHTMLFeatureRollupSection(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Function must exist
 	if !strings.Contains(content, "function renderFeatureRollupSection(") {
@@ -237,7 +235,7 @@ func TestViewerHTMLFeatureRollupSection(t *testing.T) {
 // with a segmented progress bar and weighted-progress label.
 // TC-F005-1, TC-F005-2, TC-F005-3, AC-005.1–AC-005.4.
 func TestViewerHTMLTaskRollupSection(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Function must exist
 	if !strings.Contains(content, "function renderTaskRollupSection(") {
@@ -280,7 +278,7 @@ func TestViewerHTMLTaskRollupSection(t *testing.T) {
 // present with the required columns and clickable KEY cells.
 // TC-F008-1, TC-F008-2, TC-F008-3, TC-F008-4, TC-F008-5, AC-008.1–AC-008.5.
 func TestViewerHTMLFeaturesTableSection(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Function must exist
 	if !strings.Contains(content, "function renderFeaturesTableSection(") {
@@ -325,7 +323,7 @@ func TestViewerHTMLFeaturesTableSection(t *testing.T) {
 // dispatches to the real section renderers (not placeholder text).
 // TC-F004-1, TC-F005-1, TC-F008-1 — replaces placeholder stubs.
 func TestViewerHTMLOverviewPaneDispatchUpdated(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must call renderFeatureRollupSection for epic case (REQ-F-004)
 	if !strings.Contains(content, "renderFeatureRollupSection(entity)") {
@@ -353,7 +351,7 @@ func TestViewerHTMLOverviewPaneDispatchUpdated(t *testing.T) {
 // feature rows (in epic overview), task rows (in feature overview), and dependency links
 // (in task overview) are clickable with the mouse. TC-E27-F09-006.
 func TestViewerHTMLOverviewPaneNavigationDelegation(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderOverviewPane must call querySelectorAll('[data-navigate-key]') for delegation
 	if !strings.Contains(content, "querySelectorAll('[data-navigate-key]')") {
@@ -364,7 +362,7 @@ func TestViewerHTMLOverviewPaneNavigationDelegation(t *testing.T) {
 // TestViewerHTMLOverviewCSSRules verifies that overview-specific CSS classes are present.
 // TC-F004-1, TC-F005-1, TC-F008-3.
 func TestViewerHTMLOverviewCSSRules(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	cssRules := []string{
 		".ov-section",
@@ -388,7 +386,7 @@ func TestViewerHTMLOverviewCSSRules(t *testing.T) {
 // TestViewerHTMLNotesPlaceholderAndCache verifies that the notes caching and
 // placeholder functions are present. TC-F010-1, AC-010.1, AC-010.7.
 func TestViewerHTMLNotesPlaceholderAndCache(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "notesCache") {
 		t.Error("viewer.html missing notesCache Map — session cache required for notes (AC-010.1)")
@@ -410,7 +408,7 @@ func TestViewerHTMLNotesPlaceholderAndCache(t *testing.T) {
 // TestViewerHTMLRelatedDocsPlaceholderAndCache verifies that the related-docs caching
 // and placeholder functions are present. AC-011.4.
 func TestViewerHTMLRelatedDocsPlaceholderAndCache(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "relatedDocsCache") {
 		t.Error("viewer.html missing relatedDocsCache Map — session cache required for docs (AC-011.4)")
@@ -433,7 +431,7 @@ func TestViewerHTMLRelatedDocsPlaceholderAndCache(t *testing.T) {
 // hardcoded status name literals in the actionItems filter logic.
 // TC-F007-1, AC-007.1.
 func TestViewerHTMLActionItemsNoHardcodedStatusNames(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The actionItems function itself must not use hardcoded status literals
 	forbiddenLiterals := []string{

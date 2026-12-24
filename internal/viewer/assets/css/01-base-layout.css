@@ -1,0 +1,408 @@
+    /* ============================================================
+       CSS CUSTOM PROPERTIES — Dark Slate Palette
+       ============================================================ */
+    :root {
+      --bg:             #0d0f12;
+      --bg-2:           #161920;
+      --bg-3:           #1e222b;
+      --bg-4:           #252a35;
+      --fg:             #e8eaf0;
+      --fg-muted:       #8a8f9e;
+      --fg-dim:         #555c6e;
+      --accent:         #4d77ff;
+      --accent-hover:   #6690ff;
+      --accent-dim:     #1e2d5a;
+      --border:         #2a2f3d;
+      --border-light:   #353b4d;
+      --sidebar-width:  320px;
+      --header-height:  44px;
+      --radius-sm:      4px;
+      --radius:         6px;
+      --radius-lg:      8px;
+      --shadow:         0 2px 8px rgba(0,0,0,0.4);
+      --transition:     150ms ease;
+    }
+
+    /* ============================================================
+       RESET & BASE
+       ============================================================ */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      overflow: hidden;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      color: var(--accent-hover);
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: none;
+      font: inherit;
+      color: inherit;
+    }
+
+    /* ============================================================
+       TYPOGRAPHY
+       ============================================================ */
+
+    /* Monospace for entity keys */
+    .key, .mono {
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', 'JetBrains Mono', monospace;
+      color: var(--accent);
+      font-size: 12px;
+    }
+
+    /* Uppercase small-caps for section headers */
+    .section-label {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+    }
+
+    /* ============================================================
+       3-PANEL APP LAYOUT
+       ============================================================ */
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    #header {
+      height: var(--header-height);
+      min-height: var(--header-height);
+      background: var(--bg-2);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 14px;
+      gap: 12px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    #body-row {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    #sidebar {
+      width: var(--sidebar-width);
+      min-width: var(--sidebar-width);
+      background: var(--bg-2);
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+      overflow-x: hidden;
+      flex-shrink: 0;
+    }
+
+    #sidebar-resizer {
+      width: 6px;
+      flex-shrink: 0;
+      cursor: col-resize;
+      touch-action: none;
+      background: transparent;
+      border-right: 1px solid transparent;
+      transition: background var(--transition), border-color var(--transition);
+    }
+
+    #sidebar-resizer:hover,
+    body.is-resizing-sidebar #sidebar-resizer {
+      background: rgba(77, 119, 255, 0.12);
+      border-right-color: var(--accent-dim);
+    }
+
+    #content {
+      flex: 1;
+      min-width: 0;
+      overflow-y: auto;
+      background: var(--bg);
+      padding: 20px 24px;
+    }
+
+    /* Hide header/sidebar on pick_folder state */
+    .state-pick-folder #header,
+    .state-pick-folder #body-row #sidebar,
+    .state-pick-folder #body-row #sidebar-resizer {
+      display: none;
+    }
+
+    .state-pick-folder #content {
+      padding: 0;
+    }
+
+    /* ============================================================
+       HEADER BAR
+       ============================================================ */
+    #header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+    }
+
+    #header-dashboard-btn {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      transition: background var(--transition);
+    }
+
+    #header-dashboard-btn:hover {
+      background: var(--bg-3);
+      color: var(--fg);
+    }
+
+    #header-sprint-btn {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg-muted);
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      transition: background var(--transition), color var(--transition);
+    }
+
+    #header-sprint-btn:hover {
+      background: var(--bg-3);
+      color: var(--fg);
+    }
+
+    #header-sprint-btn.is-active {
+      background: var(--accent-dim);
+      color: var(--fg);
+    }
+
+    .header-pill {
+      font-size: 11px;
+      background: var(--bg-3);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 2px 8px;
+      color: var(--fg-muted);
+      white-space: nowrap;
+    }
+
+    #header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .header-btn {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-3);
+      color: var(--fg-muted);
+      transition: background var(--transition), color var(--transition);
+    }
+
+    .header-btn:hover {
+      background: var(--bg-4);
+      color: var(--fg);
+    }
+
+    .header-btn-accent {
+      border-color: var(--accent-dim);
+      color: var(--accent);
+    }
+
+    .header-btn-accent:hover {
+      background: var(--accent-dim);
+      color: var(--fg);
+    }
+
+    .content-back-link {
+      display: inline-block;
+      margin: 8px 0 4px;
+      font-size: 13px;
+      color: var(--fg-muted);
+      background: none;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .content-back-link:hover {
+      color: var(--fg);
+    }
+
+    /* ============================================================
+       HISTORY DRAWER (implemented in Task 6/7)
+       ============================================================ */
+    .history-drawer {
+      border-top: 1px solid var(--border);
+      margin-top: 16px;
+      padding-top: 12px;
+    }
+
+    .history-table {
+      border-collapse: collapse;
+    }
+
+    .history-table tr {
+      border-bottom: 1px solid var(--border);
+    }
+
+    .history-table tr:hover {
+      background: var(--bg-2);
+    }
+
+    .history-table td {
+      padding: 8px 10px;
+      vertical-align: middle;
+      font-size: 12px;
+    }
+
+    .history-table td.history-badge-cell {
+      padding: 8px 3px;
+    }
+
+    .history-table td.history-arrow-cell {
+      padding: 8px 2px;
+      color: var(--fg-dim);
+    }
+
+    .history-date {
+      color: var(--fg-dim);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .history-duration {
+      color: var(--fg-dim);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* ============================================================
+       SCROLLBAR STYLING
+       ============================================================ */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--border-light);
+      border-radius: 3px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--fg-dim);
+    }
+
+    /* ============================================================
+       UTILITY CLASSES
+       ============================================================ */
+    .hidden { display: none !important; }
+    .text-muted { color: var(--fg-muted); }
+    .text-dim   { color: var(--fg-dim); }
+    .text-accent { color: var(--accent); }
+    .flex-center { display: flex; align-items: center; gap: 6px; }
+
+    /* ============================================================
+       ERROR BANNER (Task 2 — API error feedback)
+       ============================================================ */
+    .error-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #1e0d0d;
+      border: 1px solid #7a2020;
+      border-radius: var(--radius);
+      color: #f87171;
+      font-size: 13px;
+      padding: 10px 14px;
+      margin: 12px 0 4px;
+    }
+
+    .error-banner-msg {
+      flex: 1;
+    }
+
+    .error-banner-dismiss {
+      background: none;
+      border: none;
+      color: #f87171;
+      cursor: pointer;
+      font-size: 14px;
+      padding: 0 4px;
+      opacity: 0.8;
+      flex-shrink: 0;
+    }
+
+    .error-banner-dismiss:hover {
+      opacity: 1;
+    }
+
+
+/* Shell defaults moved from removed static inline style= attributes (E45) */
+#header-pick-folder-btn {
+  display: none;
+}
+
+#spec-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  z-index: 200;
+  overflow: auto;
+}
+
+#spec-modal-inner {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  max-width: 820px;
+  margin: 40px auto;
+  padding: 24px 28px;
+  position: relative;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+}
+
+#spec-modal-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+#spec-modal-body {
+  margin-top: 8px;
+}

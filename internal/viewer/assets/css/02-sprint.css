@@ -1,0 +1,341 @@
+    .sprint-shell {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 16px;
+      align-items: start;
+    }
+
+    .sprint-main-column,
+    .sprint-detail-column {
+      min-width: 0;
+    }
+
+    .sprint-detail-column {
+      position: sticky;
+      top: 20px;
+      align-self: start;
+    }
+
+    .sprint-mode-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 0 0 14px;
+    }
+
+    .sprint-mode-tab {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-3);
+      color: var(--fg-muted);
+      transition: background var(--transition), color var(--transition), border-color var(--transition);
+    }
+
+    .sprint-mode-tab:hover {
+      background: var(--bg-4);
+      color: var(--fg);
+    }
+
+    .sprint-mode-tab.active {
+      background: var(--accent-dim);
+      color: var(--fg);
+      border-color: var(--accent-dim);
+    }
+
+    .sprint-overview-grid {
+      display: grid;
+      gap: 12px;
+    }
+
+    .sprint-plan-columns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .sprint-plan-columns {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* T-E27-F14-009: "Assigned This Sprint" column — subtle tint + accent border
+       to visually distinguish it from "Candidate Backlog" at a glance. */
+    .sprint-plan-col-assigned {
+      background: rgba(77, 119, 255, 0.04);
+      border: 1px solid var(--accent-dim);
+      border-radius: var(--radius-lg);
+      padding: 12px;
+    }
+
+    /* T-E27-F14-009: Plan column headers — slightly more prominent than the
+       default ov-section-header (12px vs 10px, fg-muted vs fg-dim). */
+    .sprint-plan-col-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+      margin: 0 0 10px;
+    }
+    .sprint-plan-col-header::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    /* T-E27-F14-009: Candidate item row — 5-column grid:
+       [checkbox] [badge] [key] [title fills remaining] [meta].
+       Replaces the generic .sprint-item-row for Plan tab candidate rows. */
+    .sprint-plan-item-row {
+      display: grid;
+      grid-template-columns: 16px auto auto minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: background var(--transition), border-color var(--transition);
+    }
+    .sprint-plan-item-row:hover {
+      background: var(--bg-3);
+      border-color: var(--accent-dim);
+    }
+    .sprint-plan-item-row.selected {
+      border-color: var(--accent);
+      box-shadow: inset 0 0 0 1px var(--accent-dim);
+    }
+
+    /* T-E27-F14-009: Assigned item row — 4-column grid (no checkbox):
+       [badge] [key] [title fills remaining] [meta]. */
+    .sprint-plan-assigned-row {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: background var(--transition), border-color var(--transition);
+    }
+    .sprint-plan-assigned-row:hover {
+      background: var(--bg-3);
+      border-color: var(--accent-dim);
+    }
+
+    /* T-E27-F14-009: meta label — agent + size; fg-muted gives ~3.5:1 contrast
+       against bg-2 (vs fg-dim which was ~2.2:1 and too low). */
+    .sprint-item-meta {
+      font-size: 11px;
+      color: var(--fg-muted);
+      white-space: nowrap;
+    }
+
+    .sprint-health-columns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .sprint-health-columns {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .capacity-indicator {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .capacity-indicator-ok   { background: rgba(56, 161, 105, 0.2); color: #68d391; }
+    .capacity-indicator-high { background: rgba(236, 153, 75, 0.2); color: #f6ad55; }
+    .capacity-indicator-over { background: rgba(229, 62, 62, 0.2); color: #fc8181; }
+
+    .sprint-hero {
+      display: grid;
+      gap: 10px;
+      padding: 16px;
+      background: linear-gradient(180deg, rgba(53, 75, 120, 0.18), rgba(22, 25, 32, 0.95));
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+    }
+
+    .sprint-hero-title {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--fg);
+    }
+
+    .sprint-hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      color: var(--fg-muted);
+      font-size: 12px;
+    }
+
+    .sprint-metric-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+
+    .sprint-metric-card {
+      padding: 12px;
+      border-radius: var(--radius);
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+    }
+
+    .sprint-metric-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      margin-bottom: 6px;
+    }
+
+    .sprint-metric-value {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--fg);
+    }
+
+    .sprint-metric-note {
+      font-size: 12px;
+      color: var(--fg-muted);
+      margin-top: 4px;
+    }
+
+    .sprint-item-list {
+      display: grid;
+      gap: 6px;
+    }
+
+    .sprint-item-row {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr);
+      gap: 10px;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: background var(--transition), border-color var(--transition);
+    }
+
+    .sprint-item-row:hover {
+      background: var(--bg-3);
+      border-color: var(--accent-dim);
+    }
+
+    .sprint-item-row.selected {
+      border-color: var(--accent);
+      box-shadow: inset 0 0 0 1px var(--accent-dim);
+    }
+
+    .sprint-item-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+      color: var(--fg);
+    }
+
+    .sprint-item-key {
+      font-family: var(--font-mono, monospace);
+      font-size: 11px;
+      color: var(--accent);
+    }
+
+    .sprint-bucket-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-left: 16px;
+      padding-right: 10px;
+      min-height: 28px;
+    }
+    .sprint-bucket-label {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+    }
+    .sprint-bucket-meta {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .sprint-bucket-count {
+      font-size: 10px;
+      color: var(--fg-dim);
+      font-variant-numeric: tabular-nums;
+    }
+    .sprint-bucket-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      opacity: 0.75;
+      flex-shrink: 0;
+    }
+
+    .sprint-drawer-panel {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      background: var(--bg-2);
+      padding: 14px;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.16);
+    }
+
+    .sprint-drawer-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--fg);
+      margin-bottom: 4px;
+    }
+
+    .sprint-drawer-subtitle {
+      font-size: 12px;
+      color: var(--fg-muted);
+      margin-bottom: 12px;
+    }
+
+    .history-ts {
+      font-size: 11px;
+      color: var(--fg-dim);
+      white-space: nowrap;
+    }
+
+    .sprint-drawer-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 12px 0 0;
+    }
+

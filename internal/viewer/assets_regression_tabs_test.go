@@ -4,14 +4,12 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-
-	viewer "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
 // TestViewerHTMLPropertiesPanelRegressionGate verifies that no existing properties panel
 // field markers were removed by the rewrite. TC-F08-019, AC-003.10.
 func TestViewerHTMLPropertiesPanelRegressionGate(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// All markers from the pre-F08 TestViewerHTMLPropertiesPanelFields must still pass
 	regressionMarkers := []string{
@@ -141,7 +139,7 @@ func TestViewerHTMLFeatureTasksNormalizationBehavior(t *testing.T) {
 // TestViewerHTMLF08RegressionGate verifies that the highest-risk existing markers
 // survive the F08 rewrite. TC-F08-022, Scenario 6.
 func TestViewerHTMLF08RegressionGate(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	regressionMarkers := []string{
 		"renderEntityView",
@@ -167,7 +165,7 @@ func TestViewerHTMLF08RegressionGate(t *testing.T) {
 // TestViewerHTMLEpicDashboardTab verifies that the Dashboard tab is wired for epics.
 // TC-F08-001, AC-001.1.
 func TestViewerHTMLEpicDashboardTab(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	markers := []string{
 		"ev-tab-dashboard",
@@ -188,7 +186,7 @@ func TestViewerHTMLEpicDashboardTab(t *testing.T) {
 // TestViewerHTMLDashboardTabPosition verifies Dashboard tab button appears before
 // the Spec (ev-tab-info) button in the toggle bar. TC-F08-002, AC-001.2.
 func TestViewerHTMLDashboardTabPosition(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	dashIdx := strings.Index(content, "ev-tab-dashboard")
 	infoIdx := strings.Index(content, "ev-tab-info")
@@ -206,7 +204,7 @@ func TestViewerHTMLDashboardTabPosition(t *testing.T) {
 // TestViewerHTMLEpicDashboardSections verifies that renderEpicDashboardPane renders
 // all five section titles. TC-F08-003, AC-001.3.
 func TestViewerHTMLEpicDashboardSections(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	markers := []string{
 		"renderEpicDashboardPane",
@@ -226,7 +224,7 @@ func TestViewerHTMLEpicDashboardSections(t *testing.T) {
 // TestViewerHTMLEpicScopedFiltering verifies that all five section renderers accept
 // an optional epicKey parameter. TC-F08-004, AC-001.4–AC-001.7.
 func TestViewerHTMLEpicScopedFiltering(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Each renderer must accept epicKey as parameter
 	rendererMarkers := []string{
@@ -246,7 +244,7 @@ func TestViewerHTMLEpicScopedFiltering(t *testing.T) {
 // TestViewerHTMLNoDashboardForNonEpic verifies that the Dashboard tab is guarded by
 // isEpic so features and tasks never get the tab. TC-F08-005, AC-001.8.
 func TestViewerHTMLNoDashboardForNonEpic(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// isEpic variable must be present to gate the dashBtnHtml
 	if !strings.Contains(content, "isEpic") {
@@ -261,7 +259,7 @@ func TestViewerHTMLNoDashboardForNonEpic(t *testing.T) {
 // TestViewerHTMLEpicDashboardNavigation verifies that renderEpicDashboardPane
 // wires data-navigate-key delegation. TC-F08-006, AC-001.9.
 func TestViewerHTMLEpicDashboardNavigation(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderEpicDashboardPane must be defined
 	if !strings.Contains(content, "function renderEpicDashboardPane") {
@@ -276,7 +274,7 @@ func TestViewerHTMLEpicDashboardNavigation(t *testing.T) {
 // TestViewerHTMLEpicDashboardUsesExistingData verifies that renderEpicDashboardPane
 // uses treeData (no new fetches). TC-F08-021, AC-NF-002.1.
 func TestViewerHTMLEpicDashboardUsesExistingData(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderEpicDashboardPane function must be present
 	if !strings.Contains(content, "renderEpicDashboardPane") {
@@ -296,7 +294,7 @@ func TestViewerHTMLEpicDashboardUsesExistingData(t *testing.T) {
 // entityViewTab = 'overview' unconditionally, replacing the E27-F08 branching.
 // TC-F001-1, AC-001.1, AC-T1.
 func TestViewerHTMLOverviewTabDefault(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// navigateToEntity must set entityViewTab to 'overview'
 	if !strings.Contains(content, "entityViewTab = 'overview'") {
@@ -312,7 +310,7 @@ func TestViewerHTMLOverviewTabDefault(t *testing.T) {
 // TestViewerHTMLOverviewTabButton verifies that the toggle bar contains an Overview
 // button (always present for epic/feature/task). TC-F001-2, AC-001.2, AC-T2.
 func TestViewerHTMLOverviewTabButton(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Overview button must exist in the toggle bar
 	if !strings.Contains(content, "ev-tab-overview") {
@@ -328,7 +326,7 @@ func TestViewerHTMLOverviewTabButton(t *testing.T) {
 // TestViewerHTMLOverviewTabBeforeSpec verifies that the Overview button appears
 // before the Spec (ev-tab-info) button in the toggle bar. TC-F001-2, AC-001.2.
 func TestViewerHTMLOverviewTabBeforeSpec(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	overviewIdx := strings.Index(content, "ev-tab-overview")
 	infoIdx := strings.Index(content, "ev-tab-info")
@@ -346,7 +344,7 @@ func TestViewerHTMLOverviewTabBeforeSpec(t *testing.T) {
 // TestViewerHTMLOverviewPaneSwitch verifies that the pane switch in renderEntityView()
 // handles the 'overview' case. TC-F001-1, AC-T3.
 func TestViewerHTMLOverviewPaneSwitch(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Pane switch must have 'overview' case
 	if !strings.Contains(content, "entityViewTab === 'overview'") {
@@ -362,7 +360,7 @@ func TestViewerHTMLOverviewPaneSwitch(t *testing.T) {
 // TestViewerHTMLDashboardCoercionForNonEpic verifies that 'dashboard' on a non-epic
 // is coerced to 'overview' (not 'info' as in E27-F08). TC-F001-5, AC-001.5, AC-T3.
 func TestViewerHTMLDashboardCoercionForNonEpic(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Guard must coerce to 'overview', not 'info' as in E27-F08
 	if !strings.Contains(content, "entityViewTab = 'overview'") {
@@ -373,7 +371,7 @@ func TestViewerHTMLDashboardCoercionForNonEpic(t *testing.T) {
 // TestViewerHTMLNoEditButtonInToggleBar verifies that there is no #ev-tab-edit
 // element in the toggle bar markup. TC-F002-1, AC-002.1, AC-T2.
 func TestViewerHTMLNoEditButtonInToggleBar(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// No ev-tab-edit id should exist anywhere
 	if strings.Contains(content, "ev-tab-edit") {
@@ -392,7 +390,7 @@ func TestViewerHTMLNoEditButtonInToggleBar(t *testing.T) {
 // TestViewerHTMLInlineEditToggleInSpecPane verifies that renderMarkdownPane renders
 // an inline Edit button inside the pane (not in the tab bar). TC-F002-2, AC-002.2, AC-T4.
 func TestViewerHTMLInlineEditToggleInSpecPane(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// spec-pane-header div must be present (wraps the inline edit button)
 	if !strings.Contains(content, "spec-pane-header") {
@@ -416,7 +414,7 @@ func TestViewerHTMLInlineEditToggleInSpecPane(t *testing.T) {
 // The sidebar click must unconditionally set entityViewTab = 'overview'.
 // Regression gate for T-E27-F09-004 bug fix.
 func TestViewerHTMLSidebarClickNoEpicDashboardBranch(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The old clickedEntity branching (epic->dashboard, other->info) must not exist
 	if strings.Contains(content, "clickedEntity.type === 'epic') ? 'dashboard'") {
@@ -427,7 +425,7 @@ func TestViewerHTMLSidebarClickNoEpicDashboardBranch(t *testing.T) {
 // TestViewerHTMLF09RegressionGate verifies that all E27-F08 markers survive the
 // F09 changes. Regression gate for Scenario 6 of spec §1.3.
 func TestViewerHTMLF09RegressionGate(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	regressionMarkers := []string{
 		"renderEntityView",

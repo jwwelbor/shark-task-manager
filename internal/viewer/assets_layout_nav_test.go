@@ -3,15 +3,13 @@ package viewer_test
 import (
 	"strings"
 	"testing"
-
-	viewer "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
 // TestViewerHTMLWorkBreakdownFunction verifies that renderWorkBreakdownSection is
 // present and computes agent/human/qa_team responsibility buckets from workflowMeta.
 // TC-F006-1, TC-F006-2, AC-006.1, AC-006.2.
 func TestViewerHTMLWorkBreakdownFunction(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Function must be defined
 	if !strings.Contains(content, "function renderWorkBreakdownSection(") {
@@ -50,7 +48,7 @@ func TestViewerHTMLWorkBreakdownFunction(t *testing.T) {
 // TestViewerHTMLWorkBreakdownHiddenWhenZero verifies that the Work Breakdown section
 // is omitted when all three responsibility counts are zero. TC-F006-3, AC-006.3.
 func TestViewerHTMLWorkBreakdownHiddenWhenZero(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderWorkBreakdownSection must return null/empty when all counts are zero (AC-006.3)
 	// This is enforced by checking that the function returns early (returns null or '').
@@ -63,7 +61,7 @@ func TestViewerHTMLWorkBreakdownHiddenWhenZero(t *testing.T) {
 // TestViewerHTMLWorkBreakdownCSS verifies that the work breakdown CSS classes are present.
 // TC-F006-1, AC-006.2.
 func TestViewerHTMLWorkBreakdownCSS(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	cssRules := []string{
 		".wb-row",
@@ -83,7 +81,7 @@ func TestViewerHTMLWorkBreakdownCSS(t *testing.T) {
 // and produces rows with status badge, clickable key, and truncated title.
 // TC-F007-2, TC-F007-3, AC-007.2, AC-007.3.
 func TestViewerHTMLActionItemsFunction(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Function must be defined
 	if !strings.Contains(content, "function renderActionItemsSection(") {
@@ -109,7 +107,7 @@ func TestViewerHTMLActionItemsFunction(t *testing.T) {
 // TestViewerHTMLActionItemsOmittedWhenEmpty verifies that the Action Items section
 // is omitted (not empty) when no tasks are in blocking statuses. TC-F007-4, AC-007.4.
 func TestViewerHTMLActionItemsOmittedWhenEmpty(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderActionItemsSection must check for empty results and return null/'' (AC-007.4)
 	if !strings.Contains(content, "renderActionItemsSection(") {
@@ -125,7 +123,7 @@ func TestViewerHTMLActionItemsOmittedWhenEmpty(t *testing.T) {
 // TestViewerHTMLActionItemsCSS verifies that the action items CSS classes are present.
 // AC-007.2.
 func TestViewerHTMLActionItemsCSS(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, ".action-item-row") {
 		t.Error("viewer.html missing .action-item-row CSS rule (AC-007.2)")
@@ -136,7 +134,7 @@ func TestViewerHTMLActionItemsCSS(t *testing.T) {
 // with KEY · TITLE · STATUS · ORDER columns and clickable KEY cells.
 // TC-F008-1, TC-F008-2, TC-F008-4, AC-008.1–AC-008.4.
 func TestViewerHTMLTasksTableFunction(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Function must be defined
 	if !strings.Contains(content, "function renderTasksTableSection(") {
@@ -181,7 +179,7 @@ func TestViewerHTMLTasksTableFunction(t *testing.T) {
 // to the feature-specific section renderers for feature entities.
 // TC-F006-4, TC-F007-4, TC-F008-1.
 func TestViewerHTMLFeatureOverviewPaneDispatch(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must call renderWorkBreakdownSection for feature case (REQ-F-006)
 	if !strings.Contains(content, "renderWorkBreakdownSection(entity.tasks || [])") {
@@ -209,7 +207,7 @@ func TestViewerHTMLFeatureOverviewPaneDispatch(t *testing.T) {
 // viewer.html JavaScript.
 // TC-SMOKE-F09-08 (notes endpoint URL) and TC-SMOKE-F09-09 (related-docs URL).
 func TestViewerHTMLF09NewEndpointURLMarkers(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// TC-SMOKE-F09-08: Notes endpoint URL must appear in the fetch helper.
 	if !strings.Contains(content, "api/v1/viewer/notes/") {
@@ -230,7 +228,7 @@ func TestViewerHTMLF09NewEndpointURLMarkers(t *testing.T) {
 // renderEntityView template string so it is the first visual element.
 // T-E27-F09-011 requirement: breadcrumb is the first line of the detail pane.
 func TestViewerHTMLBreadcrumbBeforeTitle(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Locate renderEntityView function body.
 	funcMarker := "function renderEntityView()"
@@ -266,7 +264,7 @@ func TestViewerHTMLBreadcrumbBeforeTitle(t *testing.T) {
 // T-E27-F09-011 requirement: key is already shown as the blue link, so the
 // redundant KEY row in the properties grid must be removed.
 func TestViewerHTMLNoKeyRowInPropertiesPanel(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The pushRow call for 'Key' must not be present in renderPropertiesPanel.
 	// We check for the specific push call that was removed.
@@ -281,7 +279,7 @@ func TestViewerHTMLNoKeyRowInPropertiesPanel(t *testing.T) {
 // T-E27-F09-011 requirement: parent is already shown in the breadcrumb, so the
 // redundant PARENT row in the properties grid must be removed.
 func TestViewerHTMLNoParentRowInPropertiesPanel(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The pushRow call for 'Parent' based on entity.parent must not be present.
 	// The pattern "pushRow(rows, 'Parent'" should no longer appear.
@@ -295,7 +293,7 @@ func TestViewerHTMLNoParentRowInPropertiesPanel(t *testing.T) {
 // T-E27-F09-011 requirement: clicking the button copies the entity key to clipboard;
 // the button provides brief visual confirmation.
 func TestViewerHTMLCopyKeyButton(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The copy key button class must be present.
 	if !strings.Contains(content, "copy-key-btn") {
@@ -315,7 +313,7 @@ func TestViewerHTMLCopyKeyButton(t *testing.T) {
 // copy delegation handler can pick it up without new JS plumbing.
 // T-E27-F09-011 requirement: copy button is wired to the entity key value.
 func TestViewerHTMLCopyKeyButtonHasDataAttribute(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The copy-key-btn must include data-copy-value attribute so the existing
 	// global .copy-btn delegation handles it, OR it must have its own handler.
@@ -338,7 +336,7 @@ func TestViewerHTMLCopyKeyButtonHasDataAttribute(t *testing.T) {
 // TestViewerHTMLBreadcrumbTabSegment verifies that renderBreadcrumb appends
 // the active tab as the final breadcrumb segment (T-E27-F09-012).
 func TestViewerHTMLBreadcrumbTabSegment(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderBreadcrumb must accept entityViewTab and include it as the last segment.
 	// We verify the function references entityViewTab when building the breadcrumb.
@@ -362,7 +360,7 @@ func TestViewerHTMLBreadcrumbTabSegment(t *testing.T) {
 // TestViewerHTMLBreadcrumbTabDisplayNames verifies that a tab display-name
 // mapping exists for known tab IDs (T-E27-F09-012).
 func TestViewerHTMLBreadcrumbTabDisplayNames(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Tab IDs must be mapped to display names somewhere near renderBreadcrumb.
 	// We require at minimum: overview, info (Spec), transitions (History), files, dashboard.
@@ -377,7 +375,7 @@ func TestViewerHTMLBreadcrumbTabDisplayNames(t *testing.T) {
 // TestViewerHTMLBreadcrumbTabSegmentIsPlainText verifies that the tab breadcrumb
 // segment is rendered as plain text (no data-navigate-key), not a link (T-E27-F09-012).
 func TestViewerHTMLBreadcrumbTabSegmentIsPlainText(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The tab segment must use the "breadcrumb-seg current" class (plain text, not navigable).
 	// We look for a pattern where entityViewTab is used with isCurrent:true or "breadcrumb-seg current".
@@ -401,7 +399,7 @@ func TestViewerHTMLBreadcrumbTabSegmentIsPlainText(t *testing.T) {
 // TestViewerHTMLPushNavStateIncludesURL verifies that pushNavState passes a URL
 // to history.pushState encoding both entity key and tab (T-E27-F09-012).
 func TestViewerHTMLPushNavStateIncludesURL(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// pushNavState must call history.pushState with a URL argument.
 	// The URL must encode the entity key and tab as query params.
@@ -430,7 +428,7 @@ func TestViewerHTMLPushNavStateIncludesURL(t *testing.T) {
 // TestViewerHTMLInitialURLRestore verifies that on page load the app reads
 // ?entity= and ?tab= query params and restores that state (T-E27-F09-012).
 func TestViewerHTMLInitialURLRestore(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// After loadProjectData completes, it must check URL params.
 	// We verify that URLSearchParams or location.search is referenced in or

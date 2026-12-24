@@ -23,18 +23,19 @@ var expectedVendorFiles = []string{
 }
 
 func TestViewerHTMLNoExternalCDNSecurityContract(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
+	shell := string(viewer.ViewerHTML)
 
-	assert.NotContains(t, content, "cdn.jsdelivr.net", "viewer.html must not reference external jsDelivr CDN")
+	assert.NotContains(t, content, "cdn.jsdelivr.net", "viewer assets must not reference external jsDelivr CDN")
 
 	for _, name := range expectedVendorFiles {
 		tag := `<script src="/assets/vendor/` + name + `"></script>`
-		assert.Contains(t, content, tag, "viewer.html must load vendored script %s", name)
+		assert.Contains(t, shell, tag, "viewer.html shell must load vendored script %s", name)
 	}
 }
 
 func TestViewerHTMLSanitizationWiring(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 	fn := extractJSFunction(t, content, "function renderMarkdownFromString(")
 
 	assert.Contains(t, fn, "DOMPurify.sanitize(", "marked.parse output must pass through DOMPurify.sanitize")
@@ -81,13 +82,13 @@ func TestVendorFS_EmbedsOnlyJS(t *testing.T) {
 }
 
 func TestVendorHTMLMermaidStrictSecurityLevel(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 	fn := extractJSFunction(t, content, "function initMermaid()")
 	assert.Contains(t, fn, "securityLevel: 'strict'")
 }
 
 func TestRenderMarkdownFromString_SanitizesAndFailsClosed(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 	fn := extractJSFunction(t, content, "function renderMarkdownFromString(")
 	compact := strings.ReplaceAll(fn, " ", "")
 	assert.Contains(t, compact, "DOMPurify.sanitize(marked.parse(body),sanitizeOpts)", "frontmatter branch must sanitize parsed markdown body")
@@ -97,7 +98,7 @@ func TestRenderMarkdownFromString_SanitizesAndFailsClosed(t *testing.T) {
 }
 
 func TestViewerHTML_AllMutatingFetchesAttachCSRFToken(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 	headerFn := extractJSFunction(t, content, "function mutationHeaders(")
 	assert.Contains(t, headerFn, "getSharkCSRFToken()")
 	assert.Contains(t, headerFn, "headers['X-Shark-Token'] = token")

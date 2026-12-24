@@ -3,15 +3,13 @@ package viewer_test
 import (
 	"strings"
 	"testing"
-
-	viewer "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
 // TestViewerHTMLF10004LocalStorageWrite verifies that the checkbox change
 // handler calls localStorage.setItem with the new value.
 // AC-004.1 (T-E27-F10-004).
 func TestViewerHTMLF10004LocalStorageWrite(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must contain localStorage.setItem('shark.viewer.showAllItems', ...)
 	if !strings.Contains(content, "localStorage.setItem('shark.viewer.showAllItems'") &&
@@ -24,7 +22,7 @@ func TestViewerHTMLF10004LocalStorageWrite(t *testing.T) {
 // read is wrapped in try/catch for privacy-mode resilience.
 // AC-004.6 (T-E27-F10-004).
 func TestViewerHTMLF10004LocalStorageReadTryCatch(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Find the localStorage.getItem call and verify it is inside a try block.
 	// Strategy: look for the IIFE pattern that wraps the read in try/catch.
@@ -53,7 +51,7 @@ func TestViewerHTMLF10004LocalStorageReadTryCatch(t *testing.T) {
 // write is wrapped in try/catch for privacy-mode resilience.
 // AC-004.6 (T-E27-F10-004).
 func TestViewerHTMLF10004LocalStorageWriteTryCatch(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Find the localStorage.setItem call
 	writeIdx := strings.Index(content, "localStorage.setItem('shark.viewer.showAllItems'")
@@ -80,7 +78,7 @@ func TestViewerHTMLF10004LocalStorageWriteTryCatch(t *testing.T) {
 // renderSidebar() can first run, so the first paint reflects stored state.
 // AC-004.4 (T-E27-F10-004).
 func TestViewerHTMLF10004ShowCompletedInitialisedBeforeRender(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The IIFE pattern must appear: (function() { try { return localStorage.getItem ... } })()
 	// This ensures showCompleted is set at var-declaration time before any renderSidebar call.

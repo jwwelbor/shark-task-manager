@@ -1,0 +1,385 @@
+    /* ============================================================
+       ENTITY VIEW
+       ============================================================ */
+    .entity-view-header {
+      margin-bottom: 18px;
+    }
+
+    .entity-view-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--fg);
+      margin-bottom: 4px;
+    }
+
+    .entity-view-key {
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+      color: var(--accent);
+      font-size: 13px;
+    }
+
+    .entity-view-key-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Copy-key button: unobtrusive — no border/background in rest state */
+    .copy-key-btn {
+      font-size: 11px;
+      padding: 1px 4px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--fg-dim);
+      cursor: pointer;
+      border-radius: var(--radius-sm);
+      transition: background var(--transition), border-color var(--transition), color var(--transition);
+      flex-shrink: 0;
+    }
+
+    .copy-key-btn:hover {
+      background: var(--bg-3);
+      border-color: var(--border);
+      color: var(--fg);
+    }
+
+    .toggle-bar {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 16px;
+    }
+
+    .toggle-btn {
+      font-size: 12px;
+      padding: 5px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-2);
+      color: var(--fg-muted);
+      cursor: pointer;
+      transition: background var(--transition), color var(--transition);
+    }
+
+    .toggle-btn:hover {
+      background: var(--bg-3);
+      color: var(--fg);
+    }
+
+    .toggle-btn.active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* Spec pane inline edit header (E27-F09) */
+    .spec-pane-header {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      min-height: 28px;
+      margin-bottom: 8px;
+    }
+
+    .inline-edit-btn {
+      font-size: 12px;
+      padding: 4px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-2);
+      color: var(--fg-muted);
+      cursor: pointer;
+      transition: background var(--transition), color var(--transition);
+    }
+
+    .inline-edit-btn:hover {
+      background: var(--bg-3);
+      color: var(--fg);
+    }
+
+    /* Breadcrumb (REQ-F-003, E27-F09-005) */
+    .breadcrumb { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-dim); margin: 2px 0 10px; }
+    .breadcrumb-seg { padding: 2px 4px; border-radius: 3px; cursor: pointer; font-family: var(--font-mono, monospace); }
+    .breadcrumb-seg:hover { background: var(--bg-3); color: var(--fg); }
+    .breadcrumb-seg.current { color: var(--fg); cursor: default; }
+    .breadcrumb-sep { color: var(--fg-dim); user-select: none; }
+
+    /* Properties-panel status accent (REQ-F-012) */
+    .props-grid[data-status-accent] { padding-left: calc(var(--pad, 10px) + 3px); }
+
+    /* Overview pane (E27-F09) */
+    .overview-pane {
+      padding: 4px 0;
+    }
+
+    /* Overview sections (REQ-F-004, REQ-F-005, REQ-F-008) */
+    .ov-section { margin: 18px 0; }
+    .ov-section-header { display: flex; align-items: center; gap: 10px; font-size: 10px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-dim); margin: 0 0 10px; }
+    .ov-section-header::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+    /* Rollup pills (REQ-F-004, REQ-F-005) */
+    .rollup-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rollup-pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 12px; padding: 2px 8px; font-size: 11px; }
+
+    /* Segmented progress bar (REQ-F-005) */
+    .seg-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--bg-3); }
+    .seg-bar-segment { height: 100%; }
+    .seg-bar-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+    .seg-bar-label { font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+
+    /* Work breakdown (REQ-F-006) */
+    .wb-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 12px; }
+    .wb-label { width: 80px; color: var(--fg-dim); }
+    .wb-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
+    .wb-bar-fill { height: 100%; background: var(--accent, #4a9eff); }
+    .wb-count { width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* Action items (REQ-F-007) */
+    .action-item-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 0 4px 4px 0; margin-bottom: 4px; }
+
+    /* Child entity tables (REQ-F-008) */
+    .ov-table { width: 100%; border-collapse: collapse; }
+    .ov-table thead th { position: sticky; top: 0; background: var(--bg-2); text-align: left; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-dim); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    .ov-table tbody td { padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .ov-table tbody tr:hover { background: var(--bg-3); }
+    .ov-table .clickable { cursor: pointer; color: var(--accent); font-family: var(--font-mono, monospace); }
+    .ov-table-scroll { max-height: 420px; overflow-y: auto; }
+
+    /* Dependencies (REQ-F-009) */
+    .dep-group { margin-bottom: 12px; padding-left: 8px; }
+    .dep-group-accent { border-left: 2px solid #c0392b; }
+    .dep-label { font-size: 11px; font-weight: 600; color: var(--fg-dim); margin-bottom: 4px; }
+    .dep-empty { font-size: 12px; color: var(--fg-dim); font-style: italic; }
+
+    /* Notes (REQ-F-010) */
+    .note-row { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; font-size: 12px; }
+    .note-ts { font-family: var(--font-mono, monospace); color: var(--fg-dim); white-space: nowrap; }
+    .note-type-pill { font-size: 10px; padding: 1px 6px; border-radius: 8px; color: #fff; }
+    .note-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .notes-show-more { margin-top: 6px; font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 2px 0; }
+
+    /* Related docs (REQ-F-011) */
+    .reldoc-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; }
+    .reldoc-path { flex: 1; font-family: var(--font-mono, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reldoc-open { font-size: 11px; padding: 2px 8px; border-radius: 3px; border: 1px solid var(--border); background: var(--bg-2); cursor: pointer; }
+
+    /* Properties panel */
+    .props-grid {
+      display: grid;
+      grid-template-columns: 130px 1fr;
+      gap: 6px 12px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px 16px;
+      margin-bottom: 16px;
+    }
+
+    .props-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fg-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding-top: 1px;
+    }
+
+    .props-value {
+      font-size: 12px;
+      color: var(--fg-muted);
+      word-break: break-all;
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .copy-btn {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-3);
+      color: var(--fg-dim);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background var(--transition);
+    }
+
+    .copy-btn:hover {
+      background: var(--bg-4);
+      color: var(--fg);
+    }
+
+    /* Folder files pane */
+    .folder-files-pane {
+      padding: 12px 16px;
+    }
+    .folder-files-header {
+      font-size: 11px;
+      color: var(--fg-dim);
+      font-family: 'SF Mono', monospace;
+      margin-bottom: 10px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .folder-files-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .folder-file-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      font-size: 13px;
+      transition: background var(--transition);
+    }
+    .folder-file-item:hover {
+      background: var(--bg-3);
+    }
+    .folder-file-name {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .folder-file-size {
+      font-size: 11px;
+      color: var(--fg-dim);
+      font-family: 'SF Mono', monospace;
+      white-space: nowrap;
+    }
+    .folder-file-dir {
+      color: var(--fg-muted);
+    }
+    .tree-node-folder-icon {
+      margin-right: 4px;
+    }
+
+    /* Orchestrator action collapsible disclosure */
+    .orch-action {
+      margin-top: 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 6px 10px;
+      background: var(--bg-2);
+    }
+    .orch-action > summary {
+      cursor: pointer;
+      color: var(--fg-dim);
+      font-size: 12px;
+      user-select: none;
+      padding: 2px 0;
+    }
+    .orch-action[open] > summary { color: var(--fg); }
+    .orch-action .props-grid   { margin-top: 8px; }
+    .orch-instruction          { font-family: var(--font-mono,monospace); font-size: 12px; background: var(--bg-3); padding: 8px; border-radius: var(--radius); }
+
+    /* Mutation controls for the viewer entity pane */
+    .mutation-panel {
+      margin-top: 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px 10px;
+      background: var(--bg-2);
+    }
+    .mutation-panel > summary {
+      cursor: pointer;
+      color: var(--fg-dim);
+      font-size: 12px;
+      user-select: none;
+      padding: 2px 0;
+    }
+    .mutation-panel[open] > summary { color: var(--fg); }
+    .mutation-panel-body {
+      display: grid;
+      gap: 12px;
+      margin-top: 10px;
+    }
+    .mutation-section {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg);
+      padding: 10px;
+    }
+    .mutation-section-title {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      margin-bottom: 8px;
+    }
+    .mutation-form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px;
+    }
+    .mutation-field {
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+    .mutation-field-label {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+    }
+    .mutation-input,
+    .mutation-select,
+    .mutation-textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-2);
+      color: var(--fg);
+      padding: 8px 10px;
+      font: inherit;
+    }
+    .mutation-textarea {
+      min-height: 88px;
+      resize: vertical;
+    }
+    .mutation-size-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+    .mutation-size-row .mutation-field {
+      flex: 1 1 160px;
+    }
+    .mutation-check {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--fg-muted);
+      user-select: none;
+    }
+    .mutation-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .mutation-transition-buttons {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .mutation-transition-buttons .open-btn {
+      border: 1px solid var(--border);
+      background: var(--bg-3);
+      color: var(--fg-muted);
+    }
+    .mutation-transition-buttons .open-btn:hover {
+      background: var(--bg-4);
+      color: var(--fg);
+    }
+

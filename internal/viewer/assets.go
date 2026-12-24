@@ -9,5 +9,11 @@ import "embed"
 //go:embed assets/viewer.html
 var ViewerHTML []byte
 
+//go:embed assets/css/*.css
+var CSSFS embed.FS
+
+//go:embed assets/js/*.js
+var JSFS embed.FS
+
 //go:embed assets/vendor/*.js
 var VendorFS embed.FS

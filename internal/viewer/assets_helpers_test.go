@@ -1,14 +1,89 @@
 package viewer_test
 
 import (
+	"io/fs"
 	"strings"
+	"sync"
 	"testing"
 
 	viewer "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
+// cssFilesInMacroOrder lists all embedded CSS files in original viewer.html order.
+var cssFilesInMacroOrder = []string{
+	"01-base-layout.css",
+	"02-sprint.css",
+	"03-sidebar-badges.css",
+	"04-dashboard-charts.css",
+	"05-entity-overview.css",
+	"06-markdown-history.css",
+}
+
+// jsFilesInMacroOrder lists all embedded ES modules in original viewer.html
+// top-to-bottom macro order for compatibility with legacy substring tests.
+var jsFilesInMacroOrder = []string{
+	"utils.js",
+	"api-core.js",
+	"api-mutations.js",
+	"loader.js",
+	"state.js",
+	"app.js",
+	"dashboard-core.js",
+	"dashboard-charts.js",
+	"entity-properties.js",
+	"entity-mutation-forms.js",
+	"entity-mutation-actions.js",
+	"markdown-mermaid.js",
+	"markdown-edit.js",
+	"overview-data.js",
+	"overview-pane.js",
+	"sprint-data.js",
+	"sprint-plan-report.js",
+	"sprint-overview.js",
+	"sprint-mode.js",
+	"entity-view.js",
+	"doc-folder-views.js",
+	"sidebar-nodes.js",
+	"sidebar.js",
+}
+
+var (
+	combinedAssetsOnce sync.Once
+	combinedAssetsText string
+)
+
+// CombinedAssetsForTest concatenates CSS -> HTML -> JS in macro order with a
+// trailing function sentinel so legacy viewer.html tests keep inspecting the
+// complete SPA surface without coupling to file boundaries.
+func CombinedAssetsForTest() string {
+	combinedAssetsOnce.Do(func() {
+		var b strings.Builder
+		for _, name := range cssFilesInMacroOrder {
+			data, err := fs.ReadFile(viewer.CSSFS, "assets/css/"+name)
+			if err != nil {
+				panic("read embedded CSS " + name + ": " + err.Error())
+			}
+			b.Write(data)
+			b.WriteByte('\n')
+		}
+		b.Write(viewer.ViewerHTML)
+		b.WriteByte('\n')
+		for _, name := range jsFilesInMacroOrder {
+			data, err := fs.ReadFile(viewer.JSFS, "assets/js/"+name)
+			if err != nil {
+				panic("read embedded JS " + name + ": " + err.Error())
+			}
+			b.Write(data)
+			b.WriteByte('\n')
+		}
+		b.WriteString("\nfunction __eof__() {}\n")
+		combinedAssetsText = b.String()
+	})
+	return combinedAssetsText
+}
+
 func viewerHTMLContent() string {
-	return string(viewer.ViewerHTML)
+	return CombinedAssetsForTest()
 }
 
 func requireViewerHTMLMarkers(t *testing.T, content string, label string, markers ...string) {
@@ -90,6 +165,12 @@ func (s *jsScanState) stepCode(content string, i int, ch byte) (int, bool) {
 func extractJSFunction(t *testing.T, content string, signature string) string {
 	t.Helper()
 	start := strings.Index(content, signature)
+	if start < 0 {
+		start = strings.Index(content, "export "+signature)
+		if start >= 0 {
+			start += len("export ")
+		}
+	}
 	if start < 0 {
 		t.Fatalf("viewer.html missing function signature: %q", signature)
 	}

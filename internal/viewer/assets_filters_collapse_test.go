@@ -3,14 +3,12 @@ package viewer_test
 import (
 	"strings"
 	"testing"
-
-	viewer "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
 // TestViewerHTMLPopstateRestoresTabFromState verifies that the popstate handler
 // restores entityViewTab from event.state (T-E27-F09-012).
 func TestViewerHTMLPopstateRestoresTabFromState(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// restoreNavState must read entityViewTab from the state object.
 	funcStart := strings.Index(content, "function restoreNavState(")
@@ -31,7 +29,7 @@ func TestViewerHTMLPopstateRestoresTabFromState(t *testing.T) {
 // TestViewerHTMLTabSegmentAbsentWithNoEntity verifies that when no entity is
 // selected, the tab segment does not appear in the breadcrumb (T-E27-F09-012).
 func TestViewerHTMLTabSegmentAbsentWithNoEntity(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// renderBreadcrumb returns '' when entity is falsy — tab segment must
 	// not be shown when no entity is selected. We verify the early-return guard.
@@ -54,7 +52,7 @@ func TestViewerHTMLTabSegmentAbsentWithNoEntity(t *testing.T) {
 // TestViewerHTMLF10IdeasFilterHelper verifies that the isHiddenTerminalStatus helper
 // and HIDDEN_TERMINAL_BY_TYPE map are present. AC-005.7 (T-E27-F10-005).
 func TestViewerHTMLF10IdeasFilterHelper(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The HIDDEN_TERMINAL_BY_TYPE constant must exist
 	if !strings.Contains(content, "HIDDEN_TERMINAL_BY_TYPE") {
@@ -71,7 +69,7 @@ func TestViewerHTMLF10IdeasFilterHelper(t *testing.T) {
 // contains the idea-specific terminal statuses 'converted' and 'archived'.
 // AC-005.1, AC-005.2 (T-E27-F10-005).
 func TestViewerHTMLF10IdeasStatusMap(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The idea entry must map converted and archived
 	if !strings.Contains(content, "'converted'") {
@@ -91,7 +89,7 @@ func TestViewerHTMLF10IdeasStatusMap(t *testing.T) {
 // 'status === completed' filter predicates have been replaced with
 // isHiddenTerminalStatus calls. AC-005.7 (T-E27-F10-005).
 func TestViewerHTMLF10CallSitesReplaced(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// None of the old hardcoded 'completed' filter predicates should remain
 	// in the showCompleted guard positions.
@@ -107,7 +105,7 @@ func TestViewerHTMLF10CallSitesReplaced(t *testing.T) {
 // now accepts an entityType parameter and the Ideas call passes 'idea'.
 // AC-005.1 (T-E27-F10-005).
 func TestViewerHTMLF10FlatSectionEntityTypeParam(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The function signature must accept entityType
 	funcStart := strings.Index(content, "function buildFlatSectionHtml(")
@@ -137,7 +135,7 @@ func TestViewerHTMLF10FlatSectionEntityTypeParam(t *testing.T) {
 // TestViewerHTMLF10CompletedCSSRule verifies that the .entity-completed CSS rule exists
 // and sets opacity: 0.55 without text-decoration: line-through. AC-001.2 (T-E27-F10-001).
 func TestViewerHTMLF10CompletedCSSRule(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The entity-completed CSS class must exist in the stylesheet
 	if !strings.Contains(content, ".entity-completed") {
@@ -174,7 +172,7 @@ func TestViewerHTMLF10CompletedCSSRule(t *testing.T) {
 // TestViewerHTMLF10CompletedTableRowCSS verifies that tr.entity-completed td rule exists
 // with opacity: 0.55 and no line-through. AC-001.5 (T-E27-F10-001).
 func TestViewerHTMLF10CompletedTableRowCSS(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	if !strings.Contains(content, "tr.entity-completed td") {
 		t.Fatal("viewer.html missing tr.entity-completed td CSS rule (T-E27-F10-001 AC-001.5)")
@@ -197,7 +195,7 @@ func TestViewerHTMLF10CompletedTableRowCSS(t *testing.T) {
 // TestViewerHTMLF10CancelledRegressionCheck verifies that entity-cancelled CSS rules
 // still set opacity: 0.4 and text-decoration: line-through. AC-001.3 (T-E27-F10-001).
 func TestViewerHTMLF10CancelledRegressionCheck(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// entity-cancelled must still have the line-through rule (existing behaviour)
 	if !strings.Contains(content, ".entity-cancelled .tree-node-key") {
@@ -216,7 +214,7 @@ func TestViewerHTMLF10CancelledRegressionCheck(t *testing.T) {
 // TestViewerHTMLF10BuildNodeHtmlCompletedClass verifies that buildNodeHtml applies
 // entity-completed for completed status. AC-001.1 (T-E27-F10-001).
 func TestViewerHTMLF10BuildNodeHtmlCompletedClass(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The buildNodeHtml function must exist
 	if !strings.Contains(content, "function buildNodeHtml(") {
@@ -246,7 +244,7 @@ func TestViewerHTMLF10BuildNodeHtmlCompletedClass(t *testing.T) {
 // TestViewerHTMLF10TableRowsCompletedClass verifies that entity-completed is applied
 // in the feature and task table row builders. AC-001.5 (T-E27-F10-001).
 func TestViewerHTMLF10TableRowsCompletedClass(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The feature table row builder must apply entity-completed for completed status
 	// (not just entity-cancelled). We check that at least one of the two rowClass
@@ -263,7 +261,7 @@ func TestViewerHTMLF10TableRowsCompletedClass(t *testing.T) {
 // TestViewerHTMLF10002LabelRename verifies that the show-completed checkbox is
 // present and "Show completed" is gone. AC-002.1 (T-E27-F10-002).
 func TestViewerHTMLF10002LabelRename(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// AC-002.1: show-completed-checkbox must be present
 	if !strings.Contains(content, `id="show-completed-checkbox"`) {
@@ -279,7 +277,7 @@ func TestViewerHTMLF10002LabelRename(t *testing.T) {
 // TestViewerHTMLF10002ShowAllFilesUnaffected verifies that the files checkbox
 // is still present. AC-002.5 (T-E27-F10-002).
 func TestViewerHTMLF10002ShowAllFilesUnaffected(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// AC-002.5: show-all-files-checkbox must remain present
 	if !strings.Contains(content, `id="show-all-files-checkbox"`) {
@@ -290,7 +288,7 @@ func TestViewerHTMLF10002ShowAllFilesUnaffected(t *testing.T) {
 // TestViewerHTMLF10002VariableComment verifies that showCompleted has a code comment
 // documenting its updated semantics. AC-002.4 (T-E27-F10-002).
 func TestViewerHTMLF10002VariableComment(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// AC-002.4: The showCompleted variable declaration must have a comment
 	// noting that it now controls all terminal statuses (not just "completed").
@@ -324,7 +322,7 @@ func TestViewerHTMLF10002VariableComment(t *testing.T) {
 // TestViewerHTMLF10003CollapseAllButtonPresent verifies that the collapse-all button
 // is rendered inside the sidebar-section-header next to "Hierarchy". AC-003.1 (T-E27-F10-003).
 func TestViewerHTMLF10003CollapseAllButtonPresent(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// AC-003.1: <button id="collapse-all-btn"> must be present
 	if !strings.Contains(content, `id="collapse-all-btn"`) {
@@ -352,7 +350,7 @@ func TestViewerHTMLF10003CollapseAllButtonPresent(t *testing.T) {
 // TestViewerHTMLF10003CollapseAllCSS verifies that a CSS rule styles
 // the .sidebar-collapse-btn. AC-003.1 (T-E27-F10-003).
 func TestViewerHTMLF10003CollapseAllCSS(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// A CSS rule for .sidebar-collapse-btn must be present to style the button
 	if !strings.Contains(content, ".sidebar-collapse-btn") {
@@ -364,7 +362,7 @@ func TestViewerHTMLF10003CollapseAllCSS(t *testing.T) {
 // calls expandedEpics.clear(), expandedFeatures.clear(), and renderSidebar().
 // AC-003.2 (T-E27-F10-003).
 func TestViewerHTMLF10003CollapseAllClickHandler(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The handler must clear expandedEpics
 	if !strings.Contains(content, "expandedEpics.clear()") {
@@ -405,7 +403,7 @@ func TestViewerHTMLF10003CollapseAllClickHandler(t *testing.T) {
 // an if-guard before accessing the element (safe even if element hasn't rendered).
 // AC-003.5 (T-E27-F10-003).
 func TestViewerHTMLF10003CollapseAllGuard(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The handler must use getElementById and check for non-null before wiring
 	// Pattern: const collapseAllBtn = document.getElementById('collapse-all-btn');
@@ -422,7 +420,7 @@ func TestViewerHTMLF10003CollapseAllGuard(t *testing.T) {
 // 'shark.viewer.showAllItems' is referenced in viewer.html.
 // AC-004.1 and AC-004.2 (T-E27-F10-004).
 func TestViewerHTMLF10004LocalStorageKeyPresent(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// The key must appear at least twice: once for getItem (read on load) and
 	// once for setItem (write on checkbox change).
@@ -437,7 +435,7 @@ func TestViewerHTMLF10004LocalStorageKeyPresent(t *testing.T) {
 // showCompleted is read from localStorage.getItem on page load.
 // AC-004.2 and AC-004.3 (T-E27-F10-004).
 func TestViewerHTMLF10004LocalStorageRead(t *testing.T) {
-	content := string(viewer.ViewerHTML)
+	content := viewerHTMLContent()
 
 	// Must contain localStorage.getItem('shark.viewer.showAllItems')
 	if !strings.Contains(content, "localStorage.getItem('shark.viewer.showAllItems')") &&
