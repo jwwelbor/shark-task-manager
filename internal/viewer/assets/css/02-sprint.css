@@ -313,6 +313,11 @@
       box-shadow: 0 10px 24px rgba(0,0,0,0.16);
     }
 
+    /* Preserve pre-split cascade: .history-drawer overrides top padding to 12px. */
+    .sprint-drawer-panel.history-drawer {
+      padding-top: 12px;
+    }
+
     .sprint-drawer-title {
       font-size: 16px;
       font-weight: 700;

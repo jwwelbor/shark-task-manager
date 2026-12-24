@@ -4,7 +4,9 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -40,4 +42,36 @@ func TestServerSecurityDefaults(t *testing.T) {
 	raw, err := hex.DecodeString(tok1)
 	require.NoError(t, err)
 	assert.Len(t, raw, 32)
+}
+
+func TestServeFlatAsset_RejectsWrongExtAndBackslash(t *testing.T) {
+	mapFS := fstest.MapFS{
+		"ok.js":     {Data: []byte("export {};\n")},
+		"wrong.css": {Data: []byte("body{}\n")},
+		`sub\a.js`:  {Data: []byte("export {};\n")},
+		"dir":       {Mode: 0o755 | 0o40000},
+	}
+
+	cases := []struct {
+		name string
+		file string
+		want int
+	}{
+		{name: "valid js", file: "ok.js", want: http.StatusOK},
+		{name: "wrong extension present in fs", file: "wrong.css", want: http.StatusNotFound},
+		{name: "backslash name present in fs", file: `sub\a.js`, want: http.StatusNotFound},
+		{name: "empty name", file: "", want: http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/assets/js/test", nil)
+			rec := httptest.NewRecorder()
+			serveFlatAsset(rec, req, mapFS, tc.file, ".js", "text/javascript; charset=utf-8")
+			assert.Equal(t, tc.want, rec.Code)
+			if tc.want == http.StatusOK {
+				assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+				assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+			}
+		})
+	}
 }

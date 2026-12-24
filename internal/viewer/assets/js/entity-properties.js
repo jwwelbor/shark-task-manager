@@ -48,12 +48,6 @@ function findEntityByKey(key) {
 }
 
 /**
- * Maps internal tab IDs to human-readable display names for the breadcrumb.
- * Used by renderBreadcrumb to append the active tab as the last segment.
- * T-E27-F09-012.
- */
-
-/**
  * Renders the entity metadata properties panel.
  * 2-column CSS grid: label | value.
  * Omits fields that are null/undefined.

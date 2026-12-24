@@ -166,12 +166,6 @@ func extractJSFunction(t *testing.T, content string, signature string) string {
 	t.Helper()
 	start := strings.Index(content, signature)
 	if start < 0 {
-		start = strings.Index(content, "export "+signature)
-		if start >= 0 {
-			start += len("export ")
-		}
-	}
-	if start < 0 {
 		t.Fatalf("viewer.html missing function signature: %q", signature)
 	}
 	bodyStart := strings.Index(content[start:], "{")

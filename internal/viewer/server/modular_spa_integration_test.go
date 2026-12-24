@@ -115,6 +115,14 @@ func walkScriptAndModuleAssets(t *testing.T, baseURL, htmlText string) {
 	jsEntries, err := fs.ReadDir(viewerassets.JSFS, "assets/js")
 	require.NoError(t, err)
 	assert.Len(t, visitedJS, len(jsEntries), "every embedded ES module must be reachable via HTTP imports from app.js")
+
+	// I-01: verify served modules bind delegated [data-sprint-item-key] hooks to selectSprintItem.
+	for _, name := range []string{"sprint-mode.js", "sidebar.js"} {
+		wantCT, wantBytes := readEmbeddedBytes(t, "/assets/js/"+name)
+		served := string(fetchAndVerifyAsset(t, baseURL, "/assets/js/"+name, wantCT, wantBytes))
+		assert.Contains(t, served, "[data-sprint-item-key]", "%s must bind delegated [data-sprint-item-key]", name)
+		assert.Contains(t, served, "selectSprintItem(", "%s must route [data-sprint-item-key] to selectSprintItem", name)
+	}
 }
 
 func TestModularSPA_I01_EmbeddedAssetGraphStrictCSPAndCSRF(t *testing.T) {
@@ -190,22 +198,22 @@ func seedX18Fixture(t *testing.T, repoDB *repository.DB, root string) {
 
 func assertX18ReadRoutes(t *testing.T, baseURL string) {
 	t.Helper()
-	for _, path := range []string{
-		"/api/v1/viewer/summary",
-		"/api/v1/viewer/hierarchy",
-		"/api/v1/viewer/sprint/overview?key=S001",
-		"/api/v1/viewer/file/docs/plan/spec.md",
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{path: "/api/v1/viewer/summary", want: []string{`"epics"`, `"count":1`}},
+		{path: "/api/v1/viewer/hierarchy", want: []string{"E01", "E01-F01"}},
+		{path: "/api/v1/viewer/sprint/overview?key=S001", want: []string{"S001"}},
+		{path: "/api/v1/viewer/file/docs/plan/spec.md", want: []string{`"exists":true`, "Initial content."}},
 	} {
-		resp := doGET(t, baseURL+path)
+		resp := doGET(t, baseURL+tc.path)
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		assert.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode, "GET %s body=%s", path, string(body))
-		if strings.Contains(path, "hierarchy") {
-			assert.Contains(t, string(body), "E01")
-		}
-		if strings.Contains(path, "sprint/overview") {
-			assert.Contains(t, string(body), "S001")
+		require.Equal(t, http.StatusOK, resp.StatusCode, "GET %s body=%s", tc.path, string(body))
+		for _, sub := range tc.want {
+			assert.Contains(t, string(body), sub, "GET %s missing expected content %q", tc.path, sub)
 		}
 	}
 	deniedRead := doGET(t, baseURL+"/api/v1/viewer/file/.env")

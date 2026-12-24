@@ -71,6 +71,9 @@ func startTestViewerServerWithDB(t *testing.T, root string) (string, string, *re
 
 	select {
 	case <-ready:
+	case srvErr := <-srvDone:
+		_ = repoDB.Close()
+		t.Fatalf("server failed before ready: %v", srvErr)
 	case <-time.After(2 * time.Second):
 		cancel()
 		_ = repoDB.Close()
@@ -85,7 +88,7 @@ func startTestViewerServerWithDB(t *testing.T, root string) (string, string, *re
 		case <-time.After(5 * time.Second):
 			t.Error("server did not stop within 5s")
 		}
-		_ = repoDB.Close()
+		assert.NoError(t, repoDB.Close(), "close test DB")
 	}
 	return "http://" + ln.Addr().String(), port, repoDB, cleanup
 }

@@ -69,46 +69,27 @@ func TestStartServer_ModularCSSAndJSAssetsServed(t *testing.T) {
 	baseURL, _, cleanup := startTestViewerServer(t)
 	defer cleanup()
 
-	cssEntries, err := fs.ReadDir(viewerassets.CSSFS, "assets/css")
-	require.NoError(t, err)
-	require.NotEmpty(t, cssEntries)
-	for _, entry := range cssEntries {
-		name := entry.Name()
-		t.Run("css/"+name, func(t *testing.T) {
-			resp := doGET(t, baseURL+"/assets/css/"+name)
-			defer resp.Body.Close()
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
-			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
-			assert.Equal(t, "text/css; charset=utf-8", resp.Header.Get("Content-Type"))
-
-			body, readErr := io.ReadAll(resp.Body)
-			require.NoError(t, readErr)
-			want, wantErr := fs.ReadFile(viewerassets.CSSFS, "assets/css/"+name)
-			require.NoError(t, wantErr)
-			assert.Equal(t, want, body)
-		})
+	groups := []struct {
+		prefix string
+		subDir string
+		fsys   fs.FS
+		wantCT string
+	}{
+		{prefix: "/assets/css/", subDir: "assets/css", fsys: viewerassets.CSSFS, wantCT: "text/css; charset=utf-8"},
+		{prefix: "/assets/js/", subDir: "assets/js", fsys: viewerassets.JSFS, wantCT: "text/javascript; charset=utf-8"},
 	}
-
-	jsEntries, err := fs.ReadDir(viewerassets.JSFS, "assets/js")
-	require.NoError(t, err)
-	require.NotEmpty(t, jsEntries)
-	for _, entry := range jsEntries {
-		name := entry.Name()
-		t.Run("js/"+name, func(t *testing.T) {
-			resp := doGET(t, baseURL+"/assets/js/"+name)
-			defer resp.Body.Close()
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
-			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
-			assert.Equal(t, "text/javascript; charset=utf-8", resp.Header.Get("Content-Type"))
-
-			body, readErr := io.ReadAll(resp.Body)
-			require.NoError(t, readErr)
-			want, wantErr := fs.ReadFile(viewerassets.JSFS, "assets/js/"+name)
-			require.NoError(t, wantErr)
-			assert.Equal(t, want, body)
-		})
+	for _, g := range groups {
+		entries, err := fs.ReadDir(g.fsys, g.subDir)
+		require.NoError(t, err)
+		require.NotEmpty(t, entries)
+		for _, entry := range entries {
+			name := entry.Name()
+			t.Run(g.prefix+name, func(t *testing.T) {
+				want, readErr := fs.ReadFile(g.fsys, g.subDir+"/"+name)
+				require.NoError(t, readErr)
+				fetchAndVerifyAsset(t, baseURL, g.prefix+name, g.wantCT, want)
+			})
+		}
 	}
 }
 

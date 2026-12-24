@@ -224,9 +224,6 @@ function hideLoading() {
 }
 
 /**
- * Escapes HTML special characters to prevent XSS in dynamic content.
-
-/**
  * Shows a brief toast notification.
  * @param {string} message
  * @param {'info'|'error'} [type='info']

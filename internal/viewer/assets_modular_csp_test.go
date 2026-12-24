@@ -2,6 +2,7 @@ package viewer_test
 
 import (
 	"io/fs"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -21,15 +22,21 @@ const (
 )
 
 var (
-	htmlInlineHandlerRe = regexp.MustCompile(`<[^>` + "`" + `]*\bon[a-z]+\s*=\s*["']`)
+	htmlInlineHandlerRe = regexp.MustCompile(`(?i)\bon(?:click|dblclick|change|input|keydown|keyup|keypress|submit|error|load|focus|blur|mouse\w+)\s*=`)
+	domPropAssignRe     = regexp.MustCompile(`(?i)\.\s*on(?:click|dblclick|change|input|keydown|keyup|keypress|submit|error|load|focus|blur|mouse\w+)\s*=`)
 	shellHandlerAttrRe  = regexp.MustCompile(`(?i)\bon[a-z]+\s*=`)
 	shellStyleAttrRe    = regexp.MustCompile(`(?i)\bstyle\s*=`)
 	scriptTagRe         = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
 	scriptSrcAttrRe     = regexp.MustCompile(`(?i)\bsrc\s*=\s*["']/assets/[^"']+["']`)
-	esmImportFromRe     = regexp.MustCompile(`(?m)^import\s+[^;]*?\sfrom\s+['"](\./[^'"]+)['"]`)
+	esmImportFromRe     = regexp.MustCompile(`(?m)^import\s+\{([^}]+)\}\s+from\s+['"](\./[^'"]+)['"]`)
+	esmExportListRe     = regexp.MustCompile(`(?m)^export\s+\{([^}]+)\}`)
+	actionsUseRe        = regexp.MustCompile(`\bactions\.([A-Za-z_][A-Za-z0-9_]*)`)
+	actionsAssignRe     = regexp.MustCompile(`(?s)Object\.assign\(actions,\s*\{([^}]+)\}\)`)
+	cssExternalURLRe    = regexp.MustCompile(`(?i)url\(\s*['"]?(?:https?:|//)`)
+	cssExternalImportRe = regexp.MustCompile(`(?i)@import\s+['"]?(?:url\(\s*['"]?)?(?:https?:|//)`)
 	externalAssetURLRe  = regexp.MustCompile(`(?i)(?:src|href)\s*=\s*["']https?://`)
 	fetchMethodRe       = regexp.MustCompile(`(?i)\bmethod\s*:\s*['"]([a-z]+)['"]`)
-	dynamicMethodRe     = regexp.MustCompile(`\bmethod\s*:\s*[a-zA-Z_]`)
+	inlineObjLiteralRe  = regexp.MustCompile(`(?s)^\s*\{.*\}\s*$`)
 )
 
 // requiredShellIDs lists all 21 DOM IDs promised by I-01 to E45-F02.
@@ -150,7 +157,14 @@ func TestModularAssets_SizeCapOfflineAndAcyclicImports(t *testing.T) {
 		assert.True(t, utf8.ValidString(text), "%s must be valid UTF-8", name)
 		assert.LessOrEqual(t, countLines(text), maxNonVendorAssetLines, "%s exceeds %d LOC", name, maxNonVendorAssetLines)
 		assert.NotContains(t, text, "cdn.jsdelivr.net", "%s must not reference CDN", name)
+		assert.False(t, cssExternalURLRe.MatchString(text), "%s must not reference off-origin url()", name)
+		assert.False(t, cssExternalImportRe.MatchString(text), "%s must not reference off-origin @import", name)
 		assert.Contains(t, shell, `href="/assets/css/`+name+`"`, "viewer.html must link stylesheet %s", name)
+		if name == "01-base-layout.css" {
+			assert.Contains(t, text, "#header-pick-folder-btn", "01-base-layout.css must replace removed shell style=")
+			assert.Contains(t, text, "#spec-modal", "01-base-layout.css must replace removed modal style=")
+			assert.Contains(t, text, "display: none;", "01-base-layout.css must keep #spec-modal hidden by default")
+		}
 	}
 
 	jsNames := listEmbeddedAssetNames(t, viewer.JSFS, "assets/js", ".js")
@@ -168,7 +182,7 @@ func TestModularAssets_SizeCapOfflineAndAcyclicImports(t *testing.T) {
 		matches := esmImportFromRe.FindAllStringSubmatch(text, -1)
 		deps := make([]string, 0, len(matches))
 		for _, m := range matches {
-			deps = append(deps, filepath.Base(m[1]))
+			deps = append(deps, filepath.Base(m[2]))
 		}
 		graph[name] = deps
 	}
@@ -219,14 +233,141 @@ func isStandaloneFetchCall(src string, pos int) bool {
 	return !((prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_')
 }
 
+func splitCommaIdents(list string) []string {
+	parts := strings.Split(list, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if id := strings.TrimSpace(p); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func assertModuleImportsAndActions(t *testing.T, jsNames []string, textsByFile map[string]string) {
+	t.Helper()
+	exportsByFile := make(map[string]map[string]bool, len(jsNames))
+	for _, name := range jsNames {
+		exps := make(map[string]bool)
+		for _, m := range esmExportListRe.FindAllStringSubmatch(textsByFile[name], -1) {
+			for _, id := range splitCommaIdents(m[1]) {
+				exps[id] = true
+			}
+		}
+		exportsByFile[name] = exps
+	}
+
+	appAssign := actionsAssignRe.FindStringSubmatch(textsByFile["app.js"])
+	require.Len(t, appAssign, 2, "app.js must populate Object.assign(actions, { ... })")
+	registered := make(map[string]bool)
+	for _, id := range splitCommaIdents(appAssign[1]) {
+		registered[id] = true
+	}
+
+	for _, name := range jsNames {
+		text := textsByFile[name]
+		for _, m := range esmImportFromRe.FindAllStringSubmatch(text, -1) {
+			target := filepath.Base(m[2])
+			for _, id := range splitCommaIdents(m[1]) {
+				assert.True(t, exportsByFile[target][id], "%s imports %q from %s, which does not export it", name, id, target)
+			}
+		}
+		for _, m := range actionsUseRe.FindAllStringSubmatch(text, -1) {
+			if m[1] == "js" {
+				continue
+			}
+			assert.True(t, registered[m[1]], "%s uses actions.%s, which is not registered in app.js", name, m[1])
+		}
+	}
+}
+
+func TestModularAssets_AllESModulesParseLinkAndRegisterActions(t *testing.T) {
+	jsNames := listEmbeddedAssetNames(t, viewer.JSFS, "assets/js", ".js")
+	textsByFile := make(map[string]string, len(jsNames))
+	for _, name := range jsNames {
+		data, err := fs.ReadFile(viewer.JSFS, "assets/js/"+name)
+		require.NoError(t, err)
+		textsByFile[name] = string(data)
+	}
+	assertModuleImportsAndActions(t, jsNames, textsByFile)
+
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping ESM syntax parse check")
+	}
+	for _, name := range jsNames {
+		cmd := exec.CommandContext(t.Context(), nodePath, "--input-type=module", "--check")
+		cmd.Stdin = strings.NewReader(textsByFile[name])
+		out, runErr := cmd.CombinedOutput()
+		assert.NoError(t, runErr, "ESM syntax check failed for %s:\n%s", name, string(out))
+	}
+	badCmd := exec.CommandContext(t.Context(), nodePath, "--input-type=module", "--check")
+	badCmd.Stdin = strings.NewReader("export { broken( };\n")
+	assert.Error(t, badCmd.Run(), "negative control: broken ESM syntax must fail --check")
+}
+
+func hasInlineHTMLHandler(text string) bool {
+	cleaned := domPropAssignRe.ReplaceAllString(text, ".__dom_prop__=")
+	return htmlInlineHandlerRe.MatchString(cleaned)
+}
+
+func firstTopLevelComma(args string) int {
+	var st jsScanState
+	paren := 0
+	for i := 0; i < len(args); i++ {
+		ch := args[i]
+		if st.quote == 0 && !st.lineComment && !st.blockComment {
+			switch ch {
+			case '(':
+				paren++
+				continue
+			case ')':
+				paren--
+				continue
+			case ',':
+				if st.depth == 0 && paren == 0 {
+					return i
+				}
+				continue
+			}
+		}
+		next, _ := st.step(args, i)
+		i = next
+	}
+	return -1
+}
+
 func classifyFetchMethod(args string) string {
-	if m := fetchMethodRe.FindStringSubmatch(args); len(m) == 2 {
+	comma := firstTopLevelComma(args)
+	if comma < 0 {
+		return "GET"
+	}
+	opts := strings.TrimSpace(args[comma+1:])
+	if opts == "" {
+		return "GET"
+	}
+	if !inlineObjLiteralRe.MatchString(opts) {
+		return "DYNAMIC"
+	}
+	if m := fetchMethodRe.FindStringSubmatch(opts); len(m) == 2 {
 		return strings.ToUpper(m[1])
 	}
-	if dynamicMethodRe.MatchString(args) {
+	if strings.Contains(opts, "method") {
 		return "DYNAMIC"
 	}
 	return "GET"
+}
+
+func TestModularAssets_GuardNegativeControls(t *testing.T) {
+	assert.Equal(t, "DYNAMIC", classifyFetchMethod("'/x', optsVar"))
+	assert.Equal(t, "DYNAMIC", classifyFetchMethod("'/x', { method }"))
+	assert.Equal(t, "DYNAMIC", classifyFetchMethod("'/x', { method: `POST` }"))
+	assert.Equal(t, "POST", classifyFetchMethod("'/x', { method: 'POST', headers: mutationHeaders() }"))
+	assert.Equal(t, "GET", classifyFetchMethod("'/x'"))
+
+	assert.True(t, hasInlineHTMLHandler(`<div data="${a > b}" onclick=boom()></div>`))
+	assert.True(t, hasInlineHTMLHandler(`<img onerror="alert(1)">`))
+	assert.False(t, hasInlineHTMLHandler(`sidebarContent.onclick = function(e) {};`))
 }
 
 func scanModuleFetches(t *testing.T, name, text string) int {
@@ -273,7 +414,7 @@ func TestModularAssets_ZeroInlineAndExhaustiveCSRFFetchScan(t *testing.T) {
 		require.NoError(t, err)
 		text := string(data)
 		assert.NotContains(t, text, `onclick="selectSprintItem`, "%s must not contain removed duplicate L7309 onclick", name)
-		assert.False(t, htmlInlineHandlerRe.MatchString(text), "%s must not emit inline HTML on*= event-handler attributes", name)
+		assert.False(t, hasInlineHTMLHandler(text), "%s must not emit inline HTML on*= event-handler attributes", name)
 		mutatingCount += scanModuleFetches(t, name, text)
 	}
 	assert.Equal(t, 6, mutatingCount, "expected exactly 6 non-GET/HEAD fetch calls across assets/js/*.js")

@@ -209,12 +209,6 @@ async function fetchRelatedDocs(key) {
   return state.relatedDocsCache.get(key);
 }
 
-// --- Shared computation helpers (spec §2.3.6) ---
-
-/**
- * Counts items by their .status field. Returns {status: count} map.
-
-
 /**
  * Fetches the folder file listing from the API.
  */
