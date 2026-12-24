@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	viewerassets "github.com/jwwelbor/shark-task-manager/internal/viewer"
@@ -68,12 +67,15 @@ function getEl(id) {
   return elements.get(id);
 }
 
-globalThis.window = globalThis;
-globalThis.location = { href: 'http://127.0.0.1:8080/', search: '' };
-globalThis.history = { pushState() {}, replaceState() {} };
-globalThis.localStorage = { getItem: () => null, setItem() {} };
-globalThis.navigator = {};
-globalThis.document = {
+function defGlobal(name, value) {
+  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true, enumerable: true });
+}
+defGlobal('window', globalThis);
+defGlobal('location', { href: 'http://127.0.0.1:8080/', search: '' });
+defGlobal('history', { pushState() {}, replaceState() {} });
+defGlobal('localStorage', { getItem: () => null, setItem() {} });
+defGlobal('navigator', {});
+defGlobal('document', {
   readyState: 'loading',
   addEventListener() {},
   getElementById: (id) => getEl(id),
@@ -85,7 +87,7 @@ globalThis.document = {
     return null;
   },
   querySelectorAll: () => [],
-};
+});
 
 function assert(cond, msg) {
   if (!cond) throw new Error('ASSERT FAIL: ' + msg);
@@ -114,7 +116,13 @@ assert(healthHtml.includes('data-sprint-item-key="T-BLK-1"'), 'renderSprintHealt
 assert(!healthHtml.includes('onclick='), 'renderSprintHealthColumns must not emit inline onclick=');
 
 const overviewHtml = renderSprintOverview(blockedPayload);
-assert(overviewHtml.includes('data-sprint-item-key="T-CHG-1"'), 'renderSprintOverview missing data-sprint-item-key');
+const recentHdr = '<div class="ov-section-header">Recent Changes</div>';
+const recentStart = overviewHtml.indexOf(recentHdr);
+assert(recentStart >= 0, 'renderSprintOverview missing Recent Changes section');
+const recentEnd = overviewHtml.indexOf('</section>', recentStart);
+assert(recentEnd > recentStart, 'renderSprintOverview Recent Changes section unclosed');
+const recentSection = overviewHtml.slice(recentStart, recentEnd);
+assert(recentSection.includes('data-sprint-item-key="T-CHG-1"'), 'Recent Changes missing data-sprint-item-key');
 
 const rowHtml = renderSprintItemRow({ key: 'T-ROW-1', title: 'Row' }, null);
 assert(rowHtml.includes('data-sprint-item-key="T-ROW-1"'), 'renderSprintItemRow missing data-sprint-item-key');
@@ -158,11 +166,20 @@ assert(clickRow && enterRow && spaceRow, 'missing expected delegated sprint rows
 clickRow._fire('click');
 assert(state.sprintSelectedKey === 'T-CLICK-1', 'click did not select T-CLICK-1: ' + state.sprintSelectedKey);
 
-enterRow._fire('keydown', { key: 'Enter', preventDefault() {} });
+let enterPrevented = false;
+enterRow._fire('keydown', { key: 'Enter', preventDefault() { enterPrevented = true; } });
 assert(state.sprintSelectedKey === 'T-ENTER-1', 'Enter did not select T-ENTER-1: ' + state.sprintSelectedKey);
+assert(enterPrevented, 'Enter did not call preventDefault');
 
-spaceRow._fire('keydown', { key: ' ', preventDefault() {} });
+let tabPrevented = false;
+spaceRow._fire('keydown', { key: 'Tab', preventDefault() { tabPrevented = true; } });
+assert(state.sprintSelectedKey === 'T-ENTER-1', 'Tab must not select T-SPACE-1: ' + state.sprintSelectedKey);
+assert(!tabPrevented, 'Tab must not call preventDefault');
+
+let spacePrevented = false;
+spaceRow._fire('keydown', { key: ' ', preventDefault() { spacePrevented = true; } });
 assert(state.sprintSelectedKey === 'T-SPACE-1', 'Space did not select T-SPACE-1: ' + state.sprintSelectedKey);
+assert(spacePrevented, 'Space did not call preventDefault');
 
 // 3. sidebar.js delegated [data-sprint-item-key] click routing.
 state.treeData = [];
@@ -191,18 +208,19 @@ assert(!('X-Shark-Token' in noTokHdrs), 'mutationHeaders must omit X-Shark-Token
 func runModularSPABehaviorProbe(t *testing.T, servedJS map[string][]byte) error {
 	t.Helper()
 	nodePath, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; skipping behavioral SPA probe")
-	}
+	require.NoError(t, err, "node is required for I-01 behavioral SPA probe")
 	dir := t.TempDir()
+	if writeErr := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"type":"module"}`+"\n"), 0o600); writeErr != nil {
+		return fmt.Errorf("write probe package.json: %w", writeErr)
+	}
 	for name, data := range servedJS {
 		if writeErr := os.WriteFile(filepath.Join(dir, name), data, 0o600); writeErr != nil {
-			return writeErr
+			return fmt.Errorf("write probe module %s: %w", name, writeErr)
 		}
 	}
 	driverPath := filepath.Join(dir, "driver.mjs")
 	if writeErr := os.WriteFile(driverPath, []byte(behaviorDriverJS), 0o600); writeErr != nil {
-		return writeErr
+		return fmt.Errorf("write probe driver.mjs: %w", writeErr)
 	}
 	cmd := exec.CommandContext(t.Context(), nodePath, driverPath)
 	out, runErr := cmd.CombinedOutput()
@@ -226,16 +244,75 @@ func loadEmbeddedJSMap(t *testing.T) map[string][]byte {
 }
 
 var behaviorProbeMutants = []struct {
-	name string
-	file string
-	old  string
-	new  string
+	name    string
+	file    string
+	old     string
+	new     string
+	wantErr string
 }{
-	{name: "sprint-mode click handler no-op", file: "sprint-mode.js", old: "el.addEventListener('click', () => selectSprintItem(key));", new: "el.addEventListener('click', () => void key);"},
-	{name: "sprint-mode keydown handler no-op", file: "sprint-mode.js", old: "        selectSprintItem(key);", new: "        void key;"},
-	{name: "sprint-overview drops data-sprint-item-key", file: "sprint-overview.js", old: "data-sprint-item-key", new: "data-removed-key"},
-	{name: "sprint-plan-report drops data-sprint-item-key", file: "sprint-plan-report.js", old: "data-sprint-item-key", new: "data-removed-key"},
-	{name: "api-mutations drops X-Shark-Token", file: "api-mutations.js", old: "headers['X-Shark-Token'] = token;", new: "void token;"},
+	{
+		name:    "sprint-mode click handler no-op",
+		file:    "sprint-mode.js",
+		old:     "el.addEventListener('click', () => selectSprintItem(key));",
+		new:     "el.addEventListener('click', () => void key);",
+		wantErr: "ASSERT FAIL: click did not select T-CLICK-1",
+	},
+	{
+		name:    "sprint-mode keydown handler no-op",
+		file:    "sprint-mode.js",
+		old:     "        selectSprintItem(key);",
+		new:     "        void key;",
+		wantErr: "ASSERT FAIL: Enter did not select T-ENTER-1",
+	},
+	{
+		name:    "sprint-mode keydown accepts all keys",
+		file:    "sprint-mode.js",
+		old:     "if (ev.key === 'Enter' || ev.key === ' ') {",
+		new:     "if (true) {",
+		wantErr: "ASSERT FAIL: Tab must not select T-SPACE-1",
+	},
+	{
+		name:    "sprint-mode keydown drops preventDefault",
+		file:    "sprint-mode.js",
+		old:     "        ev.preventDefault();",
+		new:     "        void ev;",
+		wantErr: "ASSERT FAIL: Enter did not call preventDefault",
+	},
+	{
+		name:    "sprint-overview blocker row drops data-sprint-item-key",
+		file:    "sprint-overview.js",
+		old:     "data-sprint-item-key=\"${key}\">\n          <span class=\"sprint-item-key\">${key}</span>",
+		new:     "data-removed-key=\"${key}\">\n          <span class=\"sprint-item-key\">${key}</span>",
+		wantErr: "ASSERT FAIL: renderSprintHealthColumns missing data-sprint-item-key",
+	},
+	{
+		name:    "sprint-overview recent changes drops data-sprint-item-key",
+		file:    "sprint-overview.js",
+		old:     "data-sprint-item-key=\"${key}\">\n          <span class=\"sprint-item-key\">${escapeHtml(ts)}</span>",
+		new:     "data-removed-key=\"${key}\">\n          <span class=\"sprint-item-key\">${escapeHtml(ts)}</span>",
+		wantErr: "ASSERT FAIL: Recent Changes missing data-sprint-item-key",
+	},
+	{
+		name:    "sprint-plan-report assigned row drops data-sprint-item-key",
+		file:    "sprint-plan-report.js",
+		old:     `class="sprint-plan-assigned-row" role="button" tabindex="0" data-sprint-item-key="${key}"`,
+		new:     `class="sprint-plan-assigned-row" role="button" tabindex="0" data-removed-key="${key}"`,
+		wantErr: "ASSERT FAIL: renderSprintPlan missing data-sprint-item-key",
+	},
+	{
+		name:    "sprint-plan-report item row drops data-sprint-item-key",
+		file:    "sprint-plan-report.js",
+		old:     `class="sprint-item-row${selectedClass}" role="button" tabindex="0" data-sprint-item-key="${key}"`,
+		new:     `class="sprint-item-row${selectedClass}" role="button" tabindex="0" data-removed-key="${key}"`,
+		wantErr: "ASSERT FAIL: renderSprintItemRow missing data-sprint-item-key",
+	},
+	{
+		name:    "api-mutations drops X-Shark-Token",
+		file:    "api-mutations.js",
+		old:     "headers['X-Shark-Token'] = token;",
+		new:     "void token;",
+		wantErr: "ASSERT FAIL: mutationHeaders missing X-Shark-Token",
+	},
 }
 
 func TestModularSPA_I01_BehaviorProbeKillsMutants(t *testing.T) {
@@ -250,8 +327,8 @@ func TestModularSPA_I01_BehaviorProbeKillsMutants(t *testing.T) {
 			}
 			orig := cloned[tc.file]
 			require.True(t, bytes.Contains(orig, []byte(tc.old)), "mutant target missing in %s", tc.file)
-			cloned[tc.file] = bytes.ReplaceAll(orig, []byte(tc.old), []byte(tc.new))
-			assert.Error(t, runModularSPABehaviorProbe(t, cloned), "mutant %q survived behavioral probe", tc.name)
+			cloned[tc.file] = bytes.Replace(orig, []byte(tc.old), []byte(tc.new), 1)
+			require.ErrorContains(t, runModularSPABehaviorProbe(t, cloned), tc.wantErr, "mutant %q did not fail with expected assertion", tc.name)
 		})
 	}
 }

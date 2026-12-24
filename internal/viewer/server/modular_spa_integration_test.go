@@ -24,7 +24,7 @@ import (
 var (
 	htmlStylesheetHrefRe = regexp.MustCompile(`<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"`)
 	htmlScriptSrcRe      = regexp.MustCompile(`<script[^>]+src="([^"]+)"`)
-	jsRelativeImportRe   = regexp.MustCompile(`(?m)^import\s+[^;]*?\sfrom\s+['"](\./[^'"]+)['"]`)
+	jsRelativeImportRe   = regexp.MustCompile(`(?m)^import\s+(?:[^;'"]*?\s+from\s+)?['"](\./[^'"]+)['"]`)
 )
 
 func fetchAndVerifyAsset(t *testing.T, baseURL, path, wantCT string, wantBytes []byte) []byte {

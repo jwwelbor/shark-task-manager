@@ -22,13 +22,13 @@ const (
 )
 
 var (
-	htmlInlineHandlerRe = regexp.MustCompile(`(?i)\bon[a-z]+\s*=`)
+	htmlInlineHandlerRe = regexp.MustCompile(`(?i)\bon[a-z]+\s*=([^=]|$)`)
 	domPropAssignRe     = regexp.MustCompile(`(?i)\.\s*on[a-z]+\s*=`)
-	shellHandlerAttrRe  = regexp.MustCompile(`(?i)\bon[a-z]+\s*=`)
+	jsDeclAssignRe      = regexp.MustCompile(`\b(?:const|let|var)\s+on[A-Za-z]+\s*=`)
 	shellStyleAttrRe    = regexp.MustCompile(`(?i)\bstyle\s*=`)
 	scriptTagRe         = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
 	scriptSrcAttrRe     = regexp.MustCompile(`(?i)\bsrc\s*=\s*["']/assets/[^"']+["']`)
-	esmAnyImportPathRe  = regexp.MustCompile(`(?m)^import\s+(?:[^;\n]*?\s+from\s+)?['"](\./[^'"]+)['"]`)
+	esmAnyImportPathRe  = regexp.MustCompile(`(?m)^import\s+(?:[^;'"]*?\s+from\s+)?['"](\./[^'"]+)['"]`)
 	esmImportFromRe     = regexp.MustCompile(`(?m)^import\s+\{([^}]+)\}\s+from\s+['"](\./[^'"]+)['"]`)
 	esmExportListRe     = regexp.MustCompile(`(?m)^export\s+\{([^}]+)\}`)
 	actionsUseRe        = regexp.MustCompile(`\bactions\.([A-Za-z_][A-Za-z0-9_]*)`)
@@ -302,9 +302,7 @@ func TestModularAssets_AllESModulesParseLinkAndRegisterActions(t *testing.T) {
 	assertModuleImportsAndActions(t, jsNames, textsByFile)
 
 	nodePath, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; skipping ESM syntax parse check")
-	}
+	require.NoError(t, err, "node is required for ESM syntax parse check")
 	for _, name := range jsNames {
 		cmd := exec.CommandContext(t.Context(), nodePath, "--input-type=module", "--check")
 		cmd.Stdin = strings.NewReader(textsByFile[name])
@@ -318,6 +316,7 @@ func TestModularAssets_AllESModulesParseLinkAndRegisterActions(t *testing.T) {
 
 func hasInlineHTMLHandler(text string) bool {
 	cleaned := domPropAssignRe.ReplaceAllString(text, ".__dom_prop__=")
+	cleaned = jsDeclAssignRe.ReplaceAllString(cleaned, "__decl__=")
 	return htmlInlineHandlerRe.MatchString(cleaned)
 }
 
@@ -389,6 +388,9 @@ func TestModularAssets_GuardNegativeControls(t *testing.T) {
 	assert.True(t, hasInlineHTMLHandler(`<details ontoggle="x()"></details>`))
 	assert.True(t, hasInlineHTMLHandler(`<div onpointerdown=f()></div>`))
 	assert.False(t, hasInlineHTMLHandler(`sidebarContent.onclick = function(e) {};`))
+	assert.False(t, hasInlineHTMLHandler(`const onSelect = () => {}; let onClose = null; var one = 1;`))
+	assert.False(t, hasInlineHTMLHandler(`if (only === x || one == 1) {}`))
+	assert.True(t, hasInlineHTMLHandler(`const onSelect = '<div onclick="evil()"></div>';`))
 
 	for _, imp := range []struct {
 		src  string
@@ -397,11 +399,16 @@ func TestModularAssets_GuardNegativeControls(t *testing.T) {
 		{`import def from './a.js';`, `./a.js`},
 		{`import * as ns from './b.js';`, `./b.js`},
 		{`import './c.js';`, `./c.js`},
+		{"import {\n  a,\n  b,\n} from './d.js';", `./d.js`},
 	} {
 		m := esmAnyImportPathRe.FindStringSubmatch(imp.src)
 		require.Len(t, m, 2, "import regex missed %q", imp.src)
 		assert.Equal(t, imp.want, m[1])
 	}
+	multi := esmAnyImportPathRe.FindAllStringSubmatch("import './c.js';\nimport {\n  a,\n} from './d.js';", -1)
+	require.Len(t, multi, 2, "consecutive side-effect and multi-line imports must both match")
+	assert.Equal(t, `./c.js`, multi[0][1])
+	assert.Equal(t, `./d.js`, multi[1][1])
 }
 
 func scanModuleFetches(t *testing.T, name, text string) int {
@@ -432,7 +439,7 @@ func TestModularAssets_ZeroInlineAndExhaustiveCSRFFetchScan(t *testing.T) {
 	shell := string(viewer.ViewerHTML)
 	assert.NotContains(t, strings.ToLower(shell), "<style", "viewer.html shell must not contain <style> blocks")
 	assert.False(t, shellStyleAttrRe.MatchString(shell), "viewer.html shell must not contain static style= attributes")
-	assert.False(t, shellHandlerAttrRe.MatchString(shell), "viewer.html shell must not contain inline on*= attributes")
+	assert.False(t, hasInlineHTMLHandler(shell), "viewer.html shell must not contain inline on*= attributes")
 
 	scripts := scriptTagRe.FindAllStringSubmatch(shell, -1)
 	require.Len(t, scripts, 5, "viewer.html must include exactly 4 vendor scripts and 1 module entry script")
