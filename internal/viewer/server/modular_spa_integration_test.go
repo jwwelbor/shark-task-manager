@@ -17,6 +17,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 	viewerassets "github.com/jwwelbor/shark-task-manager/internal/viewer"
 )
 
@@ -82,7 +83,7 @@ func walkCSSAssets(t *testing.T, baseURL, htmlText string) {
 	assert.Len(t, visited, len(cssEntries), "every embedded CSS file must be linked by shell")
 }
 
-func walkScriptAndModuleAssets(t *testing.T, baseURL, htmlText string) {
+func walkScriptAndModuleAssets(t *testing.T, baseURL, htmlText string) map[string][]byte {
 	t.Helper()
 	scriptMatches := htmlScriptSrcRe.FindAllStringSubmatch(htmlText, -1)
 	require.Len(t, scriptMatches, 5, "shell must load 4 vendor scripts and 1 entry ES module")
@@ -95,34 +96,28 @@ func walkScriptAndModuleAssets(t *testing.T, baseURL, htmlText string) {
 			queue = append(queue, path)
 		}
 	}
-	visitedJS := make(map[string]bool)
+	visitedJS := make(map[string][]byte)
 	for len(queue) > 0 {
 		path := queue[0]
 		queue = queue[1:]
-		if visitedJS[path] {
+		name := strings.TrimPrefix(path, "/assets/js/")
+		if _, seen := visitedJS[name]; seen {
 			continue
 		}
-		visitedJS[path] = true
 		wantCT, wantBytes := readEmbeddedBytes(t, path)
 		body := fetchAndVerifyAsset(t, baseURL, path, wantCT, wantBytes)
+		visitedJS[name] = body
 		for _, imp := range jsRelativeImportRe.FindAllStringSubmatch(string(body), -1) {
-			nextPath := "/assets/js/" + strings.TrimPrefix(imp[1], "./")
-			if !visitedJS[nextPath] {
-				queue = append(queue, nextPath)
+			nextName := strings.TrimPrefix(imp[1], "./")
+			if _, seen := visitedJS[nextName]; !seen {
+				queue = append(queue, "/assets/js/"+nextName)
 			}
 		}
 	}
 	jsEntries, err := fs.ReadDir(viewerassets.JSFS, "assets/js")
 	require.NoError(t, err)
 	assert.Len(t, visitedJS, len(jsEntries), "every embedded ES module must be reachable via HTTP imports from app.js")
-
-	// I-01: verify served modules bind delegated [data-sprint-item-key] hooks to selectSprintItem.
-	for _, name := range []string{"sprint-mode.js", "sidebar.js"} {
-		wantCT, wantBytes := readEmbeddedBytes(t, "/assets/js/"+name)
-		served := string(fetchAndVerifyAsset(t, baseURL, "/assets/js/"+name, wantCT, wantBytes))
-		assert.Contains(t, served, "[data-sprint-item-key]", "%s must bind delegated [data-sprint-item-key]", name)
-		assert.Contains(t, served, "selectSprintItem(", "%s must route [data-sprint-item-key] to selectSprintItem", name)
-	}
+	return visitedJS
 }
 
 func TestModularSPA_I01_EmbeddedAssetGraphStrictCSPAndCSRF(t *testing.T) {
@@ -145,7 +140,8 @@ func TestModularSPA_I01_EmbeddedAssetGraphStrictCSPAndCSRF(t *testing.T) {
 	htmlText := string(rootBody)
 
 	walkCSSAssets(t, baseURL, htmlText)
-	walkScriptAndModuleAssets(t, baseURL, htmlText)
+	servedJS := walkScriptAndModuleAssets(t, baseURL, htmlText)
+	require.NoError(t, runModularSPABehaviorProbe(t, servedJS))
 }
 
 func seedX18Fixture(t *testing.T, repoDB *repository.DB, root string) {
@@ -198,24 +194,44 @@ func seedX18Fixture(t *testing.T, repoDB *repository.DB, root string) {
 
 func assertX18ReadRoutes(t *testing.T, baseURL string) {
 	t.Helper()
+	summaryResp := doGET(t, baseURL+"/api/v1/viewer/summary")
+	summaryBody, err := io.ReadAll(summaryResp.Body)
+	require.NoError(t, err)
+	assert.NoError(t, summaryResp.Body.Close())
+	require.Equal(t, http.StatusOK, summaryResp.StatusCode, "summary body=%s", string(summaryBody))
+	var summary services.SummaryResponse
+	require.NoError(t, json.Unmarshal(summaryBody, &summary))
+	assert.Equal(t, 1, summary.Epics.Total, "seeded epics total")
+	assert.Equal(t, 1, summary.Features.Total, "seeded features total")
+	assert.Equal(t, 1, summary.Tasks.Total, "seeded tasks total")
+
 	for _, tc := range []struct {
 		path string
 		want []string
 	}{
-		{path: "/api/v1/viewer/summary", want: []string{`"epics"`, `"count":1`}},
 		{path: "/api/v1/viewer/hierarchy", want: []string{"E01", "E01-F01"}},
 		{path: "/api/v1/viewer/sprint/overview?key=S001", want: []string{"S001"}},
-		{path: "/api/v1/viewer/file/docs/plan/spec.md", want: []string{`"exists":true`, "Initial content."}},
 	} {
 		resp := doGET(t, baseURL+tc.path)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
+		body, readErr := io.ReadAll(resp.Body)
+		require.NoError(t, readErr)
 		assert.NoError(t, resp.Body.Close())
 		require.Equal(t, http.StatusOK, resp.StatusCode, "GET %s body=%s", tc.path, string(body))
 		for _, sub := range tc.want {
 			assert.Contains(t, string(body), sub, "GET %s missing expected content %q", tc.path, sub)
 		}
 	}
+
+	fileRespRaw := doGET(t, baseURL+"/api/v1/viewer/file/docs/plan/spec.md")
+	fileBody, err := io.ReadAll(fileRespRaw.Body)
+	require.NoError(t, err)
+	assert.NoError(t, fileRespRaw.Body.Close())
+	require.Equal(t, http.StatusOK, fileRespRaw.StatusCode, "file body=%s", string(fileBody))
+	var fileResp services.FileResponse
+	require.NoError(t, json.Unmarshal(fileBody, &fileResp))
+	assert.True(t, fileResp.Exists, "seeded spec.md must report exists=true")
+	assert.Contains(t, fileResp.Content, "Initial content.")
+
 	deniedRead := doGET(t, baseURL+"/api/v1/viewer/file/.env")
 	assert.NoError(t, deniedRead.Body.Close())
 	assert.Equal(t, http.StatusForbidden, deniedRead.StatusCode)

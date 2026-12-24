@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/hex"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ func TestServeFlatAsset_RejectsWrongExtAndBackslash(t *testing.T) {
 		"ok.js":     {Data: []byte("export {};\n")},
 		"wrong.css": {Data: []byte("body{}\n")},
 		`sub\a.js`:  {Data: []byte("export {};\n")},
-		"dir":       {Mode: 0o755 | 0o40000},
+		"dir.js":    {Mode: fs.ModeDir | 0o755},
 	}
 
 	cases := []struct {
@@ -60,6 +61,7 @@ func TestServeFlatAsset_RejectsWrongExtAndBackslash(t *testing.T) {
 		{name: "valid js", file: "ok.js", want: http.StatusOK},
 		{name: "wrong extension present in fs", file: "wrong.css", want: http.StatusNotFound},
 		{name: "backslash name present in fs", file: `sub\a.js`, want: http.StatusNotFound},
+		{name: "directory with matching extension", file: "dir.js", want: http.StatusNotFound},
 		{name: "empty name", file: "", want: http.StatusNotFound},
 	}
 	for _, tc := range cases {

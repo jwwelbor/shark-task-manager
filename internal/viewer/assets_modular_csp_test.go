@@ -22,12 +22,13 @@ const (
 )
 
 var (
-	htmlInlineHandlerRe = regexp.MustCompile(`(?i)\bon(?:click|dblclick|change|input|keydown|keyup|keypress|submit|error|load|focus|blur|mouse\w+)\s*=`)
-	domPropAssignRe     = regexp.MustCompile(`(?i)\.\s*on(?:click|dblclick|change|input|keydown|keyup|keypress|submit|error|load|focus|blur|mouse\w+)\s*=`)
+	htmlInlineHandlerRe = regexp.MustCompile(`(?i)\bon[a-z]+\s*=`)
+	domPropAssignRe     = regexp.MustCompile(`(?i)\.\s*on[a-z]+\s*=`)
 	shellHandlerAttrRe  = regexp.MustCompile(`(?i)\bon[a-z]+\s*=`)
 	shellStyleAttrRe    = regexp.MustCompile(`(?i)\bstyle\s*=`)
 	scriptTagRe         = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
 	scriptSrcAttrRe     = regexp.MustCompile(`(?i)\bsrc\s*=\s*["']/assets/[^"']+["']`)
+	esmAnyImportPathRe  = regexp.MustCompile(`(?m)^import\s+(?:[^;\n]*?\s+from\s+)?['"](\./[^'"]+)['"]`)
 	esmImportFromRe     = regexp.MustCompile(`(?m)^import\s+\{([^}]+)\}\s+from\s+['"](\./[^'"]+)['"]`)
 	esmExportListRe     = regexp.MustCompile(`(?m)^export\s+\{([^}]+)\}`)
 	actionsUseRe        = regexp.MustCompile(`\bactions\.([A-Za-z_][A-Za-z0-9_]*)`)
@@ -137,6 +138,16 @@ func sortedKeys(m map[string][]string) []string {
 	return keys
 }
 
+func assertCSSRuleContains(t *testing.T, cssText, selector string, wantDecls ...string) {
+	t.Helper()
+	re := regexp.MustCompile(regexp.QuoteMeta(selector) + `\s*\{([^}]*)\}`)
+	m := re.FindStringSubmatch(cssText)
+	require.Len(t, m, 2, "01-base-layout.css missing rule block for %s", selector)
+	for _, decl := range wantDecls {
+		assert.Contains(t, m[1], decl, "CSS rule %s must declare %q", selector, decl)
+	}
+}
+
 func TestModularAssets_SizeCapOfflineAndAcyclicImports(t *testing.T) {
 	shell := string(viewer.ViewerHTML)
 	require.True(t, utf8.ValidString(shell), "viewer.html must be valid UTF-8")
@@ -161,9 +172,8 @@ func TestModularAssets_SizeCapOfflineAndAcyclicImports(t *testing.T) {
 		assert.False(t, cssExternalImportRe.MatchString(text), "%s must not reference off-origin @import", name)
 		assert.Contains(t, shell, `href="/assets/css/`+name+`"`, "viewer.html must link stylesheet %s", name)
 		if name == "01-base-layout.css" {
-			assert.Contains(t, text, "#header-pick-folder-btn", "01-base-layout.css must replace removed shell style=")
-			assert.Contains(t, text, "#spec-modal", "01-base-layout.css must replace removed modal style=")
-			assert.Contains(t, text, "display: none;", "01-base-layout.css must keep #spec-modal hidden by default")
+			assertCSSRuleContains(t, text, "#header-pick-folder-btn", "display: none;")
+			assertCSSRuleContains(t, text, "#spec-modal", "display: none;", "position: fixed;")
 		}
 	}
 
@@ -179,10 +189,10 @@ func TestModularAssets_SizeCapOfflineAndAcyclicImports(t *testing.T) {
 		assert.NotContains(t, text, "cdn.jsdelivr.net", "%s must not reference CDN", name)
 		assert.False(t, externalAssetURLRe.MatchString(text), "%s must not emit external HTTP(S) src/href", name)
 
-		matches := esmImportFromRe.FindAllStringSubmatch(text, -1)
+		matches := esmAnyImportPathRe.FindAllStringSubmatch(text, -1)
 		deps := make([]string, 0, len(matches))
 		for _, m := range matches {
-			deps = append(deps, filepath.Base(m[2]))
+			deps = append(deps, filepath.Base(m[1]))
 		}
 		graph[name] = deps
 	}
@@ -339,6 +349,13 @@ func firstTopLevelComma(args string) int {
 
 func classifyFetchMethod(args string) string {
 	comma := firstTopLevelComma(args)
+	firstArg := args
+	if comma >= 0 {
+		firstArg = args[:comma]
+	}
+	if strings.Contains(firstArg, "Request") {
+		return "DYNAMIC"
+	}
 	if comma < 0 {
 		return "GET"
 	}
@@ -346,7 +363,7 @@ func classifyFetchMethod(args string) string {
 	if opts == "" {
 		return "GET"
 	}
-	if !inlineObjLiteralRe.MatchString(opts) {
+	if !inlineObjLiteralRe.MatchString(opts) || strings.Contains(opts, "...") {
 		return "DYNAMIC"
 	}
 	if m := fetchMethodRe.FindStringSubmatch(opts); len(m) == 2 {
@@ -362,12 +379,29 @@ func TestModularAssets_GuardNegativeControls(t *testing.T) {
 	assert.Equal(t, "DYNAMIC", classifyFetchMethod("'/x', optsVar"))
 	assert.Equal(t, "DYNAMIC", classifyFetchMethod("'/x', { method }"))
 	assert.Equal(t, "DYNAMIC", classifyFetchMethod("'/x', { method: `POST` }"))
+	assert.Equal(t, "DYNAMIC", classifyFetchMethod("'/x', { ...opts }"))
+	assert.Equal(t, "DYNAMIC", classifyFetchMethod("new Request('/x', { method: 'POST' })"))
 	assert.Equal(t, "POST", classifyFetchMethod("'/x', { method: 'POST', headers: mutationHeaders() }"))
 	assert.Equal(t, "GET", classifyFetchMethod("'/x'"))
 
 	assert.True(t, hasInlineHTMLHandler(`<div data="${a > b}" onclick=boom()></div>`))
 	assert.True(t, hasInlineHTMLHandler(`<img onerror="alert(1)">`))
+	assert.True(t, hasInlineHTMLHandler(`<details ontoggle="x()"></details>`))
+	assert.True(t, hasInlineHTMLHandler(`<div onpointerdown=f()></div>`))
 	assert.False(t, hasInlineHTMLHandler(`sidebarContent.onclick = function(e) {};`))
+
+	for _, imp := range []struct {
+		src  string
+		want string
+	}{
+		{`import def from './a.js';`, `./a.js`},
+		{`import * as ns from './b.js';`, `./b.js`},
+		{`import './c.js';`, `./c.js`},
+	} {
+		m := esmAnyImportPathRe.FindStringSubmatch(imp.src)
+		require.Len(t, m, 2, "import regex missed %q", imp.src)
+		assert.Equal(t, imp.want, m[1])
+	}
 }
 
 func scanModuleFetches(t *testing.T, name, text string) int {

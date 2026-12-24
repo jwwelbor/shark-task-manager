@@ -3,6 +3,9 @@ import { escapeHtml, formatDate, getContrastColor, getStatusColor } from './util
 import { actions, state } from './state.js';
 import { fetchNotes, fetchRelatedDocs } from './api-mutations.js';
 
+/**
+ * Counts items by their .status field. Returns {status: count} map.
+ */
 function countByStatus(items) {
   const out = {};
   for (const it of items) {
@@ -239,7 +242,5 @@ function openDocumentByPath(path) {
   actions.pushNavState();
   actions.render();
 }
-
-// --- Task Overview section renderers (REQ-F-009) ---
 
 export { actionItems, collectEpicTasks, countByStatus, loadNotesInto, loadRelatedDocsInto, notesPlaceholder, openDocumentByPath, ovStatusBadge, relatedDocsPlaceholder, sectionShell, sortedStatuses, statusMeta, weightedProgress, workBreakdown };

@@ -72,10 +72,12 @@ func startTestViewerServerWithDB(t *testing.T, root string) (string, string, *re
 	select {
 	case <-ready:
 	case srvErr := <-srvDone:
+		// Best-effort DB cleanup before failing the test on startup error.
 		_ = repoDB.Close()
 		t.Fatalf("server failed before ready: %v", srvErr)
 	case <-time.After(2 * time.Second):
 		cancel()
+		// Best-effort DB cleanup before failing the test on startup timeout.
 		_ = repoDB.Close()
 		t.Fatal("server not ready within 2s")
 	}
