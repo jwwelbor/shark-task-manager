@@ -1,28 +1,48 @@
 ---
 feature_key: E45-F02
 epic_key: E45
-title: E45-F02 Test Plan
+title: Playwright Browser E2E Regression Suite, CI Gate & X-18 Consumer Closure — Test Plan
 last_updated: 2026-12-24
 ---
 
 # E45-F02 Test Plan
 
-## 1. Test Cases
+## 1. AC Test Matrix
 
-| ID | Covers | Entrypoint | Assertions |
-|---|---|---|---|
-| `TC-F02-001` | `REQ-F-001`, `AC-01` | `internal/viewer/server/modular_spa_behavior_test.go` (4-Node matrix) | `loader.js` populates `state.workflowMeta` from `{ levels: { task: { statuses, transitions } } }`, maps named color via `normalizeToHex`; `overview-data.js` escapes `'` and `<meta>` in `data-notes-remaining`. |
-| `TC-F02-002` | `REQ-F-002`, `AC-02`, `UAT-03` | `tests/e2e/xss_mermaid.spec.js` (`make test-viewer-e2e`) | `0` CSP violations / `console.error` / `pageerror` / off-origin requests; `window.__xss === undefined`; `body` visible; user `<style>` and `[style]` stripped; fenced Mermaid `10.9.8` `<svg>` rendered; Show more expands note containing `'` and `<meta http-equiv="refresh">` with no redirect. |
-| `TC-F02-003` | `REQ-F-002`, `AC-02`, `UAT-03` | `tests/e2e/file_edits_scope.spec.js` (`make test-viewer-e2e`) | Editing allowed `.md` file via UI persists across reload and on disk; `page.request.put` with CSRF token on `.sharkconfig.json`, `.env`, `cmd/shark/main.go`, `../escape.md` returns `403` and leaves disk untouched; `0` `console.error`. |
-| `TC-F02-004` | `REQ-F-002`, `AC-02`, `UAT-03` | `tests/e2e/delegation_transitions.spec.js` (`make test-viewer-e2e`) | Click and `Enter` on delegated `[data-sprint-item-key]` select item once; task transition dropdown lists valid transitions (`F2`/`H2`); submitting a valid transition updates UI badge, history, and scratch SQLite DB atomically with `X-Shark-Token`. |
-| `TC-F02-005` | `REQ-F-003`, `AC-03`, `UAT-04` | `.github/workflows/ci.yml` + `.claude/rules/testing/architecture.md` | `e2e-viewer` job present with `setup-node`, `npm ci`, Chromium install, `make test-viewer-e2e`, and listed in `ci-success.needs` + status check; testing rule documents Tier 1 (Go + Node CLI prerequisite) and Tier 2 (Playwright). |
-| `TC-F02-006` | `REQ-F-003`, `AC-04`, `UAT-04` | `tests/contracts/e45_x18_consumer_test.go` | Verifies `StartServer`, `WireServicesWithConfig`, decomposed `ViewerService`/`SprintService`, `file_scope_policy.go`, strict `viewerCSP`, `/assets/{css,js,vendor}/*`, and asserts `X-18` marked `covered` consistently across all 4 maps/progress files. |
+| TC ID | AC / REQ | Technique | Test File & Function | Expected Behavior |
+|---|---|---|---|---|
+| `TC-F02-001` | `AC-01` / `REQ-F-001` | Behavioral (4-Node matrix) | `internal/viewer/server/modular_spa_behavior_test.go` | `loader.js` populates `state.workflowMeta` from `{ levels: { task: { statuses, transitions } } }`, maps named color via `normalizeToHex`, enables `mutationTargetsForEntity`; `overview-data.js` escapes `'` and `<meta>` in `data-notes-remaining`; both mutants killed with exact `ASSERT FAIL:` text. |
+| `TC-F02-002` | `AC-02` / `REQ-F-002` / `UAT-03` | Live Browser E2E | `tests/e2e/xss_mermaid.spec.js` (`make test-viewer-e2e`) | `0` CSP violations / `console.error` / `pageerror` / off-origin requests; `window.__xss === undefined`; `body` visible; user `<style>` and `[style]` stripped; Mermaid `10.9.8` `<svg>` rendered; Show more expands `'` + `<meta http-equiv="refresh">` note without redirect. |
+| `TC-F02-003` | `AC-02` / `REQ-F-002` / `UAT-03` | Live Browser E2E | `tests/e2e/file_edits_scope.spec.js` (`make test-viewer-e2e`) | Allowed `.md` edit via UI persists across reload and on disk; `page.request.put` with CSRF token on `.sharkconfig.json`, `.env`, `cmd/shark/main.go`, `../escape.md` returns `403`, leaves disk untouched, `0` `console.error`. |
+| `TC-F02-004` | `AC-02` / `REQ-F-002` / `UAT-03` | Live Browser E2E | `tests/e2e/delegation_transitions.spec.js` (`make test-viewer-e2e`) | Click and `Enter` on delegated `[data-sprint-item-key]` select item once (single history fetch); task transition dropdown offers valid targets (`F2`/`H2`); submitting updates badge, history, and scratch SQLite DB atomically with `X-Shark-Token`. |
+| `TC-F02-005` | `AC-03` / `REQ-F-003` / `UAT-04` | Static / CI Config | `.github/workflows/ci.yml` + `.claude/rules/testing/architecture.md` + `uat-plan.md` | `e2e-viewer` job runs `setup-go`, `setup-node`, `npm ci`, Chromium install, `make test-viewer-e2e`, and gates `ci-success`; testing rule & `uat-plan.md` document two-tier model and Tier 1 Node CLI prerequisite (`F3`). |
+| `TC-F02-006` | `AC-04` / `REQ-F-003` / `UAT-04` | Cross-Epic Contract (`X-18`) | `tests/contracts/e45_x18_consumer_test.go#TestX18_E45ViewerSPAConsumerCoverage` | Live `StartServer` + `WireServicesWithConfig` over scratch SQLite DB verifies modular routes, strict `viewerCSP`, `ViewerService`/`SprintService`, `file_scope_policy.go`, CSRF edits/transitions, and `X-18` `covered` consistency across all 4 map/progress files. |
 
 ## 2. Caller-Path Contracts
-- `TC-F02-001` loads the real HTTP-served ES modules (`loadEmbeddedJSMap`) in Node without stubbing `loader.js` or `overview-data.js`.
-- `TC-F02-002`–`004` launch headless Chromium against the real compiled Shark viewer server on an ephemeral loopback port and isolated scratch SQLite DB — zero mocked HTTP routes.
-- `TC-F02-006` runs `viewerserver.StartServer` + `WireServicesWithConfig` directly over a scratch SQLite DB and reads the 4 cross-epic map/progress files from disk.
 
-## 3. Environment & Isolation
-- Unset all `SHARK_DB_*`, `TURSO_*`, `LIBSQL_*`, `CLAUDE*`, and `ANTHROPIC_*` env vars before running `make test-viewer-e2e` and Go tests.
-- Locally reuse cached Chromium from `~/.cache/ms-playwright/` if Playwright's default browser revision isn't installed; in CI run `npx playwright install --with-deps chromium`.
+| TC ID | Production Entrypoint | Lowest Allowed Mock Seam | Forbidden Mocks | Counter-Factual |
+|---|---|---|---|---|
+| `TC-F02-001` | Real HTTP-served ES modules (`loader.js`, `overview-data.js`, `entity-mutation-forms.js`) | Node DOM-stub (`driver.mjs`) | Stubbing `loader.js`, `overview-data.js`, or `normalizeToHex` | Fails if `meta.statuses` returns or `escapeHtml` is removed from `data-notes-remaining` |
+| `TC-F02-002` | Compiled Shark viewer server + headless Chromium | Temp project root + scratch SQLite DB | Stubbing `fetch` responses or disabling CSP | Fails if XSS executes, `<style>` hides `body`, Mermaid fails, or note redirects off-origin |
+| `TC-F02-003` | Compiled Shark viewer server + headless Chromium | Temp project root + scratch SQLite DB | Bypassing `WithAPISecurity` or `file_scope_policy.go` | Fails if allowed `.md` edit drops on reload or denied path returns non-`403` / modifies disk |
+| `TC-F02-004` | Compiled Shark viewer server + headless Chromium | Temp project root + scratch SQLite DB | Mocking `/api/v1/viewer/workflow-meta` or transition POST | Fails if click double-fires, transition dropdown is empty, or DB state lags UI |
+| `TC-F02-005` | `.github/workflows/ci.yml` + `.claude/rules/testing/architecture.md` + `uat-plan.md` | Direct file inspection (CI executes `e2e-viewer` on PR) | Skipping `e2e-viewer` from `ci-success.needs` | Fails if CI omits `e2e-viewer` or testing rule keeps stale Playwright ban |
+| `TC-F02-006` | `viewerserver.StartServer` + `WireServicesWithConfig` | Temp project root + scratch SQLite DB | Mocking `ViewerService`, `EditService`, or `file_scope_policy.go` | Fails if `X-18` server seam drifts or any of the 4 maps disagrees on `covered` |
+
+## 3. Integration Scenarios
+
+- **`I-01` (`E45-F01` → `E45-F02`):** Playwright Chromium loads the embedded modular SPA (`E45-F01`) over loopback with strict `viewerCSP`, renders Mermaid `10.9.8` + sanitized Markdown, executes delegated handlers, saves allowed `.md` edits, and runs workflow transitions.
+- **`X-18` (`E44` → `E45`):** `tests/contracts/e45_x18_consumer_test.go` exercises `E44-F01`/`E44-F02` seams end-to-end and asserts closure key `X-18-E45-viewer-spa-consumer-coverage` is `covered` across all 4 maps.
+
+## 4. Test Infrastructure
+
+- Dev-only `package.json` + `package-lock.json` (`@playwright/test` only); `make test-viewer-e2e` unsets all `SHARK_DB_*`/`TURSO_*`/`LIBSQL_*` vars before running `npx playwright test`.
+- Locally reuse cached Chromium under `~/.cache/ms-playwright/` when available; CI installs Chromium via `npx playwright install --with-deps chromium`.
+
+## 5. Cross-feature contract tests (I-##)
+
+- **`I-01` (`live`, producer: `E45-F01`, consumer: `E45-F02`):** `tests/e2e/xss_mermaid.spec.js`, `tests/e2e/file_edits_scope.spec.js`, `tests/e2e/delegation_transitions.spec.js` — shape source: `architecture.md §3.1 Embedded Modular SPA Asset Routes, Strict CSP Header, and DOM/CSRF Contract`.
+
+## 6. Cross-epic integration tests (X-##)
+
+- **`X-18` (`contract-only`, `assigned` → `covered`, producer: `E44-F01`/`E44-F02` `completed`, consumer: `E45-F01`/`E45-F02`, closure key: `X-18-E45-viewer-spa-consumer-coverage`):** `tests/contracts/e45_x18_consumer_test.go#TestX18_E45ViewerSPAConsumerCoverage`.
