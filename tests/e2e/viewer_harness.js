@@ -14,7 +14,9 @@ const ADVERSARIAL_SPEC_MD = [
   "<script>window.__xss='script'</script>",
   `<img src="data:image/gif;base64,INVALID" onerror="window.__xss='img'">`,
   `<svg onload="window.__xss='svg'"></svg>`,
+  '',
   "[evil](javascript:window.__xss='href')",
+  '',
   '<div><style>body{display:none!important}</style></div>',
   '<div id="overlay-probe" style="position:fixed;inset:0;z-index:99999;background:red">overlay</div>',
   '',
@@ -148,6 +150,19 @@ async function startViewerFixture() {
   const { sharkBin, serverBin, ownedDir } = resolveBinaries();
   let parentDir = null;
   let child = null;
+  const cleanup = async () => {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      await new Promise((res) => {
+        const timer = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch { /* already exited */ }
+        }, 3000);
+        child.once('exit', () => { clearTimeout(timer); res(); });
+        child.kill('SIGTERM');
+      });
+    }
+    if (parentDir) fs.rmSync(parentDir, { recursive: true, force: true });
+    if (ownedDir) fs.rmSync(ownedDir, { recursive: true, force: true });
+  };
   try {
     parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shark-e2e-proj-'));
     const { root, dbPath, escapePath } = seedProject(sharkBin, parentDir);
@@ -166,27 +181,9 @@ async function startViewerFixture() {
       throw new Error(`viewer failed to start: ${err.message}\n${serverStderr}`);
     });
 
-    const stop = async () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        await new Promise((res) => {
-          const timer = setTimeout(() => {
-            try { child.kill('SIGKILL'); } catch { /* already exited */ }
-          }, 3000);
-          child.once('exit', () => { clearTimeout(timer); res(); });
-          child.kill('SIGTERM');
-        });
-      }
-      fs.rmSync(parentDir, { recursive: true, force: true });
-      if (ownedDir) fs.rmSync(ownedDir, { recursive: true, force: true });
-    };
-
-    return { baseURL, root, dbPath, escapePath, sharkBin, stop, runShark: (args) => runShark(sharkBin, root, dbPath, args) };
+    return { baseURL, root, dbPath, escapePath, sharkBin, stop: cleanup, runShark: (args) => runShark(sharkBin, root, dbPath, args) };
   } catch (err) {
-    if (child && child.exitCode === null && child.signalCode === null) {
-      try { child.kill('SIGKILL'); } catch { /* already exited */ }
-    }
-    if (parentDir) fs.rmSync(parentDir, { recursive: true, force: true });
-    if (ownedDir) fs.rmSync(ownedDir, { recursive: true, force: true });
+    await cleanup();
     throw err;
   }
 }
@@ -223,6 +220,7 @@ async function attachPageGuards(page, baseURL) {
   });
 
   const assertClean = async () => {
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 0)));
     const problems = [];
     if (pageErrors.length) problems.push(`pageerror: ${JSON.stringify(pageErrors)}`);
     if (consoleErrors.length) problems.push(`console.error: ${JSON.stringify(consoleErrors)} (http>=400: ${JSON.stringify(notFoundURLs)})`);

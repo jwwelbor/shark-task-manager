@@ -38,11 +38,14 @@ func startX18Server(t *testing.T, root string) (string, *repository.DB) {
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := ln.Addr().String()
+	// Registered before the goroutine so LIFO closes ln after shutdown.
+	t.Cleanup(func() { _ = ln.Close() })
 
 	ready := make(chan struct{})
 	srvErr := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
+		defer close(srvErr)
 		srvErr <- viewerserver.StartServer(ctx, viewerserver.Options{
 			Listener:    ln,
 			DB:          repoDB,
@@ -53,8 +56,10 @@ func startX18Server(t *testing.T, root string) (string, *repository.DB) {
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case err := <-srvErr:
-			assert.NoError(t, err, "StartServer shutdown error")
+		case err, ok := <-srvErr:
+			if ok {
+				assert.NoError(t, err, "StartServer shutdown error")
+			}
 		case <-time.After(5 * time.Second):
 			t.Error("StartServer did not shut down within 5s")
 		}

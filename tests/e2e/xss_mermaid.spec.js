@@ -56,6 +56,10 @@ test('XSS, nested <style>, Mermaid 10.9.8 SVG, and escaped notes stay safe under
       badHandlerCount: badHandlers.length,
       hasOverlayProbe: Boolean(document.getElementById('overlay-probe')?.getAttribute('style')),
       scriptTags: md.querySelectorAll('script').length,
+      anchors: Array.from(md.querySelectorAll('a')).map((a) => ({
+        text: (a.textContent || '').trim(),
+        href: a.getAttribute('href'),
+      })),
       jsLinks: md.querySelectorAll('a[href^="javascript:"]').length,
     };
   });
@@ -66,6 +70,9 @@ test('XSS, nested <style>, Mermaid 10.9.8 SVG, and escaped notes stay safe under
   expect(probe.badHandlerCount).toBe(0);
   expect(probe.hasOverlayProbe).toBe(false);
   expect(probe.scriptTags).toBe(0);
+  expect(probe.anchors).toHaveLength(1);
+  expect(probe.anchors[0].text).toBe('evil');
+  expect(probe.anchors[0].href || '').not.toMatch(/^\s*javascript:/i);
   expect(probe.jsLinks).toBe(0);
 
   await guards.assertClean();
