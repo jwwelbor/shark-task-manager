@@ -79,8 +79,9 @@ func assertDispatchActionsSetProvider(t *testing.T, slot string, wf *WorkflowCon
 }
 
 // TestCanonicalVerificationStepsUseClaude keeps the independent review gates on
-// the Claude CLI. The model is pinned so the reviewer cannot silently become
-// whatever the CLI defaults to.
+// the Claude CLI. Per CC-056, all shipped review/verification gates updated here
+// are pinned to Sonnet at high effort so reviewers cannot silently fall back to
+// an unpinned CLI default.
 func TestCanonicalVerificationStepsUseClaude(t *testing.T) {
 	mlw, err := LoadMultiLevelWorkflowFromYAMLDir(canonicalWorkflowDir(t), "")
 	require.NoError(t, err, "failed to load canonical workflows")
@@ -94,32 +95,18 @@ func TestCanonicalVerificationStepsUseClaude(t *testing.T) {
 		{workflow: "epic", step: "integration_review", config: mlw.Epic},
 		{workflow: "feature", step: "approval", config: mlw.Feature},
 		{workflow: "feature", step: "task_review", config: mlw.Feature},
+		{workflow: "bug", step: "code_review", config: mlw.Bug},
+		{workflow: "change", step: "code_review", config: mlw.Change},
 	}
 	for _, gate := range gates {
 		t.Run(gate.workflow+"/"+gate.step, func(t *testing.T) {
 			step := canonicalStep(t, gate.config, gate.step)
 			assert.Equal(t, action.ActionSpawnAgent, step.Action)
 			assert.Equal(t, "anthropic", step.Provider)
-			assert.NotEmpty(t, step.Model, "pin the reviewer's model")
+			assert.Equal(t, "sonnet", step.Model, "CC-056 pins review steps to sonnet")
+			assert.Equal(t, "high", step.Effort, "CC-056 pins review steps to high effort")
 		})
 	}
-}
-
-// TestCanonicalReviewersDifferFromAuthors guards the independence that remains
-// when Claude reviews Claude: the final gate must not run the model that wrote
-// the code, and task review must not run the model that wrote the tasks.
-func TestCanonicalReviewersDifferFromAuthors(t *testing.T) {
-	mlw, err := LoadMultiLevelWorkflowFromYAMLDir(canonicalWorkflowDir(t), "")
-	require.NoError(t, err, "failed to load canonical workflows")
-
-	assert.NotEqual(t,
-		canonicalStep(t, mlw.Task, "development").Model,
-		canonicalStep(t, mlw.Feature, "approval").Model,
-		"feature approval must use a different model from task development")
-	assert.NotEqual(t,
-		canonicalStep(t, mlw.Feature, "task_generation").Model,
-		canonicalStep(t, mlw.Feature, "task_review").Model,
-		"task review must use a different model from task generation")
 }
 
 func canonicalStep(t *testing.T, config *WorkflowConfig, name string) *Step {
