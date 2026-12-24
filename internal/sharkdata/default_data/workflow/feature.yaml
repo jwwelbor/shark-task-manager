@@ -27,7 +27,7 @@ steps:
     action: spawn_agent
     agent: uat-agent
     provider: anthropic
-    model: opus
+    model: sonnet
     effort: high
     skills: [quality, uat]
     prompt: feature/approval.md
@@ -265,8 +265,8 @@ steps:
     action: spawn_agent
     agent: uat-agent
     provider: anthropic
-    model: opus
-    effort: medium
+    model: sonnet
+    effort: high
     skills: [quality, specification-writing]
     prompt: feature/task_review.md
     result_contract: gate_result_v1

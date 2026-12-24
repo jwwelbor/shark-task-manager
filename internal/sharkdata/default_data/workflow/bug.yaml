@@ -38,7 +38,8 @@ steps:
     action: spawn_agent
     agent: tech-lead
     provider: anthropic
-    model: opus
+    model: sonnet
+    effort: high
     skills: [quality]
     prompt: bug/code_review.md
     result_contract: gate_result_v1
