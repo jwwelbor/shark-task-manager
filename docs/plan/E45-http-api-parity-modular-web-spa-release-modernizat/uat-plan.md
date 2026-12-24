@@ -11,9 +11,9 @@ last_updated: 2026-12-23
 | UAT ID | Epic PRD Success Criterion (`epic.md` §2 & §6) | Primary Feature Owner | Verification Level |
 |---|---|---|---|
 | UAT-01 | #1 Modular offline embedded SPA (`<= 500` LOC per file), static asset routes, and pure-Go test continuity | E45-F01 | Unit + HTTP integration (`I-01`, `X-18`) |
-| UAT-02 | #2 Strict `script-src 'self'` CSP, `0` inline code/handlers, `DOMPurify` `FORBID_TAGS: ['style']`, and 7 `S005` notes | E45-F01 | Static asset guard + HTTP security + unit (`I-01`, `X-18`) |
+| UAT-02 | #2 Strict `script-src 'self'` CSP, `0` inline code/handlers, `DOMPurify` `FORBID_TAGS: ['style'], FORBID_ATTR: ['style']`, and 7 `S005` notes | E45-F01 | Static asset guard + HTTP security + unit (`I-01`, `X-18`) |
 | UAT-03 | #3 Playwright Chromium E2E regression suite (XSS + Mermaid `10.9.8`, file edits, delegated handlers & status transitions) | E45-F02 | Live browser E2E (`I-01`, `X-18`) |
-| UAT-04 | #4 CI `e2e-viewer` gate, Rule 7 testing-rule update, `X-18` consumer closure, and repo quality gates | E45-F01, E45-F02 | CI + contract + repo-wide quality gates |
+| UAT-04 | #4 & #5 CI `e2e-viewer` gate, Rule 7 testing-rule update, `X-18` consumer closure, and repo quality gates | E45-F01, E45-F02 | CI + contract + repo-wide quality gates |
 
 ## 2. Acceptance Scenarios (What to Verify)
 
@@ -24,6 +24,7 @@ last_updated: 2026-12-23
   - `GET /assets/css/{file}` and `GET /assets/js/{file}` return `200` with explicit `Content-Type` (`text/css; charset=utf-8` / `text/javascript; charset=utf-8`), `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store`.
   - Traversal attempts, directory listings, missing files, backslash separators, and wrong extensions return `404`/`400`; spoofed `Host` headers return `403` on `/`, `/assets/css/*`, `/assets/js/*`, and `/assets/vendor/*`.
   - All 10 existing `internal/viewer/*_test.go` files pass under pure-Go `make test` with zero Node/npm requirement for `go build` or `make test`.
+  - Live headless Chromium smoke check confirms the modular 6-CSS / 23-ES-module DAG, Markdown + Mermaid `10.9.8` rendering, and Sprint view load cleanly with `0` `pageerror`, `0` `console.error`, and `0` `securitypolicyviolation` events.
 
 ### UAT-02 — Strict `script-src 'self'` CSP, Zero Inline Code/Handlers & `S005` Notes (`E45-F01`)
 - **Verify:**
@@ -32,7 +33,7 @@ last_updated: 2026-12-23
   - `GET /` returns exact `Content-Security-Policy`:
     `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
     and injects a 64-hex `<meta name="shark-csrf-token">`.
-  - `renderMarkdownFromString` passes `FORBID_TAGS: ['style']` alongside `USE_PROFILES: { html: true }` to `DOMPurify.sanitize`.
+  - `renderMarkdownFromString` passes `FORBID_TAGS: ['style'], FORBID_ATTR: ['style']` alongside `USE_PROFILES: { html: true }` to `DOMPurify.sanitize`.
   - Exhaustive static scan of all non-GET/HEAD `fetch(` calls across `assets/js/*.js` confirms every mutating request passes `headers: mutationHeaders(...)` (`8571`).
   - Notes `8564`, `8566`, `8567`, `8568`, `8569` (incl. `ELOOP` and dangling `ENOENT` symlink tests + positive control), `8571`, and `8573` (`http.NewRequestWithContext`, no undocumented `//nolint:noctx`) all pass automated Go tests.
 

@@ -42,7 +42,7 @@ flowchart LR
 ### Components Strictly Ordered by Dependency Chain
 1. **`internal/db` & `internal/repository/*` MUST precede `internal/services` consolidation:** Retiring `task_history` and fixing missing cascade triggers/views (`viewer_task_relationships`) unblocks unifying `SprintAnalyticsService`, `TaskService`, and `AggregateMutationCoordinator`.
 2. **`internal/services` decomposition MUST precede `internal/cli/commands` & `internal/api` cleanup:** Extracting `EpicService` file/backup operations out of `epic_helpers.go`, fixing non-atomic `SprintService` writes, and converging update DTOs gives CLI and HTTP handlers stable contracts.
-3. **HTTP API unification MUST precede `viewer.html` modularization:** Converging `/api/v1/` and `/api/v1/viewer/` schemas ensures the modularized SPA builds against the final API contract rather than duplicating legacy viewer mutation routes.
+3. **HTTP API unification MUST precede `viewer.html` modularization:** Converging `/api/v1/` and `/api/v1/viewer/` schemas ensures the modularized SPA builds against the final API contract rather than duplicating legacy viewer mutation routes. *(Superseded 2026-12-21 by [E45 epic.md](../../plan/E45-http-api-parity-modular-web-spa-release-modernizat/epic.md): non-viewer `/api/v1/` CRUD parity is deferred to `I-2026-12-21-01`, so `E45` modularizes `viewer.html` directly against the stable `/api/v1/viewer/*` and `/api/v1/edit/file` contracts.)*
 
 ---
 

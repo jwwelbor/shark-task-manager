@@ -46,7 +46,7 @@ flowchart TB
   ```text
   default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
   ```
-  Eliminate 100% of inline `<script>`, inline `<style>`, and static `style=` attributes from `viewer.html`, and 100% of `on*=` attributes from `viewer.html` and `/assets/js/*.js` (deleting `L7309` `onclick="selectSprintItem('${key}')"`, already duplicated by `L7595`). Retain `style-src 'self' 'unsafe-inline'` strictly for vendored `mermaid@10.9.8`, `svg-pan-zoom@3.6.2`, and `117` JS lines of runtime data-driven styles (workflow hex badge colors, progress bar widths), while egress directives block external CSS exfiltration. Harden `renderMarkdownFromString` to `{ FORBID_TAGS: ['style'], USE_PROFILES: { html: true } }`.
+  Eliminate 100% of inline `<script>`, inline `<style>`, and static `style=` attributes from `viewer.html`, and 100% of `on*=` attributes from `viewer.html` and `/assets/js/*.js` (deleting `L7309` `onclick="selectSprintItem('${key}')"`, already duplicated by `L7595`). Retain `style-src 'self' 'unsafe-inline'` strictly for vendored `mermaid@10.9.8`, `svg-pan-zoom@3.6.2`, and `117` JS lines of runtime data-driven styles (workflow hex badge colors, progress bar widths), while egress directives block external CSS exfiltration. Harden `renderMarkdownFromString` to `{ FORBID_TAGS: ['style'], FORBID_ATTR: ['style'], USE_PROFILES: { html: true } }` (verified that `marked@15.0.12` emits `align="..."` rather than `style="..."` on GFM tables, and `renderMermaidIn(mdDiv)` runs after `DOMPurify.sanitize`).
 - **Rationale:** Delivers 100% of `E45`'s script-XSS security goal with zero console errors, intact Mermaid rendering, and intact `VENDOR.md` SHA-256 verification.
 
 **ADR-002 — Zero-Build `//go:embed` Assets, `serveFlatAsset` Hardening, and Acyclic 4-Layer ES Module DAG**
@@ -84,7 +84,7 @@ flowchart TB
 - **DOM/CSRF & sanitization contracts:**
   - `<meta name="shark-csrf-token" content="<64-hex>">` injected before `</head>` in `viewer.html`.
   - All 6 mutating `fetch(` calls (`PATCH`, `POST` x3, `DELETE`, `PUT /api/v1/edit/file`) attach `headers: mutationHeaders(...)` sending `X-Shark-Token`.
-  - `renderMarkdownFromString` sanitizes with `{ FORBID_TAGS: ['style'], USE_PROFILES: { html: true } }` before invoking `renderMermaidIn(mdDiv)`.
+  - `renderMarkdownFromString` sanitizes with `{ FORBID_TAGS: ['style'], FORBID_ATTR: ['style'], USE_PROFILES: { html: true } }` before invoking `renderMermaidIn(mdDiv)`.
   - `viewer.html` shell contains `0` `<style>`, `0` inline `<script>`, `0` static `style=`, and `0` `on*=` attributes; `/assets/js/*.js` contain `0` `on*=` attributes (`selectSprintItem` runs solely via the delegated `[data-sprint-item-key]` listeners).
 - **Embedded asset inventory (every non-vendor file `<= 500` LOC):**
   - **HTML (`assets/viewer.html`, ~80 LOC):** 3-panel shell, modal skeleton, `<link>` tags, 4 classic vendor `<script>` tags, `<script type="module" src="/assets/js/app.js">`.
