@@ -1,4 +1,4 @@
-.PHONY: help build run test test-bench test-sqld clean install dev lint lint-sqld lint-bench fmt vet test-e2e shark install-shark check-file-length
+.PHONY: help build run test test-bench test-sqld clean install dev lint lint-sqld lint-bench fmt vet test-e2e test-viewer-e2e shark install-shark check-file-length
 
 # Default target
 help:
@@ -168,6 +168,19 @@ vet:
 test-e2e: shark
 	@echo "Running E2E shell tests..."
 	@bash test/e2e/test_enhanced_status.sh
+
+# Run Playwright Chromium viewer E2E regression tests (dev-only npm package)
+test-viewer-e2e:
+	@echo "Building temporary shark and server binaries for viewer E2E..."
+	@E2E_BIN_DIR=$$(mktemp -d); \
+	trap 'rm -rf "$$E2E_BIN_DIR"' EXIT; \
+	export PATH=$$PATH:$$HOME/go/bin; \
+	go build -o "$$E2E_BIN_DIR/shark" ./cmd/shark/main.go && \
+	go build -o "$$E2E_BIN_DIR/server" ./cmd/server && \
+	env -u SHARK_DB_BACKEND -u SHARK_DB_URL -u SHARK_AUTH_TOKEN -u SHARK_AUTH_TOKEN_FILE \
+		-u TURSO_DATABASE_URL -u TURSO_AUTH_TOKEN -u LIBSQL_URL -u LIBSQL_AUTH_TOKEN \
+		SHARK_E2E_SHARK_BIN="$$E2E_BIN_DIR/shark" SHARK_E2E_SERVER_BIN="$$E2E_BIN_DIR/server" \
+		npx playwright test
 
 # Clean build artifacts
 clean:

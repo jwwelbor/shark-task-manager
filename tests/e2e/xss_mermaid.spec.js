@@ -1,0 +1,67 @@
+'use strict';
+
+const { test, expect } = require('@playwright/test');
+const { EVIL_NOTE, startViewerFixture, attachPageGuards, openTaskInSidebar } = require('./viewer_harness');
+
+const EXPECTED_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+
+let fixture;
+test.beforeAll(async () => {
+  fixture = await startViewerFixture();
+});
+test.afterAll(async () => {
+  if (fixture) await fixture.stop();
+});
+
+test('XSS, nested <style>, Mermaid 10.9.8 SVG, and escaped notes stay safe under strict CSP', async ({ page }) => {
+  const guards = await attachPageGuards(page, fixture.baseURL);
+
+  const rootResp = await page.goto(`${fixture.baseURL}/`, { waitUntil: 'networkidle' });
+  expect(rootResp.status()).toBe(200);
+  expect(rootResp.headers()['content-security-policy']).toBe(EXPECTED_CSP);
+
+  await openTaskInSidebar(page, 'T-E01-F01-001');
+
+  // Verify Overview notes expansion with apostrophe + <meta http-equiv="refresh">.
+  await page.locator('#ev-tab-overview').click();
+  const showMore = page.locator('.notes-show-more');
+  await expect(showMore).toBeVisible();
+  await showMore.click();
+  await expect(page.locator('.note-text', { hasText: EVIL_NOTE })).toBeVisible();
+  expect(page.url().startsWith(fixture.baseURL)).toBe(true);
+
+  // Switch to Spec tab and inspect sanitized Markdown + Mermaid 10.9.8 SVG.
+  await page.locator('#ev-tab-info').click();
+  const mdPane = page.locator('#spec-body');
+  await expect(mdPane).toBeVisible();
+  await expect(mdPane.locator('.mermaid-viewer svg')).toBeVisible();
+
+  const probe = await page.evaluate(() => {
+    const md = document.querySelector('#spec-body');
+    const badStyles = Array.from(md.querySelectorAll('style, [style]')).filter(
+      (el) => !el.closest('.mermaid-viewer') && !el.closest('.frontmatter-block'),
+    );
+    const badHandlers = Array.from(md.querySelectorAll('*')).filter((el) =>
+      Array.from(el.attributes).some((a) => a.name.toLowerCase().startsWith('on')),
+    );
+    return {
+      xss: window.__xss,
+      bodyDisplay: getComputedStyle(document.body).display,
+      badStyleCount: badStyles.length,
+      badHandlerCount: badHandlers.length,
+      hasOverlayProbe: Boolean(document.getElementById('overlay-probe')?.getAttribute('style')),
+      scriptTags: md.querySelectorAll('script').length,
+      jsLinks: md.querySelectorAll('a[href^="javascript:"]').length,
+    };
+  });
+
+  expect(probe.xss).toBeUndefined();
+  expect(probe.bodyDisplay).not.toBe('none');
+  expect(probe.badStyleCount).toBe(0);
+  expect(probe.badHandlerCount).toBe(0);
+  expect(probe.hasOverlayProbe).toBe(false);
+  expect(probe.scriptTags).toBe(0);
+  expect(probe.jsLinks).toBe(0);
+
+  await guards.assertClean();
+});
