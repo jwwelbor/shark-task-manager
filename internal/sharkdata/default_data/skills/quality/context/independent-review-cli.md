@@ -15,7 +15,7 @@ Write the whole review prompt and its input files to `$REVIEW_DIR`, then run fro
 
 ```bash
 # 1. Claude: file reading and search only, no shell, no writes, no MCP servers
-claude -p --model opus --effort high --tools "Read,Grep,Glob" --strict-mcp-config \
+claude -p --model sonnet --effort high --tools "Read,Grep,Glob" --strict-mcp-config \
   --add-dir "$REVIEW_DIR" --output-format text < "$PROMPT_FILE"
 
 # 2. Codex: read-only sandbox, the account's default model
