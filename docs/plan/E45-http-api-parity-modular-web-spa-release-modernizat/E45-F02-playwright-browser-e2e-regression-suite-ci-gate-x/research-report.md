@@ -13,7 +13,7 @@ related_work: true
 
 ## Scope
 
-Survey the delivered `E45-F01` modular embedded SPA (`619e0ffa`), `E44` `X-18` server/service seams, `.github/workflows/ci.yml`, `.claude/rules/testing/architecture.md`, `.gitignore`, `Makefile`, `tests/contracts/`, cross-epic maps, and `E45-F01` UAT findings `F1`–`F3` (`uat-20261224-025147-E45-F01.md`) to design the minimal dev-only Playwright Chromium E2E suite, CI `e2e-viewer` gate, Rule 7 testing-rule reconciliation, and `X-18` consumer contract closure.
+Survey the delivered `E45-F01` modular embedded SPA (`619e0ffa`), `E44` `X-18` server/service seams, `.github/workflows/ci.yml`, `.claude/rules/testing/architecture.md`, `.gitignore`, `Makefile`, `tests/contracts/`, and cross-epic maps to design the minimal dev-only Playwright Chromium E2E suite, CI `e2e-viewer` gate, Rule 7 testing-rule reconciliation, `workflowMeta.levels` / `weightedProgress` / `data-notes-remaining` fixes, and `X-18` consumer contract closure.
 
 **Live counterpart statuses verified in Shark:** `E44=completed`, `E44-F01=completed`, `E44-F02=completed`, `E45=active`, `E45-F01=completed`, `E45-F02=research`.
 
@@ -70,7 +70,6 @@ Survey the delivered `E45-F01` modular embedded SPA (`619e0ffa`), `E44` `X-18` s
 - `docs/plan/E45-http-api-parity-modular-web-spa-release-modernizat/uat-plan.md`
 - `docs/plan/E45-http-api-parity-modular-web-spa-release-modernizat/E45-cross-epic-map.md`
 - `docs/plan/E44-core-service-cli-runner-decomposition/E44-cross-epic-map.md`
-- `docs/review/E45-http-api-parity-modular-web-spa-release-modernizat/E45-F01-modular-embedded-viewer-spa-strict-script-src-self/uat-20261224-025147-E45-F01.md`
 - `docs/product/cross-epic-integration-map.md`
 - `docs/product/progress.md`
 - `internal/viewer/assets/js/loader.js`
