@@ -47,7 +47,7 @@ function weightedProgress(countsByStatus, total) {
     const w = statusMeta(s).progress_weight || 0;
     acc += w * n;
   }
-  return Math.round(acc / total);
+  return Math.round((acc / total) * 100);
 }
 
 /**
@@ -165,7 +165,7 @@ async function loadNotesInto(el, key) {
     const remaining = notes.slice(maxDefault);
     let bodyHtml = renderRows(shown);
     if (remaining.length > 0) {
-      bodyHtml += `<button class="notes-show-more" data-notes-key="${escapeHtml(key)}" data-notes-remaining='${JSON.stringify(remaining)}'>Show ${remaining.length} more</button>`;
+      bodyHtml += `<button class="notes-show-more" data-notes-key="${escapeHtml(key)}" data-notes-remaining="${escapeHtml(JSON.stringify(remaining))}">Show ${remaining.length} more</button>`;
     }
     el.innerHTML = `<div class="ov-section-header">Notes</div>${bodyHtml}`;
 

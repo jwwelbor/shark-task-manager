@@ -1,5 +1,5 @@
 'use strict';
-import { STATUS_COLORS, TAB_DISPLAY_NAMES, escapeHtml } from './utils.js';
+import { STATUS_COLORS, TAB_DISPLAY_NAMES, escapeHtml, normalizeToHex } from './utils.js';
 import { BUILTIN_NAVIGATION_FOLDERS, actions, hideLoading, showError, showLoading, showToast, state } from './state.js';
 import { apiGetFeatureTasks, apiGetHierarchy, apiGetNavFolders, apiGetRecentActivity, apiGetSummary, apiGetTags, apiGetWorkflowMeta } from './api-core.js';
 
@@ -134,12 +134,15 @@ async function loadProjectData() {
   // Step 2: workflow-meta (non-blocking)
   try {
     const meta = await apiGetWorkflowMeta();
-    if (meta && meta.statuses) {
+    if (meta && meta.levels && typeof meta.levels === 'object') {
       state.workflowMeta = meta;
       // Supplement STATUS_COLORS: add statuses from meta not already known
-      for (const [status, info] of Object.entries(meta.statuses)) {
-        if (!(status in STATUS_COLORS)) {
-          STATUS_COLORS[status] = (info && info.color) ? info.color : '#666666';
+      for (const level of Object.values(meta.levels)) {
+        const statuses = Array.isArray(level && level.statuses) ? level.statuses : [];
+        for (const info of statuses) {
+          if (info && info.name && !(info.name in STATUS_COLORS)) {
+            STATUS_COLORS[info.name] = normalizeToHex(info.color);
+          }
         }
       }
     }

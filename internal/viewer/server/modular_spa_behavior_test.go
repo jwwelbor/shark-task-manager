@@ -23,6 +23,7 @@ function makeEl(id) {
   let cachedRows = null;
   const el = {
     id,
+    className: '',
     style: {},
     dataset: {},
     classList: { contains: () => false, add() {}, remove() {}, toggle() {} },
@@ -71,12 +72,13 @@ function defGlobal(name, value) {
   Object.defineProperty(globalThis, name, { value, configurable: true, writable: true, enumerable: true });
 }
 defGlobal('window', globalThis);
-defGlobal('location', { href: 'http://127.0.0.1:8080/', search: '' });
+defGlobal('location', { href: 'http://127.0.0.1:8080/', origin: 'http://127.0.0.1:8080', search: '' });
 defGlobal('history', { pushState() {}, replaceState() {} });
 defGlobal('localStorage', { getItem: () => null, setItem() {} });
 defGlobal('navigator', {});
 defGlobal('document', {
   readyState: 'loading',
+  body: makeEl('body'),
   addEventListener() {},
   getElementById: (id) => getEl(id),
   createElement: (tag) => makeEl(tag),
@@ -100,6 +102,10 @@ const { renderSprintItemRow, renderSprintPlan } = await import('./sprint-plan-re
 const { renderSprintModePanels } = await import('./sprint-mode.js');
 const { renderSidebar } = await import('./sidebar.js');
 const { mutationHeaders } = await import('./api-mutations.js');
+const { loadProjectData } = await import('./loader.js');
+const { loadNotesInto, weightedProgress } = await import('./overview-data.js');
+const { mutationTargetsForEntity } = await import('./entity-mutation-forms.js');
+const { STATUS_COLORS } = await import('./utils.js');
 
 // 1. All 4 data-sprint-item-key emitters (and 0 inline onclick=).
 state.recentActivity = [{ entity_key: 'T-CHG-1', to_status: 'active' }];
@@ -203,6 +209,58 @@ assert(hdrs['Content-Type'] === 'application/json', 'mutationHeaders missing Con
 metaToken = null;
 const noTokHdrs = mutationHeaders(true);
 assert(!('X-Shark-Token' in noTokHdrs), 'mutationHeaders must omit X-Shark-Token when meta missing');
+
+// 5. loader.js workflowMeta.levels population (F2/H2), color normalization, and transition targets.
+const workflowMetaPayload = {
+  levels: {
+    task: {
+      level: 'task',
+      statuses: [
+        { name: 'custom_review', color: 'cyan', progress_weight: 0.2 },
+        { name: 'done_custom', color: '#22a362', progress_weight: 1.0 },
+      ],
+      transitions: [{ from: 'draft', to: 'development', direction: 'forward' }],
+    },
+  },
+};
+const evilNote = "it's a trap'><meta http-equiv=refresh content=0;url=http://127.0.0.1:9/evil>";
+defGlobal('fetch', async (url) => {
+  const s = String(url);
+  if (s.includes('/workflow-meta')) return { ok: true, json: async () => workflowMetaPayload };
+  if (s.includes('/tags')) return { ok: true, json: async () => ({ tags: [] }) };
+  if (s.includes('/hierarchy')) return { ok: true, json: async () => ({ epics: [] }) };
+  if (s.includes('/nav-folders')) return { ok: true, json: async () => ({ folders: [] }) };
+  if (s.includes('/notes/')) {
+    const notes = [1, 2, 3, 4, 5].map(i => ({ note_type: 'comment', content: 'n' + i }));
+    notes.push({ note_type: 'comment', content: evilNote });
+    return { ok: true, json: async () => ({ notes }) };
+  }
+  return { ok: true, json: async () => ({}) };
+});
+await loadProjectData();
+assert(Boolean(state.workflowMeta && state.workflowMeta.levels && state.workflowMeta.levels.task), 'loader did not populate state.workflowMeta.levels');
+assert(STATUS_COLORS.custom_review === '#0891b2', 'loader did not normalize named color cyan to #0891b2: ' + STATUS_COLORS.custom_review);
+const targets = mutationTargetsForEntity({ type: 'task', status: 'draft' });
+assert(Array.isArray(targets) && targets.length === 1 && targets[0] === 'development', 'mutationTargetsForEntity missing development: ' + JSON.stringify(targets));
+
+// 6. weightedProgress scales 0-1 weights to 0-100 percent (M1).
+assert(weightedProgress({ done_custom: 1 }, 1) === 100, 'weightedProgress must return 100 for weight 1.0');
+assert(weightedProgress({ custom_review: 1 }, 1) === 20, 'weightedProgress must return 20 for weight 0.2');
+
+// 7. loadNotesInto escapes apostrophe and HTML injection in data-notes-remaining (F1/T9).
+const notesEl = makeEl('notes-probe');
+await loadNotesInto(notesEl, 'T-E01-F01-001');
+assert(!notesEl.innerHTML.includes('<meta '), 'loadNotesInto left unescaped <meta tag in attribute');
+const remMatch = notesEl.innerHTML.match(/data-notes-remaining="([^"]*)"/);
+assert(remMatch && remMatch[1], 'loadNotesInto missing double-quoted data-notes-remaining');
+const unescaped = remMatch[1]
+  .replace(/&quot;/g, '"')
+  .replace(/&#39;/g, "'")
+  .replace(/&lt;/g, '<')
+  .replace(/&gt;/g, '>')
+  .replace(/&amp;/g, '&');
+const parsedNotes = JSON.parse(unescaped);
+assert(Array.isArray(parsedNotes) && parsedNotes.length === 1 && parsedNotes[0].content === evilNote, 'loadNotesInto escaped JSON did not round-trip');
 `
 
 func runModularSPABehaviorProbe(t *testing.T, servedJS map[string][]byte) error {
@@ -312,6 +370,27 @@ var behaviorProbeMutants = []struct {
 		old:     "headers['X-Shark-Token'] = token;",
 		new:     "void token;",
 		wantErr: "ASSERT FAIL: mutationHeaders missing X-Shark-Token",
+	},
+	{
+		name:    "loader checks meta.statuses instead of meta.levels",
+		file:    "loader.js",
+		old:     "if (meta && meta.levels && typeof meta.levels === 'object') {",
+		new:     "if (meta && meta.statuses) {",
+		wantErr: "ASSERT FAIL: loader did not populate state.workflowMeta.levels",
+	},
+	{
+		name:    "overview-data drops weightedProgress 100x scale",
+		file:    "overview-data.js",
+		old:     "return Math.round((acc / total) * 100);",
+		new:     "return Math.round(acc / total);",
+		wantErr: "ASSERT FAIL: weightedProgress must return 100 for weight 1.0",
+	},
+	{
+		name:    "overview-data leaves data-notes-remaining unescaped",
+		file:    "overview-data.js",
+		old:     `data-notes-remaining="${escapeHtml(JSON.stringify(remaining))}"`,
+		new:     `data-notes-remaining='${JSON.stringify(remaining)}'`,
+		wantErr: "ASSERT FAIL: loadNotesInto left unescaped <meta tag in attribute",
 	},
 }
 
