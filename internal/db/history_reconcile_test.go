@@ -326,19 +326,19 @@ func TestTC007_UnmatchedTaskHistoryQuery_CounterexampleMatrix(t *testing.T) {
 	}
 }
 
-func TestTC007_ReconcileTaskHistoryIfNeeded_AndTxHelpers(t *testing.T) {
+func TestTC007_BackfillIdempotenceAndTxHelpers(t *testing.T) {
 	sqlDB, taskID := openReconcileTestDB(t)
 
-	inserted, err := reconcileTaskHistoryIfNeeded(sqlDB)
+	inserted, err := BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), inserted)
 
 	seedTH(t, sqlDB, taskID, []thSeed{{oldStatus: ns("todo"), newStatus: "development", timestamp: "2026-12-22 02:00:00"}})
-	inserted, err = reconcileTaskHistoryIfNeeded(sqlDB)
+	inserted, err = BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), inserted)
 
-	inserted, err = reconcileTaskHistoryIfNeeded(sqlDB)
+	inserted, err = BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), inserted)
 
@@ -355,14 +355,12 @@ func TestTC007_ReconcileTaskHistoryIfNeeded_AndTxHelpers(t *testing.T) {
 	require.Error(t, err)
 	_, err = BackfillTaskHistoryToEntityHistory(nil)
 	require.Error(t, err)
-	_, err = reconcileTaskHistoryIfNeeded(nil)
-	require.Error(t, err)
 
 	require.NoError(t, sqlDB.Close())
 	_, err = BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.Error(t, err)
-	_, err = reconcileTaskHistoryIfNeeded(sqlDB)
-	require.Error(t, err)
+	_, err = hasUnmatchedTaskHistory(sqlDB)
+	require.Error(t, err, "a failed parity check must not read as success")
 }
 
 func seedScaleFixture(t *testing.T, sqlDB *sql.DB, featureID int64) {

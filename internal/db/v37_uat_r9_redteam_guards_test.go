@@ -85,7 +85,7 @@ func runR9MigratedNotesSearchCheck(t *testing.T, open func(*testing.T) *sql.DB, 
 	require.NoError(t, err)
 	assert.Len(t, hits, 1, "migrated note must be immediately searchable after cutover/repair")
 
-	warmApplied, err := ApplySchemaIfNeeded(d)
+	warmApplied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, warmApplied)
 	hitsAfter, err := repo.SearchAll(ctx, marker, nil)
@@ -127,7 +127,7 @@ func runR9BugLinkSearchCheck(t *testing.T, open func(*testing.T) *sql.DB, checke
 	require.Len(t, hits, 1, "backfilled bug linked_entity_key must be searchable immediately")
 	assert.Equal(t, bugID, hits[0].ID)
 
-	warmApplied, err := ApplySchemaIfNeeded(d)
+	warmApplied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, warmApplied)
 }
@@ -171,6 +171,9 @@ func runR9SearchProjectionMatrix(t *testing.T, open func(*testing.T) *sql.DB, in
 	t.Helper()
 	for _, version := range []int{36, 37} {
 		for _, checked := range []bool{false, true} {
+			if checked && version == CurrentSchemaVersion {
+				continue // ApplySchemaIfNeeded does not repair a current database
+			}
 			t.Run(fmt.Sprintf("notes_v%d_checked_%t", version, checked), func(t *testing.T) {
 				runR9MigratedNotesSearchCheck(t, open, version, checked)
 			})
@@ -192,7 +195,7 @@ func TestUATGuard_R9_SearchProjectionRefreshedAndAtomic(t *testing.T) {
 	runR9SearchProjectionMatrix(t, openRawTempSQLite, true)
 }
 
-func checkR9RetiredNoteTableCase(t *testing.T, open func(*testing.T) *sql.DB, freshMaster map[string]string, tbl string, checked bool) {
+func checkR9RetiredNoteTableCase(t *testing.T, open func(*testing.T) *sql.DB, freshMaster map[string]string, tbl string) {
 	t.Helper()
 	d := open(t)
 	require.NoError(t, ApplySchemaAndMigrations(d))
@@ -211,13 +214,9 @@ func checkR9RetiredNoteTableCase(t *testing.T, open func(*testing.T) *sql.DB, fr
 	const marker = "r9retirednotemarker"
 	_, err := d.Exec(`INSERT INTO `+tbl+` (task_id, note_type, content) VALUES (1, 'comment', ?)`, marker)
 	require.NoError(t, err)
-	if checked {
-		applied, runErr := ApplySchemaIfNeeded(d)
-		require.NoError(t, runErr)
-		assert.True(t, applied)
-	} else {
-		require.NoError(t, ApplySchemaAndMigrations(d))
-	}
+	applied, err := applySchema(d, true)
+	require.NoError(t, err)
+	assert.True(t, applied)
 	exists, err := tableExists(d, tbl)
 	require.NoError(t, err)
 	assert.False(t, exists, "%s must be retired", tbl)
@@ -233,7 +232,7 @@ func checkR9RetiredNoteTableCase(t *testing.T, open func(*testing.T) *sql.DB, fr
 		assert.Empty(t, hits)
 	}
 	assertMasterMapsIdentical(t, freshMaster, readSQLiteMasterEntries(t, d))
-	warmApplied, err := ApplySchemaIfNeeded(d)
+	warmApplied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, warmApplied)
 }
@@ -244,11 +243,9 @@ func runR9RetiredNotesWarmHealthMatrix(t *testing.T, open func(*testing.T) *sql.
 	require.NoError(t, ApplySchemaAndMigrations(fresh))
 	freshMaster := readSQLiteMasterEntries(t, fresh)
 	for _, tbl := range []string{"task_notes", "task_notes_backup"} {
-		for _, checked := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s_checked_%t", tbl, checked), func(t *testing.T) {
-				checkR9RetiredNoteTableCase(t, open, freshMaster, tbl, checked)
-			})
-		}
+		t.Run(tbl, func(t *testing.T) {
+			checkR9RetiredNoteTableCase(t, open, freshMaster, tbl)
+		})
 	}
 }
 

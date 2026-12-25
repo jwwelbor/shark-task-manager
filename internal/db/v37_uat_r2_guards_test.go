@@ -60,18 +60,6 @@ func checkR2F1ReconciliationIdempotence(t *testing.T, sqlDB *sql.DB, taskID int6
 		seedR2F1CombinedCase(t, sqlDB, taskID)
 		assertBackfillIdempotent(t, sqlDB, 1, 3)
 	})
-	t.Run("combined_via_ApplySchemaIfNeeded", func(t *testing.T) {
-		seedR2F1CombinedCase(t, sqlDB, taskID)
-		applied, err := ApplySchemaIfNeeded(sqlDB)
-		require.NoError(t, err)
-		assert.True(t, applied)
-		assertBackfillIdempotent(t, sqlDB, 0, 3)
-	})
-	t.Run("combined_via_ApplySchemaAndMigrations", func(t *testing.T) {
-		seedR2F1CombinedCase(t, sqlDB, taskID)
-		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-		assertBackfillIdempotent(t, sqlDB, 0, 3)
-	})
 	t.Run("exact_second_distinct_metadata_and_legacy_tail", func(t *testing.T) {
 		resetHistoryTables(t, sqlDB, taskID, "development")
 		seedEH(t, sqlDB, taskID, []ehSeed{
@@ -138,7 +126,7 @@ func checkR2F2TransitiveViews(t *testing.T, sqlDB *sql.DB) {
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='custom_cc_l1_instead_insert'`).Scan(&trigCount))
 	assert.Equal(t, 1, trigCount)
 
-	applied, err := ApplySchemaIfNeeded(sqlDB)
+	applied, err := applySchema(sqlDB, true)
 	require.NoError(t, err)
 	assert.False(t, applied)
 }
@@ -175,7 +163,7 @@ func TestUATGuard_R2_F2_TransitiveViewChainsAcrossRebuilds(t *testing.T) {
 	})
 }
 
-func checkR2F3CombinedRepairRollback(t *testing.T, sqlDB *sql.DB, taskID int64, fast bool) {
+func checkR2F3CombinedRepairRollback(t *testing.T, sqlDB *sql.DB, taskID int64) {
 	t.Helper()
 	seedTH(t, sqlDB, taskID, []thSeed{{oldStatus: ns("review"), newStatus: "development", timestamp: "2026-12-22 00:00:01"}})
 	_, err := sqlDB.Exec(`DROP VIEW viewer_task_relationships`)
@@ -185,12 +173,7 @@ func checkR2F3CombinedRepairRollback(t *testing.T, sqlDB *sql.DB, taskID int64, 
 	_, err = sqlDB.Exec(`CREATE TRIGGER abort_eh_backfill BEFORE INSERT ON entity_history BEGIN SELECT RAISE(ABORT, 'injected backfill failure'); END`)
 	require.NoError(t, err)
 
-	if fast {
-		_, err = ApplySchemaIfNeeded(sqlDB)
-	} else {
-		err = ApplySchemaAndMigrations(sqlDB)
-	}
-	require.Error(t, err)
+	require.Error(t, ApplySchemaAndMigrations(sqlDB))
 
 	var views, guards int
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='viewer_task_relationships'`).Scan(&views))
@@ -200,14 +183,9 @@ func checkR2F3CombinedRepairRollback(t *testing.T, sqlDB *sql.DB, taskID int64, 
 
 	_, err = sqlDB.Exec(`DROP TRIGGER abort_eh_backfill`)
 	require.NoError(t, err)
-	if fast {
-		var applied bool
-		applied, err = ApplySchemaIfNeeded(sqlDB)
-		require.NoError(t, err)
-		assert.True(t, applied)
-	} else {
-		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-	}
+	applied, err := applySchema(sqlDB, true)
+	require.NoError(t, err)
+	assert.True(t, applied)
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='viewer_task_relationships'`).Scan(&views))
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='advance_guard_consumptions'`).Scan(&guards))
 	assert.Equal(t, 1, views)
@@ -239,16 +217,10 @@ func checkR2F3UpgradePrecreationRollback(t *testing.T, sqlDB *sql.DB) {
 }
 
 func TestUATGuard_R2_F3_AtomicStartupRepairAndUpgradePrecreation(t *testing.T) {
-	for _, fast := range []bool{true, false} {
-		name := "v37_repair_Always"
-		if fast {
-			name = "v37_repair_IfNeeded"
-		}
-		t.Run(name, func(t *testing.T) {
-			sqlDB, taskID := openReconcileTestDB(t)
-			checkR2F3CombinedRepairRollback(t, sqlDB, taskID, fast)
-		})
-	}
+	t.Run("v37_repair", func(t *testing.T) {
+		sqlDB, taskID := openReconcileTestDB(t)
+		checkR2F3CombinedRepairRollback(t, sqlDB, taskID)
+	})
 	t.Run("v36_upgrade_precreation_rollback", func(t *testing.T) {
 		checkR2F3UpgradePrecreationRollback(t, openRawTempSQLite(t))
 	})

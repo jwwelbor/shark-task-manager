@@ -45,7 +45,7 @@ func checkFTSRepairRoundTrip(t *testing.T, sqlDB *sql.DB, fast bool, version int
 	require.NoError(t, err)
 	assert.Len(t, after, 1, "repaired FTS must preserve search result for version=%d fast=%t", version, fast)
 
-	appliedAgain, err := ApplySchemaIfNeeded(sqlDB)
+	appliedAgain, err := applySchema(sqlDB, true)
 	require.NoError(t, err)
 	assert.False(t, appliedAgain, "healthy warm reopen must skip repair")
 
@@ -57,6 +57,9 @@ func checkFTSRepairRoundTrip(t *testing.T, sqlDB *sql.DB, fast bool, version int
 func TestUATGuard_F1_FTSRepairRebuildsSearchIndex(t *testing.T) {
 	for _, ver := range []int{36, 37} {
 		for _, fast := range []bool{true, false} {
+			if fast && ver == CurrentSchemaVersion {
+				continue // ApplySchemaIfNeeded does not repair a current database
+			}
 			name := "v37"
 			if ver == 36 {
 				name = "v36"
@@ -112,7 +115,7 @@ func TestUATGuard_F2_TransientVersionReadNoReplay(t *testing.T) {
 			assert.Equal(t, 0, legacyCnt, "version read failure must not create legacy tables")
 
 			inject = false
-			applied, err := ApplySchemaIfNeeded(faultDB)
+			applied, err := applySchema(faultDB, true)
 			require.NoError(t, err)
 			assert.False(t, applied, "clean retry after transient fault must see healthy v37")
 		})
@@ -214,7 +217,6 @@ func checkExactMillisecondWindow(t *testing.T, sqlDB *sql.DB, taskID int64) {
 			seedEH(t, sqlDB, taskID, tc.eh)
 			seedTH(t, sqlDB, taskID, tc.th)
 			assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
-			assert.False(t, healthQueryReportsUnmigrated(t, sqlDB))
 			inserted, err := BackfillTaskHistoryToEntityHistory(sqlDB)
 			require.NoError(t, err)
 			assert.Equal(t, int64(0), inserted)
@@ -273,7 +275,6 @@ func checkSubmsRoundingCases(t *testing.T, sqlDB *sql.DB, taskID int64) {
 			seedEH(t, sqlDB, taskID, tc.eh)
 			seedTH(t, sqlDB, taskID, tc.th)
 			assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
-			assert.False(t, healthQueryReportsUnmigrated(t, sqlDB))
 		})
 	}
 	t.Run("subms_9999_midnight_ordering", func(t *testing.T) {
@@ -352,7 +353,7 @@ func assertPredecessorParity(t *testing.T, sqlDB *sql.DB, freshDB *sql.DB, fresh
 	}
 	assertIntegrityAndFKClean(t, sqlDB)
 
-	applied, err := ApplySchemaIfNeeded(sqlDB)
+	applied, err := applySchema(sqlDB, true)
 	require.NoError(t, err)
 	assert.False(t, applied, "warm ApplySchemaIfNeeded after upgrade must report healthy")
 }

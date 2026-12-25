@@ -353,7 +353,7 @@ func TestUATGuard_R6_StaleOldParentAndSessionFKs(t *testing.T) {
 		_, err = d.Exec(`PRAGMA foreign_keys = ON`)
 		require.NoError(t, err)
 
-		repaired, err := ApplySchemaIfNeeded(d)
+		repaired, err := applySchema(d, true)
 		require.NoError(t, err)
 		assert.True(t, repaired)
 		assertNoStaleOldFKs(t, d)

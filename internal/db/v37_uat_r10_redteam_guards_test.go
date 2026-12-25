@@ -50,7 +50,7 @@ func readLatestEHStatus(t *testing.T, d *sql.DB, taskID int64) string {
 	return s
 }
 
-func checkR10SameSecondCreateCase(t *testing.T, open func(*testing.T) *sql.DB, createTS string, withEH, checked bool) {
+func checkR10SameSecondCreateCase(t *testing.T, open func(*testing.T) *sql.DB, createTS string, withEH bool) {
 	t.Helper()
 	d := open(t)
 	seedPopulatedV36Fixture(t, d)
@@ -66,13 +66,9 @@ func checkR10SameSecondCreateCase(t *testing.T, open func(*testing.T) *sql.DB, c
 			{fromStatus: ns("in_progress"), toStatus: "on_hold", changedAt: "2026-12-22 21:09:22.240+00:00"},
 		})
 	}
-	if checked {
-		applied, err := ApplySchemaIfNeeded(d)
-		require.NoError(t, err)
-		assert.True(t, applied)
-	} else {
-		require.NoError(t, ApplySchemaAndMigrations(d))
-	}
+	inserted, err := BackfillTaskHistoryToEntityHistory(d)
+	require.NoError(t, err)
+	assert.Positive(t, inserted)
 	want := []string{"<NULL>->draft", "draft->in_progress", "in_progress->on_hold"}
 	assert.Equal(t, want, readEHOrderByID(t, d, tid))
 	assert.Equal(t, "on_hold", readLatestEHStatus(t, d, tid))
@@ -90,12 +86,9 @@ func runR10SameSecondCreateAndParkOrderCheck(t *testing.T, open func(*testing.T)
 	}
 	for fname, ts := range formats {
 		for _, withEH := range []bool{false, true} {
-			for _, checked := range []bool{false, true} {
-				name := fmt.Sprintf("%s_eh_%t_checked_%t", fname, withEH, checked)
-				t.Run(name, func(t *testing.T) {
-					checkR10SameSecondCreateCase(t, open, ts, withEH, checked)
-				})
-			}
+			t.Run(fmt.Sprintf("%s_eh_%t", fname, withEH), func(t *testing.T) {
+				checkR10SameSecondCreateCase(t, open, ts, withEH)
+			})
 		}
 	}
 }
@@ -135,7 +128,7 @@ func checkR10TailGuardCase(t *testing.T, open func(*testing.T) *sql.DB, twoStep 
 	retry, err := BackfillTaskHistoryToEntityHistory(d)
 	require.NoError(t, err)
 	assert.Zero(t, retry)
-	warm, err := ApplySchemaIfNeeded(d)
+	warm, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, warm)
 }
@@ -196,10 +189,10 @@ func runR10ExtraTableOldLikeConvergenceCheck(t *testing.T, open func(*testing.T)
 	require.NoError(t, ApplySchemaAndMigrations(d))
 	_, err := d.Exec(`CREATE TABLE custom_metrics (id INTEGER PRIMARY KEY, epic_id INTEGER REFERENCES epics(id), warn_threshold INTEGER, is_old INTEGER)`)
 	require.NoError(t, err)
-	applied1, err := ApplySchemaIfNeeded(d)
+	applied1, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, applied1)
-	applied2, err := ApplySchemaIfNeeded(d)
+	applied2, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, applied2)
 }

@@ -352,15 +352,12 @@ func openFreshV37R6Task(t *testing.T, open func(*testing.T) *sql.DB, status stri
 
 func assertReconciledOrder(t *testing.T, d *sql.DB, tid int64, wantOrder []string, wantLatest string) {
 	t.Helper()
-	applied, err := ApplySchemaIfNeeded(d)
+	inserted, err := BackfillTaskHistoryToEntityHistory(d)
 	require.NoError(t, err)
-	assert.True(t, applied)
+	assert.Positive(t, inserted)
 	assert.Equal(t, wantOrder, readEHOrderByID(t, d, tid))
 	assert.Equal(t, wantLatest, readLatestEHStatus(t, d, tid))
 	assert.Zero(t, countUnmatchedTH(t, d))
-	warm, err := ApplySchemaIfNeeded(d)
-	require.NoError(t, err)
-	assert.False(t, warm)
 }
 
 func runTCF02018L4SameSecondRollbackCheck(t *testing.T, open func(*testing.T) *sql.DB) {

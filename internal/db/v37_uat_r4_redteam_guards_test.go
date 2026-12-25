@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func checkR4DualWriteTail(t *testing.T, sqlDB *sql.DB, taskID int64, fast bool) {
+func checkR4DualWriteTail(t *testing.T, sqlDB *sql.DB, taskID int64) {
 	t.Helper()
 	_, err := sqlDB.Exec(`UPDATE tasks SET status='review' WHERE id=?`, taskID)
 	require.NoError(t, err)
@@ -25,13 +25,9 @@ func checkR4DualWriteTail(t *testing.T, sqlDB *sql.DB, taskID int64, fast bool) 
 	})
 
 	before := countUnmatchedTH(t, sqlDB)
-	if fast {
-		applied, aErr := ApplySchemaIfNeeded(sqlDB)
-		require.NoError(t, aErr)
-		require.True(t, applied)
-	} else {
-		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-	}
+	inserted, err := BackfillTaskHistoryToEntityHistory(sqlDB)
+	require.NoError(t, err)
+	assert.Equal(t, before, inserted)
 	var dupLatest int
 	var latestStatus string
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=? AND from_status='development' AND to_status='review'`, taskID).Scan(&dupLatest))
@@ -47,16 +43,10 @@ func checkR4DualWriteTail(t *testing.T, sqlDB *sql.DB, taskID int64, fast bool) 
 }
 
 func TestUATGuard_R4_F1_DualWriteTailAndCrossMSOrder(t *testing.T) {
-	for _, fast := range []bool{true, false} {
-		name := "Always"
-		if fast {
-			name = "IfNeeded"
-		}
-		t.Run(name, func(t *testing.T) {
-			sqlDB, taskID := openReconcileTestDB(t)
-			checkR4DualWriteTail(t, sqlDB, taskID, fast)
-		})
-	}
+	t.Run("dual_write_tail", func(t *testing.T) {
+		sqlDB, taskID := openReconcileTestDB(t)
+		checkR4DualWriteTail(t, sqlDB, taskID)
+	})
 	t.Run("cross_ms_backfill_preserves_latest_status_by_id", func(t *testing.T) {
 		sqlDB, taskID := openReconcileTestDB(t)
 		_, err := sqlDB.Exec(`UPDATE tasks SET status='review' WHERE id=?`, taskID)
@@ -151,7 +141,7 @@ func TestUATGuard_R4_F5_SilentBackfillAndWarmRepairFK(t *testing.T) {
 		require.NoError(t, err)
 		_, err = sqlDB.Exec(`DROP VIEW viewer_task_relationships`)
 		require.NoError(t, err)
-		applied, err := ApplySchemaIfNeeded(sqlDB)
+		applied, err := applySchema(sqlDB, true)
 		require.Error(t, err)
 		assert.False(t, applied)
 		assert.Contains(t, err.Error(), "foreign_key_check")

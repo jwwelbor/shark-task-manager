@@ -81,7 +81,7 @@ func runR8GeneratedColumnsMatrix(t *testing.T, open func(*testing.T) *sql.DB) {
 			runR8GeneratedColWithViewCheck(t, open, fast)
 		})
 	}
-	for _, phase := range []string{"upgrade_full", "upgrade_checked", "warm_repair_full", "warm_repair_checked"} {
+	for _, phase := range []string{"upgrade_full", "upgrade_checked", "warm_repair"} {
 		t.Run("generated_col_sweep/"+phase, func(t *testing.T) {
 			runR8GeneratedColSweepCheck(t, open, phase)
 		})
@@ -110,7 +110,7 @@ func runR8RenamedTableSweep(t *testing.T, open func(*testing.T) *sql.DB) {
 			_, err := d.Exec(`ALTER TABLE ` + q + ` RENAME TO ` + hidden)
 			require.NoError(t, err)
 
-			applied, repairErr := ApplySchemaIfNeeded(d)
+			applied, repairErr := applySchema(d, true)
 			exists, exErr := tableExists(d, tbl)
 			require.NoError(t, exErr)
 			if repairErr == nil {
@@ -131,7 +131,7 @@ func runR8CorruptedColumnAndRepairMatrix(t *testing.T, open func(*testing.T) *sq
 		require.NoError(t, ApplySchemaAndMigrations(d))
 		_, err := d.Exec(`ALTER TABLE documents RENAME COLUMN title TO unavailable_title`)
 		require.NoError(t, err)
-		applied, err := ApplySchemaIfNeeded(d)
+		applied, err := applySchema(d, true)
 		require.NoError(t, err)
 		assert.False(t, applied)
 		require.NoError(t, ApplySchemaAndMigrations(d))
@@ -151,7 +151,7 @@ func runR8CorruptedColumnAndRepairMatrix(t *testing.T, open func(*testing.T) *sq
 			require.NoError(t, err)
 			_, err = d.Exec(`PRAGMA foreign_keys = ON`)
 			require.NoError(t, err)
-			_, err = ApplySchemaIfNeeded(d)
+			_, err = applySchema(d, true)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "refusing to fabricate empty replacement")
 			exists, exErr := tableExists(d, tbl)

@@ -12,6 +12,9 @@ import (
 func TestSQLD_UATGuard_F1_FTSRepairRebuildsSearchIndex(t *testing.T) {
 	for _, ver := range []int{36, 37} {
 		for _, fast := range []bool{true, false} {
+			if fast && ver == CurrentSchemaVersion {
+				continue // ApplySchemaIfNeeded does not repair a current database
+			}
 			name := "v37"
 			if ver == 36 {
 				name = "v36"

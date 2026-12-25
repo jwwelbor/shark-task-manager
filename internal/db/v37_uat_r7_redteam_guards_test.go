@@ -165,7 +165,7 @@ func runR7HistoricalSchemaParityMatrix(t *testing.T, open func(*testing.T) *sql.
 			assert.Equal(t, wantEpicKey, linkedKey)
 			assertIntegrityAndFKClean(t, d)
 
-			warmApplied, err := ApplySchemaIfNeeded(d)
+			warmApplied, err := applySchema(d, true)
 			require.NoError(t, err)
 			assert.False(t, warmApplied)
 			assertMasterMapsIdentical(t, fm, readSQLiteMasterEntries(t, d))
@@ -206,13 +206,13 @@ func checkR7WarmDriftRepair(t *testing.T) {
 		}
 		return nil
 	}))
-	applied, err := ApplySchemaIfNeeded(d)
+	applied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.True(t, applied)
 	assertIntegrityAndFKClean(t, d)
 	assertMasterMapsIdentical(t, fm, readSQLiteMasterEntries(t, d))
 
-	warmApplied, err := ApplySchemaIfNeeded(d)
+	warmApplied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, warmApplied)
 }
@@ -300,29 +300,15 @@ func checkR7FutureV38SkipsStrictRepair(t *testing.T) {
 	}
 	require.NoError(t, setSchemaVersion(d, CurrentSchemaVersion+1))
 
-	applied, err := ApplySchemaIfNeeded(d)
+	applied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, applied)
 	require.NoError(t, ApplySchemaAndMigrations(d))
 	assertR7FutureV38EvolutionPreserved(t, d)
 
-	_, err = d.Exec(`INSERT INTO task_history (task_id, old_status, new_status, agent, notes) VALUES (1, NULL, 'todo', 'n-1', 'legacy write')`)
-	require.NoError(t, err)
-	applied, err = ApplySchemaIfNeeded(d)
-	require.NoError(t, err)
-	assert.True(t, applied)
-	var ehCount int
-	require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM entity_history WHERE entity_type='task' AND entity_id=1 AND notes='legacy write'`).Scan(&ehCount))
-	assert.Equal(t, 1, ehCount)
-	assertR7FutureV38EvolutionPreserved(t, d)
-
-	applied, err = ApplySchemaIfNeeded(d)
-	require.NoError(t, err)
-	assert.False(t, applied)
-
 	_, err = d.Exec(`DROP TABLE task_history`)
 	require.NoError(t, err)
-	applied, err = ApplySchemaIfNeeded(d)
+	applied, err = applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, applied)
 	require.NoError(t, ApplySchemaAndMigrations(d))

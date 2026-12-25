@@ -64,7 +64,7 @@ func InitDB(dbPath string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to configure SQLite: %w", err)
 	}
-	if _, err := ApplySchemaIfNeeded(db); err != nil {
+	if err := ApplySchemaAndMigrations(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to apply schema: %w", err)
 	}
@@ -97,30 +97,50 @@ func configureSQLite(db *sql.DB) error {
 	return nil
 }
 
-// ApplySchemaAndMigrations applies Schema v37 baseline (on fresh databases),
-// ordered versioned migrations (version > currentVersion), and — on v37+
-// databases when inspectSchemaHealth detects structural or history drift —
-// atomic repair and task_history -> entity_history reconciliation.
+// ApplySchemaAndMigrations creates the schema on a fresh database, runs pending
+// versioned migrations, and repairs structural drift on a current one.
 func ApplySchemaAndMigrations(db *sql.DB) error {
-	currentVersion, hasVersion, err := lookupSchemaVersion(db)
+	_, err := applySchema(db, true)
+	return err
+}
+
+// ApplySchemaIfNeeded creates or upgrades the schema only when the stored
+// version is behind. A current database costs one single-row query, because
+// this runs on every command and Turso bills for each row it reads.
+// Returns true if the schema was created or upgraded.
+func ApplySchemaIfNeeded(db *sql.DB) (bool, error) {
+	return applySchema(db, false)
+}
+
+// applySchema must stay cheap on a current database: it runs on every command.
+// In particular it never compares task_history with entity_history (B130);
+// migrateV37 already copied those rows and this build never writes task_history.
+// Rows that an older build writes later are not copied at startup.
+func applySchema(db *sql.DB, repairDrift bool) (bool, error) {
+	version, hasVersion, err := lookupSchemaVersion(db)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if hasVersion && currentVersion >= CurrentSchemaVersion {
-		if currentVersion > CurrentSchemaVersion {
-			_, err := reconcileFutureVersionHistoryIfPresent(db)
-			return err
+	if !hasVersion || version < CurrentSchemaVersion {
+		if err := applySchemaWithVersion(db, version, hasVersion); err != nil {
+			return false, err
 		}
-		state, missingTable, err := inspectSchemaHealth(db)
-		if err != nil {
-			return fmt.Errorf("failed to inspect schema health: %w", err)
-		}
-		if !missingTable && !state.needsRepair() {
-			return nil
-		}
-		return repairAndReconcileV37(db, state, missingTable)
+		return true, nil
 	}
-	return applySchemaWithVersion(db, currentVersion, hasVersion)
+	if !repairDrift || version > CurrentSchemaVersion {
+		return false, nil
+	}
+	drifted, err := needsSchemaRepair(db)
+	if err != nil {
+		return false, fmt.Errorf("failed to inspect schema health: %w", err)
+	}
+	if !drifted {
+		return false, nil
+	}
+	if err := repairAndReconcileV37(db); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func applySchemaWithVersion(db *sql.DB, currentVersion int, hasVersion bool) error {
@@ -171,39 +191,6 @@ func initializeFreshV37Schema(db *sql.DB) error {
 		return fmt.Errorf("commit fresh v37 initialization: %w", err)
 	}
 	return nil
-}
-
-// ApplySchemaIfNeeded checks the schema version and single-query health check
-// before applying schema/migrations. On healthy v37+ databases it runs <= 2
-// SQL queries and returns (false, nil). Returns true if schema or history
-// repair was applied.
-func ApplySchemaIfNeeded(db *sql.DB) (bool, error) {
-	version, hasVersion, err := lookupSchemaVersion(db)
-	if err != nil {
-		return false, err
-	}
-
-	if hasVersion && version >= CurrentSchemaVersion {
-		if version > CurrentSchemaVersion {
-			return reconcileFutureVersionHistoryIfPresent(db)
-		}
-		state, missingTable, err := inspectSchemaHealth(db)
-		if err != nil {
-			return false, fmt.Errorf("failed to inspect schema health: %w", err)
-		}
-		if !missingTable && !state.needsRepair() {
-			return false, nil
-		}
-		if err := repairAndReconcileV37(db, state, missingTable); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-
-	if err := applySchemaWithVersion(db, version, hasVersion); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 // CheckIntegrity runs PRAGMA integrity_check on the database.

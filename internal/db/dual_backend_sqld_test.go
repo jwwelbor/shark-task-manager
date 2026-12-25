@@ -266,7 +266,7 @@ func TestSQLD_TC012_FreshVsUpgradedV36Parity(t *testing.T) {
 	assert.Equal(t, 2, thCount)
 	assert.Equal(t, 1, ehBackfilled)
 
-	applied, err := ApplySchemaIfNeeded(upgradedDB)
+	applied, err := applySchema(upgradedDB, true)
 	require.NoError(t, err)
 	assert.False(t, applied, "healthy upgraded v37 sqld DB should not trigger repair")
 	require.NoError(t, ApplySchemaAndMigrations(upgradedDB))
@@ -341,7 +341,6 @@ func TestSQLD_TC012_UnmatchedTaskHistoryQuery_Counterexamples(t *testing.T) {
 			seedTH(t, sqlDB, taskID, tc.th)
 
 			assert.Equal(t, tc.wantUnmatched, countUnmatchedTH(t, sqlDB), "CTE count mismatch over sqld HTTP")
-			assert.Equal(t, tc.wantUnmatched > 0, healthQueryReportsUnmigrated(t, sqlDB), "schemaHealthQuery mismatch over sqld HTTP")
 
 			needed, err := hasUnmatchedTaskHistory(sqlDB)
 			require.NoError(t, err)
@@ -364,41 +363,18 @@ func TestSQLD_TC012_UnmatchedTaskHistoryQuery_Counterexamples(t *testing.T) {
 	}
 }
 
-func TestSQLD_TC012_DualReconciliationSeamsAndMissingTables(t *testing.T) {
-	t.Run("ApplySchemaIfNeeded_repairs_history_drift", func(t *testing.T) {
-		sqlDB, taskID := openFreshV37SQLD(t)
-		seedTH(t, sqlDB, taskID, []thSeed{{oldStatus: ns("todo"), newStatus: "development", timestamp: "2026-12-22 04:00:00"}})
-		applied, err := ApplySchemaIfNeeded(sqlDB)
-		require.NoError(t, err)
-		assert.True(t, applied)
-		assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
-		assert.Equal(t, 1, countEntityHistoryTasks(t, sqlDB))
-	})
-	t.Run("ApplySchemaAndMigrations_repairs_history_drift", func(t *testing.T) {
-		sqlDB, taskID := openFreshV37SQLD(t)
-		seedTH(t, sqlDB, taskID, []thSeed{{oldStatus: ns("todo"), newStatus: "development", timestamp: "2026-12-22 04:01:00"}})
-		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-		assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
-		assert.Equal(t, 1, countEntityHistoryTasks(t, sqlDB))
-	})
+func TestSQLD_TC012_MissingTablesRepaired(t *testing.T) {
 	for _, missingTable := range []string{"task_history", "entity_history", "tasks"} {
 		t.Run("missing_table_"+missingTable, func(t *testing.T) {
 			sqlDB, _ := openFreshV37SQLD(t)
 			_, err := sqlDB.Exec(`DROP TABLE ` + missingTable)
 			require.NoError(t, err)
 
-			rows, rawErr := sqlDB.Query(schemaHealthQuery)
-			if rows != nil {
-				_ = rows.Close()
-			}
-			require.Error(t, rawErr)
-			assert.Contains(t, strings.ToLower(rawErr.Error()), "no such table: ")
-
 			needs, err := needsSchemaRepair(sqlDB)
 			require.NoError(t, err)
 			assert.True(t, needs)
 
-			applied, err := ApplySchemaIfNeeded(sqlDB)
+			applied, err := applySchema(sqlDB, true)
 			require.NoError(t, err)
 			assert.True(t, applied)
 			exists, err := tableExists(sqlDB, missingTable)

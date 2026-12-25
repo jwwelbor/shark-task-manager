@@ -14,16 +14,10 @@ func TestSQLD_UATGuard_R2_F2_TransitiveViewChainsAcrossRebuilds(t *testing.T) {
 }
 
 func TestSQLD_UATGuard_R2_F3_AtomicStartupRepairAndUpgradePrecreation(t *testing.T) {
-	for _, fast := range []bool{true, false} {
-		name := "v37_repair_Always"
-		if fast {
-			name = "v37_repair_IfNeeded"
-		}
-		t.Run(name, func(t *testing.T) {
-			sqlDB, taskID := openFreshV37SQLD(t)
-			checkR2F3CombinedRepairRollback(t, sqlDB, taskID, fast)
-		})
-	}
+	t.Run("v37_repair", func(t *testing.T) {
+		sqlDB, taskID := openFreshV37SQLD(t)
+		checkR2F3CombinedRepairRollback(t, sqlDB, taskID)
+	})
 	t.Run("v36_upgrade_precreation_rollback", func(t *testing.T) {
 		checkR2F3UpgradePrecreationRollback(t, startEphemeralSQLD(t))
 	})

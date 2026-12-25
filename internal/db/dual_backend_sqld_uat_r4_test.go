@@ -9,18 +9,9 @@ import (
 )
 
 func TestSQLD_UATGuard_R4_F1_DualWriteTail(t *testing.T) {
-	for _, fast := range []bool{true, false} {
-		name := "Always"
-		if fast {
-			name = "IfNeeded"
-		}
-		t.Run(name, func(t *testing.T) {
-			d := startEphemeralSQLD(t)
-			require.NoError(t, ApplySchemaAndMigrations(d))
-			taskID := seedSQLDTask(t, d)
-			checkR4DualWriteTail(t, d, taskID, fast)
-		})
-	}
+	d := startEphemeralSQLD(t)
+	require.NoError(t, ApplySchemaAndMigrations(d))
+	checkR4DualWriteTail(t, d, seedSQLDTask(t, d))
 }
 
 func TestSQLD_UATGuard_R4_F2_ClaimAliasDedupAndCascade(t *testing.T) {
