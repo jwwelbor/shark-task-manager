@@ -85,7 +85,7 @@ See [Turso Quickstart](../TURSO_QUICKSTART.md) for cloud setup.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `database.skip_migrations` | bool | `false` | Turso only. When `true`, each command reads one row to check the schema version, and still upgrades a database that is behind. When `false`, each command also checks the schema for missing tables, columns, views and indexes and repairs them. `true` is recommended, because Turso bills for every row read. |
+| `database.skip_migrations` | bool | `false` | Turso only. When `true`, each command reads one row to check the schema version, and still upgrades a database that is behind. When `false`, each command also checks the schema for known kinds of damage, such as a missing view, and repairs them. `true` is recommended, because Turso bills for every row read. |
 
 > **Schema bumps (v14 → v15):** Recent migrations added the tag vocabulary
 > tables (v14) and `size`/`size_label` columns (v15). When `skip_migrations`
