@@ -60,18 +60,6 @@ func checkR2F1ReconciliationIdempotence(t *testing.T, sqlDB *sql.DB, taskID int6
 		seedR2F1CombinedCase(t, sqlDB, taskID)
 		assertBackfillIdempotent(t, sqlDB, 1, 3)
 	})
-	t.Run("combined_via_ApplySchemaIfNeeded", func(t *testing.T) {
-		seedR2F1CombinedCase(t, sqlDB, taskID)
-		applied, err := ApplySchemaIfNeeded(sqlDB)
-		require.NoError(t, err)
-		assert.True(t, applied)
-		assertBackfillIdempotent(t, sqlDB, 0, 3)
-	})
-	t.Run("combined_via_ApplySchemaAndMigrations", func(t *testing.T) {
-		seedR2F1CombinedCase(t, sqlDB, taskID)
-		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-		assertBackfillIdempotent(t, sqlDB, 0, 3)
-	})
 	t.Run("exact_second_distinct_metadata_and_legacy_tail", func(t *testing.T) {
 		resetHistoryTables(t, sqlDB, taskID, "development")
 		seedEH(t, sqlDB, taskID, []ehSeed{
@@ -138,7 +126,7 @@ func checkR2F2TransitiveViews(t *testing.T, sqlDB *sql.DB) {
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='custom_cc_l1_instead_insert'`).Scan(&trigCount))
 	assert.Equal(t, 1, trigCount)
 
-	applied, err := ApplySchemaIfNeeded(sqlDB)
+	applied, err := applySchema(sqlDB, true)
 	require.NoError(t, err)
 	assert.False(t, applied)
 }
@@ -186,7 +174,7 @@ func checkR2F3CombinedRepairRollback(t *testing.T, sqlDB *sql.DB, taskID int64, 
 	require.NoError(t, err)
 
 	if fast {
-		_, err = ApplySchemaIfNeeded(sqlDB)
+		_, err = applySchema(sqlDB, true)
 	} else {
 		err = ApplySchemaAndMigrations(sqlDB)
 	}
@@ -202,7 +190,7 @@ func checkR2F3CombinedRepairRollback(t *testing.T, sqlDB *sql.DB, taskID int64, 
 	require.NoError(t, err)
 	if fast {
 		var applied bool
-		applied, err = ApplySchemaIfNeeded(sqlDB)
+		applied, err = applySchema(sqlDB, true)
 		require.NoError(t, err)
 		assert.True(t, applied)
 	} else {

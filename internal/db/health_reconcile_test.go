@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -12,46 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func healthQueryReportsUnmigrated(t *testing.T, sqlDB *sql.DB) bool {
-	t.Helper()
-	rows, err := sqlDB.Query(schemaHealthQuery)
-	require.NoError(t, err)
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var k, v string
-		require.NoError(t, rows.Scan(&k, &v))
-		if k == "unmigrated_task_history" {
-			return true
-		}
-	}
-	require.NoError(t, rows.Err())
-	return false
-}
-
-func TestTC007_SchemaHealthDetectorMatchesCTE(t *testing.T) {
-	cases := append(tc007TransitionCases(), tc007BVAWindowCases()...)
-	cases = append(cases, tc007EdgeCases()...)
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			sqlDB, taskID := openReconcileTestDB(t)
-			if tc.taskStatus != "" {
-				_, err := sqlDB.Exec(`UPDATE tasks SET status = ? WHERE id = ?`, tc.taskStatus, taskID)
-				require.NoError(t, err)
-			}
-			seedEH(t, sqlDB, taskID, tc.eh)
-			seedTH(t, sqlDB, taskID, tc.th)
-
-			wantDrift := tc.wantUnmatched > 0
-			assert.Equal(t, wantDrift, healthQueryReportsUnmigrated(t, sqlDB), "schemaHealthQuery detector disagrees with CTE")
-			needs, err := needsSchemaRepair(sqlDB)
-			require.NoError(t, err)
-			assert.Equal(t, wantDrift, needs, "needsSchemaRepair disagrees with CTE")
-		})
-	}
-}
-
-func TestSchemaHealthAndReconciliation_AllDriftModes(t *testing.T) {
+func TestSchemaHealth_AllDriftModes(t *testing.T) {
 	structuralCases := []struct {
 		name  string
 		drift string
@@ -66,40 +26,24 @@ func TestSchemaHealthAndReconciliation_AllDriftModes(t *testing.T) {
 			sqlDB, _ := openReconcileTestDB(t)
 			_, err := sqlDB.Exec(tc.drift)
 			require.NoError(t, err)
-			applied, err := ApplySchemaIfNeeded(sqlDB)
+			applied, err := applySchema(sqlDB, true)
 			require.NoError(t, err)
 			assert.True(t, applied)
-			appliedAgain, err := ApplySchemaIfNeeded(sqlDB)
+			appliedAgain, err := applySchema(sqlDB, true)
 			require.NoError(t, err)
 			assert.False(t, appliedAgain)
 		})
 	}
-	t.Run("history_and_partial_drift", testHistoryAndPartialDriftModes)
+	t.Run("partial_drift", testPartialDriftModes)
 }
 
-func testHistoryAndPartialDriftModes(t *testing.T) {
-	t.Run("history_drift_ApplySchemaIfNeeded", func(t *testing.T) {
-		sqlDB, taskID := openReconcileTestDB(t)
-		seedTH(t, sqlDB, taskID, []thSeed{{oldStatus: ns("todo"), newStatus: "development", timestamp: "2026-12-22 04:00:00"}})
-		applied, err := ApplySchemaIfNeeded(sqlDB)
-		require.NoError(t, err)
-		assert.True(t, applied)
-		assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
-		assert.Equal(t, 1, countEntityHistoryTasks(t, sqlDB))
-	})
-	t.Run("history_drift_ApplySchemaAndMigrations", func(t *testing.T) {
-		sqlDB, taskID := openReconcileTestDB(t)
-		seedTH(t, sqlDB, taskID, []thSeed{{oldStatus: ns("todo"), newStatus: "development", timestamp: "2026-12-22 04:01:00"}})
-		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-		assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
-		assert.Equal(t, 1, countEntityHistoryTasks(t, sqlDB))
-	})
+func testPartialDriftModes(t *testing.T) {
 	for _, missingTable := range []string{"task_history", "entity_history", "tasks"} {
 		t.Run("partial_missing_"+missingTable, func(t *testing.T) {
 			sqlDB, _ := openReconcileTestDB(t)
 			_, err := sqlDB.Exec(`DROP TABLE ` + missingTable)
 			require.NoError(t, err)
-			applied, err := ApplySchemaIfNeeded(sqlDB)
+			applied, err := applySchema(sqlDB, true)
 			require.NoError(t, err)
 			assert.True(t, applied)
 			exists, err := tableExists(sqlDB, missingTable)
@@ -109,7 +53,7 @@ func testHistoryAndPartialDriftModes(t *testing.T) {
 	}
 	t.Run("uninitialized_empty_db", func(t *testing.T) {
 		sqlDB := openRawTempSQLite(t)
-		applied, err := ApplySchemaIfNeeded(sqlDB)
+		applied, err := applySchema(sqlDB, true)
 		require.NoError(t, err)
 		assert.True(t, applied)
 		var maxVer int
@@ -132,20 +76,20 @@ func testTransientHealthErrorPropagates(t *testing.T) {
 
 	var inject bool
 	faultDB, _ := openInterceptedSQLite(t, dbPath, func(query string) error {
-		if inject && strings.Contains(query, "unmigrated_task_history") {
+		if inject && strings.Contains(query, "history_table_exists") {
 			return context.DeadlineExceeded
 		}
 		return nil
 	})
 	inject = true
-	applied, err := ApplySchemaIfNeeded(faultDB)
+	applied, err := applySchema(faultDB, true)
 	assert.False(t, applied)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, context.DeadlineExceeded))
 	assert.Contains(t, err.Error(), "failed to read schema health")
 
 	inject = false
-	applied, err = ApplySchemaIfNeeded(faultDB)
+	applied, err = applySchema(faultDB, true)
 	require.NoError(t, err)
 	assert.False(t, applied)
 }
@@ -175,23 +119,13 @@ func testBackfillFailureRollsBackAndRecovers(t *testing.T) {
 	_, err := sqlDB.Exec(`CREATE TRIGGER abort_bf BEFORE INSERT ON entity_history BEGIN SELECT RAISE(ABORT, 'bf-boom'); END`)
 	require.NoError(t, err)
 
-	err = ApplySchemaAndMigrations(sqlDB)
+	_, err = BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.Error(t, err)
 	assert.Equal(t, 0, countEntityHistoryTasks(t, sqlDB))
 
 	_, err = sqlDB.Exec(`DROP TRIGGER abort_bf`)
 	require.NoError(t, err)
-	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
+	_, err = BackfillTaskHistoryToEntityHistory(sqlDB)
+	require.NoError(t, err)
 	assert.Equal(t, 1, countEntityHistoryTasks(t, sqlDB))
-}
-
-func TestIsMissingReconcileTableError_ExactBoundaries(t *testing.T) {
-	assert.False(t, isMissingReconcileTableError(nil))
-	assert.True(t, isMissingReconcileTableError(errors.New("SQL logic error: no such table: task_history")))
-	assert.True(t, isMissingReconcileTableError(errors.New("no such table: main.entity_history")))
-	assert.True(t, isMissingReconcileTableError(errors.New("no such table: tasks (1)")))
-	assert.False(t, isMissingReconcileTableError(errors.New("no such table: tasks_old")))
-	assert.False(t, isMissingReconcileTableError(errors.New("no such table: task_history_backup")))
-	assert.False(t, isMissingReconcileTableError(errors.New("no such table: main.entity_history_archive")))
-	assert.False(t, isMissingReconcileTableError(errors.New("no such table: widgets")))
 }

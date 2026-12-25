@@ -6,8 +6,11 @@ Schema initialization and upgrades use a **baseline + versioned migration regist
 
 ### How it works
 
-- **Local SQLite (`db.InitImmediateDB`, `internal/db/sqlite_dsn.go:144`)** and **Turso with `skip_migrations: true`** call `ApplySchemaIfNeeded` (`internal/db/db.go:180`), which checks `lookupSchemaVersion` and `inspectSchemaHealth` (and `reconcileFutureVersionHistoryIfPresent` when stored version > `CurrentSchemaVersion`).
-- **Turso with `skip_migrations: false` (default)** calls `ApplySchemaAndMigrations` (`internal/db/db.go:104`). At `stored == CurrentSchemaVersion`, it still returns early **unless** `inspectSchemaHealth` detects structural drift, a missing table, or unmatched `task_history` rows — in which case `repairAndReconcileV37` runs atomically.
+- **This code runs on every command, and Turso bills for each row read.** On a current database it must stay cheap: never scan a data table (`task_history`, `entity_history`, `tasks`, …) here. A history comparison at startup once used up a month's Turso quota in a day (B130). `TestB130_StartupNeverComparesHistory` and `TestSQLD_TC002_I02_F03TursoWarmReopen` (`make test-sqld`, checks `rows_read`) guard this.
+- **Turso with `skip_migrations: true`** calls `ApplySchemaIfNeeded`. On a current database it reads one `schema_version` row and stops. It still upgrades a database that is behind. It does **not** look for structural drift.
+- **Turso with `skip_migrations: false` (default)** and **local SQLite (`db.InitImmediateDB`)** call `ApplySchemaAndMigrations`. On a current database it also runs `inspectSchemaHealth`, which reads only schema metadata, and calls `repairAndReconcileV37` if a table, column, view or index is missing.
+- **Databases newer than the binary** are left untouched by both.
+- **`task_history` is copied into `entity_history` only by the v37 migration and by a structural repair.** Rows that a pre-v37 build writes after the upgrade stay in `task_history`; `BackfillTaskHistoryToEntityHistory` copies them if ever needed.
 - **Empty / uninitialized databases** call `initializeFreshV37Schema` (baseline DDL + `setSchemaVersionIfNeededExec` inside a transaction) and do **not** replay `versionedMigrations`.
 - **Existing databases behind `CurrentSchemaVersion`** call `ensureUpgradeBaseTables` (gated by `baselineTableIntroducedVersion` in `internal/db/schema_repair.go:14`) and `runVersionedMigrations` (`internal/db/migrations.go:231`), executing every entry in `versionedMigrations` with `currentVersion < version <= CurrentSchemaVersion`.
 
@@ -16,7 +19,7 @@ Schema initialization and upgrades use a **baseline + versioned migration regist
 1. Register a `versionedMigrations` entry in `internal/db/migrations.go` (do **not** use the removed `runMigrations()` function). **Inside its migration transaction, call `setSchemaVersionIfNeededExec(tx, <newVersion>)`** — `runVersionedMigrations` does not write `schema_version` automatically.
 2. Update the matching baseline DDL (`internal/db/baseline_tables.go`, `internal/db/baseline_triggers.go`, or view helpers) so fresh databases match upgraded databases identically.
 3. For any **new baseline table**, add it to `baselineTableIntroducedVersion` (`internal/db/schema_repair.go:14`) so older upgrades do not pre-create it before its migration runs.
-4. Update `inspectSchemaHealth` / `schemaHealthQuery` (and repair helpers in `internal/db/schema_repair.go`) if drift on the new object must trigger startup repair.
+4. Update `inspectSchemaHealth` / `schemaHealthQuery` (and repair helpers in `internal/db/schema_repair.go`) if drift on the new object must trigger startup repair. Check schema metadata only, never table contents.
 5. Bump `CurrentSchemaVersion` in `internal/db/db.go` (e.g., `37 → 38`), and update version assertions in `internal/db/v37_cutover_test.go` and `internal/db/sqlite_dsn_test.go`.
 6. Verify fresh-vs-upgraded parity with `TestV37Parity_FreshVsUpgradedV36` (on both SQLite and `make test-sqld`).
 

@@ -10,7 +10,7 @@ import (
 // schemaHealthKeys enumerates every key emitted by schemaHealthQuery so
 // exhaustiveness tests can confirm needsSchemaRepair handles each one.
 var schemaHealthKeys = []string{
-	"task_history_exists",
+	"history_table_exists",
 	"rejection_reason_exists",
 	"view_exists",
 	"fts_exists",
@@ -18,7 +18,6 @@ var schemaHealthKeys = []string{
 	"advance_guard_exists",
 	"stale_old_fk_exists",
 	"drifted_table_ddl",
-	"unmigrated_task_history",
 }
 
 // retiredLegacyHealthTablesSQL builds the single-quoted SQL IN list for all
@@ -33,16 +32,16 @@ func retiredLegacyHealthTablesSQL() string {
 	return strings.Join(quoted, ", ")
 }
 
-// schemaHealthQuery evaluates every structural and history reconciliation check
-// ApplySchemaIfNeeded needs in a single round trip: presence of
-// task_history/rejection_reason, the four built-in views, the search FTS
-// table, all retired legacy tables, advance_guard_consumptions, and any
-// unmatched task_history row (via UnmatchedTaskHistoryQuery).
+// schemaHealthQuery evaluates every structural check ApplySchemaAndMigrations
+// needs in a single round trip: presence of the three tables history repair
+// reads, task_history.rejection_reason, the four built-in views, the search FTS
+// table, all retired legacy tables, and advance_guard_consumptions. It runs on
+// every command, so it must read only schema metadata, never table rows.
 //
 // Kept separate from the schema_version read so a transient query/network error
 // is surfaced to the caller rather than conflated with an uninitialized DB.
 var schemaHealthQuery = `
-	SELECT 'task_history_exists' AS k, name FROM sqlite_master WHERE type='table' AND name='task_history'
+	SELECT 'history_table_exists' AS k, name FROM sqlite_master WHERE type='table' AND name IN ('task_history', 'entity_history', 'tasks')
 	UNION ALL
 	SELECT 'rejection_reason_exists', name FROM pragma_table_info('task_history') WHERE name='rejection_reason'
 	UNION ALL
@@ -54,15 +53,10 @@ var schemaHealthQuery = `
 	UNION ALL
 	SELECT 'advance_guard_exists', name FROM sqlite_master WHERE type='table' AND name='advance_guard_consumptions'
 	UNION ALL
-	SELECT 'stale_old_fk_exists', m.name FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' AND m.name IN (` + baselineHealthTableNamesSQL() + `) AND LOWER(f."table") LIKE '%\_old' ESCAPE '\'` + baselineTableShapeHealthSQL() + `
-	UNION ALL
-	SELECT 'unmigrated_task_history', CAST(th_id AS TEXT) FROM (
-		SELECT th_id FROM (` + UnmatchedTaskHistoryQuery + `) LIMIT 1
-	)
-`
+	SELECT 'stale_old_fk_exists', m.name FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' AND m.name IN (` + baselineHealthTableNamesSQL() + `) AND LOWER(f."table") LIKE '%\_old' ESCAPE '\'` + baselineTableShapeHealthSQL()
 
 type schemaHealthState struct {
-	taskHistoryExists     bool
+	historyTableCount     int
 	rejectionReasonExists bool
 	viewCount             int
 	ftsExists             bool
@@ -70,13 +64,12 @@ type schemaHealthState struct {
 	advanceGuardExists    bool
 	staleOldFKExists      bool
 	driftedTableDDL       bool
-	unmigratedTaskHistory bool
 }
 
 func (s *schemaHealthState) record(key string) {
 	switch key {
-	case "task_history_exists":
-		s.taskHistoryExists = true
+	case "history_table_exists":
+		s.historyTableCount++
 	case "rejection_reason_exists":
 		s.rejectionReasonExists = true
 	case "view_exists":
@@ -91,23 +84,18 @@ func (s *schemaHealthState) record(key string) {
 		s.staleOldFKExists = true
 	case "drifted_table_ddl":
 		s.driftedTableDDL = true
-	case "unmigrated_task_history":
-		s.unmigratedTaskHistory = true
 	}
 }
 
-func (s schemaHealthState) needsStructuralRepair() bool {
-	return (s.taskHistoryExists && !s.rejectionReasonExists) ||
+func (s schemaHealthState) needsRepair() bool {
+	return s.historyTableCount < 3 ||
+		!s.rejectionReasonExists ||
 		s.viewCount < 4 ||
 		!s.ftsExists ||
 		s.legacyRelExists ||
 		!s.advanceGuardExists ||
 		s.staleOldFKExists ||
 		s.driftedTableDDL
-}
-
-func (s schemaHealthState) needsRepair() bool {
-	return s.needsStructuralRepair() || s.unmigratedTaskHistory
 }
 
 // extractMissingTableName parses the unqualified table identifier from a
@@ -139,110 +127,12 @@ func extractMissingTableName(err error) (string, bool) {
 	return rest[:end], true
 }
 
-// isMissingReconcileTableError reports whether err indicates that one of the
-// reconciliation source tables (task_history, entity_history, tasks) is absent
-// on a partial-table fixture.
-func isMissingReconcileTableError(err error) bool {
-	tbl, ok := extractMissingTableName(err)
-	if !ok {
-		return false
-	}
-	switch tbl {
-	case "task_history", "entity_history", "tasks":
-		return true
-	default:
-		return false
-	}
-}
-
-func scanIdentRef(s string) string {
-	end := 0
-	for end < len(s) {
-		c := s[end]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' {
-			end++
-			continue
-		}
-		break
-	}
-	return s[:end]
-}
-
-// extractMissingColumnRef parses an unqualified or qualified column reference
-// from a "no such column: [main.]<table>.<col>" or "no such column: <col>" error.
-func extractMissingColumnRef(err error) (string, string, bool) {
-	if err == nil {
-		return "", "", false
-	}
-	msg := strings.ToLower(err.Error())
-	const marker = "no such column: "
-	idx := strings.Index(msg, marker)
-	if idx < 0 {
-		return "", "", false
-	}
-	ref := scanIdentRef(msg[idx+len(marker):])
-	if ref == "" {
-		return "", "", false
-	}
-	parts := strings.Split(ref, ".")
-	if len(parts) == 1 {
-		return "", parts[0], parts[0] != ""
-	}
-	if len(parts) == 2 {
-		return parts[0], parts[1], parts[0] != "" && parts[1] != ""
-	}
-	if len(parts) == 3 && parts[0] == "main" {
-		return parts[1], parts[2], parts[1] != "" && parts[2] != ""
-	}
-	return "", "", false
-}
-
-// isMissingRepairableColumnError reports whether err is specifically a missing
-// task_history.rejection_reason column error (TC-008), without treating
-// arbitrary missing columns or other tables' rejection_reason columns as
-// repairable drift.
-func isMissingRepairableColumnError(err error) bool {
-	tbl, col, ok := extractMissingColumnRef(err)
-	return ok && tbl == "task_history" && col == "rejection_reason"
-}
-
-// isRepairableTaskHistoryColumnDrift verifies that a missing rejection_reason
-// column error originated from task_history rather than another table (such as
-// entity_history). When a driver omits the table qualifier, it inspects schema
-// metadata to confirm task_history exists without rejection_reason.
-func isRepairableTaskHistoryColumnDrift(db *sql.DB, err error) bool {
-	tbl, col, ok := extractMissingColumnRef(err)
-	if !ok || col != "rejection_reason" {
-		return false
-	}
-	if tbl == "task_history" {
-		return true
-	}
-	if tbl != "" {
-		return false
-	}
-	exists, tErr := tableExists(db, "task_history")
-	if tErr != nil || !exists {
-		return false
-	}
-	hasCol, cErr := columnExists(db, "task_history", "rejection_reason")
-	if cErr != nil {
-		return false
-	}
-	return !hasCol
-}
-
-// inspectSchemaHealth evaluates structural and history drift in a single query.
-// Missing reconciliation tables or task_history.rejection_reason return
-// missingTable=true with err=nil; all other errors are returned wrapped so
-// callers never mistake transient failures for drift.
-func inspectSchemaHealth(db *sql.DB) (schemaHealthState, bool, error) {
+// inspectSchemaHealth evaluates structural drift in a single query. Errors are
+// returned wrapped so callers never mistake transient failures for drift.
+func inspectSchemaHealth(db *sql.DB) (schemaHealthState, error) {
 	rows, err := db.Query(schemaHealthQuery)
 	if err != nil {
-		if isMissingReconcileTableError(err) || isRepairableTaskHistoryColumnDrift(db, err) {
-			return schemaHealthState{}, true, nil
-		}
-		return schemaHealthState{}, false, fmt.Errorf("failed to read schema health: %w", err)
+		return schemaHealthState{}, fmt.Errorf("failed to read schema health: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -250,32 +140,38 @@ func inspectSchemaHealth(db *sql.DB) (schemaHealthState, bool, error) {
 	for rows.Next() {
 		var k, name string
 		if err := rows.Scan(&k, &name); err != nil {
-			return schemaHealthState{}, false, fmt.Errorf("failed to scan schema health row: %w", err)
+			return schemaHealthState{}, fmt.Errorf("failed to scan schema health row: %w", err)
 		}
 		state.record(k)
 	}
 	if err := rows.Err(); err != nil {
-		return schemaHealthState{}, false, fmt.Errorf("error iterating schema health rows: %w", err)
+		return schemaHealthState{}, fmt.Errorf("error iterating schema health rows: %w", err)
 	}
-	return state, false, nil
+	return state, nil
 }
 
-// needsSchemaRepair evaluates structural and history drift in a single query.
-// Missing reconciliation tables return (true, nil); all other errors are
-// returned wrapped so callers never mistake transient failures for drift.
+// needsSchemaRepair reports whether a current-version database has drifted from
+// the baseline structure.
 func needsSchemaRepair(db *sql.DB) (bool, error) {
-	state, missingTable, err := inspectSchemaHealth(db)
+	state, err := inspectSchemaHealth(db)
 	if err != nil {
 		return false, err
 	}
-	return missingTable || state.needsRepair(), nil
+	return state.needsRepair(), nil
 }
 
 // lookupSchemaVersion distinguishes an absent or empty schema_version table
 // (found=false, err=nil) from transient/query/network failures (err!=nil).
+//
+// Every upgrade appends a row, so the table holds many. Reading newest-first and
+// stopping at the first current version costs one row; the version filter skips
+// lower versions that an older build may have appended later.
 func lookupSchemaVersion(exec sqlExecutor) (int, bool, error) {
 	var version int
-	err := exec.QueryRow(`SELECT version FROM schema_version ORDER BY version DESC LIMIT 1`).Scan(&version)
+	err := exec.QueryRow(`SELECT version FROM schema_version WHERE version >= ? ORDER BY rowid DESC LIMIT 1`, CurrentSchemaVersion).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = exec.QueryRow(`SELECT version FROM schema_version ORDER BY version DESC LIMIT 1`).Scan(&version)
+	}
 	if err == nil {
 		return version, true, nil
 	}

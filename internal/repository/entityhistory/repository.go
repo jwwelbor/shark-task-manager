@@ -110,7 +110,7 @@ func (r *EntityHistoryRepository) Create(ctx context.Context, history *models.En
 }
 
 // ListByEntity retrieves all history records for a specific entity type and ID,
-// ordered by id DESC (canonical causal order, matching startup reconciliation).
+// ordered by id DESC (canonical causal order, matching the v37 backfill).
 func (r *EntityHistoryRepository) ListByEntity(ctx context.Context, entityType models.EntityType, entityID int64) ([]*models.EntityHistory, error) {
 	return r.listByEntityWithExec(ctx, r.db, entityType, entityID)
 }

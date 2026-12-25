@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
@@ -21,7 +20,7 @@ func checkR3F1MissingRejectionColumn(t *testing.T, sqlDB *sql.DB, fast bool, tas
 	require.NoError(t, err)
 
 	if fast {
-		applied, aErr := ApplySchemaIfNeeded(sqlDB)
+		applied, aErr := applySchema(sqlDB, true)
 		require.NoError(t, aErr)
 		assert.True(t, applied)
 	} else {
@@ -35,7 +34,7 @@ func checkR3F1MissingRejectionColumn(t *testing.T, sqlDB *sql.DB, fast bool, tas
 	assert.Equal(t, 1, idxCount)
 	assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
 
-	appliedAgain, err := ApplySchemaIfNeeded(sqlDB)
+	appliedAgain, err := applySchema(sqlDB, true)
 	require.NoError(t, err)
 	assert.False(t, appliedAgain)
 }
@@ -51,33 +50,6 @@ func TestUATGuard_R3_F1_MissingRejectionReasonColumnRepairsOnBothSeams(t *testin
 			checkR3F1MissingRejectionColumn(t, sqlDB, fast, taskID)
 		})
 	}
-	t.Run("negative_error_controls", func(t *testing.T) {
-		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: bogus_col")))
-		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: other_table.rejection_reason")))
-		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: entity_history.rejection_reason")))
-		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: rejection_reason")))
-		assert.False(t, isMissingRepairableColumnError(errors.New("no such column: rejection_reason_extra")))
-		assert.True(t, isMissingRepairableColumnError(errors.New("no such column: task_history.rejection_reason")))
-		assert.True(t, isMissingRepairableColumnError(errors.New("no such column: main.task_history.rejection_reason")))
-	})
-	t.Run("entity_history_missing_rejection_reason_errors", func(t *testing.T) {
-		sqlDB, _ := openReconcileTestDB(t)
-		_, err := sqlDB.Exec(`ALTER TABLE entity_history DROP COLUMN rejection_reason`)
-		require.NoError(t, err)
-
-		unqualErr := errors.New("no such column: rejection_reason")
-		assert.False(t, isRepairableTaskHistoryColumnDrift(sqlDB, unqualErr))
-
-		needs, nErr := needsSchemaRepair(sqlDB)
-		require.Error(t, nErr)
-		assert.False(t, needs)
-		assert.Contains(t, nErr.Error(), "entity_history.rejection_reason")
-
-		applied, aErr := ApplySchemaIfNeeded(sqlDB)
-		require.Error(t, aErr)
-		assert.False(t, applied)
-		assert.Contains(t, aErr.Error(), "entity_history.rejection_reason")
-	})
 }
 
 func checkR3F2DistinctLegacyNotes(t *testing.T, sqlDB *sql.DB) {
@@ -188,7 +160,7 @@ func checkR3F4LegacyRelationships(t *testing.T, sqlDB *sql.DB, alreadyV37 bool) 
 	seedLegacyRelationshipFixtures(t, sqlDB)
 
 	if alreadyV37 {
-		applied, err := ApplySchemaIfNeeded(sqlDB)
+		applied, err := applySchema(sqlDB, true)
 		require.NoError(t, err)
 		assert.True(t, applied)
 	} else {
@@ -208,7 +180,7 @@ func checkR3F4LegacyRelationships(t *testing.T, sqlDB *sql.DB, alreadyV37 bool) 
 	require.NoError(t, sqlDB.QueryRow(`SELECT relationships_json FROM viewer_task_relationships WHERE task_id = 1`).Scan(&viewerJSON))
 	assert.Contains(t, viewerJSON, `"relationship_type":"references"`)
 
-	appliedAgain, err := ApplySchemaIfNeeded(sqlDB)
+	appliedAgain, err := applySchema(sqlDB, true)
 	require.NoError(t, err)
 	assert.False(t, appliedAgain)
 }
@@ -271,12 +243,11 @@ func checkR3F5HistoryExactTail(t *testing.T, sqlDB *sql.DB, taskID int64) {
 	})
 	assert.Equal(t, int64(1), countUnmatchedTH(t, sqlDB))
 
-	applied, err := ApplySchemaIfNeeded(sqlDB)
+	inserted, err := BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)
-	assert.True(t, applied)
+	assert.Equal(t, int64(1), inserted)
 	assert.Equal(t, int64(0), countUnmatchedTH(t, sqlDB))
 
-	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
 	retry, err := BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)
 	assert.Zero(t, retry)
@@ -288,7 +259,7 @@ func checkR3F5HistoryExactTail(t *testing.T, sqlDB *sql.DB, taskID int64) {
 	assert.Equal(t, 2, revToDev)
 	assert.Equal(t, 1, devToRev)
 
-	appliedAgain, err := ApplySchemaIfNeeded(sqlDB)
+	appliedAgain, err := applySchema(sqlDB, true)
 	require.NoError(t, err)
 	assert.False(t, appliedAgain)
 }

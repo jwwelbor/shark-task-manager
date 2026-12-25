@@ -52,9 +52,9 @@ func TestReconcile_RemapsPermutedRejectionNoteHistoryIDAndProtectsLegacyIDs(t *t
 
 	// Backfill an earlier task_history-only creation row (10:00:01) to force ID permutation.
 	seedTH(t, d, tid, []thSeed{{newStatus: "draft", timestamp: "2026-12-22 10:00:01"}})
-	applied, err := ApplySchemaIfNeeded(d)
+	inserted, err := BackfillTaskHistoryToEntityHistory(d)
 	require.NoError(t, err)
-	assert.True(t, applied)
+	assert.Equal(t, int64(1), inserted)
 
 	var newRejID int64
 	require.NoError(t, d.QueryRow(`SELECT id FROM entity_history WHERE entity_type='task' AND entity_id=? AND from_status='review' AND to_status='development'`, tid).Scan(&newRejID))

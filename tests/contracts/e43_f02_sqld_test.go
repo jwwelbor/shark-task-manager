@@ -187,38 +187,6 @@ func writeSQLDSharkConfig(t *testing.T, libsqlURL string, skipMigrations bool) s
 	return dir
 }
 
-// TestSQLD_E43F02_DBInitStartupReconciliation verifies AC-03 / TC-F02-010 /
-// TC-F02-011 end-to-end through dbinit.Init against live ephemeral sqld 0.24.32.
-func TestSQLD_E43F02_DBInitStartupReconciliation(t *testing.T) {
-	ctx := context.Background()
-	for _, tc := range []struct {
-		name           string
-		skipMigrations bool
-	}{
-		{"skip_migrations_false", false},
-		{"skip_migrations_true", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			sqlDB, libsqlURL := startContractSQLD(t)
-			require.NoError(t, db.ApplySchemaAndMigrations(sqlDB))
-			taskID := e43F02SeedInterveningLegacyTH(t, sqlDB)
-			assert.Equal(t, 4, e43Count(t, sqlDB, `SELECT COUNT(*) FROM (`+db.UnmatchedTaskHistoryQuery+`)`))
-
-			projectRoot := writeSQLDSharkConfig(t, libsqlURL, tc.skipMigrations)
-			repoDB, err := dbinit.Init(ctx, dbinit.Options{ProjectRoot: projectRoot})
-			require.NoError(t, err)
-			e43F02AssertReconciled(t, repoDB.DB, taskID)
-			require.NoError(t, repoDB.Close())
-
-			// Second dbinit.Init must be idempotent (0 duplicates inserted).
-			repoDB2, err := dbinit.Init(ctx, dbinit.Options{ProjectRoot: projectRoot})
-			require.NoError(t, err)
-			defer func() { _ = repoDB2.Close() }()
-			e43F02AssertReconciled(t, repoDB2.DB, taskID)
-		})
-	}
-}
-
 func assertSQLDTaskForcedAndCascades(t *testing.T, ctx context.Context, repoDB *repository.DB, projectRoot string) {
 	t.Helper()
 	sqlDB := repoDB.DB
@@ -324,6 +292,8 @@ func assertSQLDNoteRemapAndReaderOrder(t *testing.T, ctx context.Context, sqlDB 
 	reopened, err := dbinit.Init(ctx, dbinit.Options{ProjectRoot: projectRoot})
 	require.NoError(t, err)
 	defer func() { _ = reopened.Close() }()
+	_, err = db.BackfillTaskHistoryToEntityHistory(reopened.DB)
+	require.NoError(t, err)
 
 	var newEHID int64
 	require.NoError(t, reopened.DB.QueryRow(`SELECT id FROM entity_history WHERE entity_type='task' AND entity_id=? AND from_status='review' AND to_status='development'`, tid).Scan(&newEHID))

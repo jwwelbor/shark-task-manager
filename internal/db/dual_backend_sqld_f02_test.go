@@ -76,63 +76,21 @@ func assertSQLDInterveningReconciled(t *testing.T, sqlDB *sql.DB, taskID int64) 
 	assert.Equal(t, 1, orphanCount, "orphan_task_id")
 }
 
-// TestSQLD_TC_F02_010_AlreadyV37ReconcileSkipMigrationsFalse exercises the
-// ApplySchemaAndMigrations seam (dbinit.Init with skip_migrations: false)
-// against live ephemeral sqld 0.24.32 with zero t.Skip bypasses.
-func TestSQLD_TC_F02_010_AlreadyV37ReconcileSkipMigrationsFalse(t *testing.T) {
+// TestSQLD_TC_F02_010_AlreadyV37Backfill runs the history backfill, which the
+// v37 migration and structural repair rely on, against live sqld 0.24.32.
+func TestSQLD_TC_F02_010_AlreadyV37Backfill(t *testing.T) {
 	sqlDB, taskID := openFreshV37SQLD(t)
 	seedInterveningLegacyTHFixture(t, sqlDB, taskID)
-
-	// Counterfactual: before ApplySchemaAndMigrations runs, the already-v37 DB
-	// has 4 unmatched rows and parity verification fails (skipping
-	// reconcileTaskHistoryIfNeeded leaves drift behind).
 	assert.Equal(t, int64(4), countUnmatchedTH(t, sqlDB))
-	state, missingTable, err := inspectSchemaHealth(sqlDB)
-	require.NoError(t, err)
-	assert.False(t, missingTable)
-	assert.True(t, state.unmigratedTaskHistory)
 	checkTx, err := sqlDB.Begin()
 	require.NoError(t, err)
-	require.Error(t, verifyTaskHistoryParityTx(checkTx), "without reconciliation, parity verification must fail on already-v37 sqld drift")
+	require.Error(t, verifyTaskHistoryParityTx(checkTx), "parity verification must fail before the backfill")
 	require.NoError(t, checkTx.Rollback())
 
-	// Reconcile via ApplySchemaAndMigrations (skip_migrations: false path).
-	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-	assertSQLDInterveningReconciled(t, sqlDB, taskID)
-
-	// Second run must be idempotent (0 duplicates inserted).
-	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-	assertSQLDInterveningReconciled(t, sqlDB, taskID)
-}
-
-// TestSQLD_TC_F02_011_AlreadyV37ReconcileSkipMigrationsTrue exercises the
-// ApplySchemaIfNeeded seam (dbinit.Init with skip_migrations: true) against
-// live ephemeral sqld 0.24.32 with zero t.Skip bypasses.
-func TestSQLD_TC_F02_011_AlreadyV37ReconcileSkipMigrationsTrue(t *testing.T) {
-	sqlDB, taskID := openFreshV37SQLD(t)
-	seedInterveningLegacyTHFixture(t, sqlDB, taskID)
-
-	// Counterfactual: verify fast-path detection relies on unmigrated_task_history;
-	// clearing that detector arm reports healthy (needsRepair == false) and would
-	// skip reconciliation, leaving 4 unmatched rows on the already-v37 sqld DB.
-	assert.Equal(t, int64(4), countUnmatchedTH(t, sqlDB))
-	state, missingTable, err := inspectSchemaHealth(sqlDB)
-	require.NoError(t, err)
-	assert.False(t, missingTable)
-	assert.True(t, state.needsRepair())
-	withoutDetector := state
-	withoutDetector.unmigratedTaskHistory = false
-	assert.False(t, withoutDetector.needsRepair(), "removing unmigrated_task_history detector arm must miss drift")
-
-	// Reconcile via ApplySchemaIfNeeded (skip_migrations: true path).
-	applied, err := ApplySchemaIfNeeded(sqlDB)
-	require.NoError(t, err)
-	assert.True(t, applied)
-	assertSQLDInterveningReconciled(t, sqlDB, taskID)
-
-	// Second run must report healthy (applied == false) with 0 duplicates.
-	appliedAgain, err := ApplySchemaIfNeeded(sqlDB)
-	require.NoError(t, err)
-	assert.False(t, appliedAgain)
-	assertSQLDInterveningReconciled(t, sqlDB, taskID)
+	for _, want := range []int64{4, 0} {
+		inserted, err := BackfillTaskHistoryToEntityHistory(sqlDB)
+		require.NoError(t, err)
+		assert.Equal(t, want, inserted)
+		assertSQLDInterveningReconciled(t, sqlDB, taskID)
+	}
 }

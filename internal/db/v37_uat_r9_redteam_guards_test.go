@@ -67,7 +67,7 @@ func runR9MigratedNotesSearchCheck(t *testing.T, open func(*testing.T) *sql.DB, 
 	_, err = d.Exec(`INSERT INTO task_notes (task_id, note_type, content) VALUES (?, 'comment', ?)`, taskID, marker)
 	require.NoError(t, err)
 	if checked {
-		applied, runErr := ApplySchemaIfNeeded(d)
+		applied, runErr := applySchema(d, true)
 		require.NoError(t, runErr)
 		assert.True(t, applied)
 	} else {
@@ -85,7 +85,7 @@ func runR9MigratedNotesSearchCheck(t *testing.T, open func(*testing.T) *sql.DB, 
 	require.NoError(t, err)
 	assert.Len(t, hits, 1, "migrated note must be immediately searchable after cutover/repair")
 
-	warmApplied, err := ApplySchemaIfNeeded(d)
+	warmApplied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, warmApplied)
 	hitsAfter, err := repo.SearchAll(ctx, marker, nil)
@@ -115,7 +115,7 @@ func runR9BugLinkSearchCheck(t *testing.T, open func(*testing.T) *sql.DB, checke
 	require.Empty(t, before)
 
 	if checked {
-		applied, runErr := ApplySchemaIfNeeded(d)
+		applied, runErr := applySchema(d, true)
 		require.NoError(t, runErr)
 		assert.True(t, applied)
 	} else {
@@ -127,7 +127,7 @@ func runR9BugLinkSearchCheck(t *testing.T, open func(*testing.T) *sql.DB, checke
 	require.Len(t, hits, 1, "backfilled bug linked_entity_key must be searchable immediately")
 	assert.Equal(t, bugID, hits[0].ID)
 
-	warmApplied, err := ApplySchemaIfNeeded(d)
+	warmApplied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, warmApplied)
 }
@@ -212,7 +212,7 @@ func checkR9RetiredNoteTableCase(t *testing.T, open func(*testing.T) *sql.DB, fr
 	_, err := d.Exec(`INSERT INTO `+tbl+` (task_id, note_type, content) VALUES (1, 'comment', ?)`, marker)
 	require.NoError(t, err)
 	if checked {
-		applied, runErr := ApplySchemaIfNeeded(d)
+		applied, runErr := applySchema(d, true)
 		require.NoError(t, runErr)
 		assert.True(t, applied)
 	} else {
@@ -233,7 +233,7 @@ func checkR9RetiredNoteTableCase(t *testing.T, open func(*testing.T) *sql.DB, fr
 		assert.Empty(t, hits)
 	}
 	assertMasterMapsIdentical(t, freshMaster, readSQLiteMasterEntries(t, d))
-	warmApplied, err := ApplySchemaIfNeeded(d)
+	warmApplied, err := applySchema(d, true)
 	require.NoError(t, err)
 	assert.False(t, warmApplied)
 }

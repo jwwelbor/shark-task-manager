@@ -141,7 +141,7 @@ func InitImmediateDB(filepath string) (*sql.DB, error) {
 		_ = db.Close() // best-effort cleanup; original configure error takes precedence
 		return nil, RedactAuthTokenInError(fmt.Errorf("failed to configure SQLite: %w", err))
 	}
-	if _, err := ApplySchemaIfNeeded(db); err != nil {
+	if err := ApplySchemaAndMigrations(db); err != nil {
 		_ = db.Close() // best-effort cleanup; original schema error takes precedence
 		return nil, RedactAuthTokenInError(fmt.Errorf("failed to apply schema: %w", err))
 	}

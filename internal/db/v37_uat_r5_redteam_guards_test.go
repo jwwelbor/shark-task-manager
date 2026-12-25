@@ -140,7 +140,7 @@ func runR5HistoricalUpgradeCase(t *testing.T, d *sql.DB, stmts []string, fast bo
 	t.Helper()
 	seedR5HistoricalRows(t, d, stmts)
 	if fast {
-		_, err := ApplySchemaIfNeeded(d)
+		_, err := applySchema(d, true)
 		require.NoError(t, err)
 	} else {
 		require.NoError(t, ApplySchemaAndMigrations(d))
@@ -176,7 +176,7 @@ func checkR5StaleV36TaskHistoryFK(t *testing.T, fast bool) {
 	require.NoError(t, err)
 
 	if fast {
-		_, err = ApplySchemaIfNeeded(d)
+		_, err = applySchema(d, true)
 		require.NoError(t, err)
 	} else {
 		require.NoError(t, ApplySchemaAndMigrations(d))
@@ -312,7 +312,7 @@ func checkR6StaleV36ParentAndSessionFKs(t *testing.T, d *sql.DB, fast bool) {
 
 	var err error
 	if fast {
-		_, err = ApplySchemaIfNeeded(d)
+		_, err = applySchema(d, true)
 		require.NoError(t, err)
 	} else {
 		require.NoError(t, ApplySchemaAndMigrations(d))
@@ -353,7 +353,7 @@ func TestUATGuard_R6_StaleOldParentAndSessionFKs(t *testing.T) {
 		_, err = d.Exec(`PRAGMA foreign_keys = ON`)
 		require.NoError(t, err)
 
-		repaired, err := ApplySchemaIfNeeded(d)
+		repaired, err := applySchema(d, true)
 		require.NoError(t, err)
 		assert.True(t, repaired)
 		assertNoStaleOldFKs(t, d)

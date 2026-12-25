@@ -45,9 +45,9 @@ func TestE43F01_R10_SameSecondCreateAndParkResumesCleanly(t *testing.T) {
 	_, _, taskID := e43SeedBaseHierarchy(t, sqlDB)
 	seedR10ResumeSameSecond(t, sqlDB, taskID)
 
-	applied, err := db.ApplySchemaIfNeeded(sqlDB)
+	inserted, err := db.BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)
-	assert.True(t, applied)
+	assert.Equal(t, int64(1), inserted)
 
 	wrap := dbconn.NewDB(sqlDB)
 	histRepo := ehrepo.NewEntityHistoryRepository(wrap)

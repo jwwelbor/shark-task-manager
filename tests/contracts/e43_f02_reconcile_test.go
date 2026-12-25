@@ -120,77 +120,30 @@ func e43F02AssertReconciled(t *testing.T, sqlDB *sql.DB, taskID int64) {
 	assert.Equal(t, 8, e43Count(t, sqlDB, `SELECT COUNT(*) FROM entity_history WHERE entity_type='task'`))
 }
 
-func e43F02VerifySecondReopenIdempotent(t *testing.T, reopen func() *sql.DB) {
-	t.Helper()
-	secondDB := reopen()
-	defer func() { _ = secondDB.Close() }()
-	assert.Equal(t, 0, e43Count(t, secondDB, `SELECT COUNT(*) FROM (`+db.UnmatchedTaskHistoryQuery+`)`))
-	assert.Equal(t, 8, e43Count(t, secondDB, `SELECT COUNT(*) FROM entity_history WHERE entity_type='task'`))
-}
-
-// TestTC001_I01_F02AlreadyV37Reconciliation verifies I-01 / REQ-F-005 / AC-03
-// already-v37 cutover reconciliation across local SQLite startup paths
-// (db.InitImmediateDB and dbinit.Init) with a counterfactual check.
-func TestTC001_I01_F02AlreadyV37Reconciliation(t *testing.T) {
+// TestTC001_I01_F02AlreadyV37Backfill verifies I-01 / REQ-F-005: the backfill
+// reconciles an already-v37 database once, and opening that database does not
+// run it, because the comparison reads every history row (B130).
+func TestTC001_I01_F02AlreadyV37Backfill(t *testing.T) {
 	e43F02ClearDBEnv(t)
-
-	t.Run("LocalSQLite_InitImmediateDB_Reconciles", func(t *testing.T) {
-		dbPath := filepath.Join(t.TempDir(), "f02_i01_initdb.db")
-		sqlDB, err := db.InitImmediateDB(dbPath)
-		require.NoError(t, err)
-		assert.Equal(t, 37, e43Count(t, sqlDB, `SELECT MAX(version) FROM schema_version`))
-		taskID := e43F02SeedInterveningLegacyTH(t, sqlDB)
-		assert.Equal(t, 4, e43Count(t, sqlDB, `SELECT COUNT(*) FROM (`+db.UnmatchedTaskHistoryQuery+`)`))
-		require.NoError(t, sqlDB.Close())
-
-		reopened, err := db.InitImmediateDB(dbPath)
-		require.NoError(t, err)
-		e43F02AssertReconciled(t, reopened, taskID)
-		require.NoError(t, reopened.Close())
-
-		e43F02VerifySecondReopenIdempotent(t, func() *sql.DB {
-			d, openErr := db.InitImmediateDB(dbPath)
-			require.NoError(t, openErr)
-			return d
-		})
-	})
-
-	t.Run("LocalSQLite_dbinitInit_Reconciles", func(t *testing.T) {
-		projectRoot := t.TempDir()
-		dbPath := filepath.Join(projectRoot, "shark-tasks.db")
-		sqlDB, err := db.InitImmediateDB(dbPath)
-		require.NoError(t, err)
-		taskID := e43F02SeedInterveningLegacyTH(t, sqlDB)
-		require.NoError(t, sqlDB.Close())
-
-		repoDB, err := dbinit.Init(context.Background(), dbinit.Options{ProjectRoot: projectRoot})
-		require.NoError(t, err)
-		e43F02AssertReconciled(t, repoDB.DB, taskID)
-		require.NoError(t, repoDB.Close())
-
-		repoDB2, err := dbinit.Init(context.Background(), dbinit.Options{ProjectRoot: projectRoot})
-		require.NoError(t, err)
-		defer func() { _ = repoDB2.Close() }()
-		assert.Equal(t, 0, e43Count(t, repoDB2.DB, `SELECT COUNT(*) FROM (`+db.UnmatchedTaskHistoryQuery+`)`))
-		assert.Equal(t, 8, e43Count(t, repoDB2.DB, `SELECT COUNT(*) FROM entity_history WHERE entity_type='task'`))
-	})
-
-	t.Run("Counterfactual_WithoutReconciliation_LeavesUnmatched", e43F02AssertCounterfactualUnreconciled)
-}
-
-func e43F02AssertCounterfactualUnreconciled(t *testing.T) {
-	t.Helper()
-	sqlDB, dbPath := e43InitV37(t, "f02_i01_counterfactual.db")
-	e43F02SeedInterveningLegacyTH(t, sqlDB)
+	projectRoot := t.TempDir()
+	dbPath := filepath.Join(projectRoot, "shark-tasks.db")
+	sqlDB, err := db.InitImmediateDB(dbPath)
+	require.NoError(t, err)
+	assert.Equal(t, 37, e43Count(t, sqlDB, `SELECT MAX(version) FROM schema_version`))
+	taskID := e43F02SeedInterveningLegacyTH(t, sqlDB)
 	require.NoError(t, sqlDB.Close())
 
-	// Reopen via raw driver (bypassing InitImmediateDB / dbinit.Init reconciliation):
-	// drift persists untouched until a reconciling startup path runs.
-	rawDB, err := sql.Open("sqlite", dbPath)
+	repoDB, err := dbinit.Init(context.Background(), dbinit.Options{ProjectRoot: projectRoot})
 	require.NoError(t, err)
-	defer func() { _ = rawDB.Close() }()
-	unmatched := e43Count(t, rawDB, `SELECT COUNT(*) FROM (`+db.UnmatchedTaskHistoryQuery+`)`)
-	assert.Equal(t, 4, unmatched, "already-v37 DB reopened without reconciliation must keep unmatched task_history rows")
+	defer func() { _ = repoDB.Close() }()
+	assert.Equal(t, 4, e43Count(t, repoDB.DB, `SELECT COUNT(*) FROM (`+db.UnmatchedTaskHistoryQuery+`)`))
+
+	for _, want := range []int64{4, 0} {
+		inserted, err := db.BackfillTaskHistoryToEntityHistory(repoDB.DB)
+		require.NoError(t, err)
+		assert.Equal(t, want, inserted)
+		e43F02AssertReconciled(t, repoDB.DB, taskID)
+	}
 }
 
 // TestTC004_I04EntityHistoryAndTemplateEnrichContract verifies I-04 / REQ-F-003
@@ -326,8 +279,8 @@ func assertReadersMatchCausalOrder(
 	assert.Equal(t, wantPrevStatus, enrich.PreviousStatus, "TemplateEnrichmentRepository.GetTaskEnrichment")
 }
 
-// TestE43F02_ReconciledOrderObservedByPublicReaders verifies F2: after startup
-// reconciliation permutes entity_history.id for L4 (same-second N-1 rollback)
+// TestE43F02_ReconciledOrderObservedByPublicReaders verifies F2: after the
+// backfill permutes entity_history.id for L4 (same-second N-1 rollback)
 // and L3 (client clock-ahead creation), every single-entity public reader
 // returns the canonical causal order and previous_status.
 func TestE43F02_ReconciledOrderObservedByPublicReaders(t *testing.T) {
@@ -358,6 +311,8 @@ func runL4SameSecondReaderCheck(t *testing.T, ctx context.Context) {
 	reopened, err := db.InitImmediateDB(dbPath)
 	require.NoError(t, err)
 	defer func() { _ = reopened.Close() }()
+	_, err = db.BackfillTaskHistoryToEntityHistory(reopened)
+	require.NoError(t, err)
 	e43F02ResetCLIAtDir(t, dir)
 	assertReadersMatchCausalOrder(t, ctx, dbconn.NewDB(reopened), taskID, taskKey,
 		[]string{"created", "development", "blocked", "completed"}, "blocked", "blocked")
@@ -384,6 +339,8 @@ func runL3ClockAheadReaderCheck(t *testing.T, ctx context.Context) {
 	reopened, err := db.InitImmediateDB(dbPath)
 	require.NoError(t, err)
 	defer func() { _ = reopened.Close() }()
+	_, err = db.BackfillTaskHistoryToEntityHistory(reopened)
+	require.NoError(t, err)
 	e43F02ResetCLIAtDir(t, dir)
 	assertReadersMatchCausalOrder(t, ctx, dbconn.NewDB(reopened), taskID, taskKey,
 		[]string{"draft", "in_progress"}, "draft", "in_progress")

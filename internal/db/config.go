@@ -23,9 +23,9 @@ type DatabaseConfig struct {
 	// Only valid for turso backend
 	EmbeddedReplica bool `json:"embedded_replica,omitempty"`
 
-	// SkipMigrations skips schema creation and migrations on startup.
-	// Set to true after initial setup to avoid ~2s overhead on cloud databases.
-	// Run "shark admin migrate" to apply migrations manually when needed.
+	// SkipMigrations skips the structural drift check when a Turso database is
+	// already on the current schema version, which leaves one single-row query
+	// at startup. A database behind that version is still upgraded.
 	SkipMigrations bool `json:"skip_migrations,omitempty"`
 }
 

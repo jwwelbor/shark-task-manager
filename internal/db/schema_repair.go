@@ -111,67 +111,19 @@ func cleanupPrecreatedTables(db *sql.DB, created []string) {
 	}
 }
 
-// hasUnmigratedTaskHistoryOnFutureSchema checks only whether legacy
-// task_history rows remain unmatched when an N-1 binary opens a newer schema
-// (version > CurrentSchemaVersion). Missing tables or dropped/renamed columns
-// mean the future schema retired or evolved the source tables, so return false.
-func hasUnmigratedTaskHistoryOnFutureSchema(db *sql.DB) (bool, error) {
-	var probe int
-	err := db.QueryRow(`SELECT 1 FROM (` + UnmatchedTaskHistoryQuery + `) LIMIT 1`).Scan(&probe)
-	if err == nil {
-		return true, nil
-	}
-	if errors.Is(err, sql.ErrNoRows) || isMissingReconcileTableError(err) {
-		return false, nil
-	}
-	if _, _, ok := extractMissingColumnRef(err); ok {
-		return false, nil
-	}
-	return false, fmt.Errorf("failed to inspect future-schema task_history: %w", err)
-}
-
-// reconcileFutureVersionHistoryIfPresent backfills unmatched task_history rows
-// on newer schemas without ever invoking v37 structural health/repair DDL.
-func reconcileFutureVersionHistoryIfPresent(db *sql.DB) (bool, error) {
-	has, err := hasUnmigratedTaskHistoryOnFutureSchema(db)
-	if err != nil || !has {
-		return false, err
-	}
-	var inserted int64
-	if err := withMigrationTx(db, func(tx *sql.Tx) error {
-		n, txErr := backfillTaskHistoryToEntityHistoryTx(tx)
-		if txErr != nil {
-			return fmt.Errorf("failed to reconcile task_history: %w", txErr)
-		}
-		inserted = n
-		return nil
-	}); err != nil {
-		return false, err
-	}
-	return inserted > 0, nil
-}
-
-// repairAndReconcileV37 applies structural repair (when drifted or when a
-// reconciliation source table is missing), task_history -> entity_history
-// backfill, and post-repair parity validation inside a single transaction so
+// repairAndReconcileV37 applies structural repair, task_history ->
+// entity_history backfill, and parity validation inside a single transaction so
 // partial DDL can never commit when backfill fails.
-func repairAndReconcileV37(db *sql.DB, state schemaHealthState, missingTable bool) error {
-	needStructure := missingTable || state.needsStructuralRepair()
-	fn := func(tx *sql.Tx) error {
-		if needStructure {
-			if err := repairV37StructureTx(tx); err != nil {
-				return fmt.Errorf("failed to repair schema: %w", err)
-			}
+func repairAndReconcileV37(db *sql.DB) error {
+	return runWithFKOffTx(db, false, func(tx *sql.Tx) error {
+		if err := repairV37StructureTx(tx); err != nil {
+			return fmt.Errorf("failed to repair schema: %w", err)
 		}
 		if _, err := backfillTaskHistoryToEntityHistoryTx(tx); err != nil {
 			return fmt.Errorf("failed to reconcile task_history: %w", err)
 		}
 		return nil
-	}
-	if needStructure {
-		return runWithFKOffTx(db, false, fn)
-	}
-	return withMigrationTx(db, fn)
+	})
 }
 
 func hasAnyLegacyV36TableTx(tx *sql.Tx) (bool, error) {

@@ -146,24 +146,16 @@ func e43AssertTC001Repaired(t *testing.T, sqlDB *sql.DB, taskID int64) {
 }
 
 // TestTC001_I01UnmatchedTaskHistoryCTEAndReconciliation verifies the shared
-// I-01 CTE and both startup reconciliation seams on already-v37 databases.
+// I-01 CTE and the history backfill on already-v37 databases.
 func TestTC001_I01UnmatchedTaskHistoryCTEAndReconciliation(t *testing.T) {
-	t.Run("A_ApplySchemaIfNeeded_repairs_v37_drift", func(t *testing.T) {
+	t.Run("A_backfill_repairs_v37_drift", func(t *testing.T) {
 		sqlDB, taskID := e43SeedTC001Fixture(t, "tc001a.db")
-		applied, err := db.ApplySchemaIfNeeded(sqlDB)
-		require.NoError(t, err)
-		assert.True(t, applied)
-		e43AssertTC001Repaired(t, sqlDB, taskID)
-
-		inserted, err := db.BackfillTaskHistoryToEntityHistory(sqlDB)
-		require.NoError(t, err)
-		assert.Equal(t, int64(0), inserted)
-	})
-
-	t.Run("B_ApplySchemaAndMigrations_repairs_v37_drift", func(t *testing.T) {
-		sqlDB, taskID := e43SeedTC001Fixture(t, "tc001b.db")
-		require.NoError(t, db.ApplySchemaAndMigrations(sqlDB))
-		e43AssertTC001Repaired(t, sqlDB, taskID)
+		for _, want := range []int64{1, 0} {
+			inserted, err := db.BackfillTaskHistoryToEntityHistory(sqlDB)
+			require.NoError(t, err)
+			assert.Equal(t, want, inserted)
+			e43AssertTC001Repaired(t, sqlDB, taskID)
+		}
 	})
 
 	t.Run("D_NULL_old_status_matches_empty_and_inserts_NULL", func(t *testing.T) {
@@ -184,7 +176,7 @@ func TestTC001_I01UnmatchedTaskHistoryCTEAndReconciliation(t *testing.T) {
 }
 
 // TestTC002_I02WarmFastPathAndPoolContract verifies I-02 warm-path query
-// budget (<= 2 queries, zero DDL) and pool sizing via InitImmediateDB.
+// budget (1 query, zero DDL) and pool sizing via InitImmediateDB.
 func TestTC002_I02WarmFastPathAndPoolContract(t *testing.T) {
 	assert.Equal(t, 37, db.CurrentSchemaVersion)
 	cases := []struct {
@@ -218,7 +210,7 @@ func TestTC002_I02WarmFastPathAndPoolContract(t *testing.T) {
 			applied, err := db.ApplySchemaIfNeeded(countedDB)
 			require.NoError(t, err)
 			assert.False(t, applied)
-			assert.LessOrEqual(t, qCount.Load(), int64(2))
+			assert.Equal(t, int64(1), qCount.Load())
 			assert.Equal(t, int64(0), ddlCount.Load())
 		})
 	}

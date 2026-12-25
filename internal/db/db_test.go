@@ -219,7 +219,7 @@ func TestMigration_ApplySchemaIfNeeded_RestoresViewsWhenVersionBehind(t *testing
 	assertDisplayViewsCount(t, db, 1, "restored when version behind")
 }
 
-func TestMigration_ApplySchemaIfNeeded_RepairsCurrentVersionWhenViewMissing(t *testing.T) {
+func TestMigration_ApplySchema_RepairsCurrentVersionWhenViewMissing(t *testing.T) {
 	db, err := InitDB(t.TempDir() + "/repair-current-version.db")
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
@@ -230,7 +230,7 @@ func TestMigration_ApplySchemaIfNeeded_RepairsCurrentVersionWhenViewMissing(t *t
 	require.NoError(t, err)
 	require.NoError(t, setSchemaVersion(db, CurrentSchemaVersion))
 
-	applied, err := ApplySchemaIfNeeded(db)
+	applied, err := applySchema(db, true)
 	require.NoError(t, err)
 	assert.True(t, applied)
 
@@ -239,7 +239,7 @@ func TestMigration_ApplySchemaIfNeeded_RepairsCurrentVersionWhenViewMissing(t *t
 	assert.Equal(t, 1, count)
 }
 
-func TestMigration_ApplySchemaIfNeeded_RepairsCurrentVersionWhenTaskHistoryColumnMissing(t *testing.T) {
+func TestMigration_ApplySchema_RepairsCurrentVersionWhenTaskHistoryColumnMissing(t *testing.T) {
 	db, err := sql.Open("sqlite", t.TempDir()+"/repair-current-task-history.db")
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
@@ -247,7 +247,7 @@ func TestMigration_ApplySchemaIfNeeded_RepairsCurrentVersionWhenTaskHistoryColum
 	createLegacyTaskHistoryTable(t, db)
 	require.NoError(t, setSchemaVersion(db, CurrentSchemaVersion))
 
-	applied, err := ApplySchemaIfNeeded(db)
+	applied, err := applySchema(db, true)
 	require.NoError(t, err)
 	assert.True(t, applied)
 

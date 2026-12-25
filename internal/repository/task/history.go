@@ -81,7 +81,7 @@ func (r *TaskHistoryRepository) Create(ctx context.Context, history *models.Task
 
 // Deprecated: Use EntityHistoryRepository.ListByEntity instead.
 // ListByTask retrieves all history records for a task from entity_history in
-// canonical causal order (id DESC, matching startup reconciliation).
+// canonical causal order (id DESC, matching the v37 backfill).
 func (r *TaskHistoryRepository) ListByTask(ctx context.Context, taskID int64) ([]*models.TaskHistory, error) {
 	query := `
 		SELECT id, entity_id, from_status, to_status, changed_by, notes, rejection_reason, forced, changed_at
@@ -257,7 +257,7 @@ func (r *TaskHistoryRepository) ListWithFilters(ctx context.Context, filters His
 
 // Deprecated: Use EntityHistoryRepository.ListByEntity instead.
 // GetHistoryByTaskKey retrieves all history records for a task by its key from
-// entity_history in canonical causal order (id ASC, matching startup reconciliation).
+// entity_history in canonical causal order (id ASC, matching the v37 backfill).
 func (r *TaskHistoryRepository) GetHistoryByTaskKey(ctx context.Context, taskKey string) ([]*models.TaskHistory, error) {
 	query := `
 		SELECT eh.id, eh.entity_id, eh.from_status, eh.to_status, eh.changed_by, eh.notes, eh.rejection_reason, eh.forced, eh.changed_at

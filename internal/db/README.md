@@ -72,7 +72,7 @@ Creates all database tables, indexes, and triggers.
 1. **epics** - Top-level project organization
 2. **features** - Mid-level components within epics
 3. **tasks** - Atomic work units within features
-4. **entity_history** - Polymorphic runtime audit trail of status changes across all entity types (`task_history` is retained in Schema v37 for N-1 rollback compatibility and startup reconciliation)
+4. **entity_history** - Polymorphic runtime audit trail of status changes across all entity types (`task_history` is retained in Schema v37 for N-1 rollback compatibility and as the source for the v37 backfill)
 
 **Indexes created (10 total):**
 - `idx_epics_key` - UNIQUE index on epic key
@@ -180,7 +180,7 @@ Atomic work units within features.
 
 ### Table: entity_history (active) / task_history (legacy rollback table)
 
-`entity_history` is the active polymorphic audit trail for all status changes across entities (`entity_type`, `entity_id`, `from_status`, `to_status`, `changed_by`, `notes`, `forced`, `rejection_reason`, `changed_at`). `task_history` is retained unmodified in Schema v37 solely for N-1 rollback compatibility and startup reconciliation.
+`entity_history` is the active polymorphic audit trail for all status changes across entities (`entity_type`, `entity_id`, `from_status`, `to_status`, `changed_by`, `notes`, `forced`, `rejection_reason`, `changed_at`). `task_history` is retained unmodified in Schema v37 solely for N-1 rollback compatibility and as the source for the v37 backfill.
 
 ## Usage Examples
 

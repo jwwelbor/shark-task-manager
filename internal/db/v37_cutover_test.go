@@ -68,14 +68,14 @@ func TestV37Parity_FreshVsUpgradedV36(t *testing.T) {
 
 	t.Run("via_ApplySchemaIfNeeded", func(t *testing.T) {
 		upDB := openUpgradedV36ViaSeam(t, func(d *sql.DB) error {
-			applied, aErr := ApplySchemaIfNeeded(d)
+			applied, aErr := applySchema(d, true)
 			require.True(t, applied, "ApplySchemaIfNeeded must upgrade v36 to v37")
 			return aErr
 		})
 		assertMasterMapsIdentical(t, freshMaster, readSQLiteMasterEntries(t, upDB))
 		assertIntegrityAndFKClean(t, upDB)
 
-		applied, aErr := ApplySchemaIfNeeded(upDB)
+		applied, aErr := applySchema(upDB, true)
 		require.NoError(t, aErr)
 		assert.False(t, applied, "healthy upgraded v37 must skip repair")
 	})
@@ -192,7 +192,7 @@ func TestApplySchemaAndMigrations_MaxOpenConnsOneNoDeadlock(t *testing.T) {
 	applied, err := ApplySchemaIfNeeded(oneDB)
 	require.NoError(t, err)
 	assert.False(t, applied)
-	assert.LessOrEqual(t, count.Load(), int64(2), "healthy warm ApplySchemaIfNeeded must use <= 2 SQL queries")
+	assert.Equal(t, int64(1), count.Load(), "warm ApplySchemaIfNeeded must only read the schema version")
 }
 
 func openRawTempSQLiteAtPath(t *testing.T, dbPath string) *sql.DB {
@@ -244,7 +244,6 @@ func TestSchemaV37_ExhaustivenessGuards(t *testing.T) {
 		state.record(key)
 		assert.NotEqual(t, schemaHealthState{}, state, "needsSchemaRepair state.record must handle key %q", key)
 	}
-	assert.True(t, (schemaHealthState{unmigratedTaskHistory: true}).needsRepair())
 
 	fresh := openBaselineV37DB(t)
 	sigMap := make(map[string]string, len(baselineTableColumnSignatures))
@@ -266,9 +265,8 @@ func TestSchemaV37_ExhaustivenessGuards(t *testing.T) {
 		require.NoError(t, err, "query signature for %s", tbl)
 		assert.Equal(t, want, got, "signature drift for %s", tbl)
 	}
-	state, missingTable, err := inspectSchemaHealth(fresh)
+	state, err := inspectSchemaHealth(fresh)
 	require.NoError(t, err)
-	assert.False(t, missingTable, "fresh baseline v37 must not report missing table")
 	assert.False(t, state.driftedTableDDL, "fresh baseline v37 must not report drifted_table_ddl")
 	assert.False(t, state.needsRepair(), "fresh baseline v37 must be healthy")
 
