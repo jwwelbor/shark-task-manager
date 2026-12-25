@@ -359,6 +359,8 @@ func TestTC007_BackfillIdempotenceAndTxHelpers(t *testing.T) {
 	require.NoError(t, sqlDB.Close())
 	_, err = BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.Error(t, err)
+	_, err = hasUnmatchedTaskHistory(sqlDB)
+	require.Error(t, err, "a failed parity check must not read as success")
 }
 
 func seedScaleFixture(t *testing.T, sqlDB *sql.DB, featureID int64) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -223,10 +224,12 @@ func TestSQLD_B130_SkipMigrationsControlsRepair(t *testing.T) {
 		skipMigrations bool
 		wantViews      int
 	}{{true, 0}, {false, 1}} {
-		root := writeSQLDSharkConfig(t, libsqlURL, tc.skipMigrations)
-		repoDB, err := dbinit.Init(context.Background(), dbinit.Options{ProjectRoot: root})
-		require.NoError(t, err)
-		assert.Equal(t, tc.wantViews, e43Count(t, repoDB.DB, `SELECT COUNT(*) FROM sqlite_master WHERE type='view' AND name='task_display_data'`), "skip_migrations=%t", tc.skipMigrations)
-		require.NoError(t, repoDB.Close())
+		t.Run(fmt.Sprintf("skip_migrations_%t", tc.skipMigrations), func(t *testing.T) {
+			root := writeSQLDSharkConfig(t, libsqlURL, tc.skipMigrations)
+			repoDB, err := dbinit.Init(context.Background(), dbinit.Options{ProjectRoot: root})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantViews, e43Count(t, repoDB.DB, `SELECT COUNT(*) FROM sqlite_master WHERE type='view' AND name='task_display_data'`))
+			require.NoError(t, repoDB.Close())
+		})
 	}
 }
