@@ -140,7 +140,7 @@ func assertF03LocalWarmReopenBudget(t *testing.T, ctx context.Context) {
 
 	snap := log.snapshot()
 	assert.GreaterOrEqual(t, snap.schemaVersionHits, 1, "expected >= 1 schema_version query, got queries: %v", snap.queries)
-	assert.LessOrEqual(t, len(snap.queries), 2, "expected <= 2 non-PRAGMA queries in ApplySchemaIfNeeded, got: %v", snap.queries)
+	assert.Len(t, snap.queries, 2, "expected the version read and the structure check, got: %v", snap.queries)
 	assert.Equal(t, 0, snap.ddlHits, "expected 0 DDL statements on warm reopen, got queries: %v", snap.queries)
 }
 

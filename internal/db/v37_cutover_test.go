@@ -68,7 +68,7 @@ func TestV37Parity_FreshVsUpgradedV36(t *testing.T) {
 
 	t.Run("via_ApplySchemaIfNeeded", func(t *testing.T) {
 		upDB := openUpgradedV36ViaSeam(t, func(d *sql.DB) error {
-			applied, aErr := applySchema(d, true)
+			applied, aErr := ApplySchemaIfNeeded(d)
 			require.True(t, applied, "ApplySchemaIfNeeded must upgrade v36 to v37")
 			return aErr
 		})

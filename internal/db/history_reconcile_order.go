@@ -433,19 +433,3 @@ func hasUnmatchedTaskHistory(exec sqlExecutor) (bool, error) {
 	}
 	return true, nil
 }
-
-// reconcileTaskHistoryIfNeeded performs a read-only check first and opens a
-// write transaction only when unmatched task_history rows require backfill.
-func reconcileTaskHistoryIfNeeded(db *sql.DB) (int64, error) {
-	if db == nil {
-		return 0, fmt.Errorf("reconcile task_history: database is required")
-	}
-	needed, err := hasUnmatchedTaskHistory(db)
-	if err != nil {
-		return 0, err
-	}
-	if !needed {
-		return 0, nil
-	}
-	return BackfillTaskHistoryToEntityHistory(db)
-}

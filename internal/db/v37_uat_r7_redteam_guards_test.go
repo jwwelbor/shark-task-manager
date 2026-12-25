@@ -149,7 +149,7 @@ func runR7HistoricalSchemaParityMatrix(t *testing.T, open func(*testing.T) *sql.
 			beforeTH := readR7HistoryRows(t, d)
 
 			if fast {
-				applied, runErr := applySchema(d, true)
+				applied, runErr := ApplySchemaIfNeeded(d)
 				require.NoError(t, runErr)
 				assert.True(t, applied)
 			} else {

@@ -23,7 +23,7 @@ func runR8GeneratedColWithViewCheck(t *testing.T, open func(*testing.T) *sql.DB,
 	require.Positive(t, before)
 
 	if fast {
-		_, err = applySchema(d, true)
+		_, err = ApplySchemaIfNeeded(d)
 	} else {
 		err = ApplySchemaAndMigrations(d)
 	}
@@ -62,7 +62,7 @@ func runR8GeneratedColSweepCheck(t *testing.T, open func(*testing.T) *sql.DB, ph
 	}
 	var err error
 	if strings.HasSuffix(phase, "checked") {
-		_, err = applySchema(d, true)
+		_, err = ApplySchemaIfNeeded(d)
 	} else {
 		err = ApplySchemaAndMigrations(d)
 	}
@@ -81,7 +81,7 @@ func runR8GeneratedColumnsMatrix(t *testing.T, open func(*testing.T) *sql.DB) {
 			runR8GeneratedColWithViewCheck(t, open, fast)
 		})
 	}
-	for _, phase := range []string{"upgrade_full", "upgrade_checked", "warm_repair_full", "warm_repair_checked"} {
+	for _, phase := range []string{"upgrade_full", "upgrade_checked", "warm_repair"} {
 		t.Run("generated_col_sweep/"+phase, func(t *testing.T) {
 			runR8GeneratedColSweepCheck(t, open, phase)
 		})

@@ -227,7 +227,7 @@ func checkR4LegacyFTSAtomicity(t *testing.T, fast bool) {
 		return nil
 	})
 	if fast {
-		applied, aErr := applySchema(faultDB, true)
+		applied, aErr := ApplySchemaIfNeeded(faultDB)
 		assert.False(t, applied)
 		require.Error(t, aErr)
 	} else {

@@ -58,7 +58,7 @@ func checkR6LegacyDocIntegrityCase(t *testing.T, open func(*testing.T) *sql.DB, 
 	}
 	var err error
 	if mode == "skip-populated-checked" {
-		_, err = applySchema(d, true)
+		_, err = ApplySchemaIfNeeded(d)
 	} else {
 		err = ApplySchemaAndMigrations(d)
 	}

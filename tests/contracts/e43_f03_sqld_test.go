@@ -210,3 +210,23 @@ func TestSQLD_TC002_I02_F03TursoWarmReopen(t *testing.T) {
 	assertSQLDLivePoolLimit(t, context.Background(), proxyURL)
 	assertSQLDWarmReopenBudget(t, sqlDB, proxyURL, rec)
 }
+
+// TestSQLD_B130_SkipMigrationsControlsRepair pins what the flag means on Turso:
+// true reads only the version, false also repairs structural drift.
+func TestSQLD_B130_SkipMigrationsControlsRepair(t *testing.T) {
+	sqlDB, libsqlURL := startContractSQLD(t)
+	require.NoError(t, db.ApplySchemaAndMigrations(sqlDB))
+	_, err := sqlDB.Exec(`DROP VIEW task_display_data`)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		skipMigrations bool
+		wantViews      int
+	}{{true, 0}, {false, 1}} {
+		root := writeSQLDSharkConfig(t, libsqlURL, tc.skipMigrations)
+		repoDB, err := dbinit.Init(context.Background(), dbinit.Options{ProjectRoot: root})
+		require.NoError(t, err)
+		assert.Equal(t, tc.wantViews, e43Count(t, repoDB.DB, `SELECT COUNT(*) FROM sqlite_master WHERE type='view' AND name='task_display_data'`), "skip_migrations=%t", tc.skipMigrations)
+		require.NoError(t, repoDB.Close())
+	}
+}

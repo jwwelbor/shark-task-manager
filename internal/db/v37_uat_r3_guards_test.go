@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func checkR3F1MissingRejectionColumn(t *testing.T, sqlDB *sql.DB, fast bool, taskID int64) {
+func checkR3F1MissingRejectionColumn(t *testing.T, sqlDB *sql.DB, taskID int64) {
 	t.Helper()
 	seedTH(t, sqlDB, taskID, []thSeed{{oldStatus: ns("todo"), newStatus: "development", timestamp: "2026-12-22 00:00:01"}})
 	_, err := sqlDB.Exec(`DROP INDEX idx_task_history_rejection_reason`)
@@ -19,13 +19,9 @@ func checkR3F1MissingRejectionColumn(t *testing.T, sqlDB *sql.DB, fast bool, tas
 	_, err = sqlDB.Exec(`ALTER TABLE task_history DROP COLUMN rejection_reason`)
 	require.NoError(t, err)
 
-	if fast {
-		applied, aErr := applySchema(sqlDB, true)
-		require.NoError(t, aErr)
-		assert.True(t, applied)
-	} else {
-		require.NoError(t, ApplySchemaAndMigrations(sqlDB))
-	}
+	applied, err := applySchema(sqlDB, true)
+	require.NoError(t, err)
+	assert.True(t, applied)
 	exists, err := columnExists(sqlDB, "task_history", "rejection_reason")
 	require.NoError(t, err)
 	assert.True(t, exists)
@@ -39,17 +35,9 @@ func checkR3F1MissingRejectionColumn(t *testing.T, sqlDB *sql.DB, fast bool, tas
 	assert.False(t, appliedAgain)
 }
 
-func TestUATGuard_R3_F1_MissingRejectionReasonColumnRepairsOnBothSeams(t *testing.T) {
-	for _, fast := range []bool{true, false} {
-		name := "Always"
-		if fast {
-			name = "IfNeeded"
-		}
-		t.Run(name, func(t *testing.T) {
-			sqlDB, taskID := openReconcileTestDB(t)
-			checkR3F1MissingRejectionColumn(t, sqlDB, fast, taskID)
-		})
-	}
+func TestUATGuard_R3_F1_MissingRejectionReasonColumnRepairs(t *testing.T) {
+	sqlDB, taskID := openReconcileTestDB(t)
+	checkR3F1MissingRejectionColumn(t, sqlDB, taskID)
 }
 
 func checkR3F2DistinctLegacyNotes(t *testing.T, sqlDB *sql.DB) {

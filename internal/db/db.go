@@ -114,7 +114,8 @@ func ApplySchemaIfNeeded(db *sql.DB) (bool, error) {
 
 // applySchema must stay cheap on a current database: it runs on every command.
 // In particular it never compares task_history with entity_history (B130);
-// migrateV37 already copied those rows and nothing writes task_history since.
+// migrateV37 already copied those rows and this build never writes task_history.
+// Rows that an older build writes later are not copied at startup.
 func applySchema(db *sql.DB, repairDrift bool) (bool, error) {
 	version, hasVersion, err := lookupSchemaVersion(db)
 	if err != nil {

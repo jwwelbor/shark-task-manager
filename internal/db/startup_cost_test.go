@@ -1,6 +1,8 @@
 package db
 
 import (
+	"database/sql"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,34 +17,63 @@ import (
 func TestB130_StartupNeverComparesHistory(t *testing.T) {
 	for _, version := range []int{CurrentSchemaVersion, CurrentSchemaVersion + 1} {
 		for _, repairDrift := range []bool{true, false} {
-			dbPath := filepath.Join(t.TempDir(), "startup.db")
-			seedDB, err := InitImmediateDB(dbPath)
-			require.NoError(t, err)
-			require.NoError(t, setSchemaVersion(seedDB, version))
-			_, err = seedDB.Exec(`PRAGMA foreign_keys = OFF; INSERT INTO task_history (task_id, old_status, new_status) VALUES (1, 'todo', 'development')`)
-			require.NoError(t, err)
-			require.NoError(t, seedDB.Close())
-
-			var queries []string
-			db, _ := openInterceptedSQLite(t, dbPath, func(q string) error {
-				queries = append(queries, q)
-				return nil
+			t.Run(fmt.Sprintf("version_%d_repair_%t", version, repairDrift), func(t *testing.T) {
+				want := 1
+				if repairDrift && version == CurrentSchemaVersion {
+					want = 2 // plus the structural check
+				}
+				queries := recordStartupQueries(t, version, repairDrift)
+				assert.Len(t, queries, want)
+				for _, q := range queries {
+					assert.NotContains(t, q, "th_base", "startup ran the history comparison")
+					assert.NotContains(t, strings.ToUpper(q), "FROM TASK_HISTORY")
+					assert.NotContains(t, strings.ToUpper(q), "FROM ENTITY_HISTORY")
+				}
 			})
-			applied, err := applySchema(db, repairDrift)
-			require.NoError(t, err)
-			assert.False(t, applied)
-
-			want := 1
-			if repairDrift && version == CurrentSchemaVersion {
-				want = 2 // plus the structural check
-			}
-			assert.Len(t, queries, want, "version=%d repairDrift=%t", version, repairDrift)
-			for _, q := range queries {
-				assert.NotContains(t, q, "th_base", "startup ran the history comparison")
-				assert.NotContains(t, strings.ToUpper(q), "FROM TASK_HISTORY")
-				assert.NotContains(t, strings.ToUpper(q), "FROM ENTITY_HISTORY")
-			}
 		}
+	}
+}
+
+func recordStartupQueries(t *testing.T, version int, repairDrift bool) []string {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "startup.db")
+	seedDB, err := InitImmediateDB(dbPath)
+	require.NoError(t, err)
+	require.NoError(t, setSchemaVersion(seedDB, version))
+	_, err = seedDB.Exec(`PRAGMA foreign_keys = OFF; INSERT INTO task_history (task_id, old_status, new_status) VALUES (1, 'todo', 'development')`)
+	require.NoError(t, err)
+	require.NoError(t, seedDB.Close())
+
+	var queries []string
+	db, _ := openInterceptedSQLite(t, dbPath, func(q string) error {
+		queries = append(queries, q)
+		return nil
+	})
+	applied, err := applySchema(db, repairDrift)
+	require.NoError(t, err)
+	assert.False(t, applied)
+	return queries
+}
+
+// Local databases repair themselves when opened. Only the choice of schema
+// function in each opener provides that, so check it through the openers.
+func TestB130_LocalOpenersRepairDrift(t *testing.T) {
+	for name, open := range map[string]func(string) (*sql.DB, error){"InitDB": InitDB, "InitImmediateDB": InitImmediateDB} {
+		t.Run(name, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "drift.db")
+			db, err := open(dbPath)
+			require.NoError(t, err)
+			_, err = db.Exec(`DROP VIEW task_display_data`)
+			require.NoError(t, err)
+			require.NoError(t, db.Close())
+
+			db, err = open(dbPath)
+			require.NoError(t, err)
+			defer func() { _ = db.Close() }()
+			var views int
+			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='view' AND name='task_display_data'`).Scan(&views))
+			assert.Equal(t, 1, views)
+		})
 	}
 }
 

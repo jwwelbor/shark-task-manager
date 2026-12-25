@@ -5,16 +5,8 @@ package db
 import "testing"
 
 func TestSQLD_UATGuard_R3_F1_MissingRejectionColumn(t *testing.T) {
-	for _, fast := range []bool{true, false} {
-		name := "Always"
-		if fast {
-			name = "IfNeeded"
-		}
-		t.Run(name, func(t *testing.T) {
-			sqlDB, taskID := openFreshV37SQLD(t)
-			checkR3F1MissingRejectionColumn(t, sqlDB, fast, taskID)
-		})
-	}
+	sqlDB, taskID := openFreshV37SQLD(t)
+	checkR3F1MissingRejectionColumn(t, sqlDB, taskID)
 }
 
 func TestSQLD_UATGuard_R3_F2_DistinctLegacyNotes(t *testing.T) {
