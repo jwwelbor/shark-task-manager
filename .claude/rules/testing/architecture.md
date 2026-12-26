@@ -106,7 +106,7 @@ and `assets/js/*.js`) uses a **two-tier testing model**:
     `tests/e2e/*.spec.js` against the compiled server on an ephemeral loopback
     port with an isolated temp project root and scratch SQLite DB.
   - Enforces `0` `securitypolicyviolation`, `0` `console.error`, `0` `pageerror`,
-    and `0` off-origin requests across XSS/Mermaid `10.9.8`/notes escaping, CSRF
+    and `0` off-origin requests across XSS/Mermaid/notes escaping, CSRF
     `.md` edits + `403` denylist probes, and delegated sprint handlers + UI
     workflow transitions.
   - Do not add runtime npm dependencies or bundle steps for the viewer; keep

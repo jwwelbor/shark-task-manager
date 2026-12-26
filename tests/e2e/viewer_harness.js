@@ -31,6 +31,12 @@ const ADVERSARIAL_SPEC_MD = [
   `  click D "javascript:window.__xss='click'"`,
   '```',
   '',
+  '```mermaid',
+  'sequenceDiagram',
+  '  A->>B: hello',
+  '  Note over A,B: note',
+  '```',
+  '',
 ].join('\n');
 
 function cleanEnv(extra = {}) {

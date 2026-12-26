@@ -39,7 +39,7 @@ test('XSS, nested <style>, Mermaid SVG, and escaped notes stay safe under strict
   await page.locator('#ev-tab-info').click();
   const mdPane = page.locator('#spec-body');
   await expect(mdPane).toBeVisible();
-  await expect(mdPane.locator('.mermaid-viewer svg')).toHaveCount(2);
+  await expect(mdPane.locator('.mermaid-viewer svg')).toHaveCount(3);
   await expect(mdPane.locator('.mermaid-error-banner')).toHaveCount(0);
   // Mermaid 13 has no HTML sanitizer, so a hostile label must stay inert.
   await expect(mdPane.locator('.mermaid-viewer img, .mermaid-viewer image')).toHaveCount(0);
@@ -77,6 +77,16 @@ test('XSS, nested <style>, Mermaid SVG, and escaped notes stay safe under strict
   expect(probe.anchors[0].text).toBe('evil');
   expect(probe.anchors[0].href || '').not.toMatch(/^\s*javascript:/i);
   expect(probe.jsLinks).toBe(0);
+
+  // Diagrams use the viewer's palette, not Mermaid's own purple, teal and yellow.
+  const accent = 'rgb(77, 119, 255)';
+  const node = mdPane.locator('.mermaid-viewer').first().locator('.node rect').first();
+  await expect(node).toHaveCSS('fill', 'rgb(30, 34, 43)');
+  await expect(node).toHaveCSS('stroke', accent);
+  const sequence = mdPane.locator('.mermaid-viewer').nth(2);
+  await expect(sequence.locator('rect.actor')).toHaveCount(4);
+  for (const actor of await sequence.locator('rect.actor').all()) await expect(actor).toHaveCSS('stroke', accent);
+  await expect(sequence.locator('rect.note')).toHaveCSS('fill', 'rgb(37, 42, 53)');
 
   // The viewer's own controls must work on the SVG Mermaid produces.
   const diagram = mdPane.locator('.mermaid-viewer').first();

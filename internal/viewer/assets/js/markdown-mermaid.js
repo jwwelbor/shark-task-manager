@@ -46,10 +46,17 @@ function initMermaid() {
       lineColor:          '#8a8f9e',
       secondaryColor:     '#252a35',
       tertiaryColor:      '#0d0f12',
-      // Mermaid 13's dark theme draws purple boxes unless these are set too.
-      mainBkg:            '#1e222b',
-      nodeBorder:         '#4d77ff',
-      nodeTextColor:      '#e8eaf0'
+      // Mermaid 13's dark theme has its own purple, teal and yellow for these.
+      mainBkg:               '#1e222b',
+      nodeBorder:            '#4d77ff',
+      nodeTextColor:         '#e8eaf0',
+      borderColorArray:      [], // sequence, class and ER boxes use nodeBorder
+      clusterBkg:            '#0d0f12',
+      clusterBorder:         '#8a8f9e',
+      activationBorderColor: '#4d77ff',
+      noteBkgColor:          '#252a35',
+      noteTextColor:         '#e8eaf0',
+      noteBorderColor:       '#8a8f9e'
     }
   });
   __mermaidInitialized = true;
