@@ -367,14 +367,17 @@ func TestTechDebtService_Create_ConcurrentCollisionRollsBackLoser(t *testing.T) 
 	}
 	var ready sync.WaitGroup
 	ready.Add(2)
-	start := make(chan struct{})
 	var mu sync.Mutex
 	var nextID int64
 	titlesByID := make(map[int64]string)
 	deleted := make(chan int64, 2)
 	svc := newTechDebtService(&mockTechDebtRepo{
-		generateNextKeyFn: func(context.Context) (string, error) { ready.Done(); <-start; return "TD-001", nil },
+		generateNextKeyFn: func(context.Context) (string, error) { return "TD-001", nil },
+		// Hold both inserts until each create has found the document missing.
+		// Otherwise the loser can stop before its insert and has no row to delete.
 		createFn: func(_ context.Context, td *models.TechDebt) error {
+			ready.Done()
+			ready.Wait()
 			mu.Lock()
 			nextID++
 			td.ID, titlesByID[nextID] = nextID, td.Title
@@ -393,8 +396,6 @@ func TestTechDebtService_Create_ConcurrentCollisionRollsBackLoser(t *testing.T) 
 			results <- err
 		}(pair[0], pair[1])
 	}
-	ready.Wait()
-	close(start)
 	successes := 0
 	for range 2 {
 		if err := <-results; err == nil {

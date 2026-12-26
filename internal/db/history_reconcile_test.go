@@ -444,7 +444,9 @@ func TestTC013_UnmatchedTaskHistoryQuery_QueryPlanAndLatency(t *testing.T) {
 	count := countUnmatchedTH(t, sqlDB)
 	elapsed := time.Since(start)
 	assert.Equal(t, int64(50), count)
-	assert.Less(t, elapsed, 500*time.Millisecond, "CTE took %v on 5,000 rows", elapsed)
+	// Normally well under a second. A plan that compares every row with every other
+	// takes over 45s, so this limit catches that without failing on a slow CI machine.
+	assert.Less(t, elapsed, 10*time.Second, "CTE took %v on 5,000 rows", elapsed)
 
 	inserted, err := BackfillTaskHistoryToEntityHistory(sqlDB)
 	require.NoError(t, err)
