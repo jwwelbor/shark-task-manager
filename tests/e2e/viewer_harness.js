@@ -75,6 +75,13 @@ const ADVERSARIAL_SPEC_MD = [
   '  A->>B: hello',
   '```',
   '',
+  '```mermaid',
+  'requirementDiagram',
+  '  requirement login {',
+  '    id: 1',
+  '  }',
+  '```',
+  '',
 ].join('\n');
 
 function cleanEnv(extra = {}) {

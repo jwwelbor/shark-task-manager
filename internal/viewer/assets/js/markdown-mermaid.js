@@ -65,9 +65,10 @@ function initMermaid() {
   __mermaidInitialized = true;
 }
 
-// Mermaid outlines boxes from a colour list; without it they use nodeBorder.
-// These diagram types need the list, because colour tells their parts apart.
-const COLOUR_CODED_DIAGRAMS = /^(gitGraph|mindmap|timeline|venn|pie|radar|treemap|kanban|xychart|sankey)/;
+// Mermaid outlines boxes from a colour list; without it most use nodeBorder.
+// These diagram types keep the list: colour helps tell their parts apart, and
+// json and yaml outlines are almost invisible without it.
+const COLOUR_CODED_DIAGRAMS = /^(gitGraph|mindmap|timeline|venn|pie|treemap|kanban|json|yaml)/;
 
 function mermaidRenderOptions(source) {
   if (COLOUR_CODED_DIAGRAMS.test(mermaid.detectType(source))) return undefined;
