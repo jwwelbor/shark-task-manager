@@ -37,6 +37,9 @@ function initMermaid() {
     startOnLoad: false,      // D3: SPA mode — manual render per pane
     theme: 'dark',           // REQ-F-007
     securityLevel: 'strict', // REQ-F-008, D4
+    // Settings a diagram cannot change: Mermaid's own defaults, plus the theme,
+    // because a light theme's text is unreadable on the viewer's dark page.
+    secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'theme'],
     themeVariables: {
       // Align with --bg-2 / --fg / --accent / --border (REQ-NF-006, viewer.html:12-32)
       background:         '#161920',
@@ -46,20 +49,15 @@ function initMermaid() {
       lineColor:          '#8a8f9e',
       secondaryColor:     '#252a35',
       tertiaryColor:      '#0d0f12',
-      // Mermaid 13's dark theme has its own purple, teal and yellow for these. The
-      // text colours keep labels readable when a diagram picks a light theme.
-      mainBkg:                  '#1e222b',
-      nodeBorder:               '#4d77ff',
-      nodeTextColor:            '#e8eaf0',
-      actorTextColor:           '#e8eaf0',
-      titleColor:               '#e8eaf0',
-      compositeTitleBackground: '#1e222b',
-      clusterBkg:               '#0d0f12',
-      clusterBorder:            '#8a8f9e',
-      activationBorderColor:    '#4d77ff',
-      noteBkgColor:             '#252a35',
-      noteTextColor:            '#e8eaf0',
-      noteBorderColor:          '#8a8f9e'
+      // Mermaid 13's dark theme has its own purple, teal and yellow for these.
+      mainBkg:               '#1e222b',
+      nodeBorder:            '#4d77ff',
+      clusterBkg:            '#0d0f12',
+      clusterBorder:         '#8a8f9e',
+      activationBorderColor: '#4d77ff',
+      noteBkgColor:          '#252a35',
+      noteTextColor:         '#e8eaf0',
+      noteBorderColor:       '#8a8f9e'
     }
   });
   __mermaidInitialized = true;

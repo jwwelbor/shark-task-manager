@@ -39,7 +39,7 @@ test('XSS, nested <style>, Mermaid SVG, and escaped notes stay safe under strict
   await page.locator('#ev-tab-info').click();
   const mdPane = page.locator('#spec-body');
   await expect(mdPane).toBeVisible();
-  await expect(mdPane.locator('.mermaid-viewer svg')).toHaveCount(10);
+  await expect(mdPane.locator('.mermaid-viewer svg')).toHaveCount(11);
   await expect(mdPane.locator('.mermaid-error-banner')).toHaveCount(0);
   // Mermaid 13 has no HTML sanitizer, so a hostile label must stay inert.
   await expect(mdPane.locator('.mermaid-viewer img, .mermaid-viewer image')).toHaveCount(0);
@@ -102,12 +102,14 @@ test('XSS, nested <style>, Mermaid SVG, and escaped notes stay safe under strict
     for (const box of await boxes.all()) await expect(box).toHaveCSS('stroke', accent);
   }
   await expect(mdPane.locator('.mermaid-viewer').nth(9).locator('.node .outer-path').first()).toHaveCSS('stroke', accent);
-  // Labels stay readable when a diagram picks a light theme.
-  const lightText = 'rgb(232, 234, 240)';
-  const stateBox = mdPane.locator('.mermaid-viewer').nth(7).locator('.statediagram-cluster');
-  await expect(stateBox.locator('.cluster-label')).toHaveCSS('fill', lightText);
-  await expect(stateBox.locator('rect.outer')).toHaveCSS('fill', 'rgb(30, 34, 43)');
-  await expect(mdPane.locator('.mermaid-viewer').nth(8).locator('text.actor').first()).toHaveCSS('fill', lightText);
+  // json diagrams use the page border colour, which is almost invisible, without the list.
+  await expect(mdPane.locator('.mermaid-viewer').nth(10).locator('.json-box-outline').first())
+    .not.toHaveCSS('stroke', 'rgb(42, 47, 61)');
+  // A diagram cannot switch to a light theme, which is unreadable on the dark page.
+  const branchBox = (index) => mdPane.locator('.mermaid-viewer').nth(index).locator('.branchLabelBkg').nth(1);
+  const darkFill = await branchBox(4).evaluate((el) => getComputedStyle(el).fill);
+  await expect(branchBox(7)).toHaveCSS('fill', darkFill);
+  await expect(mdPane.locator('.mermaid-viewer').nth(8).locator('text.actor').first()).toHaveCSS('fill', 'rgb(232, 234, 240)');
 
   // The viewer's own controls must work on the SVG Mermaid produces.
   const diagram = mdPane.locator('.mermaid-viewer').first();
