@@ -47,8 +47,8 @@ const (
 
 // viewerCSP is a defense-in-depth Content-Security-Policy for viewer.html.
 // script-src 'self' blocks all inline scripts and event handlers; style-src
-// retains 'unsafe-inline' solely for vendored mermaid@10.9.8 (which creates
-// un-nonced <style> elements and SVG style= attributes) and runtime data styles.
+// retains 'unsafe-inline' solely for vendored mermaid (which emits SVG style=
+// attributes) and runtime data styles.
 const viewerCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
 // Options configures StartServer behaviour.

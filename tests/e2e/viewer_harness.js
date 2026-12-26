@@ -25,6 +25,12 @@ const ADVERSARIAL_SPEC_MD = [
   '  A[Start] --> B[End]',
   '```',
   '',
+  '```mermaid',
+  'flowchart LR',
+  `  C["<img src=x onerror=window.__xss='mermaid'>"] --> D[Safe]`,
+  `  click D "javascript:window.__xss='click'"`,
+  '```',
+  '',
 ].join('\n');
 
 function cleanEnv(extra = {}) {

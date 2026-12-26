@@ -1,4 +1,4 @@
-.PHONY: help build run test test-bench test-sqld clean install dev lint lint-sqld lint-bench fmt vet test-e2e test-viewer-e2e shark install-shark check-file-length
+.PHONY: help build run test test-bench test-sqld clean install dev lint lint-sqld lint-bench fmt vet test-e2e test-viewer-e2e audit-viewer-vendor shark install-shark check-file-length
 
 # Default target
 help:
@@ -179,6 +179,10 @@ test-viewer-e2e:
 	go build -o "$$E2E_BIN_DIR/server" ./cmd/server && \
 	$(CLEAR_DB_ENV) SHARK_E2E_SHARK_BIN="$$E2E_BIN_DIR/shark" SHARK_E2E_SERVER_BIN="$$E2E_BIN_DIR/server" \
 		npx playwright test
+
+# Check JavaScript vendored into the viewer against npm security advisories (needs Node.js and network)
+audit-viewer-vendor:
+	@node scripts/audit-viewer-vendor.js
 
 # Clean build artifacts
 clean:
