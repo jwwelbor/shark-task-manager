@@ -46,11 +46,13 @@ function initMermaid() {
       lineColor:          '#8a8f9e',
       secondaryColor:     '#252a35',
       tertiaryColor:      '#0d0f12',
-      // Mermaid 13's dark theme has its own purple, teal and yellow for these.
+      // Mermaid 13's dark theme has its own purple, teal and yellow for these. The
+      // text colours keep labels readable when a diagram picks a light theme.
       mainBkg:               '#1e222b',
       nodeBorder:            '#4d77ff',
       nodeTextColor:         '#e8eaf0',
-      borderColorArray:      [], // sequence, class and ER boxes use nodeBorder
+      actorTextColor:        '#e8eaf0',
+      titleColor:            '#e8eaf0',
       clusterBkg:            '#0d0f12',
       clusterBorder:         '#8a8f9e',
       activationBorderColor: '#4d77ff',
@@ -60,6 +62,13 @@ function initMermaid() {
     }
   });
   __mermaidInitialized = true;
+}
+
+// Mermaid outlines boxes from a colour list. Without the list they use nodeBorder.
+// Git branches, mindmap nodes and timeline sections need it to stay distinct.
+function mermaidRenderOptions(source) {
+  if (!/^(flowchart|sequence|class|er$)/.test(mermaid.detectType(source))) return undefined;
+  return { config: { themeVariables: { borderColorArray: [] } } };
 }
 
 function destroyMermaidPanZoom(viewerId) {
@@ -288,7 +297,7 @@ async function renderMermaidIn(rootEl) {
 
     try {
       const id = 'mmd-' + Math.random().toString(36).slice(2, 10);
-      const { svg } = await mermaid.render(id, source);
+      const { svg } = await mermaid.render(id, source, mermaidRenderOptions(source));
       const wrapper = createMermaidViewer(id, source, svg);
       preEl.parentElement.replaceChild(wrapper, preEl);
       initMermaidPanZoom(wrapper);

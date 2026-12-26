@@ -1,6 +1,7 @@
 package viewer_test
 
 import (
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +46,7 @@ func runVendorAudit(t *testing.T, tc auditCase) (string, error) {
 	dir := t.TempDir()
 	stub := filepath.Join(t.TempDir(), "stub.js")
 	files := map[string]string{
-		filepath.Join(dir, "VENDOR.md"):  valueOr(tc.vendorMD, auditInventory),
+		filepath.Join(dir, "VENDOR.md"):  cmp.Or(tc.vendorMD, auditInventory),
 		filepath.Join(dir, "lib.min.js"): tc.source,
 		stub:                             auditFetchStub,
 	}
@@ -57,25 +58,20 @@ func runVendorAudit(t *testing.T, tc auditCase) (string, error) {
 	}
 
 	script := filepath.Join("..", "..", "scripts", "audit-viewer-vendor.js")
+	_, err = os.ReadFile(script) // makes Go's test cache notice changes to the script
+	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), nodePath, "--require", stub, script, dir)
-	cmd.Env = append(os.Environ(), "STUB_STATUS="+valueOr(tc.status, "200"), "STUB_BODY="+valueOr(tc.body, "{}"))
+	cmd.Env = append(os.Environ(), "STUB_STATUS="+cmp.Or(tc.status, "200"), "STUB_BODY="+cmp.Or(tc.body, "{}"))
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
-func valueOr(value, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
 func TestVendorAudit_PassesOnlyAfterCheckingEveryRow(t *testing.T) {
-	inventory := strings.Replace(auditInventory, "`4.5.6`", "`4.5.6-rc.1`", 1)
+	inventory := strings.Replace(auditInventory, "`4.5.6`", "`4.5.6-rc.1`", 1) + "| `lib.min.js` | `lib` | `1.0.0` |\n"
 	out, err := runVendorAudit(t, auditCase{vendorMD: inventory})
 
 	require.NoError(t, err, out)
-	assert.Contains(t, out, `REQUEST {"lib":["1.2.3"],"nested":["4.5.6-rc.1"]}`, "every listed package must be sent to npm, prereleases included")
+	assert.Contains(t, out, `REQUEST {"lib":["1.2.3","1.0.0"],"nested":["4.5.6-rc.1"]}`, "every listed version must be sent to npm")
 	assert.Contains(t, out, "No known vulnerabilities in 2 vendored packages.")
 }
 
@@ -89,9 +85,11 @@ func TestVendorAudit_FailsClosed(t *testing.T) {
 		{name: "version without backticks", vendorMD: row("`4.5.6`", "4.5.6"), want: "cannot read this VENDOR.md row"},
 		{name: "file name typo", vendorMD: row("`lib.min.js` | `nested`", "`lib.min` | `nested`"), want: "cannot read this VENDOR.md row"},
 		{name: "indented row", vendorMD: row("| `lib.min.js` | `nested` | `4.5.6`", "  | `lib.min.js` | `nested` | 4.5.6"), want: "cannot read this VENDOR.md row"},
+		{name: "row without a leading pipe", vendorMD: row("| `lib.min.js` | `nested`", "`lib.min.js` | `nested`"), want: "cannot read this VENDOR.md row"},
 		{name: "empty inventory", vendorMD: "# Nothing listed\n", want: "no packages found in VENDOR.md"},
 		{name: "file without a row", extraJS: "other.min.js", want: "other.min.js has no row in VENDOR.md", requests: 1},
 		{name: "unlisted DOMPurify", source: "/*! @license DOMPurify 3.4.2 */", want: "contains DOMPurify 3.4.2, which VENDOR.md does not list", requests: 1},
+		{name: "DOMPurify version differs from the listed one", vendorMD: auditInventory + "| `lib.min.js` | `dompurify` | `3.5.2` |\n", source: "/*! @license DOMPurify 3.4.2 */", want: "contains DOMPurify 3.4.2, which VENDOR.md does not list", requests: 1},
 		{name: "unlisted KaTeX", source: `"KaTeX parse error: "`, want: "contains KaTeX, which VENDOR.md does not list", requests: 1},
 		{name: "npm error on every attempt", status: "503", want: "npm advisory API returned HTTP 503", requests: 3},
 		{name: "network down on every attempt", status: "offline", want: "network down", requests: 3},

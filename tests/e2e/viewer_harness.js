@@ -37,6 +37,20 @@ const ADVERSARIAL_SPEC_MD = [
   '  Note over A,B: note',
   '```',
   '',
+  '```mermaid',
+  'flowchart LR',
+  '  subgraph G[Group]',
+  '    E --> F',
+  '  end',
+  '```',
+  '',
+  '```mermaid',
+  'gitGraph',
+  '  commit',
+  '  branch dev',
+  '  commit',
+  '```',
+  '',
 ].join('\n');
 
 function cleanEnv(extra = {}) {

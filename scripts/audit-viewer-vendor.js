@@ -11,12 +11,12 @@ const ADVISORY_URL = 'https://registry.npmjs.org/-/npm/v1/security/advisories/bu
 const ATTEMPTS = 3;
 // `| `file.js` | `package` | `1.2.3` |` rows, in both tables of VENDOR.md.
 const ROW = /^\|\s*`([^`]+\.js)`\s*\|\s*`([^`]+)`\s*\|\s*`(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)`\s*\|/;
-const HEADER = /^\|\s*(File\s*\||-)/;
+const HEADER = /^\|\s*(File\s*\||:?-)/;
 
-// Every table row must be readable: a skipped row is a package nobody checks.
+// Every line with a `|` must be readable: a skipped row is a package nobody checks.
 function readInventory(dir) {
   const lines = fs.readFileSync(path.join(dir, 'VENDOR.md'), 'utf8').split('\n').map((line) => line.trim());
-  return lines.filter((line) => line.startsWith('|') && !HEADER.test(line)).map((line) => {
+  return lines.filter((line) => line.includes('|') && !HEADER.test(line)).map((line) => {
     const match = line.match(ROW);
     if (!match) throw new Error(`cannot read this VENDOR.md row: ${line}`);
     const [, file, pkg, version] = match;
