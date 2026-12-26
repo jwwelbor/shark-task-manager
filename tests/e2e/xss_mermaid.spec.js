@@ -39,7 +39,7 @@ test('XSS, nested <style>, Mermaid SVG, and escaped notes stay safe under strict
   await page.locator('#ev-tab-info').click();
   const mdPane = page.locator('#spec-body');
   await expect(mdPane).toBeVisible();
-  await expect(mdPane.locator('.mermaid-viewer svg')).toHaveCount(5);
+  await expect(mdPane.locator('.mermaid-viewer svg')).toHaveCount(9);
   await expect(mdPane.locator('.mermaid-error-banner')).toHaveCount(0);
   // Mermaid 13 has no HTML sanitizer, so a hostile label must stay inert.
   await expect(mdPane.locator('.mermaid-viewer img, .mermaid-viewer image')).toHaveCount(0);
@@ -94,6 +94,19 @@ test('XSS, nested <style>, Mermaid SVG, and escaped notes stay safe under strict
   const commits = mdPane.locator('.mermaid-viewer').nth(4).locator('circle');
   const commitFills = await commits.evaluateAll((els) => els.map((el) => getComputedStyle(el).fill));
   expect(new Set(commitFills).size).toBeGreaterThan(1);
+
+  // Class and ER boxes share one outline colour.
+  for (const index of [5, 6]) {
+    const boxes = mdPane.locator('.mermaid-viewer').nth(index).locator('.node .outer-path');
+    await expect(boxes).toHaveCount(2);
+    for (const box of await boxes.all()) await expect(box).toHaveCSS('stroke', accent);
+  }
+  // Labels stay readable when a diagram picks a light theme.
+  const lightText = 'rgb(232, 234, 240)';
+  const stateBox = mdPane.locator('.mermaid-viewer').nth(7).locator('.statediagram-cluster');
+  await expect(stateBox.locator('.cluster-label')).toHaveCSS('fill', lightText);
+  await expect(stateBox.locator('rect.outer')).toHaveCSS('fill', 'rgb(30, 34, 43)');
+  await expect(mdPane.locator('.mermaid-viewer').nth(8).locator('text.actor').first()).toHaveCSS('fill', lightText);
 
   // The viewer's own controls must work on the SVG Mermaid produces.
   const diagram = mdPane.locator('.mermaid-viewer').first();

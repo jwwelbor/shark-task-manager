@@ -48,26 +48,29 @@ function initMermaid() {
       tertiaryColor:      '#0d0f12',
       // Mermaid 13's dark theme has its own purple, teal and yellow for these. The
       // text colours keep labels readable when a diagram picks a light theme.
-      mainBkg:               '#1e222b',
-      nodeBorder:            '#4d77ff',
-      nodeTextColor:         '#e8eaf0',
-      actorTextColor:        '#e8eaf0',
-      titleColor:            '#e8eaf0',
-      clusterBkg:            '#0d0f12',
-      clusterBorder:         '#8a8f9e',
-      activationBorderColor: '#4d77ff',
-      noteBkgColor:          '#252a35',
-      noteTextColor:         '#e8eaf0',
-      noteBorderColor:       '#8a8f9e'
+      mainBkg:                  '#1e222b',
+      nodeBorder:               '#4d77ff',
+      nodeTextColor:            '#e8eaf0',
+      actorTextColor:           '#e8eaf0',
+      titleColor:               '#e8eaf0',
+      compositeTitleBackground: '#1e222b',
+      clusterBkg:               '#0d0f12',
+      clusterBorder:            '#8a8f9e',
+      activationBorderColor:    '#4d77ff',
+      noteBkgColor:             '#252a35',
+      noteTextColor:            '#e8eaf0',
+      noteBorderColor:          '#8a8f9e'
     }
   });
   __mermaidInitialized = true;
 }
 
-// Mermaid outlines boxes from a colour list. Without the list they use nodeBorder.
-// Git branches, mindmap nodes and timeline sections need it to stay distinct.
+// Mermaid outlines boxes from a colour list; without it they use nodeBorder.
+// These diagram types need the list, because colour tells their parts apart.
+const COLOUR_CODED_DIAGRAMS = /^(gitGraph|mindmap|timeline|venn|pie|radar|treemap|kanban|xychart|sankey)/;
+
 function mermaidRenderOptions(source) {
-  if (!/^(flowchart|sequence|class|er$)/.test(mermaid.detectType(source))) return undefined;
+  if (COLOUR_CODED_DIAGRAMS.test(mermaid.detectType(source))) return undefined;
   return { config: { themeVariables: { borderColorArray: [] } } };
 }
 
