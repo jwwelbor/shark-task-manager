@@ -23,10 +23,11 @@ Mermaid 13 contains code copied from these packages, listed in the notices at th
 | `mermaid.min.js` | `d3-hierarchy` | `3.1.2` |
 | `mermaid.min.js` | `d3-format` | `3.1.2` |
 | `mermaid.min.js` | `fmin` | `0.0.4` |
+| `mermaid.min.js` | `@upsetjs/venn.js` | `2.0.0` |
 
-The notices give no npm version for `@braintree/sanitize-url`, `zenuml-core` or `mermaid-ascii`, and `venn.js` 2.0.0 comes from a GitHub fork, so the audit does not cover those four.
+The notices give no version for `@braintree/sanitize-url`, `zenuml-core` or `mermaid-ascii`, so the audit does not cover those three.
 
-Mermaid 13 has no HTML sanitizer: it draws labels as SVG text and escapes them. `tests/e2e/xss_mermaid.spec.js` checks this with hostile labels.
+Mermaid 13 has no HTML sanitizer: it draws labels as SVG text and escapes them. `tests/e2e/xss_mermaid.spec.js` checks this with hostile labels. Math (`$$...$$`) and HTML such as `<span style=...>`, which Mermaid 10 rendered in labels, now appear as plain text.
 
 ## Updating a Vendored Asset
 
