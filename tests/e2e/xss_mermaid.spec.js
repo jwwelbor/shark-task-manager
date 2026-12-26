@@ -105,7 +105,16 @@ test('XSS, nested <style>, Mermaid SVG, and escaped notes stay safe under strict
   // json diagrams use the page border colour, which is almost invisible, without the list.
   await expect(mdPane.locator('.mermaid-viewer').nth(10).locator('.json-box-outline').first())
     .not.toHaveCSS('stroke', 'rgb(42, 47, 61)');
-  // A diagram cannot switch to a light theme, which is unreadable on the dark page.
+  // The other types that rely on the list must keep it too.
+  const needList = ['yaml\na: 1', 'mindmap\n  root', 'timeline\n  2026 : a', 'kanban\n  todo[Todo]',
+    'pie\n  "A": 1', 'treemap-beta\n"A": 1', 'venn-beta\n  set A'];
+  const missingList = await page.evaluate(async (sources) => {
+    const { mermaidRenderOptions } = await import('/assets/js/markdown-mermaid.js');
+    return sources.filter((source) => mermaidRenderOptions(source));
+  }, needList);
+  expect(missingList).toEqual([]);
+  // A diagram cannot switch to a light theme, which is unreadable on the dark page,
+  // and its own dark text colour does not reach the dark actor boxes.
   const branchBox = (index) => mdPane.locator('.mermaid-viewer').nth(index).locator('.branchLabelBkg').nth(1);
   const darkFill = await branchBox(4).evaluate((el) => getComputedStyle(el).fill);
   await expect(branchBox(7)).toHaveCSS('fill', darkFill);

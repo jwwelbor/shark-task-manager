@@ -70,7 +70,7 @@ const ADVERSARIAL_SPEC_MD = [
   '```',
   '',
   '```mermaid',
-  '%%{init: {"theme": "forest"}}%%',
+  '%%{init: {"theme": "forest", "themeVariables": {"primaryTextColor": "#000000"}}}%%',
   'sequenceDiagram',
   '  A->>B: hello',
   '```',

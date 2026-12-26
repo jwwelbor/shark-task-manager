@@ -37,8 +37,8 @@ function initMermaid() {
     startOnLoad: false,      // D3: SPA mode — manual render per pane
     theme: 'dark',           // REQ-F-007
     securityLevel: 'strict', // REQ-F-008, D4
-    // Settings a diagram cannot change: Mermaid's own defaults, plus the theme,
-    // because a light theme's text is unreadable on the viewer's dark page.
+    // Settings a diagram cannot change. The theme is ours: a light theme's text is
+    // unreadable on the viewer's dark page. The rest repeat Mermaid's main defaults.
     secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'theme'],
     themeVariables: {
       // Align with --bg-2 / --fg / --accent / --border (REQ-NF-006, viewer.html:12-32)
@@ -52,6 +52,7 @@ function initMermaid() {
       // Mermaid 13's dark theme has its own purple, teal and yellow for these.
       mainBkg:               '#1e222b',
       nodeBorder:            '#4d77ff',
+      actorTextColor:        '#e8eaf0', // else a diagram's dark text colour lands on our dark box
       clusterBkg:            '#0d0f12',
       clusterBorder:         '#8a8f9e',
       activationBorderColor: '#4d77ff',
@@ -368,4 +369,4 @@ function renderMarkdownFromString(rawContent, paneEl) {
   }
 }
 
-export { __mermaidInitialized, activeMermaidOverlayId, closeMermaidOverlay, createMermaidViewer, destroyMermaidPanZoom, initMermaid, initMermaidPanZoom, mermaidPanZoomRegistry, mermaidViewerRegistry, openMermaidOverlay, renderMarkdownFromString, renderMermaidIn, resetMermaidZoom, resizeMermaidObserver, scheduleMermaidZoomStateSync, setMermaidPanZoomControlsEnabled, syncMermaidZoomState, toggleMermaidCollapse, wireMermaidViewerControls };
+export { __mermaidInitialized, activeMermaidOverlayId, closeMermaidOverlay, createMermaidViewer, destroyMermaidPanZoom, initMermaid, initMermaidPanZoom, mermaidPanZoomRegistry, mermaidRenderOptions, mermaidViewerRegistry, openMermaidOverlay, renderMarkdownFromString, renderMermaidIn, resetMermaidZoom, resizeMermaidObserver, scheduleMermaidZoomStateSync, setMermaidPanZoomControlsEnabled, syncMermaidZoomState, toggleMermaidCollapse, wireMermaidViewerControls };
