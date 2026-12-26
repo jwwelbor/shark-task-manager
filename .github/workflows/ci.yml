@@ -194,6 +194,24 @@ jobs:
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
+  # Known vulnerabilities in JavaScript copied into the viewer, which npm audit cannot see
+  viewer-vendor-audit:
+    name: Viewer Vendor Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Audit vendored viewer JavaScript
+        run: make audit-viewer-vendor
+
   # Headless Chromium E2E regression gate for the embedded web viewer (E45-F02)
   e2e-viewer:
     name: Viewer E2E
@@ -228,7 +246,7 @@ jobs:
   # Summary job that requires all other jobs to pass
   ci-success:
     name: CI Passed
-    needs: [test, build, lint, govulncheck, e2e-viewer]
+    needs: [test, build, lint, govulncheck, viewer-vendor-audit, e2e-viewer]
     runs-on: ubuntu-latest
     if: always()
 
@@ -239,6 +257,7 @@ jobs:
              [ "${{ needs.build.result }}" != "success" ] || \
              [ "${{ needs.lint.result }}" != "success" ] || \
              [ "${{ needs.govulncheck.result }}" != "success" ] || \
+             [ "${{ needs.viewer-vendor-audit.result }}" != "success" ] || \
              [ "${{ needs.e2e-viewer.result }}" != "success" ]; then
             echo "❌ CI Failed"
             exit 1

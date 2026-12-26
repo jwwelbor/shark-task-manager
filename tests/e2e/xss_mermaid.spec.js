@@ -13,7 +13,7 @@ test.afterAll(async () => {
   if (fixture) await fixture.stop();
 });
 
-test('XSS, nested <style>, Mermaid 10.9.8 SVG, and escaped notes stay safe under strict CSP', async ({ page }) => {
+test('XSS, nested <style>, Mermaid SVG, and escaped notes stay safe under strict CSP', async ({ page }) => {
   const guards = await attachPageGuards(page, fixture.baseURL);
 
   const rootResp = await page.goto(`${fixture.baseURL}/`, { waitUntil: 'networkidle' });
@@ -35,11 +35,14 @@ test('XSS, nested <style>, Mermaid 10.9.8 SVG, and escaped notes stay safe under
   await expect(page.locator('meta[http-equiv="refresh"]')).toHaveCount(0);
   expect(page.url().startsWith(fixture.baseURL)).toBe(true);
 
-  // Switch to Spec tab and inspect sanitized Markdown + Mermaid 10.9.8 SVG.
+  // Switch to Spec tab and inspect sanitized Markdown + Mermaid SVG.
   await page.locator('#ev-tab-info').click();
   const mdPane = page.locator('#spec-body');
   await expect(mdPane).toBeVisible();
-  await expect(mdPane.locator('.mermaid-viewer svg')).toBeVisible();
+  await expect(mdPane.locator('.mermaid-viewer svg')).toHaveCount(2);
+  await expect(mdPane.locator('.mermaid-error-banner')).toHaveCount(0);
+  // Mermaid 13 has no HTML sanitizer, so a hostile label must stay inert.
+  await expect(mdPane.locator('.mermaid-viewer img, .mermaid-viewer image')).toHaveCount(0);
 
   const probe = await page.evaluate(() => {
     const md = document.querySelector('#spec-body');
@@ -74,6 +77,21 @@ test('XSS, nested <style>, Mermaid 10.9.8 SVG, and escaped notes stay safe under
   expect(probe.anchors[0].text).toBe('evil');
   expect(probe.anchors[0].href || '').not.toMatch(/^\s*javascript:/i);
   expect(probe.jsLinks).toBe(0);
+
+  // The viewer's own controls must work on the SVG Mermaid produces.
+  const diagram = mdPane.locator('.mermaid-viewer').first();
+  await expect(diagram).toHaveAttribute('data-pan-zoom-ready', 'true');
+  const zoom = async (el) => Number(await el.getAttribute('data-zoom'));
+  const fitted = await zoom(diagram);
+  expect(fitted).toBeGreaterThan(0);
+  await diagram.locator('.mermaid-zoom-in').click();
+  await expect.poll(() => zoom(diagram)).toBeGreaterThan(fitted);
+  await diagram.locator('.mermaid-reset').click();
+  await expect.poll(() => zoom(diagram)).toBeCloseTo(fitted, 3);
+  await diagram.locator('.mermaid-maximize').click();
+  await expect(page.locator('.mermaid-overlay svg')).toBeVisible();
+  await page.locator('.mermaid-overlay-close').click();
+  await expect(page.locator('.mermaid-overlay')).toHaveCount(0);
 
   await guards.assertClean();
 });

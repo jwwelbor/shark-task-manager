@@ -45,7 +45,11 @@ function initMermaid() {
       primaryBorderColor: '#2a2f3d',
       lineColor:          '#8a8f9e',
       secondaryColor:     '#252a35',
-      tertiaryColor:      '#0d0f12'
+      tertiaryColor:      '#0d0f12',
+      // Mermaid 13's dark theme draws purple boxes unless these are set too.
+      mainBkg:            '#1e222b',
+      nodeBorder:         '#4d77ff',
+      nodeTextColor:      '#e8eaf0'
     }
   });
   __mermaidInitialized = true;
