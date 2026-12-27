@@ -120,29 +120,34 @@ credentials, tokens, or unrestricted transcripts into the record.
 
 ## Sprint authority
 
-A sprint is started or closed by the owner, or by the coordinator on a council
-ruling that **names that sprint**. A general ruling on direction or priority
-isn't enough, and neither is a finished backlog.
+A sprint is started, closed, or has named items added by the owner, or by the
+coordinator on a council ruling that **names that sprint**. A general ruling on
+direction or priority isn't enough, and neither is a finished backlog.
 
+- **Add:** the ruling names the sprint and the specific items to add. On a
+  sprint that is not in `planning`, confirm with the user unless the ruling
+  names its current status.
 - **Start:** the ruling states the sprint's goal and its scope.
 - **Close:** the ruling says what happens to unfinished items, and an accepted
   sprint goal review exists. The product-manager seat reviews the goal against
   a demonstrated result, before and after. Nobody who built the work accepts
   it. If the goal wasn't met, reject the review; the sprint stays open.
 - The ruling stands in for the owner's confirmation in the sprint workflows,
-  to start a planning sprint or to close an active one, and only through the
-  commands below. Without a ruling, those workflows ask the owner
-  as before.
+  to add named items, to start a planning sprint, or to close an active one,
+  and only through the commands below. Without a ruling, those workflows ask
+  the owner as before.
 - A ruling never archives a sprint, and never releases `pass` from the
   `closing` step. That step still needs the user's explicit confirmation and a
   confirmed retro (`prompts/sprint/closing.md`, `skills/sprint-analytics`).
 - Closing a sprint isn't a public release and doesn't spend money. Either one
   is tested against `context/client-escalation.md` on its own.
 
-The commands are the ones `skills/sprint-execution/workflows/run-sprint.md`
+The commands are the ones `skills/sprint-planning/workflows/plan-sprint.md`
+uses for adding items and `skills/sprint-execution/workflows/run-sprint.md`
 uses in Step 4:
 
 ```sh
+shark sprint add <S###> <KEY> --json
 shark sprint start <S###> --json
 shark sprint goal-review <S###> --goal=... --before=... --after=... \
   --reviewer=product-manager --outcome=accepted --json

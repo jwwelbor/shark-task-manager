@@ -45,9 +45,9 @@ at least every ten minutes while waiting.
 Outside an active sprint, first run the non-mutating, all-inclusive direct-child
 precheck `/shark-rider query: list <root> --all --json`. Call `shark plan <root> --json` only
 when that precheck shows at least one non-terminal direct child. This precheck
-is mandatory before initial selection and every refill: when every child is
-terminal, `shark plan` auto-advances its parent and is not safe as an
-inspection call. Treat its `select_task` or `parallel_candidates` response as
+is mandatory before initial selection and every refill: `shark plan <key>`
+only previews parent completion and never writes, so inspect child status
+with the precheck instead of inferring completion from `shark plan`. Treat its `select_task` or `parallel_candidates` response as
 selection, not dispatch. For each selected delivery key that is not already in
 flight and is eligible under the resolved topology, assign exactly one teammate
 to run the canonical keyed Rider loop. The coordinator does not claim a
@@ -126,7 +126,7 @@ idle workflow role. Do not use free selection or repeated `sprint next` calls
 to construct a wave. Assign task, bug, change-card, and tech-debt keys
 directly. Before expanding a selected feature or epic, run its all-inclusive
 non-terminal direct-child precheck; call `shark plan <key>` only when that
-precheck passes, never to inspect an already-terminal parent.
+precheck passes, because `shark plan <key>` only previews parent completion and never writes.
 
 Sprint planning and retro are council ceremonies documented in `council.md`.
 Start or close a sprint only as `council.md` "Sprint authority" allows.

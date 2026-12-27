@@ -39,9 +39,11 @@ the sprint does ("Sprint authority" in
    - If its status is `planning` and a council ruling in force names its start
      ("Sprint authority" in `skills/shark-attack/workflows/council.md`), cite
      the ruling, start it with `shark sprint start {SPRINT_KEY} --json`, and
-     read it again. If the start fails, print the error and stop. Otherwise report `Sprint {SPRINT_KEY} is planning. It
-     needs the owner or a council ruling to start it; no team run was started.`
-     and stop.
+     read it again. If the start fails, print the error and stop. Otherwise
+     continue with the re-read sprint status.
+   - If its status is `planning` and no council ruling in force names its start,
+     report `Sprint {SPRINT_KEY} is planning. It needs the owner or a council
+     ruling to start it; no team run was started.` and stop.
    - If its status is terminal, closing, on hold, or otherwise outside the
      execution phase, report `Sprint {SPRINT_KEY} is not active (status:
      {STATUS}); no team run was started.` and stop.

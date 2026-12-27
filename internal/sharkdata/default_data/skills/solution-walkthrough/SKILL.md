@@ -62,7 +62,8 @@ project's documentation as the evidence base.
    --evidence-pointer=<durable-record-path>`. Release the claim afterward. A Question whose
    `current_responder` is `client` is never answered in the walk: hand it to
    `skills/shark-attack/context/client-escalation.md` ("The client's answer"),
-   which also writes the `direction.md` row and aligns the plan. If
+   which also writes the `direction.md` row and aligns the plan. That hand-off
+   ends the walk for that Question and runs outside the walk's boundaries. If
    the operator cannot verify that it is the responder, hand off the durable
    decision and Question; never infer or impersonate a responder. Do not resolve, withdraw, supersede, or
    otherwise close a Question as part of the walk.

@@ -17,15 +17,38 @@ mutation and every file written here. A seat only reads and advises.
 
 Read `docs/product/direction.md`.
 
-- If a Question that asks this is open and its current responder is `client`,
-  the council never answers, replaces or supersedes it. Report that the matter
-  waits for the client, name the Question, and stop. Launch no seats and write
-  nothing. A provisional ruling in force doesn't change this.
-- If a standing ruling covers the question and its "Reopens when" condition
-  isn't met, answer from it, name its ID, and stop. Launch no seats. If an
-  open Question asked this and its current responder is `council`, record the
-  answer on it as step 8 describes. If its responder is a role, leave it to
-  `workflows/route-question.md`.
+- If an open Question asking this matter has current responder `client` (call it
+  `<client-Q>`), apply the first matching branch below:
+  1. If a provisional ruling in force covers the matter and the new work stays
+     within provisional scope (easy to undo, no unapproved spend, not
+     overturning a ruling marked `client`): deliver it, cite `<client-Q>`, add
+     the work to the provisional row in `docs/product/direction.md`, answer any
+     open `council` Question per step 8 ordering (on `<council-Q>` only), and
+     stop.
+  2. If an unanswered `council` Question sits beside `<client-Q>` from an
+     interrupted escalation: finish the remaining steps on `<council-Q>` only.
+     If a new waiting item `B` also arrived, ensure `<client-Q>` is marked
+     `--blocking` (if needed), linked to every waiting item (previous and `B`),
+     and verified with `blocking-for` before calling `shark question supersede`
+     on `<council-Q>`.
+  3. If `<client-Q>` is already `--blocking` and a new waiting item cannot
+     safely continue: run
+     `shark link <client-Q> <entity-key> --type=question_blocks` (link the
+     actual waiting item, not its parent), verify with
+     `shark question blocking-for <entity-key> --json`, release any active
+     claim with a bounded handoff (`workflows/resume.md`), report, and stop.
+  4. If `<client-Q>` is non-blocking (`open` or `answering`), no provisional
+     ruling covers the matter, the new waiting item cannot safely continue, and
+     no client write is running concurrently: check that no unintended
+     pre-existing `question_blocks` edges would be activated, run
+     `shark question update <client-Q> --blocking`, then run
+     `shark link <client-Q> <entity-key> --type=question_blocks`, verify with
+     `shark question blocking-for <entity-key> --json`, release any active
+     claim with a bounded handoff (`workflows/resume.md`), report, and stop.
+
+  In all four cases: never answer, replace or supersede `<client-Q>`, and launch
+  no seats.
+- If a standing ruling covers the question and its "Reopens when" condition isn't met, answer from it, name its ID, and stop. Launch no seats. If an open Question asked this and its current responder is `council`, record the answer on it as step 8 describes. If its responder is a role, leave it to `workflows/route-question.md`.
 - If the condition is met, or there is new evidence the ruling didn't have,
   continue and say which ruling is being reopened.
 - Only the client overturns a ruling marked `client`. New evidence against one
@@ -41,7 +64,8 @@ Search existing Questions for the same decision first
 (`skills/question-management/SKILL.md`, and `shark question open-by-responder
 client --json` for the client's). Reuse a match that is still `draft`. Reuse
 one already configured for `council`. One whose current responder is `client`
-is never reused, replaced or superseded: stop as step 1 says. One configured
+is never reused, replaced or superseded (except linking or marking `--blocking`
+as step 1 describes): stop as step 1 says. One configured
 for a role can't be reconfigured: open a new one, and supersede the old one
 after the new one is linked.
 

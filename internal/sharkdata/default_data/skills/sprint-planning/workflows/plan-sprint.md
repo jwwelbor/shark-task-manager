@@ -56,7 +56,12 @@ Parse the JSON response:
 
 ## Step 1.5: Tech-Debt Landmine Cross-Check
 
-Before proposing any backlog assignments, check whether open tech-debt
+Before proposing any backlog assignments, read `docs/product/direction.md`
+first. If a ruling in force names a tech-debt item for this sprint (under
+"Sprint authority" in `skills/shark-attack/workflows/council.md`), cite the
+ruling ID, add it with `shark sprint add {S###} {TD-KEY} --at 1 --json` (unless
+already assigned), record the decision note on both entities, and skip the
+per-item prompt for that item. Then check whether open tech-debt
 contains a **landmine** under this sprint's scope — a defect *in the code
 path the sprint is about to build or extend*, as opposed to debt that is
 merely topically adjacent. This is a Rider-side judgment call (relevance
@@ -99,8 +104,9 @@ reliably keep pace with intake.
    ```
    Silence here must mean "checked, clean" — never skip this line.
 
-This step never blocks planning and never assigns anything without the
-per-item confirmation above, in both interactive and auto mode.
+This step never blocks planning and, outside items a council ruling already
+names for this sprint, never assigns anything without the per-item confirmation
+above, in both interactive and auto mode.
 
 ---
 
@@ -179,7 +185,7 @@ about the rest.
 
 2. Greedy fill algorithm:
    - Sort backlog by: `priority` descending, then `size` ascending (smaller entities that fit first).
-   - For each agent type, maintain a running allocated total starting at 0.
+   - For each agent type, maintain a running allocated total starting with any items already added under a ruling in this session.
    - Iterate through the sorted backlog:
      - If `entity.size == 0` (unsized): mark as SKIPPED with reason "unsized — excluded from capacity calculation". Do not increment allocated.
      - Else if `capacity_by_agent[entity.agent_type] - allocated[entity.agent_type] >= entity.size`:
@@ -187,7 +193,7 @@ about the rest.
        - Increment `allocated[entity.agent_type]` by `entity.size`.
      - Else: mark entity as SKIPPED (over capacity for that agent type).
    - If `entity.agent_type` is unknown or capacity data absent: mark as SKIPPED with a note.
-   - Respect `--max-add=N` limit: stop selecting once N entities are marked SELECTED.
+   - Respect `--max-add=N` limit: count those already-added ruled items against `--max-add=N`, and stop selecting once N total entities have been added or marked SELECTED.
 
 3. Display the proposed plan:
    ```
@@ -207,7 +213,7 @@ about the rest.
    ```
 
 4. **ONE confirmation gate**: wait for user response.
-   - **no** → exit without calling any `shark sprint add`. Report: "Plan cancelled. Sprint {S###} unchanged."
+   - **no** → exit without calling any further `shark sprint add`. If no ruled items were added, report: "Plan cancelled. Sprint {S###} unchanged." Otherwise, if ruled items were already added in Step 1.5 or Step 3, report: "Plan cancelled. Proposed additions skipped; ruled items already added: {KEYS}."
    - **yes** → for each SELECTED entity (in sort order):
      ```bash
      shark sprint add {S###} {KEY} --json

@@ -136,9 +136,9 @@ the lease and every transition; the child never claims/advances/releases. See
 
 | Verb | Recipe |
 |------|--------|
-| `/shark-rider run-sprint S###` | Retrieve `shark skill get sprint-execution`; `shark plan S###` → `/shark-rider run` per entity; gate close on user confirmation or a council ruling that names the sprint → `verbs/run-sprint.md` |
+| `/shark-rider run-sprint S###` | Retrieve `shark skill get sprint-execution`; `shark plan S###` → `/shark-rider run` per entity; gate close per `shark-attack`'s `workflows/council.md` "Sprint authority" → `verbs/run-sprint.md` |
 | `/shark-rider run-agent-team <epic\|feature>` | Confirm host topology prerequisites, then delegate to the canonical Shark Attack topology adapter → `verbs/run-agent-team.md` |
-| `/shark-rider run-sprint-team S###` | Thin alias for `/shark-rider run-agent-team --sprint S###`; closing takes the owner or a council ruling that names the sprint → `verbs/run-sprint-team.md` |
+| `/shark-rider run-sprint-team S###` | Thin alias for `/shark-rider run-agent-team --sprint S###`; start and close follow `shark-attack`'s `workflows/council.md` "Sprint authority" → `verbs/run-sprint-team.md` |
 
 ### Mode 3 — Local AI recipes (verb / sub-skill + CLI around it)
 

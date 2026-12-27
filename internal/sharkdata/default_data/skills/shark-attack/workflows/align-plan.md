@@ -54,7 +54,7 @@ differently:
   because a Question holds it.
 - A draft epic or feature has no `on_hold` transition. Order unstarted draft
   work behind earlier work with `follows` links (epics) or `--order`
-  (features, tasks). Use `shark status set <key> on_hold --reason="<ruling ID>: ..."`
+  (features, tasks). Use `shark status set <key> on_hold --reason='<ruling ID>: ...'`
   only for in-flight items whose current step allows `on_hold`.
 - Create missing work as a draft with the ruling ID. Don't specify it here.
 

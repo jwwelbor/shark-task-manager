@@ -66,17 +66,30 @@ func TestCouncil_MaterialQuestionEndsInARuling(t *testing.T) {
 func TestCouncil_ClientQuestionIsNeverAnsweredOrReplacedByTheCouncil(t *testing.T) {
 	deliberate := readCouncilFile(t, "workflows", "deliberate.md")
 	earlier := flat(section(t, deliberate, "## 1. Look for an earlier ruling"))
-	assertContainsAll(t, earlier, "step 1", []string{
-		"its current responder is `client`, the council never answers, replaces or supersedes it",
-		"Report that the matter waits for the client, name the Question, and stop",
-		"A provisional ruling in force doesn't change this",
-		"open Question asked this and its current responder is `council`, record the answer on it",
-	})
+	assertInOrder(t, earlier,
+		"a provisional ruling in force covers the matter and the new work stays within provisional scope",
+		"add the work to the provisional row in `docs/product/direction.md`",
+		"an unanswered `council` Question sits beside `<client-Q>`",
+		"verified with `blocking-for` before calling `shark question supersede` on `<council-Q>`",
+		"`<client-Q>` is already `--blocking` and a new waiting item cannot safely continue",
+		"shark link <client-Q> <entity-key> --type=question_blocks",
+		"`<client-Q>` is non-blocking (`open` or `answering`), no provisional ruling covers the matter",
+		"no unintended pre-existing `question_blocks` edges would be activated",
+		"shark question update <client-Q> --blocking",
+		"never answer, replace or supersede `<client-Q>`, and launch no seats",
+	)
 	open := flat(section(t, deliberate, "## 2. Open the Question"))
 	assertContainsAll(t, open, "step 2", []string{
-		"One whose current responder is `client` is never reused, replaced or superseded: stop as step 1 says",
+		"One whose current responder is `client` is never reused, replaced or superseded (except linking or marking `--blocking` as step 1 describes): stop as step 1 says",
 	})
-	assertInOrder(t, deliberate, "its current responder is `client`", "Launch no seats and write", "## 2. Open the Question")
+	assertInOrder(t, deliberate, "has current responder `client`", "never answer, replace or supersede `<client-Q>`", "## 2. Open the Question")
+
+	clientAnswer := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "## The client's answer"))
+	assertContainsAll(t, clientAnswer, "leftover council cleanup", []string{
+		"blocking-for",
+		"shark question open-by-responder council --json",
+		"--resolution-owner=tech-director --superseded-by=<client-Q>",
+	})
 }
 
 // Archiving ends a sprint for good, so a council ruling may start or close an
@@ -95,8 +108,13 @@ func TestCouncil_RulingNeverStandsInForTheUserAtArchive(t *testing.T) {
 }
 
 func TestCouncil_EarlierRulingIsCheckedBeforeSeatsAreLaunched(t *testing.T) {
-	assertInOrder(t, readCouncilFile(t, "workflows", "deliberate.md"),
-		"## 1. Look for an earlier ruling", "`docs/product/direction.md`", "Launch no seats",
+	deliberate := readCouncilFile(t, "workflows", "deliberate.md")
+	earlier := flat(section(t, deliberate, "## 1. Look for an earlier ruling"))
+	assertContainsAll(t, earlier, "standing-ruling bullet", []string{
+		"If a standing ruling covers the question and its \"Reopens when\" condition isn't met, answer from it, name its ID, and stop. Launch no seats.",
+	})
+	assertInOrder(t, deliberate,
+		"## 1. Look for an earlier ruling", "`docs/product/direction.md`", "Launch no seats.",
 		"## 2. Open the Question", "## 5. Get the answers, separately")
 }
 
@@ -198,14 +216,23 @@ func TestCouncil_SprintAuthorityNeedsANamedSprintAndAGoalReview(t *testing.T) {
 	authority := flat(section(t, readCouncilFile(t, "workflows", "council.md"), "## Sprint authority"))
 	assertContainsAll(t, authority, "sprint authority", []string{
 		"**names that sprint**",
+		"**Add:** the ruling names the sprint and the specific items to add",
 		"an accepted sprint goal review exists",
 		"Nobody who built the work accepts it",
 		"Without a ruling, those workflows ask the owner as before",
 	})
 
+	root := findRepoRootForAudit(t)
+	sprintDocs := flat(readContractFile(t, root, "docs", "cli-reference", "sprint-commands.md"))
+	assertContainsAll(t, sprintDocs, "sprint-commands.md corrected sentences", []string{
+		"starts a planning sprint automatically",
+		"unless a council ruling that names the sprint's close is in force",
+		"Only `shark sprint start`, `/run-sprint`, or a council ruling that names the sprint starts one",
+		"A council ruling that names the sprint can stand in for it on `sprint add` (for items the ruling names), `sprint start` and `sprint close`, never on `sprint archive`",
+	})
+
 	// No file may keep the old rule, or two procedures would disagree about
 	// who can start or close a sprint.
-	root := findRepoRootForAudit(t)
 	ownerOnly := regexp.MustCompile(`(?i)only the owner (may )?(starts?|closes?)|owner alone (starts?|closes?)|owner-only close|` +
 		`starting( a sprint)? is (always )?an explicit user (action|step)|owner retains the sprint close gate|` +
 		`never start or close it automatically`)
@@ -298,9 +325,11 @@ func TestCouncil_DocumentedCommandsAndPointerRules(t *testing.T) {
 	// A trailing backslash continues the goal-review command onto its next line.
 	authority := strings.ReplaceAll(flat(section(t, readCouncilFile(t, "workflows", "council.md"), "## Sprint authority")), ` \ `, " ")
 	assertContainsAll(t, authority, "sprint commands", []string{
+		"shark sprint add <S###> <KEY> --json",
 		"shark sprint start <S###> --json",
 		"shark sprint goal-review <S###> --goal=... --before=... --after=... --reviewer=product-manager --outcome=accepted --json",
 		"shark sprint close <S###> [--carryover=next|backlog] --json",
+		"`skills/sprint-planning/workflows/plan-sprint.md`",
 		"`skills/sprint-execution/workflows/run-sprint.md`",
 		"`close` is refused unless the latest goal review is accepted",
 	})
@@ -311,6 +340,6 @@ func TestCouncil_DocumentedCommandsAndPointerRules(t *testing.T) {
 		"An open blocking Question holds an item only in `shark plan <sprint>`, in standalone collection plans (bugs, change cards, tech debt) and in `shark next <key>`. It does **not** hold the item in bare `shark plan` or `shark plan <epic|feature>`",
 		"A draft epic or feature has no `on_hold` transition",
 		"`follows` links (epics) or `--order` (features, tasks)",
-		`shark status set <key> on_hold --reason="<ruling ID>: ..."`,
+		`shark status set <key> on_hold --reason='<ruling ID>: ...'`,
 	})
 }

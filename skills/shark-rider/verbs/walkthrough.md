@@ -109,7 +109,8 @@ shark release <question-key> --session=<session-id>
 A Question whose `current_responder` is `client` is not answered here. Hand
 it to `context/client-escalation.md` ("The client's answer") in the
 shark-attack skill, which also writes the `direction.md` row, aligns the plan
-and releases the work in order.
+and releases the work in order. That hand-off ends the walk for that Question
+and runs outside the walk's boundaries.
 
 If `current_responder` is not the walkthrough operator,
 record the approved decision in its durable source and hand the Question to the
@@ -155,6 +156,8 @@ approval evidence or lifecycle changes.
 - Do not claim or modify a Question except to record an operator-approved
   response through the documented Question workflow.
 - Do not call status-transition, approval, or automatic triage commands.
+  A `client` Question hand-off ends the walk for that Question and runs outside
+  these boundaries.
 - Do not resolve, withdraw, supersede, or otherwise close a Question as part
   of the walk.
 - Do not create a decision record before the operator has resolved that decision.

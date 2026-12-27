@@ -8,9 +8,9 @@ The council is trusted to decide. The client is asked only when the
 If `docs/product/escalation_triggers.md` exists, it lists the outcomes that go
 to the client in place of the first four items below. Whatever it says, an
 outcome that can't be undone or overturns a ruling marked `client` still goes
-to the client. The roster's `escalation.route` field is required by the roster
-validator but isn't applied: the Question lifecycle below is the route.
-Otherwise a ruling goes to the client when its outcome would:
+to the client.
+With no `docs/product/escalation_triggers.md`, a ruling goes to the client when
+its outcome would:
 
 - change the vision, the success criteria or the target persona, or drop
   something that was promised;
@@ -20,6 +20,9 @@ Otherwise a ruling goes to the client when its outcome would:
 - be impossible to undo, or have legal, privacy, security or public-release
   consequences;
 - overturn a ruling marked `client`.
+
+The roster's `escalation.route` field is required by the roster validator but
+isn't applied: the Question lifecycle below is the route.
 
 Everything else is the council's to decide, including roadmap order, feature
 priority, architecture within the chosen platform, scope cuts inside the
@@ -50,7 +53,7 @@ A configured Question can't be given a new responder, so the client gets a
 second one. Keep this order. Any other order lets the held work start early.
 
 ```sh
-shark question create '<decision>' --blocking --requester=council --summary='<see below>'
+shark question create '<decision>' --blocking --requester=council --summary='<see below>' --description='<see below>'
 shark question configure-workflow <client-Q> --resolution-owner=client --responder=client
 shark link <client-Q> <entity-key> --type=question_blocks     # each waiting item
 shark question blocking-for <entity-key> --json               # each waiting item
@@ -113,6 +116,11 @@ shark question resolve <client-Q> --session=<sid> --resolution-owner=client ...
 
 The council Question was configured with `tech-director`, so do not copy that
 here. Superseding the council Question keeps `--resolution-owner=tech-director`.
+After the client's answer is recorded, check both
+`shark question blocking-for <entity-key> --json` on held or waiting items and
+`shark question open-by-responder council --json` for any leftover
+unsuperseded `council` Question from an interrupted escalation, then supersede
+it with `--resolution-owner=tech-director --superseded-by=<client-Q>`.
 
 If it overturns a provisional ruling, replace that row, and create the work to
 undo or change what was built on it.
