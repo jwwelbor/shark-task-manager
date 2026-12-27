@@ -60,14 +60,21 @@ context procedure below — the handoff supplies context, never authority
 (REQ-F-010): the replacement still needs its own fresh keyed dispatch and
 claim before it can act.
 
-For a **client hold**, record those same four fields on the held entity as a
-blocker note before releasing the claim:
+For any **Question hold** (routine, council, or client), record these four
+fields on the held entity as a blocker note before releasing the claim:
+
+- the held entity's key
+- the Question key (`<Q###>`, or `<client-Q>` for a client hold)
+- the Question's status (and summary)
+- evidence pointers
 
 ```sh
-shark notes add <entity-key> --type blocker '<client-Q>: <question, status, and evidence pointers>'
+shark notes add <entity-key> --type blocker '<Q###>: <question, status, and evidence pointers>'
 ```
 
-`handoff` is not a valid note type; always use `--type blocker`.
+`handoff` is not a valid note type; always use `--type blocker`. Pass free text
+in single quotes, writing an embedded `'` as `'\''`, as
+`workflows/deliberate.md` step 2 says.
 
 ## Interrupt and stale consultations
 
@@ -163,7 +170,7 @@ resuming after a refresh, restores its bounded context the same way:
 1. Read relevant durable records in this order:
 
    - `docs/product/direction.md`, for rulings that apply to this work
-   - the entity's `--type blocker` notes (for any client-hold handoff), via `shark get <entity-key> --json` or `shark <entity-type> notes <entity-key> --type blocker`
+   - the entity's `--type blocker` notes (for any Question-hold handoff), via `shark get <entity-key> --json` or `shark <entity-type> notes <entity-key> --type blocker`
    - `docs/council/decisions/`
    - `docs/council/handoffs/`
    - `docs/council/escalations/`, including unresolved items

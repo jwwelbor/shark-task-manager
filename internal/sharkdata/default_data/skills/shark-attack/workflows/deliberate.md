@@ -179,7 +179,7 @@ Then apply the test in `context/client-escalation.md` to the **outcome**:
 |---|---|
 | Doesn't meet the test | Council ruling. Continue with step 7. |
 | Meets it, and work can wait or would be hard to undo | "Hold for the client" in that file. Nothing is recorded as a ruling yet. |
-| Meets it, urgent, easy to undo, and not overturning a `client` ruling | Provisional ruling. Complete "Rule provisionally" in `context/client-escalation.md` first — open the client Question, hold every out-of-scope item `<council-Q>` blocks via step 1 `(d)`, and confirm `shark question blocking-for <entity-key> --json` lists `<client-Q>` before steps 7 and 8 / answering `<council-Q>`. If any `(d)` check or command fails, stop without answering `<council-Q>`. |
+| Meets it, urgent, easy to undo, and not overturning a `client` ruling | Provisional ruling. First do the open, hold, and verify steps in "Rule provisionally" (`context/client-escalation.md`) — open and configure `<client-Q>`, hold every out-of-scope item `<council-Q>` blocks via step 1 `(d)`, and confirm `shark question blocking-for <entity-key> --json` lists `<client-Q>` before steps 7 and 8 / answering `<council-Q>`. If any `(d)` check or command fails, stop without answering `<council-Q>`. |
 
 ## 7. Record the ruling
 
@@ -251,11 +251,11 @@ builder needs must be in place before that.
    If any change in 1 or 2 fails, do not respond on the Question. Report the
    failure and keep the hold until the change is made.
 
-   If this is a provisional ruling, confirm "Rule provisionally" in
-   `context/client-escalation.md` has finished: every out-of-scope item
-   `<council-Q>` blocks is held and `shark question blocking-for <entity-key> --json`
-   lists `<client-Q>`. If any `(d)` check or command failed, stop without
-   answering `<council-Q>`.
+   If this is a provisional ruling, confirm the open, hold, and verify steps in
+   "Rule provisionally" (`context/client-escalation.md`) have finished: every
+   out-of-scope item `<council-Q>` blocks is held and
+   `shark question blocking-for <entity-key> --json` lists `<client-Q>`. If any
+   `(d)` check or command failed, stop without answering `<council-Q>`.
 
 3. Record the answer last:
 

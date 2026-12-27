@@ -21,6 +21,9 @@ its outcome would:
   consequences;
 - overturn a ruling marked `client`.
 
+A declined or deferred proposal that adds no cost or commitment does not
+escalate solely because the rejected option carried a cost.
+
 The roster's `escalation.route` field is required by the roster validator but
 isn't applied: the Question lifecycle below is the route.
 
@@ -74,17 +77,19 @@ alive for a person. Sprint selection skips the held items and offers the next on
 
 ### Rule provisionally
 
-First open and configure the client Question as above, without `--blocking`,
-without the link and without superseding, so that the row can carry its key.
-Apply `workflows/deliberate.md` step 1 `(d)` to every item `<council-Q>` blocks
-that is outside provisional scope and confirm
-`shark question blocking-for <entity-key> --json` lists `<client-Q>` BEFORE
-recording the answer on `<council-Q>`. If any `(d)` check or command fails, do
-NOT answer `<council-Q>`. Then record the ruling as provisional, with `By` set
-to `provisional (<client-Q>)` (`workflows/deliberate.md` steps 7 and 8), and
-answer the council's Question. For work inside provisional scope, nothing holds
-the work, so keep every claim. Add work to the provisional row as it is built
-on the ruling.
+**Pre-ruling open, hold, and verify steps:** First open and configure the
+client Question as above, without `--blocking`, without the link and without
+superseding, so that the row can carry its key. Apply `workflows/deliberate.md`
+step 1 `(d)` to every item `<council-Q>` blocks that is outside provisional
+scope and confirm `shark question blocking-for <entity-key> --json` lists
+`<client-Q>` BEFORE recording the answer on `<council-Q>`. If any `(d)` check
+or command fails, do NOT answer `<council-Q>` — stop there.
+
+**Only after those steps complete:** Then record the ruling as provisional,
+with `By` set to `provisional (<client-Q>)` (`workflows/deliberate.md` steps 7
+and 8), and answer the council's Question. For work inside provisional scope,
+nothing holds the work, so keep every claim. Add work to the provisional row as
+it is built on the ruling.
 
 ## What the client sees
 

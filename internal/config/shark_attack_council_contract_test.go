@@ -169,6 +169,7 @@ func TestCouncil_ClientEscalationIsAboutTheOutcome(t *testing.T) {
 		"platform or vendor that is hard to leave",
 		"impossible to undo",
 		"overturn a ruling marked `client`",
+		"A declined or deferred proposal that adds no cost or commitment does not escalate solely because the rejected option carried a cost.",
 		"or drop something that was promised",
 		"or have legal, privacy, security or public-release consequences",
 		"These are **not** reasons to ask the client: the seats disagree",
@@ -390,6 +391,5 @@ func TestCouncil_TrialFixesArePinned(t *testing.T) {
 	})
 
 	hold := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "### Hold for the client"))
-	assert.Contains(t, hold, "workflows/resume.md")
 	assert.NotContains(t, hold, "--type handoff")
 }

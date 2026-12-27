@@ -38,6 +38,7 @@ func TestCouncilProcedures_NameFlagsThatTheCLIAccepts(t *testing.T) {
 		"workflows/council.md",
 		"workflows/align-plan.md",
 		"workflows/whats-next.md",
+		"workflows/resume.md",
 	}
 
 	var extracted []docCommand

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -105,17 +106,21 @@ func TestCouncil_SweptProvisionalHoldAndHandoffSites(t *testing.T) {
 	deliberate := readCouncilFile(t, "workflows", "deliberate.md")
 	step6 := flat(section(t, deliberate, "## 6. Join once"))
 	assertContainsAll(t, step6, "deliberate step 6 provisional hold-before-answer", []string{
-		"Complete \"Rule provisionally\" in `context/client-escalation.md` first",
+		"open, hold, and verify steps in \"Rule provisionally\"",
+		"`context/client-escalation.md`",
 		"hold every out-of-scope item `<council-Q>` blocks via step 1 `(d)`",
 		"`shark question blocking-for <entity-key> --json` lists `<client-Q>` before steps 7 and 8 / answering `<council-Q>`",
 		"stop without answering `<council-Q>`",
 	})
+	assert.NotContains(t, step6, "Complete \"Rule provisionally\"", "step 6 must not refer circularly to the whole Rule provisionally section")
 	step8 := flat(section(t, deliberate, "## 8. Pass it to the builders, then release the work"))
-	assertContainsAll(t, step8, "deliberate step 8 provisional guard", []string{
+	assertInOrder(t, step8,
+		"open, hold, and verify steps in \"Rule provisionally\"",
 		"every out-of-scope item `<council-Q>` blocks is held",
 		"`shark question blocking-for <entity-key> --json` lists `<client-Q>`",
 		"stop without answering `<council-Q>`",
-	})
+		"shark question respond Q###",
+	)
 
 	assertProvisionalClaimScoped(t)
 	assertHoldHandoffSingleSourced(t)
@@ -136,24 +141,52 @@ func assertProvisionalClaimScoped(t *testing.T) {
 		{"council.md", readCouncilFile(t, "workflows", "council.md"), "for work inside provisional scope under a provisional ruling, the claim stays", "under a provisional ruling the claim stays"},
 		{"shark-rider/verbs/run.md", readContractFile(t, root, "skills", "shark-rider", "verbs", "run.md"), "For work inside provisional scope under a provisional ruling, keep the claim", "Under a provisional ruling, keep the claim"},
 	} {
-		text := flat(tc.body)
-		assert.Containsf(t, text, tc.want, "%s must scope claim-keeping to provisional scope", tc.name)
-		assert.NotContainsf(t, text, tc.bad, "%s must not keep an unscoped provisional claim sentence", tc.name)
+		t.Run(tc.name, func(t *testing.T) {
+			text := flat(tc.body)
+			assert.Containsf(t, text, tc.want, "%s must scope claim-keeping to provisional scope", tc.name)
+			assert.NotContainsf(t, text, tc.bad, "%s must not keep an unscoped provisional claim sentence", tc.name)
+		})
 	}
 }
 
 func assertHoldHandoffSingleSourced(t *testing.T) {
 	t.Helper()
+	root := findRepoRootForAudit(t)
 	resume := readCouncilFile(t, "workflows", "resume.md")
 	handoff := flat(section(t, resume, "### Handoff content"))
 	assertContainsAll(t, handoff, "resume.md hold handoff definition", []string{
+		"For any **Question hold** (routine, council, or client)",
+		"the held entity's key",
+		"the Question key",
+		"the Question's status",
+		"evidence pointers",
 		"shark notes add <entity-key> --type blocker",
 		"`handoff` is not a valid note type",
+		"Pass free text in single quotes",
+		"`workflows/deliberate.md` step 2",
 	})
+	assert.NotContains(t, handoff, "those same four fields", "Question-hold blocker note must list its own four fields")
 	restore := flat(section(t, resume, "## Restore durable context (worker refresh)"))
 	assert.Contains(t, restore, "`--type blocker` notes")
+	assert.Contains(t, restore, "Question-hold handoff")
 
-	assert.Contains(t, flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "### Hold for the client")), "workflows/resume.md")
-	assert.Contains(t, flat(section(t, readCouncilFile(t, "workflows", "deliberate.md"), "## 1. Look for an earlier ruling")), "workflows/resume.md")
-	assert.Contains(t, flat(section(t, readCouncilFile(t, "workflows", "parallel-team.md"), "## Question holds and council routing")), "workflows/resume.md")
+	for _, tc := range []struct {
+		name    string
+		body    string
+		heading string
+		count   int
+	}{
+		{"client-escalation.md", readCouncilFile(t, "context", "client-escalation.md"), "### Hold for the client", 1},
+		{"deliberate.md", readCouncilFile(t, "workflows", "deliberate.md"), "## 1. Look for an earlier ruling", 2},
+		{"parallel-team.md", readCouncilFile(t, "workflows", "parallel-team.md"), "## Question holds and council routing", 3},
+		{"authority.md", readCouncilFile(t, "context", "authority.md"), "## During a live consultation the parent MUST", 1},
+		{"shark-rider/verbs/run.md", readContractFile(t, root, "skills", "shark-rider", "verbs", "run.md"), "### `spawn_agent`", 1},
+	} {
+		t.Run("handoff_pointer/"+tc.name, func(t *testing.T) {
+			sec := flat(section(t, tc.body, tc.heading))
+			assert.Containsf(t, sec, "`workflows/resume.md`", "%s must cite workflows/resume.md", tc.name)
+			assert.Containsf(t, sec, "### Handoff content", "%s must cite ### Handoff content", tc.name)
+			assert.Equalf(t, tc.count, strings.Count(sec, "### Handoff content"), "%s hold-handoff pointer count mismatch", tc.name)
+		})
+	}
 }
