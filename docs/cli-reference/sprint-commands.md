@@ -61,7 +61,7 @@ The skill reports a readiness-score delta when it exits and never calls `shark s
 shark sprint start S005
 ```
 
-Or let `/run-sprint` start it; `/run-sprint` starts a planning sprint automatically if it is still in `planning` status.
+Or run `/run-sprint`, which starts a planning sprint automatically.
 
 #### 4a. Execute — solo (one entity at a time)
 
@@ -157,7 +157,7 @@ After the report, the skill optionally offers to archive the sprint. You must co
 - **`/plan-sprint` never starts a sprint.** Only `shark sprint start`, `/run-sprint`, or a council ruling that names the sprint starts one.
 - **No auto-close.** Both execution skills prompt before calling `shark sprint close`, unless a council ruling names the sprint's close and an accepted goal review exists.
 - **No auto-archive.** `/retro-sprint` prompts before calling `shark sprint archive`.
-- **All shark mutation calls confirm first.** `sprint add`, `sprint start`, `sprint close`, `sprint archive` are all gated on explicit user confirmation. A council ruling that names the sprint can stand in for it on `sprint add` (for items the ruling names), `sprint start` and `sprint close`, never on `sprint archive`.
+- **All shark mutation calls confirm first.** `sprint add`, `sprint start`, `sprint close`, `sprint archive` are all gated on explicit user confirmation, except `/run-sprint` auto-starting a `planning` sprint. A council ruling that names the sprint can stand in for it on `sprint add` (for items the ruling names), `sprint start` and `sprint close`, never on `sprint archive`.
 - **All shark calls use `--json`** for machine-readable output and stable parsing.
 
 ---

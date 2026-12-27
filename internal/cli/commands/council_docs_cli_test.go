@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,13 +22,14 @@ type docCommand struct {
 }
 
 var (
-	shellFlagRe = regexp.MustCompile(`--([a-z][a-z0-9-]*)`)
+	shellFlagRe = regexp.MustCompile(`^--([a-z][a-z0-9-]*)`)
+	altFlagRe   = regexp.MustCompile(`^--<([a-z][a-z0-9-|]*)>`)
 	wordTokenRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
 // CC-059: extract `shark ...` invocations directly from the council markdown
-// docs (including backslash-continued lines) and verify every command and flag
-// exists on the real Cobra CLI tree.
+// docs (including backslash-continued lines and wrapped paragraph spans) and
+// verify every command and flag exists on the real Cobra CLI tree.
 func TestCouncilProcedures_NameFlagsThatTheCLIAccepts(t *testing.T) {
 	skill := filepath.Join(findRepoRootForInteractionTest(t),
 		"internal", "sharkdata", "default_data", "skills", "shark-attack")
@@ -43,30 +45,42 @@ func TestCouncilProcedures_NameFlagsThatTheCLIAccepts(t *testing.T) {
 	for _, doc := range docs {
 		raw, err := os.ReadFile(filepath.Join(skill, filepath.FromSlash(doc)))
 		require.NoError(t, err)
-		extracted = append(extracted, extractSharkCommands(doc, string(raw))...)
+		docCmds, err := extractSharkCommands(doc, string(raw))
+		require.NoErrorf(t, err, "extract commands from %s", doc)
+		require.NotEmptyf(t, docCmds, "expected shark commands in %s", doc)
+		extracted = append(extracted, docCmds...)
 	}
-	require.NotEmpty(t, extracted, "expected shark commands in council docs")
 
-	// Also assert key newly added or previously missed commands/flags appear in the docs.
-	assertDocCommandPresent(t, extracted, "workflows/deliberate.md", "question update", "blocking")
-	assertDocCommandPresent(t, extracted, "context/client-escalation.md", "question create", "description")
-	assertDocCommandPresent(t, extracted, "workflows/whats-next.md", "list", "")
-	assertDocCommandPresent(t, extracted, "workflows/council.md", "sprint add", "json")
-	whatsNextRaw, err := os.ReadFile(filepath.Join(skill, "workflows", "whats-next.md"))
-	require.NoError(t, err)
-	assert.Contains(t, string(whatsNextRaw), "shark list changes --json")
-	listCmd, rest, err := cli.RootCmd.Find([]string{"list", "changes"})
-	require.NoError(t, err)
-	require.Equal(t, "list", listCmd.Name())
-	assert.Equal(t, []string{"changes"}, rest)
-	assert.Contains(t, listCmd.Long, "change / changes")
+	assertRequiredDocCommands(t, extracted, skill)
 
-	for _, dc := range extracted {
-		verifyDocCommand(t, dc)
+	for i, dc := range extracted {
+		name := fmt.Sprintf("%s:%d:%s", dc.doc, i, strings.Join(dc.path, "_"))
+		t.Run(name, func(t *testing.T) {
+			verifyDocCommand(t, dc)
+		})
 	}
 }
 
-func extractSharkCommands(doc, raw string) []docCommand {
+func assertRequiredDocCommands(t *testing.T, extracted []docCommand, skill string) {
+	t.Helper()
+	assertDocCommandPresent(t, extracted, "workflows/deliberate.md", "question update", "blocking")
+	assertDocCommandPresent(t, extracted, "workflows/deliberate.md", "question open-by-responder", "json")
+	assertDocCommandPresent(t, extracted, "workflows/deliberate.md", "related-docs add", "tech-debt")
+	assertDocCommandPresent(t, extracted, "context/client-escalation.md", "question create", "description")
+	assertDocCommandPresent(t, extracted, "workflows/whats-next.md", "list", "")
+	assertDocCommandPresent(t, extracted, "workflows/council.md", "sprint add", "json")
+
+	whatsNextRaw, err := os.ReadFile(filepath.Join(skill, "workflows", "whats-next.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(whatsNextRaw), "shark list changes --json")
+	cmdName, epicKey, featureKey, err := ParseListArgs([]string{"changes"})
+	require.NoError(t, err)
+	assert.Equal(t, "change", cmdName)
+	assert.Nil(t, epicKey)
+	assert.Nil(t, featureKey)
+}
+
+func extractSharkCommands(doc, raw string) ([]docCommand, error) {
 	joined := joinLineContinuations(raw)
 	var out []docCommand
 	for _, snippet := range collectSharkSnippets(joined) {
@@ -74,13 +88,16 @@ func extractSharkCommands(doc, raw string) []docCommand {
 		if len(tokens) < 2 || tokens[0] != "shark" {
 			continue
 		}
-		path, flags := splitCommandAndFlags(tokens[1:])
+		path, flags, err := splitCommandAndFlags(tokens[1:])
+		if err != nil {
+			return nil, fmt.Errorf("%s (%q): %w", doc, snippet, err)
+		}
 		if len(path) == 0 {
 			continue
 		}
 		out = append(out, docCommand{doc: doc, path: path, flags: flags})
 	}
-	return out
+	return out, nil
 }
 
 func joinLineContinuations(raw string) string {
@@ -88,11 +105,19 @@ func joinLineContinuations(raw string) string {
 }
 
 func collectSharkSnippets(text string) []string {
-	var snippets []string
+	var snippets, para []string
 	inFence := false
+	flush := func() {
+		if len(para) == 0 {
+			return
+		}
+		snippets = append(snippets, extractBacktickShark(strings.Join(para, " "))...)
+		para = nil
+	}
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") {
+			flush()
 			inFence = !inFence
 			continue
 		}
@@ -102,8 +127,13 @@ func collectSharkSnippets(text string) []string {
 			}
 			continue
 		}
-		snippets = append(snippets, extractBacktickShark(line)...)
+		if trimmed == "" {
+			flush()
+			continue
+		}
+		para = append(para, trimmed)
 	}
+	flush()
 	return snippets
 }
 
@@ -129,16 +159,18 @@ func extractBacktickShark(line string) []string {
 	return out
 }
 
-func splitCommandAndFlags(tokens []string) ([]string, []string) {
+func splitCommandAndFlags(tokens []string) ([]string, []string, error) {
 	var path, flags []string
 	inPath := true
 	for _, tok := range tokens {
 		tok = strings.Trim(tok, "[](),;.")
 		if strings.HasPrefix(tok, "--") {
 			inPath = false
-			if m := shellFlagRe.FindStringSubmatch(tok); m != nil && !strings.Contains(m[1], "|") {
-				flags = append(flags, m[1])
+			parsed, err := extractFlagsFromToken(tok)
+			if err != nil {
+				return nil, nil, err
 			}
+			flags = append(flags, parsed...)
 			continue
 		}
 		if inPath && wordTokenRe.MatchString(tok) && !isPlaceholderArg(tok) {
@@ -147,7 +179,23 @@ func splitCommandAndFlags(tokens []string) ([]string, []string) {
 		}
 		inPath = false
 	}
-	return path, flags
+	return path, flags, nil
+}
+
+func extractFlagsFromToken(tok string) ([]string, error) {
+	if m := altFlagRe.FindStringSubmatch(tok); m != nil {
+		alts := strings.Split(m[1], "|")
+		for _, alt := range alts {
+			if !wordTokenRe.MatchString(alt) {
+				return nil, fmt.Errorf("invalid alternation flag %q in %q", alt, tok)
+			}
+		}
+		return alts, nil
+	}
+	if m := shellFlagRe.FindStringSubmatch(tok); m != nil {
+		return []string{m[1]}, nil
+	}
+	return nil, fmt.Errorf("unrecognized flag token %q", tok)
 }
 
 func isPlaceholderArg(tok string) bool {

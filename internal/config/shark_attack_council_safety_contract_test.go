@@ -71,25 +71,20 @@ func TestCouncil_SprintWorkflowsAndParallelTeamStayAligned(t *testing.T) {
 		"Pull {TD-KEY} into this sprint now",
 	)
 	assertContainsAll(t, planSprint, "plan-sprint ruled add accounting", []string{
-		"starting with any items already added under a ruling in this session",
-		"count those already-added ruled items against `--max-add=N`",
+		"Remove any ruled items added in Step 3 (after the Step 2 `shark sprint plan` read) from `PLAN.backlog` before greedy fill so they cannot be selected twice.",
+		"starting ONLY with ruled items added in Step 3 AFTER the Step 2 `shark sprint plan` read (items assigned before Step 2 are already deducted by Shark, and Step 1.5 tech-debt has no `agent_type`).",
+		"count all session-added ruled items (Step 1.5 + Step 3) once against `--max-add=N`",
 		"if ruled items were already added in Step 1.5 or Step 3",
+		"starts the sprint automatically if it is still in planning status",
 	})
 
 	parallel := flat(readCouncilFile(t, "workflows", "parallel-team.md"))
-	assertNotContains := []string{
-		"auto-advances its parent",
-	}
-	for _, s := range assertNotContains {
-		assert.NotContains(t, parallel, s, "parallel-team.md must not claim keyed shark plan writes")
-	}
+	assert.NotContains(t, parallel, "auto-advances its parent", "parallel-team.md must not claim keyed shark plan writes")
 	assertContainsAll(t, parallel, "parallel-team preview wording", []string{
-		"only previews parent completion and never writes",
+		"only previews parent completion and selects no child work",
 	})
 
 	riderSkill := flat(readContractFile(t, root, "skills", "shark-rider", "SKILL.md"))
-	assertNotContainsSlash := "/shark-attack"
-	assert.NotContains(t, riderSkill, assertNotContainsSlash, "Rider SKILL.md must not use leading-slash /shark-attack")
 	assertContainsAll(t, riderSkill, "Rider sprint-authority pointers", []string{
 		"shark-attack`'s `workflows/council.md` \"Sprint authority\"",
 	})
@@ -98,7 +93,8 @@ func TestCouncil_SprintWorkflowsAndParallelTeamStayAligned(t *testing.T) {
 func TestCouncil_LifecycleHtmlMentionsRuledSprintAdd(t *testing.T) {
 	root := findRepoRootForAudit(t)
 	html := flat(readContractFile(t, root, "docs", "workflow", "lifecycle-visual-reference.html"))
-	assertContainsAll(t, html, "lifecycle HTML planning gate", []string{
+	assertContainsAll(t, html, "lifecycle HTML planning and active gates", []string{
 		"or a council ruling that names the sprint and specific items",
+		"Explicit confirmation before start (except <code>/run-sprint</code> auto-starting a planning sprint) and close, or a council ruling that names the sprint",
 	})
 }

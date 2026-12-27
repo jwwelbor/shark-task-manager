@@ -119,8 +119,9 @@ here. Superseding the council Question keeps `--resolution-owner=tech-director`.
 After the client's answer is recorded, check both
 `shark question blocking-for <entity-key> --json` on held or waiting items and
 `shark question open-by-responder council --json` for any leftover
-unsuperseded `council` Question from an interrupted escalation, then supersede
-it with `--resolution-owner=tech-director --superseded-by=<client-Q>`.
+unsuperseded `council` Question that asks this same matter from an interrupted
+escalation, then supersede it with
+`--resolution-owner=tech-director --superseded-by=<client-Q> --reason='Meets the client-escalation test: <line>'`.
 
 If it overturns a provisional ruling, replace that row, and create the work to
 undo or change what was built on it.

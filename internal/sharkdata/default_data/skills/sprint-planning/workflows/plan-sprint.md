@@ -184,8 +184,14 @@ about the rest.
 1. Display the readiness summary (same as 3a step 1).
 
 2. Greedy fill algorithm:
+   - Remove any ruled items added in Step 3 (after the Step 2 `shark sprint plan`
+     read) from `PLAN.backlog` before greedy fill so they cannot be selected
+     twice.
    - Sort backlog by: `priority` descending, then `size` ascending (smaller entities that fit first).
-   - For each agent type, maintain a running allocated total starting with any items already added under a ruling in this session.
+   - For each agent type, maintain a running allocated total starting ONLY with
+     ruled items added in Step 3 AFTER the Step 2 `shark sprint plan` read
+     (items assigned before Step 2 are already deducted by Shark, and Step 1.5
+     tech-debt has no `agent_type`).
    - Iterate through the sorted backlog:
      - If `entity.size == 0` (unsized): mark as SKIPPED with reason "unsized — excluded from capacity calculation". Do not increment allocated.
      - Else if `capacity_by_agent[entity.agent_type] - allocated[entity.agent_type] >= entity.size`:
@@ -193,7 +199,7 @@ about the rest.
        - Increment `allocated[entity.agent_type]` by `entity.size`.
      - Else: mark entity as SKIPPED (over capacity for that agent type).
    - If `entity.agent_type` is unknown or capacity data absent: mark as SKIPPED with a note.
-   - Respect `--max-add=N` limit: count those already-added ruled items against `--max-add=N`, and stop selecting once N total entities have been added or marked SELECTED.
+   - Respect `--max-add=N` limit: count all session-added ruled items (Step 1.5 + Step 3) once against `--max-add=N`, and stop selecting once N total entities have been added or marked SELECTED.
 
 3. Display the proposed plan:
    ```
@@ -262,7 +268,7 @@ Declined tech-debt risk (still open under this sprint's surface):
   • {TD-KEY} — {title}
 ```
 
-**DO NOT call `shark sprint start`** in this workflow. Starting is a separate step, taken by the user or under a council ruling that names the sprint. The user can run `/shark-rider run-sprint {S###}` (which will offer to start the sprint if needed).
+**DO NOT call `shark sprint start`** in this workflow. Starting is a separate step, taken by the user or under a council ruling that names the sprint. The user can run `/shark-rider run-sprint {S###}` (which starts the sprint automatically if it is still in planning status).
 
 ---
 

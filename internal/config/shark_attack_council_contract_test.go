@@ -67,28 +67,31 @@ func TestCouncil_ClientQuestionIsNeverAnsweredOrReplacedByTheCouncil(t *testing.
 	deliberate := readCouncilFile(t, "workflows", "deliberate.md")
 	earlier := flat(section(t, deliberate, "## 1. Look for an earlier ruling"))
 	assertInOrder(t, earlier,
-		"a provisional ruling in force covers the matter and the new work stays within provisional scope",
-		"add the work to the provisional row in `docs/product/direction.md`",
-		"an unanswered `council` Question sits beside `<client-Q>`",
-		"verified with `blocking-for` before calling `shark question supersede` on `<council-Q>`",
-		"`<client-Q>` is already `--blocking` and a new waiting item cannot safely continue",
+		"**(a) Invariant:** While `<client-Q>` (`current_responder == client`, `open` or `answering`) is pending, never answer, replace, or supersede `<client-Q>`, launch no seats, and release no claim on a waiting item until `shark question blocking-for <entity-key> --json` lists `<client-Q>` for that item.",
+		"**(b) Resume any interrupted `<council-Q>` first:** If an unanswered `council` Question for the same matter still sits beside `<client-Q>`",
+		"do NOT test `--blocking` on `<client-Q>`, because a hold with nothing waiting is also non-blocking",
+		"ONLY AFTER `blocking-for` lists `<client-Q>` on every one of them, supersede `<council-Q>`",
+		"**(c) In-scope provisional delivery:** An item is covered ONLY when a `docs/product/direction.md` row marked `provisional (<client-Q>)` exists and the item stays within provisional scope",
+		"**(d) Hold every other waiting item (with or without a provisional ruling in force):** For every other item that cannot safely continue without the client's answer — including an item outside a provisional ruling's scope:",
+		"Check `shark question blocking-for <entity-key> --json`; if `<client-Q>` already blocks it, do not re-link",
+		"no unintended pre-existing `question_blocks` edges would be activated, then run `shark question update <client-Q> --blocking`",
 		"shark link <client-Q> <entity-key> --type=question_blocks",
-		"`<client-Q>` is non-blocking (`open` or `answering`), no provisional ruling covers the matter",
-		"no unintended pre-existing `question_blocks` edges would be activated",
-		"shark question update <client-Q> --blocking",
-		"never answer, replace or supersede `<client-Q>`, and launch no seats",
+		"Never deliver a provisional ruling or fall through to the standing-ruling bullet for an unheld waiting item.",
+		"**(e) Always report and stop:** In every case under this pending-`<client-Q>` bullet",
+		"report either the provisional ruling delivered or that the matter waits for the client, name `<client-Q>`, and stop.",
 	)
 	open := flat(section(t, deliberate, "## 2. Open the Question"))
 	assertContainsAll(t, open, "step 2", []string{
 		"One whose current responder is `client` is never reused, replaced or superseded (except linking or marking `--blocking` as step 1 describes): stop as step 1 says",
 	})
-	assertInOrder(t, deliberate, "has current responder `client`", "never answer, replace or supersede `<client-Q>`", "## 2. Open the Question")
+	assertInOrder(t, flat(deliberate), "has current responder `client`", "never answer, replace, or supersede `<client-Q>`", "## 2. Open the Question")
 
 	clientAnswer := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "## The client's answer"))
 	assertContainsAll(t, clientAnswer, "leftover council cleanup", []string{
 		"blocking-for",
 		"shark question open-by-responder council --json",
-		"--resolution-owner=tech-director --superseded-by=<client-Q>",
+		"any leftover unsuperseded `council` Question that asks this same matter",
+		"--resolution-owner=tech-director --superseded-by=<client-Q> --reason='Meets the client-escalation test: <line>'",
 	})
 }
 
@@ -225,17 +228,21 @@ func TestCouncil_SprintAuthorityNeedsANamedSprintAndAGoalReview(t *testing.T) {
 	root := findRepoRootForAudit(t)
 	sprintDocs := flat(readContractFile(t, root, "docs", "cli-reference", "sprint-commands.md"))
 	assertContainsAll(t, sprintDocs, "sprint-commands.md corrected sentences", []string{
-		"starts a planning sprint automatically",
-		"unless a council ruling that names the sprint's close is in force",
+		"Or run `/run-sprint`, which starts a planning sprint automatically.",
+		"5. **Asks before closing** — never auto-closes, unless a council ruling that names the sprint's close is in force",
+		"It reports terminal or paused work and **asks the owner before closing**. A council ruling that names the sprint's close stands in for the owner; without one it never closes a sprint automatically.",
+		"it starts a planning sprint > only under a council ruling that names its start, and never revives a closed one.",
+		"Both `/run-sprint` and `/run-sprint-team` prompt you to close at the end, unless a council ruling that names the sprint's close is in force.",
 		"Only `shark sprint start`, `/run-sprint`, or a council ruling that names the sprint starts one",
-		"A council ruling that names the sprint can stand in for it on `sprint add` (for items the ruling names), `sprint start` and `sprint close`, never on `sprint archive`",
+		"**No auto-close.** Both execution skills prompt before calling `shark sprint close`, unless a council ruling names the sprint's close and an accepted goal review exists.",
+		"except `/run-sprint` auto-starting a `planning` sprint. A council ruling that names the sprint can stand in for it on `sprint add` (for items the ruling names), `sprint start` and `sprint close`, never on `sprint archive`",
 	})
 
 	// No file may keep the old rule, or two procedures would disagree about
 	// who can start or close a sprint.
 	ownerOnly := regexp.MustCompile(`(?i)only the owner (may )?(starts?|closes?)|owner alone (starts?|closes?)|owner-only close|` +
 		`starting( a sprint)? is (always )?an explicit user (action|step)|owner retains the sprint close gate|` +
-		`never start or close it automatically`)
+		`never starts? or closes? (it|a sprint) automatically`)
 	for _, dir := range []string{
 		filepath.Join(root, "skills", "shark-rider"),
 		filepath.Join(root, "skills", "shark-attack"),
