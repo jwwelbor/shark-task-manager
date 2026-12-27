@@ -53,7 +53,7 @@ The skill reads `shark sprint plan S005 --json` (backlog + capacity + readiness)
 /plan-sprint S005 --mode=auto --max-add=10  # cap at 10 new assignments
 ```
 
-The skill reports a readiness-score delta when it exits and never calls `shark sprint start`. Starting is always an explicit user step.
+The skill reports a readiness-score delta when it exits and never calls `shark sprint start`. Starting is a separate step: an explicit user action, or a council ruling that names the sprint.
 
 #### 3. Start the sprint
 
@@ -74,7 +74,7 @@ The pull-loop:
 2. Delegates the entity to `/run {KEY}` — which drives it all the way to terminal status via the standard orchestrator loop
 3. On `action: "pause"`, checks the complete unfiltered assignment set with `shark sprint backlog S005 --view=ordered --all --json`; it reports drained only if every assigned entity is terminal under its configured workflow, otherwise it pauses and reports the remaining or unresolved work. An empty `--agent` slice does not prove the sprint is drained.
 4. Prints a burndown + summary report
-5. **Asks before closing** — never auto-closes
+5. **Asks before closing** — never auto-closes, unless a council ruling that names the sprint's close is in force
 
 Useful flags:
 ```bash
@@ -100,20 +100,21 @@ universe, applies its recorded evidence-based topology, and assigns each
 selected delivery key to an ordinary keyed `/run` parent. It does not group
 work by feature, make nested teams, construct worker prompts, or use repeated
 `shark sprint next` calls to form a wave. It reports terminal or paused work
-and **asks the owner before closing**; it never starts or closes a sprint
+and **asks the owner before closing**. A council ruling that names the sprint's
+close stands in for the owner; without one it never closes a sprint
 automatically.
 
 > **Prerequisites for `/run-sprint-team`**: the selected topology requires the
 > corresponding host team, follow-up, interrupt, and isolation capabilities,
 > plus a suitable branch and worktree. It first reads `shark sprint get S###
 > --json` and runs only when the sprint has its configured execution-phase
-> status (`active` in the bundled workflow); it never starts a planning sprint
-> or revives a closed one. Missing capability or evidence degrades execution to
+> status (`active` in the bundled workflow); it starts a planning sprint
+> only under a council ruling that names its start, and never revives a closed one. Missing capability or evidence degrades execution to
 > the canonical sequential topology.
 
 #### 5. Close the sprint
 
-Both `/run-sprint` and `/run-sprint-team` prompt you to close at the end. You can also close manually:
+Both `/run-sprint` and `/run-sprint-team` prompt you to close at the end, unless a council ruling that names the sprint's close is in force. You can also close manually:
 
 ```bash
 shark sprint close S005 --carryover=next     # move incomplete work to next sprint
@@ -153,10 +154,10 @@ After the report, the skill optionally offers to archive the sprint. You must co
 
 ### Safety Guarantees
 
-- **`/plan-sprint` never starts a sprint.** Only `shark sprint start` or user confirmation inside `/run-sprint` starts one.
-- **No auto-close.** Both execution skills prompt before calling `shark sprint close`.
+- **`/plan-sprint` never starts a sprint.** Only `shark sprint start`, user confirmation inside `/run-sprint`, or a council ruling that names the sprint starts one.
+- **No auto-close.** Both execution skills prompt before calling `shark sprint close`, unless a council ruling names the sprint's close and an accepted goal review exists.
 - **No auto-archive.** `/retro-sprint` prompts before calling `shark sprint archive`.
-- **All shark mutation calls confirm first.** `sprint add`, `sprint start`, `sprint close`, `sprint archive` are all gated on explicit user confirmation.
+- **All shark mutation calls confirm first.** `sprint add`, `sprint start`, `sprint close`, `sprint archive` are all gated on explicit user confirmation. A council ruling that names the sprint can stand in for it on `sprint start` and `sprint close`, never on `sprint archive`.
 - **All shark calls use `--json`** for machine-readable output and stable parsing.
 
 ---

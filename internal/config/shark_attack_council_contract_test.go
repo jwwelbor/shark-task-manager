@@ -56,8 +56,42 @@ func TestCouncil_MaterialQuestionEndsInARuling(t *testing.T) {
 	assert.NotContains(t, route, "status: unresolved")
 	assert.NotContains(t, route, "pause/review")
 	assert.Contains(t, flat(route), "A material question ends in a ruling, or in a Question for the client")
-	assert.NotContains(t, readCouncilFile(t, "workflows", "parallel-team.md"), "Do not\n  mint or claim a `Q###`",
-		"team runs must use the same council Question as solo runs")
+	team := flat(readCouncilFile(t, "workflows", "parallel-team.md"))
+	assert.NotContains(t, team, "Do not mint or claim a `Q###`", "team runs must use the same council Question as solo runs")
+	assert.Contains(t, team, "the coordinator runs `council.md`, which opens one `Q###` for the council and rules")
+}
+
+// A Question that waits for the client is the client's alone. If the council
+// replaced or answered it, held work would be released without the client.
+func TestCouncil_ClientQuestionIsNeverAnsweredOrReplacedByTheCouncil(t *testing.T) {
+	deliberate := readCouncilFile(t, "workflows", "deliberate.md")
+	earlier := flat(section(t, deliberate, "## 1. Look for an earlier ruling"))
+	assertContainsAll(t, earlier, "step 1", []string{
+		"its current responder is `client`, the council never answers, replaces or supersedes it",
+		"Report that the matter waits for the client, name the Question, and stop",
+		"A provisional ruling in force doesn't change this",
+		"open Question asked this and its current responder is `council`, record the answer on it",
+	})
+	open := flat(section(t, deliberate, "## 2. Open the Question"))
+	assertContainsAll(t, open, "step 2", []string{
+		"One whose current responder is `client` is never reused, replaced or superseded: stop as step 1 says",
+	})
+	assertInOrder(t, deliberate, "its current responder is `client`", "Launch no seats and write", "## 2. Open the Question")
+}
+
+// Archiving ends a sprint for good, so a council ruling may start or close an
+// active sprint through the sprint commands and nothing more.
+func TestCouncil_RulingNeverStandsInForTheUserAtArchive(t *testing.T) {
+	root := findRepoRootForAudit(t)
+	closing := flat(readContractFile(t, root, "internal", "sharkdata", "default_data", "prompts", "sprint", "closing.md"))
+	assert.Contains(t, closing, "Archiving is gated on explicit user confirmation — release outcome `pass` only after the retro is confirmed")
+	assert.NotContains(t, closing, "council", "the closing prompt must leave archive to the user")
+
+	authority := flat(section(t, readCouncilFile(t, "workflows", "council.md"), "## Sprint authority"))
+	assertContainsAll(t, authority, "archive limit", []string{
+		"A ruling never archives a sprint, and never releases `pass` from the `closing` step",
+		"still needs the user's explicit confirmation and a confirmed retro",
+	})
 }
 
 func TestCouncil_EarlierRulingIsCheckedBeforeSeatsAreLaunched(t *testing.T) {
@@ -88,6 +122,8 @@ func TestCouncil_ClientEscalationIsAboutTheOutcome(t *testing.T) {
 		"platform or vendor that is hard to leave",
 		"impossible to undo",
 		"overturn a ruling marked `client`",
+		"or drop something that was promised",
+		"or have legal, privacy, security or public-release consequences",
 		"These are **not** reasons to ask the client: the seats disagree",
 	})
 
@@ -96,7 +132,8 @@ func TestCouncil_ClientEscalationIsAboutTheOutcome(t *testing.T) {
 		"| No rush, or undoing it would be large or complicated | Hold for the client |",
 		"| A deadline or real urgency, and easy to undo | Rule provisionally |",
 		"| Urgent, but undoing it would be large or complicated | Hold for the client, and mark the request urgent |",
-		"Never rule provisionally on spending that isn't approved",
+		"Never rule provisionally on spending that isn't approved, or on a step that can't be undone",
+		"An outcome that overturns a ruling marked `client` is never provisional either",
 	})
 }
 
@@ -169,9 +206,13 @@ func TestCouncil_SprintAuthorityNeedsANamedSprintAndAGoalReview(t *testing.T) {
 	// No file may keep the old rule, or two procedures would disagree about
 	// who can start or close a sprint.
 	root := findRepoRootForAudit(t)
-	ownerOnly := regexp.MustCompile(`(?i)only the owner (may )?(starts?|closes?)|owner alone (starts?|closes?)|owner-only close|starting is an explicit user action`)
+	ownerOnly := regexp.MustCompile(`(?i)only the owner (may )?(starts?|closes?)|owner alone (starts?|closes?)|owner-only close|` +
+		`starting( a sprint)? is (always )?an explicit user (action|step)|owner retains the sprint close gate|` +
+		`never start or close it automatically`)
 	for _, dir := range []string{
 		filepath.Join(root, "skills", "shark-rider"),
+		filepath.Join(root, "skills", "shark-attack"),
+		filepath.Join(root, "docs", "cli-reference"),
 		filepath.Join(root, "internal", "sharkdata", "default_data"),
 	} {
 		require.NoError(t, filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
@@ -225,14 +266,22 @@ func TestCouncil_RequestsReachTheProcedure(t *testing.T) {
 		"bundle is older than this skill", "## Consult-intent recognizer")
 }
 
-// The council's commands and pointer rules are checked against the CLI, so a
-// worker that copies them verbatim isn't refused.
-func TestCouncil_RecordingCommandsMatchTheCLI(t *testing.T) {
+// These assertions pin the documented wording of the council's commands and
+// pointer rules. That the commands and flags exist on the CLI is checked by
+// TestCouncilProcedures_NameFlagsThatTheCLIAccepts in internal/cli/commands.
+func TestCouncil_DocumentedCommandsAndPointerRules(t *testing.T) {
 	deliberate := flat(readCouncilFile(t, "workflows", "deliberate.md"))
+	// The pointer table lives in one place, question-management.
+	questions := flat(readContractFile(t, findRepoRootForAudit(t), "internal", "sharkdata", "default_data", "skills", "question-management", "SKILL.md"))
+	assertContainsAll(t, questions, "resolution pointers", []string{
+		"| `product_decision` | Existing `docs/product/progress.md#<decision-anchor>`, always, even when the full record sits in another file",
+		"| `architecture_decision` | Existing `<adr-path>;<affected-architecture-or-spec-path>`: two or more existing repo-relative files separated by semicolons, with no `#anchor`",
+		"| `feature_change` | Existing authoritative feature specification or document path, with no `#anchor`",
+	})
+	assert.NotContains(t, deliberate, "| `architecture_decision` | `<adr-path>", "deliberate.md points at the one table instead of copying it")
 	assertContainsAll(t, deliberate, "resolution pointers", []string{
-		"| `product_decision` | `docs/product/progress.md#<anchor>`, always, even when the full record sits in another file",
-		"| `architecture_decision` | `<adr-path>;<affected-doc-path>`: two or more existing repo-relative files separated by semicolons, with no `#anchor`",
-		"| `feature_change` | The entity's existing doc path, with no `#anchor`",
+		"as the table in `skills/question-management/SKILL.md` says",
+		"a `product_decision` always points at `docs/product/progress.md#<anchor>`",
 		`shark related-docs add "<ruling ID>" <record-file-path> --<epic|feature|task|bug|change|tech-debt>=<key>`,
 		"one entity per call",
 		"without an `#anchor`",

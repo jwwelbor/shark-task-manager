@@ -74,7 +74,8 @@ releases the waiting work.
 - Never open a second Question or a parallel record for the same matter,
   except the client Question that file describes.
 - The asking entity's claim stays alive by heartbeat while the seats work. It
-  is released if the matter goes to the client.
+  is released only when the council holds the work for the client; under a
+  provisional ruling the claim stays.
 - Older records under `docs/council/escalations/` stay readable. If one is
   still `unresolved`, take its question through `deliberate.md` and add a
   pointer to the ruling.
@@ -113,8 +114,8 @@ acceptance-criteria readiness. Fill the sprint from the standing direction,
 and record the scope as one ruling.
 
 After a sprint closes, the scrum-master chairs retro using the existing retro
-report. Record only a bounded entry: report pointer, adopted process
-decisions, and follow-up owners. Do not copy the report, rendered prompts,
+report. Record only a bounded entry in `docs/council/decisions/`: report pointer,
+adopted process decisions, and follow-up owners. Do not copy the report, rendered prompts,
 credentials, tokens, or unrestricted transcripts into the record.
 
 ## Sprint authority
@@ -128,8 +129,13 @@ isn't enough, and neither is a finished backlog.
   sprint goal review exists. The product-manager seat reviews the goal against
   a demonstrated result, before and after. Nobody who built the work accepts
   it. If the goal wasn't met, reject the review; the sprint stays open.
-- The ruling stands in for the owner's confirmation in the sprint workflows.
-  Without a ruling, those workflows ask the owner as before.
+- The ruling stands in for the owner's confirmation in the sprint workflows,
+  to start a planning sprint or to close an active one, and only through the
+  commands below. Without a ruling, those workflows ask the owner
+  as before.
+- A ruling never archives a sprint, and never releases `pass` from the
+  `closing` step. That step still needs the user's explicit confirmation and a
+  confirmed retro (`prompts/sprint/closing.md`, `skills/sprint-analytics`).
 - Closing a sprint isn't a public release and doesn't spend money. Either one
   is tested against `context/client-escalation.md` on its own.
 

@@ -95,8 +95,9 @@ The branches are mutually exclusive:
 - For a **material** question, the coordinator runs `council.md`, which opens
   one `Q###` for the council and rules. The entity-parent teammate retains the
   delivery entity lease and heartbeats while the seats work; the coordinator
-  never takes delivery-entity ownership. If the matter goes to the client, the
-  teammate writes a bounded handoff and releases the entity.
+  never takes delivery-entity ownership. If the council holds the matter for the client, the
+  teammate writes a bounded handoff and releases the entity. Under a
+  provisional ruling it keeps the claim and carries on.
 
 Ready unrelated work continues through rolling refill.
 

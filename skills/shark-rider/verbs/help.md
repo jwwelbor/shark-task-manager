@@ -57,7 +57,7 @@ fall through to state-aware help.
 | `plan-sprint` | Scope a sprint from backlog and readiness data, then ask before adding work. |
 | `run-sprint` | Sequential sprint pull-loop using `/shark-rider run` per entity. |
 | `run-agent-team` | Run a selected root through the canonical topology adapter. The adapter selects keys and assigns each to an ordinary keyed Rider parent. |
-| `run-sprint-team` | Run an active sprint through the canonical topology adapter. It uses the active backlog and closes the sprint only when the owner confirms or a council ruling names the close. |
+| `run-sprint-team` | Run an active sprint through the canonical topology adapter. It uses the active backlog and closes the sprint only when the owner confirms or a council ruling names the close (the shark-attack council's "Sprint authority" sets the conditions). |
 | `retro-sprint` | Post-close sprint retrospective from Shark sprint analytics. |
 | `update-docs` | Diff-driven refresh of `docs/architecture/*`. |
 | `amend` | Apply a spec change to an entity and rewind it to the appropriate phase. |
@@ -98,6 +98,12 @@ Branch on `action`:
   team, or report that the tie needs a human decision.
 - `pause` — report the `reason` (and any `warnings`) and state the next
   evidence or relationship fix. Do not guess a root.
+
+When `docs/product/direction.md` exists, check the selection against the
+rulings in force before you report it, as `verbs/plan.md` "Standing
+direction" does. Don't report a tie that a ruling settles as needing a human,
+and when the selection offers work a ruling defers, recommend the shark-attack
+council's `workflows/align-plan.md` first.
 
 Stop at the recommendation. The operator must separately invoke
 `/shark-rider run <recommended-key>` to start keyed dispatch. Do not call keyed

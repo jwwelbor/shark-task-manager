@@ -48,7 +48,15 @@ the rationale in the working document instead of creating a Question.
    `--description`, `--requester`, and `--blocking` only when the Question
    qualifies as a gate.
 
-3. Configure the smallest real responder set and a real resolution owner.
+3. Classify, then configure: a configured Question can't be given another
+   responder. When Shark Attack governs the execution, route through its
+   canonical material threshold (`shark skill get shark-attack
+   workflows/council.md`, or extracted `skills/shark-attack/workflows/council.md`).
+   Its classification and category/default-path table decide council versus
+   routine routing; do not restate or replace that policy here. Both kinds use
+   this lifecycle. A material Question has the single responder `council` and
+   is answered through `skills/shark-attack/workflows/deliberate.md`. A routine
+   one gets the smallest real responder set and a real resolution owner.
    Two responders are special. `council` is answered by a council session, not
    by one agent. `client` is answered only by the person the project is built
    for; an agent never answers for them.
@@ -64,19 +72,11 @@ the rationale in the working document instead of creating a Question.
    without the answer. Do not use it as a general relationship or priority
    marker.
 
-4. When Shark Attack governs the execution, route through its canonical
-   material threshold (`shark skill get shark-attack workflows/council.md`, or
-   extracted `skills/shark-attack/workflows/council.md`). Its
-   classification and category/default-path table decide council versus routine
-   routing; do not restate or replace that policy here. Both kinds use this
-   lifecycle. A material Question has the single responder `council` and is
-   answered through `skills/shark-attack/workflows/deliberate.md`.
-
-5. Respect the active execution protocol. When workers may not mutate Shark,
+4. Respect the active execution protocol. When workers may not mutate Shark,
    return a structured Question proposal or answer to the parent. The parent
    owns Question creation, claims, responses, resolution, and entity gates.
 
-6. Preserve existing consumers. `solution-walkthrough` may present an
+5. Preserve existing consumers. `solution-walkthrough` may present an
    operator-approved Question response, but it must not create or resolve a
    Question automatically.
 
@@ -120,9 +120,9 @@ the rationale in the working document instead of creating a Question.
    | Resolution kind | Resolution pointer |
    |---|---|
    | `local_clarification` | Existing `note:<id>` |
-   | `feature_change` | Existing authoritative feature specification or document path |
-   | `product_decision` | Existing `docs/product/progress.md#<decision-anchor>` |
-   | `architecture_decision` | Existing `<adr-path>;<affected-architecture-or-spec-path>` |
+   | `feature_change` | Existing authoritative feature specification or document path, with no `#anchor` |
+   | `product_decision` | Existing `docs/product/progress.md#<decision-anchor>`, always, even when the full record sits in another file that the log entry links to |
+   | `architecture_decision` | Existing `<adr-path>;<affected-architecture-or-spec-path>`: two or more existing repo-relative files separated by semicolons, with no `#anchor` |
    | `follow_up_work` | Existing follow-up Shark entity key |
    | `no_lasting_consequence` | No pointer; bounded responses and Question history are the durable record |
 

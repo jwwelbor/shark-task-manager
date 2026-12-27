@@ -69,7 +69,7 @@ Inspect live host workers and `shark claims --json` before claiming, and never d
 4. Handle mid-run control envelopes (`context/worker-control-schema.yaml`):
    - Keep heartbeating the dispatched entity's own lease for the full consultation.
    - `kind: question`: route through `shark-attack`'s `workflows/route-question.md` and deliver the answer via `context/host-adapter-contract.md` and `workflows/resume.md`.
-   - `kind: needs_council`: route through `shark-attack`'s `workflows/council.md`. If the matter goes to the client, stop the worker, write a bounded handoff and release the entity; the open Question holds it.
+   - `kind: needs_council`: route through `shark-attack`'s `workflows/council.md`. If the council holds the work for the client, stop the worker, write a bounded handoff and release the entity; the open blocking Question holds it. Under a provisional ruling, keep the claim and let the worker continue.
    - `kind: blocked_external` or `kind: failed`: persist a blocker note (`shark create note ... --type blocker --session "$SID"`), advance with `blocked`, and release.
 5. After terminal completion, issue one final heartbeat (if it fails, stop the supervisor and do not apply the result), stop the supervisor, and apply the result:
    - **`result_contract == "gate_result_v1"`:** write the raw `kind: final` envelope to a file and run:

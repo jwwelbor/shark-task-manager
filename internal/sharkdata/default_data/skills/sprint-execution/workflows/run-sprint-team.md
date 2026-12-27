@@ -5,10 +5,11 @@ second sprint dispatcher.
 
 ## Prerequisites
 
-Accept one sprint key matching `S###`. The sprint must already be in the
-configured execution-phase status (the bundled workflow calls it `active`).
-The owner starts and closes sprints, or a council ruling that names the sprint
-does ("Sprint authority" in `skills/shark-attack/workflows/council.md`).
+Accept one sprint key matching `S###`. The sprint must be in the configured
+execution-phase status (the bundled workflow calls it `active`), or be planning
+with a council ruling in force that names its start (step 2). The owner starts and closes sprints, or a council ruling that names
+the sprint does ("Sprint authority" in
+`skills/shark-attack/workflows/council.md`).
 
 ## Procedure
 
@@ -35,9 +36,10 @@ does ("Sprint authority" in `skills/shark-attack/workflows/council.md`).
 
    - If the sprint is not found or the read fails, report `Sprint {SPRINT_KEY}
      is unavailable; no team run was started.` and stop.
-   - If its status is `planning` and a council ruling in force names its start,
-     cite the ruling, start it with `shark sprint start {SPRINT_KEY} --json`,
-     and read it again. Otherwise report `Sprint {SPRINT_KEY} is planning. It
+   - If its status is `planning` and a council ruling in force names its start
+     ("Sprint authority" in `skills/shark-attack/workflows/council.md`), cite
+     the ruling, start it with `shark sprint start {SPRINT_KEY} --json`, and
+     read it again. If the start fails, print the error and stop. Otherwise report `Sprint {SPRINT_KEY} is planning. It
      needs the owner or a council ruling to start it; no team run was started.`
      and stop.
    - If its status is terminal, closing, on hold, or otherwise outside the

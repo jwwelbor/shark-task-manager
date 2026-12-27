@@ -91,7 +91,8 @@ source rather than duplicating it.
 
 When the operator approves an answer to an in-scope Question, first write or
 update the durable decision record that supplies its evidence pointer. Then use
-the Question workflow to record that answer. Read `shark next <question-key>
+the Question workflow to record that answer, unless its responder is `client`
+(see below). Read `shark next <question-key>
 --json`; continue only when it routes that Question to the walkthrough
 operator. Claim the Question under that returned responder identity, record the
 approved answer, and release the claim. Continue only when `current_responder`
@@ -104,6 +105,11 @@ shark claim <question-key> --by=<current-responder> --json
 shark question respond <question-key> --session=<session-id> --responder=<current-responder> --summary="<approved answer>" --evidence-pointer=<durable-record-path>
 shark release <question-key> --session=<session-id>
 ```
+
+A Question whose `current_responder` is `client` is not answered here. Hand
+it to `context/client-escalation.md` ("The client's answer") in the
+shark-attack skill, which also writes the `direction.md` row, aligns the plan
+and releases the work in order.
 
 If `current_responder` is not the walkthrough operator,
 record the approved decision in its durable source and hand the Question to the

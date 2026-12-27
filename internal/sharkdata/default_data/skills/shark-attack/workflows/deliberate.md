@@ -17,9 +17,15 @@ mutation and every file written here. A seat only reads and advises.
 
 Read `docs/product/direction.md`.
 
+- If a Question that asks this is open and its current responder is `client`,
+  the council never answers, replaces or supersedes it. Report that the matter
+  waits for the client, name the Question, and stop. Launch no seats and write
+  nothing. A provisional ruling in force doesn't change this.
 - If a standing ruling covers the question and its "Reopens when" condition
   isn't met, answer from it, name its ID, and stop. Launch no seats. If an
-  open Question asked this, record the answer on it as step 8 describes.
+  open Question asked this and its current responder is `council`, record the
+  answer on it as step 8 describes. If its responder is a role, leave it to
+  `workflows/route-question.md`.
 - If the condition is met, or there is new evidence the ruling didn't have,
   continue and say which ruling is being reopened.
 - Only the client overturns a ruling marked `client`. New evidence against one
@@ -32,14 +38,20 @@ still in force. Copy what the record says; don't infer a ruling from silence.
 ## 2. Open the Question
 
 Search existing Questions for the same decision first
-(`skills/question-management/SKILL.md`). Reuse a match that is still `draft`.
-Reuse one already configured for `council`. One configured for somebody else
-can't be reconfigured: open a new one, and supersede the old one after the new
-one is linked.
+(`skills/question-management/SKILL.md`, and `shark question open-by-responder
+client --json` for the client's). Reuse a match that is still `draft`. Reuse
+one already configured for `council`. One whose current responder is `client`
+is never reused, replaced or superseded: stop as step 1 says. One configured
+for a role can't be reconfigured: open a new one, and supersede the old one
+after the new one is linked.
+
+Pass free text (the asker's words, a client answer, worker evidence, a
+ruling) in single quotes, writing an embedded `'` as `'\''`, or from a quoted
+heredoc. In double quotes the shell expands `$` and backticks.
 
 ```sh
-shark question create "<decision to make>" --summary="<one paragraph>" \
-  --requester="<who asked>" [--blocking]
+shark question create '<decision to make>' --summary='<one paragraph>' \
+  --requester='<who asked>' [--blocking]
 shark question configure-workflow Q### --resolution-owner=tech-director \
   --responder=council
 shark link Q### <entity-key> --type=question_blocks   # only when work waits
@@ -118,7 +130,7 @@ Then apply the test in `context/client-escalation.md` to the **outcome**:
 |---|---|
 | Doesn't meet the test | Council ruling. Continue with step 7. |
 | Meets it, and work can wait or would be hard to undo | "Hold for the client" in that file. Nothing is recorded as a ruling yet. |
-| Meets it, urgent and easy to undo | Provisional ruling. Continue with step 7, and open the client Question that file describes. |
+| Meets it, urgent, easy to undo, and not overturning a `client` ruling | Provisional ruling. Open the client Question that file describes first, then continue with step 7. |
 
 ## 7. Record the ruling
 
@@ -155,7 +167,7 @@ Only the client overturns a client ruling.
 | R-2026-01-15-01 | Finish import before export | council | E04, E06 | Import is accepted | [record](progress.md#r-2026-01-15-01) |
 ```
 
-- `By` is `client`, `council`, or `provisional (Q###)`.
+- `By` is `client`, `council`, or `provisional (Q###)`, where `Q###` is the client Question.
 - A provisional row also lists the work built on it, so that it can be undone.
 - Replace the row when a ruling is replaced. The record keeps the history.
 - Keep it short enough to read in full on every turn.
@@ -179,7 +191,7 @@ builder needs must be in place before that.
    the record to it. The note is what reaches a builder on an older branch.
 
    ```sh
-   shark notes add <key> --type decision "<ruling ID>: <ruling in one sentence>"
+   shark notes add <key> --type decision '<ruling ID>: <ruling in one sentence>'
    shark related-docs add "<ruling ID>" <record-file-path> --<epic|feature|task|bug|change|tech-debt>=<key>
    ```
 
@@ -187,25 +199,26 @@ builder needs must be in place before that.
    affected entity. Give it the record's file path without an `#anchor`. A
    sprint ruling gets only the decision note.
 
+   If any change in 1 or 2 fails, do not respond on the Question. Report the
+   failure and keep the hold until the change is made.
+
 3. Record the answer last:
 
    ```sh
    shark claim Q### --by=council --json          # keep the session ID
    shark question respond Q### --session=<sid> --responder=council \
-     --summary="<ruling ID>: <ruling and reason>" --evidence-pointer=<record-path>
+     --summary='<ruling ID>: <ruling and reason>' --evidence-pointer=<record-path>
    shark question resolve Q### --session=<sid> --resolution-owner=tech-director \
      --resolution-kind=<kind> --resolution-pointer=<pointer>
    shark release Q### --session=<sid>
    ```
 
-   The answer summary is limited to 1,000 bytes. Set `--resolution-pointer`
-   by `--resolution-kind`, and make every file it names exist:
-
-   | `--resolution-kind` | `--resolution-pointer` |
-   |---|---|
-   | `product_decision` | `docs/product/progress.md#<anchor>`, always, even when the full record sits in another file that the log entry links to |
-   | `architecture_decision` | `<adr-path>;<affected-doc-path>`: two or more existing repo-relative files separated by semicolons, with no `#anchor` |
-   | `feature_change` | The entity's existing doc path, with no `#anchor` |
+   The answer summary is limited to 1,000 bytes. Set `--resolution-kind` and
+   `--resolution-pointer` as the table in `skills/question-management/SKILL.md`
+   says, and make every file the pointer names exist. Two rules matter here:
+   a `product_decision` always points at `docs/product/progress.md#<anchor>`,
+   even when the full record sits in another file that the log entry links to,
+   and the other kinds' pointers take no `#anchor`.
 
    Keep the session through `resolve`. If a call fails, fix the cause and
    repeat that call. Don't open a second Question for the same ruling.

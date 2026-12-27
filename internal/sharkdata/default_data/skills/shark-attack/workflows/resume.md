@@ -169,8 +169,9 @@ resuming after a refresh, restores its bounded context the same way:
    unrestricted worker output.
 
 4. Act on each actionable inbox message. Before you acknowledge it,
-   preserve the resulting decision, handoff, unresolved escalation, or
-   resolution in the applicable durable directory.
+   preserve the resulting decision or handoff in the applicable durable
+   directory. Don't file a new escalation record: a material question goes to
+   `workflows/deliberate.md`, and older escalation records are only read.
 
 5. Acknowledge or remove the message after its durable result exists.
    Repeating the acknowledgement is a no-op and does not remove the

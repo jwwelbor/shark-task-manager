@@ -5,7 +5,11 @@ The council is trusted to decide. The client is asked only when the
 
 ## The test
 
-If `docs/product/escalation_triggers.md` exists, it replaces this list.
+If `docs/product/escalation_triggers.md` exists, it lists the outcomes that go
+to the client in place of the first four items below. Whatever it says, an
+outcome that can't be undone or overturns a ruling marked `client` still goes
+to the client. The roster's `escalation.route` field is required by the roster
+validator but isn't applied: the Question lifecycle below is the route.
 Otherwise a ruling goes to the client when its outcome would:
 
 - change the vision, the success criteria or the target persona, or drop
@@ -34,7 +38,9 @@ decide, and write down what would reopen the ruling.
 | Urgent, but undoing it would be large or complicated | Hold for the client, and mark the request urgent |
 
 Never rule provisionally on spending that isn't approved, or on a step that
-can't be undone.
+can't be undone. An outcome that overturns a ruling marked `client` is never
+provisional either, however urgent: hold for the client, and keep the client's
+row in `direction.md` in force until they answer.
 
 Whichever applies, carry on with all other work.
 
@@ -44,13 +50,18 @@ A configured Question can't be given a new responder, so the client gets a
 second one. Keep this order. Any other order lets the held work start early.
 
 ```sh
-shark question create "<decision>" --blocking --requester=council --summary="<see below>"
+shark question create '<decision>' --blocking --requester=council --summary='<see below>'
 shark question configure-workflow <client-Q> --resolution-owner=client --responder=client
 shark link <client-Q> <entity-key> --type=question_blocks     # each waiting item
+shark question blocking-for <entity-key> --json               # each waiting item
 shark question supersede <council-Q> --resolution-owner=tech-director \
-  --superseded-by=<client-Q> --reason="Meets the client-escalation test: <line>"
+  --superseded-by=<client-Q> --reason='Meets the client-escalation test: <line>'
 ```
 
+Run these one at a time, and stop at the first failure. Supersede the council
+Question only after `blocking-for` lists the client Question on every waiting
+item: until then the council Question is the only thing holding the work.
+Pass free text in single quotes, as `workflows/deliberate.md` step 2 says.
 Never record a `council` answer on the first Question; that would release the
 work. If nothing is waiting on the answer, leave out `--blocking` and the link.
 
@@ -60,10 +71,12 @@ selection skips the held items and offers the next one.
 
 ### Rule provisionally
 
-Record the ruling as provisional (`workflows/deliberate.md` steps 7 and 8) and
-answer the council's Question. Open the client Question as above, without
-`--blocking`, without the link and without superseding. Add work to the
-provisional row as it is built on the ruling.
+First open and configure the client Question as above, without `--blocking`,
+without the link and without superseding, so that the row can carry its key.
+Then record the ruling as provisional, with `By` set to `provisional (<client-Q>)`
+(`workflows/deliberate.md` steps 7 and 8), and answer the council's Question.
+Nothing holds the work, so keep every claim. Add work to the provisional row as
+it is built on the ruling.
 
 ## What the client sees
 

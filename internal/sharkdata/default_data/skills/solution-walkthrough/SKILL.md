@@ -59,7 +59,10 @@ project's documentation as the evidence base.
    record the approved answer with
    `shark question respond <question-key> --session=<session-id>
    --responder=<current-responder> --summary="<approved answer>"
-   --evidence-pointer=<durable-record-path>`. Release the claim afterward. If
+   --evidence-pointer=<durable-record-path>`. Release the claim afterward. A Question whose
+   `current_responder` is `client` is never answered in the walk: hand it to
+   `skills/shark-attack/context/client-escalation.md` ("The client's answer"),
+   which also writes the `direction.md` row and aligns the plan. If
    the operator cannot verify that it is the responder, hand off the durable
    decision and Question; never infer or impersonate a responder. Do not resolve, withdraw, supersede, or
    otherwise close a Question as part of the walk.

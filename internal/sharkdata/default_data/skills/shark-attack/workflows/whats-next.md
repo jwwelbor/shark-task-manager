@@ -34,9 +34,11 @@ shark sprint list --json
 shark plan --json
 shark list bugs --json
 shark list tech-debt --json
+shark list changes --json
 shark recent 50 --json
 shark question list --status=open --limit=100 --json
 shark question list --status=answering --limit=100 --json
+shark question list --status=ready_for_resolution --limit=100 --json
 shark question open-by-responder client --json
 ```
 

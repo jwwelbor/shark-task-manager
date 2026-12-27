@@ -53,9 +53,11 @@ ruling, and no agent answers in their name.
   direct status-set path is the documented human escape hatch and has no
   place on this loop.
 
-**Exception: waiting for the client.** When a question goes to the client,
-write a bounded handoff and release the entity's claim. The open client
-Question holds the work, so no lease has to be kept alive for a person.
+**Exception: holding for the client.** When the council holds work for the
+client (`context/client-escalation.md`, "Hold for the client"), write a bounded
+handoff and release the entity's claim. The open blocking client Question holds
+the work, so no lease has to be kept alive for a person. Under a provisional
+ruling nothing holds the work: keep the claim and carry on.
 
 ## On heartbeat failure or lease loss the parent MUST
 
@@ -84,7 +86,7 @@ blocker, and releases the lease. A claim must never be held indefinitely.
 `context/worker-control-schema.yaml`'s question envelope carries a
 `category` value: `product`, `requirements`, `architecture`, `quality`, or
 `process`. `workflows/council.md` owns which *path* a category defaults to
-(the routine Question loop or the council escalation procedure); this
+(the routine Question loop or council deliberation); this
 section instead names which roster role is the standing authority for each
 category once a **routine** question needs a responder, so routing never falls to an
 unassigned or ad hoc identity:

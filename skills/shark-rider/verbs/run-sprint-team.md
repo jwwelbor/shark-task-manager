@@ -19,8 +19,9 @@ Usage: `/shark-rider run-sprint-team S###`
    ```
 
 3. Report the resulting terminal or paused state. After the run,
-   close the sprint only under a council ruling that names its close; otherwise
-   ask the owner.
+   close the sprint only under a council ruling that names its close, on the
+   conditions in the shark-attack council's "Sprint authority"; otherwise ask
+   the owner.
 
 ## Result
 

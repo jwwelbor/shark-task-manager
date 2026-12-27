@@ -56,7 +56,7 @@ a council ruling that names the sprint (`skills/shark-attack/workflows/council.m
   `/shark-rider run-agent-team --sprint S###`; `skills/shark-attack/workflows/parallel-team.md` owns
   active-backlog selection, topology, and integration.
 - **`--max-iterations` cap**: Prevents runaway loops when sprint selection returns the same entity repeatedly (e.g., an entity that bounced back to a non-terminal state). Default cap is 50.
-- **Explicit close gate**: Closing a sprint with carryover is a planning decision. Both skills require explicit user confirmation, or a council ruling that names the sprint, before calling `shark sprint close`, and both require a submitted Sprint Goal Review (`shark sprint goal-review` with `--outcome=accepted`) before that close call — a rejected or absent review returns the sprint to active and creates no completion row.
+- **Explicit close gate**: Closing a sprint with carryover is a planning decision. Both skills require explicit user confirmation, or a council ruling that names the sprint on the conditions in `skills/shark-attack/workflows/council.md` "Sprint authority", before calling `shark sprint close`, and both require a submitted Sprint Goal Review (`shark sprint goal-review` with `--outcome=accepted`) before that close call — a rejected or absent review returns the sprint to active and creates no completion row.
 - **JSON-only shark consumption**: All shark calls use `--json` or `--field`. Human-readable output is not a stable contract.
 
 ## JSON Handling

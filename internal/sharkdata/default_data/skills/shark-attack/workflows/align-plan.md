@@ -12,8 +12,9 @@ finds a mismatch. A seat may point out a mismatch but never changes Shark.
 ## 1. Compare
 
 Run `shark plan --json`. For the epic it offers, and for each epic a ruling
-touched, read one level down with `shark plan <epic-key> --json`. Skip an epic
-whose children are all finished, because keyed planning may advance it. Read
+touched, read one level down with `shark plan <epic-key> --json`. Keyed planning
+never writes: for an epic whose children are all finished it only previews the
+status change that would follow. Read
 an active sprint with `shark plan <sprint-key> --json`.
 
 Compare what comes back with `docs/product/direction.md` and the roadmap:

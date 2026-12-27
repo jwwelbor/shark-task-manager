@@ -130,6 +130,12 @@ Exit.
 
 ## Step 3: Branch on --mode
 
+First read `docs/product/direction.md`. An item that a ruling in force names
+for this sprint counts as confirmed under "Sprint authority" in
+`skills/shark-attack/workflows/council.md`: cite the ruling ID, add it with
+`shark sprint add`, and leave it out of the questions below. Ask the user only
+about the rest.
+
 ### 3a. Interactive Mode
 
 1. Display the readiness summary:
