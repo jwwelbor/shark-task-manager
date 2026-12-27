@@ -55,15 +55,16 @@ Read `docs/product/direction.md`.
     client's answer — including an item outside a provisional ruling's scope:
     1. Check `shark question blocking-for <entity-key> --json`; if `<client-Q>`
        already blocks it, do not re-link (duplicate links error) and release
-       any active claim with a bounded handoff (`workflows/resume.md`).
+       any active claim with the hold handoff note (`workflows/resume.md`
+       "### Handoff content").
     2. Otherwise, if `<client-Q>` is non-blocking, verify no concurrent client
        write and no unintended pre-existing `question_blocks` edges would be
        activated, then run `shark question update <client-Q> --blocking`.
     3. Run `shark link <client-Q> <entity-key> --type=question_blocks` (link
        the actual waiting item, not its parent), verify
        `shark question blocking-for <entity-key> --json` lists `<client-Q>`,
-       then release any active claim with a bounded handoff
-       (`workflows/resume.md`).
+       then release any active claim with the hold handoff note
+       (`workflows/resume.md` "### Handoff content").
     4. If any check or command fails, keep the claim and report why. Never
        deliver a provisional ruling or fall through to the standing-ruling
        bullet for an unheld waiting item.
@@ -178,7 +179,7 @@ Then apply the test in `context/client-escalation.md` to the **outcome**:
 |---|---|
 | Doesn't meet the test | Council ruling. Continue with step 7. |
 | Meets it, and work can wait or would be hard to undo | "Hold for the client" in that file. Nothing is recorded as a ruling yet. |
-| Meets it, urgent, easy to undo, and not overturning a `client` ruling | Provisional ruling. Open the client Question that file describes first, then continue with step 7. |
+| Meets it, urgent, easy to undo, and not overturning a `client` ruling | Provisional ruling. Complete "Rule provisionally" in `context/client-escalation.md` first — open the client Question, hold every out-of-scope item `<council-Q>` blocks via step 1 `(d)`, and confirm `shark question blocking-for <entity-key> --json` lists `<client-Q>` before steps 7 and 8 / answering `<council-Q>`. If any `(d)` check or command fails, stop without answering `<council-Q>`. |
 
 ## 7. Record the ruling
 
@@ -249,6 +250,12 @@ builder needs must be in place before that.
 
    If any change in 1 or 2 fails, do not respond on the Question. Report the
    failure and keep the hold until the change is made.
+
+   If this is a provisional ruling, confirm "Rule provisionally" in
+   `context/client-escalation.md` has finished: every out-of-scope item
+   `<council-Q>` blocks is held and `shark question blocking-for <entity-key> --json`
+   lists `<client-Q>`. If any `(d)` check or command failed, stop without
+   answering `<council-Q>`.
 
 3. Record the answer last:
 

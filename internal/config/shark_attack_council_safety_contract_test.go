@@ -81,7 +81,7 @@ func TestCouncil_SprintWorkflowsAndParallelTeamStayAligned(t *testing.T) {
 	parallel := flat(readCouncilFile(t, "workflows", "parallel-team.md"))
 	assert.NotContains(t, parallel, "auto-advances its parent", "parallel-team.md must not claim keyed shark plan writes")
 	assertContainsAll(t, parallel, "parallel-team preview wording", []string{
-		"only previews parent completion and selects no child work",
+		"parent whose direct children are all terminal only previews parent completion and selects no child work",
 	})
 
 	riderSkill := flat(readContractFile(t, root, "skills", "shark-rider", "SKILL.md"))
@@ -97,4 +97,63 @@ func TestCouncil_LifecycleHtmlMentionsRuledSprintAdd(t *testing.T) {
 		"or a council ruling that names the sprint and specific items",
 		"Explicit confirmation before start (except <code>/run-sprint</code> auto-starting a planning sprint) and close, or a council ruling that names the sprint",
 	})
+}
+
+// Sweeps every provisional-claim, hold-before-answer, and hold-handoff sibling
+// site (CC-060 round 1 review N2, N3, N4) so no sibling regresses independently.
+func TestCouncil_SweptProvisionalHoldAndHandoffSites(t *testing.T) {
+	deliberate := readCouncilFile(t, "workflows", "deliberate.md")
+	step6 := flat(section(t, deliberate, "## 6. Join once"))
+	assertContainsAll(t, step6, "deliberate step 6 provisional hold-before-answer", []string{
+		"Complete \"Rule provisionally\" in `context/client-escalation.md` first",
+		"hold every out-of-scope item `<council-Q>` blocks via step 1 `(d)`",
+		"`shark question blocking-for <entity-key> --json` lists `<client-Q>` before steps 7 and 8 / answering `<council-Q>`",
+		"stop without answering `<council-Q>`",
+	})
+	step8 := flat(section(t, deliberate, "## 8. Pass it to the builders, then release the work"))
+	assertContainsAll(t, step8, "deliberate step 8 provisional guard", []string{
+		"every out-of-scope item `<council-Q>` blocks is held",
+		"`shark question blocking-for <entity-key> --json` lists `<client-Q>`",
+		"stop without answering `<council-Q>`",
+	})
+
+	assertProvisionalClaimScoped(t)
+	assertHoldHandoffSingleSourced(t)
+}
+
+func assertProvisionalClaimScoped(t *testing.T) {
+	t.Helper()
+	root := findRepoRootForAudit(t)
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+		bad  string
+	}{
+		{"authority.md", readCouncilFile(t, "context", "authority.md"), "inside provisional scope under a provisional ruling", "Under a provisional ruling nothing holds the work:"},
+		{"client-escalation.md", readCouncilFile(t, "context", "client-escalation.md"), "For work inside provisional scope, nothing holds the work, so keep every claim.", "Nothing holds the work, so keep every claim."},
+		{"parallel-team.md", readCouncilFile(t, "workflows", "parallel-team.md"), "For work inside provisional scope under a provisional ruling, it keeps the claim", "Under a provisional ruling it keeps the claim"},
+		{"council.md", readCouncilFile(t, "workflows", "council.md"), "for work inside provisional scope under a provisional ruling, the claim stays", "under a provisional ruling the claim stays"},
+		{"shark-rider/verbs/run.md", readContractFile(t, root, "skills", "shark-rider", "verbs", "run.md"), "For work inside provisional scope under a provisional ruling, keep the claim", "Under a provisional ruling, keep the claim"},
+	} {
+		text := flat(tc.body)
+		assert.Containsf(t, text, tc.want, "%s must scope claim-keeping to provisional scope", tc.name)
+		assert.NotContainsf(t, text, tc.bad, "%s must not keep an unscoped provisional claim sentence", tc.name)
+	}
+}
+
+func assertHoldHandoffSingleSourced(t *testing.T) {
+	t.Helper()
+	resume := readCouncilFile(t, "workflows", "resume.md")
+	handoff := flat(section(t, resume, "### Handoff content"))
+	assertContainsAll(t, handoff, "resume.md hold handoff definition", []string{
+		"shark notes add <entity-key> --type blocker",
+		"`handoff` is not a valid note type",
+	})
+	restore := flat(section(t, resume, "## Restore durable context (worker refresh)"))
+	assert.Contains(t, restore, "`--type blocker` notes")
+
+	assert.Contains(t, flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "### Hold for the client")), "workflows/resume.md")
+	assert.Contains(t, flat(section(t, readCouncilFile(t, "workflows", "deliberate.md"), "## 1. Look for an earlier ruling")), "workflows/resume.md")
+	assert.Contains(t, flat(section(t, readCouncilFile(t, "workflows", "parallel-team.md"), "## Question holds and council routing")), "workflows/resume.md")
 }

@@ -68,9 +68,8 @@ Pass free text in single quotes, as `workflows/deliberate.md` step 2 says.
 Never record a `council` answer on the first Question; that would release the
 work. If nothing is waiting on the answer, leave out `--blocking` and the link.
 
-Then release the claim on each held item, with a bounded handoff note
-(`shark notes add <entity-key> --type blocker '<client-Q>: ...'`, see
-`workflows/resume.md`; `handoff` is not a valid note type). Don't keep a claim
+Then release the claim on each held item, with the hold handoff note defined
+in `workflows/resume.md` ("### Handoff content"). Don't keep a claim
 alive for a person. Sprint selection skips the held items and offers the next one.
 
 ### Rule provisionally

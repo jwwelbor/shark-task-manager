@@ -22,10 +22,11 @@ person can answer as the client.
 ## What each seat reads
 
 Give each seat the paths that exist, not the whole table. Because bundled
-`shark-attack` files may not exist on disk in the project, include the active
-client-escalation test in the brief or packet (from
-`docs/product/escalation_triggers.md` when present, or from
-`shark skill get shark-attack context/client-escalation.md`).
+`shark-attack` files may not exist on disk in the project, always include
+"## The test" from `shark skill get shark-attack context/client-escalation.md`
+in the brief or packet, and add `docs/product/escalation_triggers.md` when it
+exists (never either/or: the irreversible and `client`-ruling lines stay in
+force regardless).
 
 | Seat | Reads |
 |---|---|

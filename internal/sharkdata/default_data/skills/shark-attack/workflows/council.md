@@ -74,8 +74,8 @@ releases the waiting work.
 - Never open a second Question or a parallel record for the same matter,
   except the client Question that file describes.
 - The asking entity's claim stays alive by heartbeat while the seats work. It
-  is released only when the council holds the work for the client; under a
-  provisional ruling the claim stays.
+  is released only when the council holds the work for the client; for work
+  inside provisional scope under a provisional ruling, the claim stays.
 - Older records under `docs/council/escalations/` stay readable. If one is
   still `unresolved`, take its question through `deliberate.md` and add a
   pointer to the ruling.

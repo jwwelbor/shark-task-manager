@@ -96,8 +96,9 @@ The branches are mutually exclusive:
   one `Q###` for the council and rules. The entity-parent teammate retains the
   delivery entity lease and heartbeats while the seats work; the coordinator
   never takes delivery-entity ownership. If the council holds the matter for the client, the
-  teammate writes a bounded handoff and releases the entity. Under a
-  provisional ruling it keeps the claim and carries on.
+  teammate writes the hold handoff (`workflows/resume.md` "### Handoff
+  content") and releases the entity. For work inside provisional scope under a
+  provisional ruling, it keeps the claim and carries on.
 
 Ready unrelated work continues through rolling refill.
 
@@ -111,7 +112,8 @@ wait timeout:
    pointers; discard the worker, release the entity, and refill with the ready
    key. The open Question continues to gate the held entity.
 2. At a run stop, resume boundary, or team cleanup, convert every live hold to
-   the same bounded handoff before worker cleanup.
+   the same hold handoff (`workflows/resume.md` "### Handoff content") before
+   worker cleanup.
 3. If all remaining work is Question-gated and selection has no ready key,
    take open `council` Questions through `deliberate.md`. Report what is left,
    starting with the Questions waiting for the client. Do not call this completion.

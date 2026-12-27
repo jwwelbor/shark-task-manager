@@ -61,8 +61,6 @@ func TestCouncil_MaterialQuestionEndsInARuling(t *testing.T) {
 	assert.Contains(t, team, "the coordinator runs `council.md`, which opens one `Q###` for the council and rules")
 }
 
-// A Question that waits for the client is the client's alone. If the council
-// replaced or answered it, held work would be released without the client.
 // Both provisional paths must hold and verify every out-of-scope item blocked
 // by <council-Q> before recording an answer on <council-Q>.
 func TestCouncil_ProvisionalPathsHoldOutOfScopeBeforeAnswering(t *testing.T) {
@@ -89,6 +87,8 @@ func TestCouncil_ProvisionalPathsHoldOutOfScopeBeforeAnswering(t *testing.T) {
 	assert.NotContains(t, authority, "Under a provisional ruling nothing holds the work:")
 }
 
+// A Question that waits for the client is the client's alone. If the council
+// replaced or answered it, held work would be released without the client.
 func TestCouncil_ClientQuestionIsNeverAnsweredOrReplacedByTheCouncil(t *testing.T) {
 	deliberate := readCouncilFile(t, "workflows", "deliberate.md")
 	earlier := flat(section(t, deliberate, "## 1. Look for an earlier ruling"))
@@ -378,16 +378,18 @@ func TestCouncil_DocumentedCommandsAndPointerRules(t *testing.T) {
 }
 
 // CC-060 trial fixes: keep seats self-contained when bundled files are not on
-// disk, prevent unnecessary client confirmations, and name a valid note type
-// for client-hold handoffs.
+// disk, prevent unnecessary client confirmations, and single-source the
+// valid note type for client-hold handoffs in workflows/resume.md.
 func TestCouncil_TrialFixesArePinned(t *testing.T) {
 	seats := flat(readCouncilFile(t, "context", "council-seats.md"))
 	assertContainsAll(t, seats, "CC-060 seat brief fixes", []string{
-		"include the active client-escalation test in the brief or packet",
+		"always include \"## The test\" from `shark skill get shark-attack context/client-escalation.md` in the brief or packet",
+		"add `docs/product/escalation_triggers.md` when it exists",
+		"never either/or",
 		"never ask the client to confirm a council-level ruling",
 	})
 
 	hold := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "### Hold for the client"))
-	assert.Contains(t, hold, "--type blocker")
+	assert.Contains(t, hold, "workflows/resume.md")
 	assert.NotContains(t, hold, "--type handoff")
 }
