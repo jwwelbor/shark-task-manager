@@ -224,3 +224,44 @@ func TestCouncil_RequestsReachTheProcedure(t *testing.T) {
 	assertInOrder(t, query, "## Council-intent recognizer", "workflows/deliberate.md",
 		"bundle is older than this skill", "## Consult-intent recognizer")
 }
+
+// The council's commands and pointer rules are checked against the CLI, so a
+// worker that copies them verbatim isn't refused.
+func TestCouncil_RecordingCommandsMatchTheCLI(t *testing.T) {
+	deliberate := flat(readCouncilFile(t, "workflows", "deliberate.md"))
+	assertContainsAll(t, deliberate, "resolution pointers", []string{
+		"| `product_decision` | `docs/product/progress.md#<anchor>`, always, even when the full record sits in another file",
+		"| `architecture_decision` | `<adr-path>;<affected-doc-path>`: two or more existing repo-relative files separated by semicolons, with no `#anchor`",
+		"| `feature_change` | The entity's existing doc path, with no `#anchor`",
+		`shark related-docs add "<ruling ID>" <record-file-path> --<epic|feature|task|bug|change|tech-debt>=<key>`,
+		"one entity per call",
+		"without an `#anchor`",
+		"A sprint ruling gets only the decision note",
+	})
+	assert.NotContains(t, deliberate, "the pointer is a path in the project")
+
+	escalation := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "## The client's answer"))
+	assertContainsAll(t, escalation, "client answer flags", []string{
+		"--by=client", "--responder=client", "--resolution-owner=client",
+		"Superseding the council Question keeps `--resolution-owner=tech-director`",
+	})
+
+	// A trailing backslash continues the goal-review command onto its next line.
+	authority := strings.ReplaceAll(flat(section(t, readCouncilFile(t, "workflows", "council.md"), "## Sprint authority")), ` \ `, " ")
+	assertContainsAll(t, authority, "sprint commands", []string{
+		"shark sprint start <S###> --json",
+		"shark sprint goal-review <S###> --goal=... --before=... --after=... --reviewer=product-manager --outcome=accepted --json",
+		"shark sprint close <S###> [--carryover=next|backlog] --json",
+		"`skills/sprint-execution/workflows/run-sprint.md`",
+		"`close` is refused unless the latest goal review is accepted",
+	})
+
+	align := flat(readCouncilFile(t, "workflows", "align-plan.md"))
+	assertContainsAll(t, align, "plan alignment commands", []string{
+		"`shark unlink <later> <earlier> --type=<type>`",
+		"An open blocking Question holds an item only in `shark plan <sprint>`, in standalone collection plans (bugs, change cards, tech debt) and in `shark next <key>`. It does **not** hold the item in bare `shark plan` or `shark plan <epic|feature>`",
+		"A draft epic or feature has no `on_hold` transition",
+		"`follows` links (epics) or `--order` (features, tasks)",
+		`shark status set <key> on_hold --reason="<ruling ID>: ..."`,
+	})
+}

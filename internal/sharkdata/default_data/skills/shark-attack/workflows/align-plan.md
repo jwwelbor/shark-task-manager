@@ -31,7 +31,7 @@ differently:
 
 | Level | Ranked by, in this order | Correct it with |
 |---|---|---|
-| Epics | Unfinished `depends_on` and `blocks` links; then `follows` links; then priority (high, medium, low) | `shark link <later> <earlier> --type=follows`, `shark unlink`, `shark update <epic> --priority=<level>` |
+| Epics | Unfinished `depends_on` and `blocks` links; then `follows` links; then priority (high, medium, low) | `shark link <later> <earlier> --type=follows`, `shark unlink <later> <earlier> --type=<type>`, `shark update <epic> --priority=<level>` |
 | Features in an epic | Execution order | `shark update <feature> --order=<n>` |
 | Tasks in a feature | Execution order, then priority | `shark update <task> --order=<n>` |
 | Sprint items | Sprint position; then execution order; then priority | `shark sprint reorder <sprint> <key> <position>` |
@@ -46,6 +46,15 @@ differently:
 - Leave a tie alone when the work really can run in parallel.
 - Park or defer work the direction puts off, through its own workflow, with
   the ruling ID as the reason. Don't lower its priority and hope.
+- An open blocking Question holds an item only in `shark plan <sprint>`,
+  in standalone collection plans (bugs, change cards, tech debt) and in
+  `shark next <key>`. It does **not** hold the item in bare `shark plan` or
+  `shark plan <epic|feature>`, so don't park or reorder an item merely
+  because a Question holds it.
+- A draft epic or feature has no `on_hold` transition. Order unstarted draft
+  work behind earlier work with `follows` links (epics) or `--order`
+  (features, tasks). Use `shark status set <key> on_hold --reason="<ruling ID>: ..."`
+  only for in-flight items whose current step allows `on_hold`.
 - Create missing work as a draft with the ruling ID. Don't specify it here.
 
 Change only what a client or council ruling supports. If `shark plan` is wrong

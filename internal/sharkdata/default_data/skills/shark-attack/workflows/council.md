@@ -133,6 +133,19 @@ isn't enough, and neither is a finished backlog.
 - Closing a sprint isn't a public release and doesn't spend money. Either one
   is tested against `context/client-escalation.md` on its own.
 
+The commands are the ones `skills/sprint-execution/workflows/run-sprint.md`
+uses in Step 4:
+
+```sh
+shark sprint start <S###> --json
+shark sprint goal-review <S###> --goal=... --before=... --after=... \
+  --reviewer=product-manager --outcome=accepted --json
+shark sprint close <S###> [--carryover=next|backlog] --json
+```
+
+All five `goal-review` flags are required, and `close` is refused unless the
+latest goal review is accepted.
+
 ## Result
 
 A routine question stays in the ordinary E39 `Q###` loop. A material question

@@ -180,7 +180,12 @@ builder needs must be in place before that.
 
    ```sh
    shark notes add <key> --type decision "<ruling ID>: <ruling in one sentence>"
+   shark related-docs add "<ruling ID>" <record-file-path> --<epic|feature|task|bug|change|tech-debt>=<key>
    ```
+
+   `related-docs add` links one entity per call, so run it once for each
+   affected entity. Give it the record's file path without an `#anchor`. A
+   sprint ruling gets only the decision note.
 
 3. Record the answer last:
 
@@ -193,8 +198,16 @@ builder needs must be in place before that.
    shark release Q### --session=<sid>
    ```
 
-   The answer summary is limited to 1,000 bytes and the pointer is a path in
-   the project. Keep the session through `resolve`. If a call fails, fix the cause and
+   The answer summary is limited to 1,000 bytes. Set `--resolution-pointer`
+   by `--resolution-kind`, and make every file it names exist:
+
+   | `--resolution-kind` | `--resolution-pointer` |
+   |---|---|
+   | `product_decision` | `docs/product/progress.md#<anchor>`, always, even when the full record sits in another file that the log entry links to |
+   | `architecture_decision` | `<adr-path>;<affected-doc-path>`: two or more existing repo-relative files separated by semicolons, with no `#anchor` |
+   | `feature_change` | The entity's existing doc path, with no `#anchor` |
+
+   Keep the session through `resolve`. If a call fails, fix the cause and
    repeat that call. Don't open a second Question for the same ruling.
 
 If a worker is still waiting for the answer, deliver it through

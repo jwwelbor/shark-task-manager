@@ -89,7 +89,17 @@ message isn't one either.
 
 Handle a real answer like a ruling, with `By` set to `client`: write the
 record and the `direction.md` row, update Shark, then claim, respond and
-resolve as `client` (`workflows/deliberate.md` steps 7 and 8).
+resolve as `client` (`workflows/deliberate.md` steps 7 and 8). Use these flags
+on the client Question, not the council's:
+
+```sh
+shark claim <client-Q> --by=client --json
+shark question respond <client-Q> --session=<sid> --responder=client ...
+shark question resolve <client-Q> --session=<sid> --resolution-owner=client ...
+```
+
+The council Question was configured with `tech-director`, so do not copy that
+here. Superseding the council Question keeps `--resolution-owner=tech-director`.
 
 If it overturns a provisional ruling, replace that row, and create the work to
 undo or change what was built on it.
