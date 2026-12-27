@@ -98,5 +98,5 @@ After these commands ship, replace the README's temporary source-symlink steps
 with `shark admin rider install` examples. Keep the manual path documented only
 for contributors.
 
-Observed surfaces include `Makefile`, `internal/sharkdata/embed.go`,
+Observed surfaces include `Makefile`, `internal/sharkdata/embed_fs.go`,
 `skills/shark-rider/`, and the installation section in `README.md`.

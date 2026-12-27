@@ -5,6 +5,8 @@ title: Distribute and install Shark Rider from the Shark CLI
 description: Package a version-matched Shark Rider distribution with Shark and add explicit administrative commands under 'shark admin rider' for safe install, status, and uninstall operations at user or project scope. Support Claude Code and Codex first; keep Rider architecturally separate from project shark-data, and gate Copilot or other host claims on validated adapter conformance in E38-F10. Preserve idempotent updates, owned-file cleanup, host-specific destinations, and accurate onboarding documentation.
 ---
 
+> Superseded: moved to E07-F48-distribute-and-install-shark-rider-from-the-shark. This feature is cancelled; do not edit this copy.
+
 # Distribute and install Shark Rider from the Shark CLI
 
 **Feature Key**: E38-F13-distribute-and-install-shark-rider-from-the-shark

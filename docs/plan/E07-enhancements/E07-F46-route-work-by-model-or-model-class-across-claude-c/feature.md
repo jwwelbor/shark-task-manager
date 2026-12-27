@@ -186,7 +186,7 @@ If a task needs storage beyond `step_runs`, a signature scheme or a new state ma
 
 ## Delivery
 
-1. **Route:** classes, config, resolver, agy launcher, `shark admin routes`, Rider, `step_runs`, and fallback before work starts. Checks 1-6, 8 and 11. This is a schema change (36 to 37).
+1. **Route:** classes, config, resolver, agy launcher, `shark admin routes`, Rider, `step_runs`, and fallback before work starts. Checks 1-6, 8 and 11. This is a schema change (a new migration).
 2. **Trust:** independence, the override, and rerunning a failed review. Checks 7, 9 and 10.
 
 Size L. It stays one feature because both parts share the resolver, and it ships as two pull requests. CC-055 merges first.
