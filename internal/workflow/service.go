@@ -503,7 +503,7 @@ func (s *Service) ResolveAlias(status string) string {
 }
 
 // StatusAliasMap returns the old-status -> new-step map for the active workflow
-// (empty for legacy workflows). Used by the one-shot status migration.
+// (empty for legacy workflows).
 func (s *Service) StatusAliasMap() map[string]string {
 	if s.workflow == nil {
 		return map[string]string{}
