@@ -1,0 +1,213 @@
+# Deliberate: run the council and rule
+
+## Goal
+
+Answer one question of product direction, roadmap, priority, architecture or
+experience, record the ruling, and pass it to the people building. Use it for
+a request such as "use the shark-attack council to resolve X", and for every
+question `council.md` classifies as material.
+
+The council **rules**. It doesn't hand its homework back to the client. Only
+an outcome that meets `context/client-escalation.md` goes to the client.
+
+The session that runs this file is the **coordinator**. It owns every Shark
+mutation and every file written here. A seat only reads and advises.
+
+## 1. Look for an earlier ruling
+
+Read `docs/product/direction.md`.
+
+- If a standing ruling covers the question and its "Reopens when" condition
+  isn't met, answer from it, name its ID, and stop. Launch no seats. If an
+  open Question asked this, record the answer on it as step 8 describes.
+- If the condition is met, or there is new evidence the ruling didn't have,
+  continue and say which ruling is being reopened.
+- Only the client overturns a ruling marked `client`. New evidence against one
+  goes to the client under `context/client-escalation.md`.
+
+If the file doesn't exist, create it in step 7. On that first run, look
+through the existing decision records and list the rulings that are plainly
+still in force. Copy what the record says; don't infer a ruling from silence.
+
+## 2. Open the Question
+
+Search existing Questions for the same decision first
+(`skills/question-management/SKILL.md`). Reuse a match that is still `draft`.
+Reuse one already configured for `council`. One configured for somebody else
+can't be reconfigured: open a new one, and supersede the old one after the new
+one is linked.
+
+```sh
+shark question create "<decision to make>" --summary="<one paragraph>" \
+  --requester="<who asked>" [--blocking]
+shark question configure-workflow Q### --resolution-owner=tech-director \
+  --responder=council
+shark link Q### <entity-key> --type=question_blocks   # only when work waits
+```
+
+- Add `--blocking` and the link only when a named item can't safely continue
+  without the answer. Without `--blocking` the link holds nothing.
+- Configure before linking.
+- Link the item that is actually waiting. A link to its parent doesn't hold
+  the item in sprint selection.
+- Don't claim the Question yet. Its lease would run out while the seats work.
+
+A worker's `needs_council` reply carries only `evidence`. Write the question
+from that evidence.
+
+## 3. Gather the evidence
+
+Follow "Collect the evidence" in `workflows/whats-next.md` to produce one
+packet. Limit it to what bears on the question. Reuse a recent packet when
+nothing relevant has changed since.
+
+## 4. Choose the seats and write the brief
+
+Choose seats from the table in `context/council-seats.md`. Seats named in the
+request replace the default. A question that needs one role doesn't need a
+council: give it to that role.
+
+Write one brief, the same for every seat, beside the packet in the project's
+working-artifact folder (`dev-artifacts/YYYY-MM-DD-council-<slug>/` unless the
+project uses another):
+
+1. The request, in the asker's exact words.
+2. The decision to make, and the options that are really open. Always include
+   doing nothing.
+3. What is known, with sources. Mark anything unproven "check this if your
+   answer rests on it".
+4. Any deadline, and the budget already approved.
+5. The same questions for everyone. Always ask:
+   - Is this needed now, next, later or never?
+   - Which persona does it serve, and which success criterion does it move?
+   - What would you drop or delay to make room?
+   - What would change your mind?
+
+Keep the brief neutral. Don't state a preference, name a favourite, or tell
+seats to be hard on one option. Agreement that the brief asked for proves
+nothing.
+
+## 5. Get the answers, separately
+
+Launch every seat at the same time as its own host subagent, read-only, with
+the handoff in `context/council-seats.md`. Don't show a seat another seat's
+answer, and don't tell it what the others think.
+
+- Load each persona with `shark agent get <role>`. If one doesn't load, report
+  the missing seat. Don't replace it silently.
+- If a seat doesn't return, ping it once, then replace it once. If it is still
+  missing, go on and name the gap in the ruling.
+- If the host can't launch subagents, take the seats one at a time yourself
+  and say in the ruling that they weren't independent.
+
+## 6. Join once
+
+Wait for every seat, then join the answers one time.
+
+- Where seats disagree about a **fact**, check the fact. Don't ask again.
+- Where they disagree about **judgment**, the chair (the tech director) decides
+  on the evidence. Don't count votes and don't average the positions.
+- Prefer the smallest option that moves the goal and can be undone.
+- Keep the dissent. Someone will need it if the ruling is reopened.
+- If product documents are missing, say so in the ruling. Rule on the evidence
+  there is, and don't invent a direction.
+
+Then apply the test in `context/client-escalation.md` to the **outcome**:
+
+| Result | Next |
+|---|---|
+| Doesn't meet the test | Council ruling. Continue with step 7. |
+| Meets it, and work can wait or would be hard to undo | "Hold for the client" in that file. Nothing is recorded as a ruling yet. |
+| Meets it, urgent and easy to undo | Provisional ruling. Continue with step 7, and open the client Question that file describes. |
+
+## 7. Record the ruling
+
+Write the record first and the index second.
+
+**The record** goes where the decision already belongs:
+
+| Ruling | Record | Resolution kind |
+|---|---|---|
+| Direction, roadmap, priority, sprint | Decision Log in `docs/product/progress.md` | `product_decision` |
+| Architecture | An ADR, plus the document it affects | `architecture_decision` |
+| One feature, task, bug or change | That entity's own document | `feature_change` |
+
+Give each Decision Log entry its own heading, so that the pointer
+`docs/product/progress.md#<anchor>` leads somewhere; Shark checks only that
+the file exists. If the file is missing, create it with a `## Decision Log`
+section. If the project keeps decision files elsewhere, write the full record
+there and link to it from the log entry.
+
+A record states the question, the ruling and why, who sat, where they
+differed, what isn't being done now and what brings it back, and the evidence.
+If the ruling changes the order of work, update the roadmap too.
+
+**The index** is `docs/product/direction.md`, one row per ruling in force:
+
+```markdown
+# Standing direction
+
+Rulings in force. Read this before you choose, scope or design work.
+Only the client overturns a client ruling.
+
+| ID | Ruling | By | Applies to | Reopens when | Record |
+|---|---|---|---|---|---|
+| R-2026-01-15-01 | Finish import before export | council | E04, E06 | Import is accepted | [record](progress.md#r-2026-01-15-01) |
+```
+
+- `By` is `client`, `council`, or `provisional (Q###)`.
+- A provisional row also lists the work built on it, so that it can be undone.
+- Replace the row when a ruling is replaced. The record keeps the history.
+- Keep it short enough to read in full on every turn.
+
+Commit both files the way the project commits its documents. If you may not
+commit, say that they are uncommitted.
+
+## 8. Pass it to the builders, then release the work
+
+Do these in order. **The hold on linked work ends the moment the answer is
+recorded on the Question**, not when the Question is resolved, so everything a
+builder needs must be in place before that.
+
+1. Update Shark to match the ruling, and nothing beyond it:
+   - priority, order and business value;
+   - work to create, defer, park or cancel;
+   - sprint membership, and starting or closing a sprint under
+     "Sprint authority" in `council.md`.
+2. Add a decision note with the ruling ID to each affected entity, and link
+   the record to it. The note is what reaches a builder on an older branch.
+
+   ```sh
+   shark notes add <key> --type decision "<ruling ID>: <ruling in one sentence>"
+   ```
+
+3. Record the answer last:
+
+   ```sh
+   shark claim Q### --by=council --json          # keep the session ID
+   shark question respond Q### --session=<sid> --responder=council \
+     --summary="<ruling ID>: <ruling and reason>" --evidence-pointer=<record-path>
+   shark question resolve Q### --session=<sid> --resolution-owner=tech-director \
+     --resolution-kind=<kind> --resolution-pointer=<pointer>
+   shark release Q### --session=<sid>
+   ```
+
+   Keep the session through `resolve`. If a call fails, fix the cause and
+   repeat that call. Don't open a second Question for the same ruling.
+
+If a worker is still waiting for the answer, deliver it through
+`workflows/resume.md`.
+
+The council doesn't dispatch builds. Work it has made ready runs through the
+ordinary keyed Rider and sprint loops.
+
+## 9. Report
+
+Tell the client in a few lines: the ruling and its ID, why, any dissent that
+matters, what changed in Shark, and what is waiting for them. Don't ask them
+to confirm a ruling the council was entitled to make.
+
+## Result
+
+One Question, one record, one line in `direction.md`, and Shark state that
+matches. The next session finds the ruling without being told.
