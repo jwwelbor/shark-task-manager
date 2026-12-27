@@ -11,6 +11,7 @@ uses this file.
 | "What's next?" when the roadmap doesn't change | `product-manager`, `tech-director` |
 | Architecture approach | `architect`, `tech-director`; add `product-manager` when scope or cost changes |
 | Customer experience | `cx-designer`, `product-manager` |
+| A quality gate or acceptance dispute | `qa`, `tech-director`; add `product-manager` when acceptance itself is in question |
 
 The tech director is the chair. When the tech director has no seat, the
 coordinator still settles a tie from the chair's point of view.
@@ -28,7 +29,8 @@ Give each seat the paths that exist, not the whole table.
 | `product-manager` | The full personas, market research (D03), the roadmap and the critical path in `docs/plan/` |
 | `cx-designer` | The full personas, stakeholder insights (D05), journeys, touchpoints and friction points (D09 to D11) |
 | `architect` | `docs/architecture/` with its ADRs, feasibility (D04), and `docs/product/cross-epic-integration-map.md` |
-| `tech-director` | Sprint state, blockers, open Questions and pull requests in the packet, and the integration map |
+| `tech-director` | Sprint state, blockers, open Questions, pull requests and `shark plan` output in the packet, and the integration map |
+| `qa` | The acceptance criteria, the gate's evidence, and the reproduction |
 
 Personas are in `docs/personas/` or in `docs/product/` as D08. Read the
 priority order of the personas when there is one, and any anti-persona. A

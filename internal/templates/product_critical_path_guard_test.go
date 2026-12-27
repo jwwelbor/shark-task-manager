@@ -149,7 +149,8 @@ func TestTwelvePromptsInvokeProductCriticalPathGuardExactlyOnce(t *testing.T) {
 // directive to six of these prompts and rewrites the task prompt's
 // missing-line sentence, and by TD-291 for the task_review Round 2+ funnel
 // and severity guardrails, and by E07-F45 for the single size, tier and scope
-// definitions and the re-entry guard. Originally
+// definitions and the re-entry guard, and by CC-059 for council sprint
+// authority in the sprint planning and closing prompts. Originally
 // the values recorded content exactly as it existed before T-E34-F10-002
 // added the guard invocation (captured from the pre-edit checked-in files).
 // TestTwelvePromptsAddGuardAsPureAddition reconstructs each file's
@@ -158,9 +159,9 @@ func TestTwelvePromptsInvokeProductCriticalPathGuardExactlyOnce(t *testing.T) {
 // altered pre-existing line) changes the hash and fails this test
 // (test-plan.md TC-003, spec.md AC-3/REQ-NF-001).
 var productCriticalPathGuardBaselineSHA256 = map[string]string{
-	"sprint/planning.md":         "e3c4533ef84d2b034269fd35e513ebc6a3713db07aa1026707760d166e0e0f20",
+	"sprint/planning.md":         "e8e473ba54d36b5415684ca638089afa31c9dabf212af89d95690863af19c5c3",
 	"sprint/active.md":           "53c5a726dccf182415ab1e7df850494bbc5f4563dd4d4eed94aaf36d29ed05ca",
-	"sprint/closing.md":          "7517ac01f0008edca09291f1c595adb63c16a39e9868f83d376f767a88480e1b",
+	"sprint/closing.md":          "28e17243386e0c8c0460a06387cea318ff9b762316ef242424e982adbaea53ce",
 	"epic/assessment.md":         "f97f2787acf7b57d61103a3b50f7484458db7dbec5f3fd2e58dd07a8aae4317e",
 	"epic/decomposition.md":      "e3cbf67cf5a4f894dbd1618544e69f0c7f6221f5d08218e3ef22084648fef1d4",
 	"epic/active.md":             "d821d8ffef1ed1f3422133397e318c9bb92e7be702ec2e695ce0430f04c9f23a",

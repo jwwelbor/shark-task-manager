@@ -25,6 +25,19 @@ second workflow, scheduler, claim store, or provider runtime.
    - `docs/council/escalations/`
    - `docs/council/inbox/<member-id>/`
 
+   Rulings don't live here. They go in the project's decision record, with one
+   line each in `docs/product/direction.md`; the first council session creates
+   both when they are missing (`workflows/deliberate.md` step 7).
+
+   Suggest adding this line to the project's agent instructions (`CLAUDE.md`,
+   `AGENTS.md` or both), so that ordinary sessions follow the rulings too:
+
+   > Read `docs/product/direction.md` before choosing, scoping or designing
+   > work. A ruling there stands until its reopen condition is met.
+
+   Offer `docs/product/escalation_triggers.md` only when the client wants a
+   different line than the default in `context/client-escalation.md`.
+
 3. Copy and adapt `context/roster-schema.yaml` only when the project needs a
    roster. Keep member IDs stable, map built-in IDs to existing personas, and
    treat `model_tier` as a preference rather than routing or claim authority.
@@ -44,8 +57,9 @@ second workflow, scheduler, claim store, or provider runtime.
 
 ## Handle missing prerequisites
 
-If product gates are missing, recommend bootstrap or an escalation.
-Do not guess product decisions. If a required team capability is unavailable,
+If the vision, success criteria or personas are missing, say so and recommend
+bootstrap. The council can still rule on the evidence there is, but it doesn't
+invent a vision. If a required team capability is unavailable,
 state the reason and use an explicit sequential fallback only when it is safe;
 else stop with an actionable capability gap. Preserve ordinary
 `/shark-rider run` routing in every case.

@@ -1,13 +1,14 @@
 # /shark-rider run-sprint — Solo sprint execution
 
 Solo sequential pull-loop: repeatedly calls the sprint-scoped `shark plan S###`
-selector, delegates each entity to `/shark-rider run`, and prompts before closing.
+selector, delegates each entity to `/shark-rider run`, and prompts before closing
+unless a council ruling already names the close.
 
 Usage: `/shark-rider run-sprint S### [--agent=TYPE] [--max-iterations=N] [--carryover=VALUE]`
 
 - `--agent=TYPE` — pull only entities for a specific agent type
 - `--max-iterations=N` — cap the loop at N iterations (default 50)
-- `--carryover=VALUE` — pass to `shark sprint close` if the user confirms close
+- `--carryover=VALUE` — pass to `shark sprint close` if the user confirms close; a council ruling supplies its own
 
 ## Procedure
 

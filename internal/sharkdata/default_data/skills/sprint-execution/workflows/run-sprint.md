@@ -1,6 +1,6 @@
 # Workflow: /shark-rider run-sprint
 
-Solo sprint pull-loop. Calls the sprint-scoped `shark plan S###` selector to get the next entity, delegates to `/shark-rider run` for per-entity orchestration, loops until no dispatchable entity is selected or `--max-iterations` is reached, then prompts the user before closing the sprint. Never auto-closes.
+Solo sprint pull-loop. Calls the sprint-scoped `shark plan S###` selector to get the next entity, delegates to `/shark-rider run` for per-entity orchestration, loops until no dispatchable entity is selected or `--max-iterations` is reached, then prompts the user before closing the sprint, unless a council ruling already names its close. Never auto-closes.
 
 ---
 
@@ -272,9 +272,17 @@ If LOOP_OUTCOME is paused:
 
 ## Step 4: Close Gate
 
-**THIS STEP REQUIRES EXPLICIT USER CONFIRMATION. Do NOT skip this step under any circumstances.**
+**THIS STEP REQUIRES EXPLICIT USER CONFIRMATION, OR A COUNCIL RULING IN FORCE THAT NAMES THIS SPRINT'S CLOSE. Do NOT skip this step under any circumstances.**
 
-If `LOOP_OUTCOME` is `paused` or `capped`, state that the sprint is not verified drained. List assignment keys and statuses only when they come from a complete, successful all-status read (`TERMINALITY_CHECK_COMPLETE` is true). If the inventory is unavailable or incomplete, say so and do not imply the full remaining set is known. A close with carryover may reassign or remove incomplete assignments according to the selected carryover mode. The owner must still explicitly confirm, and the accepted Sprint Goal Review below remains a separate required gate.
+Look in `docs/product/direction.md` for such a ruling. If there is one, follow
+"Sprint authority" in `skills/shark-attack/workflows/council.md`: it supplies
+the carryover choice, and the product-manager seat supplies the goal review in
+place of the questions below. Cite the ruling ID, then submit the review and
+close with the same commands. If the run is paused or capped and the ruling
+doesn't cover the unfinished items, don't close; report them. With no such
+ruling, ask the user as follows.
+
+If `LOOP_OUTCOME` is `paused` or `capped`, state that the sprint is not verified drained. List assignment keys and statuses only when they come from a complete, successful all-status read (`TERMINALITY_CHECK_COMPLETE` is true). If the inventory is unavailable or incomplete, say so and do not imply the full remaining set is known. A close with carryover may reassign or remove incomplete assignments according to the selected carryover mode. The owner must still explicitly confirm (or the ruling must cover those items), and the accepted Sprint Goal Review below remains a separate required gate.
 
 Ask the user:
 ```
@@ -358,7 +366,7 @@ This workflow is safe to re-invoke:
 
 - If the sprint is already `completed`/`archived`/`cancelled`, Step 1 exits with a notice — no double-close possible (TC-NF02).
 - If re-invoked on an `active` sprint mid-execution, the loop asks `shark plan {SPRINT_KEY}` again and uses its first ordered candidate. DISPATCHED tracking is session-local and does not affect shark state.
-- `shark sprint close` is only reachable through the explicit user-confirmation gate in Step 4 — not callable via re-entry without the user answering "yes" again.
+- `shark sprint close` is only reachable through the explicit user-confirmation gate in Step 4 — not callable via re-entry without the user answering "yes" again, or a council ruling in force that names this sprint's close.
 
 ---
 
@@ -367,6 +375,6 @@ This workflow is safe to re-invoke:
 - All shark calls use `--json`.
 - `shark plan {SPRINT_KEY} --json` is the sprint-scoped source of "what to work on next". The loop does NOT read the backlog directly or pick entities itself; when it receives `parallel_candidates`, it consumes the first candidate in selector order for this solo iteration.
 - `/shark-rider run {ENTITY_KEY}` is the sole dispatch mechanism. The loop does NOT call `shark status advance` or any other entity-manipulation command directly.
-- `shark sprint close` is only called after explicit user confirmation in Step 4, and only after an accepted `shark sprint goal-review` submission for this close attempt.
+- `shark sprint close` is only called after explicit user confirmation, or under a council ruling that names this sprint's close, in Step 4, and only after an accepted `shark sprint goal-review` submission for this close attempt.
 - The loop honors `--max-iterations` and exits at the cap with a notice.
 - `shark sprint start` is called automatically only when status is `planning`, under the user's standing authorization stated in Step 1.

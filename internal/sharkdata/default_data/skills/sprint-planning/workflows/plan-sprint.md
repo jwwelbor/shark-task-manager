@@ -250,7 +250,7 @@ Declined tech-debt risk (still open under this sprint's surface):
   • {TD-KEY} — {title}
 ```
 
-**DO NOT call `shark sprint start`.** Starting a sprint is an explicit user action. The user must run `/shark-rider run-sprint {S###}` (which will offer to start the sprint if needed).
+**DO NOT call `shark sprint start`** in this workflow. Starting is a separate step, taken by the user or under a council ruling that names the sprint. The user can run `/shark-rider run-sprint {S###}` (which will offer to start the sprint if needed).
 
 ---
 
@@ -278,7 +278,7 @@ This workflow is safe to re-invoke:
 - All shark calls use `--json`.
 - `shark sprint plan` is called exactly once at the start (Step 2). It is not re-called within the same workflow body.
 - `shark sprint start` is never called.
-- `shark sprint add` is only called after explicit user confirmation.
+- `shark sprint add` is only called after explicit user confirmation, or for items a council ruling names for this sprint.
 
 ---
 

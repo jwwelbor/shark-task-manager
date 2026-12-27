@@ -66,3 +66,9 @@ members:
       - Report reproducible quality risks
     persona: qa
     model_tier: high
+  - id: cx-designer
+    role: Customer Experience Designer
+    responsibilities:
+      - Judge decisions against personas and the whole journey
+      - Surface experience gaps and friction
+    persona: cx-designer

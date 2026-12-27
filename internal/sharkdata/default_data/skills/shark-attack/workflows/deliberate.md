@@ -170,8 +170,9 @@ recorded on the Question**, not when the Question is resolved, so everything a
 builder needs must be in place before that.
 
 1. Update Shark to match the ruling, and nothing beyond it:
-   - priority, order and business value;
    - work to create, defer, park or cancel;
+   - priority, order and dependencies, by running `workflows/align-plan.md`
+     until `shark plan` offers what the ruling puts first;
    - sprint membership, and starting or closing a sprint under
      "Sprint authority" in `council.md`.
 2. Add a decision note with the ruling ID to each affected entity, and link
@@ -192,7 +193,8 @@ builder needs must be in place before that.
    shark release Q### --session=<sid>
    ```
 
-   Keep the session through `resolve`. If a call fails, fix the cause and
+   The answer summary is limited to 1,000 bytes and the pointer is a path in
+   the project. Keep the session through `resolve`. If a call fails, fix the cause and
    repeat that call. Don't open a second Question for the same ruling.
 
 If a worker is still waiting for the answer, deliver it through
@@ -204,10 +206,10 @@ ordinary keyed Rider and sprint loops.
 ## 9. Report
 
 Tell the client in a few lines: the ruling and its ID, why, any dissent that
-matters, what changed in Shark, and what is waiting for them. Don't ask them
+matters, what changed in Shark, what `shark plan` offers now, and what is waiting for them. Don't ask them
 to confirm a ruling the council was entitled to make.
 
 ## Result
 
-One Question, one record, one line in `direction.md`, and Shark state that
-matches. The next session finds the ruling without being told.
+One Question, one record, one line in `direction.md`, and a `shark plan` that
+agrees with them. The next session finds the ruling without being told.

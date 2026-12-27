@@ -17,6 +17,7 @@ READ:
 (1) Epic description at {{.file_path}}
 (2) Every document listed under `## Sources` in the epic file, when that section exists
 (3) Codebase: CLAUDE.md for project context and conventions
+(4) docs/product/direction.md if present: follow the client and council rulings that apply. If this epic conflicts with one, raise a Question for the council; do not decide the matter again
 
 PRODUCE epic PRD with these sections (and ONLY these — this is the single source of business context):
 (1) Problem statement and business justification

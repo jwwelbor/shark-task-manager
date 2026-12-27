@@ -85,18 +85,18 @@ paused, blocked, claimed, or Question-gated work and its cause.
 ## Question holds and council routing
 
 For a worker `kind: question` envelope, classify it against the material
-threshold in `council.md` before minting any Question or council artifact.
+threshold in `council.md` before minting any Question.
 The branches are mutually exclusive:
 
 - For a **routine** question, the entity-parent teammate mints, configures,
   and links the scoped `Q###` through `route-question.md`. The coordinator
   then claims that Question, routes responders, records responses, and
   resolves it under the Question lease.
-- For a **material** question, route directly through `council.md`. Do not
-  mint or claim a `Q###`. The entity-parent teammate retains the delivery
-  entity lease and heartbeats while the council route is unresolved; the
-  coordinator routes the council responders without taking delivery-entity
-  ownership.
+- For a **material** question, the coordinator runs `council.md`, which opens
+  one `Q###` for the council and rules. The entity-parent teammate retains the
+  delivery entity lease and heartbeats while the seats work; the coordinator
+  never takes delivery-entity ownership. If the matter goes to the client, the
+  teammate writes a bounded handoff and releases the entity.
 
 Ready unrelated work continues through rolling refill.
 
@@ -112,7 +112,8 @@ wait timeout:
 2. At a run stop, resume boundary, or team cleanup, convert every live hold to
    the same bounded handoff before worker cleanup.
 3. If all remaining work is Question-gated and selection has no ready key,
-   report the open `Q###` keys to the owner. Do not call this completion.
+   take open `council` Questions through `deliberate.md`. Report what is left,
+   starting with the Questions waiting for the client. Do not call this completion.
 
 ## Sprint mode
 
@@ -127,7 +128,7 @@ non-terminal direct-child precheck; call `shark plan <key>` only when that
 precheck passes, never to inspect an already-terminal parent.
 
 Sprint planning and retro are council ceremonies documented in `council.md`.
-The coordinator may participate but only the owner starts or closes a sprint.
+Start or close a sprint only as `council.md` "Sprint authority" allows.
 
 ## Isolation integrator
 
@@ -154,7 +155,7 @@ After all delivery tasks are terminal, persist one bounded feature note with:
 | `<key>` | `<member>` | `<outcome>` | `<commit or n/a>` | `<green/red/n/a>` |
 
 Also record wave count, wall-clock duration, raised/resolved Question counts,
-and fix-forward count. Keep escalations in the existing council ledger. Never
+and fix-forward count. Link the rulings made during the run. Never
 persist a rendered prompt, credential, token, unrestricted worker transcript,
 or a second Question record in this report or any handoff.
 

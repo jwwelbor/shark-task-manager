@@ -59,6 +59,10 @@ that mode-specific step.
 
 ## 5. Load relevant context
 
+When `docs/product/direction.md` exists, read it and pass on the rulings that
+bear on the question. An adviser may argue against a ruling but doesn't replace
+it; reopening one is the council's job.
+
 Read persona-referenced context only when it is relevant. Get Shark-bundled
 skills through `shark skill get <name> [relative-path]`; read host-local Shark
 Rider sub-skills from their local paths. Do not read bundled Shark persona or

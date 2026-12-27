@@ -1,6 +1,6 @@
 ---
 name: shark-attack
-description: Chair-led, evidence-based team protocol for Shark work without adding a runtime, workflow engine, or claim store.
+description: Run a council of product manager, CX designer, architect and tech director that decides product direction, roadmap, feature priority, architecture approach, issues and open questions, records the ruling, keeps the Shark plan in line with it, and asks the client only when it matters. Also says what's next, and coordinates chair-led team delivery. Use for "shark attack council", "ask the council", "have the council decide or resolve", "what should we do next", and team runs of Shark work.
 ---
 
 # Shark Attack
@@ -12,6 +12,19 @@ chair-led council. It coordinates judgment and evidence; Shark workflow metadata
 the owning dispatch loop, and the existing claim service remain authoritative.
 It does not create an AI runtime, provider configuration, credential store,
 workflow engine, or second lease store.
+
+## Start here
+
+| Request | Follow |
+|---|---|
+| "Use the council to resolve / decide / prioritize X" | `workflows/deliberate.md` |
+| "Where are we?", "What's next?" | `workflows/whats-next.md` |
+| `shark plan` offers the wrong work | `workflows/align-plan.md` |
+| "What is waiting for me?" | The client's list in `context/client-escalation.md` |
+| Deliver work with a team | The routing below |
+
+Read `docs/product/direction.md` first in every case. It holds the rulings in
+force, from the client and from earlier councils.
 
 ## Two axes and coordination routing
 
@@ -59,8 +72,8 @@ A dispatched worker that cannot proceed returns a `question` control envelope
 question — scope-bounded, single-role, no cross-entity impact — routes
 through the full mint-through-resolve E39 `Q###` loop in
 `workflows/route-question.md`. A question that trips `workflows/council.md`'s
-material threshold instead routes through that file — never through a second
-escalation format or destination.
+material threshold gets a `Q###` for the council instead, and ends in a ruling
+— never in a second escalation format or destination.
 
 ## Setup and roster
 
@@ -75,6 +88,9 @@ affect a claim. Follow `workflows/setup.md` to prepare a project's durable
 - Two axes: `context/operating-model.md`
 - Coordination routing: `workflows/coordinate.md`, `workflows/direct.md`,
   `workflows/batch.md`, `workflows/council.md`, `workflows/execute-wave.md`
+- Council: `workflows/deliberate.md`, `workflows/whats-next.md`,
+  `workflows/align-plan.md`, `context/council-seats.md`,
+  `context/client-escalation.md`
 - Authority and roles: `context/authority.md`, `context/worker-ownership.md`
 - Role-aware selection and Rider re-entry: `workflows/pull-by-role.md`
 - Questions and consultation: `workflows/route-question.md`,

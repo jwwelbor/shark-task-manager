@@ -7,7 +7,8 @@ for "where are we?" and "what should we do next?", and as the evidence step of
 `workflows/deliberate.md`. For one named entity, read that entity instead.
 
 This procedure plans. Don't claim work, advance an entity, start or close a
-sprint, or begin building here. Never use `shark next`: it can move an entity
+sprint, or begin building here. Apart from the correction below, don't change
+Shark. Never use `shark next`: it can move an entity
 while it looks for work. `shark plan` without a key is safe to read.
 
 ## Choose the mode
@@ -84,6 +85,15 @@ settling it is the next step. Finished children, a high percentage, an
 existing file or green checks don't prove that something is done; check the
 entity's own state and the evidence for its current gate.
 
+## Check that `shark plan` agrees
+
+Compare what `shark plan` offers with the rulings in force and the roadmap.
+Report every mismatch in the packet: work offered that was deferred, a settled
+tie, a stale dependency, or needed work that isn't in Shark. In next-step mode
+the coordinator corrects a mismatch that a ruling already settles, using
+`align-plan.md`. That is the only change to Shark this procedure makes. In the
+other modes, only report it.
+
 ## Recommend
 
 Skip this section in status and evidence-only modes.
@@ -122,6 +132,7 @@ original in place.
 2. The one next step.
 3. Why, in a sentence or two.
 4. Conflicts, blockers and anything waiting for the client.
-5. Links to the plans and evidence behind it.
+5. Whether `shark plan` agrees with the direction, and what was corrected.
+6. Links to the plans and evidence behind it.
 
 Link to implementation steps instead of copying them. Give no time estimates.

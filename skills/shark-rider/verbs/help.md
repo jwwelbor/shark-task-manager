@@ -17,6 +17,7 @@ Print the verb groups plus the compact command reference below.
 Getting started:  /shark-rider project bootstrap | product-design | breakdown [docs-path]
 Day-to-day:       /shark-rider run <key> | triage "desc" | demo <epic-key|feature-key|sprint-key> [--draft] | walkthrough <entity-key|docs-path> [scope] | viewer | status | list <key> | get <key>
 Sprint:           /shark-rider plan-sprint <key> | run-sprint <key> | run-agent-team <epic-key|feature-key> | run-sprint-team <sprint-key> | retro-sprint <key>
+Decide:           "use the shark-attack council to resolve ..." | "what's next?" | "what is waiting for me?"
 Maintenance:      /shark-rider update-docs | amend <key> "change" | revalidate <key> | help [commands|<verb>]
 
 Read:             shark progress [epic] | shark list [epic] [feature] | shark get <key> | shark view <key> | shark search "query"
@@ -56,7 +57,7 @@ fall through to state-aware help.
 | `plan-sprint` | Scope a sprint from backlog and readiness data, then ask before adding work. |
 | `run-sprint` | Sequential sprint pull-loop using `/shark-rider run` per entity. |
 | `run-agent-team` | Run a selected root through the canonical topology adapter. The adapter selects keys and assigns each to an ordinary keyed Rider parent. |
-| `run-sprint-team` | Run an active sprint through the canonical topology adapter. It uses the active backlog and retains an explicit owner-only close gate. |
+| `run-sprint-team` | Run an active sprint through the canonical topology adapter. It uses the active backlog and closes the sprint only when the owner confirms or a council ruling names the close. |
 | `retro-sprint` | Post-close sprint retrospective from Shark sprint analytics. |
 | `update-docs` | Diff-driven refresh of `docs/architecture/*`. |
 | `amend` | Apply a spec change to an entity and rewind it to the appropriate phase. |

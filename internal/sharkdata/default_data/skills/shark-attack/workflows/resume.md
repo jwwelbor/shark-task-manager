@@ -153,6 +153,7 @@ resuming after a refresh, restores its bounded context the same way:
 
 1. Read relevant durable records in this order:
 
+   - `docs/product/direction.md`, for rulings that apply to this work
    - `docs/council/decisions/`
    - `docs/council/handoffs/`
    - `docs/council/escalations/`, including unresolved items

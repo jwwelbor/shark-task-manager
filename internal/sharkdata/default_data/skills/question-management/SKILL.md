@@ -28,7 +28,10 @@ the rationale in the working document instead of creating a Question.
 
 ## Record and route the Question
 
-1. Search for existing coverage before minting a record. Use deduplication
+1. Read `docs/product/direction.md` when it exists. A ruling in force that
+   answers the decision settles it: cite its ID and create nothing.
+
+   Then search for existing coverage before minting a record. Use deduplication
    before creation:
 
    Search Questions for the decision phrase, then page Question
@@ -46,6 +49,9 @@ the rationale in the working document instead of creating a Question.
    qualifies as a gate.
 
 3. Configure the smallest real responder set and a real resolution owner.
+   Two responders are special. `council` is answered by a council session, not
+   by one agent. `client` is answered only by the person the project is built
+   for; an agent never answers for them.
    Configure before adding a block: an earlier `question_blocks` link is inert.
 
    Use `shark question configure-workflow Q### --resolution-owner="<owner>"
@@ -62,9 +68,9 @@ the rationale in the working document instead of creating a Question.
    material threshold (`shark skill get shark-attack workflows/council.md`, or
    extracted `skills/shark-attack/workflows/council.md`). Its
    classification and category/default-path table decide council versus routine
-   routing; do not restate or replace that policy here. A Question classified
-   routine remains in the standard E39 lifecycle and creates no council
-   artifact.
+   routing; do not restate or replace that policy here. Both kinds use this
+   lifecycle. A material Question has the single responder `council` and is
+   answered through `skills/shark-attack/workflows/deliberate.md`.
 
 5. Respect the active execution protocol. When workers may not mutate Shark,
    return a structured Question proposal or answer to the parent. The parent
@@ -84,6 +90,9 @@ the rationale in the working document instead of creating a Question.
    | Shared architecture or reusable policy | `docs/architecture/adr/` |
    | Epic direction | Epic architecture and integration maps |
    | Feature, task, bug, or change decision | Authoritative local spec/design |
+
+   When the council or the client decided it, also add its line to
+   `docs/product/direction.md`, so that later sessions find it.
 
 2. Claim and respond only as the configured responder. Use the authoritative
    record's path as evidence. Do not put credentials, rendered prompts, full transcripts,
@@ -134,8 +143,9 @@ the rationale in the working document instead of creating a Question.
    ```
 
    Keep the Question open if the decision remains unresolved. Resolving a
-   Question releases a qualifying `question_blocks` gate; do not resolve merely
-   because a discussion occurred.
+   Question requires every response, and the last response already releases a
+   qualifying `question_blocks` gate. Write the authoritative record before you
+   respond, and do not respond merely because a discussion occurred.
 
 ## Report the outcome
 

@@ -9,16 +9,18 @@ Usage: `/shark-rider run-sprint-team S###`
 1. Validate the `S###` key, then retrieve and follow
    `shark skill get sprint-execution workflows/run-sprint-team.md`. That workflow reads
    the live sprint and allows delegation only from its configured
-   execution-phase status; validation never starts or closes a sprint.
+   execution-phase status. It starts a planned sprint only under a council
+   ruling that names it.
 
-2. After that read-only preflight succeeds, delegate to:
+2. After that preflight succeeds, delegate to:
 
    ```
    /shark-rider run-agent-team --sprint S###
    ```
 
-3. Report the resulting terminal or paused state. Ask the owner whether to
-   close the sprint only after the run; never start or close it automatically.
+3. Report the resulting terminal or paused state. After the run,
+   close the sprint only under a council ruling that names its close; otherwise
+   ask the owner.
 
 ## Result
 

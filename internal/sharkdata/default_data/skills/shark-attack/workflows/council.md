@@ -4,11 +4,9 @@
 
 Define the boundary between a routine question (the E39 `Q###` loop
 `route-question.md` implements) and a material question — one that needs
-council-level adjudication, per epic architecture §4.5's council
-communication contract (I-04). This file owns that boundary and, once a
-question crosses it, owns the question end to end. It also carries forward
-two procedures this restructure supersedes: the bounded council inbox and
-acknowledgement rule, and the material-question routing procedure.
+a council ruling. This file owns that boundary, the bounded council inbox, and
+the council's sprint ceremonies. `deliberate.md` owns how the council reaches
+and records a ruling.
 
 ## The material threshold
 
@@ -52,39 +50,34 @@ both paths without this shared rule deciding it.
 
 A routine question creates no `docs/council/` artifact. Route it through
 `route-question.md`'s full mint-through-resolve E39 `Q###` loop instead —
-this file does not duplicate that procedure.
+this file does not duplicate that procedure. The responder still checks
+`docs/product/direction.md` first.
 
 ## Dispatch topology
 
-Once a question is classified material, its resolution still applies the
-execution topology `coordinate.md` resolved in its own step 2 —
-`Sequential`, `Parallel with ownership`, or `Parallel with isolation` — the
-same way `batch.md` does. See `context/operating-model.md` for the topology
+Council seats always run in parallel and read-only; `deliberate.md` owns that.
+Any **building** that follows a ruling still applies the execution topology
+`coordinate.md` resolved in its own step 2 — `Sequential`, `Parallel with
+ownership`, or `Parallel with isolation` — the same way `batch.md` does. See `context/operating-model.md` for the topology
 definitions and degradation rule, and `execute-wave.md` for the parallel
 wave mechanics; this file does not restate either.
 
 ## Route a material question
 
-A material question routes through this file only — never through a second
-escalation format or destination.
+A material question gets one `Q###` with the responder `council`, and the
+council answers it. Follow `deliberate.md` from start to finish: it checks for
+an earlier ruling, opens the Question, seats the council, rules, records, and
+releases the waiting work.
 
-1. Check for `docs/product/escalation_triggers.md`. If it exists, apply its
-   configured trigger and route rules instead of the default below.
-2. Create one bounded artifact under `docs/council/escalations/` per
-   `context/message-schema.md`'s artifact contract: artifact ID, trigger,
-   requested decision, evidence, sender and recipient roles, root key,
-   optional child key, route, status, and `next_action`.
-3. When the policy file in step 1 is absent, set `status: unresolved`, set
-   `route: council-review`, and recommend `pause/review`. Do not guess a
-   product answer or name a fixed human destination.
-4. Exactly one artifact file exists per material question. Its
-   `artifact_id`, `trigger`, evidence, roles, and `created_at` never change
-   after creation; resolving the question updates only that same file's
-   `status`, `updated_at`, and `next_action` fields, and adds the
-   resolution or a pointer to its decision artifact. Never create a second
-   artifact for the same question and never delete the audit trail.
-5. Do not create an escalation for a question this file's threshold
-   classifies routine solely because the policy file in step 1 is absent.
+- Don't file an escalation and pause. A material question ends in a ruling, or
+  in a Question for the client under `context/client-escalation.md`.
+- Never open a second Question or a parallel record for the same matter,
+  except the client Question that file describes.
+- The asking entity's claim stays alive by heartbeat while the seats work. It
+  is released if the matter goes to the client.
+- Older records under `docs/council/escalations/` stay readable. If one is
+  still `unresolved`, take its question through `deliberate.md` and add a
+  pointer to the ruling.
 
 ## Council inbox and acknowledgement
 
@@ -94,10 +87,9 @@ context needed to act — no rendered prompts, credentials, access tokens,
 unrestricted worker output, absolute paths, or paths that escape
 `docs/council/`.
 
-After acting, write the result as a bounded artifact in
-`docs/council/decisions/`, `handoffs/`, or `escalations/` (a resolution is
-also filed under `escalations/`, per `context/message-schema.md`), following
-that file's artifact-field contract.
+After acting, write the result where it belongs: a ruling as `deliberate.md`
+step 7 says, and an execution handoff as a bounded artifact in
+`docs/council/handoffs/`, following `context/message-schema.md`.
 
 Acknowledge or remove the inbox message only after the durable artifact is
 present. Repeating an acknowledgement for an already acknowledged message is
@@ -114,26 +106,36 @@ context, and claim procedures for those operations.
 
 ## Sprint ceremonies
 
-Sprint planning and retro are council ceremonies, not coordinator scheduling
-or lifecycle actions. During planning, the product-manager chairs; the
-scrum-master supplies capacity, velocity, readiness, and planning evidence;
-the business-analyst confirms acceptance-criteria readiness. Record the
-proposed scope and evidence snapshot as one bounded decision under
-`docs/council/decisions/`, then stage reversible sprint membership while the
-sprint is still planning. The council proposes only: the owner alone starts
-the sprint.
+Sprint planning and retro are council ceremonies. During planning, the
+product-manager chairs; the scrum-master supplies capacity, velocity,
+readiness, and planning evidence; the business-analyst confirms
+acceptance-criteria readiness. Fill the sprint from the standing direction,
+and record the scope as one ruling.
 
-After an owner closes a sprint, the scrum-master chairs retro using the
-existing retro report. Record only a bounded ledger entry: report pointer,
-adopted process decisions, and follow-up owners. Do not copy the report,
-rendered prompts, credentials, tokens, or unrestricted transcripts into
-`docs/council/`. The owner alone closes a sprint; no ceremony automatically
-starts or closes one.
+After a sprint closes, the scrum-master chairs retro using the existing retro
+report. Record only a bounded entry: report pointer, adopted process
+decisions, and follow-up owners. Do not copy the report, rendered prompts,
+credentials, tokens, or unrestricted transcripts into the record.
+
+## Sprint authority
+
+A sprint is started or closed by the owner, or by the coordinator on a council
+ruling that **names that sprint**. A general ruling on direction or priority
+isn't enough, and neither is a finished backlog.
+
+- **Start:** the ruling states the sprint's goal and its scope.
+- **Close:** the ruling says what happens to unfinished items, and an accepted
+  sprint goal review exists. The product-manager seat reviews the goal against
+  a demonstrated result, before and after. Nobody who built the work accepts
+  it. If the goal wasn't met, reject the review; the sprint stays open.
+- The ruling stands in for the owner's confirmation in the sprint workflows.
+  Without a ruling, those workflows ask the owner as before.
+- Closing a sprint isn't a public release and doesn't spend money. Either one
+  is tested against `context/client-escalation.md` on its own.
 
 ## Result
 
-A routine question stays in the E39 `Q###` loop and creates no
-`docs/council/` artifact. A material question produces exactly one
-immutable-audit-trail decision/handoff/escalation record under
-`docs/council/`, routed through this file alone. The owning coordinator
-retains workflow-transition and root-lease authority throughout.
+A routine question stays in the ordinary E39 `Q###` loop. A material question
+gets one council `Q###`, one ruling in the project's decision record, and one
+line in `docs/product/direction.md`. The owning coordinator retains
+workflow-transition and root-lease authority throughout.
