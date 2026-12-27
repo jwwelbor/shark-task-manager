@@ -1,4 +1,3 @@
-.bail on
 -- Rewrites status names from before Shark 2.x to the ones the default workflows
 -- use now. Each old database needs this once.
 --
@@ -14,10 +13,9 @@
 --   sqlite3 -bail shark-tasks.db < scripts/migrate-legacy-statuses.sql  (local)
 --   turso db shell <db-name> < scripts/migrate-legacy-statuses.sql      (Turso)
 --
--- With .bail on (line 1) or -bail, sqlite3 stops at the first failing statement
--- and rolls back the open transaction, so nothing is half-migrated. I have not
--- checked whether the Turso shell accepts .bail. There, watch the output for
--- errors.
+-- With -bail, sqlite3 stops at the first error and rolls back the open
+-- transaction, so nothing is committed. In the Turso shell, watch the output
+-- for errors.
 --
 -- If any statement errors, restore the backup, fix the cause and run it again.
 --
@@ -31,8 +29,8 @@
 -- those statuses go back to development: save a list of them first if you need it.
 --
 -- Running it twice is safe. It sets updated_at on the rows it changes and does
--- not touch status history. The bug statuses repair_plan and plan_review become
--- development, as the default bug workflow aliases them.
+-- not touch status history. It leaves the bug statuses repair_plan and
+-- plan_review alone, because some workflows still define them.
 
 BEGIN;
 
@@ -84,8 +82,6 @@ WHERE status IN ('in_code_review', 'ready_for_code_review');
 UPDATE bugs SET status = 'qa'
 WHERE status IN ('in_qa', 'ready_for_qa');
 UPDATE bugs SET status = 'completed' WHERE status = 'resolved';
-UPDATE bugs SET status = 'development'
-WHERE status IN ('repair_plan', 'plan_review');
 
 UPDATE change_cards SET status = 'draft' WHERE status = 'proposed';
 UPDATE change_cards SET status = 'development'
@@ -98,6 +94,7 @@ UPDATE change_cards SET status = 'completed' WHERE status = 'done';
 UPDATE change_cards SET status = 'cancelled' WHERE status = 'declined';
 
 UPDATE tech_debts SET status = 'in_progress' WHERE status = 'progress';
+UPDATE tech_debts SET status = 'blocked' WHERE status = 'on_hold';
 
 SELECT 'unmapped', 'epics', status, COUNT(*) FROM epics
 WHERE status LIKE 'ready\_for\_%' ESCAPE '\' OR status LIKE 'in\_%' ESCAPE '\'
