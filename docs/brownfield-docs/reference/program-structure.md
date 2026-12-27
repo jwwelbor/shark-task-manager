@@ -203,7 +203,6 @@ Complexity levels per file are computed from Go AST analysis:
 | `list.go` | 193 | *(functions/helpers)* | Complex (C=17) | listCmd represents the unified list command |
 | `migrate.go` | 28 | *(functions/helpers)* | Simple (C=1) |  |
 | `migrate_backfill_slugs.go` | 190 | *(functions/helpers)* | Moderate (C=8) |  |
-| `migrate_statuses.go` | 303 | *(functions/helpers)* | Moderate (C=8) | statusMigrationTarget maps an entity table to the workflow level whose alias |
 | `mock_document_repository.go` | 312 | `DocumentRepositoryInterface`, `MockDocumentRepository`, `EpicRepositoryInterface`, `MockEpicRepository`, `FeatureRepositoryInterface`, `MockFeatureRepository` | Moderate (C=4) | DocumentRepositoryInterface defines methods for testing |
 | `mock_idea_repository.go` | 84 | `MockIdeaRepository` | Simple (C=2) | MockIdeaRepository is a mock implementation of IdeaRepository for testing |
 | `mock_task_repository.go` | 68 | `TaskRepositoryInterface`, `MockTaskRepository` | Moderate (C=9) | TaskRepositoryInterface defines the methods needed for task workflow operations |

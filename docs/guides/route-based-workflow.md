@@ -298,23 +298,20 @@ loop:
 ## 5. Status migration & compat (`aliases:`)
 
 Each step's `aliases:` lists the old status names that collapse into it. The
-alias map does triple duty:
+alias map does double duty:
 
 1. **Input compat shim** — old status names (`ready_for_qa`) are accepted and
    resolved to the new step (`qa`) during the deprecation window, so hooks,
    scripts, and muscle memory keep working.
 2. **History-read resolution** — entities parked under an old name resolve on
    read.
-3. **One-shot migration** — rewrite the live `status` column:
 
-   ```bash
-   shark admin migrate statuses          # dry-run: report what would change
-   shark admin migrate statuses --apply  # execute (single transaction)
-   ```
-
-   This is **destructive and opt-in** (dry-run by default). `task_history` is
-   left untouched — audit trails record what actually happened and alias-resolve
-   old names on read.
+To rewrite the live `status` column of a database from before Shark 2.x, back it
+up and run
+[`scripts/migrate-legacy-statuses.sql`](../../scripts/migrate-legacy-statuses.sql)
+once. It uses the default workflows' status names and leaves status history
+untouched: audit trails record what actually happened, and old names are
+resolved through `aliases:` on read.
 
 ---
 
