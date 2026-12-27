@@ -58,7 +58,7 @@ func buildPortfolioEpicStates(
 			state.eligibilityUnknown = true
 			advice.EvidenceComplete = false
 			advice.Warnings = append(advice.Warnings, portfolioUnknownStatusWarning("epic", epic.Key, status, epic.Key))
-		} else if epicWorkflow.IsBlockedStatus(status) {
+		} else if isHaltedWorkflowStatus(epicWorkflow, status) {
 			state.eligibilityReasons["epic_workflow_blocked"] = struct{}{}
 		}
 		states = append(states, state)
@@ -111,7 +111,7 @@ func assemblePortfolioChild(
 	if !validStatus {
 		markPortfolioChildStatusUnknown(state, child, advice)
 	}
-	blocked := validStatus && classifier.IsBlockedStatus(child.Status)
+	blocked := validStatus && isHaltedWorkflowStatus(classifier, child.Status)
 	if blocked {
 		state.evidence.BlockedItems = append(state.evidence.BlockedItems, models.PortfolioBlockedItem{
 			Kind: models.PortfolioBlockerWorkflowBlocked, EntityType: string(child.EntityType),

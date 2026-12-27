@@ -6,6 +6,7 @@ import (
 
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
 // parkingExitTarget decides what an automatic hop from a parking step does
@@ -80,6 +81,10 @@ func (o *planOverlay) chainOrigin(entityType string, chain []string) (string, bo
 
 var nextIsParkingStatus = func(entityType, status string) bool {
 	return status != "" && cli.GetWorkflowService().ForLevel(entityType).IsParkingStatus(status)
+}
+
+var planFilterSelectableChildren = func(parentType string, children []services.PlanHierarchyChild) []services.PlanHierarchyChild {
+	return services.FilterSelectablePlanChildren(cli.GetWorkflowService(), parentType, children)
 }
 
 // refuseParkingAutoExit stops a live keyed-next automatic hop that would leave a

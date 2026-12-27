@@ -253,7 +253,7 @@ func (i sprintPullWorkflowIndex) allows(entityType, status string) bool {
 		return false
 	}
 	canonicalStatus := workflowStatusKey(entityWorkflow, status)
-	if i.entityWorkflows.terminalStatuses[storageEntityType][canonicalStatus] {
+	if i.entityWorkflows.terminalStatuses[storageEntityType][canonicalStatus] || isHaltedWorkflowStatus(entityWorkflow, status) {
 		return false
 	}
 	return i.requestedRole == "" || i.eligibleStatuses[storageEntityType][canonicalStatus]

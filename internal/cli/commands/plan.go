@@ -674,7 +674,7 @@ func tryPlanHierarchy(
 	if err != nil {
 		return NextResponse{}, fmt.Errorf("plan hierarchy lookup failed for %s: %w", normalizedKey, err)
 	}
-	selected, reason := selectPlanChildTier(childrenState.Children)
+	selected, reason := selectPlanChildTier(planFilterSelectableChildren(entityType, childrenState.Children))
 	if len(selected) > 0 {
 		selection := buildHierarchyPlanSelection(
 			normalizedKey,
