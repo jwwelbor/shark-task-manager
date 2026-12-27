@@ -31,10 +31,14 @@ Read `docs/product/direction.md`.
     provisional; with no row, re-apply the waiting table in
     `context/client-escalation.md` (do NOT test `--blocking` on `<client-Q>`,
     because a hold with nothing waiting is also non-blocking).
-    - **Provisional:** finish writing the `provisional (<client-Q>)` row and
+    - **Provisional:** apply `(d)` to every item `<council-Q>` blocks that is
+      outside provisional scope and confirm
+      `shark question blocking-for <entity-key> --json` lists `<client-Q>`
+      BEFORE recording the answer on `<council-Q>`. If any `(d)` check or
+      command fails, do NOT answer `<council-Q>`. Once every out-of-scope
+      item is held, finish writing the `provisional (<client-Q>)` row and
       record the answer on `<council-Q>` per step 8; do not link or supersede
-      `<council-Q>` for in-scope items (any out-of-scope item still follows
-      `(d)`).
+      `<council-Q>` for in-scope items.
     - **Hold:** apply `(d)` to every item `<council-Q>` blocks and any newly
       arrived waiting item, and ONLY AFTER `blocking-for` lists `<client-Q>` on
       every one of them, supersede `<council-Q>`

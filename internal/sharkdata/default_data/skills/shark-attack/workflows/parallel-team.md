@@ -125,8 +125,8 @@ filter in-flight and Question-gated keys, and choose the top eligible key per
 idle workflow role. Do not use free selection or repeated `sprint next` calls
 to construct a wave. Assign task, bug, change-card, and tech-debt keys
 directly. Before expanding a selected feature or epic, run its all-inclusive
-non-terminal direct-child precheck first, because `shark plan <key>` on an
-already-terminal parent only previews parent completion and selects no child
+non-terminal direct-child precheck first, because `shark plan <key>` on a
+parent whose direct children are all terminal only previews parent completion and selects no child
 work; call `shark plan <key>` only when that precheck passes.
 
 Sprint planning and retro are council ceremonies documented in `council.md`.

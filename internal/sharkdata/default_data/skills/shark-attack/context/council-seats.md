@@ -21,7 +21,11 @@ person can answer as the client.
 
 ## What each seat reads
 
-Give each seat the paths that exist, not the whole table.
+Give each seat the paths that exist, not the whole table. Because bundled
+`shark-attack` files may not exist on disk in the project, include the active
+client-escalation test in the brief or packet (from
+`docs/product/escalation_triggers.md` when present, or from
+`shark skill get shark-attack context/client-escalation.md`).
 
 | Seat | Reads |
 |---|---|
@@ -68,7 +72,7 @@ SERVES: <persona and success criterion, or "none">
 WHY: <up to three reasons, each with its source>
 DROP: <what you would drop or delay to make room>
 RISK: <what goes wrong if this is the wrong call, and how hard it is to undo>
-CLIENT: <which client-escalation line the outcome meets, or "none">
+CLIENT: <which client-escalation line the outcome meets, or "none" — never ask the client to confirm a council-level ruling>
 CHANGES MY MIND: <the fact or event that would>
 ```
 

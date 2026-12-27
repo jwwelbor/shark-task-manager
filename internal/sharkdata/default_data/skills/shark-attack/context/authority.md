@@ -56,8 +56,9 @@ ruling, and no agent answers in their name.
 **Exception: holding for the client.** When the council holds work for the
 client (`context/client-escalation.md`, "Hold for the client"), write a bounded
 handoff and release the entity's claim. The open blocking client Question holds
-the work, so no lease has to be kept alive for a person. Under a provisional
-ruling nothing holds the work: keep the claim and carry on.
+the work, so no lease has to be kept alive for a person. For work inside
+provisional scope under a provisional ruling, nothing holds the work: keep the
+claim and carry on.
 
 ## On heartbeat failure or lease loss the parent MUST
 

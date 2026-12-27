@@ -63,6 +63,32 @@ func TestCouncil_MaterialQuestionEndsInARuling(t *testing.T) {
 
 // A Question that waits for the client is the client's alone. If the council
 // replaced or answered it, held work would be released without the client.
+// Both provisional paths must hold and verify every out-of-scope item blocked
+// by <council-Q> before recording an answer on <council-Q>.
+func TestCouncil_ProvisionalPathsHoldOutOfScopeBeforeAnswering(t *testing.T) {
+	earlier := flat(section(t, readCouncilFile(t, "workflows", "deliberate.md"), "## 1. Look for an earlier ruling"))
+	assertInOrder(t, earlier,
+		"**Provisional:** apply `(d)` to every item `<council-Q>` blocks that is outside provisional scope",
+		"`shark question blocking-for <entity-key> --json` lists `<client-Q>` BEFORE recording the answer on `<council-Q>`",
+		"If any `(d)` check or command fails, do NOT answer `<council-Q>`",
+		"record the answer on `<council-Q>` per step 8",
+	)
+
+	provisional := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "### Rule provisionally"))
+	assertInOrder(t, provisional,
+		"Apply `workflows/deliberate.md` step 1 `(d)` to every item `<council-Q>` blocks that is outside provisional scope",
+		"`shark question blocking-for <entity-key> --json` lists `<client-Q>` BEFORE recording the answer on `<council-Q>`",
+		"If any `(d)` check or command fails, do NOT answer `<council-Q>`",
+		"Then record the ruling as provisional",
+		"answer the council's Question",
+		"For work inside provisional scope, nothing holds the work, so keep every claim.",
+	)
+
+	authority := flat(readCouncilFile(t, "context", "authority.md"))
+	assert.Contains(t, authority, "For work inside provisional scope under a provisional ruling, nothing holds the work")
+	assert.NotContains(t, authority, "Under a provisional ruling nothing holds the work:")
+}
+
 func TestCouncil_ClientQuestionIsNeverAnsweredOrReplacedByTheCouncil(t *testing.T) {
 	deliberate := readCouncilFile(t, "workflows", "deliberate.md")
 	earlier := flat(section(t, deliberate, "## 1. Look for an earlier ruling"))
@@ -231,7 +257,7 @@ func TestCouncil_SprintAuthorityNeedsANamedSprintAndAGoalReview(t *testing.T) {
 		"Or run `/run-sprint`, which starts a planning sprint automatically.",
 		"5. **Asks before closing** — never auto-closes, unless a council ruling that names the sprint's close is in force",
 		"It reports terminal or paused work and **asks the owner before closing**. A council ruling that names the sprint's close stands in for the owner; without one it never closes a sprint automatically.",
-		"it starts a planning sprint > only under a council ruling that names its start, and never revives a closed one.",
+		"only under a council ruling that names its start, and never revives a closed one.",
 		"Both `/run-sprint` and `/run-sprint-team` prompt you to close at the end, unless a council ruling that names the sprint's close is in force.",
 		"Only `shark sprint start`, `/run-sprint`, or a council ruling that names the sprint starts one",
 		"**No auto-close.** Both execution skills prompt before calling `shark sprint close`, unless a council ruling names the sprint's close and an accepted goal review exists.",
@@ -349,4 +375,19 @@ func TestCouncil_DocumentedCommandsAndPointerRules(t *testing.T) {
 		"`follows` links (epics) or `--order` (features, tasks)",
 		`shark status set <key> on_hold --reason='<ruling ID>: ...'`,
 	})
+}
+
+// CC-060 trial fixes: keep seats self-contained when bundled files are not on
+// disk, prevent unnecessary client confirmations, and name a valid note type
+// for client-hold handoffs.
+func TestCouncil_TrialFixesArePinned(t *testing.T) {
+	seats := flat(readCouncilFile(t, "context", "council-seats.md"))
+	assertContainsAll(t, seats, "CC-060 seat brief fixes", []string{
+		"include the active client-escalation test in the brief or packet",
+		"never ask the client to confirm a council-level ruling",
+	})
+
+	hold := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "### Hold for the client"))
+	assert.Contains(t, hold, "--type blocker")
+	assert.NotContains(t, hold, "--type handoff")
 }

@@ -29,7 +29,7 @@ func TestCouncil_ClientHoldAndProvisionalSafetyRules(t *testing.T) {
 	assertInOrder(t, provisional,
 		"First open and configure the client Question",
 		"Then record the ruling as provisional",
-		"Nothing holds the work, so keep every claim.",
+		"For work inside provisional scope, nothing holds the work, so keep every claim.",
 	)
 
 	step8 := flat(section(t, readCouncilFile(t, "workflows", "deliberate.md"), "## 8. Pass it to the builders, then release the work"))

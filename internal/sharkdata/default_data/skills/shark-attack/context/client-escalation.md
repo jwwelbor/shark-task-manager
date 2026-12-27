@@ -68,18 +68,24 @@ Pass free text in single quotes, as `workflows/deliberate.md` step 2 says.
 Never record a `council` answer on the first Question; that would release the
 work. If nothing is waiting on the answer, leave out `--blocking` and the link.
 
-Then release the claim on each held item, with a bounded handoff
-(`workflows/resume.md`). Don't keep a claim alive for a person. Sprint
-selection skips the held items and offers the next one.
+Then release the claim on each held item, with a bounded handoff note
+(`shark notes add <entity-key> --type blocker '<client-Q>: ...'`, see
+`workflows/resume.md`; `handoff` is not a valid note type). Don't keep a claim
+alive for a person. Sprint selection skips the held items and offers the next one.
 
 ### Rule provisionally
 
 First open and configure the client Question as above, without `--blocking`,
 without the link and without superseding, so that the row can carry its key.
-Then record the ruling as provisional, with `By` set to `provisional (<client-Q>)`
-(`workflows/deliberate.md` steps 7 and 8), and answer the council's Question.
-Nothing holds the work, so keep every claim. Add work to the provisional row as
-it is built on the ruling.
+Apply `workflows/deliberate.md` step 1 `(d)` to every item `<council-Q>` blocks
+that is outside provisional scope and confirm
+`shark question blocking-for <entity-key> --json` lists `<client-Q>` BEFORE
+recording the answer on `<council-Q>`. If any `(d)` check or command fails, do
+NOT answer `<council-Q>`. Then record the ruling as provisional, with `By` set
+to `provisional (<client-Q>)` (`workflows/deliberate.md` steps 7 and 8), and
+answer the council's Question. For work inside provisional scope, nothing holds
+the work, so keep every claim. Add work to the provisional row as it is built
+on the ruling.
 
 ## What the client sees
 

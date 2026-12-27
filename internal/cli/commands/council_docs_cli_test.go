@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -214,16 +213,9 @@ func verifyDocCommand(t *testing.T, dc docCommand) {
 	assert.Truef(t, cmd.Name() == expected || cmd.HasAlias(expected),
 		"%s: documented command `shark %s` resolved to `%s`", dc.doc, name, cmd.Name())
 	for _, flag := range dc.flags {
-		assert.NotNilf(t, lookupFlag(cmd, flag),
+		assert.NotNilf(t, cmd.Flag(flag),
 			"%s: `shark %s` has no --%s flag", dc.doc, name, flag)
 	}
-}
-
-func lookupFlag(cmd *cobra.Command, name string) interface{} {
-	if f := cmd.Flag(name); f != nil {
-		return f
-	}
-	return cmd.InheritedFlags().Lookup(name)
 }
 
 func assertDocCommandPresent(t *testing.T, all []docCommand, doc, cmdName, flag string) {
