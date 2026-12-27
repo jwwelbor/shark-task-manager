@@ -152,11 +152,6 @@ func TestIsHaltedWorkflowStatus(t *testing.T) {
 	}
 }
 
-// nilLevelWorkflows models a provider that has no workflow for the level.
-type nilLevelWorkflows struct{}
-
-func (nilLevelWorkflows) ForLevel(string) *workflow.Service { return nil }
-
 func planChildKeys(children []PlanHierarchyChild) []string {
 	keys := make([]string, 0, len(children))
 	for _, child := range children {
@@ -180,9 +175,9 @@ func TestFilterSelectablePlanChildrenBoundaries(t *testing.T) {
 		assert.Empty(t, FilterSelectablePlanChildren(wf, "epic", []PlanHierarchyChild{}))
 		assert.Empty(t, FilterSelectablePlanChildren(wf, "epic", nil))
 	})
-	t.Run("unknown parent type has no child workflow and returns children unchanged", func(t *testing.T) {
+	t.Run("provider with no workflow for the level returns children unchanged", func(t *testing.T) {
 		children := []PlanHierarchyChild{feature("E07-F01", "on_hold"), feature("E07-F02", "stuck")}
-		got := FilterSelectablePlanChildren(nilLevelWorkflows{}, "sprint", children)
+		got := FilterSelectablePlanChildren(stubPortfolioWorkflowProvider{}, "epic", children)
 		assert.Equal(t, children, got)
 	})
 	t.Run("all children halted yields an empty non-nil slice", func(t *testing.T) {
