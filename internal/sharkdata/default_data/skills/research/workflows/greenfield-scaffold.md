@@ -35,7 +35,7 @@ outputs:
 
 This workflow is a **routing + foundation generation** step, NOT an idea exploration tool. It produces prescriptive architecture documents based on the user's chosen stack and official best practices.
 
-**Does NOT do**: idea exploration, Socratic questioning, design presentation — those are `/brainstorming`'s and `/vision`'s jobs.
+**Does NOT do**: idea exploration, Socratic questioning, design presentation — those belong to brainstorming and product design.
 
 **Two modes**, set by the caller (`mode`):
 

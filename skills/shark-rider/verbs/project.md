@@ -147,8 +147,9 @@ After every child return, inspect evidence again and refresh the progress
 record. Select the first missing or partial item in the confirmed scope. A
 successful setup handoff requires the selected artifacts, visible blockers and
 deferred decisions, and a reconciled or approved architecture state as
-required by the initiative posture. Suggest the first epic-planning action;
-do not move recurring maintenance into the setup checklist.
+required by the initiative posture. Suggest the first epic-planning action:
+`/shark-rider breakdown` when D01 and D02 exist, or `/shark-rider triage "idea"`
+when the user has one idea and skipped product design. Do not move recurring maintenance into the setup checklist.
 
 ### Child action return contract
 

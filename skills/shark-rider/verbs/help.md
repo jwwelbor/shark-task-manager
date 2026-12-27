@@ -14,7 +14,7 @@ Treat `commands` as a static alias for `--fast`. Do not run any `shark` command.
 Print the verb groups plus the compact command reference below.
 
 ```
-Getting started:  /shark-rider project bootstrap | product-design | vision "idea" | breakdown <docs-path>
+Getting started:  /shark-rider project bootstrap | product-design | breakdown [docs-path]
 Day-to-day:       /shark-rider run <key> | triage "desc" | demo <epic-key|feature-key|sprint-key> [--draft] | walkthrough <entity-key|docs-path> [scope] | viewer | status | list <key> | get <key>
 Sprint:           /shark-rider plan-sprint <key> | run-sprint <key> | run-agent-team <epic-key|feature-key> | run-sprint-team <sprint-key> | retro-sprint <key>
 Maintenance:      /shark-rider update-docs | amend <key> "change" | revalidate <key> | help [commands|<verb>]
@@ -39,13 +39,12 @@ fall through to state-aware help.
 
 | Verb | Static help |
 |------|-------------|
-| `project bootstrap` | Bootstrap architecture docs through `shark skill get research workflows/bootstrap.md`. Afterward suggest product design, vision capture, or `/shark-rider run <key>`. |
+| `project bootstrap` | Bootstrap architecture docs through `shark skill get research workflows/bootstrap.md`. Afterward suggest product design, `breakdown`, or `/shark-rider run <key>`. |
 | `product-design` | Run the bundled product-design D01-D14 methodology through `shark skill get product-design`. |
-| `vision` | Turn an idea into a Shark epic through the bundled epic-writing workflow, then offer `/shark-rider run <epic-key>`. |
-| `breakdown` | Turn an authoritative project document into the smallest coherent portfolio of charter-ready epics. Use `/shark-rider breakdown <docs-path> [--output=<docs-path>]`; it derives epic scale from outcomes and acceptance, treats existing epics as an optional cross-check, shows the exact delta, and asks for approval. After approval, it creates and verifies the epics in the same interaction, then stops before feature decomposition, workflow execution, or sprint planning. |
+| `breakdown` | Turn the product design (D01-D14), or an authoritative project document, into the smallest coherent portfolio of charter-ready epics, in delivery order and each demoable end to end. Use `/shark-rider breakdown [docs-path] [--output=<docs-path>]`; without a path it reads `docs/product/`. It derives epic scale from outcomes and acceptance, treats existing epics as an optional cross-check, shows the exact delta, and asks whether to create the first epic, all of them, or change the proposal. After approval, it creates and verifies the epics in the same interaction, then stops before feature decomposition, workflow execution, or sprint planning. |
 | `run` | Drive an epic, feature, task, bug, change-card, or tech-debt item through its workflow. Use `/shark-rider run <key>`. |
 | `plan` | Recommend an execution shape for `shark plan [root\|collection]`. It does not claim, dispatch, advance, or launch a team. |
-| `triage` | Capture, classify, confirm, create, and stop. Use `/shark-rider triage "thing to track"`. |
+| `triage` | Capture, classify, confirm, create, and stop. It can create one epic. Use `/shark-rider triage "thing to track"`. |
 | `demo` | Prepare an evidence-based demo for an epic, feature, or sprint. Use `/shark-rider demo <epic-key|feature-key|sprint-key> [--draft]`; sprint scope comes from its assigned backlog. It is not a UAT gate or workflow action. |
 | `walkthrough` | Walk an entity or authoritative document through solution decisions and ratify reviewed directions. Use `/shark-rider walkthrough <entity-key\|docs-path> [overall\|section\|decision-id]`; it does not change workflow status. |
 | `code-review` | Multi-angle review. Flags: `--fix` for safe fixes, `--comment` for GitHub PR comments. |
@@ -65,6 +64,11 @@ fall through to state-aware help.
 | `help` | This help. Use `/shark-rider help commands` for a static reference. |
 
 ### Unknown verbs
+
+`vision` was removed. Point to `/shark-rider triage "idea"` for one idea, or
+`/shark-rider breakdown` for product design or a source document.
+
+For any other unknown verb:
 
 Show `/shark-rider help commands` and suggest `/shark-rider <command>`
 passthrough for a direct CLI query. Do not run any `shark` command. Do not fall

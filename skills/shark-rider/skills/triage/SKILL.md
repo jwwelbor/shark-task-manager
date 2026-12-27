@@ -204,7 +204,8 @@ generated placeholder file, update it with the investigation context already
 available: what was observed, where it was found, why it matters, and any
 concrete breadcrumbs or links discovered during triage. Do not leave the
 placeholder empty, but do not turn this into a full research or specification
-task either; fill it with the information you already have. Then **stop**.
+task either; fill it with the information you already have. For an epic, put the demoable
+result under a `## Demoable result` heading, which epic refinement keeps. Then **stop**.
 
 ## Anti-patterns
 

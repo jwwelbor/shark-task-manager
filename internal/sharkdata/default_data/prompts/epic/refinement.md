@@ -15,7 +15,8 @@ Check for existing PRD at {{.file_path}}. If PRD exists with all required sectio
 
 READ:
 (1) Epic description at {{.file_path}}
-(2) Codebase: CLAUDE.md for project context and conventions
+(2) Every document listed under `## Sources` in the epic file, when that section exists
+(3) Codebase: CLAUDE.md for project context and conventions
 
 PRODUCE epic PRD with these sections (and ONLY these — this is the single source of business context):
 (1) Problem statement and business justification
@@ -24,6 +25,8 @@ PRODUCE epic PRD with these sections (and ONLY these — this is the single sour
 (4) Constraints and assumptions
 (5) Stakeholder impact
 (6) High-level acceptance criteria (UAT scenarios)
+
+If the epic file already has `## Demoable result` or `## Sources`, keep both sections. The demoable result must appear as one of the UAT scenarios.
 
 CRITICAL: This PRD is the source of truth for business context. Features will REFERENCE this document — they must not restate its content.
 

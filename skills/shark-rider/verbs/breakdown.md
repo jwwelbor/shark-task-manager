@@ -1,33 +1,76 @@
-# /shark-rider breakdown — Source document to epic portfolio
+# /shark-rider breakdown — Source document or product design to epics
 
-Turn one authoritative project document into a reviewed epic portfolio. Define
-the smallest coherent set of charter-ready epics, delivery waves, and
-cross-epic map effects. Present the proposal, ask for approval, create the
-approved epics in the same interaction, verify them, and stop.
+Turn one authoritative project document, or the project's product design, into a
+reviewed epic portfolio. Define the smallest coherent set of charter-ready epics
+in delivery order, each with a result that someone can see working. Present the
+proposal, ask for approval, create the approved epics in the same interaction,
+verify them, and stop.
 
 Usage:
 
 ```text
-/shark-rider breakdown <docs-path> [--output=<docs-path>]
+/shark-rider breakdown [docs-path] [--output=<docs-path>]
 ```
 
-Use this Mode-3 recipe for a gap analysis, strategy, roadmap, product brief, or
-other source that may contain more than one epic. Use `/shark-rider vision`
-when the input already describes one cohesive epic.
+Use this Mode-3 recipe for product design, a gap analysis, strategy, roadmap,
+product brief, or other source that may contain more than one epic. Use
+`/shark-rider triage "idea"` for one idea that has no source document.
 
-## Resolve the document
+## Resolve the source
 
-Accept one positional Markdown path and either no flag or one `--output` flag.
-Reject unknown flags, additional positional arguments, and a missing target.
+Accept at most one positional Markdown path and either no flag or one `--output`
+flag. Reject unknown flags and additional positional arguments.
 
-Resolve the target to a regular Markdown file beneath the project `docs/`
-directory. Reject traversal, symlinks that resolve outside `docs/`,
-non-Markdown files, and unresolved paths. Read the file in full.
+**With a path**, resolve the target to a regular Markdown file beneath the
+project `docs/` directory. Reject traversal, symlinks that resolve outside
+`docs/`, non-Markdown files, and unresolved paths. Read the file in full. Default
+the output to `<source-stem>-epic-breakdown.md` beside the source.
 
-Default the output to `<source-stem>-epic-breakdown.md` beside the source.
-Require confirmation before overwriting an existing output file. Keep the
-output beneath `docs/`. Writing the proposal does not authorize Shark or
-authoritative-map changes.
+**Without a path**, use the product design as the source. This needs both
+`docs/product/D01-vision-statement.md` and
+`docs/product/D02-success-criteria.md`. If either is missing, name it, suggest
+`/shark-rider project product-design`, or a docs path or triage when the user does
+not want product design, and stop. Default the output to
+`docs/product/epic-breakdown.md`.
+
+Require confirmation before overwriting an existing output file, unless it is an
+earlier breakdown of the same source. In that case, continue from it: re-read the
+source, keep the epics it created, and run the tests below on what remains. Keep the output beneath `docs/`.
+Writing the proposal does not authorize Shark or authoritative-map changes.
+
+## Read the product design
+
+Skip this section when the source is a document.
+
+Read D01, D02, every other D03–D14 file that exists in `docs/product/`, and
+`docs/product/progress.md`. Take from them:
+
+| Document | What it gives an epic |
+|----------|-----------------------|
+| D01 vision | Problem, target user, in-scope and out-of-scope items |
+| D02 success criteria | Metrics that the epic must move, and non-goals |
+| D03, D05, D06 research | Evidence for priority and differentiation |
+| D04 feasibility | Constraints, and risks to test early |
+| D07 needs, D08 personas | Need IDs and the person who acts |
+| D09 journeys, D10 touchpoints | The journey stages that must work together |
+| D11 friction points | Friction IDs, highest priority first |
+| D12–D14 validation | Test evidence and the verdict on each design |
+
+Leave out, and list in the proposal with the reason:
+
+- D01 out-of-scope items and D02 non-goals;
+- designs that D14 marks Scrapped, unless it names an alternative that is in scope;
+- scope that an existing epic already covers. A cancelled epic does not cover its
+  scope: cite it, and ask whether to propose that scope again.
+
+Carry a design marked Needs rework only with its stated changes. When D12–D14 are
+missing, or only some exist, say what evidence is missing and which designs are
+untested. Do not treat that as a blocker, and do not invent IDs, personas, or evidence for documents that do not exist.
+
+Then, unless you are continuing an earlier breakdown, ask one question: does the user already have epics in mind, or should you
+propose them? If they have epics, use theirs as the starting boundaries. Map the
+evidence to them, run every test below, and report what fails or is not covered.
+Recommend changes, but do not replace their list without asking.
 
 ## Collect current product and delivery evidence
 
@@ -61,6 +104,16 @@ starts after Shark decomposes approved epics into features and tasks. Do not
 invent dates, sprint counts, or elapsed-time estimates.
 
 ## Establish intrinsic scale, then compare when useful
+
+Read the shared definitions of epic, feature, and task, and the test for whether
+someone can see an epic working:
+
+```bash
+shark skill get assessment references/scope.md
+```
+
+That reference decides what an epic is. The rules below only add how to judge a
+candidate from a source document.
 
 Decide whether each candidate is epic-sized from the source and product
 outcomes first. The procedure must work when the project has no existing
@@ -125,15 +178,8 @@ an ADR,” and “redesign the UI” are implementation activities until they na
 who receives value and what observable result changes.
 
 Classify each candidate at the smallest plausible Shark level before grouping
-epics:
-
-- **task** for one bounded implementation or evidence step;
-- **bug** for behavior that violates an accepted contract;
-- **tech-debt** for internal quality work without a new product outcome;
-- **change-card** for an approved direction, lifecycle, or compatibility
-  change that does not need an epic decomposition;
-- **below epic** for work that belongs in later feature or task decomposition;
-- **epic** for a multi-feature product outcome with independent governance.
+epics, using the types in the scope reference. Use **below epic** for work that
+belongs in later feature or task decomposition.
 
 This classification is routing, not decomposition. Do not name, count, size,
 order, or write proposed features. The approved epic's Shark workflow owns
@@ -158,6 +204,8 @@ neighbors incoherent. Apply every boundary test below.
   path, observable result, and durable evidence.
 - Ensure the epic produces a meaningful increment even if later epics never
   start.
+- State the demoable result in one sentence: the person, the action they take,
+  and what they observe. If the sentence needs a later epic, change the boundary.
 - Do not accept an epic whose success criterion is owned entirely by a later
   epic. Move acceptance to the activation owner or merge the candidates.
 
@@ -206,6 +254,17 @@ not enough.
 Prefer fewer coherent epics when the evidence is ambiguous. Use delivery waves
 only for cross-epic sequencing. Leave internal sequencing to later epic
 decomposition.
+
+## Order the epics and check coverage
+
+List the epics in the order to deliver them. The first is the thinnest path that
+works end to end for the primary person, and it carries the groundwork it needs.
+Place an epic earlier when it serves a higher-priority need or tests a larger risk.
+
+Then check coverage in the other direction. Every in-scope item in the source must
+belong to an epic, be classified below epic level or as a standalone item, or be
+listed as deferred with a reason. For product design, check the D01 in-scope
+items, the top D11 friction points, and the designs that D14 marks Validated.
 
 ## Check portfolio inflation and decomposition readiness
 
@@ -304,9 +363,12 @@ Write these sections to the resolved output path:
    below an epic, or fit a standalone entity and why.
 5. **Current-state reconciliation** — overlap, contradictions, and reuse or
    reopen recommendations.
-6. **Proposed epics** — problem and justification, outcome, goals, measurable
+6. **Proposed epics** — first a table in delivery order: title, demoable result,
+   size, people and journey stages, needs and friction points, metrics, and
+   validation status. Then for each epic: problem and justification, outcome, goals, measurable
    success criteria, scope, exclusions, constraints, stakeholder impact,
-   high-level UAT, dependencies, cancellation effect, and source trace.
+   high-level UAT, dependencies, cancellation effect, and source trace. End
+   with the coverage check, and the excluded and deferred scope.
 7. **Merge challenge and alternatives** — pairs tested, retained splits, and
    credible larger or smaller groupings.
 8. **Interaction matrix** — candidate cross-epic handoffs.
@@ -326,7 +388,7 @@ been made.
 
 After writing the proposal, show a concise exact delta:
 
-- epic titles and one-sentence outcomes to create;
+- epics to create, in order, each with its demoable result, size, and tag;
 - existing entities to reuse, annotate, reopen, supersede, or cancel;
 - hard dependencies and softer links to add;
 - candidate cross-epic map rows to add, amend, or retire;
@@ -334,7 +396,12 @@ After writing the proposal, show a concise exact delta:
 - confirmation that this action will not create features, run workflows, or
   assign sprint work.
 
-Ask the user whether to create and apply that exact proposal. Wait for explicit
+Ask the user whether to create and apply that exact proposal. When it has more
+than one epic, offer three choices: create the first epic only, create all of
+them, or change the proposal. When you continue an earlier breakdown, offer the
+same choices for the epics that remain. If they choose the first only, apply only the
+changes that belong to it, and leave the others in the proposal, marked as not
+created, for a later breakdown of the same source. Wait for explicit
 confirmation before changing Shark state or an authoritative map. If the user
 requests changes, revise the proposal, show the new exact delta, and ask again.
 If the user declines, stop with the proposal artifact and state that no live
@@ -354,13 +421,26 @@ confirmation.
 For each approved new epic:
 
 ```bash
-shark create epic "<title>" --description="<one-sentence outcome>" --json
+shark create epic "<title>" --size=<label> [--tag=<name>] --description="<one-sentence outcome>" --json
 ```
 
-Capture each assigned key. Replace generated placeholders with concise charters
+Choose the size with `shark skill get assessment references/work-item-sizing.md`.
+If `tag_required_for` in `.sharkconfig.json` lists `epic`, `--tag` is required: use
+a registered name from `shark tags list`. If none fits, ask the user. Do not
+register a new tag yourself.
+
+Capture each assigned key. Replace the whole generated body with a concise charter
 containing the approved problem and justification, outcome, goals, scope,
 exclusions, constraints, affected stakeholders, measures, UAT, decomposition
 constraints, dependencies, and source breadcrumb. Do not create feature PRDs.
+
+Add these two sections to every charter. Epic refinement keeps them:
+
+- `## Demoable result` — the person, the action, and what they observe.
+- `## Sources` — each source document by path, with the exact sections and IDs that
+  belong to this epic, such as D02 metrics, D07 needs, D08 personas, D09 stages,
+  D11 friction points, and D14 verdicts. Name the neighboring epics that own the
+  rest by title, and leave their keys and status to the breakdown document.
 
 Add only approved hard completion barriers and softer relationships, using the
 actual keys. Link the approved breakdown to each epic:
@@ -371,9 +451,11 @@ shark link <epic-key> <related-key> --type=related_to
 shark related-docs add "Epic breakdown source" <breakdown-path> --epic=<epic-key>
 ```
 
-Update `docs/product/cross-epic-integration-map.md` only for approved rows,
+Update `docs/product/cross-epic-integration-map.md` only for approved rows whose
+producer and consumer both exist, create the file if it is missing,
 assign X-## IDs there, and update `docs/product/progress.md` with a decision-log
-entry. Add assigned epic and X-## keys to the breakdown document.
+entry. In the breakdown document, replace the statement that no changes were made
+with what was applied: assigned epic and X-## keys, and the epics not yet created.
 
 For a reopen, supersede, cancel, or completed-state reconciliation, show the
 specific lifecycle action and evidence first. Do not use `--force`, change
