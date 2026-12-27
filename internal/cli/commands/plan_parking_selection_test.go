@@ -23,7 +23,7 @@ func stubPlanParkingFilter(t *testing.T) {
 	}
 }
 
-func newCascadeEpicPlanCache(epicKey string) (*planAdapterCache, *b100WriteRecorder) {
+func newCascadeEpicPlanCache() (*planAdapterCache, *b100WriteRecorder) {
 	recorder := &b100WriteRecorder{status: "active"}
 	actionSvc := &action.MockActionService{
 		GetStatusActionPopulatedFunc: func(_ context.Context, status string, _ map[string]string) (*action.PopulatedAction, error) {
@@ -46,7 +46,6 @@ func newCascadeEpicPlanCache(epicKey string) (*planAdapterCache, *b100WriteRecor
 		},
 		maxParallelItems: 5,
 	}
-	_ = epicKey
 	return cache, recorder
 }
 
@@ -67,7 +66,7 @@ func TestResolvePlanDispatchHierarchySkipsOnHoldLeadingChild(t *testing.T) {
 		}, nil
 	}
 
-	cache, recorder := newCascadeEpicPlanCache("E07")
+	cache, recorder := newCascadeEpicPlanCache()
 	resp, err := resolvePlanDispatch(context.Background(), cache, "epic", "E07", 0)
 	require.NoError(t, err)
 	assert.Empty(t, recorder.writes)
@@ -92,7 +91,7 @@ func TestResolvePlanDispatchHierarchyPausesWithoutAutoAdvanceWhenOnlyChildOnHold
 		}, nil
 	}
 
-	cache, recorder := newCascadeEpicPlanCache("E38")
+	cache, recorder := newCascadeEpicPlanCache()
 	resp, err := resolvePlanDispatch(context.Background(), cache, "epic", "E38", 0)
 	require.NoError(t, err)
 	assert.Nil(t, resp.selection)
