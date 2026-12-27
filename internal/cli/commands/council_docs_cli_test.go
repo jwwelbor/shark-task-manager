@@ -23,6 +23,7 @@ type docCommand struct {
 var (
 	shellFlagRe = regexp.MustCompile(`^--([a-z][a-z0-9-]*)`)
 	altFlagRe   = regexp.MustCompile(`^--<([a-z][a-z0-9-|]*)>`)
+	altPathRe   = regexp.MustCompile(`^<([a-z][a-z0-9-]*(?:\|[a-z][a-z0-9-]*)+)>$`)
 	wordTokenRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
@@ -69,6 +70,11 @@ func assertRequiredDocCommands(t *testing.T, extracted []docCommand, skill strin
 	assertDocCommandPresent(t, extracted, "context/client-escalation.md", "question create", "description")
 	assertDocCommandPresent(t, extracted, "workflows/whats-next.md", "list", "")
 	assertDocCommandPresent(t, extracted, "workflows/council.md", "sprint add", "json")
+	assertDocCommandPresent(t, extracted, "workflows/resume.md", "notes add", "type")
+	assertDocCommandPresent(t, extracted, "workflows/resume.md", "get", "json")
+	for _, et := range []string{"epic", "feature", "task", "bug", "change", "td"} {
+		assertDocCommandPresent(t, extracted, "workflows/resume.md", et+" notes", "type")
+	}
 
 	whatsNextRaw, err := os.ReadFile(filepath.Join(skill, "workflows", "whats-next.md"))
 	require.NoError(t, err)
@@ -83,21 +89,41 @@ func assertRequiredDocCommands(t *testing.T, extracted []docCommand, skill strin
 func extractSharkCommands(doc, raw string) ([]docCommand, error) {
 	joined := joinLineContinuations(raw)
 	var out []docCommand
-	for _, snippet := range collectSharkSnippets(joined) {
-		tokens := strings.Fields(snippet)
-		if len(tokens) < 2 || tokens[0] != "shark" {
-			continue
+	for _, rawSnippet := range collectSharkSnippets(joined) {
+		for _, snippet := range expandCommandAlternation(rawSnippet) {
+			tokens := strings.Fields(snippet)
+			if len(tokens) < 2 || tokens[0] != "shark" {
+				continue
+			}
+			path, flags, err := splitCommandAndFlags(tokens[1:])
+			if err != nil {
+				return nil, fmt.Errorf("%s (%q): %w", doc, snippet, err)
+			}
+			if len(path) == 0 {
+				continue
+			}
+			out = append(out, docCommand{doc: doc, path: path, flags: flags})
 		}
-		path, flags, err := splitCommandAndFlags(tokens[1:])
-		if err != nil {
-			return nil, fmt.Errorf("%s (%q): %w", doc, snippet, err)
-		}
-		if len(path) == 0 {
-			continue
-		}
-		out = append(out, docCommand{doc: doc, path: path, flags: flags})
 	}
 	return out, nil
+}
+
+func expandCommandAlternation(snippet string) []string {
+	tokens := strings.Fields(snippet)
+	if len(tokens) < 3 || tokens[0] != "shark" || !wordTokenRe.MatchString(tokens[2]) {
+		return []string{snippet}
+	}
+	m := altPathRe.FindStringSubmatch(tokens[1])
+	if m == nil {
+		return []string{snippet}
+	}
+	rest := strings.Join(tokens[2:], " ")
+	alts := strings.Split(m[1], "|")
+	out := make([]string, 0, len(alts))
+	for _, alt := range alts {
+		out = append(out, "shark "+alt+" "+rest)
+	}
+	return out
 }
 
 func joinLineContinuations(raw string) string {

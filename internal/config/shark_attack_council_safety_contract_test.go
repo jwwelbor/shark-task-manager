@@ -28,8 +28,9 @@ func TestCouncil_ClientHoldAndProvisionalSafetyRules(t *testing.T) {
 
 	provisional := flat(section(t, escalation, "### Rule provisionally"))
 	assertInOrder(t, provisional,
-		"First open and configure the client Question",
-		"Then record the ruling as provisional",
+		"**Pre-ruling open, hold, and verify steps:** First open and configure the client Question",
+		"stop there.",
+		"**Only after those steps complete:** Then record the ruling as provisional",
 		"For work inside provisional scope, nothing holds the work, so keep every claim.",
 	)
 
@@ -155,21 +156,35 @@ func assertHoldHandoffSingleSourced(t *testing.T) {
 	resume := readCouncilFile(t, "workflows", "resume.md")
 	handoff := flat(section(t, resume, "### Handoff content"))
 	assertContainsAll(t, handoff, "resume.md hold handoff definition", []string{
-		"For any **Question hold** (routine, council, or client)",
-		"the held entity's key",
-		"the Question key",
-		"the Question's status",
-		"evidence pointers",
+		"The answer-replacement handoff built in step 2 carries only:",
+		"record these four **Question-hold fields** on the held entity as a blocker note before releasing the claim: - the held entity's key - the Question key (`<Q###>`, or `<client-Q>` for a client hold) - the Question's status (and summary) - evidence pointers Record only these four Question-hold fields; never include rendered prompt content, credentials, access tokens, or transcripts.",
 		"shark notes add <entity-key> --type blocker",
 		"`handoff` is not a valid note type",
 		"Pass free text in single quotes",
 		"`workflows/deliberate.md` step 2",
 	})
 	assert.NotContains(t, handoff, "those same four fields", "Question-hold blocker note must list its own four fields")
-	restore := flat(section(t, resume, "## Restore durable context (worker refresh)"))
-	assert.Contains(t, restore, "`--type blocker` notes")
-	assert.Contains(t, restore, "Question-hold handoff")
 
+	deadline := flat(section(t, resume, "### Deadline stop"))
+	assertContainsAll(t, deadline, "resume.md deadline stop", []string{
+		"four **Question-hold fields**",
+		"never rendered prompts, credentials, access tokens, or transcripts",
+		"satisfies both step 2 and step 3",
+	})
+	parallelHold := flat(section(t, readCouncilFile(t, "workflows", "parallel-team.md"), "## Question holds and council routing"))
+	assert.Contains(t, parallelHold, "recording only the four Question-hold fields")
+
+	restore := flat(section(t, resume, "## Restore durable context (worker refresh)"))
+	assertContainsAll(t, restore, "resume.md restore context", []string{
+		"`--type blocker` notes",
+		"Question-hold handoff",
+		"shark <epic|feature|task|bug|change|td> notes <entity-key> --type blocker",
+	})
+	assertHoldHandoffPointers(t, root, resume)
+}
+
+func assertHoldHandoffPointers(t *testing.T, root, resume string) {
+	t.Helper()
 	for _, tc := range []struct {
 		name    string
 		body    string
@@ -181,6 +196,7 @@ func assertHoldHandoffSingleSourced(t *testing.T) {
 		{"parallel-team.md", readCouncilFile(t, "workflows", "parallel-team.md"), "## Question holds and council routing", 3},
 		{"authority.md", readCouncilFile(t, "context", "authority.md"), "## During a live consultation the parent MUST", 1},
 		{"shark-rider/verbs/run.md", readContractFile(t, root, "skills", "shark-rider", "verbs", "run.md"), "### `spawn_agent`", 1},
+		{"resume.md#Deadline_stop", resume, "### Deadline stop", 1},
 	} {
 		t.Run("handoff_pointer/"+tc.name, func(t *testing.T) {
 			sec := flat(section(t, tc.body, tc.heading))

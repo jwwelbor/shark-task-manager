@@ -108,8 +108,9 @@ wait timeout:
 
 1. When selection has ready work and no teammate is idle, direct the
    deterministically longest-held teammate to convert to the hold handoff
-   (`workflows/resume.md` "### Handoff content"), recording only its four
-   fields; discard the worker, release the entity, and refill with the ready
+   (`workflows/resume.md` "### Handoff content"), recording only the four
+   Question-hold fields (never rendered prompts, credentials, access tokens, or
+   transcripts); discard the worker, release the entity, and refill with the ready
    key. The open Question continues to gate the held entity.
 2. At a run stop, resume boundary, or team cleanup, convert every live hold to
    the same hold handoff (`workflows/resume.md` "### Handoff content") before
