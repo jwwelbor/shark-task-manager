@@ -199,7 +199,9 @@ func splitCommandAndFlags(tokens []string) ([]string, []string, error) {
 			flags = append(flags, parsed...)
 			continue
 		}
-		if inPath && wordTokenRe.MatchString(tok) && !isPlaceholderArg(tok) {
+		// `shark plan` has no subcommands: its next word is a root argument.
+		isPlanRoot := len(path) == 1 && path[0] == "plan"
+		if inPath && !isPlanRoot && wordTokenRe.MatchString(tok) && !isPlaceholderArg(tok) {
 			path = append(path, tok)
 			continue
 		}

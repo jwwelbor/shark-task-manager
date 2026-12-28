@@ -35,12 +35,18 @@ func nextResolutionStrategy(cache *nextAdapterCache) entityResolutionStrategy {
 }
 
 func planResolutionStrategy(cache *planAdapterCache) entityResolutionStrategy {
-	if cache.nextAdapterCache.planOverlay == nil {
-		cache.nextAdapterCache.planOverlay = newPlanOverlay()
-		cache.nextAdapterCache.planOverlay.validator = cache.nextAdapterCache.previewValidator
-	}
+	installPlanOverlay(cache.nextAdapterCache)
 	return entityResolutionStrategy{
 		mode: planResolutionMode, commandLabel: "plan", planCache: cache,
+	}
+}
+
+// installPlanOverlay makes every later automatic hop on cache virtual, which is
+// what keeps a `shark plan` read from writing status or history.
+func installPlanOverlay(cache *nextAdapterCache) {
+	if cache.planOverlay == nil {
+		cache.planOverlay = newPlanOverlay()
+		cache.planOverlay.validator = cache.previewValidator
 	}
 }
 

@@ -90,6 +90,9 @@ entity's own state and the evidence for its current gate.
 ## Check that `shark plan` agrees
 
 Compare what `shark plan` offers with the rulings in force and the roadmap.
+Bare `shark plan` ranks epics only, so check a sprint, bug, change card, tech
+debt or held item on the view `align-plan.md` names under "Match the view to the
+ruling".
 Report every mismatch in the packet: work offered that was deferred, a settled
 tie, a stale dependency, or needed work that isn't in Shark. In next-step mode
 the coordinator corrects a mismatch that a ruling already settles, using

@@ -33,7 +33,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 )
 
-const parallelPlanPrompt = "Multiple workflow-ready entities are available. If parallel execution is desired, claim each entity and launch one isolated worker with that entity's prompt. You may instead choose one entity from entities and execute it sequentially."
+const parallelPlanPrompt = "Multiple workflow-ready entities are available. If parallel execution is desired, run 'shark next <entity-key> --json' for each entity (plan only previews automatic status changes), then claim it and launch one isolated worker with that response's prompt. You may instead choose one entity from entities and execute it sequentially."
 
 // planAdapterCache extends the shared nextAdapterCache (next.go) with the
 // configured max_parallel_items bound. It embeds rather than modifies

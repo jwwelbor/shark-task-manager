@@ -228,8 +228,21 @@ func TestCouncil_KeepsSharkPlanInLineWithDirection(t *testing.T) {
 		"Unfinished `depends_on` and `blocks` links; then `follows` links; then priority",
 		"Business value and the wording of a ruling don't change the ranking",
 		"Change only what a client or council ruling supports",
-		"Run `shark plan --json` again",
+		"Run the matching view again",
 	})
+	// Bare `shark plan` ranks epics only, so a sprint, standalone or hold
+	// ruling can never show there (B136).
+	assertContainsAll(t, align, "view matched to the ruling", []string{
+		"## Match the view to the ruling",
+		"Bare `shark plan` ranks epics only",
+		"`shark plan <sprint-key> --json` or `shark plan sprint --json`",
+		"`shark plan bugs --json`, `shark plan change-cards --json` or `shark plan tech-debt --json`",
+		"`shark question blocking-for <entity-key> --json`",
+		"`shark plan <epic-key> --json`",
+	})
+	deliberate := flat(readCouncilFile(t, "workflows", "deliberate.md"))
+	assert.Contains(t, deliberate, "until the view that matches the ruling offers what the ruling puts first")
+	assert.NotContains(t, deliberate, "until `shark plan` offers what the ruling puts first")
 	assert.Contains(t, readCouncilFile(t, "workflows", "whats-next.md"), "## Check that `shark plan` agrees")
 }
 

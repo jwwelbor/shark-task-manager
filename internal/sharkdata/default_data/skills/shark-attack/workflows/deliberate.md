@@ -233,7 +233,8 @@ builder needs must be in place before that.
 1. Update Shark to match the ruling, and nothing beyond it:
    - work to create, defer, park or cancel;
    - priority, order and dependencies, by running `workflows/align-plan.md`
-     until `shark plan` offers what the ruling puts first;
+     until the view that matches the ruling offers what the ruling puts first
+     (bare `shark plan` ranks epics only);
    - sprint membership, and starting or closing a sprint under
      "Sprint authority" in `council.md`.
 2. Add a decision note with the ruling ID to each affected entity, and link
@@ -287,10 +288,10 @@ ordinary keyed Rider and sprint loops.
 ## 9. Report
 
 Tell the client in a few lines: the ruling and its ID, why, any dissent that
-matters, what changed in Shark, what `shark plan` offers now, and what is waiting for them. Don't ask them
+matters, what changed in Shark, what the matching Shark view offers now, and what is waiting for them. Don't ask them
 to confirm a ruling the council was entitled to make.
 
 ## Result
 
-One Question, one record, one line in `direction.md`, and a `shark plan` that
+One Question, one record, one line in `direction.md`, and a Shark plan view that
 agrees with them. The next session finds the ruling without being told.

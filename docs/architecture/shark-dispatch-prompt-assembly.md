@@ -21,7 +21,8 @@ selects the next claimable standalone tier. None of `shark plan`'s selection
 responses assemble a specialist dispatch prompt or claim, advance, or
 normalize workflow state — only a leaf entity, or a parent already at its own
 agent step, returns a rendered dispatch prompt from `shark plan`, identical to
-what `shark next` would return for that same entity.
+what `shark next` would return for that same entity. Automatic status hops are
+previewed and never written, so take a dispatch from `shark next`.
 
 ```mermaid
 sequenceDiagram

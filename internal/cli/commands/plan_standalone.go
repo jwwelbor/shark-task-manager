@@ -80,12 +80,16 @@ func standalonePlanNoWorkResponse(collection services.StandalonePlanCollection) 
 	}
 }
 
+// resolvePlanStandaloneLayer keeps keyed next's resolution mode, so Question
+// holds and the rework stop still apply, while automatic hops stay virtual
+// (B136).
 func resolvePlanStandaloneLayer(
 	ctx context.Context,
 	cache *nextAdapterCache,
 	layer []services.StandalonePlanCandidate,
 	maxParallelItems int,
 ) ([]NextResponse, error) {
+	installPlanOverlay(cache)
 	limit := boundedParallelItemCount(len(layer), maxParallelItems)
 	entities := make([]NextResponse, 0, limit)
 	for _, candidate := range layer {
