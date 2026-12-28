@@ -3,7 +3,7 @@
 Do not assign per-file scores or derive findings from rubric thresholds. A review
 finding is admissible only when it identifies an affected user, caller,
 behavior, invariant, documented standard, or maintenance operation; states a
-concrete consequence; and cites evidence.
+concrete consequence; and cites evidence. If leaving an issue as-is has no meaningful impact on the solution being reviewed, omit it rather than reporting a nit.
 
 ## Severity
 
@@ -13,9 +13,7 @@ concrete consequence; and cites evidence.
 - **Non-blocker**: an actionable, evidence-backed issue with a concrete effect
   that does not violate a hard contract. Route it through the triage decision
   tree.
-- Do not emit a third style/opinion severity. Omit a preference that has no
-  evidenced effect on a user, behavior, invariant, documented standard, or
-  maintenance operation.
+- Do not emit a third style/opinion severity, and do not report inconsequential nits as non-blockers. Omit any preference or minor prose, caption, or label nit whose consequence has no meaningful impact on a user, runtime behavior, contract, invariant, security boundary, test validity, documented standard, or maintenance operation when left as-is.
 
 ## Withdrawn blockers
 

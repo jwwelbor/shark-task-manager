@@ -116,7 +116,7 @@ four of the following as one ordered, non-optional sequence:
 
 1. Stop the dispatched entity's write worker(s).
 2. Record a bounded unresolved handoff carrying the four **Question-hold fields** defined in `workflows/resume.md` ("### Handoff content" — record only these; never rendered prompts, credentials, access tokens, or transcripts).
-3. Record a `--type blocker` note against the dispatched entity (writing step 2's Question-hold blocker note on `<entity-key>` satisfies both step 2 and step 3 when no separate `docs/council/handoffs/` file is used).
+3. Record a `--type blocker` note against the dispatched entity (writing step 2's Question-hold blocker note on `<entity-key>` satisfies both step 2 and step 3).
 4. Release the dispatched entity's lease.
 
 Every one of these four steps runs; none is optional and none may be

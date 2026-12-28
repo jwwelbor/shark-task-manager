@@ -302,3 +302,29 @@ func TestUnattendedReviewDispositionHandoff(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewRulesOmitInconsequentialNitsAndScopeFunnelToDelta(t *testing.T) {
+	root := findRepoRootForInteractionTest(t)
+	check := func(files []string, phrase string) {
+		for _, rel := range files {
+			t.Run(phrase+"/"+rel, func(t *testing.T) {
+				body, err := os.ReadFile(filepath.Join(root, rel))
+				require.NoError(t, err)
+				require.Contains(t, string(body), phrase)
+			})
+		}
+	}
+	check([]string{
+		"internal/sharkdata/default_data/skills/quality/context/review-rubric.md",
+		"internal/sharkdata/default_data/skills/quality/workflows/review-code.md",
+		"internal/sharkdata/default_data/agents/tech-lead.md",
+		"skills/shark-rider/skills/deep-review/SKILL.md",
+		"skills/shark-rider/skills/deep-review/references/consolidator.md",
+	}, "no meaningful impact")
+	check([]string{
+		"internal/sharkdata/default_data/prompts/_partials/_code_review_process.md",
+		"internal/sharkdata/default_data/skills/quality/workflows/review-code.md",
+		"skills/shark-rider/skills/deep-review/SKILL.md",
+		"skills/shark-rider/skills/deep-review/references/consolidator.md",
+	}, "unchanged sections")
+}

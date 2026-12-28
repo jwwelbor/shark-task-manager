@@ -157,7 +157,7 @@ func assertHoldHandoffSingleSourced(t *testing.T) {
 	handoff := flat(section(t, resume, "### Handoff content"))
 	assertContainsAll(t, handoff, "resume.md hold handoff definition", []string{
 		"The answer-replacement handoff built in step 2 carries only:",
-		"record these four **Question-hold fields** on the held entity as a blocker note before releasing the claim: - the held entity's key - the Question key (`<Q###>`, or `<client-Q>` for a client hold) - the Question's status (and summary) - evidence pointers Record only these four Question-hold fields; never include rendered prompt content, credentials, access tokens, or transcripts.",
+		"For any **Question hold** (routine, council, or client), record these four **Question-hold fields** on the held entity as a blocker note before releasing the claim: - the held entity's key - the Question key (`<Q###>`, or `<client-Q>` for a client hold) - the Question's status (and summary) - evidence pointers Record only these four Question-hold fields; never include rendered prompt content, credentials, access tokens, or transcripts.",
 		"shark notes add <entity-key> --type blocker",
 		"`handoff` is not a valid note type",
 		"Pass free text in single quotes",

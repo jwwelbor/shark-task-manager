@@ -202,7 +202,7 @@ the changed-file list or the report. Record runner mode, completed specialists,
 consolidation, actual reviewer model, fallback reason, `base_commit`, and
 `candidate_commit`. Record requested and verified effective
 execution identity separately; explicitly mark unknown identity.
-If the scope changes, obtain fresh evidence. Preserve disagreements;
+If the scope changes, obtain fresh evidence. On a Round 2+ funnel delta, carry forward unchanged files and unchanged sections of modified files since `<prev_candidate_commit>`: review only the changes in `<prev_candidate_commit>..HEAD` (plus working tree and direct callers of modified symbols/contracts) and verify prior open findings, without raising new findings on untouched pre-existing lines. Preserve disagreements;
 justify any downgraded blocker with evidence that it does not mask a test bug,
 wiring gap or regressed obligation. When that evidence refutes the blocking
 concern and leaves only a stylistic preference, preserve the original concern,
@@ -213,7 +213,7 @@ cannot pass.
 
 ### Step 11: Evidence-based finding admission
 
-Do not score files or create findings from rubric thresholds. A limit result is not a score: apply the Severity table in `../context/craft-rubric.md` to resolved limits; the rubric states how such a finding meets the admission criteria. For every retained finding, record the affected user/caller, behavior, invariant, documented standard, or maintenance operation, its concrete consequence, and evidence. Preserve standards citations and independent security/correctness risks. A preference without evidenced impact is omitted. Preserve a previously reported blocker and its refutation evidence when it is withdrawn; under an authorized report-only downgrade, record the disposition and make no source edit or tracker write for that finding.
+Do not score files or create findings from rubric thresholds. A limit result is not a score: apply the Severity table in `../context/craft-rubric.md` to resolved limits; the rubric states how such a finding meets the admission criteria. For every retained finding, record the affected user/caller, behavior, invariant, documented standard, or maintenance operation, its concrete consequence, and evidence. Preserve standards citations and independent security/correctness risks. A preference without evidenced impact is omitted. Likewise omit inconsequential nits whose consequence has no meaningful impact on the solution being reviewed when left as-is (such as minor prose, caption, or label nits alongside verified evidence that do not affect behavior, contracts, security, test validity, or maintainability). Preserve a previously reported blocker and its refutation evidence when it is withdrawn; under an authorized report-only downgrade, record the disposition and make no source edit or tracker write for that finding.
 
 ### Step 12: Triage labeling
 
@@ -315,7 +315,7 @@ For the full report skeleton, see `../context/code-review-reference.md`.
 
 ### Do **NOT** block for:
 
-- Preferences with no concrete user, behavior, invariant, documented-standard or maintenance impact; omit them rather than reporting them as findings.
+- Preferences or inconsequential nits whose consequence has no meaningful impact on the solution when left as-is; omit them rather than reporting them as findings.
 - Pre-existing issues the task didn't substantially worsen (triage instead). Limit overages are outside this item: the rubric's Severity table decides them.
 - Minor optimizations that don't affect correctness.
 - Naming preferences when project standards are met and no concrete impact exists.
