@@ -10,7 +10,7 @@ Use needs_research for a causal contradiction, fail for a coding defect, and blo
 {{template "_code_review_process_body" .}}
 
 For re-review, run the full-class re-verification procedure in
-`skills/quality/workflows/defect-class-sweep.md` (if the bundle is not extracted, read it with `shark skill get quality workflows/defect-class-sweep.md`). Its evidence-based recurrence
+`skills/quality/workflows/defect-class-sweep.md` (if the bundle is not extracted, read it with `shark skill get quality workflows/defect-class-sweep.md`), enumerating its declared search scope for recurring defect classes while keeping general craft re-review scoped to the Round 2+ funnel delta in READ (4) plus prior open findings. Its evidence-based recurrence
 classification and the project's retry limits govern escalation; do not treat
 a raw review round count alone as recurrence. Preserve accepted dispositions
 unless new evidence invalidates them.

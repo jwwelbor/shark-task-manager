@@ -328,3 +328,32 @@ func TestReviewRulesOmitInconsequentialNitsAndScopeFunnelToDelta(t *testing.T) {
 		"skills/shark-rider/skills/deep-review/references/consolidator.md",
 	}, "unchanged sections")
 }
+
+func TestReviewFunnelPinsN38N39N40AndMostRecentReviewAnchor(t *testing.T) {
+	root := findRepoRootForInteractionTest(t)
+	cases := []struct {
+		rel    string
+		want   []string
+		reject []string
+	}{
+		{"skills/shark-rider/skills/deep-review/references/consolidator.md", []string{"on an unchanged file or on unchanged sections of a modified file", "broken caller or contract", "limit-precedence"}, []string{"on a file or unchanged sections"}},
+		{"skills/shark-rider/skills/deep-review/SKILL.md", []string{"directly breaks", "Craft-rubric limit precedence:", "first edited since `<prev_candidate_commit>`", "pushed over a resolved limit", "regardless of prior verdict", "ancestor"}, []string{"last approved candidate"}},
+		{"internal/sharkdata/default_data/skills/quality/workflows/review-code.md", []string{"directly breaks", "pushed over a resolved limit"}, nil},
+		{"internal/sharkdata/default_data/prompts/_partials/_code_review_process.md", []string{"directly breaks", "regardless of prior verdict", "ancestor"}, nil},
+		{"internal/cli/commands/testdata/rendered-prompts/feature/code_review.golden", []string{"directly breaks"}, nil},
+		{"internal/sharkdata/default_data/prompts/feature/code_review.md", []string{"Part 1 craft review scoped to the Round 2+ funnel delta"}, []string{"re-run this gate's full checks (Parts 1–4 below) over the feature surface"}},
+		{"internal/sharkdata/default_data/prompts/bug/code_review.md", []string{"keeping general craft re-review scoped to the Round 2+ funnel delta"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.rel, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join(root, tc.rel))
+			require.NoError(t, err)
+			for _, want := range tc.want {
+				require.Contains(t, string(body), want)
+			}
+			for _, reject := range tc.reject {
+				require.NotContains(t, string(body), reject)
+			}
+		})
+	}
+}

@@ -193,7 +193,7 @@ retains the lease, heartbeats, transitions and result ingestion.
 Review the active scope directly from Git: `git status --short`, `git diff HEAD`
 (working tree, staged and unstaged) and `git diff <merge-base>..HEAD` on Round 1
 (or the Round 2+ funnel delta `<prev_candidate_commit>..HEAD` when a prior
-complete review exists for the same `base_commit` from a clean commit), including
+complete automated review exists for the same `base_commit` from a clean ancestor commit, regardless of prior verdict), including
 unaccepted predecessor changes and uncommitted worker edits. Give every reviewer
 the same command output, `base_commit`, and `candidate_commit` (`git rev-parse HEAD`),
 and cite the accepted plan revision when one applies (bug repair reviews). Each
@@ -202,7 +202,7 @@ the changed-file list or the report. Record runner mode, completed specialists,
 consolidation, actual reviewer model, fallback reason, `base_commit`, and
 `candidate_commit`. Record requested and verified effective
 execution identity separately; explicitly mark unknown identity.
-If the scope changes, obtain fresh evidence. On a Round 2+ funnel delta, carry forward unchanged files and unchanged sections of modified files since `<prev_candidate_commit>`: review only the changes in `<prev_candidate_commit>..HEAD` (plus working tree and direct callers of modified symbols/contracts) and verify prior open findings, without raising new findings on untouched pre-existing lines. Preserve disagreements;
+If the scope changes, obtain fresh evidence. On a Round 2+ funnel delta, carry forward unchanged files and unchanged sections of modified files since `<prev_candidate_commit>`: review only the changes in `<prev_candidate_commit>..HEAD` (plus working tree and direct callers of modified symbols/contracts) and verify prior open findings, without raising new findings on untouched pre-existing lines unless a symbol, signature, or contract modified in the delta directly breaks that site (or `../context/craft-rubric.md`'s edited-code limit rule applies to a code file first edited or a unit newly added, modified, or pushed over a resolved limit in the delta). Preserve disagreements;
 justify any downgraded blocker with evidence that it does not mask a test bug,
 wiring gap or regressed obligation. When that evidence refutes the blocking
 concern and leaves only a stylistic preference, preserve the original concern,
