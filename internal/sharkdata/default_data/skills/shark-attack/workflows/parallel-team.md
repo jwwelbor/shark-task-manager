@@ -32,9 +32,13 @@ procedures or reconstruct a rendered worker prompt here.
   never mutates Shark state.
 
 Before bootstrap, discover and record the active host's team, follow-up,
-interrupt, and isolation capabilities from `providers/`. A missing required
-capability or topology evidence resolves to `Sequential`; never invent a host
-command. Export `SHARK_CLAIM_TTL_SECONDS=1800` for this team session only
+interrupt, and isolation capabilities from `providers/` (for a host with no
+provider file, see `resume.md` "Capability discovery"). The required set is the
+ability to run concurrent workers plus evidence matching the requested
+topology; if either is missing, resolve to `Sequential`. Follow-up and
+interrupt are never required: each resolves to its own fallback in `resume.md`.
+Never invent a host command. Export
+`SHARK_CLAIM_TTL_SECONDS=1800` for this team session only
 when `.sharkconfig.json` has no `claim_ttl_seconds` key. Do not add or override
 that config key, set TTL to zero, use force-steal as normal recovery, or create
 a persistent lease/claim store. Teammates heartbeat at each state change and

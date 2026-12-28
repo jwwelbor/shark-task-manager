@@ -31,6 +31,10 @@ provider command. Read the active host's entry in `providers/codex.md` or
 topology and coordination-level selection and is consulted only after this
 step.
 
+A host with no `providers/<host>.md` file has undetected CLI capabilities
+(row 5 of "Capability-driven resolution across independent flags"). Do not probe for the missing file.
+Native read-only council seats still run normally.
+
 ## Resume path: same-worker follow-up or bounded replacement
 
 Once a live consultation's answer is available, decide how to deliver it

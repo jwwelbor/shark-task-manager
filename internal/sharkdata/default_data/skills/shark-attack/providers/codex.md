@@ -39,15 +39,29 @@ against the installed version before relying on version-specific claims.
 
 ## Sequential Fallback
 
-Whenever Live follow-up, Interrupt, List, or Automatic isolation is unsupported, or
-Isolation/Post-exit resume cannot be evidenced on the installed host, the
-parent MUST fall back to `Sequential` execution: dispatch one Codex worker
-at a time in the parent's own checkout (per `context/operating-model.md`'s
-Sequential default), never inventing an unverified `codex` command to
-substitute for a missing capability (REQ-F-012). A write wave that needs
-isolation may still use Isolation (directed) above — a parent-provisioned
-working directory — without that authorizing a parallel topology; see
-`context/operating-model.md` for the isolation/dependency rule.
+Each missing capability has its own fallback (`workflows/resume.md`
+"Capability-driven resolution across independent flags"). `Sequential` applies
+only when a parallel topology lacks its own evidence
+(`context/operating-model.md`). Never invent an unverified `codex` command to
+substitute for a missing capability (REQ-F-012).
+
+- **Interrupt**: deadline-only, with no cancel attempt. The stale consultation
+  expires at its deadline.
+- **Follow-up**: live follow-up is unsupported, so use one bounded replacement
+  worker.
+- **Post-exit resume**: if it cannot be evidenced on the installed host, start
+  a fresh worker that restores durable context (`workflows/resume.md`
+  "Restore durable context").
+- **List**: no effect on topology. The parent waits on each worker's own
+  subprocess.
+- **Automatic isolation**: the parent provisions the working directory itself.
+  Isolation (directed) with `-C <DIR>` stays eligible for
+  `Parallel with isolation` once isolation evidence is recorded for each
+  candidate. It does not by itself authorize a parallel topology.
+- **Isolation**: if Isolation (directed) cannot be evidenced, degrade to
+  `Sequential` only a `Parallel with isolation` request.
+- **Ownership scope**: if missing, degrade to `Sequential` only a
+  `Parallel with ownership` request.
 
 ## Evidence Log
 

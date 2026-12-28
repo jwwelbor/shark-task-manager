@@ -415,3 +415,53 @@ func TestCouncil_TrialFixesArePinned(t *testing.T) {
 	hold := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "### Hold for the client"))
 	assert.NotContains(t, hold, "--type handoff")
 }
+
+// Each missing capability falls back on its own (B134, ruling
+// R-2026-12-28-01). A blanket Sequential rule made both parallel topologies
+// unreachable, because no documented host supports Interrupt.
+func TestCouncil_ProviderFallbacksArePerCapability(t *testing.T) {
+	dir := filepath.Join(findRepoRootForAudit(t), "internal", "sharkdata", "default_data", "skills", "shark-attack", "providers")
+	providers, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	require.NoError(t, err)
+	require.NotEmpty(t, providers)
+	for _, path := range providers {
+		name := filepath.Base(path)
+		t.Run(name, func(t *testing.T) {
+			fallback := section(t, readCouncilFile(t, "providers", name), "## Sequential Fallback")
+			bullets := strings.Split(fallback, "\n- ")
+			intro := flat(bullets[0])
+			assert.Containsf(t, intro, "`Sequential` applies only when a parallel topology lacks its own evidence", "%s intro", name)
+			assert.NotContainsf(t, intro, "Interrupt", "%s intro", name)
+			assert.NotContainsf(t, intro, "MUST fall back", "%s intro", name)
+			rules := map[string]string{}
+			for _, bullet := range bullets[1:] {
+				capability, rule, _ := strings.Cut(flat(bullet), ":")
+				rules[capability] = rule
+				if capability != "**Isolation**" && capability != "**Ownership scope**" {
+					assert.NotContainsf(t, rule, "Sequential", "%s %s fallback", name, capability)
+				}
+			}
+			assert.Containsf(t, rules["**Interrupt**"], "deadline-only", "%s Interrupt fallback", name)
+			assert.Containsf(t, rules["**Follow-up**"], "bounded replacement", "%s follow-up fallback", name)
+			assert.Containsf(t, rules["**Isolation**"], "only a `Parallel with isolation` request", "%s", name)
+			assert.Containsf(t, rules["**Ownership scope**"], "only a `Parallel with ownership` request", "%s", name)
+		})
+	}
+	codex := flat(section(t, readCouncilFile(t, "providers", "codex.md"), "## Sequential Fallback"))
+	assert.Contains(t, codex, "`-C <DIR>` stays eligible for `Parallel with isolation`")
+}
+
+// A host with no provider file must not send the parent after a missing one,
+// and a team run must say which capabilities it cannot do without (B134).
+func TestCouncil_UnlistedHostAndTeamCapabilities(t *testing.T) {
+	const unlisted = "A host with no `providers/<host>.md` file has undetected CLI capabilities"
+	assert.Contains(t, flat(readCouncilFile(t, "SKILL.md")), unlisted)
+	discovery := section(t, readCouncilFile(t, "workflows", "resume.md"), "## Capability discovery")
+	assert.Contains(t, flat(discovery), unlisted)
+
+	team := flat(readCouncilFile(t, "workflows", "parallel-team.md"))
+	assertContainsAll(t, team, "team capability requirement", []string{
+		"The required set is the ability to run concurrent workers plus evidence matching the requested topology",
+		"Follow-up and interrupt are never required",
+	})
+}

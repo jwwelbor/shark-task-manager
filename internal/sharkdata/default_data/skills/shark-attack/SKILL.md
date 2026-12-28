@@ -64,6 +64,10 @@ On a live-consultation follow-up or any other worker refresh, the parent
 follows `workflows/resume.md`, which selects the active host's follow-up,
 interrupt, and isolation capability from `providers/codex.md` or
 `providers/claude-code.md` before choosing a resume path.
+A host with no `providers/<host>.md` file has undetected CLI capabilities
+(row 5 of "Capability-driven resolution across independent flags" in
+`workflows/resume.md`). Do not probe for the missing file. Native read-only council seats still run
+normally.
 
 ## Question loop
 
