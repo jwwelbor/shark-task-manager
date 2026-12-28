@@ -114,6 +114,8 @@ func TestB136_StandalonePlanPreviewsAutoHopWithoutWriting(t *testing.T) {
 			if len(tc.keys) > 1 {
 				assert.Regexp(t, `run 'shark next <entity-key> --json'.*then claim`, prompt,
 					"a preview is not a dispatch: keyed next must precede the claim")
+				assert.Contains(t, prompt, "take its dispatch the same way and execute it sequentially",
+					"the sequential choice needs keyed next too")
 			}
 			require.Len(t, got, len(tc.keys))
 			for i, resp := range got {

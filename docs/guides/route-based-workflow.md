@@ -288,7 +288,8 @@ The harness dispatch loop becomes:
 loop:
   entity = shark plan <root>        # select the next entity, no claim/lease
   dispatch = shark next <entity>    # plan only previews; next may cascade to a child
-  stop unless dispatch.action is spawn_agent
+  on a fork: choose a child, dispatch = shark next <child>
+  stop on pause, archive or error   # continue only on spawn_agent
   key = dispatch.entity_key         # claim and advance this key
   shark claim <key> --by <agent>    # acquire the lease (session id)
   ... run the agent with dispatch.prompt ...

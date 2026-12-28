@@ -89,9 +89,8 @@ Question and the item's stored order is right. Don't wait for a held item to
 appear.
 
 A ruling to hold or defer an item is met only by something that outlasts the
-answer: a deferral made as section 2 describes (`on_hold` where the step allows
-it, otherwise `follows` links or `--order`), or an open blocking Question other
-than the ruling's own, such as `<client-Q>`. The ruling's own Question is not
+answer: a park or deferral made as section 2 describes, or an open blocking
+Question other than the ruling's own, such as `<client-Q>`. The ruling's own Question is not
 such a hold, because it ends when the answer is recorded. Read any view it
 held an item out of again after that.
 

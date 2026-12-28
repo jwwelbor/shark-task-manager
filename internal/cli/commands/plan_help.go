@@ -68,7 +68,7 @@ Examples:
   shark plan tech-debt                 # Highest-severity claimable tech-debt tier
   shark plan E07                       # Direct feature(s) beneath the epic
   shark plan E07-F01                   # Direct task(s) beneath the feature
-  shark plan E07-F01-001              # Rendered dispatch for a leaf task
+  shark plan E07-F01-001              # Preview of a leaf task's prompt
 
 Errors:
   - Unknown entity key  → exit 1
