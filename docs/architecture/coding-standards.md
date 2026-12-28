@@ -315,7 +315,7 @@ if err != nil {
 Before code is complete:
 
 ```bash
-make check-file-length BASELINE="${BASELINE:-$(git merge-base HEAD main)}"
+make check-file-length BASELINE="${BASELINE:-$(git merge-base HEAD main 2>/dev/null || git merge-base HEAD origin/main)}"
 make fmt
 make vet
 make lint

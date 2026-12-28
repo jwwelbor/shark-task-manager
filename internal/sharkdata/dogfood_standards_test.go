@@ -55,6 +55,7 @@ func TestE42F01_TC007_TechStackDeclaresFileLengthPrecheck(t *testing.T) {
 
 	assert.Equal(t, "File length", rows[0][0])
 	assert.Contains(t, rows[0][1], "make check-file-length")
+	assert.Contains(t, rows[0][1], "git merge-base HEAD origin/main")
 
 	fullSuite := ""
 	for _, row := range rows {
@@ -62,14 +63,24 @@ func TestE42F01_TC007_TechStackDeclaresFileLengthPrecheck(t *testing.T) {
 			fullSuite = row[1]
 		}
 	}
+	require.NotEmpty(t, fullSuite)
+	prev := -1
 	for _, cmd := range []string{"make check-file-length", "make fmt", "make vet", "make lint", "make test"} {
-		assert.Contains(t, fullSuite, cmd)
+		idx := strings.Index(fullSuite, cmd)
+		require.Greater(t, idx, prev, "%s must appear in Full suite after prior command", cmd)
+		prev = idx
 	}
 	text := string(section)
 	for _, want := range []string{
 		"parent-supplied base commit",
 		"staged, unstaged, and untracked Go",
+		"new Go file exceeds 500 lines",
+		"crosses 500 lines",
+		"grows relative to",
 		"stays the same length or shrinks passes",
+		"fails or cannot run",
+		"bounded command output",
+		"candidate_tree",
 		"any review dispatch",
 	} {
 		assert.Contains(t, text, want)

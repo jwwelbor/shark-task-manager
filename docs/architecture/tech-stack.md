@@ -34,7 +34,7 @@
 - **Cache**: 64MB in-memory (`cache_size = -64000`)
 - **Busy Timeout**: 5 seconds
 - **Memory-Mapped I/O**: 30GB mmap_size
-- **Build Tag**: `-tags "fts5"` for full-text search
+- **Full-Text Search**: FTS5 built into pure-Go `modernc.org/sqlite` (no `-tags "fts5"` build flag required)
 - **Configuration**: `internal/db/db.go`
 
 ### Turso (Cloud — Optional)
@@ -82,12 +82,12 @@ The commands an agent must run before advancing work. All are mandatory.
 
 | Step | Command | When |
 |------|---------|------|
-| File length | `make check-file-length BASELINE="${BASELINE:-$(git merge-base HEAD main)}"` | first pre-check before format, vet, lint, any full suite, or code review |
+| File length | `make check-file-length BASELINE="${BASELINE:-$(if git merge-base HEAD main 2>/dev/null; then :; else git merge-base HEAD origin/main; fi)}"` | first pre-check before format, vet, lint, any full suite, or code review |
 | Format | `make fmt` | before commit |
 | Vet | `make vet` | before commit |
 | Lint | `make lint` | before commit |
 | Unit tests | `make test` | before advancing |
-| Full suite | `make check-file-length BASELINE="${BASELINE:-$(git merge-base HEAD main)}" && make fmt && make vet && make lint && make test` | before finishing a feature |
+| Full suite | `make check-file-length BASELINE="${BASELINE:-$(if git merge-base HEAD main 2>/dev/null; then :; else git merge-base HEAD origin/main; fi)}" && make fmt && make vet && make lint && make test` | before finishing a feature |
 
 - **Baseline resolution (`File length`):** Use the parent-supplied base commit (`BASELINE=<base commit>`) when provided; otherwise resolve `git merge-base HEAD main` (or `origin/main` if local `main` is absent).
 - **Worktree & legacy-overage rules (`File length`):** Evaluates the complete selected worktree (`CANDIDATE=WORKTREE`, covering staged, unstaged, and untracked Go source and test files). Fails when a new Go file exceeds 500 lines, an existing file crosses 500 lines, or a file already over 500 lines grows relative to `BASELINE`; an already-over-limit file that stays the same length or shrinks passes the precheck. Whole-file Craft Rubric limits and recorded exceptions in [`docs/architecture/coding-standards.md`](coding-standards.md#quality-limits) still govern every edited file.
