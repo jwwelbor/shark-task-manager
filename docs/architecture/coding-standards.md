@@ -37,7 +37,7 @@ The measuring command is `make lint`. It measures only the tool-enforced limits,
 - **Build-constrained files**: `make lint` measures only the files in the active build. Go files that a platform filename suffix or a `//go:build` constraint leaves out of that build are not measured; their tool-enforced limits are review-enforced.
 - **Edited files**: Self-review and code review check file length and nesting depth on every edited file.
 - **Nesting depth**: review-enforced because `nestif` scores complexity, not depth.
-- **File length**: review-enforced because no configured linter measures it.
+- **File length**: review-enforced because no configured linter measures it in `make lint`. Baseline-relative new-overage and growth pre-checks run via `make check-file-length` as declared in [`docs/architecture/tech-stack.md`](tech-stack.md#quality-gate).
 
 ### Limit exceptions
 
@@ -315,6 +315,7 @@ if err != nil {
 Before code is complete:
 
 ```bash
+make check-file-length BASELINE="${BASELINE:-$(git merge-base HEAD main 2>/dev/null || git merge-base HEAD origin/main)}"
 make fmt
 make vet
 make lint

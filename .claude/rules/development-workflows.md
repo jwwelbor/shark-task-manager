@@ -22,10 +22,12 @@ no mapped route is available or worker identity cannot be verified.
 
 ## Quality Gate — MANDATORY
 
-**Before considering any development work complete, you MUST run all three checks in order:**
+**Before considering any development work complete, you MUST run all five checks in order:**
 
 ```bash
+make check-file-length BASELINE="${BASELINE:-$(git merge-base HEAD main 2>/dev/null || git merge-base HEAD origin/main)}"  # Pre-check changed/untracked Go files against the 500-line limit
 make fmt    # Format all Go code
+make vet    # Run go vet static checks
 make lint   # Run golangci-lint static analysis
 make test   # Run full test suite
 ```

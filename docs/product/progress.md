@@ -10,12 +10,12 @@ stack_summary: "Go 1.26.0 CLI & HTTP API (Cobra, SQLite/modernc.org/sqlite, Turs
 artifact_paths:
   brownfield_root: docs/brownfield-docs/
   cross_epic_map: docs/product/cross-epic-integration-map.md
-last_refreshed: "2026-12-23"
+last_refreshed: "2026-12-28"
 ---
 # Project Progress
 
-**Last updated:** 2026-12-23
-**Updated by:** E45 decomposition
+**Last updated:** 2026-12-28
+**Updated by:** Shark-attack council (R-2026-12-28-01)
 
 ## Setup Checklist
 
@@ -41,7 +41,7 @@ last_refreshed: "2026-12-23"
 | Constraint | Classification | Evidence Source | Owner |
 |---|---|---|---|
 | Existing `shark-tasks.db` is single source of truth; must never be deleted | Hard | `CLAUDE.md`, `.claude/rules/database-critical.md` | Maintainer |
-| Existing `docs/architecture/` docs are stale; analysis must be verified directly from source code | Hard | User confirmation (2026-12-20) | Brownfield analysis |
+| Existing `docs/architecture/` docs are stale; analysis must be verified directly from source code (carve-out: `docs/architecture/tech-stack.md` `## Quality Gate` refreshed 2026-12-28 and test-pinned `docs/architecture/coding-standards.md` `## Quality Limits`) | Hard | User confirmation (2026-12-20) | Brownfield analysis |
 | Current Go + SQLite/Turso stack is observed baseline, not assumed permanent under `modernize` posture | Soft | `go.mod`, `verbs/brownfield-analysis.md` | Maintainer |
 
 ## Cross-epic integration map
@@ -71,3 +71,23 @@ last_refreshed: "2026-12-23"
 | 2026-12-23 | Cross-epic integrations | `E44` (`E44-F01`–`E44-F04`) all `completed`. Closed `X-15-E44-persistence-consumer-contract-coverage` (`X-15` marked `covered` across `docs/product/cross-epic-integration-map.md` and `E44-cross-epic-map.md` via 6 dual-backend SQLite + `sqld 0.24.32` consumer contract tests with `0` skips). `X-18` producer seams (`E44-F01`, `E44-F02`) delivered & verified (`TestTC_I01_CLITypedExitSingletonsAndServerWiring`, `TestTC_I03_DecomposedSprintViewerAndFileScopeSeams`); consumer coverage deferred to `E45` decomposition (`X-18-E45-viewer-spa-consumer-coverage`). |
 | 2026-12-23 | Cross-epic integrations | `E45` design & decomposition assigned `X-18` (`E44 → E45`) consumer activation owners `E45-F01` and `E45-F02` (both `draft` under `E45`), with coverage planned under `E45 uat-plan.md UAT-01–UAT-04` (`internal/viewer/server/*_test.go`, `tests/contracts/e45_x18_consumer_test.go`, `tests/e2e/*.spec.js`; closure key `X-18-E45-viewer-spa-consumer-coverage`). Mirrored identically in `E45-cross-epic-map.md` and `docs/product/cross-epic-integration-map.md`. |
 | 2026-12-24 | Cross-epic integrations | Closed `X-18-E45-viewer-spa-consumer-coverage` (`X-18` marked `covered` across `docs/product/cross-epic-integration-map.md`, `E45-cross-epic-map.md`, and `E44-cross-epic-map.md`). Verified via `E45-F01` (`completed`), `make test-viewer-e2e` (3/3 Playwright Chromium specs, `0` CSP violations / `console.error` / `pageerror` / off-origin requests), and `tests/contracts/e45_x18_consumer_test.go` (`TestX18_E45ViewerSPAConsumerCoverage`). |
+| 2026-12-28 | Council ruling (`R-2026-12-28-01`) | Classified Dec 2026 bugs vs. bad UX, closed already-resolved `B122`/`B123`/`B125`, routed `B139` JSON-envelope UX doc to change card `CC-061`, defined minimal non-overengineered fixes for `shark-attack` (`B134`–`B137`, `B140`) and Go CLI/Viewer (`B138`, `B136` `plan.go:505`, `B129`, `B131`, `B141`), parked stale `S006`, and scoped 9-item (15-pt) Bug Sprint `S008` ([details](#r-2026-12-28-01)). |
+
+### R-2026-12-28-01
+
+- **Question (`Q015`):** Review recent bugs (`B120`–`B140` + `CC-060` trial observations), separate true bugs from bad UX and already-fixed items, ground `shark-attack` fixes in `dev-artifacts/shark-attack-v2-plan/implementation-plan.md`, `E38`, `CC-059`, `CC-060`, and `TD-278`/`TD-279` (simplify contracts; do not over-engineer), and scope Bug Sprint `S008`.
+- **Missing Product Docs (`deliberate.md` Step 6):** `D01`–`D14` and `docs/personas/` are absent in this brownfield repository (`estate: brownfield`, `initiative_posture: modernize`).
+- **Seats:** `product-manager`, `cx-designer`, `architect`, `tech-director` (Chair). `CLIENT: none` (4/4). Deliberation artifact: `dev-artifacts/2026-12-28-council-bug-sprint/brief-and-packet.md`.
+- **Ruling & Classification Summary:**
+  - **True Bugs (in `S008`):** `B138` (DB-init panic breaks `--json` `COMMAND_ERROR` contract, resized to S/2), `B129` (`create note`/`notes add` fails advertised short task key `E07-F45-001`, XS/1), `B131` (Viewer HTTP 400 + console error on `Idea` keys, XS/1), `B141` (`CC-060` Obs 1: `sprint close` leaks `: repository not found` on missing goal review, XS/1).
+  - **Split True Bug + UX Boundary (in `S008` with minimal skill/bundle-first fixes):**
+    - `B134` (S/2): Part 1 (`providers/{claude-code,codex}.md` blanket `Sequential` fallback on missing `Interrupt` contradicting `resume.md:151-163`) = True Bug; Part 2 (`providers/antigravity.md` missing) = Deferred `E38-F10` scope / UX gap fixed via unlisted-host fallback rule in `SKILL.md` & `resume.md`.
+    - `B135` (S/2): Part 1 (`council.md` assigning sprint ceremonies to nonexistent `scrum-master` persona) = True Bug; Part 2 (no warning on stale pre-`CC-059` `roster.yaml` lacking `cx-designer`) = Bad UX fixed via preflight note in `setup.md` & `deliberate.md`.
+    - `B136` + `CC-060` Obs 2 (M/3): Bare `shark plan` epic-only scope = By-Design UX boundary (keep `PortfolioPlanSelectionResponse` unchanged); `align-plan.md`/`deliberate.md` checking bare `shark plan` for sprint/standalone/held rulings + `plan.go:505` calling mutating `resolveNext` on `shark plan bugs|changes|tech-debt` = True Bugs (fix both).
+    - `B137` (XS/1): `setup.md` Step 4 unconditional `validate-data` on embedded-only repos + `skills/shark-rider/verbs/run.md` disk citation = True Bugs; `skills/<bundled>/<path>` syntax = By-Design bundle reference (`bundle_references_test.go`) fixed via explicit `shark skill get` lookup note in `shark-attack/SKILL.md` & `deliberate.md`.
+  - **Bad UX / Protocol Guidance Gap included in `S008` (owner priority on `shark-attack`, 0 Go edits):** `B140` (S/2): Single-active-sprint and deliverable-only `sprint add` rules stay unchanged in Go; document client-held active-sprint progression options and `sprint add` leaf-entity rule (`no idea keys`) in `council.md` & `client-escalation.md`.
+  - **Bad UX (NOT a data bug — excluded from `S008`):** `B139` (`notes search --json` populates `.note.content`, not top-level `.content`); closed (`cancelled`) without breaking JSON wire compatibility and tracked for `--help` / `triage` `jq` doc polish in `CC-061`.
+  - **Already Resolved on `main` (closed pre-sprint):** `B125` (`completed`, `9f9cd257`), `B122` (`completed`, `120a90e8` / `8dac2403`), `B123` (`cancelled`, `9f9cd257` / `6dd5f945`). Also `S006` parked `on_hold` (`E43`–`E45` shipped in PRs `#343`, `#346`, `#348`; `origin/E45` tip `428b1e1b` has zero diff against squash commit `2623b32b`).
+  - **Deferred outside `S008`:** `B120`, `B121` (older Dec 4 `E42` runner/gatepersist items; sequence with `E07-F46`), Nov bugs (`B098`–`B117`), and full `providers/antigravity.md` (`E38-F10`).
+- **Dissent Preserved:** `architect` and `product-manager` favored creating a new `agents/scrum-master.md` persona for `B135`; Chair (`tech-director`) and `cx-designer` ruled to remap sprint ceremonies in `council.md` to existing `product-manager`/`tech-director` (keeping `id: scrum-master` without `persona:` at `members[4]` in `roster-schema.yaml` for index compatibility) to avoid adding a 15th persona unused by any workflow YAML step.
+- **Reopens when:** A workflow YAML step dispatches `scrum-master`, installed Antigravity CLI capability evidence is captured (`E38-F10`), view-matched `align-plan.md` still fails consuming-repo operators, or a post-`9f9cd257` gate-loss failure reproduces `B120`/`B121`.

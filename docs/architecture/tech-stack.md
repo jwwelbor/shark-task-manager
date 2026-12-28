@@ -1,15 +1,14 @@
 # Tech Stack
 
 **Project**: Shark Task Manager
-**Generated**: 2026-03-02
+**Generated**: 2026-03-02 (Core Language, Direct Dependencies, Build Flags, and Quality Gate refreshed 2026-12-28)
 **Track**: Brownfield
 
 ## Core Language
 
 | Component | Version | Notes |
 |-----------|---------|-------|
-| **Go** | 1.23.4 (go.mod) | Statically typed, compiled |
-| **Go Runtime** | 1.26.0 (installed) | Runtime on dev machines |
+| **Go** | 1.26.0 (`go.mod`) | Statically typed, compiled (`toolchain go1.26.12`) |
 
 ## Direct Dependencies
 
@@ -17,12 +16,12 @@
 |---------|---------|---------|
 | `github.com/spf13/cobra` | v1.10.2 | CLI framework — command hierarchy, flags, lifecycle hooks |
 | `github.com/spf13/viper` | v1.21.0 | Configuration — reads `.sharkconfig.json`, env vars |
-| `github.com/mattn/go-sqlite3` | v1.14.32 | SQLite driver — CGo-based, FTS5 support via build tag |
-| `github.com/tursodatabase/libsql-client-go` | v0.0.0-20251219 | Turso cloud SQLite — multi-machine database access |
-| `github.com/pterm/pterm` | v0.12.82 | Terminal UI — colored output, tables, progress bars |
-| `github.com/stretchr/testify` | v1.11.1 | Testing — assertion library (`assert`, `require`) |
-| `golang.org/x/term` | v0.32.0 | Terminal control — raw mode, window size |
-| `golang.org/x/text` | v0.28.0 | Text processing — unicode, slug generation |
+| `modernc.org/sqlite` | v1.64.0 | Pure-Go SQLite driver (no CGo required) |
+| `github.com/tursodatabase/libsql-client-go` | v0.0.0-20260528064733-9d5d30a29a60 | Turso cloud SQLite — multi-machine database access |
+| `github.com/pterm/pterm` | v0.12.85 | Terminal UI — colored output, tables, progress bars |
+| `github.com/stretchr/testify` | v1.12.1 | Testing — assertion library (`assert`, `require`) |
+| `golang.org/x/term` | v0.49.0 | Terminal control — raw mode, window size |
+| `golang.org/x/text` | v0.45.0 | Text processing — unicode, slug generation |
 | `gopkg.in/yaml.v3` | v3.0.1 | YAML — task file frontmatter parsing |
 
 ## Database
@@ -35,7 +34,7 @@
 - **Cache**: 64MB in-memory (`cache_size = -64000`)
 - **Busy Timeout**: 5 seconds
 - **Memory-Mapped I/O**: 30GB mmap_size
-- **Build Tag**: `-tags "fts5"` for full-text search
+- **Full-Text Search**: FTS5 built into pure-Go `modernc.org/sqlite` (no `-tags "fts5"` build flag required)
 - **Configuration**: `internal/db/db.go`
 
 ### Turso (Cloud — Optional)
@@ -73,8 +72,8 @@
 ### Build Flags
 
 ```bash
-# Standard build
-go build -tags "fts5" -ldflags "-X main.BuildDate=$(date) -X main.GitCommit=$(git rev-parse HEAD)"
+# Standard build (matches Makefile build / shark targets)
+go build -ldflags "-X main.BuildDate=$(date -u +%Y-%m-%d) -X main.GitCommit=$(git rev-parse --short HEAD)" -o bin/shark cmd/shark/main.go
 ```
 
 ## Quality Gate
@@ -83,10 +82,16 @@ The commands an agent must run before advancing work. All are mandatory.
 
 | Step | Command | When |
 |------|---------|------|
+| File length | `make check-file-length BASELINE="${BASELINE:-$(if git merge-base HEAD main 2>/dev/null; then :; else git merge-base HEAD origin/main; fi)}"` | first pre-check before format, vet, lint, any full suite, or code review |
 | Format | `make fmt` | before commit |
+| Vet | `make vet` | before commit |
 | Lint | `make lint` | before commit |
 | Unit tests | `make test` | before advancing |
-| Full suite | `make fmt && make lint && make test` | before finishing a feature |
+| Full suite | `make check-file-length BASELINE="${BASELINE:-$(if git merge-base HEAD main 2>/dev/null; then :; else git merge-base HEAD origin/main; fi)}" && make fmt && make vet && make lint && make test` | before finishing a feature |
+
+- **Baseline resolution (`File length`):** Use the parent-supplied base commit (`BASELINE=<base commit>`) when provided; otherwise resolve `git merge-base HEAD main` (or `origin/main` if local `main` is absent).
+- **Worktree & legacy-overage rules (`File length`):** Evaluates the complete selected worktree (`CANDIDATE=WORKTREE`, covering staged, unstaged, and untracked Go source and test files). Fails when a new Go file exceeds 500 lines, an existing file crosses 500 lines, or a file already over 500 lines grows relative to `BASELINE`; an already-over-limit file that stays the same length or shrinks passes the precheck. Whole-file Craft Rubric limits and recorded exceptions in [`docs/architecture/coding-standards.md`](coding-standards.md#quality-limits) still govern every edited file.
+- **Failure / cannot-run rule:** Preserve bounded command output and `baseline` / `candidate_tree` identity. If `make check-file-length` or any required gate command fails or cannot run, recommend the configured `fail` outcome immediately — do **not** start any later broader suite command or any review dispatch.
 
 ## CI/CD
 
