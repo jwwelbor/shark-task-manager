@@ -336,7 +336,7 @@ func TestReviewFunnelPinsN38N39N40AndMostRecentReviewAnchor(t *testing.T) {
 		want   []string
 		reject []string
 	}{
-		{"skills/shark-rider/skills/deep-review/references/consolidator.md", []string{"on an unchanged file or on unchanged sections of a modified file", "broken caller or contract", "limit-precedence"}, []string{"on a file or unchanged sections"}},
+		{"skills/shark-rider/skills/deep-review/references/consolidator.md", []string{"on an unchanged file or on unchanged sections of a modified file", "broken caller or contract", "limit-precedence", "first edited since `prev_candidate_commit`", "pushed over a resolved limit"}, []string{"on a file or unchanged sections", "under `SKILL.md`'s Round 2+ limit-precedence rule"}},
 		{"skills/shark-rider/skills/deep-review/SKILL.md", []string{"directly breaks", "Craft-rubric limit precedence:", "first edited since `<prev_candidate_commit>`", "pushed over a resolved limit", "regardless of prior verdict", "ancestor"}, []string{"last approved candidate"}},
 		{"internal/sharkdata/default_data/skills/quality/workflows/review-code.md", []string{"directly breaks", "pushed over a resolved limit"}, nil},
 		{"internal/sharkdata/default_data/prompts/_partials/_code_review_process.md", []string{"directly breaks", "regardless of prior verdict", "ancestor"}, nil},
