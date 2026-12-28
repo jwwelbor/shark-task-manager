@@ -1,7 +1,8 @@
 # /shark-rider plan-sprint — Sprint planning
 
 Scope a sprint by surfacing backlog entities, proposing assignments grouped by
-feature and agent type, and confirming additions — without starting the sprint.
+feature and agent type, and confirming additions — without starting the sprint. A council ruling that names
+the sprint and its scope counts as confirmation for the items it names.
 
 Usage: `/shark-rider plan-sprint S### [--mode=interactive|auto] [--max-add=N]`
 

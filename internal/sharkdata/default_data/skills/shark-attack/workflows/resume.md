@@ -47,7 +47,7 @@ using the follow-up capability discovered above — never by assumption
 
 ### Handoff content
 
-The handoff built in step 2 carries only:
+The answer-replacement handoff built in step 2 carries only:
 
 - the dispatched entity's key
 - the consultation question
@@ -59,6 +59,23 @@ transcripts. The replacement worker loads it through the restore-durable-
 context procedure below — the handoff supplies context, never authority
 (REQ-F-010): the replacement still needs its own fresh keyed dispatch and
 claim before it can act.
+
+For any **Question hold** (routine, council, or client), record these four **Question-hold fields** on the held entity as a blocker note before releasing the claim:
+
+- the held entity's key
+- the Question key (`<Q###>`, or `<client-Q>` for a client hold)
+- the Question's status (and summary)
+- evidence pointers
+
+Record only these four Question-hold fields; never include rendered prompt content, credentials, access tokens, or transcripts.
+
+```sh
+shark notes add <entity-key> --type blocker '<Q###>: <question, status, and evidence pointers>'
+```
+
+`handoff` is not a valid note type; always use `--type blocker`. Pass free text
+in single quotes, writing an embedded `'` as `'\''`, as
+`workflows/deliberate.md` step 2 says.
 
 ## Interrupt and stale consultations
 
@@ -98,9 +115,8 @@ the routed replacement responder also went silent — the parent performs all
 four of the following as one ordered, non-optional sequence:
 
 1. Stop the dispatched entity's write worker(s).
-2. Record a bounded unresolved handoff (the same four-field shape `###
-   Handoff content` above defines — never the rendered prompt).
-3. Record a blocker against the dispatched entity.
+2. Record a bounded unresolved handoff carrying the four **Question-hold fields** defined in `workflows/resume.md` ("### Handoff content" — record only these; never rendered prompts, credentials, access tokens, or transcripts).
+3. Record a `--type blocker` note against the dispatched entity (writing step 2's Question-hold blocker note on `<entity-key>` satisfies both step 2 and step 3).
 4. Release the dispatched entity's lease.
 
 Every one of these four steps runs; none is optional and none may be
@@ -153,6 +169,8 @@ resuming after a refresh, restores its bounded context the same way:
 
 1. Read relevant durable records in this order:
 
+   - `docs/product/direction.md`, for rulings that apply to this work
+   - the entity's `--type blocker` notes (for any Question-hold handoff), via `shark get <entity-key> --json` or `shark <epic|feature|task|bug|change|td> notes <entity-key> --type blocker`
    - `docs/council/decisions/`
    - `docs/council/handoffs/`
    - `docs/council/escalations/`, including unresolved items
@@ -168,8 +186,9 @@ resuming after a refresh, restores its bounded context the same way:
    unrestricted worker output.
 
 4. Act on each actionable inbox message. Before you acknowledge it,
-   preserve the resulting decision, handoff, unresolved escalation, or
-   resolution in the applicable durable directory.
+   preserve the resulting decision or handoff in the applicable durable
+   directory. Don't file a new escalation record: a material question goes to
+   `workflows/deliberate.md`, and older escalation records are only read.
 
 5. Acknowledge or remove the message after its durable result exists.
    Repeating the acknowledgement is a no-op and does not remove the

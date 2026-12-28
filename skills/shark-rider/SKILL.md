@@ -136,9 +136,9 @@ the lease and every transition; the child never claims/advances/releases. See
 
 | Verb | Recipe |
 |------|--------|
-| `/shark-rider run-sprint S###` | Retrieve `shark skill get sprint-execution`; `shark plan S###` → `/shark-rider run` per entity; gate close on user confirmation → `verbs/run-sprint.md` |
+| `/shark-rider run-sprint S###` | Retrieve `shark skill get sprint-execution`; `shark plan S###` → `/shark-rider run` per entity; gate close per `shark-attack`'s `workflows/council.md` "Sprint authority" → `verbs/run-sprint.md` |
 | `/shark-rider run-agent-team <epic\|feature>` | Confirm host topology prerequisites, then delegate to the canonical Shark Attack topology adapter → `verbs/run-agent-team.md` |
-| `/shark-rider run-sprint-team S###` | Thin alias for `/shark-rider run-agent-team --sprint S###`; the owner retains the sprint close gate → `verbs/run-sprint-team.md` |
+| `/shark-rider run-sprint-team S###` | Thin alias for `/shark-rider run-agent-team --sprint S###`; start and close follow `shark-attack`'s `workflows/council.md` "Sprint authority" → `verbs/run-sprint-team.md` |
 
 ### Mode 3 — Local AI recipes (verb / sub-skill + CLI around it)
 
@@ -173,6 +173,8 @@ and perform it, using `shark` only for the data reads/writes it calls out.
 |-----------|--------|
 | Scope a sprint | `/shark-rider plan-sprint S###` → `shark skill get sprint-planning`; reads `shark sprint plan` + readiness, proposes, confirms. Never `shark sprint start` → `verbs/plan-sprint.md` |
 | Sprint retrospective | `/shark-rider retro-sprint S###` → `shark skill get sprint-analytics`; `shark sprint summary --detailed` + velocity → five-section report → `verbs/retro-sprint.md` |
+| Decide direction, roadmap, priority, architecture or an open question | "use the shark-attack council to resolve …" → `shark skill get shark-attack workflows/deliberate.md`; independent seats advise, one ruling is recorded in `docs/product/direction.md`, and `shark plan` is brought in line with it |
+| Project status and next step | "what's next?" → `shark skill get shark-attack workflows/whats-next.md` |
 | Consult an agent inline | `/shark-rider consult <agent> [referent]` → resolve with `shark agent list --json`, load via `shark agent get`, and continue the conversation in the persona's voice; read-only by default → `verbs/consult.md` |
 | Request delegated agent advice | `/shark-rider consult-agent <agent> [referent]` → resolve the shared request, launch one bounded host subagent, preferably with enforced read-only permissions, then review and synthesize its advice → `verbs/consult-agent.md` |
 | Inspect workflow/status flow | `/shark-rider workflow [entity-type\|entity-key] [--all\|--json]` → read status for keys, then render `shark admin workflow list` → `verbs/workflow.md` |

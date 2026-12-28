@@ -28,6 +28,17 @@ a second copy of the rule.
   still performs the one authorized transition once evidence and an outcome
   exist.
 
+## What the council decides
+
+Sitting together under `workflows/deliberate.md`, the council decides product
+direction within the vision, roadmap order, priority, architecture and
+experience. Its ruling binds the builders until it is reopened. The
+coordinator of that session carries the ruling into Shark.
+
+The **client** is the person the project is built for. Only the outcomes in
+`context/client-escalation.md` go to them, only they can overturn their own
+ruling, and no agent answers in their name.
+
 ## During a live consultation the parent MUST
 
 - keep the dispatched entity's own claim alive by heartbeat for the whole
@@ -41,6 +52,14 @@ a second copy of the rule.
   path, at keyed dispatch, at the run preflight, and in the runner. The
   direct status-set path is the documented human escape hatch and has no
   place on this loop.
+
+**Exception: holding for the client.** When the council holds work for the
+client (`context/client-escalation.md`, "Hold for the client"), write the hold
+handoff (`workflows/resume.md` "### Handoff content") and release the entity's
+claim. The open blocking client Question holds
+the work, so no lease has to be kept alive for a person. For work inside
+provisional scope under a provisional ruling, nothing holds the work: keep the
+claim and carry on.
 
 ## On heartbeat failure or lease loss the parent MUST
 
@@ -69,9 +88,9 @@ blocker, and releases the lease. A claim must never be held indefinitely.
 `context/worker-control-schema.yaml`'s question envelope carries a
 `category` value: `product`, `requirements`, `architecture`, `quality`, or
 `process`. `workflows/council.md` owns which *path* a category defaults to
-(the routine Question loop or the council escalation procedure); this
+(the routine Question loop or council deliberation); this
 section instead names which roster role is the standing authority for each
-category once a responder is needed, so routing never falls to an
+category once a **routine** question needs a responder, so routing never falls to an
 unassigned or ad hoc identity:
 
 | Category | Standing role |
@@ -86,12 +105,15 @@ A project roster may substitute its own member for a standing role's
 built-in persona, but every category still resolves to exactly one role —
 never to an unresolved or competing set of responders.
 
+A **material** question has one responder too: `council`. Several seats advise,
+but one ruling comes back.
+
 ## Result
 
 At every point in a consultation, exactly one role holds Shark workflow
 authority (the parent), exactly one role does the requested craft (the
-worker), and exactly one role answers or facilitates the question at hand
-(the standing council role for its category). None of the three can acquire
+worker), and exactly one responder answers the question at hand (the standing
+role for a routine question, `council` for a material one, or the client). None of the three can acquire
 another's authority by doing its own job well — a worker cannot claim by
 returning a good answer, and a council role cannot transition status by
 resolving a question. Only the parent's own claim, heartbeat, and

@@ -45,9 +45,9 @@ at least every ten minutes while waiting.
 Outside an active sprint, first run the non-mutating, all-inclusive direct-child
 precheck `/shark-rider query: list <root> --all --json`. Call `shark plan <root> --json` only
 when that precheck shows at least one non-terminal direct child. This precheck
-is mandatory before initial selection and every refill: when every child is
-terminal, `shark plan` auto-advances its parent and is not safe as an
-inspection call. Treat its `select_task` or `parallel_candidates` response as
+is mandatory before initial selection and every refill: `shark plan <key>`
+only previews parent completion and never writes, so inspect child status
+with the precheck instead of inferring completion from `shark plan`. Treat its `select_task` or `parallel_candidates` response as
 selection, not dispatch. For each selected delivery key that is not already in
 flight and is eligible under the resolved topology, assign exactly one teammate
 to run the canonical keyed Rider loop. The coordinator does not claim a
@@ -85,18 +85,20 @@ paused, blocked, claimed, or Question-gated work and its cause.
 ## Question holds and council routing
 
 For a worker `kind: question` envelope, classify it against the material
-threshold in `council.md` before minting any Question or council artifact.
+threshold in `council.md` before minting any Question.
 The branches are mutually exclusive:
 
 - For a **routine** question, the entity-parent teammate mints, configures,
   and links the scoped `Q###` through `route-question.md`. The coordinator
   then claims that Question, routes responders, records responses, and
   resolves it under the Question lease.
-- For a **material** question, route directly through `council.md`. Do not
-  mint or claim a `Q###`. The entity-parent teammate retains the delivery
-  entity lease and heartbeats while the council route is unresolved; the
-  coordinator routes the council responders without taking delivery-entity
-  ownership.
+- For a **material** question, the coordinator runs `council.md`, which opens
+  one `Q###` for the council and rules. The entity-parent teammate retains the
+  delivery entity lease and heartbeats while the seats work; the coordinator
+  never takes delivery-entity ownership. If the council holds the matter for the client, the
+  teammate writes the hold handoff (`workflows/resume.md` "### Handoff
+  content") and releases the entity. For work inside provisional scope under a
+  provisional ruling, it keeps the claim and carries on.
 
 Ready unrelated work continues through rolling refill.
 
@@ -105,14 +107,17 @@ ten minutes. Holds are event-bounded, never controlled by a fixed Question
 wait timeout:
 
 1. When selection has ready work and no teammate is idle, direct the
-   deterministically longest-held teammate to convert to the existing bounded
-   handoff fallback. Record only entity key, Question key, and bounded evidence
-   pointers; discard the worker, release the entity, and refill with the ready
+   deterministically longest-held teammate to convert to the hold handoff
+   (`workflows/resume.md` "### Handoff content"), recording only the four
+   Question-hold fields (never rendered prompts, credentials, access tokens, or
+   transcripts); discard the worker, release the entity, and refill with the ready
    key. The open Question continues to gate the held entity.
 2. At a run stop, resume boundary, or team cleanup, convert every live hold to
-   the same bounded handoff before worker cleanup.
+   the same hold handoff (`workflows/resume.md` "### Handoff content") before
+   worker cleanup.
 3. If all remaining work is Question-gated and selection has no ready key,
-   report the open `Q###` keys to the owner. Do not call this completion.
+   take open `council` Questions through `deliberate.md`. Report what is left,
+   starting with the Questions waiting for the client. Do not call this completion.
 
 ## Sprint mode
 
@@ -123,11 +128,12 @@ filter in-flight and Question-gated keys, and choose the top eligible key per
 idle workflow role. Do not use free selection or repeated `sprint next` calls
 to construct a wave. Assign task, bug, change-card, and tech-debt keys
 directly. Before expanding a selected feature or epic, run its all-inclusive
-non-terminal direct-child precheck; call `shark plan <key>` only when that
-precheck passes, never to inspect an already-terminal parent.
+non-terminal direct-child precheck first, because `shark plan <key>` on a
+parent whose direct children are all terminal only previews parent completion and selects no child
+work; call `shark plan <key>` only when that precheck passes.
 
 Sprint planning and retro are council ceremonies documented in `council.md`.
-The coordinator may participate but only the owner starts or closes a sprint.
+Start or close a sprint only as `council.md` "Sprint authority" allows.
 
 ## Isolation integrator
 
@@ -154,7 +160,7 @@ After all delivery tasks are terminal, persist one bounded feature note with:
 | `<key>` | `<member>` | `<outcome>` | `<commit or n/a>` | `<green/red/n/a>` |
 
 Also record wave count, wall-clock duration, raised/resolved Question counts,
-and fix-forward count. Keep escalations in the existing council ledger. Never
+and fix-forward count. Link the rulings made during the run. Never
 persist a rendered prompt, credential, token, unrestricted worker transcript,
 or a second Question record in this report or any handoff.
 

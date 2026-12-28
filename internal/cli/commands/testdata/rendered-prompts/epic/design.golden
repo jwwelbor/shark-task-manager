@@ -22,6 +22,7 @@ READ:
 (3) CLAUDE.md for architecture patterns and coding standards
 (4) Existing architecture docs in codebase for consistency
 (5) docs/product/cross-epic-integration-map.md if present
+(6) docs/product/direction.md if present: follow the client and council rulings that apply. If this epic conflicts with one, raise a Question for the council; do not decide the matter again
 
 PRODUCE two documents plus the integration maps below:
 

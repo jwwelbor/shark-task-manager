@@ -15,6 +15,16 @@ the material threshold `workflows/council.md` defines, route it through that
 file's procedure instead of this one; this file does not restate that
 threshold.
 
+Two responders never go to a single worker:
+
+- `council`: follow `workflows/deliberate.md`.
+- `client`: show the Question to the person and stop. Record only their own
+  answer, as `context/client-escalation.md` says. Never dispatch an agent for
+  it.
+
+Before minting, read `docs/product/direction.md`. If a ruling in force already
+answers the question, deliver that ruling and mint nothing.
+
 ## Why the parent, never the worker
 
 The envelope's `question` variant carries no `question_id` (D-005): the

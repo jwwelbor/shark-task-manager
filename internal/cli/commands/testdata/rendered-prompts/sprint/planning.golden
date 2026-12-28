@@ -17,7 +17,7 @@ shark sprint plan {S###} --json → surface backlog → confirm assignments →
 shark sprint readiness {S###} --json → report delta
 ```
 
-It does NOT decide which sprint strategy to use. It reads capacity and readiness from shark, proposes based on that data, and requires explicit user confirmation before any `shark sprint add` call.
+It does NOT decide which sprint strategy to use. It reads capacity and readiness from shark, proposes based on that data, and requires explicit user confirmation before any `shark sprint add` call. A council ruling that names the sprint and its scope counts as that confirmation for the items it names.
 
 ## Command
 
@@ -82,12 +82,22 @@ choosing or starting work:
    forward, say so explicitly and give one of two calls: proceed, with a
    stated reason (e.g. an urgent bug fix), or defer.
 
+STANDING DIRECTION — when `docs/product/direction.md` exists, read it before
+choosing or starting any work item. It lists the client and council rulings in
+force. A project without the file needs no report about it.
+
+- Name each ruling that applies to this work item, by its ID, and follow it.
+- When the work item conflicts with a ruling, stop short of the conflicting
+  part and raise a question for the council. Do not decide the matter again.
+- When the work item rests on a provisional ruling, say which one, so that the
+  work can be undone if the client decides otherwise.
+
 This guard only reports; it never names a target status of its own and never
 makes the choice for you.
 
 Read the sprint plan and readiness data (`shark sprint plan S005 --json`),
-propose entity assignments, and confirm scope. Do NOT start the sprint — starting
-is an explicit user action. When scope is agreed, release outcome `pass` to make
+propose entity assignments, and confirm scope. Do NOT start the sprint yourself —
+the user starts it, or a council ruling that names this sprint does. When scope is agreed, release outcome `pass` to make
 the sprint active.
 
 End your final response with one routing line for the parent loop. Build it from the words RECOMMENDED OUTCOME, then a colon, a space and one outcome word. An outcome these instructions name for the case at hand takes precedence over pass. Otherwise use pass only when this step's exit conditions hold, and blocked when they do not. Write it once, on a line of its own as bare plain text, with no backticks, bold, quotes, list marker or trailing punctuation. Put no other text on that line, and start no other line with those words. Backticks around examples elsewhere in the instructions only quote them. Always include this line: a runner holds a reply without it as blocked.

@@ -23,6 +23,21 @@ shark claims                 # active leases
 
 A **bare key** (e.g. `/shark-rider E01-F02-001`) → `shark get <key>`.
 
+## Council-intent recognizer
+
+Check this before the single-agent recognizer below. A request for "the
+council" isn't a request for an agent named `council`.
+
+| Phrasing pattern | Follow |
+|---|---|
+| "council …", "ask / use the council …", "have the council decide / resolve / prioritize …" | `shark skill get shark-attack workflows/deliberate.md` |
+| "what should we do next", "where are we" for the whole project | `shark skill get shark-attack workflows/whats-next.md` |
+| "what is waiting for me", "what do you need from me" | `shark question open-by-responder client --json`, then summarize |
+
+If the file isn't found, the project's bundle is older than this skill. Say
+so, suggest upgrading Shark and then `shark admin upgrade` in projects that
+keep their own `shark-data/`, and stop. Don't improvise a council.
+
 ## Consult-intent recognizer
 
 Before translating to a query, check whether the request is asking you to *talk to an agent* (not to query project data). Trigger patterns:

@@ -1,7 +1,7 @@
 ---
 name: sprint-planning
 display_name: Sprint Planning
-description: Mode-aware sprint scoping skill that walks an orchestrator or human through planning a sprint by reading shark sprint plan and readiness data, proposing entity assignments, and confirming changes. Never starts the sprint — starting is an explicit user action via /shark-rider run-sprint.
+description: Mode-aware sprint scoping skill that walks an orchestrator or human through planning a sprint by reading shark sprint plan and readiness data, proposing entity assignments, and confirming changes. Never starts the sprint — that is a separate step, taken by the user through /shark-rider run-sprint or under a council ruling.
 ---
 
 # Sprint Planning
@@ -16,7 +16,7 @@ shark sprint plan {S###} --json → surface backlog → confirm assignments →
 shark sprint readiness {S###} --json → report delta
 ```
 
-It does NOT decide which sprint strategy to use. It reads capacity and readiness from shark, proposes based on that data, and requires explicit user confirmation before any `shark sprint add` call.
+It does NOT decide which sprint strategy to use. It reads capacity and readiness from shark, proposes based on that data, and requires explicit user confirmation before any `shark sprint add` call. A council ruling that names the sprint and its scope counts as that confirmation for the items it names.
 
 ## Command
 

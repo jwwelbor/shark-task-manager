@@ -93,6 +93,16 @@ choosing or starting work:
    forward, say so explicitly and give one of two calls: proceed, with a
    stated reason (e.g. an urgent bug fix), or defer.
 
+STANDING DIRECTION — when `docs/product/direction.md` exists, read it before
+choosing or starting any work item. It lists the client and council rulings in
+force. A project without the file needs no report about it.
+
+- Name each ruling that applies to this work item, by its ID, and follow it.
+- When the work item conflicts with a ruling, stop short of the conflicting
+  part and raise a question for the council. Do not decide the matter again.
+- When the work item rests on a provisional ruling, say which one, so that the
+  work can be undone if the client decides otherwise.
+
 This guard only reports; it never names a target status of its own and never
 makes the choice for you.
 

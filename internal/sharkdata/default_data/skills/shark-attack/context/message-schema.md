@@ -45,8 +45,12 @@ handoff. Repeating an acknowledgement after removal is a no-op.
 
 ## Create a durable artifact
 
-Write decision, handoff, escalation, and resolution records as YAML. The
-artifact type chooses the durable directory:
+Write execution records as YAML. A **ruling** isn't one of them: it goes in the
+project's decision record and `docs/product/direction.md`, as
+`workflows/deliberate.md` step 7 says. New material questions don't create
+`escalation` or `resolution` files either; those types describe older records.
+
+The artifact type chooses the durable directory:
 
 | Type | Directory |
 |---|---|
@@ -87,6 +91,6 @@ free-form role prose or transcript content.
 
 ## Resume work
 
-Before acting after a refresh, load the scoped decisions, handoffs, unresolved
+Before acting after a refresh, load `docs/product/direction.md` and the scoped decisions, handoffs, unresolved
 escalations, resolutions, and your inbox. Keep unresolved records in place so
 the next worker receives the same bounded pointers.

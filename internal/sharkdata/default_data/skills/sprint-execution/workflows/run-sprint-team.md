@@ -5,9 +5,11 @@ second sprint dispatcher.
 
 ## Prerequisites
 
-Accept one sprint key matching `S###`. The sprint must already be in the
-configured execution-phase status (the bundled workflow calls it `active`).
-Only the owner may start or close a sprint.
+Accept one sprint key matching `S###`. The sprint must be in the configured
+execution-phase status (the bundled workflow calls it `active`), or be planning
+with a council ruling in force that names its start (step 2). The owner starts and closes sprints, or a council ruling that names
+the sprint does ("Sprint authority" in
+`skills/shark-attack/workflows/council.md`).
 
 ## Procedure
 
@@ -17,7 +19,7 @@ Only the owner may start or close a sprint.
    /shark-rider run-sprint-team only operates on sprints. Got: {KEY}
    ```
 
-2. Read the live sprint without changing it:
+2. Read the live sprint:
 
    ```bash
    shark sprint get {SPRINT_KEY} --json
@@ -34,8 +36,14 @@ Only the owner may start or close a sprint.
 
    - If the sprint is not found or the read fails, report `Sprint {SPRINT_KEY}
      is unavailable; no team run was started.` and stop.
-   - If its status is `planning`, report `Sprint {SPRINT_KEY} is planning. Only
-     the owner may start it; no team run was started.` and stop.
+   - If its status is `planning` and a council ruling in force names its start
+     ("Sprint authority" in `skills/shark-attack/workflows/council.md`), cite
+     the ruling, start it with `shark sprint start {SPRINT_KEY} --json`, and
+     read it again. If the start fails, print the error and stop. Otherwise
+     continue with the re-read sprint status.
+   - If its status is `planning` and no council ruling in force names its start,
+     report `Sprint {SPRINT_KEY} is planning. It needs the owner or a council
+     ruling to start it; no team run was started.` and stop.
    - If its status is terminal, closing, on hold, or otherwise outside the
      execution phase, report `Sprint {SPRINT_KEY} is not active (status:
      {STATUS}); no team run was started.` and stop.
@@ -50,8 +58,10 @@ Only the owner may start or close a sprint.
    backlog as the sole selection universe and assign each selected key to an ordinary
    keyed `/shark-rider run` parent. Do not group items by feature, make nested
    teams, construct prompts, or call `shark sprint next` to make a wave.
-5. Report the terminal or paused state. If all work is terminal, ask the owner
-   whether to close the sprint. Do not start or close it automatically.
+5. Report the terminal or paused state. If all work is terminal, close the
+   sprint when a council ruling names its close, with the accepted goal review
+   that "Sprint authority" requires. Otherwise ask the owner whether to close
+   it. Do not close it for any other reason.
 
 ## Result
 

@@ -41,8 +41,9 @@ use the `Sequential` topology described by the canonical procedure.
    ordinary keyed `/shark-rider run` parent. Do not construct a worker prompt,
    calculate a DAG, claim a delivery entity, or advance or release its status
    here.
-6. Report the closing state. Only the owner may start or close the sprint; do
-   not perform either lifecycle action from this entrypoint.
+6. Report the closing state. Do not start or close the sprint from this
+   entrypoint: that takes the owner, or a council ruling that names the sprint on the
+   conditions in the shark-attack council's "Sprint authority".
 
 ## Result
 

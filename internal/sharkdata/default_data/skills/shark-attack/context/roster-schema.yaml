@@ -17,6 +17,8 @@ communication:
   retain_decisions: true
 escalation:
   triggers_file: docs/product/escalation_triggers.md
+  # Required by the roster validator but not applied: material questions use
+  # the Question lifecycle in workflows/deliberate.md.
   route: council-review
 members:
   - id: tech-director
@@ -66,3 +68,9 @@ members:
       - Report reproducible quality risks
     persona: qa
     model_tier: high
+  - id: cx-designer
+    role: Customer Experience Designer
+    responsibilities:
+      - Judge decisions against personas and the whole journey
+      - Surface experience gaps and friction
+    persona: cx-designer

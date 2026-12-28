@@ -10,9 +10,9 @@ does not replace Shark workflow, claim, or status authority.
 
 ```text
 docs/council/
-├── decisions/       Durable direction and rationale
+├── decisions/       Bounded execution decisions
 ├── handoffs/        Scoped next-step records
-├── escalations/     Unresolved material questions and resolutions
+├── escalations/     Older escalation records
 └── inbox/<member-id>/  Short-lived actionable messages
 ```
 
@@ -21,8 +21,7 @@ inboxes from the stable member IDs in the Shark Attack roster.
 
 ## Create and acknowledge records
 
-1. Write a decision, handoff, escalation, or resolution before you
-   acknowledge its inbox message.
+1. Write the decision or handoff before you acknowledge its inbox message.
 2. Include the record ID, type, status, roles, root key, optional child key,
    evidence links, timestamps, and next action.
 3. Keep messages in `inbox/<member-id>/` short-lived. Acknowledge or remove a
@@ -39,9 +38,10 @@ the project `.gitignore`. Do not commit credentials, access tokens, rendered
 prompts, unrestricted worker output, absolute paths, or paths outside this
 directory.
 
-## Escalate unresolved questions
+## Find and make rulings
 
-Use `docs/product/escalation_triggers.md` when the project provides it. If the
-file is absent and a material question remains unresolved, record an
-escalation with route `council-review` and recommendation `pause/review`. Do
-not choose a fixed human destination.
+Rulings don't live in this directory. `docs/product/direction.md` lists the
+ones in force and links to the full record. A material question gets a Shark
+Question and goes to the council, which rules or asks the client. Follow
+`shark skill get shark-attack workflows/deliberate.md`. Escalation files
+already here stay as history.

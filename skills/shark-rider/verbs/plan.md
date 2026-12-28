@@ -94,6 +94,13 @@ State the requested root, returned mode and action, returned entity keys in
 order, and whether Shark marked parallel execution available. Do not print
 full prompts.
 
+### Standing direction
+
+When `docs/product/direction.md` exists, say whether the selection matches the
+rulings in force. If it doesn't, name the ruling and recommend the
+shark-attack council's `workflows/align-plan.md` before running the work. This
+verb changes nothing itself.
+
 ### Integration evidence
 
 Name the relevant `X-##`, `I-##`, task dependency, standalone relationship, or

@@ -56,7 +56,12 @@ Parse the JSON response:
 
 ## Step 1.5: Tech-Debt Landmine Cross-Check
 
-Before proposing any backlog assignments, check whether open tech-debt
+Before proposing any backlog assignments, read `docs/product/direction.md`
+first. If a ruling in force names a tech-debt item for this sprint (under
+"Sprint authority" in `skills/shark-attack/workflows/council.md`), cite the
+ruling ID, add it with `shark sprint add {S###} {TD-KEY} --at 1 --json` (unless
+already assigned), record the decision note on both entities, and skip the
+per-item prompt for that item. Then check whether open tech-debt
 contains a **landmine** under this sprint's scope — a defect *in the code
 path the sprint is about to build or extend*, as opposed to debt that is
 merely topically adjacent. This is a Rider-side judgment call (relevance
@@ -99,8 +104,9 @@ reliably keep pace with intake.
    ```
    Silence here must mean "checked, clean" — never skip this line.
 
-This step never blocks planning and never assigns anything without the
-per-item confirmation above, in both interactive and auto mode.
+This step never blocks planning and, outside items a council ruling already
+names for this sprint, never assigns anything without the per-item confirmation
+above, in both interactive and auto mode.
 
 ---
 
@@ -129,6 +135,12 @@ Exit.
 ---
 
 ## Step 3: Branch on --mode
+
+First read `docs/product/direction.md`. An item that a ruling in force names
+for this sprint counts as confirmed under "Sprint authority" in
+`skills/shark-attack/workflows/council.md`: cite the ruling ID, add it with
+`shark sprint add`, and leave it out of the questions below. Ask the user only
+about the rest.
 
 ### 3a. Interactive Mode
 
@@ -172,8 +184,14 @@ Exit.
 1. Display the readiness summary (same as 3a step 1).
 
 2. Greedy fill algorithm:
+   - Remove any ruled items added in Step 3 (after the Step 2 `shark sprint plan`
+     read) from `PLAN.backlog` before greedy fill so they cannot be selected
+     twice.
    - Sort backlog by: `priority` descending, then `size` ascending (smaller entities that fit first).
-   - For each agent type, maintain a running allocated total starting at 0.
+   - For each agent type, maintain a running allocated total starting ONLY with
+     ruled items added in Step 3 AFTER the Step 2 `shark sprint plan` read
+     (items assigned before Step 2 are already deducted by Shark, and Step 1.5
+     tech-debt has no `agent_type`).
    - Iterate through the sorted backlog:
      - If `entity.size == 0` (unsized): mark as SKIPPED with reason "unsized — excluded from capacity calculation". Do not increment allocated.
      - Else if `capacity_by_agent[entity.agent_type] - allocated[entity.agent_type] >= entity.size`:
@@ -181,7 +199,7 @@ Exit.
        - Increment `allocated[entity.agent_type]` by `entity.size`.
      - Else: mark entity as SKIPPED (over capacity for that agent type).
    - If `entity.agent_type` is unknown or capacity data absent: mark as SKIPPED with a note.
-   - Respect `--max-add=N` limit: stop selecting once N entities are marked SELECTED.
+   - Respect `--max-add=N` limit: count all session-added ruled items (Step 1.5 + Step 3) once against `--max-add=N`, and stop selecting once N total entities have been added or marked SELECTED.
 
 3. Display the proposed plan:
    ```
@@ -201,7 +219,7 @@ Exit.
    ```
 
 4. **ONE confirmation gate**: wait for user response.
-   - **no** → exit without calling any `shark sprint add`. Report: "Plan cancelled. Sprint {S###} unchanged."
+   - **no** → exit without calling any further `shark sprint add`. If no ruled items were added, report: "Plan cancelled. Sprint {S###} unchanged." Otherwise, if ruled items were already added in Step 1.5 or Step 3, report: "Plan cancelled. Proposed additions skipped; ruled items already added: {KEYS}."
    - **yes** → for each SELECTED entity (in sort order):
      ```bash
      shark sprint add {S###} {KEY} --json
@@ -250,7 +268,7 @@ Declined tech-debt risk (still open under this sprint's surface):
   • {TD-KEY} — {title}
 ```
 
-**DO NOT call `shark sprint start`.** Starting a sprint is an explicit user action. The user must run `/shark-rider run-sprint {S###}` (which will offer to start the sprint if needed).
+**DO NOT call `shark sprint start`** in this workflow. Starting is a separate step, taken by the user or under a council ruling that names the sprint. The user can run `/shark-rider run-sprint {S###}` (which starts the sprint automatically if it is still in planning status).
 
 ---
 
@@ -278,7 +296,7 @@ This workflow is safe to re-invoke:
 - All shark calls use `--json`.
 - `shark sprint plan` is called exactly once at the start (Step 2). It is not re-called within the same workflow body.
 - `shark sprint start` is never called.
-- `shark sprint add` is only called after explicit user confirmation.
+- `shark sprint add` is only called after explicit user confirmation, or for items a council ruling names for this sprint.
 
 ---
 

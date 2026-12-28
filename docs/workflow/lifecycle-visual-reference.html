@@ -569,8 +569,8 @@ flowchart LR
         <div class="panel table-wrap" style="margin-top:18px"><table>
           <thead><tr><th>Phase</th><th>Artifact or state</th><th>Mutation gate</th></tr></thead>
           <tbody>
-            <tr><td>Planning</td><td>Sprint entity file, plan proposal, backlog grouping, capacity allocation, readiness before/after</td><td>Explicit confirmation before each add or one auto-plan confirmation; never starts the sprint</td></tr>
-            <tr><td>Active</td><td>Session dispatch list, burndown JSON, basic summary JSON; child entities create their normal artifacts</td><td>Explicit confirmation before start and close</td></tr>
+            <tr><td>Planning</td><td>Sprint entity file, plan proposal, backlog grouping, capacity allocation, readiness before/after</td><td>Explicit confirmation before each add or one auto-plan confirmation, or a council ruling that names the sprint and specific items; never starts the sprint</td></tr>
+            <tr><td>Active</td><td>Session dispatch list, burndown JSON, basic summary JSON; child entities create their normal artifacts</td><td>Explicit confirmation before start (except <code>/run-sprint</code> auto-starting a planning sprint) and close, or a council ruling that names the sprint</td></tr>
             <tr><td>Closing</td><td><code>docs/sprints/S###-retro.md</code>: outcome, velocity, carryover, cycle time, quantitative recommendations</td><td>Retro confirmation gates pass to completed</td></tr>
             <tr><td>Archived</td><td>Terminal sprint state</td><td>Separate explicit archive confirmation</td></tr>
           </tbody>

@@ -46,6 +46,10 @@ Key wire fields on `response`:
 
 ### `spawn_agent`
 
+**Questions for the client or the council never go to a worker.** When `response.entity_type` is `question`, check `response.current_responder` before you claim:
+- `client`: do not claim and do not spawn. Show the person the Question with its recommendation and options, and stop. Record only their own answer, as `shark-attack`'s `context/client-escalation.md` describes. No agent answers as the client.
+- `council`: follow `shark-attack`'s `workflows/deliberate.md` instead of this step.
+
 Inspect live host workers and `shark claims --json` before claiming, and never dispatch into an unretired lingering worker for `response.entity_key`. Choose an adapter branch:
 
 **Verification steps run on the requested provider.** For `code_review`, `qa`, `task_review`, `approval`, `feature_review` and `integration_review`, use Branch A only when this host's own subagents run `response.provider` models (Claude Code for `anthropic`). On any other host, including agy and Codex, use Branch B, so the host's model never verifies its own work in place of Claude.
@@ -65,7 +69,7 @@ Inspect live host workers and `shark claims --json` before claiming, and never d
 4. Handle mid-run control envelopes (`context/worker-control-schema.yaml`):
    - Keep heartbeating the dispatched entity's own lease for the full consultation.
    - `kind: question`: route through `shark-attack`'s `workflows/route-question.md` and deliver the answer via `context/host-adapter-contract.md` and `workflows/resume.md`.
-   - `kind: needs_council`: route through `shark-attack`'s `workflows/council.md`.
+   - `kind: needs_council`: route through `shark-attack`'s `workflows/council.md`. If the council holds the work for the client, stop the worker, write the hold handoff (`workflows/resume.md` "### Handoff content") and release the entity; the open blocking Question holds it. For work inside provisional scope under a provisional ruling, keep the claim and let the worker continue.
    - `kind: blocked_external` or `kind: failed`: persist a blocker note (`shark create note ... --type blocker --session "$SID"`), advance with `blocked`, and release.
 5. After terminal completion, issue one final heartbeat (if it fails, stop the supervisor and do not apply the result), stop the supervisor, and apply the result:
    - **`result_contract == "gate_result_v1"`:** write the raw `kind: final` envelope to a file and run:
