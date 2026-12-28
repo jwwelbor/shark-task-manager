@@ -20,7 +20,7 @@ RE-REVIEW ROUND (a prior QA report matching {{.review_base}}qa-*-{{.id}}.md exis
 
 SCOPED TEST RUN (single pass across the full feature — do NOT run per-task):
 
-1. **Quality gates (always run, fast):** run the project's format + lint as documented in the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/tech-stack.md` (**Quality Gate** section), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets.
+1. **Quality gates (always run, fast):** run the project's format + lint as documented in the **Quality Gate** section of `docs/architecture/tech-stack.md` (only if it is missing or a placeholder, in the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets).
 
 2. **Targeted unit tests:**
    - Union all changed source files from the Git scope above AND from all task Scope sections
@@ -39,7 +39,7 @@ SCOPED TEST RUN (single pass across the full feature — do NOT run per-task):
    - Pure intra-service or doc-only changes → skip
 
 4. **Sanity spot-check (only if changes are broad across a shared module):**
-   - Run the project's unit suite using the runner documented in `CLAUDE.md`, `AGENTS.md`, `docs/architecture/tech-stack.md`, `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets
+   - Run the project's unit suite using the runner documented in the **Quality Gate** section of `docs/architecture/tech-stack.md`, or, only if it is missing or a placeholder, in the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets
 
 DO NOT RUN: full integration suite / red-team review (UAT owns red-team)
 

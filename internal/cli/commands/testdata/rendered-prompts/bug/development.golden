@@ -31,7 +31,7 @@ READ:
     - the Quality Gate section of `docs/architecture/tech-stack.md`
 
 RESOLVE THE QUALITY GATE (before you implement):
-Determine the commands from the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/tech-stack.md` (the **Quality Gate** section), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets. Check the sources in that order. If every source is absent or contains only a placeholder (for example "To be defined" or an unfilled template field), recommend `blocked`, put a recommendation to run project bootstrap in `gate_result.no_kickback_reason`, and do not implement. Missing quality limits never block.
+The project defines its quality gate locally, in the **Quality Gate** section of `docs/architecture/tech-stack.md`. Run every command that section requires at this stage, including pre-checks, in the order it lists them, and follow any rules it points to. A failed command fails the gate; do not start a later, broader command after it. Only when that section is missing or a placeholder, determine the commands from the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets. Check the sources in that order. If every source is absent or contains only a placeholder (for example "To be defined" or an unfilled template field), recommend `blocked`, put a recommendation to run project bootstrap in `gate_result.no_kickback_reason`, and do not implement. Missing quality limits never block.
 
 IMPLEMENT:
 
@@ -68,16 +68,6 @@ Resolve each limit as the Craft Rubric below directs, and write within the resol
 If you doubt that a refactor this rule requires is safe, consult the architect: do not leave the overage in place, and do not record a limit exception yourself. Recommend `blocked` and name the file, the unit, the limit and its source label, the measured value, the refactor you considered and the safety concern in `gate_result.no_kickback_reason`.
 
 Step 3 — QUALITY GATE (MANDATORY):
-Before any full quality-suite command, determine the base commit (`git merge-base HEAD main` or the parent-supplied base commit) and run:
-
-```bash
-make check-file-length BASELINE=<base commit>
-```
-
-Run it in the selected bug worktree. The default candidate is the complete worktree, including staged, unstaged, and untracked Go source files. Preserve its output. If the command fails or cannot run, recommend the configured `fail` outcome with the bounded diagnostic, baseline and candidate tree identity; do not start the full suite or any review dispatch.
-
-The precheck covers changed Go source and test files. It fails if a new file exceeds the Craft Rubric file-length limit, an existing file crosses that limit, or a file already over the limit grows. An over-limit file that stays the same length or shrinks passes the precheck. The Craft Rubric’s edited-code rule still applies to every file you edit. Run the full quality gate after the precheck passes.
-
 Run the resolved quality gate commands before advancing. Fix ALL failures before advancing. No exceptions.
 A failure that predates your change and sits outside the files you changed: fix it when the fix is straightforward and within scope; otherwise route it as a bug through the triage skill. Either way, while the gate fails it is unmet: recommend `fail`. A limit overage inside a file you edited is not this case: the edited-code rule governs it.
 
@@ -492,7 +482,7 @@ When a QA-authored test plan (`test_plan_path` or `docs/plan/$EPIC_ID/$FEATURE_I
 
 ## Project-Neutral Test Boundaries & Runner Discovery
 
-Follow the target project's documented test architecture, mocking boundaries, and test runner commands in `CLAUDE.md`, `AGENTS.md`, `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or `docs/architecture/tech-stack.md` (or the repository's documented build/task targets).
+Follow the target project's documented test architecture, mocking boundaries, and test runner commands. Test runner and gate commands come from the **Quality Gate** section of `docs/architecture/tech-stack.md`; architecture and mocking rules, and commands when that section is missing or a placeholder, come from the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets.
 
 - Do **not** invent ad-hoc mocking boundaries or assume database vs. mock layer rules not documented by the project.
 - Do **not** guess test runner flags or fallback commands; read the project docs or build targets first.

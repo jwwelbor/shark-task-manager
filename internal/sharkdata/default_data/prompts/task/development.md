@@ -33,7 +33,7 @@ READ (in this order):
 (5) Existing code in files listed in task scope
 
 RESOLVE THE QUALITY GATE (before you implement):
-Determine the commands from the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/tech-stack.md` (the **Quality Gate** section), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets. Check the sources in that order. If every source is absent or contains only a placeholder (for example "To be defined" or an unfilled template field), return `blocked`, recommend project bootstrap, and do not implement. Missing quality limits never block.
+The project defines its quality gate locally, in the **Quality Gate** section of `docs/architecture/tech-stack.md`. Run every command that section requires at this stage, including pre-checks, in the order it lists them, and follow any rules it points to. A failed command fails the gate; do not start a later, broader command after it. Only when that section is missing or a placeholder, determine the commands from the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets. Check the sources in that order. If every source is absent or contains only a placeholder (for example "To be defined" or an unfilled template field), return `blocked`, recommend project bootstrap, and do not implement. Missing quality limits never block.
 
 IMPLEMENT:
 

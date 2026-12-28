@@ -78,7 +78,7 @@ When a QA-authored test plan (`test_plan_path` or `docs/plan/$EPIC_ID/$FEATURE_I
 
 ## Project-Neutral Test Boundaries & Runner Discovery
 
-Follow the target project's documented test architecture, mocking boundaries, and test runner commands in `CLAUDE.md`, `AGENTS.md`, `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or `docs/architecture/tech-stack.md` (or the repository's documented build/task targets).
+Follow the target project's documented test architecture, mocking boundaries, and test runner commands. Test runner and gate commands come from the **Quality Gate** section of `docs/architecture/tech-stack.md`; architecture and mocking rules, and commands when that section is missing or a placeholder, come from the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets.
 
 - Do **not** invent ad-hoc mocking boundaries or assume database vs. mock layer rules not documented by the project.
 - Do **not** guess test runner flags or fallback commands; read the project docs or build targets first.

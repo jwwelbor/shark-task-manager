@@ -1,19 +1,37 @@
 package templates
 
 import (
-	"strings"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestTC007_RenderedBugDevelopmentPrecheck(t *testing.T) {
+// Quality commands belong to the client project, which may not have make or Go.
+func TestTC007_RenderedBugDevelopmentUsesLocalQualityGate(t *testing.T) {
 	rendered := renderDevelopmentPrompt(t, newCanonicalOrchestratorRenderer(t), "bug/development.md")
-	check := strings.Index(rendered, "make check-file-length BASELINE=")
-	suite := strings.Index(rendered, "Run the resolved quality gate commands before advancing")
-	require.GreaterOrEqual(t, check, 0)
-	require.Greater(t, suite, check)
-	require.Contains(t, rendered, "new file exceeds the Craft Rubric file-length limit")
-	require.Contains(t, rendered, "An over-limit file that stays the same length or shrinks passes")
+	require.Contains(t, rendered, "the **Quality Gate** section of `docs/architecture/tech-stack.md`")
+	require.NotContains(t, rendered, "check-file-length")
+	require.NotContains(t, rendered, "Go source")
 	require.NotContains(t, rendered, "{{include:")
+}
+
+func TestBundledInstructionsPrescribeNoMakeCommand(t *testing.T) {
+	command := regexp.MustCompile("(?m)(^|`|&& )make [a-z]")
+	bundle := filepath.Join("..", "sharkdata", "default_data")
+	files := []string{filepath.Join(bundle, "skills", "shark-attack", "workflows", "parallel-team.md")}
+	require.NoError(t, filepath.WalkDir(filepath.Join(bundle, "prompts"), func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			files = append(files, path)
+		}
+		return err
+	}))
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		require.NoError(t, err)
+		require.False(t, command.Match(content), "%s prescribes a make command", file)
+	}
 }

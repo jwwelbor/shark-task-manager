@@ -85,6 +85,7 @@ The commands an agent must run before advancing work. All are mandatory.
 |------|---------|------|
 | Format | `make fmt` | before commit |
 | Lint | `make lint` | before commit |
+| File length | `make check-file-length BASELINE=$(git merge-base HEAD main)` (500-line limit on changed Go files) | before any full suite or code review |
 | Unit tests | `make test` | before advancing |
 | Full suite | `make fmt && make lint && make test` | before finishing a feature |
 
