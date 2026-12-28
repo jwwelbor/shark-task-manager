@@ -243,6 +243,11 @@ func TestCouncil_KeepsSharkPlanInLineWithDirection(t *testing.T) {
 	deliberate := flat(readCouncilFile(t, "workflows", "deliberate.md"))
 	assert.Contains(t, deliberate, "until the view that matches the ruling offers what the ruling puts first")
 	assert.NotContains(t, deliberate, "until `shark plan` offers what the ruling puts first")
+	// Sprint and collection views omit held items, and the hold ends only
+	// after step 8.1: waiting for a held item to appear would never finish.
+	assert.Contains(t, align, "leaves out only because an open blocking Question holds it is aligned")
+	assert.Contains(t, deliberate, "left out only because `<council-Q>` still blocks it counts as aligned")
+	assert.Contains(t, flat(readCouncilFile(t, "workflows", "whats-next.md")), "Every `shark plan` form is read-only")
 	assert.Contains(t, readCouncilFile(t, "workflows", "whats-next.md"), "## Check that `shark plan` agrees")
 }
 

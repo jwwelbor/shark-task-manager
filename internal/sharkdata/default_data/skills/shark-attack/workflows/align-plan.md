@@ -81,7 +81,15 @@ for a reason no ruling covers, that is a question for
 
 Run the matching view again for each ruling you applied, and the keyed reads you
 corrected. Repeat until each view matches the direction, or name exactly what
-prevents it. Add
+prevents it.
+
+An item that a view leaves out only because an open blocking Question holds it
+is aligned when `shark question blocking-for <entity-key> --json` lists that
+Question and the item's stored order is right. A ruling to hold an item is met
+the same way. Don't wait for a held item to appear. When the ruling's own
+Question is the hold, read the view again after the answer is recorded.
+
+Add
 one decision note per changed entity: the ruling ID, the old value and the new
 one.
 

@@ -232,11 +232,13 @@ builder needs must be in place before that.
 
 1. Update Shark to match the ruling, and nothing beyond it:
    - work to create, defer, park or cancel;
+   - sprint membership, and starting or closing a sprint under
+     "Sprint authority" in `council.md`;
    - priority, order and dependencies, by running `workflows/align-plan.md`
      until the view that matches the ruling offers what the ruling puts first
-     (bare `shark plan` ranks epics only);
-   - sprint membership, and starting or closing a sprint under
-     "Sprint authority" in `council.md`.
+     (bare `shark plan` ranks epics only). An item left out only because
+     `<council-Q>` still blocks it counts as aligned: don't wait for it here,
+     and read that view again after step 3.
 2. Add a decision note with the ruling ID to each affected entity, and link
    the record to it. The note is what reaches a builder on an older branch.
 
