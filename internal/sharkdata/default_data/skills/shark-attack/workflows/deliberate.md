@@ -13,6 +13,10 @@ an outcome that meets `context/client-escalation.md` goes to the client.
 The session that runs this file is the **coordinator**. It owns every Shark
 mutation and every file written here. A seat only reads and advises.
 
+A `skills/<name>/<subpath>` citation in a bundled doc names Shark content, not
+a file in your project: read it with `shark skill get <name> <subpath>`.
+`shark-rider` is the exception: it is installed in the host, not bundled.
+
 ## 1. Look for an earlier ruling
 
 Read `docs/product/direction.md`.

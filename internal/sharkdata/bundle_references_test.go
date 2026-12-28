@@ -36,8 +36,9 @@ func bundleExists(ref string) bool {
 func unresolvedRootedRefs(body string) []string {
 	var missing []string
 	for _, m := range bundleRootedRef.FindAllStringSubmatch(body, -1) {
-		// shark-rider is installed in the host, not shipped in this bundle.
-		if !strings.HasPrefix(m[1], "skills/shark-rider/") && !bundleExists(m[1]) {
+		// shark-rider is installed in the host, so a `skills/shark-rider/` path
+		// is as unopenable as a missing file: cite the `/shark-rider` command.
+		if !bundleExists(m[1]) {
 			missing = append(missing, m[1])
 		}
 	}
@@ -119,6 +120,7 @@ func TestEmbedded_InlinedSkillRelativeReferencesResolve(t *testing.T) {
 func TestBundleReferenceChecks_RejectBadInput(t *testing.T) {
 	assert.NotEmpty(t, unresolvedRootedRefs("read `skills/quality/workflows/renamed.md`"))
 	assert.NotEmpty(t, unresolvedRootedRefs("`shark-data/skills/nope/SKILL.md`"))
+	assert.NotEmpty(t, unresolvedRootedRefs("`skills/shark-rider/verbs/run.md`"))
 	assert.NotEmpty(t, unresolvedSkillRefs("skills/debugging/SKILL.md", "Read workflows/renamed.md"))
 	assert.NotEmpty(t, unresolvedSkillRefs("skills/quality/workflows/review-code.md", "see `../context/renamed.md`"))
 	assert.NotEmpty(t, sharkInternalRef.FindAllString("typed in `internal/gateresult`", -1))

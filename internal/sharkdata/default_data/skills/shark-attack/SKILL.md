@@ -13,6 +13,10 @@ the owning dispatch loop, and the existing claim service remain authoritative.
 It does not create an AI runtime, provider configuration, credential store,
 workflow engine, or second lease store.
 
+A `skills/<name>/<subpath>` citation in a bundled doc names Shark content, not
+a file in your project: read it with `shark skill get <name> <subpath>`.
+`shark-rider` is the exception: it is installed in the host, not bundled.
+
 ## Start here
 
 | Request | Follow |

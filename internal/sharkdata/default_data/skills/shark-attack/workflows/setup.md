@@ -45,8 +45,11 @@ second workflow, scheduler, claim store, or provider runtime.
    predate a canonical seat: warn when it lacks `product-manager`,
    `cx-designer`, `architect` or `tech-director`.
 
-4. Validate the installed data before the council begins work. Correct
-   field-specific validation errors instead of bypassing the validator.
+4. Only when the project root has a `shark-data/` directory, validate the
+   installed data before the council begins work. Correct field-specific
+   validation errors instead of bypassing the validator. Without that
+   directory, skip this step: the project runs on the embedded bundle and has
+   no installed data to validate.
 
 5. Decide which council material the project can commit. Keep durable,
    shareable decisions and resolutions available to refreshed workers. If a

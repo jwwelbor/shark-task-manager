@@ -10,7 +10,7 @@ owns only topology, refill, integration, the council interface, and the
 bounded closing report.
 
 Read `context/operating-model.md` and the active host provider reference
-before choosing a topology. Reuse `skills/shark-rider/verbs/run.md` for every
+before choosing a topology. Reuse `/shark-rider run` for every
 delivery loop, `route-question.md` for routine E39 Questions, `council.md` for
 material matters, and `resume.md` for bounded replacement. Do not copy their
 procedures or reconstruct a rendered worker prompt here.

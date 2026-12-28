@@ -22,8 +22,8 @@ shared contract between them is frozen for the wave's duration.
 2. Dispatch each eligible candidate through its own keyed call: claim,
    hand off the returned prompt, apply the outcome, release — exactly as
    a single Direct dispatch does, repeated once per candidate.
-   `skills/shark-rider/verbs/run.md`'s fork section documents this
-   fan-out mechanism; do not restate it here.
+   `/shark-rider run`'s fork handling documents this fan-out mechanism;
+   do not restate it here.
 3. Because ownership evidence guarantees disjoint write sets, no
    candidate's changes require conflict resolution against another's
    before integrating. Integrate each candidate's outcome as it
