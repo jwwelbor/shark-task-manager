@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -15,11 +13,7 @@ import (
 // runSharkInProject runs the CLI as a subprocess inside a throwaway project.
 func runSharkInProject(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], args...)
-	cmd.Dir = dir
-	cmd.Env = []string{runMainEnv + "=1", "HOME=" + dir, "PATH=" + os.Getenv("PATH")}
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
+	cmd, out, errOut := sharkCommand(dir, args...)
 	require.NoError(t, cmd.Run(), "shark %v: stdout %s stderr %s", args, out.String(), errOut.String())
 	return out.String()
 }

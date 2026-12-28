@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -38,11 +37,7 @@ func runSharkWithBrokenDB(t *testing.T, args ...string) (stdout, stderr string, 
 	require.NoError(t, os.WriteFile(cfg, []byte("{}"), 0o600))
 
 	args = append(args, "--json", "--config", cfg, "--db", filepath.Join(blocker, "shark.db"))
-	cmd := exec.Command(os.Args[0], args...)
-	cmd.Dir = dir
-	cmd.Env = []string{runMainEnv + "=1", "HOME=" + dir, "PATH=" + os.Getenv("PATH")}
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
+	cmd, out, errOut := sharkCommand(dir, args...)
 
 	var exitErr *exec.ExitError
 	require.True(t, errors.As(cmd.Run(), &exitErr), "command must fail; stdout: %s", out.String())

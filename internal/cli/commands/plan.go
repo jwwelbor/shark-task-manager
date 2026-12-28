@@ -7,7 +7,8 @@
 // selection — it never recurses into a selected child. `shark plan
 // bugs|change-cards|tech-debt` selects the next claimable standalone tier.
 // A leaf entity, or a parent currently at its own agent step, returns that
-// entity's rendered dispatch response exactly like `shark next` would.
+// entity's rendered response in the `shark next` shape. That response is a
+// preview; dispatch comes from `shark next <entity-key> --json`.
 //
 // `shark plan` never claims, heartbeats, releases, steals a lease, or spawns
 // an agent — selection responses carry no worker prompt and are not
@@ -33,7 +34,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 )
 
-const parallelPlanPrompt = "Multiple workflow-ready entities are available. If parallel execution is desired, run 'shark next <entity-key> --json' for each entity (plan only previews automatic status changes), then claim it and launch one isolated worker with that response's prompt. You may instead choose one entity from entities and execute it sequentially."
+const parallelPlanPrompt = "Multiple workflow-ready entities are available. If parallel execution is desired, run 'shark next <entity-key> --json' for each entity (plan only previews automatic status changes), then claim it and launch one isolated worker with that response's prompt. You may instead choose one entity from entities, take its dispatch the same way and execute it sequentially."
 
 // planAdapterCache extends the shared nextAdapterCache (next.go) with the
 // configured max_parallel_items bound. It embeds rather than modifies

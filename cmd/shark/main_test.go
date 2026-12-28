@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -173,4 +174,15 @@ func TestRunCLI_ErrorPathRunsExecuteCleanup(t *testing.T) {
 	require.NoError(t, copyErr)
 	require.NoError(t, r.Close())
 	require.Contains(t, buf.String(), "shark.cli")
+}
+
+// sharkCommand builds a CLI subprocess isolated to dir and returns its stdout
+// and stderr buffers.
+func sharkCommand(dir string, args ...string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Dir = dir
+	cmd.Env = []string{runMainEnv + "=1", "HOME=" + dir, "PATH=" + os.Getenv("PATH")}
+	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+	cmd.Stdout, cmd.Stderr = out, errOut
+	return cmd, out, errOut
 }

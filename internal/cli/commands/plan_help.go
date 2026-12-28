@@ -10,10 +10,11 @@ worker prompt.
 With an entity key, evaluate only that entity and one hierarchy edge. An epic
 at a cascade step selects feature(s); a feature at a cascade step selects
 task(s). The command never skips from an epic directly to tasks. A leaf entity
-or a parent at its own agent step returns that entity's dispatch prompt,
-exactly like 'shark next' would. Keyed and collection plans preview automatic
-status hops without writing them. Keyed plan resolves a parking return from
-history and stops if the virtual route repeats a status.
+or a parent at its own agent step returns that entity's prompt in the shape
+'shark next' uses. Keyed and collection plans preview automatic status hops
+without writing them, so a returned prompt is a preview: take the dispatch from
+'shark next <entity-key> --json' before claiming. Keyed plan resolves a parking
+return from history and stops if the virtual route repeats a status.
 
 Collection roots select non-terminal, unclaimed standalone work by stored
 priority tier:

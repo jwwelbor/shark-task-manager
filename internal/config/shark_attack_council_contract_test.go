@@ -247,6 +247,10 @@ func TestCouncil_KeepsSharkPlanInLineWithDirection(t *testing.T) {
 	// after step 8.1: waiting for a held item to appear would never finish.
 	assert.Contains(t, align, "leaves out only because an open blocking Question holds it is aligned")
 	assert.Contains(t, deliberate, "left out only because `<council-Q>` still blocks it counts as aligned")
+	// The ruling's own Question hold ends with the answer, so it cannot carry
+	// out a ruling to hold the item.
+	assert.Contains(t, align, "A ruling to hold or defer an item is met only by something that outlasts the answer")
+	assert.Contains(t, align, "The ruling's own Question is not such a hold")
 	assert.Contains(t, flat(readCouncilFile(t, "workflows", "whats-next.md")), "Every `shark plan` form is read-only")
 	assert.Contains(t, readCouncilFile(t, "workflows", "whats-next.md"), "## Check that `shark plan` agrees")
 }
