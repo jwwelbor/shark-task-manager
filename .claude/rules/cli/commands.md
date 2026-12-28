@@ -109,7 +109,7 @@ The CLI is organized into categories, not by entity type. Entity type is auto-de
 - `shark idea list [--status=S]`
 - `shark idea update <id> [--status=S]`
 - `shark idea delete <id>`
-- `shark idea promote <id> [--epic=KEY]`
+- `shark idea convert epic|feature|task <idea-key> [--epic=KEY] [--feature=KEY]`
 
 ### Discovery Commands
 
