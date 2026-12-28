@@ -41,6 +41,9 @@ second workflow, scheduler, claim store, or provider runtime.
 3. Copy and adapt `context/roster-schema.yaml` only when the project needs a
    roster. Keep member IDs stable, map built-in IDs to existing personas, and
    treat `model_tier` as a preference rather than routing or claim authority.
+   An existing `docs/council/roster.yaml`, or a roster under `shark-data/`, may
+   predate a canonical seat: warn when it lacks `product-manager`,
+   `cx-designer`, `architect` or `tech-director`.
 
 4. Validate the installed data before the council begins work. Correct
    field-specific validation errors instead of bypassing the validator.

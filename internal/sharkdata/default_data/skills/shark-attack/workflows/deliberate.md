@@ -158,6 +158,10 @@ answer, and don't tell it what the others think.
   the missing seat. Don't replace it silently.
 - If a seat doesn't return, ping it once, then replace it once. If it is still
   missing, go on and name the gap in the ruling.
+- Before you launch, warn if `docs/council/roster.yaml`, or a roster under
+  `shark-data/`, lacks `product-manager`, `cx-designer`, `architect` or
+  `tech-director`. It is stale; name the file and the missing seat in your
+  report. The table in `context/council-seats.md` still decides who sits.
 - If the host can't launch subagents, take the seats one at a time yourself
   and say in the ruling that they weren't independent.
 

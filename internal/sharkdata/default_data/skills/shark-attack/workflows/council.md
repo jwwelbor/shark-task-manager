@@ -108,12 +108,12 @@ context, and claim procedures for those operations.
 ## Sprint ceremonies
 
 Sprint planning and retro are council ceremonies. During planning, the
-product-manager chairs; the scrum-master supplies capacity, velocity,
-readiness, and planning evidence; the business-analyst confirms
-acceptance-criteria readiness. Fill the sprint from the standing direction,
+product-manager chairs and supplies capacity, velocity, readiness, and
+planning evidence; the business-analyst confirms acceptance-criteria
+readiness. Fill the sprint from the standing direction,
 and record the scope as one ruling.
 
-After a sprint closes, the scrum-master chairs retro using the existing retro
+After a sprint closes, the tech-director chairs retro using the existing retro
 report. Record only a bounded entry in `docs/council/decisions/`: report pointer,
 adopted process decisions, and follow-up owners. Do not copy the report, rendered prompts,
 credentials, tokens, or unrestricted transcripts into the record.
