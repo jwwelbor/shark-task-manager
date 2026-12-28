@@ -127,7 +127,7 @@ func (s *NoteService) resolveEntityIdentityTx(ctx context.Context, tx *sql.Tx, e
 		return 0, "", fmt.Errorf("failed to resolve entity for note operation: %w", err)
 	}
 	repo = wrapEntityRepoWithTx(repo, tx)
-	entity, err := repo.GetByKey(ctx, key)
+	entity, err := repo.GetByKey(ctx, noteLookupKey(entityType, key))
 	if err != nil {
 		return 0, "", fmt.Errorf("%s not found: %s: %w", entityType, key, err)
 	}
