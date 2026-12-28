@@ -122,7 +122,7 @@ func SetVersion(version string) {
 // and cleanup (observability shutdown, DB close) would be silently skipped. Execute()
 // intercepts the error, records it in command metrics, and runs cleanup before returning.
 func Execute() error {
-	err := RootCmd.Execute()
+	err := executeRootCmd()
 	if err != nil {
 		// PersistentPostRunE was skipped because RunE returned an error.
 		// Record metrics with the actual error so the errors counter is incremented.
@@ -147,6 +147,17 @@ func Execute() error {
 		}
 	}
 	return err
+}
+
+// executeRootCmd runs RootCmd, turning a database-init panic into a returned
+// error so that Execute() runs its cleanup and main() can report it.
+func executeRootCmd() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = DBInitPanicError(r)
+		}
+	}()
+	return RootCmd.Execute()
 }
 
 func init() {

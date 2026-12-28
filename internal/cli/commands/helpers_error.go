@@ -39,12 +39,7 @@ func initCommandDB() error {
 func safeCallGetter[T any](fn func() T) (res T, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			msg := fmt.Sprint(r)
-			if strings.Contains(msg, "failed to get database") {
-				err = cli.NewExitError(2, fmt.Errorf("%s", msg))
-				return
-			}
-			panic(r)
+			err = cli.DBInitPanicError(r)
 		}
 	}()
 	return fn(), nil
