@@ -260,8 +260,10 @@ to collapse a surviving fork to its first eligible candidate.
 
 Work selection is a separate, read-only surface: `shark plan
 [root|collection]` returns an epic, a one-level hierarchy tier, or a
-standalone-collection tier without claiming or leasing anything. After
-selecting or resolving an entity, an agent claims it before working it.
+standalone-collection tier without claiming or leasing anything. A plan
+response is a preview, not a dispatch. After selecting an entity, an agent
+takes its dispatch from `shark next <key>`, then claims the entity that
+response names before working it.
 Heartbeats renew the lease, and a TTL backstop reclaims dead leases.
 
 ```bash
@@ -285,11 +287,15 @@ The harness dispatch loop becomes:
 ```
 loop:
   entity = shark plan <root>        # select the next entity, no claim/lease
-  shark claim <entity> --by <agent> # acquire the lease (session id)
-  ... run the agent for the step ...
-  shark heartbeat <entity> --session <sid> --progress <p>   # periodically
-  shark status advance <entity> --outcome <pass|fail|blocked> --session <sid> --from-status <status>
-  shark release <entity> --session <sid>                    # release the lease
+  dispatch = shark next <entity>    # plan only previews; next may cascade to a child
+  on a fork: choose a child, dispatch = shark next <child>
+  stop on pause, archive or error   # continue only on spawn_agent
+  key = dispatch.entity_key         # claim and advance this key
+  shark claim <key> --by <agent>    # acquire the lease (session id)
+  ... run the agent with dispatch.prompt ...
+  shark heartbeat <key> --session <sid> --progress <p>      # periodically
+  shark status advance <key> --outcome <pass|fail|blocked> --session <sid> --from-status <dispatch.status>
+  shark release <key> --session <sid>                       # release the lease
   goto loop
 ```
 

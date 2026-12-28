@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
@@ -175,7 +176,7 @@ func (s *NoteService) resolveEntityIdentity(ctx context.Context, entityType mode
 	if err != nil {
 		return 0, "", fmt.Errorf("failed to resolve entity for note operation: %w", err)
 	}
-	entity, err := repo.GetByKey(ctx, key)
+	entity, err := repo.GetByKey(ctx, noteLookupKey(entityType, key))
 	if err != nil {
 		return 0, "", fmt.Errorf("%s not found: %s: %w", entityType, key, err)
 	}
@@ -187,4 +188,24 @@ func (s *NoteService) resolveEntityIdentity(ctx context.Context, entityType mode
 		canonical = strings.ToUpper(strings.TrimSpace(key))
 	}
 	return entity.GetID(), canonical, nil
+}
+
+// noteLookupKey expands a short task key (E##-F##-###) to its canonical
+// T- form before repository lookup. The slug keeps the caller's case because
+// the repository matches it case-sensitively. Any other key is unchanged.
+func noteLookupKey(entityType models.EntityType, key string) string {
+	if entityType != models.EntityTypeTask {
+		return key
+	}
+	trimmed := strings.TrimSpace(key)
+	normalized, err := keys.NormalizeTaskKey(trimmed)
+	if err != nil {
+		return key
+	}
+	const canonicalLen, shortLen = len("T-E00-F00-000"), len("E00-F00-000")
+	prefixLen := shortLen
+	if strings.HasPrefix(strings.ToUpper(trimmed), "T-") {
+		prefixLen = canonicalLen
+	}
+	return normalized[:canonicalLen] + trimmed[prefixLen:]
 }

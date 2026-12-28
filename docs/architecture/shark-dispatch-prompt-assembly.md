@@ -20,8 +20,9 @@ evaluates one hierarchy edge and returns direct children as a
 selects the next claimable standalone tier. None of `shark plan`'s selection
 responses assemble a specialist dispatch prompt or claim, advance, or
 normalize workflow state — only a leaf entity, or a parent already at its own
-agent step, returns a rendered dispatch prompt from `shark plan`, identical to
-what `shark next` would return for that same entity.
+agent step, returns a rendered prompt from `shark plan`, in the shape
+`shark next` uses. It is a preview: automatic status hops are never written,
+so take the dispatch from `shark next`.
 
 ```mermaid
 sequenceDiagram

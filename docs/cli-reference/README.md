@@ -113,7 +113,7 @@ Full entity-specific subcommands, analytics, and administrative tools.
 
 | Command | Description |
 |---------|-------------|
-| `shark idea` | Manage ideas (create, list, get, update, delete, promote) |
+| `shark idea` | Manage ideas (create, list, get, update, delete, convert) |
 | `shark analytics [key]` | Project or entity analytics |
 | `shark progress [EPIC]` | Project or epic progress dashboard |
 | `shark get <key>` | Detailed entity inspection |

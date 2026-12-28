@@ -139,7 +139,7 @@ shark idea list
 shark idea get 1
 shark idea update 1 --status=approved
 shark idea delete 1
-shark idea promote 1 --epic=E07            # Promote to task/feature
+shark idea convert task I-2026-01-15-01 --epic=E07 --feature=E07-F01  # Convert to epic/feature/task
 ```
 
 ## Discovery Commands

@@ -1,15 +1,14 @@
 package viewer
 
 import (
-	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jwwelbor/shark-task-manager/internal/api"
 	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -92,75 +91,6 @@ func (h *ViewerHandler) Summary(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Error("viewer summary failed", "endpoint", "summary", "error", err)
 		respondError(w, http.StatusInternalServerError, "failed to load summary")
-		return
-	}
-	respondJSON(w, http.StatusOK, result)
-}
-
-// SprintOverview returns the current sprint's operational bundle for the Overview subview.
-// GET /api/v1/viewer/sprint/overview?key=S024 (key is optional; empty means active sprint)
-func (h *ViewerHandler) SprintOverview(w http.ResponseWriter, r *http.Request) {
-	rawKey := r.URL.Query().Get("key")
-	key := strings.ToUpper(strings.TrimSpace(rawKey))
-	if key != "" && !keys.IsSprintKey(key) {
-		respondError(w, http.StatusBadRequest, "invalid sprint key: "+rawKey)
-		return
-	}
-
-	result, err := h.svc.SprintOverview(r.Context(), key)
-	if err != nil {
-		if isNotFound(err) {
-			respondError(w, http.StatusNotFound, "sprint not found: "+key)
-			return
-		}
-		slog.Error("viewer sprint overview failed", "endpoint", "sprint_overview", "sprint_key", key, "error", err)
-		respondError(w, http.StatusInternalServerError, "failed to load sprint overview")
-		return
-	}
-	respondJSON(w, http.StatusOK, result)
-}
-
-// SprintPlan returns the planning bundle for the Plan subview.
-// GET /api/v1/viewer/sprint/plan?key=S024 (key is optional; empty means active sprint)
-func (h *ViewerHandler) SprintPlan(w http.ResponseWriter, r *http.Request) {
-	rawKey := r.URL.Query().Get("key")
-	key := strings.ToUpper(strings.TrimSpace(rawKey))
-	if key != "" && !keys.IsSprintKey(key) {
-		respondError(w, http.StatusBadRequest, "invalid sprint key: "+rawKey)
-		return
-	}
-
-	result, err := h.svc.SprintPlan(r.Context(), key)
-	if err != nil {
-		if isNotFound(err) {
-			respondError(w, http.StatusNotFound, "sprint not found: "+key)
-			return
-		}
-		slog.Error("viewer sprint plan failed", "endpoint", "sprint_plan", "sprint_key", key, "error", err)
-		respondError(w, http.StatusInternalServerError, "failed to load sprint plan")
-		return
-	}
-	respondJSON(w, http.StatusOK, result)
-}
-
-// SprintReport returns the reporting bundle for the Report subview.
-// GET /api/v1/viewer/sprint/report?key=S024 (key is optional; empty means active sprint)
-func (h *ViewerHandler) SprintReport(w http.ResponseWriter, r *http.Request) {
-	rawKey := r.URL.Query().Get("key")
-	key := strings.ToUpper(strings.TrimSpace(rawKey))
-	if key != "" && !keys.IsSprintKey(key) {
-		respondError(w, http.StatusBadRequest, "invalid sprint key: "+rawKey)
-		return
-	}
-
-	result, err := h.svc.SprintReport(r.Context(), key)
-	if err != nil {
-		if isNotFound(err) {
-			respondError(w, http.StatusNotFound, "sprint not found: "+key)
-			return
-		}
-		slog.Error("viewer sprint report failed", "endpoint", "sprint_report", "sprint_key", key, "error", err)
-		respondError(w, http.StatusInternalServerError, "failed to load sprint report")
 		return
 	}
 	respondJSON(w, http.StatusOK, result)
@@ -273,49 +203,10 @@ func (h *ViewerHandler) FeatureTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	q := r.URL.Query()
-
-	// Parse 'blocked' query param: must be "true", "false", or absent.
-	var blocked *bool
-	if bStr := q.Get("blocked"); bStr != "" {
-		switch bStr {
-		case "true":
-			v := true
-			blocked = &v
-		case "false":
-			v := false
-			blocked = &v
-		default:
-			respondError(w, http.StatusBadRequest, `"blocked" must be "true" or "false"`)
-			return
-		}
-	}
-
-	// Parse pagination params; clamp to valid range.
-	limit := parseIntClamp(q.Get("limit"), 200, 1, 500)
-	offset := parseIntClamp(q.Get("offset"), 0, 0, maxOffset)
-
-	// Validate non-integer values result in 400.
-	if q.Get("limit") != "" {
-		if _, err := strconv.Atoi(q.Get("limit")); err != nil {
-			respondError(w, http.StatusBadRequest, `"limit" must be an integer`)
-			return
-		}
-	}
-	if q.Get("offset") != "" {
-		if _, err := strconv.Atoi(q.Get("offset")); err != nil {
-			respondError(w, http.StatusBadRequest, `"offset" must be an integer`)
-			return
-		}
-	}
-
-	opts := services.FeatureTaskOptions{
-		Status:  q.Get("status"),
-		Agent:   q.Get("agent"),
-		Blocked: blocked,
-		Limit:   limit,
-		Offset:  offset,
-		Tags:    parseTagsQuery(r), // REQ-F-009: repeatable ?tag= params
+	opts, err := parseFeatureTaskOptions(r)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	result, err := h.svc.FeatureTasks(r.Context(), key, opts)
@@ -486,135 +377,44 @@ func (h *ViewerHandler) RelatedDocs(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, result)
 }
 
-// ----- helpers -----
+// parseFeatureTaskOptions reads the FeatureTasks query parameters. The returned
+// error text is the 400 message sent to the client.
+func parseFeatureTaskOptions(r *http.Request) (services.FeatureTaskOptions, error) {
+	q := r.URL.Query()
 
-const maxOffset = 1<<31 - 1 // max int32, used as ceiling for offset clamping
-
-// validateAndNormalizeAnyKey normalizes key to uppercase and validates it against
-// all known entity key formats. Returns the normalized key or an error if the format
-// is unrecognized.
-func validateAndNormalizeAnyKey(rawKey string) (string, error) {
-	upper := strings.ToUpper(strings.TrimSpace(rawKey))
-	if upper == "" {
-		return "", errors.New("empty key")
-	}
-	// Order matters: check short task keys before feature keys (strict prefix overlap).
-	switch {
-	case keys.IsShortTaskKey(upper), keys.IsTaskKey(upper):
-		return upper, nil
-	case keys.IsFeatureKey(upper):
-		return upper, nil
-	case keys.IsEpicKey(upper):
-		return upper, nil
-	case keys.IsBugKey(upper):
-		return upper, nil
-	case keys.IsChangeCardKey(upper):
-		return upper, nil
-	case keys.IsTechDebtKey(upper):
-		return upper, nil
-	case keys.NewKeyService().DetectEntityType(upper) == keys.EntityTypeQuestion:
-		return upper, nil
-	}
-	return "", errors.New("unrecognized entity key format")
-}
-
-// parseIntClamp parses s as an integer. If s is empty or unparseable, defaultVal
-// is returned. The result is clamped to [minVal, maxVal].
-// Callers that need to distinguish "invalid format" from "out of range" should
-// parse separately with strconv.Atoi before calling this.
-func parseIntClamp(s string, defaultVal, minVal, maxVal int) int {
-	if s == "" {
-		return defaultVal
-	}
-	v, err := strconv.Atoi(s)
+	blocked, err := parseBlockedParam(q.Get("blocked"))
 	if err != nil {
-		return defaultVal
+		return services.FeatureTaskOptions{}, err
 	}
-	if v < minVal {
-		return minVal
-	}
-	if v > maxVal {
-		return maxVal
-	}
-	return v
-}
 
-// isNotFound reports whether err indicates a missing entity.
-// The codebase uses "not found" suffix as the conventional signal.
-func isNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(strings.ToLower(err.Error()), "not found")
-}
-
-// respondJSON writes a JSON response. Delegates to the shared api package helper
-// via a local wrapper to avoid importing internal/api from a sub-package.
-func respondJSON(w http.ResponseWriter, statusCode int, data any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(statusCode)
-	if data != nil {
-		if err := json.NewEncoder(w).Encode(data); err != nil {
-			slog.Error("failed to encode viewer JSON response", "error", err)
+	// Validate non-integer values result in 400.
+	for _, name := range []string{"limit", "offset"} {
+		if v := q.Get(name); v != "" {
+			if _, err := strconv.Atoi(v); err != nil {
+				return services.FeatureTaskOptions{}, fmt.Errorf("%q must be an integer", name)
+			}
 		}
 	}
+
+	return services.FeatureTaskOptions{
+		Status:  q.Get("status"),
+		Agent:   q.Get("agent"),
+		Blocked: blocked,
+		// Pagination params are clamped to their valid range.
+		Limit:  parseIntClamp(q.Get("limit"), 200, 1, 500),
+		Offset: parseIntClamp(q.Get("offset"), 0, 0, maxOffset),
+		Tags:   parseTagsQuery(r), // REQ-F-009: repeatable ?tag= params
+	}, nil
 }
 
-// respondError writes a JSON error response using the shared api.ErrorResponse shape.
-func respondError(w http.ResponseWriter, statusCode int, message string) {
-	resp := api.ErrorResponse{
-		Error:   http.StatusText(statusCode),
-		Message: message,
+// parseBlockedParam parses 'blocked', which must be "true", "false", or absent.
+func parseBlockedParam(raw string) (*bool, error) {
+	switch raw {
+	case "":
+		return nil, nil
+	case "true", "false":
+		v := raw == "true"
+		return &v, nil
 	}
-	respondJSON(w, statusCode, resp)
-}
-
-// Tags returns the full tag vocabulary for the viewer filter UI.
-// GET /api/v1/viewer/tags
-// (REQ-F-001, REQ-F-002)
-func (h *ViewerHandler) Tags(w http.ResponseWriter, r *http.Request) {
-	result, err := h.svc.Tags(r.Context())
-	if err != nil {
-		slog.Error("viewer tags failed", "endpoint", "tags", "error", err)
-		respondError(w, http.StatusInternalServerError, "failed to load tags")
-		return
-	}
-	respondJSON(w, http.StatusOK, result)
-}
-
-// parseTagsQuery extracts, trims, and de-empties the repeated ?tag= values.
-// Case normalization is intentionally deferred to the service layer (REQ-NF-005).
-func parseTagsQuery(r *http.Request) []string {
-	raw := r.URL.Query()["tag"]
-	out := make([]string, 0, len(raw))
-	for _, v := range raw {
-		v = strings.TrimSpace(v)
-		if v != "" {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-// tagErrorResponse is the JSON shape returned on 400 for unregistered tag names.
-// Defined locally to keep api.ErrorResponse free of tag-specific fields (spec §2.3.6).
-type tagErrorResponse struct {
-	Error            string   `json:"error"`
-	Message          string   `json:"message"`
-	UnregisteredTags []string `json:"unregistered_tags,omitempty"`
-}
-
-// respondUnregisteredTagError writes a 400 response with the unregistered_tags array.
-// (REQ-F-011, REQ-F-012, spec §2.3.6)
-func respondUnregisteredTagError(w http.ResponseWriter, err *services.UnregisteredTagError) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusBadRequest)
-	resp := tagErrorResponse{
-		Error:            "Bad Request",
-		Message:          err.Error(),
-		UnregisteredTags: []string{err.Name},
-	}
-	if encErr := json.NewEncoder(w).Encode(resp); encErr != nil {
-		slog.Error("failed to encode unregistered tag error response", "error", encErr)
-	}
+	return nil, errors.New(`"blocked" must be "true" or "false"`)
 }

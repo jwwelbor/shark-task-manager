@@ -23,16 +23,26 @@ version before relying on any claim below.
 
 ## Sequential Fallback
 
-Whenever Interrupt is unsupported, or Follow-up/Isolation/Resume cannot be
-evidenced on the installed host, the parent MUST fall back to `Sequential`
-execution: dispatch one Claude Code worker at a time in the parent's own
-checkout (per `context/operating-model.md`'s Sequential default), never
-inventing an unverified `claude` command or `claude agents` subcommand to
-substitute for the missing capability (REQ-F-012). Because `claude agents`
-does support listing, a parent that needs to confirm a background session
-is still running may poll `claude agents --json` while continuing to run
-additional work sequentially — polling for status is not itself a
-parallel-topology authorization (see `context/operating-model.md`).
+Each missing capability has its own fallback (`workflows/resume.md`
+"Capability-driven resolution across independent flags"). `Sequential` applies
+only when a parallel topology lacks its own evidence
+(`context/operating-model.md`). Never invent an unverified `claude` command to
+substitute for a missing capability (REQ-F-012).
+
+- **Interrupt**: deadline-only, with no cancel attempt. The stale consultation
+  expires at its deadline.
+- **Follow-up**: if it cannot be evidenced on the installed host, use one
+  bounded replacement worker.
+- **Resume**: if it cannot be evidenced, start a fresh worker that restores
+  durable context (`workflows/resume.md` "Restore durable context").
+- **Isolation**: if it cannot be evidenced, degrade to `Sequential` only a
+  `Parallel with isolation` request.
+- **Ownership scope**: if missing, degrade to `Sequential` only a
+  `Parallel with ownership` request.
+
+A parent may poll `claude agents --json` to confirm that a background session
+is still running. Polling is not a parallel-topology authorization (see
+`context/operating-model.md`).
 
 ## Evidence Log
 

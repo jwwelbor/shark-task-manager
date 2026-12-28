@@ -9,7 +9,7 @@ for "where are we?" and "what should we do next?", and as the evidence step of
 This procedure plans. Don't claim work, advance an entity, start or close a
 sprint, or begin building here. Apart from the correction below, don't change
 Shark. Never use `shark next`: it can move an entity
-while it looks for work. `shark plan` without a key is safe to read.
+while it looks for work. Every `shark plan` form is read-only.
 
 ## Choose the mode
 
@@ -90,6 +90,9 @@ entity's own state and the evidence for its current gate.
 ## Check that `shark plan` agrees
 
 Compare what `shark plan` offers with the rulings in force and the roadmap.
+Bare `shark plan` ranks epics only, so check a sprint, bug, change card, tech
+debt or held item on the view `align-plan.md` names under "Match the view to the
+ruling".
 Report every mismatch in the packet: work offered that was deferred, a settled
 tie, a stale dependency, or needed work that isn't in Shark. In next-step mode
 the coordinator corrects a mismatch that a ruling already settles, using

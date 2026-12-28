@@ -101,7 +101,7 @@ shark create change "Refactor DB layer" --requested-by="Product Team" --epic=E01
 ```bash
 shark create idea "New feature idea" --description="Description here"
 shark create idea "Backend optimization" --priority=8
-shark idea promote I-2026-01-15-01 --epic=E01   # Promote idea to entity
+shark idea convert task I-2026-01-15-01 --epic=E01 --feature=E01-F01   # Convert idea to task
 ```
 
 **Idea create flags:**

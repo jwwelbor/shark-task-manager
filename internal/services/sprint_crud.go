@@ -284,7 +284,7 @@ func (s *SprintService) DeleteSprint(ctx context.Context, key string) error {
 }
 
 // StartSprint transitions a sprint to active status.
-// Enforces single-active-sprint constraint: only one sprint can be active at a time.
+// Several sprints can be active at the same time.
 //
 // Parameters:
 //   - ctx: context for cancellation and timeout
@@ -296,7 +296,6 @@ func (s *SprintService) DeleteSprint(ctx context.Context, key string) error {
 //
 // Validation:
 //   - Current sprint status must allow transition to "active"
-//   - No other sprint can be in "active" status
 func (s *SprintService) StartSprint(ctx context.Context, key string) (*models.Sprint, error) {
 	ctx, span := s.getTracer().Start(ctx, "SprintService.StartSprint",
 		trace.WithAttributes(attribute.String("sprint.key", key)),

@@ -326,7 +326,7 @@ shark sprint delete S024 --force --json
 
 Start a sprint.
 
-This transitions the sprint to `active`. Only one sprint can be active at a time.
+This transitions the sprint to `active`. Several sprints can be active at the same time.
 
 If any assigned entities have no `sprint_order` set, a soft warning is printed after starting:
 

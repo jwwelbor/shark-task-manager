@@ -13,6 +13,10 @@ the owning dispatch loop, and the existing claim service remain authoritative.
 It does not create an AI runtime, provider configuration, credential store,
 workflow engine, or second lease store.
 
+A `skills/<name>/<subpath>` citation in a bundled doc names Shark content, not
+a file in your project: read it with `shark skill get <name> <subpath>`.
+`shark-rider` is the exception: it is installed in the host, not bundled.
+
 ## Start here
 
 | Request | Follow |
@@ -64,6 +68,10 @@ On a live-consultation follow-up or any other worker refresh, the parent
 follows `workflows/resume.md`, which selects the active host's follow-up,
 interrupt, and isolation capability from `providers/codex.md` or
 `providers/claude-code.md` before choosing a resume path.
+A host with no `providers/<host>.md` file has undetected CLI capabilities
+(row 5 of "Capability-driven resolution across independent flags" in
+`workflows/resume.md`). Do not probe for the missing file. Native read-only council seats still run
+normally.
 
 ## Question loop
 

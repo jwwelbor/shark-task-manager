@@ -18,8 +18,8 @@ than one worker is dispatched concurrently for related work.
    (`pull-by-role.md`'s sanctioned path).
 2. Run the ordinary Rider dispatch loop against that one key: claim,
    hand off the returned prompt to exactly one worker, apply the
-   configured outcome, release. `skills/shark-rider/verbs/run.md` owns
-   this loop's mechanics; do not restate them here.
+   configured outcome, release. `/shark-rider run` owns this loop's
+   mechanics; do not restate them here.
 3. If that loop instead returns a fork response, the fork is not a
    Direct dispatch — it is a selection among several independently
    dispatchable children. Re-classify each chosen candidate through

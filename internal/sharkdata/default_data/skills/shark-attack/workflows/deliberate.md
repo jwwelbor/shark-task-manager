@@ -13,6 +13,10 @@ an outcome that meets `context/client-escalation.md` goes to the client.
 The session that runs this file is the **coordinator**. It owns every Shark
 mutation and every file written here. A seat only reads and advises.
 
+A `skills/<name>/<subpath>` citation in a bundled doc names Shark content, not
+a file in your project: read it with `shark skill get <name> <subpath>`.
+`shark-rider` is the exception: it is installed in the host, not bundled.
+
 ## 1. Look for an earlier ruling
 
 Read `docs/product/direction.md`.
@@ -158,6 +162,10 @@ answer, and don't tell it what the others think.
   the missing seat. Don't replace it silently.
 - If a seat doesn't return, ping it once, then replace it once. If it is still
   missing, go on and name the gap in the ruling.
+- Before you launch, warn if `docs/council/roster.yaml`, or a roster under
+  `shark-data/`, lacks `product-manager`, `cx-designer`, `architect` or
+  `tech-director`. It is stale; name the file and the missing seat in your
+  report. The table in `context/council-seats.md` still decides who sits.
 - If the host can't launch subagents, take the seats one at a time yourself
   and say in the ruling that they weren't independent.
 
@@ -232,10 +240,13 @@ builder needs must be in place before that.
 
 1. Update Shark to match the ruling, and nothing beyond it:
    - work to create, defer, park or cancel;
-   - priority, order and dependencies, by running `workflows/align-plan.md`
-     until `shark plan` offers what the ruling puts first;
    - sprint membership, and starting or closing a sprint under
-     "Sprint authority" in `council.md`.
+     "Sprint authority" in `council.md`;
+   - priority, order and dependencies, by running `workflows/align-plan.md`
+     until the view that matches the ruling offers what the ruling puts first
+     (bare `shark plan` ranks epics only). An item left out only because
+     `<council-Q>` still blocks it counts as aligned: don't wait for it here,
+     and read that view again after step 3.
 2. Add a decision note with the ruling ID to each affected entity, and link
    the record to it. The note is what reaches a builder on an older branch.
 
@@ -287,10 +298,10 @@ ordinary keyed Rider and sprint loops.
 ## 9. Report
 
 Tell the client in a few lines: the ruling and its ID, why, any dissent that
-matters, what changed in Shark, what `shark plan` offers now, and what is waiting for them. Don't ask them
+matters, what changed in Shark, what the matching Shark view offers now, and what is waiting for them. Don't ask them
 to confirm a ruling the council was entitled to make.
 
 ## Result
 
-One Question, one record, one line in `direction.md`, and a `shark plan` that
+One Question, one record, one line in `direction.md`, and a Shark plan view that
 agrees with them. The next session finds the ruling without being told.

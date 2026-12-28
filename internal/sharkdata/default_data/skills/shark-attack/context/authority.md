@@ -99,7 +99,7 @@ unassigned or ad hoc identity:
 | `requirements` | Business Analyst |
 | `architecture` | Architect |
 | `quality` | Quality Analyst |
-| `process` | Scrum Master |
+| `process` | Technical Director |
 
 A project roster may substitute its own member for a standing role's
 built-in persona, but every category still resolves to exactly one role —

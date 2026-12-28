@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -239,8 +240,11 @@ func (s *SprintService) executeCloseCarryoverTx(ctx context.Context, sprintKey s
 	}
 	defer func() { _ = tx.Rollback() }() // intentional: no-op after Commit; rolls back on any error path
 	review, reviewErr := s.repo.GetLatestGoalReviewTx(ctx, tx, sprintEntity.ID)
+	if repoerr.IsNotFound(reviewErr) {
+		return nil, fmt.Errorf("cannot close sprint %s: accepted sprint goal review is required", sprintKey)
+	}
 	if reviewErr != nil {
-		return nil, fmt.Errorf("cannot close sprint %s: accepted sprint goal review is required: %w", sprintKey, reviewErr)
+		return nil, fmt.Errorf("cannot close sprint %s: failed to read sprint goal review: %w", sprintKey, reviewErr)
 	}
 	if review.Outcome != models.SprintGoalReviewAccepted {
 		return nil, fmt.Errorf("cannot close sprint %s: latest sprint goal review is %q, must be accepted", sprintKey, review.Outcome)

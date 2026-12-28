@@ -206,3 +206,23 @@ func assertHoldHandoffPointers(t *testing.T, root, resume string) {
 		})
 	}
 }
+
+// Several sprints can be active, so a client hold on one sprint's last item
+// must not stall the council, and the way past it keeps the sprint authority.
+func TestCouncil_HeldSprintWorkDoesNotStallTheNextSprint(t *testing.T) {
+	authority := flat(section(t, readCouncilFile(t, "workflows", "council.md"), "## Sprint authority"))
+	assertContainsAll(t, authority, "held sprint work", []string{
+		"Several sprints can be active at once",
+		"Each still needs the ruling described above",
+		"If the sprint goal isn't met without the held item, reject the review and leave the sprint open",
+		"`--carryover=next` moves unfinished items to a `planning` sprint, never to one already active",
+		"`/shark-rider run <key>`",
+		"An item can be assigned to only one sprint at a time",
+		"`shark plan <S###> --json`",
+		"`shark sprint add` rejects idea keys",
+		"`shark idea convert task <idea-key> --epic=<E##> --feature=<E##-F##>`",
+	})
+
+	hold := flat(section(t, readCouncilFile(t, "context", "client-escalation.md"), "### Hold for the client"))
+	assert.Contains(t, hold, "`workflows/council.md` \"Sprint authority\"")
+}

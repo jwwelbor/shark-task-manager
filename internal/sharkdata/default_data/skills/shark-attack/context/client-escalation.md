@@ -74,6 +74,8 @@ work. If nothing is waiting on the answer, leave out `--blocking` and the link.
 Then release the claim on each held item, with the hold handoff note defined
 in `workflows/resume.md` ("### Handoff content"). Don't keep a claim
 alive for a person. Sprint selection skips the held items and offers the next one.
+If a sprint has only held items left, see `workflows/council.md` "Sprint authority"
+for how to carry on.
 
 ### Rule provisionally
 

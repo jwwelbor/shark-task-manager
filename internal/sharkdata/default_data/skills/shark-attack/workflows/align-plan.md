@@ -9,13 +9,28 @@ ruling, and whenever the council reviews what is next, make the two agree.
 The coordinator runs this after a ruling, or when `workflows/whats-next.md`
 finds a mismatch. A seat may point out a mismatch but never changes Shark.
 
+## Match the view to the ruling
+
+Bare `shark plan` ranks epics only. It never shows a sprint, a bug, a change
+card, tech debt or a Question hold. Check each ruling on the view that can show
+it:
+
+| The ruling is about | Check it with |
+|---|---|
+| An epic | `shark plan --json` |
+| A feature or task | `shark plan <epic-key> --json`, then `shark plan <feature-key> --json` |
+| A sprint or a sprint item | `shark plan <sprint-key> --json` or `shark plan sprint --json` |
+| A bug, change card or tech debt | `shark plan bugs --json`, `shark plan change-cards --json` or `shark plan tech-debt --json` |
+| An item held on a Question | `shark question blocking-for <entity-key> --json` |
+
 ## 1. Compare
 
 Run `shark plan --json`. For the epic it offers, and for each epic a ruling
 touched, read one level down with `shark plan <epic-key> --json`. Keyed planning
 never writes: for an epic whose children are all finished it only previews the
 status change that would follow. Read
-an active sprint with `shark plan <sprint-key> --json`.
+an active sprint with `shark plan <sprint-key> --json`. Read the other views
+the table above names for each ruling in force.
 
 Compare what comes back with `docs/product/direction.md` and the roadmap:
 
@@ -64,8 +79,22 @@ for a reason no ruling covers, that is a question for
 
 ## 3. Check
 
-Run `shark plan --json` again, and the keyed reads you corrected. Repeat until
-the first choice matches the direction, or name exactly what prevents it. Add
+Run the matching view again for each ruling you applied, and the keyed reads you
+corrected. Repeat until each view matches the direction, or name exactly what
+prevents it.
+
+An item that a view leaves out only because an open blocking Question holds it
+is aligned when `shark question blocking-for <entity-key> --json` lists that
+Question and the item's stored order is right. Don't wait for a held item to
+appear.
+
+A ruling to hold or defer an item is met only by something that outlasts the
+answer: a park or deferral made as section 2 describes, or an open blocking
+Question other than the ruling's own, such as `<client-Q>`. The ruling's own Question is not
+such a hold, because it ends when the answer is recorded. Read any view it
+held an item out of again after that.
+
+Add
 one decision note per changed entity: the ruling ID, the old value and the new
 one.
 
@@ -73,5 +102,5 @@ If a correction is refused, report the refusal. Don't force it.
 
 ## Result
 
-A builder who runs `shark plan` gets the work the direction puts first, and
+A builder who reads the matching view gets the work the direction puts first, and
 every change to the order traces to a ruling.

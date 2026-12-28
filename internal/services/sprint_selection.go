@@ -159,8 +159,8 @@ func (s *SprintService) SelectActiveSprint(ctx context.Context, input SprintSele
 
 // selectExecutionSprintCandidates preserves the legacy sprint-next selection
 // domain: all execution-phase sprints contribute candidates before the shared
-// four-tier order is applied. The plan root intentionally remains singular via
-// SelectActiveSprint because Shark normally permits one active sprint.
+// four-tier order is applied. The plan root intentionally remains singular:
+// SelectActiveSprint uses only the first execution-phase sprint.
 func (s *SprintService) selectExecutionSprintCandidates(ctx context.Context, input SprintSelectionInput) (*SprintSelection, error) {
 	sprints, err := s.executionSprints(ctx)
 	if err != nil {

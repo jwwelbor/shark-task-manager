@@ -108,12 +108,12 @@ context, and claim procedures for those operations.
 ## Sprint ceremonies
 
 Sprint planning and retro are council ceremonies. During planning, the
-product-manager chairs; the scrum-master supplies capacity, velocity,
-readiness, and planning evidence; the business-analyst confirms
-acceptance-criteria readiness. Fill the sprint from the standing direction,
+product-manager chairs and supplies capacity, velocity, readiness, and
+planning evidence; the business-analyst confirms acceptance-criteria
+readiness. Fill the sprint from the standing direction,
 and record the scope as one ruling.
 
-After a sprint closes, the scrum-master chairs retro using the existing retro
+After a sprint closes, the tech-director chairs retro using the existing retro
 report. Record only a bounded entry in `docs/council/decisions/`: report pointer,
 adopted process decisions, and follow-up owners. Do not copy the report, rendered prompts,
 credentials, tokens, or unrestricted transcripts into the record.
@@ -156,6 +156,29 @@ shark sprint close <S###> [--carryover=next|backlog] --json
 
 All five `goal-review` flags are required, and `close` is refused unless the
 latest goal review is accepted.
+
+### Held work in an active sprint
+
+Several sprints can be active at once, so a client hold on the last item of one
+sprint doesn't block the next. The options are below. Each still needs the
+ruling described above for any sprint it starts, adds to or closes.
+
+- Start the next sprint and add unheld items to it. The held item stays where
+  it is.
+- Close the sprint that holds the item. The goal review still applies. If the
+  sprint goal isn't met without the held item, reject the review and leave the
+  sprint open. `--carryover=next` moves unfinished items to a `planning` sprint,
+  never to one already active; it creates one if none exists.
+  `--carryover=backlog` takes them out of the sprint.
+- Run unheld work outside any sprint with `/shark-rider run <key>`.
+
+An item can be assigned to only one sprint at a time. With several sprints
+active, `shark sprint next` without a key draws from all of them, so name the
+sprint you mean: `shark plan <S###> --json`.
+
+`shark sprint add` rejects idea keys. Convert the idea first, then add the new
+key. A task can be added directly:
+`shark idea convert task <idea-key> --epic=<E##> --feature=<E##-F##>`.
 
 ## Result
 

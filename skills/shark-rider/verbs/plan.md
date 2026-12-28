@@ -66,9 +66,11 @@ an agent team.
 - `parallel_execution=available` proves only that workflow state and stored
   dependencies allow concurrent dispatch. It does not prove product integration
   safety.
-- Preserve each returned dispatch prompt exactly. If the operator later approves
-  execution, the selected runner must obtain or use that exact Shark response;
-  Rider must not rewrite or merge worker prompts.
+- Preserve each returned dispatch prompt exactly. A plan prompt is a preview:
+  `shark plan` never writes an automatic status change. If the operator later
+  approves execution, the selected runner obtains its dispatch with
+  `shark next <entity-key> --json`; Rider must not rewrite or merge worker
+  prompts.
 - A producer-to-consumer dependency always chooses sequential execution.
 - Missing integration evidence chooses sequential execution with an evidence
   gap, never independent parallel agents.

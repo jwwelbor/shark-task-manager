@@ -151,6 +151,8 @@ func detectEntityType(key string) (models.EntityType, error) {
 		return models.EntityTypeTechDebt, nil
 	case keys.IsQuestionKey(upper):
 		return models.EntityTypeQuestion, nil
+	case keys.IsIdeaKey(upper):
+		return models.EntityTypeIdea, nil
 	}
 	return "", fmt.Errorf("unrecognized entity key format: %q", key)
 }
@@ -172,6 +174,8 @@ func (s *ViewerService) resolveEntityID(ctx context.Context, entityType models.E
 		return s.resolveTechDebtID(ctx, key)
 	case models.EntityTypeQuestion:
 		return s.resolveQuestionID(ctx, key)
+	case models.EntityTypeIdea:
+		return s.resolveIdeaID(ctx, key)
 	default:
 		return 0, fmt.Errorf("unsupported entity type for history lookup: %q", entityType)
 	}
@@ -263,6 +267,20 @@ func (s *ViewerService) resolveQuestionID(ctx context.Context, key string) (int6
 		return 0, fmt.Errorf("question not found: %q", key)
 	}
 	return q.ID, nil
+}
+
+func (s *ViewerService) resolveIdeaID(ctx context.Context, key string) (int64, error) {
+	if s.ideaRepo == nil {
+		return 0, fmt.Errorf("idea history lookup not available")
+	}
+	idea, err := s.ideaRepo.GetByKey(ctx, key)
+	if err != nil {
+		return 0, fmt.Errorf("failed to look up idea %q: %w", key, err)
+	}
+	if idea == nil {
+		return 0, fmt.Errorf("idea not found: %q", key)
+	}
+	return idea.ID, nil
 }
 
 // File reads an entity's markdown file, guarding against path traversal with

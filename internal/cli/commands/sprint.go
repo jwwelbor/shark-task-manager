@@ -98,13 +98,13 @@ Examples:
 	RunE: runSprintDelete,
 }
 
-// sprintStartCmd starts a sprint (transitions to in_progress).
+// sprintStartCmd starts a sprint (transitions to active).
 var sprintStartCmd = &cobra.Command{
 	Use:   "start <key>",
 	Short: "Start a sprint",
-	Long: `Transition a sprint to in_progress status.
+	Long: `Transition a sprint to active status.
 
-Only one sprint can be in_progress at a time.
+Several sprints can be active at the same time.
 
 Examples:
   shark sprint start S001

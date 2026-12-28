@@ -199,7 +199,8 @@ func splitCommandAndFlags(tokens []string) ([]string, []string, error) {
 			flags = append(flags, parsed...)
 			continue
 		}
-		if inPath && wordTokenRe.MatchString(tok) && !isPlaceholderArg(tok) {
+		isPlanRoot := len(path) == 1 && path[0] == "plan" && isPlanRootWord(tok)
+		if inPath && !isPlanRoot && wordTokenRe.MatchString(tok) && !isPlaceholderArg(tok) {
 			path = append(path, tok)
 			continue
 		}
@@ -222,6 +223,13 @@ func extractFlagsFromToken(tok string) ([]string, error) {
 		return []string{m[1]}, nil
 	}
 	return nil, fmt.Errorf("unrecognized flag token %q", tok)
+}
+
+// isPlanRootWord accepts the root arguments `shark plan` takes, which are not
+// subcommands. A misspelled one stays in the path and fails the lookup.
+func isPlanRootWord(tok string) bool {
+	_, standalone := parseStandaloneCollection(tok)
+	return standalone || tok == "sprint"
 }
 
 func isPlaceholderArg(tok string) bool {
