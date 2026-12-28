@@ -39,6 +39,8 @@ func validateAndNormalizeAnyKey(rawKey string) (string, error) {
 		return upper, nil
 	case keys.IsTechDebtKey(upper):
 		return upper, nil
+	case keys.IsIdeaKey(upper):
+		return upper, nil
 	case keys.NewKeyService().DetectEntityType(upper) == keys.EntityTypeQuestion:
 		return upper, nil
 	}
