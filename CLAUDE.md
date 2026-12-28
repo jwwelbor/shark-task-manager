@@ -12,7 +12,7 @@ Always answer concisely.
 
 **After ANY Go code changes, ALWAYS run before declaring work complete:**
 ```bash
-make fmt && make lint && make test
+make check-file-length BASELINE="${BASELINE:-$(git merge-base HEAD main)}" && make fmt && make vet && make lint && make test
 ```
 Fix all failures. No exceptions. See @.claude/rules/development-workflows.md for details.
 

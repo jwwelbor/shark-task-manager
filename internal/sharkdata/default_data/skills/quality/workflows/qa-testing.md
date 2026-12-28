@@ -61,7 +61,7 @@ If no test plan exists:
 
 ### Step 3: Run Automated Tests
 
-Consult the **Quality Gate** section of `docs/architecture/tech-stack.md` (only if it is missing or a placeholder, the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/coding-standards.md`, `docs/architecture/test-gate.md`, or the repository's documented build/task targets) to determine the project's format, lint, and test commands.
+Consult the **Quality Gate** section of `docs/architecture/tech-stack.md` — reconciled with the project's agent instructions (`CLAUDE.md`, `AGENTS.md`), `docs/architecture/coding-standards.md`, and `docs/architecture/test-gate.md` to include any additional mandatory gate commands and surface conflicts (or, when that section is missing or a placeholder, from those sources or the repository's documented build/task targets in that order) — to determine the project's stage-applicable pre-checks, format, lint, and test commands.
 
 Run the project's test suite scoped to this change. Use the appropriate runner determined above — choose by reading the project's docs, not by guessing.
 

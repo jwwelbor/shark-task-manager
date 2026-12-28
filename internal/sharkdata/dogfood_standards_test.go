@@ -40,7 +40,40 @@ func TestE31F01_TC018_TechStackDeclaresQualityGateTable(t *testing.T) {
 	for _, row := range rows {
 		commands = append(commands, row[1])
 	}
-	assert.Subset(t, commands, []string{"`make fmt`", "`make lint`", "`make test`"})
+	assert.Subset(t, commands, []string{"`make fmt`", "`make vet`", "`make lint`", "`make test`"})
+}
+
+// TestE42F01_TC007_TechStackDeclaresFileLengthPrecheck guards the relocated
+// E42-F01 baseline-relative precheck and ordering rules in Shark's local gate.
+func TestE42F01_TC007_TechStackDeclaresFileLengthPrecheck(t *testing.T) {
+	doc := readRepoDoc(t, "docs", "architecture", "tech-stack.md")
+	section, err := extractHeadingSection(doc, "Quality Gate")
+	require.NoError(t, err)
+	rows, err := findMarkdownTable(section, []string{"Step", "Command", "When"})
+	require.NoError(t, err)
+	require.NotEmpty(t, rows)
+
+	assert.Equal(t, "File length", rows[0][0])
+	assert.Contains(t, rows[0][1], "make check-file-length")
+
+	fullSuite := ""
+	for _, row := range rows {
+		if row[0] == "Full suite" {
+			fullSuite = row[1]
+		}
+	}
+	for _, cmd := range []string{"make check-file-length", "make fmt", "make vet", "make lint", "make test"} {
+		assert.Contains(t, fullSuite, cmd)
+	}
+	text := string(section)
+	for _, want := range []string{
+		"parent-supplied base commit",
+		"staged, unstaged, and untracked Go",
+		"stays the same length or shrinks passes",
+		"any review dispatch",
+	} {
+		assert.Contains(t, text, want)
+	}
 }
 
 // TestE31F01_TC018_CodingStandardsDeclareQualityLimits pins the limit values and

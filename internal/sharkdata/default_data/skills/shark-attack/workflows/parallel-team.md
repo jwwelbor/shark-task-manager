@@ -64,7 +64,11 @@ its consumer, even with isolation evidence.
 For shared-worktree ownership execution, parallel craft is allowed only with
 the recorded disjoint scopes. The coordinator brokers one mutually exclusive
 turn for commits and for the project's complete quality gate, as defined in
-the **Quality Gate** section of `docs/architecture/tech-stack.md`. Keep file-scoped staging discipline. There is no standing merge-referee
+the **Quality Gate** section of `docs/architecture/tech-stack.md` (reconciled
+with `CLAUDE.md`, `AGENTS.md`, `docs/architecture/coding-standards.md`, and
+`docs/architecture/test-gate.md`, surfacing conflicts; or, when missing or a
+placeholder, resolved from those sources or the repository's documented
+build/task targets in that order). Keep file-scoped staging discipline. There is no standing merge-referee
 role and no concurrent shared-worktree gate run.
 
 On each teammate completion, not only when a wave drains, repeat the
@@ -140,7 +144,11 @@ Start or close a sprint only as `council.md` "Sprint authority" allows.
 For `Parallel with isolation`, provision one worktree and branch per teammate.
 After a teammate reports done, the coordinator invokes one integrator to merge
 that branch into the integration branch serially, then runs the project's
-complete quality gate (the **Quality Gate** section of `docs/architecture/tech-stack.md`)
+complete quality gate (the **Quality Gate** section of `docs/architecture/tech-stack.md`,
+reconciled with `CLAUDE.md`, `AGENTS.md`, `docs/architecture/coding-standards.md`,
+and `docs/architecture/test-gate.md`, surfacing conflicts; or, when missing or a
+placeholder, resolved from those sources or the repository's documented
+build/task targets in that order)
 on the merged result. The integrator may resolve only
 mechanical conflicts; a judgment-bearing conflict routes to the council.
 

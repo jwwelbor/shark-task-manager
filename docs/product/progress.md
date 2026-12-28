@@ -41,7 +41,7 @@ last_refreshed: "2026-12-28"
 | Constraint | Classification | Evidence Source | Owner |
 |---|---|---|---|
 | Existing `shark-tasks.db` is single source of truth; must never be deleted | Hard | `CLAUDE.md`, `.claude/rules/database-critical.md` | Maintainer |
-| Existing `docs/architecture/` docs are stale; analysis must be verified directly from source code | Hard | User confirmation (2026-12-20) | Brownfield analysis |
+| Existing `docs/architecture/` docs are stale; analysis must be verified directly from source code (carve-out: `docs/architecture/tech-stack.md` `## Quality Gate` refreshed 2026-12-28 and test-pinned `docs/architecture/coding-standards.md` `## Quality Limits`) | Hard | User confirmation (2026-12-20) | Brownfield analysis |
 | Current Go + SQLite/Turso stack is observed baseline, not assumed permanent under `modernize` posture | Soft | `go.mod`, `verbs/brownfield-analysis.md` | Maintainer |
 
 ## Cross-epic integration map
