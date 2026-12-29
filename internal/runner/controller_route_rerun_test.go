@@ -17,20 +17,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func runGitInDir(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %v failed: %s", args, string(out))
+}
+
 func initCleanGitRepoForRerun(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	runGit := func(args ...string) {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "git %v failed: %s", args, string(out))
-	}
-	runGit("init")
-	runGit("config", "user.email", "test@example.com")
-	runGit("config", "user.name", "Test User")
+	runGitInDir(t, dir, "init")
+	runGitInDir(t, dir, "config", "user.email", "test@example.com")
+	runGitInDir(t, dir, "config", "user.name", "Test User")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644))
-	runGit("add", "README.md")
-	runGit("commit", "-m", "init")
+	runGitInDir(t, dir, "add", "README.md")
+	runGitInDir(t, dir, "commit", "-m", "init")
 	return dir
 }
 
@@ -217,19 +219,21 @@ func TestTC12b_PartwayReviewRerunBlockedByDirtyTreeOrNonReview(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runTC12bCase(t, tc.entityType, tc.status, tc.independentOf, tc.mutate)
+			runTC12bCase(t, tc.entityType, tc.status, tc.independentOf, nil, tc.mutate, false)
 		})
 	}
 }
 
-func runTC12bCase(t *testing.T, entityType, status string, independentOf []string, mutate func(*testing.T, string)) {
+func runTC12bCase(t *testing.T, entityType, status string, independentOf []string, setup, mutate func(*testing.T, string), wantRerun bool) {
 	t.Helper()
 	repoDir := initCleanGitRepoForRerun(t)
+	if setup != nil {
+		setup(t, repoDir)
+	}
 	stepRepo := newRouteMockStepRunRepo()
 	router := newTestRouteService(t, `{"routing":{"classes":{"balanced":["claude:fixture-sonnet","codex:fixture-terra"]}}}`, stepRepo)
 
-	partwayTokens := 150
-	codexCalls := 0
+	partwayTokens, codexCalls := 150, 0
 	ctrl := ctlNewRunController(t, RunControllerDeps{
 		Transitioner: onceStatefulTransitioner(status, map[string][]string{status: {"completed"}}),
 		ActionSvc:    reviewActionSvc(status, "balanced", independentOf),
@@ -250,11 +254,86 @@ func runTC12bCase(t *testing.T, entityType, status string, independentOf []strin
 	res := ctlRun(t, ctrl, "E07-F46", RunOptions{
 		EntityType: entityType, ProjectRoot: repoDir, WorkingDir: repoDir, RunID: "run-tc12b",
 	})
-
+	if wantRerun {
+		assert.Equal(t, "completed", res.Outcome)
+		assert.Equal(t, 1, codexCalls)
+		require.Len(t, stepRepo.rows, 2)
+		return
+	}
 	assert.Equal(t, "failed", res.Outcome)
 	assert.Zero(t, codexCalls, "candidate 2 must not be invoked")
 	require.Len(t, stepRepo.rows, 1)
 	assert.Equal(t, models.StepRunResultPartwayFailed, stepRepo.rows[0].Result)
+}
+
+type tc12bMutationCase struct {
+	name      string
+	setup     func(t *testing.T, repoDir string)
+	mutate    func(t *testing.T, repoDir string)
+	wantRerun bool
+}
+
+// TestTC12b_PartwayReviewRerunBlockedByIndexAndMetadataMutations covers TC-12b
+// staged-index blindness (modified and re-staged M  file) and sibling snapshot
+// blind spots (assume-unchanged flag, same-commit branch switch, untracked exec
+// bit change, untracked symlink retarget), plus unchanged pre-staged control.
+func TestTC12b_PartwayReviewRerunBlockedByIndexAndMetadataMutations(t *testing.T) {
+	for _, tc := range tc12bIndexAndMetadataCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			runTC12bCase(t, "feature", "code_review", []string{"task.development"}, tc.setup, tc.mutate, tc.wantRerun)
+		})
+	}
+}
+
+func tc12bIndexAndMetadataCases() []tc12bMutationCase {
+	stageV1 := func(t *testing.T, repoDir string) {
+		require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("staged-v1\n"), 0o644))
+		runGitInDir(t, repoDir, "add", "README.md")
+	}
+	return []tc12bMutationCase{
+		{
+			name:  "pre_staged_file_modified_and_restaged_blocks_rerun",
+			setup: stageV1,
+			mutate: func(t *testing.T, repoDir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("staged-v2\n"), 0o644))
+				runGitInDir(t, repoDir, "add", "README.md")
+			},
+		},
+		{name: "pre_staged_file_unchanged_allows_rerun", setup: stageV1, mutate: func(*testing.T, string) {}, wantRerun: true},
+		{
+			name: "hidden_index_flag_assume_unchanged_blocks_rerun",
+			mutate: func(t *testing.T, repoDir string) {
+				runGitInDir(t, repoDir, "update-index", "--assume-unchanged", "README.md")
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("hidden-edit\n"), 0o644))
+			},
+		},
+		{
+			name:   "branch_switch_same_commit_blocks_rerun",
+			mutate: func(t *testing.T, repoDir string) { runGitInDir(t, repoDir, "checkout", "-b", "other-branch") },
+		},
+		{
+			name: "untracked_file_exec_mode_change_blocks_rerun",
+			setup: func(t *testing.T, repoDir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "script.sh"), []byte("#!/bin/sh\n"), 0o644))
+			},
+			mutate: func(t *testing.T, repoDir string) {
+				require.NoError(t, os.Chmod(filepath.Join(repoDir, "script.sh"), 0o755))
+			},
+		},
+		{
+			name: "untracked_symlink_retargeted_same_content_blocks_rerun",
+			setup: func(t *testing.T, repoDir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "a.txt"), []byte("same\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "b.txt"), []byte("same\n"), 0o644))
+				require.NoError(t, os.Symlink("a.txt", filepath.Join(repoDir, "link.txt")))
+			},
+			mutate: func(t *testing.T, repoDir string) {
+				link := filepath.Join(repoDir, "link.txt")
+				require.NoError(t, os.Remove(link))
+				require.NoError(t, os.Symlink("b.txt", link))
+			},
+		},
+	}
 }
 
 // TestTC12c_PartwayReviewRerunBlockedByPersistedGateResult verifies TC-12c (AC-12, REQ-F-021, B120, IS-5):

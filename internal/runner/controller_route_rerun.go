@@ -7,12 +7,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -27,7 +30,10 @@ import (
 type rerunTreeSnapshot struct {
 	root          string
 	head          string
+	headRef       string
 	status        []byte
+	indexEntries  []byte
+	cachedDiff    []byte
 	diff          []byte
 	untracked     []string
 	untrackedHash string
@@ -78,16 +84,27 @@ func canRerunPartwayFailure(
 	return rerunTreeUnchanged(before, after)
 }
 
+func rerunHeadEqual(before, after *rerunTreeSnapshot) bool {
+	return before.root == after.root &&
+		before.head == after.head &&
+		before.headRef == after.headRef
+}
+
+func rerunUntrackedEqual(before, after *rerunTreeSnapshot) bool {
+	return slices.Equal(before.untracked, after.untracked) &&
+		before.untrackedHash == after.untrackedHash
+}
+
 func rerunTreeUnchanged(before, after *rerunTreeSnapshot) bool {
 	if before == nil || after == nil {
 		return false
 	}
-	return before.root == after.root &&
-		before.head == after.head &&
+	return rerunHeadEqual(before, after) &&
 		bytes.Equal(before.status, after.status) &&
+		bytes.Equal(before.indexEntries, after.indexEntries) &&
+		bytes.Equal(before.cachedDiff, after.cachedDiff) &&
 		bytes.Equal(before.diff, after.diff) &&
-		slices.Equal(before.untracked, after.untracked) &&
-		before.untrackedHash == after.untrackedHash
+		rerunUntrackedEqual(before, after)
 }
 
 func captureRerunTreeSnapshot(ctx context.Context, opts RunOptions) (*rerunTreeSnapshot, error) {
@@ -116,8 +133,10 @@ func captureRerunTreeSnapshot(ctx context.Context, opts RunOptions) (*rerunTreeS
 	return buildRerunSnapshot(root, projectRel, prefix, worktrees, runGit)
 }
 
+var rerunDiffArgs = []string{"diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv"}
+
 func buildRerunSnapshot(root, projectRel, prefix string, worktrees []string, runGit bugGitRunner) (*rerunTreeSnapshot, error) {
-	statusRaw, err := runGit("status", "--porcelain=v1", "-z", "--untracked-files=all")
+	statusRaw, err := runGit("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		return nil, err
 	}
@@ -130,23 +149,68 @@ func buildRerunSnapshot(root, projectRel, prefix string, worktrees []string, run
 		return nil, err
 	}
 	slices.Sort(untracked)
-	diffOut, err := runGit("diff", "--binary")
+	indexEntries, cachedDiff, diffOut, err := snapshotRerunTracked(runGit)
 	if err != nil {
 		return nil, err
 	}
-	headOut, _ := runGit("rev-parse", "HEAD") // unborn branch has no HEAD; empty string is still compared
+	head, headRef, err := snapshotRerunHead(runGit)
+	if err != nil {
+		return nil, err
+	}
 	uHash, err := hashUntrackedOutsideRunner(root, untracked)
 	if err != nil {
 		return nil, err
 	}
 	return &rerunTreeSnapshot{
 		root:          root,
-		head:          strings.TrimSpace(string(headOut)),
+		head:          head,
+		headRef:       headRef,
 		status:        filteredStatus,
+		indexEntries:  indexEntries,
+		cachedDiff:    cachedDiff,
 		diff:          diffOut,
 		untracked:     untracked,
 		untrackedHash: uHash,
 	}, nil
+}
+
+func snapshotRerunTracked(runGit bugGitRunner) (indexEntries, cachedDiff, diffOut []byte, err error) {
+	flags, err := runGit("ls-files", "-v", "-z")
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := rejectHiddenIndexFlags(flags); err != nil {
+		return nil, nil, nil, err
+	}
+	indexEntries, err = runGit("ls-files", "-s", "-z")
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cachedDiff, err = runGit(append(slices.Clone(rerunDiffArgs), "--cached")...)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	diffOut, err = runGit(rerunDiffArgs...)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return indexEntries, cachedDiff, diffOut, nil
+}
+
+func snapshotRerunHead(runGit bugGitRunner) (string, string, error) {
+	refOut, refErr := runGit("symbolic-ref", "-q", "HEAD")
+	if refErr != nil && !exitedWith(refErr, 1) {
+		return "", "", refErr
+	}
+	headRef := strings.TrimSpace(string(refOut))
+	headOut, headErr := runGit("rev-parse", "--verify", "-q", "HEAD")
+	if headErr != nil {
+		if exitedWith(headErr, 1) && headRef != "" {
+			return "", headRef, nil
+		}
+		return "", "", headErr
+	}
+	return strings.TrimSpace(string(headOut)), headRef, nil
 }
 
 func rerunCheckDir(opts RunOptions) string {
@@ -192,16 +256,47 @@ func hashUntrackedOutsideRunner(root string, names []string) (string, error) {
 	}
 	h := sha256.New()
 	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
-		if err != nil {
+		if err := hashUntrackedEntry(h, root, name); err != nil {
 			return "", err
 		}
-		_, _ = h.Write([]byte(name))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(data)
-		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func hashUntrackedEntry(h hash.Hash, root, name string) error {
+	fullPath := filepath.Join(root, filepath.FromSlash(name))
+	info, err := os.Lstat(fullPath)
+	if err != nil {
+		return err
+	}
+	writeFramedHashField(h, []byte(name))
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(fullPath)
+		if err != nil {
+			return err
+		}
+		writeFramedHashField(h, []byte("link"))
+		writeFramedHashField(h, []byte(target))
+		return nil
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("unsupported untracked file type for %q", name)
+	}
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return err
+	}
+	writeFramedHashField(h, []byte("file:"+strconv.FormatBool(info.Mode()&0o111 != 0)))
+	writeFramedHashField(h, data)
+	return nil
+}
+
+func writeFramedHashField(h hash.Hash, data []byte) {
+	var length [8]byte
+	binary.BigEndian.PutUint64(length[:], uint64(len(data)))
+	// hash.Hash.Write is documented never to return an error.
+	_, _ = h.Write(length[:])
+	_, _ = h.Write(data)
 }
 
 // hasPersistedGateResult reports whether a gate_result_v1 step already has a
