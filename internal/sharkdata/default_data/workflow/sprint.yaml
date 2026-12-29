@@ -11,8 +11,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: product-manager
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [sprint-planning]
     prompt: sprint/planning.md
     outcomes:
@@ -28,8 +27,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: developer
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [sprint-execution]
     prompt: sprint/active.md
     outcomes:
@@ -45,8 +43,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: researcher
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [sprint-analytics]
     prompt: sprint/closing.md
     outcomes:

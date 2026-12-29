@@ -39,7 +39,8 @@ Key wire fields on `response`:
 - `response.action`: `spawn_agent`, `parallel_candidates`, `pause`, `archive`, or `error`
 - `response.entity_key` / `response.entity_type` / `response.status`: concrete target entity and current status
 - `response.prompt` / `response.prompt_sha256` / `response.prompt_bytes`: exact execution payload and digest
-- `response.agent_type` / `response.provider` / `response.model` / `response.effort`: Shark routing metadata
+- `response.agent_type` / `response.provider` / `response.launcher` / `response.model` / `response.model_class` / `response.effort`: Shark routing metadata
+- `response.route` / `response.route_source` / `response.fallback_routes` / `response.route_notice`: resolved route, ordered fallback candidates, and route diagnostics
 - `response.result_contract` / `response.outcome_roles`: `gate_result_v1` vs `legacy`
 
 ## Step 2 — Execute `response.action`
@@ -52,20 +53,27 @@ Key wire fields on `response`:
 
 Inspect live host workers and `shark claims --json` before claiming, and never dispatch into an unretired lingering worker for `response.entity_key`. Choose an adapter branch:
 
-**Verification steps run on the requested provider.** For `code_review`, `qa`, `task_review`, `approval`, `feature_review` and `integration_review`, use Branch A only when this host's own subagents run `response.provider` models (Claude Code for `anthropic`). On any other host, including agy and Codex, use Branch B, so the host's model never verifies its own work in place of Claude.
+- **Branch A (Host-native subagent):** use only when `response.launcher` is the host's own CLI.
+- **Branch B (External CLI — `shark run --once`):** use for any other launcher.
+- **Verification steps:** use Branch B unless the host's own CLI is `response.launcher`.
 
-**Branch A — Host-native subagent dispatch (`Agent` tool):**
-1. Claim before spawning:
+**Branch A — Host-native subagent dispatch (only when `response.launcher` is the host's own CLI):**
+1. Claim before spawning, recording the resolved route and host session identity:
    ```bash
-   SID=$(shark claim {response.entity_key} --by "$CLAUDE_SID" --field session_id)
+   SID=$(shark claim {response.entity_key} --by "$HOST_SESSION_ID" --route "{response.route}" --field session_id)
    ```
-   (For `question`, pass `--by <current_responder>`.)
+   (For `question`, pass `--by <current_responder>` alongside `--route "{response.route}"`.)
 2. Before spawning the worker, start a parent-owned lease supervisor (`shark heartbeat {response.entity_key} --session "$SID"`) renewing at `max(TTL/3, 1s)`. Starting the supervisor before spawning the worker ensures the claim does not lapse on long runs; treat any heartbeat failure as lease loss—stop the worker immediately and do not apply the result.
 3. Spawn the host worker using an awaited foreground invocation (never a background worker without a documented retirement operation; see `context/host-adapter-contract.md`):
-   - `subagent_type`: `shark-worker-<effort>` (`low`/`medium`/`high`/`xhigh`) if defined, else `general-purpose` (never a Shark persona name).
-   - `model`: pass `response.model` when `response.provider == "anthropic"` and non-empty; never pass a non-Claude value to Claude's `Agent` tool.
+   - Host worker profile: `shark-worker-<effort>` (`low`/`medium`/`high`/`xhigh`) if defined by the host, else the host's general-purpose subagent (never a Shark persona name).
+   - `model`: pass `response.model` when non-empty and `response.launcher` matches the host's own CLI; never pass another launcher's model to the host subagent primitive.
    - Prompt: exactly `response.prompt`
    - Mode: single worker by default. Only recurse when the workflow prompt explicitly invokes a multi-agent skill or recipe.
+   - **Host-observed pre-work failure:** if the host subagent fails before doing work (for example, rejected model, auth failure, or zero-output quota exhaustion), release the claim with:
+     ```bash
+     shark release {response.entity_key} --session "$SID" --outcome route_unavailable
+     ```
+     and continue with the next entry of `response.fallback_routes`, passed via `--route <fallback-route>` (using Branch A if that entry's launcher matches the host's own CLI, or Branch B otherwise).
 4. Handle mid-run control envelopes (`context/worker-control-schema.yaml`):
    - Keep heartbeating the dispatched entity's own lease for the full consultation.
    - `kind: question`: route through `shark-attack`'s `workflows/route-question.md` and deliver the answer via `context/host-adapter-contract.md` and `workflows/resume.md`.
@@ -85,17 +93,12 @@ Inspect live host workers and `shark claims --json` before claiming, and never d
    ```bash
    shark release {response.entity_key} --session "$SID" --outcome "$OUTCOME"
    ```
-   and terminate the host worker session (`TaskStop` or host equivalent). If the worker fails or throws, still release the lease, record a blocker note if possible, and stop.
+   and terminate the host worker session using the host's worker-stop primitive. If the worker fails or throws, still release the lease, record a blocker note if possible, and stop.
 
-**Branch B — External CLI (`shark run --once`):** launches the CLI for the provider the workflow names (`anthropic` starts the Claude CLI, `openai` starts Codex) and owns the claim, heartbeat, result and release:
+**Branch B — External CLI (`shark run --once`):** use for any launcher other than the host's own CLI (including `claude`, `codex`, or `agy` when dispatched as an external worker CLI; `agy` appears here only as a dispatched worker CLI, not as a host adapter). `shark run --once` owns the claim, heartbeat, pre-work fallback across `fallback_routes`, `step_runs` provenance, result application, and release:
 ```bash
-shark run "$KEY" --once [--workdir "$WORKDIR"]
+shark run "$KEY" --once [--route "<route>"] [--workdir "$WORKDIR"]
 ```
-
-**Branch C — Codex fallback**, only when the Claude route is unavailable: follow `context/host-adapter-contract.md` "Codex fallback".
-
-On Branches B and C:
-- Record explicit route metadata (`requested_provider`, `requested_model`, `dispatched_provider`, `dispatched_model`, `fallback_used: true|false`, and fallback reason) on the note/result. Never silently substitute a route, assert cross-provider semantic equivalence, or scrape `$CODEX_HOME/sessions` JSONL logs.
 
 Return to Step 1 with `{KEY}` (for bugs, stop and report if the resulting status equals the dispatched status).
 

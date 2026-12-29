@@ -248,6 +248,28 @@ All enhanced fields are calculated based on status configuration in `.sharkconfi
 4. **Health Status**: Based on `blocks_feature` statuses and age of approval tasks
 5. **Action Items**: Tasks in statuses with `blocks_feature: true`
 
+## NextResponse Routing Fields (`shark next --json`)
+
+Keyed `shark next <KEY> --json` responses preserve `provider`, `model`, and
+`effort` and add additive `omitempty` routing metadata resolved by the shared
+`RouteService`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `provider` | string | Provider vocabulary for compatibility (`anthropic`, `openai`, `agy`) |
+| `launcher` | string | Resolved CLI launcher (`claude`, `codex`, `agy`), `omitempty` |
+| `model_class` | string | Resolved model class (`deep`, `balanced`, `fast`), omitted for direct routes |
+| `route` | string | Canonical chosen route (`<launcher>:<model>` or bare launcher for unpinned legacy steps), `omitempty` |
+| `route_source` | string | Precedence tier that selected the route (`flag`, `config_step`, `workflow_step`), `omitempty` |
+| `fallback_routes` | `[]string` | Ordered remaining candidate routes for pre-work fallback, `omitempty` |
+| `route_notice` | string | Advisory diagnostic when no candidate CLI is locally usable (`missing_cli`), `omitempty` |
+
+`shark admin routes --json` emits an array of entries with:
+`step`, `class`, `route`, `route_source`, `candidates`, `missing_cli`,
+`independent_of`, and `error` (`omitempty`).
+
+---
+
 ## Related Documentation
 
 - [Epic Commands](epic-commands.md) - Epic rollup fields

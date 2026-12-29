@@ -452,9 +452,13 @@ Spawn an agent to perform work.
 - `agent_type` - Agent to spawn (e.g., "researcher", "developer")
 - `instruction_template` - Path to template file (e.g., "task/ready_for_development.tmpl")
 
-**Recommended fields:**
-- `provider` - AI provider for dispatch (e.g., `anthropic`, `openai`). Surfaced verbatim in `shark next` output. Empty is legal — the run controller may default — but `shark admin workflow validate-actions` warns when missing on `spawn_agent` / `check_or_resume`, since downstream tooling expects it populated.
-- `model` - Model identifier (e.g., `opus`, `sonnet`, `haiku`, `codex`). Should match the provider (anthropic models for `anthropic`, codex for `openai`).
+**Recommended fields (routing):**
+- `class` - Model capability class for route-based workflows: `deep`, `balanced`, or `fast`. Mutually exclusive with `provider` and `model` — declaring `class` together with `provider` or `model` fails `shark admin workflow validate` and workflow loading. Shipped canonical workflows use `class` across all 31 pinned dispatch steps (the two `question` steps remain unpinned). Resolved via `.sharkconfig.json` `routing` or shipped defaults (`deep` → `claude:opus`, `balanced` → `claude:sonnet`, `fast` → `claude:haiku`).
+- `provider` - Legacy AI provider pin (`anthropic`, `openai`, `agy`). Still supported when `class` is omitted. `shark admin workflow validate-actions` accepts steps with `class` set and warns only when both `class` and `provider` are empty.
+- `model` - Legacy model identifier (e.g., `opus`, `sonnet`, `haiku`, `codex`) paired with `provider`. Mutually exclusive with `class`.
+- `effort` - Optional reasoning effort (`low`, `medium`, `high`, `xhigh`). Independent of `class` and passed through unchanged.
+
+`shark admin workflow show-actions` displays `Class:` when a step sets `class`, and `shark admin routes` previews the resolved route for every dispatch step.
 
 **Optional fields:**
 - `skills` - Skills/tools to load (e.g., ["test-driven-development", "implementation"])

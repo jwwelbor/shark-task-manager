@@ -26,8 +26,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: uat-agent
-    provider: anthropic
-    model: sonnet
+    class: balanced
     effort: high
     skills: [quality, uat]
     prompt: feature/approval.md
@@ -53,8 +52,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: researcher
-    provider: anthropic
-    model: haiku
+    class: fast
     effort: low
     skills: [assessment, research]
     prompt: feature/assessment.md
@@ -96,8 +94,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: tech-lead
-    provider: anthropic
-    model: sonnet
+    class: balanced
     effort: xhigh
     skills: [quality]
     prompt: feature/code_review.md
@@ -164,8 +161,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: qa
-    provider: anthropic
-    model: sonnet
+    class: balanced
     effort: high
     skills: [quality, test-driven-development]
     prompt: feature/qa.md
@@ -191,8 +187,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: researcher
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [research]
     prompt: feature/research.md
     outcomes:
@@ -214,8 +209,7 @@ steps:
     rework_limit: 3
     action: spawn_agent
     agent: architect
-    provider: anthropic
-    model: opus
+    class: deep
     effort: high
     skills: [architecture, specification-writing]
     prompt: feature/specification.md
@@ -242,8 +236,7 @@ steps:
     rework_limit: 3
     action: spawn_agent
     agent: product-manager
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [specification-writing]
     prompt: feature/task_generation.md
     outcomes:
@@ -264,8 +257,7 @@ steps:
     rework_limit: 3
     action: spawn_agent
     agent: uat-agent
-    provider: anthropic
-    model: sonnet
+    class: balanced
     effort: high
     skills: [quality, specification-writing]
     prompt: feature/task_review.md
@@ -307,8 +299,7 @@ steps:
     rework_limit: 3
     action: spawn_agent
     agent: qa
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [quality, test-driven-development]
     prompt: feature/test_planning.md
     result_contract: gate_result_v1

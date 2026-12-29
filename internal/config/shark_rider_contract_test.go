@@ -372,3 +372,37 @@ func assertContainsAll(t *testing.T, contents, description string, needles []str
 		assert.Containsf(t, contents, needle, "%s is missing %q", description, needle)
 	}
 }
+
+// TestTC25_SharkRiderHostPortableRoutingContract enforces REQ-F-027 / AC-25 / X-11:
+// Rider run procedures drop legacy "Codex fallback", manual route-metadata notes,
+// and Claude-only $CLAUDE_SID in favor of host-portable --route, fallback_routes,
+// and route_unavailable backed by step_runs.
+func TestTC25_SharkRiderHostPortableRoutingContract(t *testing.T) {
+	root := findRepoRootForAudit(t)
+	runDoc := readContractFile(t, root, "skills", "shark-rider", "verbs", "run.md")
+	contractDoc := readContractFile(t, root, "skills", "shark-rider", "context", "host-adapter-contract.md")
+
+	forbidden := []string{
+		"Codex fallback",
+		"$CLAUDE_SID",
+		"fallback_used",
+		"dispatched_provider",
+	}
+	for _, bad := range forbidden {
+		assert.NotContains(t, runDoc, bad, "verbs/run.md must drop legacy token %q", bad)
+		assert.NotContains(t, contractDoc, bad, "context/host-adapter-contract.md must drop legacy token %q", bad)
+	}
+
+	required := []string{
+		"response.launcher",
+		"--route",
+		"fallback_routes",
+		"route_unavailable",
+		"shark run",
+		"Branch A",
+		"Branch B",
+		"dispatched worker CLI",
+	}
+	assertContainsAll(t, runDoc, "verbs/run.md (TC-25)", required)
+	assertContainsAll(t, contractDoc, "context/host-adapter-contract.md (TC-25)", required)
+}

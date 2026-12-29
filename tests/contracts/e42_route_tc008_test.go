@@ -163,7 +163,7 @@ func tc008Fixture(t *testing.T, binary, provider, model string) (b119CLI, *sql.D
 	if model != "" {
 		replacement += fmt.Sprintf("\n    model: %q", model)
 	}
-	old := "    provider: anthropic\n    model: sonnet"
+	old := "    class: balanced"
 	require.Contains(t, string(data), old)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0600))
 	db, err := sql.Open("sqlite", c.dbPath)

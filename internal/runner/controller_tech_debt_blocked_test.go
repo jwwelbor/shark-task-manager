@@ -60,6 +60,13 @@ func (v embeddedStatusValidator) IsValidStatus(_ models.EntityType, status strin
 
 func embeddedActionService(workflowSvc *workflow.Service) *MockActionService {
 	return &MockActionService{
+		GetStatusActionFunc: func(_ context.Context, status string) (*config.OrchestratorAction, error) {
+			meta, ok := workflowSvc.GetWorkflow().GetStatusMetadata(status)
+			if !ok {
+				return nil, nil
+			}
+			return meta.OrchestratorAction, nil
+		},
 		GetStatusActionPopulatedFunc: func(_ context.Context, status string, _ map[string]string) (*config.PopulatedAction, error) {
 			meta, ok := workflowSvc.GetWorkflow().GetStatusMetadata(status)
 			if !ok || meta.OrchestratorAction == nil {
@@ -69,8 +76,10 @@ func embeddedActionService(workflowSvc *workflow.Service) *MockActionService {
 			return &config.PopulatedAction{
 				Action:      action.Action,
 				AgentType:   action.AgentType,
+				Class:       action.Class,
 				Provider:    action.Provider,
 				Model:       action.Model,
+				Effort:      action.Effort,
 				Instruction: action.InstructionTemplate,
 			}, nil
 		},
@@ -103,11 +112,13 @@ func newTechDebtParkingController(t *testing.T, items *fakeTransitioner, dispatc
 		embeddedStatusValidator{workflowSvc: techDebt},
 		transitioner, transitioner, &fakeLeaseReleaser{}, transitioner,
 	)
+	disp := blockingDispatcher(dispatched)
 	ctrl, err := NewRunController(RunControllerDeps{
 		Transitioner: transitioner,
 		ActionSvc:    embeddedActionService(techDebt),
 		WorkflowSvc:  workflowSvc,
-		Dispatchers:  map[string]AgentDispatcher{"anthropic": blockingDispatcher(dispatched)},
+		Router:       services.NewRouteService(nil, nil, nil),
+		Dispatchers:  map[string]AgentDispatcher{"anthropic": disp, "claude": disp},
 		GateIngest:   &GateIngestDeps{Coordinator: coordinator},
 	})
 	require.NoError(t, err)

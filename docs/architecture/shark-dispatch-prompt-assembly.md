@@ -65,13 +65,24 @@ sequenceDiagram
 ## Contract
 
 - `shark next <key> --json` returns the harness-facing wire shape:
-  `action`, `agent_type`, `provider`, `model`, and `prompt`.
+  `action`, `agent_type`, `provider`, `model`, `effort`, and `prompt`, plus
+  additive `omitempty` routing fields (`launcher`, `model_class`, `route`,
+  `route_source`, `fallback_routes`, `route_notice`).
+- Route resolution runs **before** prompt rendering through the shared
+  `RouteService` (`--route` > `routing.steps` > workflow step `class` or legacy
+  `provider`/`model`). Template vars always contain `model_class` (`""` on
+  direct routes or non-dispatch actions), alongside the `isDeep`, `isBalanced`,
+  `isFast`, and `isAgy` template helpers.
 - `prompt` is the execution payload. It must already contain the rendered
   workflow prompt, included skill content, and the Shark specialist persona.
 - `agent_type` is Shark metadata for routing, logs, and prompt provenance. It is
   not necessarily a native host subagent type.
-- The harness may choose the host execution primitive, such as a built-in
-  `general-purpose` subagent, but it must pass `response.prompt` unchanged.
+- The harness chooses host-native subagent dispatch only when
+  `response.launcher` matches the host's own CLI (claiming with
+  `--route {response.route}` and releasing pre-work failures with
+  `--outcome route_unavailable`), and delegates any other launcher (`claude`,
+  `codex`, `agy`) to `shark run --once`. In every case the harness must pass
+  `response.prompt` unchanged.
 - `shark get ... orchestrator_action` remains an inspection surface. It is not
   the dispatch prompt assembly API.
 

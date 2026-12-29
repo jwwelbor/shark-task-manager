@@ -74,11 +74,13 @@ func (tr *b110Transitioner) GetNextStatus(ctx context.Context, key string) (*ser
 func newB110Controller(t *testing.T, env *Env, tr runner.EntityTransitioner, disp *b110Dispatcher, level string) *runner.RunController {
 	t.Helper()
 	env.Dispatchers["anthropic"] = disp
+	env.Dispatchers["claude"] = disp
 	actions := env.NewActionService()
 	actions = actions.ForEntity(level)
 	ctrl, err := runner.NewRunController(runner.RunControllerDeps{
 		Transitioner: tr, Placeholders: &noopPlaceholders{}, ActionSvc: actions,
-		WorkflowSvc: env.WorkflowSvc, Dispatchers: env.Dispatchers,
+		WorkflowSvc: env.WorkflowSvc, Router: services.NewRouteService(nil, nil, nil),
+		Dispatchers: env.Dispatchers,
 	})
 	require.NoError(t, err)
 	return ctrl

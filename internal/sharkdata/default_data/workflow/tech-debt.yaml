@@ -37,8 +37,7 @@ steps:
     responsibility: agent
     action: check_or_resume
     agent: developer
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [implementation, test-driven-development]
     prompt: tech_debt/in_progress.md
     result_contract: gate_result_v1
@@ -74,8 +73,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: developer
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [implementation, test-driven-development]
     prompt: tech_debt/triaged.md
     result_contract: gate_result_v1
@@ -112,8 +110,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: researcher
-    provider: anthropic
-    model: haiku
+    class: fast
     skills: [research]
     prompt: tech_debt/research.md
     outcomes:

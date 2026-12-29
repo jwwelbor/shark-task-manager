@@ -349,6 +349,23 @@ shark view e10
 
 ---
 
+## Dispatch Routing Flags
+
+The dispatch and lease commands (`shark next`, `shark run`, `shark claim`, and
+`shark release`) support model-class and explicit-route selection through the
+shared route resolver (see [Model Routing](configuration.md#model-routing)):
+
+| Command | Flag | Description |
+|---------|------|-------------|
+| `shark next <KEY>` | `--route <class\|route>` | Override route for this dispatch preview (`deep`, `balanced`, `fast`, or `<launcher>:<model>` such as `claude:sonnet`, `codex:gpt-5.3-codex`, `agy:gemini-4-neon`). |
+| `shark run <KEY>` | `--route <class\|route>` | Override route for the next worker step only (not forwarded to later stages or cascade children). |
+| `shark claim <KEY>` | `--route <class\|route>` | Record a host-dispatched worker run in `step_runs` (`recorded_by = "claim"`). Separate from `--harness-model`. |
+| `shark release <KEY>` | `--outcome route_unavailable` | Close open claim-recorded `step_runs` rows for `--session` as `prework_failed` so the host can retry the next fallback route. Any other outcome closes them as `succeeded`. |
+
+**Precedence:** `--route` > `routing.steps["<entity>.<step>"]` > workflow step (`class` or legacy `provider`/`model`). Use `shark admin routes` to inspect resolved routes across all loaded workflows.
+
+---
+
 ## Global Flags
 
 All core commands support the following global flags:
