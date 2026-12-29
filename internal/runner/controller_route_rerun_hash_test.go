@@ -5,14 +5,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/steprun"
 	"github.com/jwwelbor/shark-task-manager/internal/routing"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -144,4 +150,130 @@ func runGateIngestFailureClassCase(t *testing.T, withCoord bool, stdout, wantErr
 	require.Len(t, repo.rows, 1)
 	assert.Equal(t, models.StepRunResultPartwayFailed, repo.rows[0].Result)
 	assert.Equal(t, string(wantClass), repo.rows[0].FailureClass)
+}
+
+type routedQuestionFailureCase struct {
+	name             string
+	stdout           string
+	persistErr       error
+	refreshErr       error
+	wantClass        routing.FailureClass
+	wantPersistCalls int
+}
+
+// TestTCSR_RoutedQuestionFailureClassAndNoFallback verifies R4 angle E:
+// a routed Question stage distinguishes malformed QUESTION_RESPONSE_JSON
+// (persisted FailureInvalidOutput) from valid output whose response write or
+// post-write refresh fails (persisted FailureUnrecognized), with zero fallback
+// dispatches to candidate 2 in every case.
+func TestTCSR_RoutedQuestionFailureClassAndNoFallback(t *testing.T) {
+	cases := []routedQuestionFailureCase{
+		{
+			name:             "malformed_question_response_json",
+			stdout:           "QUESTION_RESPONSE_JSON: {not-json",
+			wantClass:        routing.FailureInvalidOutput,
+			wantPersistCalls: 0,
+		},
+		{
+			name:             "valid_output_response_write_fails",
+			stdout:           b106ValidQuestionWorkerReply,
+			persistErr:       errors.New("sqlite write locked"),
+			wantClass:        routing.FailureUnrecognized,
+			wantPersistCalls: 1,
+		},
+		{
+			name:             "valid_output_refresh_fails",
+			stdout:           b106ValidQuestionWorkerReply,
+			refreshErr:       errors.New("db refresh failed"),
+			wantClass:        routing.FailureUnrecognized,
+			wantPersistCalls: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runRoutedQuestionFailureClassCase(t, tc)
+		})
+	}
+}
+
+func runRoutedQuestionFailureClassCase(t *testing.T, tc routedQuestionFailureCase) {
+	t.Helper()
+	sqlDB, err := db.InitDB(filepath.Join(t.TempDir(), "question.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	stepRepo := steprun.NewRepository(dbconn.NewDB(sqlDB))
+
+	claudeCalls, codexCalls, persistCalls := 0, 0, 0
+	ctrl := newRoutedQuestionFailureController(t, tc, stepRepo, &claudeCalls, &codexCalls, &persistCalls)
+
+	res := ctlRun(t, ctrl, "Q001", RunOptions{EntityType: "question", SessionID: "session-alice", RunID: "run-q-r4"})
+	assert.Equal(t, "failed", res.Outcome)
+	assert.Equal(t, 1, claudeCalls)
+	assert.Zero(t, codexCalls, "admitted Question handoff failure must never fall back to candidate 2")
+	assert.Equal(t, tc.wantPersistCalls, persistCalls)
+
+	var count int
+	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM step_runs`).Scan(&count))
+	require.Equal(t, 1, count)
+	row, err := stepRepo.GetByID(context.Background(), 1)
+	require.NoError(t, err)
+	assert.Equal(t, models.EntityTypeQuestion, row.EntityType)
+	assert.Equal(t, "Q001", row.EntityKey)
+	assert.Equal(t, "open", row.Step)
+	assert.Equal(t, models.StepRunResultPartwayFailed, row.Result)
+	assert.Equal(t, string(tc.wantClass), row.FailureClass)
+	assert.NotNil(t, row.EndedAt)
+}
+
+func newRoutedQuestionFailureController(
+	t *testing.T,
+	tc routedQuestionFailureCase,
+	stepRepo services.StepRunRepository,
+	claudeCalls, codexCalls, persistCalls *int,
+) *RunController {
+	t.Helper()
+	reads := 0
+	tr := &MockTransitioner{GetNextStatusFunc: func(_ context.Context, key string) (*services.NextStatusInfo, error) {
+		reads++
+		if reads > 1 && tc.refreshErr != nil {
+			return nil, tc.refreshErr
+		}
+		info := ctlNextInfo("open", "answering")
+		info.EntityKey = key
+		return info, nil
+	}}
+	return ctlNewRunController(t, RunControllerDeps{
+		Transitioner: tr,
+		Placeholders: &MockPlaceholderGen{GenerateFunc: func(context.Context, string) (map[string]string, error) {
+			return map[string]string{"current_responder": "alice"}, nil
+		}},
+		ActionSvc:   questionClassActionSvc("balanced"),
+		WorkflowSvc: defaultWorkflowSvc(),
+		Dispatchers: map[string]AgentDispatcher{
+			"claude": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
+				*claudeCalls++
+				return &DispatchResult{ExitCode: 0, Stdout: tc.stdout}, nil
+			}},
+			"codex": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
+				*codexCalls++
+				return &DispatchResult{ExitCode: 0, Stdout: b106ValidQuestionWorkerReply}, nil
+			}},
+		},
+		QuestionResponses: QuestionResponsePersisterFunc(func(context.Context, QuestionResponseHandoff) error {
+			*persistCalls++
+			return tc.persistErr
+		}),
+		Router: newTestRouteService(t, `{"routing":{"classes":{"balanced":["claude:m1","codex:m2"]}}}`, stepRepo),
+	})
+}
+
+func questionClassActionSvc(class string) *MockActionService {
+	return &MockActionService{
+		GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
+			return &config.OrchestratorAction{Action: config.ActionSpawnAgent, AgentType: "responder", Class: class}, nil
+		},
+		GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
+			return &config.PopulatedAction{Action: config.ActionSpawnAgent, AgentType: "responder", Class: class}, nil
+		},
+	}
 }
