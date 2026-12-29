@@ -138,11 +138,16 @@ func buildClaudeArgs(input DispatchInput) []string {
 
 func captureClaude(cmd *exec.Cmd, command string, input DispatchInput) (*DispatchResult, error) {
 	result, err := execAndCapture(cmd, command)
-	if err != nil || claudeOutputFormat(input) == "text" {
+	if claudeOutputFormat(input) == "text" {
+		return result, err
+	}
+	if err != nil {
+		applyClaudeFailureMeta(result)
 		return result, err
 	}
 	reply, meta, err := decodeClaudeEnvelope(result.Stdout)
 	if err != nil {
+		applyClaudeFailureMeta(result)
 		return result, err
 	}
 	result.WorkerReply = &reply
@@ -153,6 +158,15 @@ func captureClaude(cmd *exec.Cmd, command string, input DispatchInput) (*Dispatc
 		result.ReportedModel = input.Model
 	}
 	return result, nil
+}
+
+func applyClaudeFailureMeta(result *DispatchResult) {
+	if result == nil {
+		return
+	}
+	if model := extractClaudeFailureReportedModel(result.Stdout); model != "" {
+		result.ReportedModel = model
+	}
 }
 
 // claudeOutputFormat is the single transport selector used both to construct

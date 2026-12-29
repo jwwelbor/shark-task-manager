@@ -87,7 +87,7 @@ func TestTC06a_ClassifyCodex_PreWorkAndPartway(t *testing.T) {
 		failedExecCase("auth required", 1, "", auth, routing.FailureAuthRequired, testIntPtr(0), true),
 		failedExecCase("quota after stdout emitted is partway", 1, "partial work output", quota, routing.FailureQuotaExhausted, nil, false),
 		failedExecCase("midturn tool activity then quota with empty stdout is partway", 1, "", quotaMidturn, routing.FailureQuotaExhausted, nil, false),
-		failedExecCase("diff transcript then quota with empty stdout is partway", 1, "", midturnUnrec+"\nERROR: quota exceeded\n", routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("diff transcript then quota with empty stdout is partway", 1, "", midturnUnrec+"\nERROR: You've hit your usage limit.\n", routing.FailureQuotaExhausted, nil, false),
 		failedExecCase("non-startup preamble then auth error with empty stdout is partway", 1, "", "ran tool step\nError: Not logged in. Run `codex login`.\n", routing.FailureAuthRequired, nil, false),
 		{name: "success returns none", res: &DispatchResult{ExitCode: 0}, wantClass: routing.FailureNone},
 	})
@@ -202,4 +202,64 @@ func TestTC13_Classifiers_ContextAndSignalKillsNeverPreWork(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestTC13_ClassifyClaude_DuplicateJSONKeysFailClosed(t *testing.T) {
+	runClassifierCases(t, ClassifyClaude, []failureCase{
+		failedExecCase("duplicate usage output_tokens positive then zero", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42,"output_tokens":0}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("duplicate usage output_tokens zero then positive", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":0,"output_tokens":42}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("case-folded duplicate usage output_tokens", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42,"OUTPUT_TOKENS":0}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("duplicate top-level usage object", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42},"usage":{"output_tokens":0}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("duplicate modelUsage outputTokens positive then zero", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":0},"modelUsage":{"claude-sonnet-4-6":{"outputTokens":42,"outputTokens":0}}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("duplicate modelUsage outputTokens zero then positive", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":0},"modelUsage":{"claude-sonnet-4-6":{"outputTokens":0,"outputTokens":42}}}`,
+			"", routing.FailureUnrecognized, nil, false),
+	})
+}
+
+func TestTC13_ClassifyAgy_DuplicateJSONKeysFailClosed(t *testing.T) {
+	runClassifierCases(t, ClassifyAgy, []failureCase{
+		failedExecCase("duplicate usage output_tokens positive then zero", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":0,"usage":{"output_tokens":42,"output_tokens":0}}`,
+			"", routing.FailureInvalidOutput, nil, false),
+		failedExecCase("duplicate usage output_tokens zero then positive", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":0,"usage":{"output_tokens":0,"output_tokens":42}}`,
+			"", routing.FailureInvalidOutput, nil, false),
+		failedExecCase("duplicate num_turns positive then zero", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":1,"num_turns":0,"usage":{"output_tokens":0}}`,
+			"", routing.FailureInvalidOutput, nil, false),
+	})
+}
+
+func TestTC13_Classifiers_DiskQuotaNotMisclassifiedAsProviderQuota(t *testing.T) {
+	agyDiskJSON := `{"status":"ERROR","response":"","error":"write /tmp/cache: disk quota exceeded","num_turns":0,"usage":{"output_tokens":0}}`
+	agyDiskStderr := "error: write /tmp/cache: disk quota exceeded\n"
+	claudeDiskJSON := `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"write /tmp/cache: disk quota exceeded","usage":{"output_tokens":0},"modelUsage":{}}`
+	codexDiskStderr := "OpenAI Codex v0.178.0\n--------\nworkdir: /workspace\n--------\nuser\nhi\nERROR: write /tmp/cache: disk quota exceeded\n"
+
+	runClassifierCases(t, ClassifyAgy, []failureCase{
+		failedExecCase("agy exit 3 json disk quota exceeded is unrecognized", 3, agyDiskJSON, "", routing.FailureUnrecognized, testIntPtr(0), false),
+		failedExecCase("agy exit 1 json disk quota exceeded is unrecognized", 1, agyDiskJSON, "", routing.FailureUnrecognized, testIntPtr(0), false),
+		failedExecCase("agy stderr disk quota exceeded is unrecognized", 1, "", agyDiskStderr, routing.FailureUnrecognized, nil, false),
+		failedExecCase("agy provider third-party quota matches", 3, `{"status":"ERROR","response":"","error":"third-party quota limit reached","num_turns":0,"usage":{"output_tokens":0}}`, "", routing.FailureQuotaExhausted, testIntPtr(0), true),
+		failedExecCase("agy provider quota reached matches", 3, `{"status":"ERROR","response":"","error":"quota reached for this model","num_turns":0,"usage":{"output_tokens":0}}`, "", routing.FailureQuotaExhausted, testIntPtr(0), true),
+		failedExecCase("agy provider api quota matches", 3, `{"status":"ERROR","response":"","error":"api quota exhausted","num_turns":0,"usage":{"output_tokens":0}}`, "", routing.FailureQuotaExhausted, testIntPtr(0), true),
+		failedExecCase("agy provider account quota matches", 3, `{"status":"ERROR","response":"","error":"account quota exhausted","num_turns":0,"usage":{"output_tokens":0}}`, "", routing.FailureQuotaExhausted, testIntPtr(0), true),
+	})
+	runClassifierCases(t, ClassifyClaude, []failureCase{
+		failedExecCase("claude json disk quota exceeded is unrecognized", 1, claudeDiskJSON, "", routing.FailureUnrecognized, testIntPtr(0), false),
+	})
+	runClassifierCases(t, ClassifyCodex, []failureCase{
+		failedExecCase("codex stderr disk quota exceeded is unrecognized", 1, "", codexDiskStderr, routing.FailureUnrecognized, nil, false),
+	})
 }

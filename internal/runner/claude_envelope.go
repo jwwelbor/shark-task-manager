@@ -41,12 +41,13 @@ type claudeErrorEnvelope struct {
 	APIError       string
 	APIErrorType   string
 	APIErrorStatus *int
+	ReportedModel  string
 	OutputTokens   *int
 }
 
 func decodeClaudeEnvelope(raw string) (string, claudeEnvelopeMeta, error) {
 	invalid := &InvalidProviderEnvelopeError{}
-	if !utf8.ValidString(raw) {
+	if !utf8.ValidString(raw) || validateUniqueJSONKeys(raw) != nil {
 		return "", claudeEnvelopeMeta{}, invalid
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -95,15 +96,11 @@ func readClaudeFields(dec *json.Decoder, fields map[string]json.RawMessage) erro
 
 func storeClaudeField(fields map[string]json.RawMessage, key string, value json.RawMessage) error {
 	switch key {
-	case "type", "subtype", "is_error", "result":
+	case "type", "subtype", "is_error", "result", "usage", "modelUsage", "model":
 		if _, exists := fields[key]; exists {
 			return &InvalidProviderEnvelopeError{}
 		}
 		fields[key] = value
-	case "usage", "modelUsage":
-		if _, exists := fields[key]; !exists {
-			fields[key] = value
-		}
 	}
 	return nil
 }
@@ -134,7 +131,7 @@ func decodeClaudeValues(fields map[string]json.RawMessage, typ, subtype *string,
 
 func extractClaudeMeta(fields map[string]json.RawMessage) claudeEnvelopeMeta {
 	return claudeEnvelopeMeta{
-		reportedModel: extractClaudeReportedModel(fields["modelUsage"]),
+		reportedModel: extractClaudeReportedModel(fields["modelUsage"], fields["model"]),
 		outputTokens:  extractClaudeOutputTokens(fields["usage"]),
 	}
 }
@@ -151,16 +148,22 @@ func extractClaudeOutputTokens(raw json.RawMessage) *int {
 }
 
 // extractClaudeReportedModel implements TD-07: selects the modelUsage entry
-// with the strictly highest outputTokens count, returning "" on a tie or when
-// absent so the caller falls back to the requested model.
-func extractClaudeReportedModel(raw json.RawMessage) string {
-	if len(raw) == 0 || string(raw) == "null" {
-		return ""
-	}
+// with the strictly highest outputTokens count, falling back to top-level
+// model only when modelUsage has no valid entries, and returning "" on a tie
+// or when absent so the caller falls back to the requested model.
+func extractClaudeReportedModel(rawModelUsage, rawModel json.RawMessage) string {
 	var usage map[string]claudeModelUsageEntry
-	if json.Unmarshal(raw, &usage) != nil {
-		return ""
+	if len(rawModelUsage) > 0 && string(rawModelUsage) != "null" {
+		_ = json.Unmarshal(rawModelUsage, &usage) // non-object legacy test payloads stay empty
 	}
+	var topModel string
+	if len(rawModel) > 0 && string(rawModel) != "null" {
+		_ = json.Unmarshal(rawModel, &topModel) // non-string model values stay empty
+	}
+	return resolveClaudeReportedModel(usage, topModel)
+}
+
+func resolveClaudeReportedModel(usage map[string]claudeModelUsageEntry, topModel string) string {
 	bestModel, bestTokens, tied := "", -1, false
 	for model, entry := range usage {
 		name, tokens, ok := validModelUsageTokens(model, entry)
@@ -176,7 +179,10 @@ func extractClaudeReportedModel(raw json.RawMessage) string {
 	if tied {
 		return ""
 	}
-	return bestModel
+	if bestModel != "" {
+		return bestModel
+	}
+	return strings.TrimSpace(topModel)
 }
 
 func validModelUsageTokens(model string, entry claudeModelUsageEntry) (string, int, bool) {
@@ -195,25 +201,12 @@ func nonNegIntPtr(p *int) *int {
 	return &v
 }
 
-// parseClaudeErrorEnvelope performs a lenient, read-only parse of a Claude
-// error envelope for ClassifyClaude. It never relaxes decodeClaudeEnvelope.
+// parseClaudeErrorEnvelope performs a read-only parse of a Claude error
+// envelope for ClassifyClaude. It rejects duplicate JSON keys at every nesting
+// level so trailing fields cannot mask positive work or alter attribution.
 func parseClaudeErrorEnvelope(raw string) (claudeErrorEnvelope, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(trimmed, "{") || !utf8.ValidString(trimmed) {
-		return claudeErrorEnvelope{}, false
-	}
-	var body struct {
-		Type           string                           `json:"type"`
-		Subtype        string                           `json:"subtype"`
-		IsError        bool                             `json:"is_error"`
-		Result         string                           `json:"result"`
-		APIError       string                           `json:"api_error"`
-		APIErrorType   string                           `json:"api_error_type"`
-		APIErrorStatus *int                             `json:"api_error_status"`
-		Usage          *claudeUsageBlock                `json:"usage"`
-		ModelUsage     map[string]claudeModelUsageEntry `json:"modelUsage"`
-	}
-	if json.Unmarshal([]byte(trimmed), &body) != nil || body.Type != "result" {
+	body, ok := parseClaudeResultEnvelopeBody(raw)
+	if !ok {
 		return claudeErrorEnvelope{}, false
 	}
 	if !body.IsError && !strings.HasPrefix(body.Subtype, "error") {
@@ -226,8 +219,121 @@ func parseClaudeErrorEnvelope(raw string) (claudeErrorEnvelope, bool) {
 		APIError:       body.APIError,
 		APIErrorType:   body.APIErrorType,
 		APIErrorStatus: body.APIErrorStatus,
+		ReportedModel:  resolveClaudeReportedModel(body.ModelUsage, body.Model),
 		OutputTokens:   claudeErrorOutputTokens(body.Usage, body.ModelUsage),
 	}, true
+}
+
+// extractClaudeFailureReportedModel recovers an unambiguous provider-reported
+// model from a Claude JSON result envelope even when the process exited
+// non-zero or returned is_error: true. Malformed or duplicate-key payloads
+// fail closed with "".
+func extractClaudeFailureReportedModel(raw string) string {
+	body, ok := parseClaudeResultEnvelopeBody(raw)
+	if !ok {
+		return ""
+	}
+	return resolveClaudeReportedModel(body.ModelUsage, body.Model)
+}
+
+type claudeResultEnvelopeBody struct {
+	Type           string                           `json:"type"`
+	Subtype        string                           `json:"subtype"`
+	IsError        bool                             `json:"is_error"`
+	Result         string                           `json:"result"`
+	Model          string                           `json:"model"`
+	APIError       string                           `json:"api_error"`
+	APIErrorType   string                           `json:"api_error_type"`
+	APIErrorStatus *int                             `json:"api_error_status"`
+	Usage          *claudeUsageBlock                `json:"usage"`
+	ModelUsage     map[string]claudeModelUsageEntry `json:"modelUsage"`
+}
+
+func parseClaudeResultEnvelopeBody(raw string) (claudeResultEnvelopeBody, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") || !utf8.ValidString(trimmed) {
+		return claudeResultEnvelopeBody{}, false
+	}
+	if validateUniqueJSONKeys(trimmed) != nil {
+		return claudeResultEnvelopeBody{}, false
+	}
+	var body claudeResultEnvelopeBody
+	if json.Unmarshal([]byte(trimmed), &body) != nil || body.Type != "result" {
+		return claudeResultEnvelopeBody{}, false
+	}
+	return body, true
+}
+
+// validateUniqueJSONKeys verifies that raw contains a single valid JSON value
+// with no duplicate object keys (exact or case-folded) at any nesting level
+// and no trailing tokens.
+func validateUniqueJSONKeys(raw string) error {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if err := validateUniqueJSONValue(dec); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("trailing json token")
+	}
+	return nil
+}
+
+func validateUniqueJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	if delim == '{' {
+		return validateUniqueJSONObject(dec)
+	}
+	if delim == '[' {
+		return validateUniqueJSONArray(dec)
+	}
+	return errors.New("unexpected json delimiter")
+}
+
+func validateUniqueJSONObject(dec *json.Decoder) error {
+	seen := make(map[string]struct{})
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return errors.New("non-string json key")
+		}
+		norm := strings.ToLower(key)
+		if _, dup := seen[norm]; dup {
+			return errors.New("duplicate json key")
+		}
+		seen[norm] = struct{}{}
+		if err := validateUniqueJSONValue(dec); err != nil {
+			return err
+		}
+	}
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('}') {
+		return errors.New("unterminated json object")
+	}
+	return nil
+}
+
+func validateUniqueJSONArray(dec *json.Decoder) error {
+	for dec.More() {
+		if err := validateUniqueJSONValue(dec); err != nil {
+			return err
+		}
+	}
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim(']') {
+		return errors.New("unterminated json array")
+	}
+	return nil
 }
 
 func claudeErrorOutputTokens(usage *claudeUsageBlock, modelUsage map[string]claudeModelUsageEntry) *int {

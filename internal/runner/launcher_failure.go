@@ -170,7 +170,7 @@ func isClaudeQuotaError(env claudeErrorEnvelope, msg string) bool {
 	if strings.Contains(msg, "you've hit your") && strings.Contains(msg, "limit") {
 		return true
 	}
-	return containsAny(msg, "usage limit", "rate limit", "out of extra usage", "quota exceeded")
+	return containsAny(msg, "usage limit", "rate limit", "out of extra usage", "api quota", "account quota", "model quota", "billing quota")
 }
 
 func classifyClaudeStderr(stderr string) (routing.FailureClass, bool) {
@@ -295,7 +295,7 @@ func classifyCodexErrorLine(line string) routing.FailureClass {
 	if containsAny(line, "model is not supported", "model_not_found", "unsupported model", "invalid model", "unsupported reasoning effort") {
 		return routing.FailureRejectedModel
 	}
-	if containsAny(line, "you've hit your usage limit", "usage limit", "usage_limit_reached", "insufficient_quota", "quota exceeded") {
+	if containsAny(line, "you've hit your usage limit", "usage limit", "usage_limit_reached", "insufficient_quota", "current quota", "api quota", "account quota", "model quota", "billing quota") {
 		return routing.FailureQuotaExhausted
 	}
 	return routing.FailureUnrecognized
@@ -309,7 +309,7 @@ func classifyAgyErrorMessage(raw string) routing.FailureClass {
 	if containsAny(msg, "not logged in", "not authenticated", "unauthenticated", "agy login", "authentication required", "expired credentials") {
 		return routing.FailureAuthRequired
 	}
-	if containsAny(msg, "resource_exhausted", "quota", "rate limit", "usage limit", "too many requests") {
+	if containsAny(msg, "resource_exhausted", "third-party quota", "quota reached", "model quota", "api quota", "account quota", "rate limit", "usage limit", "too many requests") {
 		return routing.FailureQuotaExhausted
 	}
 	return routing.FailureUnrecognized

@@ -56,14 +56,24 @@ func runAgyHelperAction(args []string) {
 		fmt.Printf(`{"status":"SUCCESS","response":"%s"}`, []byte{0xff})
 		os.Exit(0)
 	case "raw":
-		if len(args) > 1 {
-			fmt.Print(args[1])
-		}
-		os.Exit(0)
+		emitRawAndExit(args[1:], 0)
+	case "raw_exit":
+		emitRawAndExit(args[1:], 1)
 	case "fixture":
 		emitFixtureAndExit(args[1:])
 	}
 	os.Exit(0)
+}
+
+func emitRawAndExit(args []string, defaultCode int) {
+	if len(args) > 0 {
+		fmt.Print(args[0])
+	}
+	code := defaultCode
+	if len(args) > 1 {
+		code, _ = strconv.Atoi(args[1])
+	}
+	os.Exit(code)
 }
 
 func emitFixtureAndExit(args []string) {
@@ -275,6 +285,7 @@ func TestTC05a_AgyDispatcher_InvalidEnvelopesRejected(t *testing.T) {
 		{"empty object", "raw", "{}"},
 		{"duplicate status key", "raw", `{"status":"SUCCESS","status":"SUCCESS","response":"ok"}`},
 		{"duplicate response key", "raw", `{"status":"SUCCESS","response":"a","response":"b"}`},
+		{"duplicate nested usage output_tokens", "raw", `{"status":"SUCCESS","response":"ok","usage":{"output_tokens":42,"output_tokens":0}}`},
 		{"trailing garbage", "raw", `{"status":"SUCCESS","response":"ok"} trailing`},
 		{"second object", "raw", `{"status":"SUCCESS","response":"ok"} {}`},
 		{"empty response", "raw", `{"status":"SUCCESS","response":"   "}`},

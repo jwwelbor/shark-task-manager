@@ -28,7 +28,7 @@ type agyErrorEnvelope struct {
 // and empty responses so prose or partial framing is never accepted.
 func decodeAgyEnvelope(raw string) (string, *int, error) {
 	invalid := &InvalidProviderEnvelopeError{Provider: "agy"}
-	if !utf8.ValidString(raw) {
+	if !utf8.ValidString(raw) || validateUniqueJSONKeys(raw) != nil {
 		return "", nil, invalid
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -132,6 +132,9 @@ func extractAgyOutputTokens(raw json.RawMessage) *int {
 func parseAgyErrorEnvelope(raw string) (agyErrorEnvelope, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if !strings.HasPrefix(trimmed, "{") || !utf8.ValidString(trimmed) {
+		return agyErrorEnvelope{}, false
+	}
+	if validateUniqueJSONKeys(trimmed) != nil {
 		return agyErrorEnvelope{}, false
 	}
 	var body struct {
