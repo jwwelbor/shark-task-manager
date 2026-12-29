@@ -216,3 +216,49 @@ func TestTC09_TC11a_ShortKeyClaimRoundtripSeenByFeatureApproval(t *testing.T) {
 	require.ErrorAs(t, err, &rb)
 	assert.Equal(t, routing.BlockReasonNoIndependentRoute, rb.block.Reason)
 }
+
+// TestTC11b_SharedSessionReleaseScopesToEntityInSQLite proves that when two
+// tasks share an explicit --session ID, releasing task A with route_unavailable
+// closes only task A's step_runs row, leaving task B running so task B's later
+// normal release records succeeded and feature.approval still sees task B's author.
+func TestTC11b_SharedSessionReleaseScopesToEntityInSQLite(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, routeSvc, approvalAct := setupRoundtripSQLiteClaimRouteEnv(t)
+
+	var featID int64
+	require.NoError(t, sqlDB.QueryRowContext(ctx, `SELECT id FROM features WHERE key = 'E07-F46'`).Scan(&featID))
+	_, err := sqlDB.ExecContext(ctx, `INSERT INTO tasks (feature_id, key, title, status, priority) VALUES (?, 'T-E07-F46-002', 'Task 2', 'development', 5)`, featID)
+	require.NoError(t, err)
+
+	for _, key := range []string{"T-E07-F46-001", "T-E07-F46-002"} {
+		cmd := buildClaimRouteCmdForTest()
+		cmd.SetArgs([]string{key, "--session", "sess-shared", "--route", "claude:opus"})
+		require.NoError(t, cmd.Execute())
+	}
+
+	relA := buildUnclaimCmdForTest()
+	relA.SetArgs([]string{"T-E07-F46-001", "--session", "sess-shared", "--outcome", "route_unavailable"})
+	require.NoError(t, relA.Execute())
+
+	assertStepRunResultForKey(t, ctx, sqlDB, "T-E07-F46-001", "prework_failed")
+	assertStepRunResultForKey(t, ctx, sqlDB, "T-E07-F46-002", "running")
+
+	relB := buildUnclaimCmdForTest()
+	relB.SetArgs([]string{"T-E07-F46-002", "--session", "sess-shared", "--outcome", "completed"})
+	require.NoError(t, relB.Execute())
+	assertStepRunResultForKey(t, ctx, sqlDB, "T-E07-F46-002", "succeeded")
+
+	dec, err := routeSvc.Resolve(ctx, services.RouteRequest{
+		EntityType: "feature", EntityKey: "E07-F46", Step: "approval", Action: approvalAct,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "codex:fixture-sol", dec.Chosen.String(), "task B's succeeded opus run must block claude:opus on approval")
+	assert.Equal(t, routing.IndependenceVerified, dec.Independence)
+}
+
+func assertStepRunResultForKey(t *testing.T, ctx context.Context, sqlDB *sql.DB, key, want string) {
+	t.Helper()
+	var got string
+	require.NoError(t, sqlDB.QueryRowContext(ctx, `SELECT result FROM step_runs WHERE entity_type = 'task' AND entity_key = ?`, key).Scan(&got))
+	assert.Equal(t, want, got, "unexpected step_runs.result for %s", key)
+}

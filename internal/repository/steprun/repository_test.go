@@ -79,12 +79,12 @@ func TestTCSR01_StepRunLegalTransitions(t *testing.T) {
 	assertFinishTransition(t, ctx, repo, ids[1], models.StepRunResultPreworkFailed, "quota_exhausted", intPtr(0), "")
 	assertFinishTransition(t, ctx, repo, ids[2], models.StepRunResultPartwayFailed, "unrecognized", nil, "")
 
-	n1, err := repo.FinishBySession(ctx, "sess-ok", "completed")
+	n1, err := repo.FinishBySession(ctx, models.EntityTypeTask, "T-E07-F46-004", "sess-ok", "completed")
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n1)
 	assertRowClosedState(t, ctx, repo, ids[3], models.StepRunResultSucceeded)
 
-	n2, err := repo.FinishBySession(ctx, "sess-unavail", "route_unavailable")
+	n2, err := repo.FinishBySession(ctx, models.EntityTypeTask, "T-E07-F46-005", "sess-unavail", "route_unavailable")
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n2)
 	assertRowClosedState(t, ctx, repo, ids[4], models.StepRunResultPreworkFailed)
@@ -142,7 +142,7 @@ func TestTCSR01_RunningEndedAtRejectedAndSessionIsolation(t *testing.T) {
 	claimID, err := repo.Insert(ctx, claimRow)
 	require.NoError(t, err)
 
-	closed, err := repo.FinishBySession(ctx, "shared-sess", "completed")
+	closed, err := repo.FinishBySession(ctx, models.EntityTypeTask, "T-E07-F46-011", "shared-sess", "completed")
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), closed, "only claim-recorded row should close")
 
@@ -152,6 +152,42 @@ func TestTCSR01_RunningEndedAtRejectedAndSessionIsolation(t *testing.T) {
 	assert.Nil(t, gotRun.EndedAt)
 
 	assertRowClosedState(t, ctx, repo, claimID, models.StepRunResultSucceeded)
+}
+
+// TC-SR-01 entity-scope isolation: FinishBySession must match entity_type,
+// canonical entity_key, and session_id so two entities sharing a session never
+// close each other's step_runs rows.
+func TestTCSR01_FinishBySessionScopesToEntity(t *testing.T) {
+	ctx := context.Background()
+	_, repo := openTestRepo(t)
+
+	idTaskA, err := repo.Insert(ctx, newRunningStepRun("T-E07-F46-012", "sess-shared", models.StepRunRecordedByClaim, 1))
+	require.NoError(t, err)
+	idTaskB, err := repo.Insert(ctx, newRunningStepRun("T-E07-F46-013", "sess-shared", models.StepRunRecordedByClaim, 1))
+	require.NoError(t, err)
+	featRow := newRunningStepRun("E07-F46", "sess-shared", models.StepRunRecordedByClaim, 1)
+	featRow.EntityType = models.EntityTypeFeature
+	idFeat, err := repo.Insert(ctx, featRow)
+	require.NoError(t, err)
+
+	// Lowercase key is normalized; only task A closes as prework_failed.
+	closed, err := repo.FinishBySession(ctx, models.EntityTypeTask, "t-e07-f46-012", "sess-shared", OutcomeRouteUnavailable)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), closed)
+	assertRowClosedState(t, ctx, repo, idTaskA, models.StepRunResultPreworkFailed)
+
+	gotB, err := repo.GetByID(ctx, idTaskB)
+	require.NoError(t, err)
+	assert.Equal(t, models.StepRunResultRunning, gotB.Result, "sibling task sharing session must remain running")
+	gotFeat, err := repo.GetByID(ctx, idFeat)
+	require.NoError(t, err)
+	assert.Equal(t, models.StepRunResultRunning, gotFeat.Result, "other entity type sharing session must remain running")
+
+	closed, err = repo.FinishBySession(ctx, models.EntityTypeTask, "T-E07-F46-013", "sess-shared", "completed")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), closed)
+	assertRowClosedState(t, ctx, repo, idTaskB, models.StepRunResultSucceeded)
+	assertRowClosedState(t, ctx, repo, idTaskA, models.StepRunResultPreworkFailed)
 }
 
 // TC-SR-02: Invalid transitions, guarded terminal immutability + DEBUG log,
@@ -287,8 +323,12 @@ func TestStepRunRepository_ValidationAndBoundaries(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, repoerr.ErrNotFound)
 
-	_, err = repo.FinishBySession(ctx, "", "completed")
+	_, err = repo.FinishBySession(ctx, models.EntityTypeTask, "T-E07-F46-099", "", "completed")
 	require.Error(t, err, "empty session_id must be rejected")
+	_, err = repo.FinishBySession(ctx, models.EntityType("bogus"), "T-E07-F46-099", "sess-1", "completed")
+	require.Error(t, err, "invalid entity_type must be rejected")
+	_, err = repo.FinishBySession(ctx, models.EntityTypeTask, "  ", "sess-1", "completed")
+	require.Error(t, err, "empty entity_key must be rejected")
 
 	// Canonical uppercase entity_key normalization.
 	sr := newRunningStepRun("t-e07-f46-099", "", models.StepRunRecordedByRun, 1)

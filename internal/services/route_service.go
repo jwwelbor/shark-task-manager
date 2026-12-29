@@ -17,7 +17,7 @@ import (
 type StepRunRepository interface {
 	Insert(ctx context.Context, run *models.StepRun) (int64, error)
 	Finish(ctx context.Context, id int64, result models.StepRunResult, failureClass string, outputTokens *int, reportedModel string) (bool, error)
-	FinishBySession(ctx context.Context, sessionID, outcome string) (int64, error)
+	FinishBySession(ctx context.Context, entityType models.EntityType, entityKey, sessionID, outcome string) (int64, error)
 	ListAuthorsForHierarchy(ctx context.Context, entityType models.EntityType, entityKey string, independentOf []string) ([]routing.Author, error)
 }
 
@@ -226,7 +226,7 @@ func (s *RouteService) StartHostRun(ctx context.Context, in HostRunInput) (int64
 		return 0, err
 	}
 	run := &models.StepRun{
-		EntityType:     models.EntityType(in.EntityType),
+		EntityType:     models.EntityType(entitytype.WorkflowLevelOrSelf(in.EntityType)),
 		EntityKey:      canonicalRouteEntityKey(in.EntityKey),
 		Step:           in.Step,
 		Attempt:        1,
@@ -328,11 +328,13 @@ func routeMatchesDecision(r routing.Route, dec routing.Decision) bool {
 	return false
 }
 
-// FinishSession closes all open claim-recorded step_runs rows for sessionID
-// (REQ-F-018). Satisfies ClaimService's StepRunSessionCloser hook.
-func (s *RouteService) FinishSession(ctx context.Context, sessionID, outcome string) (int64, error) {
+// FinishSession closes all open claim-recorded step_runs rows for the given
+// entity and sessionID (REQ-F-018). Satisfies ClaimService's StepRunSessionCloser hook.
+func (s *RouteService) FinishSession(ctx context.Context, entityType, entityKey, sessionID, outcome string) (int64, error) {
 	if s.repo == nil {
 		return 0, nil
 	}
-	return s.repo.FinishBySession(ctx, sessionID, outcome)
+	et := models.EntityType(entitytype.WorkflowLevelOrSelf(entityType))
+	key := canonicalRouteEntityKey(entityKey)
+	return s.repo.FinishBySession(ctx, et, key, sessionID, outcome)
 }

@@ -55,16 +55,21 @@ func (r *fakeStepRunRepo) Finish(_ context.Context, id int64, result models.Step
 	return false, nil
 }
 
-func (r *fakeStepRunRepo) FinishBySession(_ context.Context, sessionID, outcome string) (int64, error) {
+func (r *fakeStepRunRepo) FinishBySession(_ context.Context, entityType models.EntityType, entityKey, sessionID, outcome string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	target := models.StepRunResultSucceeded
 	if outcome == "route_unavailable" {
 		target = models.StepRunResultPreworkFailed
 	}
+	key := strings.ToUpper(strings.TrimSpace(entityKey))
 	var updated int64
 	for _, row := range r.rows {
-		if row.SessionID == sessionID && row.RecordedBy == models.StepRunRecordedByClaim && row.Result == models.StepRunResultRunning {
+		if row.EntityType == entityType &&
+			strings.ToUpper(strings.TrimSpace(row.EntityKey)) == key &&
+			row.SessionID == sessionID &&
+			row.RecordedBy == models.StepRunRecordedByClaim &&
+			row.Result == models.StepRunResultRunning {
 			row.Result = target
 			now := time.Now().UTC()
 			row.EndedAt = &now

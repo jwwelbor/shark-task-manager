@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ func (m *inMemoryStepRunRepo) Finish(_ context.Context, id int64, result models.
 	return true, nil
 }
 
-func (m *inMemoryStepRunRepo) FinishBySession(_ context.Context, sessionID, outcome string) (int64, error) {
+func (m *inMemoryStepRunRepo) FinishBySession(_ context.Context, entityType models.EntityType, entityKey, sessionID, outcome string) (int64, error) {
 	if m.finishErr != nil {
 		return 0, m.finishErr
 	}
@@ -78,11 +79,16 @@ func (m *inMemoryStepRunRepo) FinishBySession(_ context.Context, sessionID, outc
 	if outcome == steprun.OutcomeRouteUnavailable {
 		target = models.StepRunResultPreworkFailed
 	}
+	key := strings.ToUpper(strings.TrimSpace(entityKey))
 	var count int64
 	now := time.Now().UTC()
 	for _, id := range m.order {
 		row := m.rows[id]
-		if row.SessionID == sessionID && row.RecordedBy == models.StepRunRecordedByClaim && row.Result == models.StepRunResultRunning {
+		if row.EntityType == entityType &&
+			strings.ToUpper(strings.TrimSpace(row.EntityKey)) == key &&
+			row.SessionID == sessionID &&
+			row.RecordedBy == models.StepRunRecordedByClaim &&
+			row.Result == models.StepRunResultRunning {
 			row.Result = target
 			row.EndedAt = &now
 			count++
@@ -343,4 +349,43 @@ func TestTC11b_ClaimService_ReleaseStepRunHookErrorDoesNotFailRelease(t *testing
 	released, err := claimSvc.Release(context.Background(), "task", "T-E07-F46-001", "sess-1", "completed", false)
 	require.NoError(t, err)
 	assert.True(t, released)
+}
+
+// TestTC11b_ClaimService_SharedSessionReleaseScopesToEntity verifies that
+// releasing one entity (directly or via ReleaseCompensating) does not close
+// another entity's running claim row that shares the same session_id.
+func TestTC11b_ClaimService_SharedSessionReleaseScopesToEntity(t *testing.T) {
+	ctx := context.Background()
+	stepRepo := newInMemoryStepRunRepo()
+	idA, err := stepRepo.Insert(ctx, &models.StepRun{
+		EntityType: models.EntityTypeTask, EntityKey: "T-E07-F46-001", Step: "development",
+		Attempt: 1, Launcher: "claude", RequestedModel: "opus", RouteSource: "workflow_step",
+		RecordedBy: models.StepRunRecordedByClaim, SessionID: "sess-shared", Result: models.StepRunResultRunning,
+	})
+	require.NoError(t, err)
+	idB, err := stepRepo.Insert(ctx, &models.StepRun{
+		EntityType: models.EntityTypeTask, EntityKey: "T-E07-F46-002", Step: "development",
+		Attempt: 1, Launcher: "claude", RequestedModel: "opus", RouteSource: "workflow_step",
+		RecordedBy: models.StepRunRecordedByClaim, SessionID: "sess-shared", Result: models.StepRunResultRunning,
+	})
+	require.NoError(t, err)
+
+	routeSvc := NewRouteService(nil, stepRepo, nil)
+	claimRepo := &mockClaimRepo{
+		ReleaseSessionFn: func(context.Context, string, string, string) (bool, error) { return true, nil },
+	}
+	claimSvc := NewClaimService(claimRepo, durationPtr(time.Minute))
+	claimSvc.SetStepRunCloser(routeSvc)
+
+	released, err := claimSvc.Release(ctx, "task", "T-E07-F46-001", "sess-shared", steprun.OutcomeRouteUnavailable, false)
+	require.NoError(t, err)
+	require.True(t, released)
+	assert.Equal(t, models.StepRunResultPreworkFailed, stepRepo.rows[idA].Result)
+	assert.Equal(t, models.StepRunResultRunning, stepRepo.rows[idB].Result, "releasing task A must leave task B running")
+
+	released, err = claimSvc.ReleaseCompensating(ctx, "task", "T-E07-F46-002", "sess-shared", "completed")
+	require.NoError(t, err)
+	require.True(t, released)
+	assert.Equal(t, models.StepRunResultSucceeded, stepRepo.rows[idB].Result)
+	assert.Equal(t, models.StepRunResultPreworkFailed, stepRepo.rows[idA].Result)
 }

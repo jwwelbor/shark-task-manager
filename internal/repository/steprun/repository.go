@@ -133,13 +133,17 @@ func (r *Repository) Finish(
 	return true, nil
 }
 
-// FinishBySession closes all open claim-recorded step_runs rows for sessionID.
-// Outcome "route_unavailable" closes them as prework_failed; any other outcome
-// closes them as succeeded (REQ-F-018).
-func (r *Repository) FinishBySession(ctx context.Context, sessionID, outcome string) (int64, error) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return 0, fmt.Errorf("finish step_runs by session: session_id is required")
+// FinishBySession closes all open claim-recorded step_runs rows for the given
+// entity and sessionID. Outcome "route_unavailable" closes them as
+// prework_failed; any other outcome closes them as succeeded (REQ-F-018).
+func (r *Repository) FinishBySession(
+	ctx context.Context,
+	entityType models.EntityType,
+	entityKey, sessionID, outcome string,
+) (int64, error) {
+	key, sess, err := validateFinishBySessionArgs(entityType, entityKey, sessionID)
+	if err != nil {
+		return 0, err
 	}
 	target := models.StepRunResultSucceeded
 	if outcome == OutcomeRouteUnavailable {
@@ -148,27 +152,47 @@ func (r *Repository) FinishBySession(ctx context.Context, sessionID, outcome str
 	const query = `
 		UPDATE step_runs
 		SET result = ?, ended_at = ?
-		WHERE session_id = ? AND recorded_by = 'claim' AND result = 'running'
+		WHERE entity_type = ? AND entity_key = ? AND session_id = ?
+		  AND recorded_by = 'claim' AND result = 'running'
 	`
 	res, err := r.db.ExecContext(ctx, query,
 		string(target),
 		dbconn.FormatTime(time.Now().UTC()),
-		sessionID,
+		string(entityType),
+		key,
+		sess,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("finish step_runs by session %q: %w", sessionID, err)
+		return 0, fmt.Errorf("finish step_runs by session %q for %s %s: %w", sess, entityType, key, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, fmt.Errorf("finish step_runs by session %q rows affected: %w", sessionID, err)
+		return 0, fmt.Errorf("finish step_runs by session %q for %s %s rows affected: %w", sess, entityType, key, err)
 	}
 	if n == 0 {
 		slog.DebugContext(ctx, "step_runs guarded finish-by-session no-op",
-			"session_id", sessionID,
+			"entity_type", string(entityType),
+			"entity_key", key,
+			"session_id", sess,
 			"target_result", string(target),
 		)
 	}
 	return n, nil
+}
+
+func validateFinishBySessionArgs(entityType models.EntityType, entityKey, sessionID string) (string, string, error) {
+	if !models.ValidEntityTypes[entityType] {
+		return "", "", fmt.Errorf("finish step_runs by session: invalid entity_type %q", entityType)
+	}
+	key := strings.ToUpper(strings.TrimSpace(entityKey))
+	if key == "" {
+		return "", "", fmt.Errorf("finish step_runs by session: entity_key is required")
+	}
+	sess := strings.TrimSpace(sessionID)
+	if sess == "" {
+		return "", "", fmt.Errorf("finish step_runs by session: session_id is required")
+	}
+	return key, sess, nil
 }
 
 // GetByID retrieves a step_runs row by ID, wrapping sql.ErrNoRows with repoerr.ErrNotFound.

@@ -459,12 +459,23 @@ func verifySQLDStepRunSessionAndCascade(t *testing.T, ctx context.Context, sqlDB
 	})
 	require.NoError(t, err)
 
-	n, err := repo.FinishBySession(ctx, "sqld-sess-1", steprun.OutcomeRouteUnavailable)
+	idOther, err := repo.Insert(ctx, &models.StepRun{
+		EntityType: models.EntityTypeTask, EntityKey: "T-E01-F01-002", Step: "development",
+		Attempt: 1, Launcher: "claude", RequestedModel: "sonnet", RouteSource: "flag",
+		RecordedBy: models.StepRunRecordedByClaim, SessionID: "sqld-sess-1",
+		Result: models.StepRunResultRunning, Independence: models.StepRunIndependenceNotRequired,
+	})
+	require.NoError(t, err)
+
+	n, err := repo.FinishBySession(ctx, models.EntityTypeTask, "T-E01-F01-001", "sqld-sess-1", steprun.OutcomeRouteUnavailable)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
 	got2, err := repo.GetByID(ctx, id2)
 	require.NoError(t, err)
 	assert.Equal(t, models.StepRunResultPreworkFailed, got2.Result)
+	gotOther, err := repo.GetByID(ctx, idOther)
+	require.NoError(t, err)
+	assert.Equal(t, models.StepRunResultRunning, gotOther.Result)
 
 	// CHECK constraint enforced over sqld.
 	_, err = sqlDB.ExecContext(ctx, `UPDATE step_runs SET result = 'bogus' WHERE id = ?`, id2)

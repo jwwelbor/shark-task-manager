@@ -64,7 +64,7 @@ type TaskKeyResolver interface {
 // StepRunSessionCloser closes open claim-recorded step_runs rows when a
 // session-scoped claim lease is released (REQ-F-018).
 type StepRunSessionCloser interface {
-	FinishSession(ctx context.Context, sessionID, outcome string) (int64, error)
+	FinishSession(ctx context.Context, entityType, entityKey, sessionID, outcome string) (int64, error)
 }
 
 // ClaimService orchestrates the claim/session lease (E35-F03). Status is a pure
@@ -290,7 +290,7 @@ func (s *ClaimService) Release(ctx context.Context, entityType, entityKey, sessi
 			outcome = "released"
 		}
 		s.closeSessions(ctx, entityType, entityKey, outcome)
-		s.closeStepRuns(ctx, sessionID, outcome)
+		s.closeStepRuns(ctx, entityType, entityKey, sessionID, outcome)
 	}
 	return released, err
 }
@@ -305,13 +305,19 @@ func (s *ClaimService) ReleaseCompensating(ctx context.Context, entityType, enti
 }
 
 // closeStepRuns closes open claim-recorded step_runs rows for the released
-// session. Best-effort: errors are logged, never propagated.
-func (s *ClaimService) closeStepRuns(ctx context.Context, sessionID, outcome string) {
+// entity and session. Best-effort: errors are logged, never propagated.
+func (s *ClaimService) closeStepRuns(ctx context.Context, entityType, entityKey, sessionID, outcome string) {
 	if s.stepRuns == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	if _, err := s.stepRuns.FinishSession(ctx, sessionID, outcome); err != nil {
-		slog.Warn("failed to close step_runs for session", "session_id", sessionID, "outcome", outcome, "error", err)
+	if _, err := s.stepRuns.FinishSession(ctx, entityType, entityKey, sessionID, outcome); err != nil {
+		slog.Warn("failed to close step_runs for session",
+			"entity_type", entityType,
+			"entity_key", entityKey,
+			"session_id", sessionID,
+			"outcome", outcome,
+			"error", err,
+		)
 	}
 }
 

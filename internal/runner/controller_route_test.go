@@ -62,7 +62,7 @@ func (m *routeMockStepRunRepo) Finish(_ context.Context, id int64, result models
 	return true, nil
 }
 
-func (m *routeMockStepRunRepo) FinishBySession(context.Context, string, string) (int64, error) {
+func (m *routeMockStepRunRepo) FinishBySession(context.Context, models.EntityType, string, string, string) (int64, error) {
 	return 0, nil
 }
 
