@@ -99,6 +99,13 @@ type RunOptions struct {
 	// to later stages or cascade children (REQ-F-009).
 	RouteOverride string
 
+	// AllowSameModel carries an explicit --allow-same-model "<reason>" override
+	// for strict independence checks (REQ-F-026). Consumed with RouteOverride
+	// on the first worker dispatch stage only and never forwarded to later
+	// stages or cascade children.
+	AllowSameModel    string
+	AllowSameModelSet bool
+
 	// MaxDispatches limits the total number of worker dispatches across a Run
 	// invocation, including nested cascade children (0 = unlimited).
 	MaxDispatches int

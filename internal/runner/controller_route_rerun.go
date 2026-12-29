@@ -1,0 +1,262 @@
+// Phase 2 partway review/QA/approval rerun eligibility, clean-tree guard
+// (reusing review_status.go), and persisted-gate guard (REQ-F-020, REQ-F-021, TD-12).
+
+package runner
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
+	"github.com/jwwelbor/shark-task-manager/internal/gitutil"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
+)
+
+type rerunTreeSnapshot struct {
+	root          string
+	head          string
+	status        []byte
+	diff          []byte
+	untracked     []string
+	untrackedHash string
+}
+
+func isRerunnableStep(action *config.PopulatedAction, wfSvc *workflow.Service, entityType, status string) bool {
+	if action != nil && len(action.IndependentOf) > 0 {
+		return true
+	}
+	if wfSvc == nil || status == "" {
+		return false
+	}
+	level := wfSvc
+	if entityType != "" {
+		level = wfSvc.ForLevel(entityType)
+	}
+	return strings.EqualFold(level.GetStatusMetadata(status).Phase, "qa")
+}
+
+func formatRouteBlockError(block *routing.RouteBlock) string {
+	if block == nil {
+		return ""
+	}
+	if block.Detail == "" {
+		return block.Reason
+	}
+	return fmt.Sprintf("%s: %s", block.Reason, block.Detail)
+}
+
+func canRerunPartwayFailure(
+	ctx context.Context,
+	c *RunController,
+	stage spawnStage,
+	stepInfo *services.NextStatusInfo,
+	before *rerunTreeSnapshot,
+	hasMoreCandidates bool,
+) bool {
+	if !hasMoreCandidates || before == nil {
+		return false
+	}
+	if hasPersistedGateResult(ctx, c, stage, stepInfo) {
+		return false
+	}
+	after, err := captureRerunTreeSnapshot(ctx, stage.opts)
+	if err != nil {
+		return false
+	}
+	return rerunTreeUnchanged(before, after)
+}
+
+func rerunTreeUnchanged(before, after *rerunTreeSnapshot) bool {
+	if before == nil || after == nil {
+		return false
+	}
+	return before.root == after.root &&
+		before.head == after.head &&
+		bytes.Equal(before.status, after.status) &&
+		bytes.Equal(before.diff, after.diff) &&
+		slices.Equal(before.untracked, after.untracked) &&
+		before.untrackedHash == after.untrackedHash
+}
+
+func captureRerunTreeSnapshot(ctx context.Context, opts RunOptions) (*rerunTreeSnapshot, error) {
+	dir := rerunCheckDir(opts)
+	if dir == "" {
+		return nil, fmt.Errorf("working directory unavailable")
+	}
+	runGit := rerunGitRunner(ctx, dir)
+	topOut, err := runGit("rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.EvalSymlinks(strings.TrimSpace(string(topOut)))
+	if err != nil {
+		return nil, err
+	}
+	projectRel := rerunProjectRel(root, opts.ProjectRoot)
+	prefix, err := reviewRuntimePrefix(projectRel)
+	if err != nil {
+		return nil, err
+	}
+	worktrees, err := reviewWorktreePrefixes(root, projectRel, runGit)
+	if err != nil {
+		return nil, err
+	}
+	return buildRerunSnapshot(root, projectRel, prefix, worktrees, runGit)
+}
+
+func buildRerunSnapshot(root, projectRel, prefix string, worktrees []string, runGit bugGitRunner) (*rerunTreeSnapshot, error) {
+	statusRaw, err := runGit("status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	filteredStatus, err := filterReviewStatus(statusRaw, prefix, worktrees...)
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := untrackedOutsideRunner(root, projectRel, runGit)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(untracked)
+	diffOut, err := runGit("diff", "--binary")
+	if err != nil {
+		return nil, err
+	}
+	headOut, _ := runGit("rev-parse", "HEAD") // unborn branch has no HEAD; empty string is still compared
+	uHash, err := hashUntrackedOutsideRunner(root, untracked)
+	if err != nil {
+		return nil, err
+	}
+	return &rerunTreeSnapshot{
+		root:          root,
+		head:          strings.TrimSpace(string(headOut)),
+		status:        filteredStatus,
+		diff:          diffOut,
+		untracked:     untracked,
+		untrackedHash: uHash,
+	}, nil
+}
+
+func rerunCheckDir(opts RunOptions) string {
+	if opts.WorkingDir != "" {
+		return opts.WorkingDir
+	}
+	if opts.ProjectRoot != "" {
+		return opts.ProjectRoot
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return cwd
+}
+
+func rerunProjectRel(repoRoot, projectRoot string) string {
+	if projectRoot == "" {
+		return "."
+	}
+	resolved, err := filepath.EvalSymlinks(projectRoot)
+	if err != nil {
+		return "."
+	}
+	rel, err := filepath.Rel(repoRoot, resolved)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "."
+	}
+	return filepath.ToSlash(rel)
+}
+
+func rerunGitRunner(ctx context.Context, dir string) bugGitRunner {
+	return func(args ...string) ([]byte, error) {
+		cmd := gitutil.Command(ctx, append([]string{"-c", "core.fsmonitor=false", "-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+		return cmd.Output()
+	}
+}
+
+func hashUntrackedOutsideRunner(root string, names []string) (string, error) {
+	if len(names) == 0 {
+		return "", nil
+	}
+	h := sha256.New()
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			return "", err
+		}
+		_, _ = h.Write([]byte(name))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write(data)
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// hasPersistedGateResult reports whether a gate_result_v1 step already has a
+// persisted gate record (either a gatepersist summary note or a run-directory
+// gate artifact file) so Phase 2 reruns never relaunch it (REQ-F-021, B120).
+func hasPersistedGateResult(ctx context.Context, c *RunController, stage spawnStage, stepInfo *services.NextStatusInfo) bool {
+	if dispatchResultContract(stepInfo) != resultContractGateResultV1 {
+		return false
+	}
+	runIDs := candidateGateRunIDs(stage)
+	if hasPersistedGateSummaryNote(ctx, c, stage, runIDs) {
+		return true
+	}
+	return hasPersistedGateRunFile(stage.opts.ProjectRoot, runIDs)
+}
+
+func candidateGateRunIDs(stage spawnStage) []string {
+	if stage.opts.RunID == "" {
+		return nil
+	}
+	stageID := gateStageRunID(stage.opts.RunID, stage.key, stage.stageN)
+	if stageID == stage.opts.RunID {
+		return []string{stageID}
+	}
+	return []string{stageID, stage.opts.RunID}
+}
+
+func hasPersistedGateSummaryNote(ctx context.Context, c *RunController, stage spawnStage, runIDs []string) bool {
+	if len(runIDs) == 0 || c.gateIngest == nil || c.gateIngest.Coordinator == nil || c.gateIngest.Coordinator.NoteReader == nil {
+		return false
+	}
+	notes, err := c.gateIngest.Coordinator.NoteReader.ListNotes(ctx, models.EntityType(stage.opts.EntityType), stage.key, []string{"review"})
+	if err != nil {
+		return true // fail closed if persisted notes cannot be read
+	}
+	for _, id := range runIDs {
+		_, exists, findErr := gatepersist.FindRunSummaryNote(notes, id)
+		if findErr != nil || exists {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPersistedGateRunFile(projectRoot string, runIDs []string) bool {
+	if projectRoot == "" || len(runIDs) == 0 {
+		return false
+	}
+	for _, id := range runIDs {
+		dir := filepath.Join(projectRoot, ".shark", "runs", id)
+		for _, name := range []string{"result.json", "operation-state.json"} {
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil || !errors.Is(err, os.ErrNotExist) {
+				return true
+			}
+		}
+	}
+	return false
+}

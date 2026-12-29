@@ -457,8 +457,18 @@ Spawn an agent to perform work.
 - `provider` - Legacy AI provider pin (`anthropic`, `openai`, `agy`). Still supported when `class` is omitted. `shark admin workflow validate-actions` accepts steps with `class` set and warns only when both `class` and `provider` are empty.
 - `model` - Legacy model identifier (e.g., `opus`, `sonnet`, `haiku`, `codex`) paired with `provider`. Mutually exclusive with `class`.
 - `effort` - Optional reasoning effort (`low`, `medium`, `high`, `xhigh`). Independent of `class` and passed through unchanged.
+- `independent_of` - Optional list of `<entity>.<step>` references (for example `["task.development"]`) whose authoring model families must not match the reviewer route. Multi-level workflow loading validates syntax, entity level, and target step existence. Shipped canonical review steps declare:
+  - `feature.task_review`: `["feature.test_planning", "feature.task_generation"]`
+  - `feature.code_review`, `feature.approval`, `epic.integration_review`: `["task.development"]`
+  - `bug.code_review`: `["bug.development"]`
+  - `change.code_review`: `["change.development"]`
+  - `epic.feature_review`: `["epic.decomposition"]`
 
-`shark admin workflow show-actions` displays `Class:` when a step sets `class`, and `shark admin routes` previews the resolved route for every dispatch step.
+  Models are compared by family (`claude:opus` and `agy:claude-opus-5-5` both normalize to `claude-opus`, and trailing effort suffixes are stripped). Author history is queried in a single batched `step_runs` query across the entity hierarchy (excluding `prework_failed`). When multiple candidates, project `routing` config, or `--route` are active, enforcement is **strict**: colliding candidates are dropped, and if none remain, `shark next` returns `action: "pause"` with `route_block.reason = "no_independent_route"` and `shark run` pauses before claiming unless `--route` is paired with `--allow-same-model "<reason>"`. On stock single-route defaults, a colliding route runs with `independence = "unverified_single_route"` and `route_notice = "independence unverified (single-route config)"`. Missing or empty author history runs with `independence = "unverified_unknown_model"`.
+
+  Steps that declare `independent_of` or have `phase: qa` also allow partway-failure reruns on the next candidate route when the working tree outside `.shark/runs/` is unchanged since the attempt started and no gate result was persisted for the attempt.
+
+`shark admin workflow show-actions` displays `Class:` when a step sets `class`, and `shark admin routes` previews the resolved route and `independent_of` list for every dispatch step.
 
 **Optional fields:**
 - `skills` - Skills/tools to load (e.g., ["test-driven-development", "implementation"])

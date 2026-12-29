@@ -35,15 +35,17 @@ var observeRunPreflightEntry = func(*runInvocation) {}
 // fields when it runs, never when it is deferred, so the final result,
 // lease and recorder are the ones that exist at return time.
 type runInvocation struct {
-	args          []string
-	obs           config.ObservabilityConfig
-	runID         string
-	entityType    string
-	key           string
-	harness       services.HarnessIdentity
-	routeOverride string
-	start         time.Time
-	project       string
+	args              []string
+	obs               config.ObservabilityConfig
+	runID             string
+	entityType        string
+	key               string
+	harness           services.HarnessIdentity
+	routeOverride     string
+	allowSameModel    string
+	allowSameModelSet bool
+	start             time.Time
+	project           string
 
 	result   *runner.RunResult
 	lease    *activeRunLease
@@ -122,17 +124,43 @@ func (s *runInvocation) shortCircuit(cmd *cobra.Command) (bool, error) {
 	if err != nil {
 		return true, err
 	}
+	if err := s.parseRouteFlags(cmd); err != nil {
+		return true, err
+	}
+	return false, nil
+}
+
+func (s *runInvocation) parseRouteFlags(cmd *cobra.Command) error {
 	rawRoute, err := cmd.Flags().GetString("route")
 	if err != nil {
-		return true, fmt.Errorf("read --route flag: %w", err)
+		return fmt.Errorf("read --route flag: %w", err)
 	}
 	s.routeOverride = strings.TrimSpace(rawRoute)
 	if s.routeOverride != "" {
 		if _, err := routing.ParseTarget(s.routeOverride); err != nil {
-			return true, err
+			return err
 		}
 	}
-	return false, nil
+	return s.parseAllowSameModelFlag(cmd)
+}
+
+func (s *runInvocation) parseAllowSameModelFlag(cmd *cobra.Command) error {
+	if cmd.Flags().Lookup("allow-same-model") == nil || !cmd.Flags().Changed("allow-same-model") {
+		return nil
+	}
+	rawAllow, err := cmd.Flags().GetString("allow-same-model")
+	if err != nil {
+		return fmt.Errorf("read --allow-same-model flag: %w", err)
+	}
+	if s.routeOverride == "" {
+		return fmt.Errorf("--allow-same-model requires --route")
+	}
+	if err := routing.ValidateOverrideReason(rawAllow); err != nil {
+		return err
+	}
+	s.allowSameModel = rawAllow
+	s.allowSameModelSet = true
+	return nil
 }
 
 // begin emits run.start and starts the liveness recorder before any
@@ -184,5 +212,17 @@ func (s *runInvocation) teardown(ctx context.Context, warn io.Writer) {
 // pause records a paused result and prints it.
 func (s *runInvocation) pause(status string, block *services.QuestionBlock) error {
 	s.result = &runner.RunResult{EntityKey: s.key, FinalStatus: status, Outcome: "paused", QuestionBlock: block}
+	return outputRunResult(s.result)
+}
+
+// pauseWithRouteBlock records a pre-claim strict independence pause and prints it.
+func (s *runInvocation) pauseWithRouteBlock(status string, block *routing.RouteBlock) error {
+	s.result = &runner.RunResult{
+		EntityKey:   s.key,
+		FinalStatus: status,
+		Stages:      make([]runner.StageLog, 0),
+		Outcome:     "paused",
+		Error:       formatRouteBlockMessage(block),
+	}
 	return outputRunResult(s.result)
 }

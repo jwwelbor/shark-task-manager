@@ -13,6 +13,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
 	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -75,6 +76,11 @@ type nextAdapterCache struct {
 
 	// routeOverride carries the optional --route flag for this invocation.
 	routeOverride string
+
+	// allowSameModel carries the optional --allow-same-model "<reason>" flag
+	// (REQ-F-026). Preserved byte-exact (never trimmed).
+	allowSameModel    string
+	allowSameModelSet bool
 }
 
 // newNextAdapterCache constructs an empty cache with the root action service
@@ -91,7 +97,11 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 			return nil, fmt.Errorf("parse routing config: %w", err)
 		}
 	}
-	routeSvc := services.NewRouteService(cfg, nil, dispatcherUsabilityFunc(defaultDispatchers()))
+	var stepRunRepo services.StepRunRepository
+	if repo, err := cli.GetStepRunRepository(ctx); err == nil {
+		stepRunRepo = repo
+	}
+	routeSvc := services.NewRouteService(cfg, stepRunRepo, dispatcherUsabilityFunc(defaultDispatchers()))
 	return &nextAdapterCache{
 		entries:          make(map[string]*nextAdapters),
 		previewValidator: validatePlanTransition,
@@ -134,7 +144,30 @@ func configureNextDispatch(ctx context.Context, cmd *cobra.Command, span trace.S
 		return nil, err
 	}
 	adapters.routeOverride = strings.TrimSpace(routeOverride)
+	if err := configureNextAllowSameModel(cmd, adapters); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
 	return adapters, nil
+}
+
+func configureNextAllowSameModel(cmd *cobra.Command, adapters *nextAdapterCache) error {
+	if cmd.Flags().Lookup("allow-same-model") == nil || !cmd.Flags().Changed("allow-same-model") {
+		return nil
+	}
+	reason, err := cmd.Flags().GetString("allow-same-model")
+	if err != nil {
+		return fmt.Errorf("read --allow-same-model flag: %w", err)
+	}
+	if adapters.routeOverride == "" {
+		return fmt.Errorf("--allow-same-model requires --route")
+	}
+	if err := routing.ValidateOverrideReason(reason); err != nil {
+		return err
+	}
+	adapters.allowSameModel = reason
+	adapters.allowSameModelSet = true
+	return nil
 }
 
 // get returns the cached adapter triple for entityType, constructing it on

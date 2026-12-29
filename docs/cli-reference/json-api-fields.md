@@ -262,7 +262,9 @@ Keyed `shark next <KEY> --json` responses preserve `provider`, `model`, and
 | `route` | string | Canonical chosen route (`<launcher>:<model>` or bare launcher for unpinned legacy steps), `omitempty` |
 | `route_source` | string | Precedence tier that selected the route (`flag`, `config_step`, `workflow_step`), `omitempty` |
 | `fallback_routes` | `[]string` | Ordered remaining candidate routes for pre-work fallback, `omitempty` |
-| `route_notice` | string | Advisory diagnostic when no candidate CLI is locally usable (`missing_cli`), `omitempty` |
+| `route_notice` | string | Advisory notice (e.g., `missing_cli`, `independence unverified (single-route config)`, `independence unverified (unknown model)`), `omitempty` |
+| `independence` | string | Model-family independence verdict (`not_required`, `verified`, `unverified_single_route`, `unverified_unknown_model`, `overridden`), `omitempty` |
+| `route_block` | object | Present with `action: "pause"` when strict independence drops every candidate: `{"reason": "no_independent_route", "detail": "..."}`, `omitempty` |
 
 `shark admin routes --json` emits an array of entries with:
 `step`, `class`, `route`, `route_source`, `candidates`, `missing_cli`,

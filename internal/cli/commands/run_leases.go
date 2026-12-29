@@ -103,7 +103,35 @@ func acquireRunLeaseForRunnableAction(ctx context.Context, transitioner runner.E
 	return acquireRunLeaseForRunnableActionWithRouter(ctx, transitioner, actionSvc, blocker, entityType, entityKey, dryRun, harnessOverride, nil, "", dispatcherMaps...)
 }
 
+type runRouteOptions struct {
+	override          string
+	allowSameModel    string
+	allowSameModelSet bool
+}
+
+type routeBlockError struct {
+	block *routing.RouteBlock
+}
+
+func (e *routeBlockError) Error() string {
+	return formatRouteBlockMessage(e.block)
+}
+
+func formatRouteBlockMessage(block *routing.RouteBlock) string {
+	if block == nil {
+		return ""
+	}
+	if block.Detail == "" {
+		return block.Reason
+	}
+	return fmt.Sprintf("%s: %s", block.Reason, block.Detail)
+}
+
 func acquireRunLeaseForRunnableActionWithRouter(ctx context.Context, transitioner runner.EntityTransitioner, actionSvc config.ActionService, blocker questionBlockChecker, entityType, entityKey string, dryRun bool, harnessOverride services.HarnessIdentity, router *services.RouteService, routeOverride string, dispatcherMaps ...map[string]runner.AgentDispatcher) (*activeRunLease, *services.QuestionBlock, string, error) {
+	return acquireRunLeaseForRunnableActionWithRouteOptions(ctx, transitioner, actionSvc, blocker, entityType, entityKey, dryRun, harnessOverride, router, runRouteOptions{override: routeOverride}, dispatcherMaps...)
+}
+
+func acquireRunLeaseForRunnableActionWithRouteOptions(ctx context.Context, transitioner runner.EntityTransitioner, actionSvc config.ActionService, blocker questionBlockChecker, entityType, entityKey string, dryRun bool, harnessOverride services.HarnessIdentity, router *services.RouteService, routeOpts runRouteOptions, dispatcherMaps ...map[string]runner.AgentDispatcher) (*activeRunLease, *services.QuestionBlock, string, error) {
 	nextInfo, err := transitioner.GetNextStatus(ctx, entityKey)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("get status for %s before run claim: %w", entityKey, err)
@@ -128,7 +156,7 @@ func acquireRunLeaseForRunnableActionWithRouter(ctx context.Context, transitione
 	if !workflowActionDispatches(workflowAction) {
 		return nil, nil, nextInfo.CurrentStatus, nil
 	}
-	if err := preflightActionRouteBeforeClaim(ctx, workflowAction, router, routeOverride, dispatcherMaps, entityType, entityKey, nextInfo.CurrentStatus, dryRun); err != nil {
+	if err := preflightActionRouteBeforeClaim(ctx, workflowAction, router, routeOpts, dispatcherMaps, entityType, entityKey, nextInfo.CurrentStatus, dryRun); err != nil {
 		return nil, nil, nextInfo.CurrentStatus, err
 	}
 
@@ -171,9 +199,9 @@ func workflowActionDispatches(action *config.OrchestratorAction) bool {
 	return action != nil && !runActionDoesNotDispatch(action.Action)
 }
 
-func preflightActionRouteBeforeClaim(ctx context.Context, action *config.OrchestratorAction, router *services.RouteService, routeOverride string, dispatcherMaps []map[string]runner.AgentDispatcher, entityType, entityKey, status string, dryRun bool) error {
+func preflightActionRouteBeforeClaim(ctx context.Context, action *config.OrchestratorAction, router *services.RouteService, routeOpts runRouteOptions, dispatcherMaps []map[string]runner.AgentDispatcher, entityType, entityKey, status string, dryRun bool) error {
 	if router != nil {
-		return preflightActionWithRouter(ctx, action, router, routeOverride, entityType, entityKey, status, dryRun)
+		return preflightActionWithRouter(ctx, action, router, routeOpts, entityType, entityKey, status, dryRun)
 	}
 	if len(dispatcherMaps) == 0 {
 		return nil
@@ -184,16 +212,21 @@ func preflightActionRouteBeforeClaim(ctx context.Context, action *config.Orchest
 	return nil
 }
 
-func preflightActionWithRouter(ctx context.Context, action *config.OrchestratorAction, router *services.RouteService, routeOverride, entityType, entityKey, status string, dryRun bool) error {
+func preflightActionWithRouter(ctx context.Context, action *config.OrchestratorAction, router *services.RouteService, routeOpts runRouteOptions, entityType, entityKey, status string, dryRun bool) error {
 	dec, err := router.Resolve(ctx, services.RouteRequest{
-		EntityType: entityType,
-		EntityKey:  entityKey,
-		Step:       status,
-		Action:     action,
-		Override:   routeOverride,
+		EntityType:        entityType,
+		EntityKey:         entityKey,
+		Step:              status,
+		Action:            action,
+		Override:          routeOpts.override,
+		AllowSameModel:    routeOpts.allowSameModel,
+		AllowSameModelSet: routeOpts.allowSameModelSet,
 	})
 	if err != nil {
 		return fmt.Errorf("preflight route for %s %s before claim: %s", entityType, entityKey, formatPreClaimResolveError(action, err))
+	}
+	if dec.Block != nil {
+		return &routeBlockError{block: dec.Block}
 	}
 	if !dryRun && dec.AllUnavailable {
 		return fmt.Errorf("preflight route for %s %s before claim: %s", entityType, entityKey, formatUnavailablePreClaimRoutes(action, dec))
@@ -247,7 +280,11 @@ func acquireCascadeChildLease(ctx context.Context, transitioner runner.EntityTra
 }
 
 func acquireCascadeChildLeaseWithRouter(ctx context.Context, transitioner runner.EntityTransitioner, actionSvc config.ActionService, blocker questionBlockChecker, entityType, entityKey string, opts runner.RunOptions, router *services.RouteService, dispatcherMaps ...map[string]runner.AgentDispatcher) (*activeRunLease, *services.QuestionBlock, string, error) {
-	return acquireRunLeaseForRunnableActionWithRouter(ctx, transitioner, actionSvc, blocker, entityType, entityKey, opts.DryRun, opts.HarnessOverride, router, opts.RouteOverride, dispatcherMaps...)
+	return acquireRunLeaseForRunnableActionWithRouteOptions(ctx, transitioner, actionSvc, blocker, entityType, entityKey, opts.DryRun, opts.HarnessOverride, router, runRouteOptions{
+		override:          opts.RouteOverride,
+		allowSameModel:    opts.AllowSameModel,
+		allowSameModelSet: opts.AllowSameModelSet,
+	}, dispatcherMaps...)
 }
 
 func preflightRunnableActionRoute(action *config.OrchestratorAction, dispatchers map[string]runner.AgentDispatcher) error {

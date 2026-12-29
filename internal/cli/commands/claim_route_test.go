@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,8 +18,9 @@ import (
 )
 
 type fakeStepRunRepo struct {
-	mu   sync.Mutex
-	rows []*models.StepRun
+	mu      sync.Mutex
+	rows    []*models.StepRun
+	authors []routing.Author
 }
 
 func (r *fakeStepRunRepo) Insert(_ context.Context, run *models.StepRun) (int64, error) {
@@ -67,7 +69,9 @@ func (r *fakeStepRunRepo) FinishBySession(_ context.Context, sessionID, outcome 
 }
 
 func (r *fakeStepRunRepo) ListAuthorsForHierarchy(context.Context, models.EntityType, string, []string) ([]routing.Author, error) {
-	return nil, nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.authors, nil
 }
 
 var _ services.StepRunRepository = (*fakeStepRunRepo)(nil)
@@ -75,6 +79,7 @@ var _ services.StepRunRepository = (*fakeStepRunRepo)(nil)
 func buildClaimRouteCmdForTest() *cobra.Command {
 	cmd := buildClaimCmdForTest()
 	cmd.Flags().String("route", "", "")
+	cmd.Flags().String("allow-same-model", "", "")
 	return cmd
 }
 
@@ -109,9 +114,11 @@ func setupClaimRouteTest(
 	return claimRepo, stepRepo
 }
 
-// TestClaimCmd_RegistersRouteFlag ensures production claimCmd exposes --route.
+// TestClaimCmd_RegistersRouteFlag ensures production claimCmd exposes --route
+// and --allow-same-model.
 func TestClaimCmd_RegistersRouteFlag(t *testing.T) {
 	assert.NotNil(t, claimCmd.Flags().Lookup("route"), "claimCmd must register --route")
+	assert.NotNil(t, claimCmd.Flags().Lookup("allow-same-model"), "claimCmd must register --allow-same-model")
 }
 
 // TestTC11a_ClaimRouteProvenanceAndHarnessIsolation verifies TC-11a (AC-11, REQ-F-018):
@@ -234,4 +241,78 @@ func TestIS3_HostRiderLoopNextClaimRelease(t *testing.T) {
 	assert.Equal(t, models.StepRunResultPreworkFailed, stepRepo.rows[0].Result)
 	assert.Equal(t, "fixture-terra", stepRepo.rows[1].RequestedModel)
 	assert.Equal(t, models.StepRunResultSucceeded, stepRepo.rows[1].Result)
+}
+
+// TestTC18_ClaimAllowSameModelAndIndependence verifies TC-18 and AC-T2 for shark claim:
+// --allow-same-model without --route errors before claiming; colliding --route
+// without override fails before claiming; colliding --route with valid reason
+// persists independence=overridden and byte-exact override_reason; stock single-route
+// 2A-degrade claim succeeds with unverified_single_route.
+func TestTC18_ClaimAllowSameModelAndIndependence(t *testing.T) {
+	approval := &config.OrchestratorAction{
+		Action: config.ActionSpawnAgent, AgentType: "product-manager", Class: "balanced", IndependentOf: []string{"task.development"},
+	}
+	opusAuthors := []routing.Author{{EntityType: "task", EntityKey: "T-E07-F46-001", Step: "development", RequestedModel: "opus"}}
+
+	t.Run("allow_same_model_without_route_fails_before_claim", func(t *testing.T) {
+		assertClaimRouteRejectedBeforeClaim(t, `{}`, approval, opusAuthors, []string{"E07-F46", "--allow-same-model", "owner ok"}, "--route")
+	})
+	t.Run("colliding_route_without_allow_fails_before_claim", func(t *testing.T) {
+		cfg := `{"routing":{"classes":{"balanced":["claude:opus","agy:claude-opus-5-5"]}}}`
+		assertClaimRouteRejectedBeforeClaim(t, cfg, approval, opusAuthors, []string{"E07-F46", "--route", "claude:opus"}, "no_independent_route")
+	})
+	t.Run("colliding_route_with_allow_persists_byte_exact_reason", func(t *testing.T) {
+		assertClaimRouteOverridePersistsReason(t, approval, opusAuthors)
+	})
+	t.Run("stock_single_route_degrade_claim_succeeds", func(t *testing.T) {
+		assertClaimStockSingleRouteDegrades(t, approval)
+	})
+	t.Run("invalid_reasons_rejected_before_claim", func(t *testing.T) {
+		for _, bad := range []string{"", strings.Repeat("a", 501), "\xff\xfe", "ok\x00more"} {
+			assertClaimRouteRejectedBeforeClaim(t, `{}`, approval, opusAuthors, []string{"E07-F46", "--route", "claude:opus", "--allow-same-model", bad}, "")
+		}
+	})
+}
+
+func assertClaimRouteRejectedBeforeClaim(t *testing.T, cfgJSON string, act *config.OrchestratorAction, authors []routing.Author, args []string, wantSubstr string) {
+	t.Helper()
+	claimRepo, stepRepo := setupClaimRouteTest(t, cfgJSON, "approval", act)
+	stepRepo.authors = authors
+	cmd := buildClaimRouteCmdForTest()
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	require.Error(t, err)
+	if wantSubstr != "" {
+		assert.Contains(t, err.Error(), wantSubstr)
+	}
+	assert.Zero(t, claimRepo.claimCalls)
+	assert.Empty(t, stepRepo.rows)
+}
+
+func assertClaimRouteOverridePersistsReason(t *testing.T, approval *config.OrchestratorAction, opusAuthors []routing.Author) {
+	t.Helper()
+	cfg := `{"routing":{"classes":{"balanced":["claude:opus","agy:claude-opus-5-5"]}}}`
+	claimRepo, stepRepo := setupClaimRouteTest(t, cfg, "approval", approval)
+	stepRepo.authors = opusAuthors
+	reason := "  owner ok\n日本語  "
+	cmd := buildClaimRouteCmdForTest()
+	cmd.SetArgs([]string{"E07-F46", "--route", "claude:opus", "--allow-same-model", reason})
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, 1, claimRepo.claimCalls)
+	require.Len(t, stepRepo.rows, 1)
+	assert.Equal(t, models.StepRunIndependenceOverridden, stepRepo.rows[0].Independence)
+	assert.Equal(t, reason, stepRepo.rows[0].OverrideReason)
+	assert.Equal(t, "flag", stepRepo.rows[0].RouteSource)
+}
+
+func assertClaimStockSingleRouteDegrades(t *testing.T, approval *config.OrchestratorAction) {
+	t.Helper()
+	claimRepo, stepRepo := setupClaimRouteTest(t, `{}`, "approval", approval)
+	stepRepo.authors = []routing.Author{{EntityType: "task", EntityKey: "T-E07-F46-001", Step: "development", RequestedModel: "sonnet"}}
+	cmd := buildClaimRouteCmdForTest()
+	cmd.SetArgs([]string{"E07-F46", "--route", "claude:sonnet"})
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, 1, claimRepo.claimCalls)
+	require.Len(t, stepRepo.rows, 1)
+	assert.Equal(t, models.StepRunIndependenceUnverifiedSingleRoute, stepRepo.rows[0].Independence)
 }

@@ -358,11 +358,14 @@ shared route resolver (see [Model Routing](configuration.md#model-routing)):
 | Command | Flag | Description |
 |---------|------|-------------|
 | `shark next <KEY>` | `--route <class\|route>` | Override route for this dispatch preview (`deep`, `balanced`, `fast`, or `<launcher>:<model>` such as `claude:sonnet`, `codex:gpt-5.3-codex`, `agy:gemini-4-neon`). |
+| `shark next <KEY>` | `--allow-same-model "<reason>"` | Override a strict `no_independent_route` collision on an `independent_of` review step. Requires `--route`; reason must be 1–500 bytes of valid UTF-8 with no NUL bytes. |
 | `shark run <KEY>` | `--route <class\|route>` | Override route for the next worker step only (not forwarded to later stages or cascade children). |
+| `shark run <KEY>` | `--allow-same-model "<reason>"` | Override a strict `no_independent_route` collision for the next worker step only, recording `independence = "overridden"` and the byte-exact reason in `step_runs.override_reason`. Requires `--route`. |
 | `shark claim <KEY>` | `--route <class\|route>` | Record a host-dispatched worker run in `step_runs` (`recorded_by = "claim"`). Separate from `--harness-model`. |
+| `shark claim <KEY>` | `--allow-same-model "<reason>"` | Allow claiming a colliding `--route` on an `independent_of` step and record `independence = "overridden"` with the byte-exact reason in `step_runs.override_reason`. Requires `--route`. |
 | `shark release <KEY>` | `--outcome route_unavailable` | Close open claim-recorded `step_runs` rows for `--session` as `prework_failed` so the host can retry the next fallback route. Any other outcome closes them as `succeeded`. |
 
-**Precedence:** `--route` > `routing.steps["<entity>.<step>"]` > workflow step (`class` or legacy `provider`/`model`). Use `shark admin routes` to inspect resolved routes across all loaded workflows.
+**Precedence:** `--route` > `routing.steps["<entity>.<step>"]` > workflow step (`class` or legacy `provider`/`model`). Under strict independence enforcement (multi-route config, project `routing` config, or explicit `--route`), colliding routes are dropped; if none remain and `--allow-same-model` is not supplied, `shark next` returns `action: "pause"` with `route_block.reason = "no_independent_route"` and `shark run` pauses before claiming with `0` claims and `0` `step_runs` rows. Use `shark admin routes` to inspect resolved routes and `independent_of` declarations across all loaded workflows.
 
 ---
 

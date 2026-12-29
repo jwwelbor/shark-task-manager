@@ -56,16 +56,23 @@ func (c *RunController) resolveStageRoute(
 	if rawAction == nil || !isDispatchActionType(rawAction.Action) {
 		return nil, true
 	}
-	override := consumeStageRouteOverride(loop, stage.opts.RouteOverride)
+	override, allowReason, allowSet := consumeStageRouteOverride(loop, stage.opts)
 	dec, err := c.router.Resolve(ctx, services.RouteRequest{
-		EntityType: stage.opts.EntityType,
-		EntityKey:  stage.key,
-		Step:       stage.status,
-		Action:     rawAction,
-		Override:   override,
+		EntityType:        stage.opts.EntityType,
+		EntityKey:         stage.key,
+		Step:              stage.status,
+		Action:            rawAction,
+		Override:          override,
+		AllowSameModel:    allowReason,
+		AllowSameModelSet: allowSet,
 	})
 	if err != nil {
 		stage.fail(ctx, "route_resolution", fmt.Sprintf("failed to resolve route for %s (%s): %v", stage.key, stage.status, err))
+		return nil, false
+	}
+	if dec.Block != nil {
+		stage.result.Error = formatRouteBlockError(dec.Block)
+		finishRun(stage.result, stage.status, "paused", stage.startTime)
 		return nil, false
 	}
 	if !stage.opts.DryRun && dec.AllUnavailable {
@@ -76,12 +83,12 @@ func (c *RunController) resolveStageRoute(
 	return &dec, true
 }
 
-func consumeStageRouteOverride(loop *runLoop, override string) string {
+func consumeStageRouteOverride(loop *runLoop, opts RunOptions) (string, string, bool) {
 	if loop.routeOverrideConsumed {
-		return ""
+		return "", "", false
 	}
 	loop.routeOverrideConsumed = true
-	return override
+	return opts.RouteOverride, opts.AllowSameModel, opts.AllowSameModelSet
 }
 
 func formatUnavailableRoutesError(dec routing.Decision) string {
@@ -99,9 +106,9 @@ func formatUnavailableRoutesError(dec routing.Decision) string {
 	return fmt.Sprintf("no usable route available: %s", strings.Join(parts, "; "))
 }
 
-// dispatchRoutedStage renders the prompt once and executes the Phase 1
-// pre-work fallback loop over the resolved candidate routes (REQ-F-015,
-// REQ-F-017). Returns the winning dispatch and its step_runs row ID.
+// dispatchRoutedStage renders the prompt once and executes the pre-work
+// fallback and Phase 2 partway review/QA rerun loop over the resolved
+// candidate routes (REQ-F-015, REQ-F-017, REQ-F-020, REQ-F-021).
 func (c *RunController) dispatchRoutedStage(
 	ctx context.Context,
 	stage *spawnStage,
@@ -113,13 +120,15 @@ func (c *RunController) dispatchRoutedStage(
 		return dispatched{}, 0, false
 	}
 	routes := uniqueCandidateRoutes(*stage.decision)
+	rerunnable := isRerunnableStep(stage.action, c.workflowSvc, stage.opts.EntityType, stage.status)
 	var preworkFailures []attemptedRouteFailure
 	budgetRecorded := false
 
 	for idx, route := range routes {
 		attempt := idx + 1
+		hasMore := idx+1 < len(routes)
 		attemptStage := stageForRoute(*stage, route)
-		run, rowID, fallback, done := c.runRouteAttempt(ctx, attemptStage, stepInfo, prompt, route, attempt, &budgetRecorded)
+		run, rowID, fallback, done := c.runRouteAttempt(ctx, attemptStage, stepInfo, prompt, route, attempt, &budgetRecorded, rerunnable && hasMore)
 		if done {
 			stage.action.Provider = attemptStage.action.Provider
 			stage.action.Model = attemptStage.action.Model
@@ -129,7 +138,7 @@ func (c *RunController) dispatchRoutedStage(
 			return dispatched{}, 0, false
 		}
 		preworkFailures = append(preworkFailures, attemptedRouteFailure{route: route, class: fallback.class})
-		if idx+1 < len(routes) {
+		if hasMore {
 			c.announceRouteFallback(ctx, attemptStage, route, routes[idx+1], attempt, fallback.class, fallback.tokens)
 			continue
 		}
@@ -155,6 +164,7 @@ func (c *RunController) runRouteAttempt(
 	route routing.Route,
 	attempt int,
 	budgetRecorded *bool,
+	allowPartwayRerun bool,
 ) (dispatched, int64, *preworkFallbackInfo, bool) {
 	dispatcher, err := c.selectDispatcher(route.Launcher)
 	if err != nil {
@@ -176,6 +186,11 @@ func (c *RunController) runRouteAttempt(
 		return dispatched{}, 0, nil, false
 	}
 
+	var beforeSnap *rerunTreeSnapshot
+	if allowPartwayRerun {
+		beforeSnap, _ = captureRerunTreeSnapshot(ctx, stage.opts) // nil fails closed if git state is unavailable
+	}
+
 	c.recordRoutedDispatchStart(ctx, stage, route, attempt, dispatchCmd, budgetRecorded)
 
 	started := time.Now()
@@ -183,7 +198,7 @@ func (c *RunController) runRouteAttempt(
 	if dispErr == nil && res != nil && res.ExitCode == 0 {
 		return dispatched{result: res, started: started}, rowID, nil, true
 	}
-	fb := c.handleFailedAttempt(ctx, stage, route, rowID, res, dispErr, dispatchCmd)
+	fb := c.handleFailedAttempt(ctx, stage, stepInfo, route, rowID, res, dispErr, dispatchCmd, allowPartwayRerun, beforeSnap)
 	return dispatched{}, 0, fb, false
 }
 
@@ -228,7 +243,7 @@ func (c *RunController) preflightAndBuildRouted(
 				stage.fail(ctx, "shell_quote", err.Error())
 				return "", nil, false
 			}
-			fb := c.handleFailedAttempt(ctx, stage, route, rowID, nil, err, "")
+			fb := c.handleFailedAttempt(ctx, stage, nil, route, rowID, nil, err, "", false, nil)
 			return "", fb, false
 		}
 	}
@@ -244,11 +259,14 @@ func (c *RunController) preflightAndBuildRouted(
 func (c *RunController) handleFailedAttempt(
 	ctx context.Context,
 	stage spawnStage,
+	stepInfo *services.NextStatusInfo,
 	route routing.Route,
 	rowID int64,
 	res *DispatchResult,
 	dispErr error,
 	dispatchCmd string,
+	allowPartwayRerun bool,
+	beforeSnap *rerunTreeSnapshot,
 ) *preworkFallbackInfo {
 	if dispErr == nil && res != nil && res.ExitCode != 0 {
 		dispErr = &AgentFailedError{ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, Command: res.Command}
@@ -263,6 +281,9 @@ func (c *RunController) handleFailedAttempt(
 		reported = res.ReportedModel
 	}
 	c.finishStepRunBestEffort(ctx, stage.key, stage.status, rowID, models.StepRunResultPartwayFailed, failClass, outTokens, reported)
+	if canRerunPartwayFailure(ctx, c, stage, stepInfo, beforeSnap, allowPartwayRerun) {
+		return &preworkFallbackInfo{class: failClass, tokens: outTokens, res: res, cmd: dispatchCmd}
+	}
 	c.recordDispatchError(ctx, stage, dispErr, res, dispatchCmd)
 	return nil
 }
@@ -396,6 +417,10 @@ func stageForRoute(stage spawnStage, route routing.Route) spawnStage {
 }
 
 func buildStepRunRecord(stage spawnStage, route routing.Route, attempt int) models.StepRun {
+	ind := models.StepRunIndependenceNotRequired
+	if stage.decision.Independence != "" {
+		ind = models.StepRunIndependence(stage.decision.Independence)
+	}
 	return models.StepRun{
 		EntityType:     models.EntityType(stage.opts.EntityType),
 		EntityKey:      stage.key,
@@ -409,7 +434,8 @@ func buildStepRunRecord(stage spawnStage, route routing.Route, attempt int) mode
 		SessionID:      stage.opts.SessionID,
 		RunID:          stage.opts.RunID,
 		Result:         models.StepRunResultRunning,
-		Independence:   models.StepRunIndependenceNotRequired,
+		Independence:   ind,
+		OverrideReason: stage.decision.OverrideReason,
 	}
 }
 

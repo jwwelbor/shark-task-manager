@@ -170,6 +170,7 @@ func init() {
 	)
 	runCmd.Flags().StringVar(&runSession, "session", "", "Authorized session id for --apply-result")
 	runCmd.Flags().String("route", "", "Override the resolved model class or <launcher>:<model> route for the next worker step")
+	runCmd.Flags().String("allow-same-model", "", "Allow a colliding --route on an independent_of review step with an audit reason (1..500 UTF-8 bytes; requires --route)")
 	cli.RootCmd.AddCommand(runCmd)
 }
 

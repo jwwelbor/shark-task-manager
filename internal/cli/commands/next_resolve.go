@@ -328,14 +328,21 @@ func resolveNextStepRoute(
 		return nil, false, nil
 	}
 	dec, err := cache.routeService.Resolve(ctx, services.RouteRequest{
-		EntityType: entityType,
-		EntityKey:  normalizedKey,
-		Step:       currentStatus,
-		Action:     rawAction,
-		Override:   cache.routeOverride,
+		EntityType:        entityType,
+		EntityKey:         normalizedKey,
+		Step:              currentStatus,
+		Action:            rawAction,
+		Override:          cache.routeOverride,
+		AllowSameModel:    cache.allowSameModel,
+		AllowSameModelSet: cache.allowSameModelSet,
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to resolve route for %s (%s): %w", normalizedKey, currentStatus, err)
+	}
+	if dec.Block != nil {
+		resp.Action = action.ActionPause
+		resp.RouteBlock = dec.Block
+		return nil, true, nil
 	}
 	vars["model_class"] = dec.Class
 	return &dec, false, nil

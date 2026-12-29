@@ -49,25 +49,22 @@ func (s *runInvocation) prepare(ctx context.Context) (paused bool, err error) {
 	w.childrenSvc = cli.GetPlanHierarchyService()
 	w.workflowSvc = cli.GetWorkflowService()
 	w.dispatchers = defaultDispatchers()
-	if w.router, err = buildRunRouteService(ctx, w.dispatchers, runDryRun); err != nil {
+	if w.router, err = buildRunRouteService(ctx, w.dispatchers); err != nil {
 		return true, err
 	}
 	return s.preflightAndClaim(ctx)
 }
 
-func buildRunRouteService(ctx context.Context, dispatchers map[string]runner.AgentDispatcher, dryRun bool) (*services.RouteService, error) {
+func buildRunRouteService(ctx context.Context, dispatchers map[string]runner.AgentDispatcher) (*services.RouteService, error) {
 	cfg, _ := cli.GetConfig()
 	if cfg != nil {
 		if _, err := cfg.Routing(); err != nil {
 			return nil, fmt.Errorf("parse routing config: %w", err)
 		}
 	}
-	var repo services.StepRunRepository
-	if !dryRun {
-		var err error
-		if repo, err = cli.GetStepRunRepository(ctx); err != nil {
-			return nil, fmt.Errorf("initialize step_runs repository: %w", err)
-		}
+	repo, err := cli.GetStepRunRepository(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("initialize step_runs repository: %w", err)
 	}
 	return services.NewRouteService(cfg, repo, dispatcherUsabilityFunc(dispatchers)), nil
 }
@@ -85,8 +82,16 @@ func (s *runInvocation) preflightAndClaim(ctx context.Context) (bool, error) {
 	if paused, err := s.preflightReworkStop(ctx); paused || err != nil {
 		return true, err
 	}
-	lease, qblock, status, err := acquireRunLeaseForRunnableActionWithRouter(ctx, w.transitioner, w.actionSvc, w.blocker, s.entityType, s.key, runDryRun, s.harness, w.router, s.routeOverride, w.dispatchers)
+	lease, qblock, status, err := acquireRunLeaseForRunnableActionWithRouteOptions(
+		ctx, w.transitioner, w.actionSvc, w.blocker, s.entityType, s.key, runDryRun, s.harness, w.router,
+		runRouteOptions{override: s.routeOverride, allowSameModel: s.allowSameModel, allowSameModelSet: s.allowSameModelSet},
+		w.dispatchers,
+	)
 	if err != nil {
+		var routeBlock *routeBlockError
+		if errors.As(err, &routeBlock) {
+			return true, s.pauseWithRouteBlock(status, routeBlock.block)
+		}
 		return true, fmt.Errorf("claim %s before run: %w", s.key, err)
 	}
 	s.lease = lease
@@ -159,15 +164,29 @@ func (s *runInvocation) runChild(ctx context.Context, childType, key string, chi
 	}
 	lease, qblock, status, err := acquireCascadeChildLeaseWithRouter(ctx, t, childActionSvc, w.blocker, childType, key, childOpts, w.router, w.dispatchers)
 	if err != nil {
-		if errors.Is(err, claimrepo.ErrAlreadyClaimed) {
-			return &runner.RunResult{EntityKey: key, Outcome: "paused", Error: fmt.Sprintf("cascade child %s %s is already claimed", childType, key)}, nil
-		}
-		return nil, fmt.Errorf("claim cascade child %s %s: %w", childType, key, err)
+		return handleCascadeChildLeaseErr(err, childType, key, status)
 	}
 	if qblock != nil {
 		return &runner.RunResult{EntityKey: key, FinalStatus: status, Outcome: "paused", QuestionBlock: qblock}, nil
 	}
 	return runChildController(ctx, controller, lease, childType, key, childOpts)
+}
+
+func handleCascadeChildLeaseErr(err error, childType, key, status string) (*runner.RunResult, error) {
+	var routeBlock *routeBlockError
+	if errors.As(err, &routeBlock) {
+		return &runner.RunResult{
+			EntityKey:   key,
+			FinalStatus: status,
+			Stages:      make([]runner.StageLog, 0),
+			Outcome:     "paused",
+			Error:       formatRouteBlockMessage(routeBlock.block),
+		}, nil
+	}
+	if errors.Is(err, claimrepo.ErrAlreadyClaimed) {
+		return &runner.RunResult{EntityKey: key, Outcome: "paused", Error: fmt.Sprintf("cascade child %s %s is already claimed", childType, key)}, nil
+	}
+	return nil, fmt.Errorf("claim cascade child %s %s: %w", childType, key, err)
 }
 
 type cascadeChildController interface {

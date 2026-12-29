@@ -120,6 +120,7 @@ func init() {
 	claimCmd.Flags().String("harness-version", "", "Harness version string; trimmed only, not normalized")
 	claimCmd.Flags().String("harness-model", "", "Harness model string; trimmed only, not normalized")
 	claimCmd.Flags().String("route", "", "Worker route (<launcher>:<model> or model class) to record in step_runs")
+	claimCmd.Flags().String("allow-same-model", "", "Allow a colliding --route on an independent_of review step with an audit reason (1..500 UTF-8 bytes; requires --route)")
 
 	unclaimCmd.Flags().Bool("force", false, "Administrative release without a session id")
 	unclaimCmd.Flags().String("session", "", "Session id for a safe session-scoped release")
@@ -154,8 +155,8 @@ func runClaim(cmd *cobra.Command, args []string) error {
 		return cli.NewSilentExitError(1, fmt.Errorf("unknown key format: %s", key))
 	}
 
-	input, routeTarget := claimInputFromFlags(cmd, entityType, key)
-	preparedRoute, err := prepareClaimRoute(ctx, entityType, key, routeTarget)
+	input, routeFlags := claimInputFromFlags(cmd, entityType, key)
+	preparedRoute, err := prepareClaimRoute(ctx, entityType, key, routeFlags)
 	if err != nil {
 		cli.Error(err.Error())
 		return cli.NewSilentExitError(1, err)
@@ -181,7 +182,13 @@ func runClaim(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func claimInputFromFlags(cmd *cobra.Command, entityType, key string) (services.ClaimInput, string) {
+type claimRouteFlags struct {
+	route             string
+	allowSameModel    string
+	allowSameModelSet bool
+}
+
+func claimInputFromFlags(cmd *cobra.Command, entityType, key string) (services.ClaimInput, claimRouteFlags) {
 	by, _ := cmd.Flags().GetString("by")
 	session, _ := cmd.Flags().GetString("session")
 	force, _ := cmd.Flags().GetBool("force")
@@ -189,6 +196,11 @@ func claimInputFromFlags(cmd *cobra.Command, entityType, key string) (services.C
 	rawHarnessVersion, _ := cmd.Flags().GetString("harness-version")
 	rawHarnessModel, _ := cmd.Flags().GetString("harness-model")
 	rawRoute, _ := cmd.Flags().GetString("route")
+	allowSet := cmd.Flags().Lookup("allow-same-model") != nil && cmd.Flags().Changed("allow-same-model")
+	var rawAllow string
+	if allowSet {
+		rawAllow, _ = cmd.Flags().GetString("allow-same-model")
+	}
 	harness := services.HarnessIdentity{Type: rawHarnessType, Version: rawHarnessVersion, Model: rawHarnessModel}.Normalized()
 	return services.ClaimInput{
 		EntityType:     entityType,
@@ -199,21 +211,32 @@ func claimInputFromFlags(cmd *cobra.Command, entityType, key string) (services.C
 		Harness:        harness.Type,
 		HarnessVersion: harness.Version,
 		HarnessModel:   harness.Model,
-	}, strings.TrimSpace(rawRoute)
+	}, claimRouteFlags{route: strings.TrimSpace(rawRoute), allowSameModel: rawAllow, allowSameModelSet: allowSet}
 }
 
 type preparedClaimRoute struct {
-	routeService *services.RouteService
-	routeTarget  string
-	step         string
-	action       *config.OrchestratorAction
+	routeService      *services.RouteService
+	routeTarget       string
+	allowSameModel    string
+	allowSameModelSet bool
+	step              string
+	action            *config.OrchestratorAction
 }
 
-func prepareClaimRoute(ctx context.Context, entityType, key, routeTarget string) (*preparedClaimRoute, error) {
-	if routeTarget == "" {
+func prepareClaimRoute(ctx context.Context, entityType, key string, rf claimRouteFlags) (*preparedClaimRoute, error) {
+	if rf.allowSameModelSet || rf.allowSameModel != "" {
+		if rf.route == "" {
+			return nil, fmt.Errorf("--allow-same-model requires --route")
+		}
+		if err := routing.ValidateOverrideReason(rf.allowSameModel); err != nil {
+			return nil, err
+		}
+	}
+	if rf.route == "" {
 		return nil, nil
 	}
-	if _, err := routing.ParseTarget(routeTarget); err != nil {
+	target, err := routing.ParseTarget(rf.route)
+	if err != nil {
 		return nil, err
 	}
 	deps, err := resolveClaimRouteDeps(ctx)
@@ -224,22 +247,61 @@ func prepareClaimRoute(ctx context.Context, entityType, key, routeTarget string)
 	if err != nil {
 		return nil, err
 	}
-	// Pre-validate routing config and target before acquiring the claim (REQ-F-007, TC-21b).
-	if _, err := deps.routeService.Resolve(ctx, services.RouteRequest{
-		EntityType: entityType,
-		EntityKey:  key,
-		Step:       step,
-		Action:     rawAction,
-		Override:   routeTarget,
-	}); err != nil {
+	if err := preflightClaimRouteDecision(ctx, deps.routeService, entityType, key, step, rawAction, target, rf); err != nil {
 		return nil, err
 	}
 	return &preparedClaimRoute{
-		routeService: deps.routeService,
-		routeTarget:  routeTarget,
-		step:         step,
-		action:       rawAction,
+		routeService:      deps.routeService,
+		routeTarget:       rf.route,
+		allowSameModel:    rf.allowSameModel,
+		allowSameModelSet: rf.allowSameModelSet,
+		step:              step,
+		action:            rawAction,
 	}, nil
+}
+
+func preflightClaimRouteDecision(
+	ctx context.Context,
+	routeSvc *services.RouteService,
+	entityType, key, step string,
+	rawAction *config.OrchestratorAction,
+	target routing.Target,
+	rf claimRouteFlags,
+) error {
+	if !target.IsClass() && !rf.allowSameModelSet {
+		stepDec, err := routeSvc.Resolve(ctx, services.RouteRequest{
+			EntityType: entityType, EntityKey: key, Step: step, Action: rawAction,
+		})
+		if err != nil {
+			return err
+		}
+		if stepDec.Block == nil && routeMatchesClaimStepDecision(target.Route, stepDec) {
+			return nil
+		}
+	}
+	dec, err := routeSvc.Resolve(ctx, services.RouteRequest{
+		EntityType: entityType, EntityKey: key, Step: step, Action: rawAction,
+		Override: rf.route, AllowSameModel: rf.allowSameModel, AllowSameModelSet: rf.allowSameModelSet,
+	})
+	if err != nil {
+		return err
+	}
+	if dec.Block != nil {
+		return fmt.Errorf("%s: %s", dec.Block.Reason, dec.Block.Detail)
+	}
+	return nil
+}
+
+func routeMatchesClaimStepDecision(r routing.Route, dec routing.Decision) bool {
+	if dec.Chosen == r {
+		return true
+	}
+	for _, fb := range dec.Fallbacks {
+		if fb == r {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveClaimRouteDeps(ctx context.Context) (*claimRouteDeps, error) {
@@ -287,12 +349,14 @@ func recordClaimRoute(ctx context.Context, svc *services.ClaimService, prep *pre
 		return nil
 	}
 	_, err := prep.routeService.StartHostRun(ctx, services.HostRunInput{
-		EntityType: entityType,
-		EntityKey:  key,
-		Step:       prep.step,
-		SessionID:  sessionID,
-		Route:      prep.routeTarget,
-		Action:     prep.action,
+		EntityType:        entityType,
+		EntityKey:         key,
+		Step:              prep.step,
+		SessionID:         sessionID,
+		Route:             prep.routeTarget,
+		Action:            prep.action,
+		AllowSameModel:    prep.allowSameModel,
+		AllowSameModelSet: prep.allowSameModelSet,
 	})
 	if err != nil {
 		// Best-effort release so a step_runs write error does not leak an acquired claim.

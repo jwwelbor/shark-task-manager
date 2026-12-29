@@ -111,6 +111,7 @@ func applyDecisionToNextResponse(resp *NextResponse, dec routing.Decision) {
 	resp.RouteSource = string(dec.Source)
 	resp.FallbackRoutes = formatRouteStrings(dec.Fallbacks)
 	resp.RouteNotice = formatRouteNotice(dec)
+	resp.Independence = dec.Independence
 }
 
 func formatRouteStrings(routes []routing.Route) []string {

@@ -299,3 +299,37 @@ func TestAdminRoutes_RequiresNoDatabase(t *testing.T) {
 	_, statErr := os.Stat(cli.GlobalConfig.DBPath)
 	assert.True(t, os.IsNotExist(statErr), "shark admin routes must not create or touch a DB file")
 }
+
+// TestAdminRoutes_ReportsPhase2IndependentOf verifies REQ-F-012 and REQ-F-022:
+// shark admin routes --json and table output surface independent_of for all 7
+// canonical review steps and [] for non-review steps.
+func TestAdminRoutes_ReportsPhase2IndependentOf(t *testing.T) {
+	multiWF := canonicalWorkflowFixture(t)
+	jsonOut, err := runAdminRoutesForTest(t, `{}`, multiWF, allAvailableDispatchers(), true)
+	require.NoError(t, err)
+
+	var entries []AdminRouteEntry
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &entries))
+
+	want := map[string][]string{
+		"feature.task_review":     {"feature.test_planning", "feature.task_generation"},
+		"feature.code_review":     {"task.development"},
+		"feature.approval":        {"task.development"},
+		"bug.code_review":         {"bug.development"},
+		"change.code_review":      {"change.development"},
+		"epic.feature_review":     {"epic.decomposition"},
+		"epic.integration_review": {"task.development"},
+	}
+	for step, expected := range want {
+		e := findAdminRouteEntry(t, entries, step)
+		assert.Equal(t, expected, e.IndependentOf, "step %s independent_of mismatch", step)
+	}
+	dev := findAdminRouteEntry(t, entries, "task.development")
+	assert.NotNil(t, dev.IndependentOf)
+	assert.Empty(t, dev.IndependentOf)
+
+	tableOut, err := runAdminRoutesForTest(t, `{}`, multiWF, allAvailableDispatchers(), false)
+	require.NoError(t, err)
+	assert.Contains(t, tableOut, "INDEPENDENT OF")
+	assert.Contains(t, tableOut, "task.development")
+}

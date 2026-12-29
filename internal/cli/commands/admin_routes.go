@@ -154,6 +154,7 @@ func resolveSingleAdminRoute(
 	act *config.OrchestratorAction,
 	routeSvc *services.RouteService,
 ) AdminRouteEntry {
+	indep := copyNonNilStrings(act.IndependentOf)
 	dec, err := routeSvc.Resolve(ctx, services.RouteRequest{
 		EntityType: level,
 		Step:       status,
@@ -165,7 +166,7 @@ func resolveSingleAdminRoute(
 			Class:         act.Class,
 			Candidates:    []string{},
 			MissingCLI:    []string{},
-			IndependentOf: []string{},
+			IndependentOf: indep,
 			Error:         err.Error(),
 		}
 	}
@@ -177,8 +178,14 @@ func resolveSingleAdminRoute(
 		RouteSource:   string(dec.Source),
 		Candidates:    nonNilRouteStrings(dec.Candidates),
 		MissingCLI:    missingCLIRouteStrings(dec.Skipped),
-		IndependentOf: []string{},
+		IndependentOf: indep,
 	}
+}
+
+func copyNonNilStrings(in []string) []string {
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
 }
 
 func collectUnknownRoutingStepEntries(routingCfg *routing.Config, knownSteps map[string]bool) []AdminRouteEntry {
@@ -227,7 +234,7 @@ func renderAdminRouteEntries(entries []AdminRouteEntry) error {
 	if cli.GlobalConfig.JSON {
 		return cli.OutputJSON(entries)
 	}
-	headers := []string{"STEP", "CLASS", "ROUTE", "SOURCE", "CANDIDATES", "MISSING CLI", "ERROR"}
+	headers := []string{"STEP", "CLASS", "ROUTE", "SOURCE", "CANDIDATES", "MISSING CLI", "INDEPENDENT OF", "ERROR"}
 	rows := make([][]string, 0, len(entries))
 	for _, e := range entries {
 		rows = append(rows, []string{
@@ -237,6 +244,7 @@ func renderAdminRouteEntries(entries []AdminRouteEntry) error {
 			e.RouteSource,
 			strings.Join(e.Candidates, ", "),
 			strings.Join(e.MissingCLI, ", "),
+			strings.Join(e.IndependentOf, ", "),
 			e.Error,
 		})
 	}
