@@ -112,8 +112,7 @@ func captureRerunTreeSnapshot(ctx context.Context, opts RunOptions) (*rerunTreeS
 	if dir == "" {
 		return nil, fmt.Errorf("working directory unavailable")
 	}
-	runGit := rerunGitRunner(ctx, dir)
-	topOut, err := runGit("rev-parse", "--show-toplevel")
+	topOut, err := rerunGitRunner(ctx, dir)("rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, err
 	}
@@ -121,16 +120,17 @@ func captureRerunTreeSnapshot(ctx context.Context, opts RunOptions) (*rerunTreeS
 	if err != nil {
 		return nil, err
 	}
+	rootGit := rerunGitRunner(ctx, root)
 	projectRel := rerunProjectRel(root, opts.ProjectRoot)
 	prefix, err := reviewRuntimePrefix(projectRel)
 	if err != nil {
 		return nil, err
 	}
-	worktrees, err := reviewWorktreePrefixes(root, projectRel, runGit)
+	worktrees, err := reviewWorktreePrefixes(root, projectRel, rootGit)
 	if err != nil {
 		return nil, err
 	}
-	return buildRerunSnapshot(root, projectRel, prefix, worktrees, runGit)
+	return buildRerunSnapshot(root, projectRel, prefix, worktrees, rootGit)
 }
 
 var rerunDiffArgs = []string{"diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv"}
@@ -231,7 +231,11 @@ func rerunProjectRel(repoRoot, projectRoot string) string {
 	if projectRoot == "" {
 		return "."
 	}
-	resolved, err := filepath.EvalSymlinks(projectRoot)
+	absProject, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "."
+	}
+	resolved, err := filepath.EvalSymlinks(absProject)
 	if err != nil {
 		return "."
 	}

@@ -38,44 +38,20 @@ func initCleanGitRepoForRerun(t *testing.T) string {
 
 func reviewActionSvc(status, class string, independentOf []string) *MockActionService {
 	return &MockActionService{
-		GetStatusActionFunc: func(_ context.Context, _ string) (*config.OrchestratorAction, error) {
-			return &config.OrchestratorAction{
-				Action:        config.ActionSpawnAgent,
-				AgentType:     "tech-lead",
-				Class:         class,
-				IndependentOf: independentOf,
-			}, nil
+		GetStatusActionFunc: func(context.Context, string) (*config.OrchestratorAction, error) {
+			return &config.OrchestratorAction{Action: config.ActionSpawnAgent, AgentType: "tech-lead", Class: class, IndependentOf: independentOf}, nil
 		},
-		GetStatusActionPopulatedFunc: func(_ context.Context, _ string, _ map[string]string) (*config.PopulatedAction, error) {
-			return &config.PopulatedAction{
-				Action:        config.ActionSpawnAgent,
-				AgentType:     "tech-lead",
-				Class:         class,
-				IndependentOf: independentOf,
-				Instruction:   "review " + status,
-			}, nil
+		GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
+			return &config.PopulatedAction{Action: config.ActionSpawnAgent, AgentType: "tech-lead", Class: class, IndependentOf: independentOf, Instruction: "review " + status}, nil
 		},
 	}
 }
 
 func qaWorkflowSvc() *workflow.Service {
 	wf := &config.WorkflowConfig{
-		StatusFlow: map[string][]string{
-			"code_review": {"qa", "development"},
-			"qa":          {"completed", "development"},
-			"development": {"code_review"},
-			"completed":   {},
-		},
-		StatusMetadata: map[string]config.StatusMetadata{
-			"code_review": {Phase: "review"},
-			"qa":          {Phase: "qa"},
-			"development": {Phase: "development"},
-			"completed":   {Phase: "done"},
-		},
-		SpecialStatuses: map[string][]string{
-			config.StartStatusKey:    {"development"},
-			config.CompleteStatusKey: {"completed"},
-		},
+		StatusFlow:      map[string][]string{"code_review": {"qa", "development"}, "qa": {"completed", "development"}, "development": {"code_review"}, "completed": {}},
+		StatusMetadata:  map[string]config.StatusMetadata{"code_review": {Phase: "review"}, "qa": {Phase: "qa"}, "development": {Phase: "development"}, "completed": {Phase: "done"}},
+		SpecialStatuses: map[string][]string{config.StartStatusKey: {"development"}, config.CompleteStatusKey: {"completed"}},
 	}
 	return workflow.NewServiceFromMultiLevel(&config.MultiLevelWorkflow{Feature: wf, Task: wf})
 }
@@ -219,16 +195,20 @@ func TestTC12b_PartwayReviewRerunBlockedByDirtyTreeOrNonReview(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runTC12bCase(t, tc.entityType, tc.status, tc.independentOf, nil, tc.mutate, false)
+			runTC12bCase(t, tc.entityType, tc.status, tc.independentOf, "", nil, tc.mutate, false)
 		})
 	}
 }
 
-func runTC12bCase(t *testing.T, entityType, status string, independentOf []string, setup, mutate func(*testing.T, string), wantRerun bool) {
+func runTC12bCase(t *testing.T, entityType, status string, independentOf []string, workDirRel string, setup, mutate func(*testing.T, string), wantRerun bool) {
 	t.Helper()
 	repoDir := initCleanGitRepoForRerun(t)
 	if setup != nil {
 		setup(t, repoDir)
+	}
+	workDir := repoDir
+	if workDirRel != "" {
+		workDir = filepath.Join(repoDir, workDirRel)
 	}
 	stepRepo := newRouteMockStepRunRepo()
 	router := newTestRouteService(t, `{"routing":{"classes":{"balanced":["claude:fixture-sonnet","codex:fixture-terra"]}}}`, stepRepo)
@@ -252,7 +232,7 @@ func runTC12bCase(t *testing.T, entityType, status string, independentOf []strin
 		Router: router,
 	})
 	res := ctlRun(t, ctrl, "E07-F46", RunOptions{
-		EntityType: entityType, ProjectRoot: repoDir, WorkingDir: repoDir, RunID: "run-tc12b",
+		EntityType: entityType, ProjectRoot: repoDir, WorkingDir: workDir, RunID: "run-tc12b",
 	})
 	if wantRerun {
 		assert.Equal(t, "completed", res.Outcome)
@@ -267,10 +247,11 @@ func runTC12bCase(t *testing.T, entityType, status string, independentOf []strin
 }
 
 type tc12bMutationCase struct {
-	name      string
-	setup     func(t *testing.T, repoDir string)
-	mutate    func(t *testing.T, repoDir string)
-	wantRerun bool
+	name       string
+	workDirRel string
+	setup      func(t *testing.T, repoDir string)
+	mutate     func(t *testing.T, repoDir string)
+	wantRerun  bool
 }
 
 // TestTC12b_PartwayReviewRerunBlockedByIndexAndMetadataMutations covers TC-12b
@@ -280,7 +261,7 @@ type tc12bMutationCase struct {
 func TestTC12b_PartwayReviewRerunBlockedByIndexAndMetadataMutations(t *testing.T) {
 	for _, tc := range tc12bIndexAndMetadataCases() {
 		t.Run(tc.name, func(t *testing.T) {
-			runTC12bCase(t, "feature", "code_review", []string{"task.development"}, tc.setup, tc.mutate, tc.wantRerun)
+			runTC12bCase(t, "feature", "code_review", []string{"task.development"}, tc.workDirRel, tc.setup, tc.mutate, tc.wantRerun)
 		})
 	}
 }
@@ -463,5 +444,52 @@ func TestTC10_ControllerIndependencePauseAndOverride(t *testing.T) {
 		assert.Equal(t, models.StepRunIndependenceOverridden, stepRepo.rows[0].Independence)
 		assert.Equal(t, "owner ok", stepRepo.rows[0].OverrideReason)
 		assert.Equal(t, "flag", stepRepo.rows[0].RouteSource)
+	})
+}
+
+// TestTC12b_PartwayReviewRerunNestedWorkdir covers TC-12b with --workdir set
+// to a nested subdirectory: unchanged sibling/local untracked files allow rerun,
+// while mutating a root sibling or hiding a root edit via assume-unchanged blocks.
+func TestTC12b_PartwayReviewRerunNestedWorkdir(t *testing.T) {
+	subRel := filepath.Join("services", "api")
+	setupRootSibling := func(t *testing.T, repoDir string) {
+		require.NoError(t, os.MkdirAll(filepath.Join(repoDir, subRel), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(repoDir, "sibling.txt"), []byte("v1\n"), 0o644))
+	}
+	cases := []tc12bMutationCase{
+		{
+			name: "unchanged_sibling_and_nested_allows_rerun", workDirRel: subRel, wantRerun: true,
+			setup: func(t *testing.T, repoDir string) {
+				setupRootSibling(t, repoDir)
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, subRel, "local.txt"), []byte("nested\n"), 0o644))
+			},
+			mutate: func(*testing.T, string) {},
+		},
+		{
+			name: "mutated_root_sibling_blocks_rerun", workDirRel: subRel, setup: setupRootSibling,
+			mutate: func(t *testing.T, repoDir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "sibling.txt"), []byte("v2\n"), 0o644))
+			},
+		},
+		{
+			name: "root_assume_unchanged_blocks_rerun", workDirRel: subRel, setup: setupRootSibling,
+			mutate: func(t *testing.T, repoDir string) {
+				runGitInDir(t, repoDir, "update-index", "--assume-unchanged", "README.md")
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("hidden\n"), 0o644))
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runTC12bCase(t, "feature", "code_review", []string{"task.development"}, tc.workDirRel, tc.setup, tc.mutate, tc.wantRerun)
+		})
+	}
+	t.Run("relative_project_root_resolves_nested_rel", func(t *testing.T) {
+		repoDir := initCleanGitRepoForRerun(t)
+		require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "apps", "shark"), 0o755))
+		root, err := filepath.EvalSymlinks(repoDir)
+		require.NoError(t, err)
+		t.Chdir(repoDir)
+		assert.Equal(t, "apps/shark", rerunProjectRel(root, filepath.Join("apps", "shark")))
 	})
 }
