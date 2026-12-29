@@ -98,6 +98,9 @@ func LoadMultiLevelWorkflowFromYAMLDir(workflowDir, overridesDir string) (*Multi
 		}
 		assignSlot(mlw, entry.Slot, cfg)
 		mlw.Sources[entry.Slot] = loadedFrom
+		if err := validateStepClasses(cfg); err != nil {
+			loadErrs = append(loadErrs, fmt.Errorf("invalid workflow YAML %s: %w", loadedFrom, err))
+		}
 	}
 
 	if len(loadErrs) > 0 {

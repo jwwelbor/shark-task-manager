@@ -190,10 +190,10 @@ func validateStatusAction(status string, metadata *config.StatusMetadata, strict
 	action := metadata.OrchestratorAction
 	result.ActionType, result.AgentType, result.Skills = action.Action, action.AgentType, action.Skills
 	dispatches := action.Action == config.ActionSpawnAgent || action.Action == config.ActionCheckOrResume
-	if dispatches && strings.TrimSpace(action.Provider) == "" {
+	if dispatches && strings.TrimSpace(action.Provider) == "" && strings.TrimSpace(action.Class) == "" {
 		result.Valid, result.Severity = false, "warning"
-		result.Message = fmt.Sprintf("%s action missing provider", action.Action)
-		result.Recommendation = "Set provider (e.g. anthropic, openai) so `shark next` returns a populated provider field"
+		result.Message = fmt.Sprintf("%s action missing provider or class", action.Action)
+		result.Recommendation = "Set class (e.g. deep, balanced, fast) or provider (e.g. anthropic, openai)"
 	}
 	return result
 }

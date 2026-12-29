@@ -67,12 +67,9 @@ type sharkAttackRosterMember struct {
 	Requirements      map[string]interface{} `yaml:"requirements"`
 }
 
-// sharkAttackValidCapabilityProfiles is the additive, provider-neutral
-// capability_profile enum (REQ-F-014/D-008). It grants no selection, claim,
-// or status authority and maps to no provider.
-var sharkAttackValidCapabilityProfiles = map[string]struct{}{
-	"fast": {}, "balanced": {}, "deep": {},
-}
+// Roster capability_profile values are validated via internal/modelclass
+// (REQ-F-014/D-008). The roster capability_profile grants no selection, claim,
+// routing, or status authority and maps to no provider.
 
 // validateSharkAttackRoster checks the structural contract of the optional
 // shark-attack roster. The roster describes a protocol; Shark's workflow,

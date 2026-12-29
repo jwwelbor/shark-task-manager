@@ -148,6 +148,10 @@ type Step struct {
 	// of orchestrator_action.agent_type.
 	Agent string `json:"agent,omitempty"`
 
+	// Class selects a provider-neutral model capability tier (deep, balanced,
+	// fast). Mutually exclusive with Provider and Model (REQ-F-004).
+	Class string `json:"class,omitempty"`
+
 	// Provider is the AI provider for the dispatched agent (anthropic, openai).
 	Provider string `json:"provider,omitempty"`
 

@@ -6,137 +6,7 @@ import (
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
-	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 )
-
-// REQ-F-006 result_contract values a route step can select.
-const (
-	ResultContractLegacy       = "legacy"
-	ResultContractGateResultV1 = "gate_result_v1"
-)
-
-// validOutcomeRoles is the closed set of REQ-F-006 semantic roles, reusing
-// internal/gateresult.OutcomeRole's tokens exactly — no separate role
-// vocabulary is introduced here.
-var validOutcomeRoles = map[string]bool{
-	string(gateresult.RoleSuccess):        true,
-	string(gateresult.RoleRouteRework):    true,
-	string(gateresult.RoleKickbackRework): true,
-	string(gateresult.RoleBlocked):        true,
-	string(gateresult.RoleHold):           true,
-	string(gateresult.RoleCancelled):      true,
-}
-
-// GetResultContract returns the resolved REQ-F-006 result_contract for
-// status: the step's configured value, or "legacy" when omitted, unknown to
-// the workflow, or the config is not route-based.
-func (w *WorkflowConfig) GetResultContract(status string) string {
-	if w == nil {
-		return ResultContractLegacy
-	}
-	st, ok := w.GetStep(status)
-	if !ok || st == nil || st.ResultContract == "" {
-		return ResultContractLegacy
-	}
-	return st.ResultContract
-}
-
-// GetOutcomeRoles returns the step's configured outcome_roles map (raw
-// strings), or nil when the config is not route-based, the step is unknown,
-// or it declares no roles (i.e. a legacy step).
-func (w *WorkflowConfig) GetOutcomeRoles(status string) map[string]string {
-	if w == nil {
-		return nil
-	}
-	st, ok := w.GetStep(status)
-	if !ok || st == nil {
-		return nil
-	}
-	return st.OutcomeRoles
-}
-
-// ResultContractError describes one step's result_contract/outcome_roles
-// validation failure.
-type ResultContractError struct {
-	Step    string
-	Message string
-}
-
-func (e *ResultContractError) Error() string {
-	return fmt.Sprintf("step %q: %s", e.Step, e.Message)
-}
-
-// ValidateResultContracts checks REQ-F-006's schema-level invariants for
-// every step:
-//   - result_contract, when set, must be "legacy" or "gate_result_v1"
-//   - a "gate_result_v1" step must declare outcome_roles covering every
-//     configured outcome exactly (no missing key, no extra key)
-//   - every outcome_roles value must be one of gateresult.OutcomeRole's
-//     closed set
-//
-// Returns one error per offending step; empty when the config is not
-// route-based or every step is compliant.
-func (w *WorkflowConfig) ValidateResultContracts() []error {
-	if w == nil || len(w.Steps) == 0 {
-		return nil
-	}
-	var errs []error
-	for _, name := range sortedStepNames(w) {
-		st := w.Steps[name]
-		if st == nil {
-			continue
-		}
-		switch st.ResultContract {
-		case "", ResultContractLegacy:
-			continue
-		case ResultContractGateResultV1:
-			// fall through to outcome_roles checks below
-		default:
-			errs = append(errs, &ResultContractError{
-				Step:    name,
-				Message: fmt.Sprintf("unknown result_contract %q (must be %q or %q)", st.ResultContract, ResultContractLegacy, ResultContractGateResultV1),
-			})
-			continue
-		}
-
-		missing := make([]string, 0)
-		for outcome := range st.Outcomes {
-			if _, ok := st.OutcomeRoles[outcome]; !ok {
-				missing = append(missing, outcome)
-			}
-		}
-		sort.Strings(missing)
-		if len(missing) > 0 {
-			errs = append(errs, &ResultContractError{
-				Step:    name,
-				Message: fmt.Sprintf("outcome_roles is missing a role for outcome(s): %s", strings.Join(missing, ", ")),
-			})
-		}
-
-		extra := make([]string, 0)
-		for outcome, role := range st.OutcomeRoles {
-			if _, ok := st.Outcomes[outcome]; !ok {
-				extra = append(extra, outcome)
-				continue
-			}
-			if !validOutcomeRoles[role] {
-				errs = append(errs, &ResultContractError{
-					Step:    name,
-					Message: fmt.Sprintf("outcome_roles[%q] is not a supported role: %q", outcome, role),
-				})
-			}
-		}
-		sort.Strings(extra)
-		if len(extra) > 0 {
-			errs = append(errs, &ResultContractError{
-				Step:    name,
-				Message: fmt.Sprintf("outcome_roles declares role(s) for outcome(s) not configured on this step: %s", strings.Join(extra, ", ")),
-			})
-		}
-	}
-	sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
-	return errs
-}
 
 // Core outcome vocabulary (E35-F02, decision D7). Every non-terminal,
 // non-parking step is expected to define these; steps may add extras
@@ -229,11 +99,7 @@ func (w *WorkflowConfig) AliasMap() (map[string]string, []error) {
 	if w == nil || len(w.Steps) == 0 {
 		return map[string]string{}, nil
 	}
-	names := make([]string, 0, len(w.Steps))
-	for name := range w.Steps {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := sortedStepNames(w)
 
 	out := make(map[string]string)
 	var errs []error
@@ -302,35 +168,45 @@ func (w *WorkflowConfig) ValidateCoreOutcomes() []error {
 		if st == nil {
 			continue
 		}
-		for outcome, target := range st.ReworkOutcomes {
-			if strings.TrimSpace(outcome) == "" {
-				errs = append(errs, fmt.Errorf("step %q rework_outcomes contains an empty outcome key", name))
-			}
-			if _, ok := w.Steps[target]; !ok {
-				errs = append(errs, fmt.Errorf("step %q rework outcome %q targets unknown step %q", name, outcome, target))
-			}
-		}
+		errs = append(errs, w.validateStepReworkOutcomes(name, st)...)
 		if st.Terminal || st.Parking {
 			continue
 		}
-		var missing []string
-		for _, core := range CoreOutcomes {
-			if _, ok := st.Outcomes[core]; !ok {
-				missing = append(missing, core)
-			}
+		errs = append(errs, w.validateWorkableStepOutcomes(name, st)...)
+	}
+	sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
+	return errs
+}
+
+func (w *WorkflowConfig) validateStepReworkOutcomes(name string, st *Step) []error {
+	var errs []error
+	for outcome, target := range st.ReworkOutcomes {
+		if strings.TrimSpace(outcome) == "" {
+			errs = append(errs, fmt.Errorf("step %q rework_outcomes contains an empty outcome key", name))
 		}
-		if len(missing) > 0 {
-			errs = append(errs, &CoreOutcomeError{Step: name, Missing: missing})
-		}
-		// Every outcome target must resolve to a defined step.
-		for outcome, target := range st.Outcomes {
-			if _, ok := w.Steps[target]; !ok {
-				errs = append(errs, fmt.Errorf("step %q outcome %q targets unknown step %q", name, outcome, target))
-			}
+		if _, ok := w.Steps[target]; !ok {
+			errs = append(errs, fmt.Errorf("step %q rework outcome %q targets unknown step %q", name, outcome, target))
 		}
 	}
-	// Deterministic ordering for stable validate output.
-	sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
+	return errs
+}
+
+func (w *WorkflowConfig) validateWorkableStepOutcomes(name string, st *Step) []error {
+	var errs []error
+	var missing []string
+	for _, core := range CoreOutcomes {
+		if _, ok := st.Outcomes[core]; !ok {
+			missing = append(missing, core)
+		}
+	}
+	if len(missing) > 0 {
+		errs = append(errs, &CoreOutcomeError{Step: name, Missing: missing})
+	}
+	for outcome, target := range st.Outcomes {
+		if _, ok := w.Steps[target]; !ok {
+			errs = append(errs, fmt.Errorf("step %q outcome %q targets unknown step %q", name, outcome, target))
+		}
+	}
 	return errs
 }
 
@@ -355,6 +231,20 @@ func buildWorkflowMapsFromSteps(cfg *WorkflowConfig) {
 	if cfg == nil || len(cfg.Steps) == 0 {
 		return
 	}
+	ensureLegacyMaps(cfg)
+	terminals, aggregations, workable := classifyWorkflowSteps(cfg.Steps)
+
+	for name, st := range cfg.Steps {
+		if st == nil {
+			continue
+		}
+		cfg.StatusMetadata[name] = stepToStatusMetadata(st)
+		cfg.StatusFlow[name] = stepToStatusFlow(st, workable)
+	}
+	applyDerivedSpecialStatuses(cfg, terminals, aggregations)
+}
+
+func ensureLegacyMaps(cfg *WorkflowConfig) {
 	if cfg.StatusFlow == nil {
 		cfg.StatusFlow = make(map[string][]string)
 	}
@@ -364,10 +254,10 @@ func buildWorkflowMapsFromSteps(cfg *WorkflowConfig) {
 	if cfg.SpecialStatuses == nil {
 		cfg.SpecialStatuses = make(map[string][]string)
 	}
+}
 
-	// First pass: classify steps for special-status derivation.
-	var terminals, aggregations, workable []string
-	for name, st := range cfg.Steps {
+func classifyWorkflowSteps(steps map[string]*Step) (terminals, aggregations, workable []string) {
+	for name, st := range steps {
 		if st == nil {
 			continue
 		}
@@ -384,60 +274,54 @@ func buildWorkflowMapsFromSteps(cfg *WorkflowConfig) {
 	sort.Strings(terminals)
 	sort.Strings(aggregations)
 	sort.Strings(workable)
+	return terminals, aggregations, workable
+}
 
-	// Second pass: derive per-step metadata and transitions.
-	for name, st := range cfg.Steps {
-		if st == nil {
-			continue
-		}
-		meta := StatusMetadata{
-			Color:               st.Color,
-			DisplayToken:        st.DisplayToken,
-			Description:         st.Description,
-			Phase:               st.Phase,
-			AgentTypes:          st.AgentTypes,
-			ProgressWeight:      st.ProgressWeight,
-			Responsibility:      st.Responsibility,
-			BlocksFeature:       st.BlocksFeature,
-			IsPlanning:          st.IsPlanning,
-			AggregatesFrom:      st.AggregatesFrom,
-			ExcludeFromProgress: st.ExcludeFromProgress,
-			SprintBucket:        st.SprintBucket,
-		}
-		// Build orchestrator action from the consolidated step fields.
-		if st.Action != "" || st.Prompt != "" {
-			meta.OrchestratorAction = &action.OrchestratorAction{
-				Action:              st.Action,
-				AgentType:           st.Agent,
-				Provider:            st.Provider,
-				Model:               st.Model,
-				Effort:              st.Effort,
-				Skills:              st.Skills,
-				InstructionTemplate: st.Prompt,
-			}
-		}
-		// Surface the spawn agent as an agent type for `--agent` targeting when
-		// the step didn't list agent_types explicitly.
-		if st.Agent != "" && len(meta.AgentTypes) == 0 {
-			meta.AgentTypes = []string{st.Agent}
-		}
-		cfg.StatusMetadata[name] = meta
-
-		switch {
-		case st.Terminal:
-			cfg.StatusFlow[name] = []string{}
-		case st.Parking:
-			// Parking resume targets are computed from history at runtime; for
-			// the legacy transition view we expose every workable step as a
-			// permissible return target (mirrors old blocked -> ready_for_X).
-			cfg.StatusFlow[name] = append([]string{}, workable...)
-		default:
-			cfg.StatusFlow[name] = uniqueSortedOutcomeTargets(st.Outcomes)
+func stepToStatusMetadata(st *Step) StatusMetadata {
+	meta := StatusMetadata{
+		Color:               st.Color,
+		DisplayToken:        st.DisplayToken,
+		Description:         st.Description,
+		Phase:               st.Phase,
+		AgentTypes:          st.AgentTypes,
+		ProgressWeight:      st.ProgressWeight,
+		Responsibility:      st.Responsibility,
+		BlocksFeature:       st.BlocksFeature,
+		IsPlanning:          st.IsPlanning,
+		AggregatesFrom:      st.AggregatesFrom,
+		ExcludeFromProgress: st.ExcludeFromProgress,
+		SprintBucket:        st.SprintBucket,
+	}
+	if st.Action != "" || st.Prompt != "" {
+		meta.OrchestratorAction = &action.OrchestratorAction{
+			Action:              st.Action,
+			AgentType:           st.Agent,
+			Class:               st.Class,
+			Provider:            st.Provider,
+			Model:               st.Model,
+			Effort:              st.Effort,
+			Skills:              st.Skills,
+			InstructionTemplate: st.Prompt,
 		}
 	}
+	if st.Agent != "" && len(meta.AgentTypes) == 0 {
+		meta.AgentTypes = []string{st.Agent}
+	}
+	return meta
+}
 
-	// Derive special statuses from the step set. Only set keys the steps imply;
-	// never clobber an explicitly-provided value with an empty one.
+func stepToStatusFlow(st *Step, workable []string) []string {
+	switch {
+	case st.Terminal:
+		return []string{}
+	case st.Parking:
+		return append([]string{}, workable...)
+	default:
+		return uniqueSortedOutcomeTargets(st.Outcomes)
+	}
+}
+
+func applyDerivedSpecialStatuses(cfg *WorkflowConfig, terminals, aggregations []string) {
 	if cfg.Start != "" {
 		cfg.SpecialStatuses[StartStatusKey] = []string{cfg.Start}
 	}
@@ -459,23 +343,12 @@ func uniqueSortedOutcomeTargets(outcomes map[string]string) []string {
 	if len(outcomes) == 0 {
 		return []string{}
 	}
-	// bestPriority tracks the lowest outcome-key priority seen for each target.
 	bestPriority := make(map[string]int, len(outcomes))
 	for key, target := range outcomes {
 		if target == "" {
 			continue
 		}
-		var p int
-		switch key {
-		case "pass":
-			p = 0
-		case "fail":
-			p = 1
-		case "blocked":
-			p = 2
-		default:
-			p = 3
-		}
+		p := outcomeKeyPriority(key)
 		if cur, seen := bestPriority[target]; !seen || p < cur {
 			bestPriority[target] = p
 		}
@@ -499,4 +372,17 @@ func uniqueSortedOutcomeTargets(outcomes map[string]string) []string {
 		out[i] = e.target
 	}
 	return out
+}
+
+func outcomeKeyPriority(key string) int {
+	switch key {
+	case "pass":
+		return 0
+	case "fail":
+		return 1
+	case "blocked":
+		return 2
+	default:
+		return 3
+	}
 }

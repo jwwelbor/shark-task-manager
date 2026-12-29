@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jwwelbor/shark-task-manager/internal/modelclass"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 )
 
@@ -18,6 +19,10 @@ type OrchestratorAction struct {
 
 	// AgentType specifies the type of agent to spawn (required for spawn_agent action)
 	AgentType string `json:"agent_type,omitempty" yaml:"agent_type,omitempty"`
+
+	// Class selects a provider-neutral model capability tier (deep, balanced,
+	// fast). Mutually exclusive with Provider and Model (REQ-F-004).
+	Class string `json:"class,omitempty" yaml:"class,omitempty"`
 
 	// Provider specifies the AI provider to use for dispatch (e.g., "anthropic", "openai").
 	// Optional — when empty, the run controller defaults to "anthropic" (Claude).
@@ -92,6 +97,10 @@ func (oa *OrchestratorAction) Validate() error {
 			oa.Effort, strings.Join(ValidEffortLevels, ", "))
 	}
 
+	if err := oa.validateClass(); err != nil {
+		return err
+	}
+
 	// spawn_agent requires agent_type and skills
 	if oa.Action == ActionSpawnAgent {
 		if strings.TrimSpace(oa.AgentType) == "" {
@@ -105,21 +114,31 @@ func (oa *OrchestratorAction) Validate() error {
 	return nil
 }
 
+func (oa *OrchestratorAction) validateClass() error {
+	if oa.Class == "" {
+		return nil
+	}
+	if !modelclass.IsValid(oa.Class) {
+		return fmt.Errorf("invalid class: %s (must be one of: %s)",
+			oa.Class, strings.Join(modelclass.All(), ", "))
+	}
+	if strings.TrimSpace(oa.Provider) != "" || strings.TrimSpace(oa.Model) != "" {
+		return fmt.Errorf("class %q cannot be set together with provider or model", oa.Class)
+	}
+	return nil
+}
+
 // ValidateWithContext validates the OrchestratorAction with status context for detailed error messages
 // statusName is the name of the status (e.g., "ready_for_development") for error context
 func (oa *OrchestratorAction) ValidateWithContext(statusName string) error {
-	// 1. Validate action enum
 	if !stringSliceContains(ValidActionTypes, oa.Action) {
-		validActionsStr := strings.Join(ValidActionTypes, ", ")
 		return &OrchestratorValidationError{
 			StatusName:   statusName,
 			FieldName:    "action",
 			Problem:      fmt.Sprintf("Invalid action type \"%s\"", oa.Action),
-			SuggestedFix: fmt.Sprintf("Use one of: %s", validActionsStr),
+			SuggestedFix: fmt.Sprintf("Use one of: %s", strings.Join(ValidActionTypes, ", ")),
 		}
 	}
-
-	// 2. Validate instruction_template (required for all actions)
 	if strings.TrimSpace(oa.InstructionTemplate) == "" {
 		return &OrchestratorValidationError{
 			StatusName:   statusName,
@@ -128,56 +147,76 @@ func (oa *OrchestratorAction) ValidateWithContext(statusName string) error {
 			SuggestedFix: "Add instruction_template with placeholders (e.g., {id}, {title}, {status}, {file_path})",
 		}
 	}
-
-	// 2b. Validate effort enum, when set
 	if oa.Effort != "" && !stringSliceContains(ValidEffortLevels, strings.ToLower(strings.TrimSpace(oa.Effort))) {
-		validEffortsStr := strings.Join(ValidEffortLevels, ", ")
 		return &OrchestratorValidationError{
 			StatusName:   statusName,
 			FieldName:    "effort",
 			Problem:      fmt.Sprintf("Invalid effort \"%s\"", oa.Effort),
-			SuggestedFix: fmt.Sprintf("Use one of: %s", validEffortsStr),
+			SuggestedFix: fmt.Sprintf("Use one of: %s", strings.Join(ValidEffortLevels, ", ")),
 		}
 	}
-
-	// 3. Validate spawn_agent specific requirements
+	if err := oa.validateClassWithContext(statusName); err != nil {
+		return err
+	}
 	if oa.Action == ActionSpawnAgent {
-		if strings.TrimSpace(oa.AgentType) == "" {
+		if err := oa.validateSpawnAgentWithContext(statusName); err != nil {
+			return err
+		}
+	}
+	_ = validateTemplateSyntax(oa.InstructionTemplate)
+	return nil
+}
+
+func (oa *OrchestratorAction) validateClassWithContext(statusName string) error {
+	if oa.Class == "" {
+		return nil
+	}
+	if !modelclass.IsValid(oa.Class) {
+		return &OrchestratorValidationError{
+			StatusName:   statusName,
+			FieldName:    "class",
+			Problem:      fmt.Sprintf("Invalid class %q", oa.Class),
+			SuggestedFix: fmt.Sprintf("Use one of: %s", strings.Join(modelclass.All(), ", ")),
+		}
+	}
+	if strings.TrimSpace(oa.Provider) != "" || strings.TrimSpace(oa.Model) != "" {
+		return &OrchestratorValidationError{
+			StatusName:   statusName,
+			FieldName:    "class",
+			Problem:      fmt.Sprintf("class %q cannot be combined with provider or model", oa.Class),
+			SuggestedFix: "Remove either class or provider/model on this step",
+		}
+	}
+	return nil
+}
+
+func (oa *OrchestratorAction) validateSpawnAgentWithContext(statusName string) error {
+	if strings.TrimSpace(oa.AgentType) == "" {
+		return &OrchestratorValidationError{
+			StatusName:   statusName,
+			FieldName:    "agent_type",
+			Problem:      "Missing required field for spawn_agent action",
+			SuggestedFix: "Add agent_type (e.g., \"developer\", \"business-analyst\")",
+		}
+	}
+	if len(oa.Skills) == 0 {
+		return &OrchestratorValidationError{
+			StatusName:   statusName,
+			FieldName:    "skills",
+			Problem:      "Empty or missing skills array for spawn_agent action",
+			SuggestedFix: "Add at least one skill to skills array",
+		}
+	}
+	for i, skill := range oa.Skills {
+		if strings.TrimSpace(skill) == "" {
 			return &OrchestratorValidationError{
 				StatusName:   statusName,
-				FieldName:    "agent_type",
-				Problem:      "Missing required field for spawn_agent action",
-				SuggestedFix: "Add agent_type (e.g., \"developer\", \"business-analyst\")",
-			}
-		}
-
-		if len(oa.Skills) == 0 {
-			return &OrchestratorValidationError{
-				StatusName:   statusName,
-				FieldName:    "skills",
-				Problem:      "Empty or missing skills array for spawn_agent action",
-				SuggestedFix: "Add at least one skill to skills array",
-			}
-		}
-
-		// Check for empty skill strings
-		for i, skill := range oa.Skills {
-			if strings.TrimSpace(skill) == "" {
-				return &OrchestratorValidationError{
-					StatusName:   statusName,
-					FieldName:    fmt.Sprintf("skills[%d]", i),
-					Problem:      "Empty skill string in skills array",
-					SuggestedFix: "Remove empty skill or provide skill name",
-				}
+				FieldName:    fmt.Sprintf("skills[%d]", i),
+				Problem:      "Empty skill string in skills array",
+				SuggestedFix: "Remove empty skill or provide skill name",
 			}
 		}
 	}
-
-	// 4. Validate template syntax (warnings, not errors - log but don't fail)
-	// Note: In a real implementation, these would be logged as warnings
-	// For now, we just validate the syntax but don't fail
-	_ = validateTemplateSyntax(oa.InstructionTemplate)
-
 	return nil
 }
 
@@ -188,6 +227,7 @@ func (oa *OrchestratorAction) ToPopulatedAction(placeholders map[string]string) 
 	return &PopulatedAction{
 		Action:      oa.Action,
 		AgentType:   oa.AgentType,
+		Class:       oa.Class,
 		Provider:    oa.Provider,
 		Model:       oa.Model,
 		Effort:      strings.ToLower(trimmedEffort),
