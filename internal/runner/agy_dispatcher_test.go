@@ -65,13 +65,24 @@ func runAgyHelperAction(args []string) {
 	os.Exit(0)
 }
 
+const helperFixtureSetupExitCode = 98
+
+func parseHelperExitCode(raw string) int {
+	code, err := strconv.Atoi(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid fixture exit code %q: %v\n", raw, err)
+		os.Exit(helperFixtureSetupExitCode)
+	}
+	return code
+}
+
 func emitRawAndExit(args []string, defaultCode int) {
 	if len(args) > 0 {
 		fmt.Print(args[0])
 	}
 	code := defaultCode
 	if len(args) > 1 {
-		code, _ = strconv.Atoi(args[1])
+		code = parseHelperExitCode(args[1])
 	}
 	os.Exit(code)
 }
@@ -95,7 +106,7 @@ func emitFixtureAndExit(args []string) {
 	}
 	code := 0
 	if len(args) > 2 {
-		code, _ = strconv.Atoi(args[2])
+		code = parseHelperExitCode(args[2])
 	}
 	os.Exit(code)
 }
@@ -286,6 +297,10 @@ func TestTC05a_AgyDispatcher_InvalidEnvelopesRejected(t *testing.T) {
 		{"duplicate status key", "raw", `{"status":"SUCCESS","status":"SUCCESS","response":"ok"}`},
 		{"duplicate response key", "raw", `{"status":"SUCCESS","response":"a","response":"b"}`},
 		{"duplicate nested usage output_tokens", "raw", `{"status":"SUCCESS","response":"ok","usage":{"output_tokens":42,"output_tokens":0}}`},
+		{"unicode fold usage then long-s", "raw", `{"status":"SUCCESS","response":"ok","usage":{"output_tokens":42},"u\u017fage":{"output_tokens":0}}`},
+		{"unicode fold long-s then usage", "raw", `{"status":"SUCCESS","response":"ok","u\u017fage":{"output_tokens":0},"usage":{"output_tokens":42}}`},
+		{"unicode fold output_tokens then long-s", "raw", `{"status":"SUCCESS","response":"ok","usage":{"output_tokens":42,"output_token\u017f":0}}`},
+		{"unicode fold long-s then output_tokens", "raw", `{"status":"SUCCESS","response":"ok","usage":{"output_token\u017f":0,"output_tokens":42}}`},
 		{"trailing garbage", "raw", `{"status":"SUCCESS","response":"ok"} trailing`},
 		{"second object", "raw", `{"status":"SUCCESS","response":"ok"} {}`},
 		{"empty response", "raw", `{"status":"SUCCESS","response":"   "}`},
@@ -391,5 +406,31 @@ func testAgyActiveChildCancellation(t *testing.T) {
 		assert.Less(t, time.Since(start), 5*time.Second)
 	case <-time.After(5 * time.Second):
 		t.Fatal("Dispatch did not return promptly after canceling active child")
+	}
+}
+
+func TestAgyHelperProcess_InvalidExitCodeFailsLoudly(t *testing.T) {
+	cases := []struct {
+		name   string
+		action string
+		args   []string
+	}{
+		{"raw_exit invalid code", "raw_exit", []string{"{}", "not-an-int"}},
+		{"fixture invalid code", "fixture", []string{"", "", "not-an-int"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &AgyDispatcher{
+				cmdFactory:   agyHelperCmd(t, nil, tc.action, tc.args...),
+				lookPathFunc: successLookPath,
+			}
+			res, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "hi"})
+			var failedErr *AgentFailedError
+			require.ErrorAs(t, err, &failedErr)
+			assert.Equal(t, helperFixtureSetupExitCode, failedErr.ExitCode)
+			require.NotNil(t, res)
+			assert.Equal(t, helperFixtureSetupExitCode, res.ExitCode)
+			assert.Contains(t, res.Stderr, "invalid fixture exit code")
+		})
 	}
 }

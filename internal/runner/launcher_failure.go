@@ -295,7 +295,8 @@ func classifyCodexErrorLine(line string) routing.FailureClass {
 	if containsAny(line, "model is not supported", "model_not_found", "unsupported model", "invalid model", "unsupported reasoning effort") {
 		return routing.FailureRejectedModel
 	}
-	if containsAny(line, "you've hit your usage limit", "usage limit", "usage_limit_reached", "insufficient_quota", "current quota", "api quota", "account quota", "model quota", "billing quota") {
+	body := strings.TrimSpace(strings.TrimPrefix(line, "error:"))
+	if strings.TrimSuffix(body, ".") == "quota exceeded" || containsAny(line, "you've hit your usage limit", "usage limit", "usage_limit_reached", "insufficient_quota", "current quota", "api quota", "account quota", "model quota", "billing quota") {
 		return routing.FailureQuotaExhausted
 	}
 	return routing.FailureUnrecognized

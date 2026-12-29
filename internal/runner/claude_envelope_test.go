@@ -134,6 +134,9 @@ func TestTC06b_ClaudeEnvelope_ErrorPreservesReportedModel(t *testing.T) {
 		{"nonzero exit duplicate keys fail closed with empty reported model", "1",
 			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42,"output_tokens":0},"modelUsage":{"claude-opus-4-6":{"outputTokens":42}}}`,
 			""},
+		{"nonzero exit unicode fold duplicate keys fail closed with empty reported model", "1",
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42},"u\u017fage":{"output_tokens":0},"modelUsage":{"claude-opus-4-6":{"outputTokens":42}}}`,
+			""},
 	}
 
 	for _, tc := range cases {
@@ -168,6 +171,10 @@ func TestTC06b_ClaudeEnvelope_DuplicateNestedKeysRejected(t *testing.T) {
 		{"duplicate nested output_tokens", `{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"output_tokens":42,"output_tokens":0}}`},
 		{"duplicate modelUsage key", `{"type":"result","subtype":"success","is_error":false,"result":"ok","modelUsage":{"claude-opus-4-6":{"outputTokens":42},"claude-opus-4-6":{"outputTokens":0}}}`},
 		{"duplicate nested outputTokens", `{"type":"result","subtype":"success","is_error":false,"result":"ok","modelUsage":{"claude-opus-4-6":{"outputTokens":42,"outputTokens":0}}}`},
+		{"unicode fold usage then long-s", `{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"output_tokens":42},"u\u017fage":{"output_tokens":0}}`},
+		{"unicode fold long-s then usage", `{"type":"result","subtype":"success","is_error":false,"result":"ok","u\u017fage":{"output_tokens":0},"usage":{"output_tokens":42}}`},
+		{"unicode fold output_tokens then long-s", `{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"output_tokens":42,"output_token\u017f":0}}`},
+		{"unicode fold long-s then output_tokens", `{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"output_token\u017f":0,"output_tokens":42}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

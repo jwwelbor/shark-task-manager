@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -265,8 +266,8 @@ func parseClaudeResultEnvelopeBody(raw string) (claudeResultEnvelopeBody, bool) 
 }
 
 // validateUniqueJSONKeys verifies that raw contains a single valid JSON value
-// with no duplicate object keys (exact or case-folded) at any nesting level
-// and no trailing tokens.
+// with no duplicate object keys (exact or Unicode simple-folded, matching
+// encoding/json field resolution) at any nesting level and no trailing tokens.
 func validateUniqueJSONKeys(raw string) error {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	if err := validateUniqueJSONValue(dec); err != nil {
@@ -307,7 +308,7 @@ func validateUniqueJSONObject(dec *json.Decoder) error {
 		if !ok {
 			return errors.New("non-string json key")
 		}
-		norm := strings.ToLower(key)
+		norm := canonicalFoldKey(key)
 		if _, dup := seen[norm]; dup {
 			return errors.New("duplicate json key")
 		}
@@ -321,6 +322,28 @@ func validateUniqueJSONObject(dec *json.Decoder) error {
 		return errors.New("unterminated json object")
 	}
 	return nil
+}
+
+// canonicalFoldKey maps each rune to the minimum rune in its unicode.SimpleFold
+// equivalence cycle so keys that encoding/json matches to the same struct field
+// (such as ASCII 's' and long s U+017F) collide in duplicate-key checks.
+func canonicalFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		b.WriteRune(canonicalFoldRune(r))
+	}
+	return b.String()
+}
+
+func canonicalFoldRune(r rune) rune {
+	minRune := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f < minRune {
+			minRune = f
+		}
+	}
+	return minRune
 }
 
 func validateUniqueJSONArray(dec *json.Decoder) error {

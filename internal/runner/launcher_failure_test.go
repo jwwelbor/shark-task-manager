@@ -87,7 +87,9 @@ func TestTC06a_ClassifyCodex_PreWorkAndPartway(t *testing.T) {
 		failedExecCase("auth required", 1, "", auth, routing.FailureAuthRequired, testIntPtr(0), true),
 		failedExecCase("quota after stdout emitted is partway", 1, "partial work output", quota, routing.FailureQuotaExhausted, nil, false),
 		failedExecCase("midturn tool activity then quota with empty stdout is partway", 1, "", quotaMidturn, routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("diff transcript then quota exceeded with empty stdout is partway", 1, "", midturnUnrec+"\nERROR: quota exceeded\n", routing.FailureQuotaExhausted, nil, false),
 		failedExecCase("diff transcript then quota with empty stdout is partway", 1, "", midturnUnrec+"\nERROR: You've hit your usage limit.\n", routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("startup exact quota exceeded is prework", 1, "", "OpenAI Codex v0.178.0\n--------\nworkdir: /workspace\n--------\nuser\nhi\nERROR: quota exceeded\n", routing.FailureQuotaExhausted, testIntPtr(0), true),
 		failedExecCase("non-startup preamble then auth error with empty stdout is partway", 1, "", "ran tool step\nError: Not logged in. Run `codex login`.\n", routing.FailureAuthRequired, nil, false),
 		{name: "success returns none", res: &DispatchResult{ExitCode: 0}, wantClass: routing.FailureNone},
 	})
@@ -261,5 +263,75 @@ func TestTC13_Classifiers_DiskQuotaNotMisclassifiedAsProviderQuota(t *testing.T)
 	})
 	runClassifierCases(t, ClassifyCodex, []failureCase{
 		failedExecCase("codex stderr disk quota exceeded is unrecognized", 1, "", codexDiskStderr, routing.FailureUnrecognized, nil, false),
+		failedExecCase("codex stderr bare disk quota exceeded is unrecognized", 1, "", "OpenAI Codex v0.178.0\n--------\nworkdir: /workspace\n--------\nuser\nhi\nERROR: disk quota exceeded\n", routing.FailureUnrecognized, nil, false),
 	})
+}
+
+func TestTC13_ClassifyClaude_UnicodeSimpleFoldDuplicateKeysFailClosed(t *testing.T) {
+	runClassifierCases(t, ClassifyClaude, []failureCase{
+		failedExecCase("usage then long-s u\u017fage", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42},"u\u017fage":{"output_tokens":0}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("long-s u\u017fage then usage", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","u\u017fage":{"output_tokens":0},"usage":{"output_tokens":42}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("output_tokens then long-s output_token\u017f", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42,"output_token\u017f":0}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("long-s output_token\u017f then output_tokens", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_token\u017f":0,"output_tokens":42}}`,
+			"", routing.FailureUnrecognized, nil, false),
+		failedExecCase("kelvin sign output_to\u212aens alias", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42,"output_to\u212aens":0}}`,
+			"", routing.FailureUnrecognized, nil, false),
+	})
+}
+
+func TestTC13_ClassifyAgy_UnicodeSimpleFoldDuplicateKeysFailClosed(t *testing.T) {
+	runClassifierCases(t, ClassifyAgy, []failureCase{
+		failedExecCase("usage then long-s u\u017fage", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":0,"usage":{"output_tokens":42},"u\u017fage":{"output_tokens":0}}`,
+			"", routing.FailureInvalidOutput, nil, false),
+		failedExecCase("long-s u\u017fage then usage", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":0,"u\u017fage":{"output_tokens":0},"usage":{"output_tokens":42}}`,
+			"", routing.FailureInvalidOutput, nil, false),
+		failedExecCase("output_tokens then long-s output_token\u017f", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":0,"usage":{"output_tokens":42,"output_token\u017f":0}}`,
+			"", routing.FailureInvalidOutput, nil, false),
+		failedExecCase("long-s output_token\u017f then output_tokens", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":0,"usage":{"output_token\u017f":0,"output_tokens":42}}`,
+			"", routing.FailureInvalidOutput, nil, false),
+	})
+}
+
+func TestTC13_RunController_UnicodeFoldDuplicateKeysNoFallback(t *testing.T) {
+	cases := []struct {
+		name, primary, backup string
+		exitCode              int
+		stdout                string
+		wantClass             routing.FailureClass
+	}{
+		{"claude usage/u\u017fage", "claude", "codex", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42},"u\u017fage":{"output_tokens":0}}`,
+			routing.FailureUnrecognized},
+		{"claude output_tokens/output_token\u017f", "claude", "codex", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":42,"output_token\u017f":0}}`,
+			routing.FailureUnrecognized},
+		{"agy usage/u\u017fage", "agy", "codex", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":0,"usage":{"output_tokens":42},"u\u017fage":{"output_tokens":0}}`,
+			routing.FailureInvalidOutput},
+		{"agy output_tokens/output_token\u017f", "agy", "codex", 3,
+			`{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: model quota exhausted","num_turns":0,"usage":{"output_tokens":42,"output_token\u017f":0}}`,
+			routing.FailureInvalidOutput},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := runStopWithoutFallbackCase(t, tc.primary, tc.backup, func() (*DispatchResult, error) {
+				return &DispatchResult{ExitCode: tc.exitCode, Stdout: tc.stdout}, &AgentFailedError{ExitCode: tc.exitCode, Stdout: tc.stdout}
+			})
+			assert.Equal(t, models.StepRunResultPartwayFailed, row.Result)
+			assert.Equal(t, string(tc.wantClass), row.FailureClass)
+			assert.Nil(t, row.OutputTokens)
+		})
+	}
 }
