@@ -2,13 +2,13 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
-	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/spf13/cobra"
 )
@@ -155,21 +155,31 @@ func runClaim(cmd *cobra.Command, args []string) error {
 		return cli.NewSilentExitError(1, fmt.Errorf("unknown key format: %s", key))
 	}
 
-	input, routeFlags := claimInputFromFlags(cmd, entityType, key)
-	preparedRoute, err := prepareClaimRoute(ctx, entityType, key, routeFlags)
+	svc := getClaimService()
+	canonicalKey, err := svc.CanonicalizeKey(ctx, entityType, key)
 	if err != nil {
 		cli.Error(err.Error())
 		return cli.NewSilentExitError(1, err)
 	}
 
-	svc := getClaimService()
+	input, routeFlags := claimInputFromFlags(cmd, entityType, canonicalKey)
+	preparedRoute, err := prepareClaimRoute(ctx, entityType, canonicalKey, routeFlags)
+	if err != nil {
+		cli.Error(err.Error())
+		return cli.NewSilentExitError(1, err)
+	}
+
 	claimed, err := svc.Claim(ctx, input)
 	if err != nil {
 		cli.Error(err.Error())
 		return cli.NewSilentExitError(1, err)
 	}
 
-	if err := recordClaimRoute(ctx, svc, preparedRoute, entityType, key, claimed.SessionID); err != nil {
+	claimedKey := canonicalKey
+	if strings.TrimSpace(claimed.EntityKey) != "" {
+		claimedKey = claimed.EntityKey
+	}
+	if err := recordClaimRoute(ctx, svc, preparedRoute, entityType, claimedKey, claimed.SessionID); err != nil {
 		cli.Error(err.Error())
 		return cli.NewSilentExitError(1, err)
 	}
@@ -223,31 +233,31 @@ type preparedClaimRoute struct {
 	action            *config.OrchestratorAction
 }
 
-func prepareClaimRoute(ctx context.Context, entityType, key string, rf claimRouteFlags) (*preparedClaimRoute, error) {
-	if rf.allowSameModelSet || rf.allowSameModel != "" {
-		if rf.route == "" {
-			return nil, fmt.Errorf("--allow-same-model requires --route")
-		}
-		if err := routing.ValidateOverrideReason(rf.allowSameModel); err != nil {
+func prepareClaimRoute(ctx context.Context, entityType, canonicalKey string, rf claimRouteFlags) (*preparedClaimRoute, error) {
+	if rf.route == "" && !rf.allowSameModelSet && rf.allowSameModel == "" {
+		return nil, nil
+	}
+	deps, err := resolveClaimRouteDeps(ctx, rf.route != "")
+	if err != nil {
+		return nil, err
+	}
+	var step string
+	var rawAction *config.OrchestratorAction
+	if rf.route != "" {
+		step, rawAction, err = deps.stepLookup(ctx, entityType, canonicalKey)
+		if err != nil {
 			return nil, err
 		}
 	}
-	if rf.route == "" {
-		return nil, nil
-	}
-	target, err := routing.ParseTarget(rf.route)
-	if err != nil {
-		return nil, err
-	}
-	deps, err := resolveClaimRouteDeps(ctx)
-	if err != nil {
-		return nil, err
-	}
-	step, rawAction, err := deps.stepLookup(ctx, entityType, key)
-	if err != nil {
-		return nil, err
-	}
-	if err := preflightClaimRouteDecision(ctx, deps.routeService, entityType, key, step, rawAction, target, rf); err != nil {
+	if err := deps.routeService.PreflightHostRun(ctx, services.HostRunInput{
+		EntityType:        entityType,
+		EntityKey:         canonicalKey,
+		Step:              step,
+		Route:             rf.route,
+		Action:            rawAction,
+		AllowSameModel:    rf.allowSameModel,
+		AllowSameModelSet: rf.allowSameModelSet,
+	}); err != nil {
 		return nil, err
 	}
 	return &preparedClaimRoute{
@@ -260,56 +270,12 @@ func prepareClaimRoute(ctx context.Context, entityType, key string, rf claimRout
 	}, nil
 }
 
-func preflightClaimRouteDecision(
-	ctx context.Context,
-	routeSvc *services.RouteService,
-	entityType, key, step string,
-	rawAction *config.OrchestratorAction,
-	target routing.Target,
-	rf claimRouteFlags,
-) error {
-	if !target.IsClass() && !rf.allowSameModelSet {
-		stepDec, err := routeSvc.Resolve(ctx, services.RouteRequest{
-			EntityType: entityType, EntityKey: key, Step: step, Action: rawAction,
-		})
-		if err != nil {
-			return err
-		}
-		if stepDec.Block == nil && routeMatchesClaimStepDecision(target.Route, stepDec) {
-			return nil
-		}
-	}
-	dec, err := routeSvc.Resolve(ctx, services.RouteRequest{
-		EntityType: entityType, EntityKey: key, Step: step, Action: rawAction,
-		Override: rf.route, AllowSameModel: rf.allowSameModel, AllowSameModelSet: rf.allowSameModelSet,
-	})
-	if err != nil {
-		return err
-	}
-	if dec.Block != nil {
-		return fmt.Errorf("%s: %s", dec.Block.Reason, dec.Block.Detail)
-	}
-	return nil
-}
-
-func routeMatchesClaimStepDecision(r routing.Route, dec routing.Decision) bool {
-	if dec.Chosen == r {
-		return true
-	}
-	for _, fb := range dec.Fallbacks {
-		if fb == r {
-			return true
-		}
-	}
-	return false
-}
-
-func resolveClaimRouteDeps(ctx context.Context) (*claimRouteDeps, error) {
+func resolveClaimRouteDeps(ctx context.Context, parseRouting bool) (*claimRouteDeps, error) {
 	if claimRouteDepsOverride != nil {
 		return claimRouteDepsOverride, nil
 	}
 	cfg, _ := cli.GetConfig()
-	if cfg != nil {
+	if parseRouting && cfg != nil {
 		if _, err := cfg.Routing(); err != nil {
 			return nil, fmt.Errorf("parse routing config: %w", err)
 		}
@@ -344,13 +310,13 @@ func defaultClaimStepLookup(ctx context.Context, entityType, key string) (string
 	return nextInfo.CurrentStatus, rawAction, nil
 }
 
-func recordClaimRoute(ctx context.Context, svc *services.ClaimService, prep *preparedClaimRoute, entityType, key, sessionID string) error {
+func recordClaimRoute(ctx context.Context, svc *services.ClaimService, prep *preparedClaimRoute, entityType, canonicalKey, sessionID string) error {
 	if prep == nil {
 		return nil
 	}
 	_, err := prep.routeService.StartHostRun(ctx, services.HostRunInput{
 		EntityType:        entityType,
-		EntityKey:         key,
+		EntityKey:         canonicalKey,
 		Step:              prep.step,
 		SessionID:         sessionID,
 		Route:             prep.routeTarget,
@@ -359,8 +325,9 @@ func recordClaimRoute(ctx context.Context, svc *services.ClaimService, prep *pre
 		AllowSameModelSet: prep.allowSameModelSet,
 	})
 	if err != nil {
-		// Best-effort release so a step_runs write error does not leak an acquired claim.
-		_, _ = svc.Release(ctx, entityType, key, sessionID, "failed", false)
+		if _, relErr := svc.ReleaseCompensating(ctx, entityType, canonicalKey, sessionID, "failed"); relErr != nil {
+			return errors.Join(err, fmt.Errorf("compensating claim release for %s %s: %w", entityType, canonicalKey, relErr))
+		}
 		return err
 	}
 	return nil

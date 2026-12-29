@@ -57,9 +57,10 @@ func (c *RunController) resolveStageRoute(
 		return nil, true
 	}
 	override, allowReason, allowSet := consumeStageRouteOverride(loop, stage.opts)
+	routeKey := canonicalStageKey(stage.key, loop.nextInfo)
 	dec, err := c.router.Resolve(ctx, services.RouteRequest{
 		EntityType:        stage.opts.EntityType,
-		EntityKey:         stage.key,
+		EntityKey:         routeKey,
 		Step:              stage.status,
 		Action:            rawAction,
 		Override:          override,
@@ -171,7 +172,7 @@ func (c *RunController) runRouteAttempt(
 		stage.fail(ctx, "dispatcher_selection", err.Error())
 		return dispatched{}, 0, nil, false
 	}
-	rowID, err := c.router.StartAttempt(ctx, buildStepRunRecord(stage, route, attempt))
+	rowID, err := c.router.StartAttempt(ctx, buildStepRunRecord(stage, stepInfo, route, attempt))
 	if err != nil {
 		stage.fail(ctx, "step_run_start", fmt.Sprintf("failed to record step_run for %s (%s): %v", stage.key, stage.status, err))
 		return dispatched{}, 0, nil, false
@@ -416,14 +417,21 @@ func stageForRoute(stage spawnStage, route routing.Route) spawnStage {
 	return stage
 }
 
-func buildStepRunRecord(stage spawnStage, route routing.Route, attempt int) models.StepRun {
+func canonicalStageKey(fallback string, info *services.NextStatusInfo) string {
+	if info != nil && strings.TrimSpace(info.EntityKey) != "" {
+		return info.EntityKey
+	}
+	return fallback
+}
+
+func buildStepRunRecord(stage spawnStage, stepInfo *services.NextStatusInfo, route routing.Route, attempt int) models.StepRun {
 	ind := models.StepRunIndependenceNotRequired
 	if stage.decision.Independence != "" {
 		ind = models.StepRunIndependence(stage.decision.Independence)
 	}
 	return models.StepRun{
 		EntityType:     models.EntityType(stage.opts.EntityType),
-		EntityKey:      stage.key,
+		EntityKey:      canonicalStageKey(stage.key, stepInfo),
 		Step:           stage.status,
 		Attempt:        attempt,
 		Launcher:       route.Launcher,

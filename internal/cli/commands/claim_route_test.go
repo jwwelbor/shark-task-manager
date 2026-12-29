@@ -18,12 +18,18 @@ import (
 )
 
 type fakeStepRunRepo struct {
-	mu      sync.Mutex
-	rows    []*models.StepRun
-	authors []routing.Author
+	mu        sync.Mutex
+	rows      []*models.StepRun
+	authors   []routing.Author
+	insertErr func(ctx context.Context, run *models.StepRun) error
 }
 
-func (r *fakeStepRunRepo) Insert(_ context.Context, run *models.StepRun) (int64, error) {
+func (r *fakeStepRunRepo) Insert(ctx context.Context, run *models.StepRun) (int64, error) {
+	if r.insertErr != nil {
+		if err := r.insertErr(ctx, run); err != nil {
+			return 0, err
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cp := *run

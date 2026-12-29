@@ -1,0 +1,218 @@
+package commands
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/config/action"
+	"github.com/jwwelbor/shark-task-manager/internal/db"
+	"github.com/jwwelbor/shark-task-manager/internal/models"
+	claimrepo "github.com/jwwelbor/shark-task-manager/internal/repository/claim"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	steprunrepo "github.com/jwwelbor/shark-task-manager/internal/repository/steprun"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type ctxCheckingClaimRepo struct {
+	*fakeClaimRepo
+	releaseErr        error
+	lastReleaseCtxErr error
+	lastReleaseKey    string
+	lastReleaseSess   string
+	releaseCalls      int
+}
+
+func (r *ctxCheckingClaimRepo) ResolveCanonicalEntityKey(_ context.Context, entityType, entityKey string) (string, bool, error) {
+	if entityType == "task" && entityKey == "E07-F46-001" {
+		return "T-E07-F46-001", true, nil
+	}
+	return entityKey, false, nil
+}
+
+func (r *ctxCheckingClaimRepo) ReleaseSession(ctx context.Context, entityType, entityKey, sessionID string) (bool, error) {
+	r.releaseCalls++
+	r.lastReleaseCtxErr = ctx.Err()
+	r.lastReleaseKey = entityKey
+	r.lastReleaseSess = sessionID
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if r.releaseErr != nil {
+		return false, r.releaseErr
+	}
+	return r.fakeClaimRepo.ReleaseSession(ctx, entityType, entityKey, sessionID)
+}
+
+// TestTC11a_ClaimRouteCompensatingReleaseOnCanceledContext verifies that when
+// StartHostRun fails due to context cancellation, compensating Release runs on
+// a non-canceled bounded cleanup context with the canonical entity key and
+// session ID, and joins any compensating release error instead of ignoring it.
+func TestTC11a_ClaimRouteCompensatingReleaseOnCanceledContext(t *testing.T) {
+	devAction := &config.OrchestratorAction{Action: config.ActionSpawnAgent, AgentType: "developer", Class: "balanced"}
+
+	t.Run("cleanup_succeeds_after_ctx_cancel_using_canonical_key", func(t *testing.T) {
+		claimRepo, stepRepo, cancelCmd := setupCanceledStartHostRunTest(t, devAction, nil)
+		cmd := buildClaimRouteCmdForTest()
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		cancelCmd(cancel)
+		cmd.SetArgs([]string{"E07-F46-001", "--session", "sess-cancel", "--route", "claude:sonnet"})
+		err := cmd.ExecuteContext(cmdCtx)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, claimRepo.releaseCalls)
+		assert.NoError(t, claimRepo.lastReleaseCtxErr, "compensating release must not inherit canceled ctx")
+		assert.Equal(t, "T-E07-F46-001", claimRepo.lastReleaseKey)
+		assert.Equal(t, "sess-cancel", claimRepo.lastReleaseSess)
+		assert.Empty(t, claimRepo.claims, "claim must be released rather than stranded")
+		assert.Empty(t, stepRepo.rows)
+	})
+
+	t.Run("release_error_joined_with_start_host_run_error", func(t *testing.T) {
+		relErr := errors.New("db locked on release")
+		claimRepo, _, cancelCmd := setupCanceledStartHostRunTest(t, devAction, relErr)
+		cmd := buildClaimRouteCmdForTest()
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		cancelCmd(cancel)
+		cmd.SetArgs([]string{"E07-F46-001", "--session", "sess-join", "--route", "claude:sonnet"})
+		err := cmd.ExecuteContext(cmdCtx)
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, err, relErr)
+		assert.Equal(t, 1, claimRepo.releaseCalls)
+	})
+}
+
+func setupCanceledStartHostRunTest(
+	t *testing.T,
+	act *config.OrchestratorAction,
+	releaseErr error,
+) (*ctxCheckingClaimRepo, *fakeStepRunRepo, func(context.CancelFunc)) {
+	t.Helper()
+	var cancelFn context.CancelFunc
+	claimRepo := &ctxCheckingClaimRepo{fakeClaimRepo: newFakeClaimRepo(), releaseErr: releaseErr}
+	stepRepo := &fakeStepRunRepo{
+		insertErr: func(_ context.Context, _ *models.StepRun) error {
+			if cancelFn != nil {
+				cancelFn()
+			}
+			return context.Canceled
+		},
+	}
+	routeSvc := services.NewRouteService(loadTestRoutingConfig(t, `{}`), stepRepo, nil)
+	claimSvc := services.NewClaimService(claimRepo, durationPtrForTest(time.Hour))
+	claimSvc.SetStepRunCloser(routeSvc)
+
+	origClaim, origRoute := claimSvcOverride, claimRouteDepsOverride
+	claimSvcOverride = claimSvc
+	claimRouteDepsOverride = &claimRouteDeps{
+		routeService: routeSvc,
+		stepLookup: func(_ context.Context, _, _ string) (string, *config.OrchestratorAction, error) {
+			return "development", act, nil
+		},
+	}
+	t.Cleanup(func() {
+		claimSvcOverride = origClaim
+		claimRouteDepsOverride = origRoute
+	})
+	return claimRepo, stepRepo, func(fn context.CancelFunc) { cancelFn = fn }
+}
+
+func setupRoundtripSQLiteClaimRouteEnv(t *testing.T) (*sql.DB, *services.RouteService, *config.OrchestratorAction) {
+	t.Helper()
+	sqlDB, err := db.InitImmediateDB(filepath.Join(t.TempDir(), "roundtrip.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	ctx := context.Background()
+
+	res, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E07', 'E07', 'active', 'medium')`)
+	require.NoError(t, err)
+	epicID, err := res.LastInsertId()
+	require.NoError(t, err)
+	res, err = sqlDB.ExecContext(ctx, `INSERT INTO features (epic_id, key, title, slug, status) VALUES (?, 'E07-F46', 'Routing', 'routing', 'approval')`, epicID)
+	require.NoError(t, err)
+	featID, err := res.LastInsertId()
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO tasks (feature_id, key, title, status, priority) VALUES (?, 'T-E07-F46-001', 'Task 1', 'development', 5)`, featID)
+	require.NoError(t, err)
+
+	conn := dbconn.NewDB(sqlDB)
+	stepRepo := steprunrepo.NewRepository(conn)
+	cfg := loadTestRoutingConfig(t, `{"routing":{"classes":{"balanced":["claude:opus","codex:fixture-sol"]}}}`)
+	routeSvc := services.NewRouteService(cfg, stepRepo, nil)
+	claimSvc := services.NewClaimService(claimrepo.NewRepository(conn), durationPtrForTest(time.Hour))
+	claimSvc.SetStepRunCloser(routeSvc)
+
+	devAct := &config.OrchestratorAction{Action: config.ActionSpawnAgent, AgentType: "developer", Class: "balanced"}
+	approvalAct := &config.OrchestratorAction{
+		Action: config.ActionSpawnAgent, AgentType: "product-manager",
+		Class: "balanced", IndependentOf: []string{"task.development"},
+	}
+	origClaim, origRoute := claimSvcOverride, claimRouteDepsOverride
+	claimSvcOverride = claimSvc
+	claimRouteDepsOverride = &claimRouteDeps{
+		routeService: routeSvc,
+		stepLookup: func(_ context.Context, entityType, _ string) (string, *config.OrchestratorAction, error) {
+			if entityType == "feature" {
+				return "approval", approvalAct, nil
+			}
+			return "development", devAct, nil
+		},
+	}
+	t.Cleanup(func() {
+		claimSvcOverride = origClaim
+		claimRouteDepsOverride = origRoute
+	})
+	return sqlDB, routeSvc, approvalAct
+}
+
+// TestTC09_TC11a_ShortKeyClaimRoundtripSeenByFeatureApproval verifies the
+// end-to-end SQLite canonical key roundtrip (AC-09, AC-11, REQ-F-023):
+// claiming short task key E07-F46-001 --route claude:opus persists canonical
+// T-E07-F46-001 in step_runs, and feature.approval on E07-F46 (plus slugged
+// alias E07-F46-routing and shark next/run preflight) sees claude:opus as
+// author and drops it.
+func TestTC09_TC11a_ShortKeyClaimRoundtripSeenByFeatureApproval(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, routeSvc, approvalAct := setupRoundtripSQLiteClaimRouteEnv(t)
+
+	cmd := buildClaimRouteCmdForTest()
+	cmd.SetArgs([]string{"E07-F46-001", "--session", "sess-short", "--route", "claude:opus"})
+	require.NoError(t, cmd.Execute())
+
+	var storedKey string
+	require.NoError(t, sqlDB.QueryRowContext(ctx, `SELECT entity_key FROM step_runs WHERE session_id = 'sess-short'`).Scan(&storedKey))
+	assert.Equal(t, "T-E07-F46-001", storedKey, "step_runs must persist canonical task key, not short alias")
+
+	dec, err := routeSvc.Resolve(ctx, services.RouteRequest{
+		EntityType: "feature", EntityKey: "E07-F46", Step: "approval", Action: approvalAct,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "codex:fixture-sol", dec.Chosen.String(), "feature approval must see claude:opus author and drop it")
+	assert.Equal(t, routing.IndependenceVerified, dec.Independence)
+	require.Len(t, dec.Skipped, 1)
+	assert.Equal(t, routing.SkipReasonSameFamily, dec.Skipped[0].Reason)
+
+	// Slugged feature alias on claim --route claude:opus must canonicalize before preflight and block before claiming.
+	featClaim := buildClaimRouteCmdForTest()
+	featClaim.SetArgs([]string{"E07-F46-routing", "--route", "claude:opus"})
+	require.ErrorContains(t, featClaim.Execute(), routing.BlockReasonNoIndependentRoute)
+
+	// Sibling sweep: run preflight with aliased key and canonical NextStatusInfo.EntityKey sees the same author.
+	actSvc := &action.MockActionService{
+		GetStatusActionFunc: func(_ context.Context, _ string) (*action.OrchestratorAction, error) { return approvalAct, nil },
+	}
+	transitioner := fixedNextTransitioner{info: &services.NextStatusInfo{EntityKey: "E07-F46", CurrentStatus: "approval"}}
+	_, _, _, err = acquireRunLeaseForRunnableActionWithRouteOptions(
+		ctx, transitioner, actSvc, nil, "feature", "F46", false, services.HarnessIdentity{},
+		routeSvc, runRouteOptions{override: "claude:opus"},
+	)
+	var rb *routeBlockError
+	require.ErrorAs(t, err, &rb)
+	assert.Equal(t, routing.BlockReasonNoIndependentRoute, rb.block.Reason)
+}

@@ -287,3 +287,60 @@ func TestTC22_RouteService_StrictPauseRows(t *testing.T) {
 		},
 	})
 }
+
+// TestRouteService_PreflightHostRun_SharesPolicyWithStartHostRun verifies that
+// PreflightHostRun applies the exact same validation, route-matching, and
+// independence policy as StartHostRun without inserting any step_runs row.
+func TestRouteService_PreflightHostRun_SharesPolicyWithStartHostRun(t *testing.T) {
+	repo := newInMemoryStepRunRepo()
+	repo.authors = []routing.Author{{Launcher: "claude", RequestedModel: "opus"}}
+	cfg := loadConfigFromJSON(t, `{"routing":{"classes":{"balanced":["claude:opus","agy:claude-opus-5-5"]}}}`)
+	svc := NewRouteService(cfg, repo, nil)
+
+	require.ErrorContains(t, svc.PreflightHostRun(context.Background(), HostRunInput{
+		EntityType: "feature", EntityKey: "E07-F46", Step: "approval",
+		Action: approvalAction(), AllowSameModel: "owner ok", AllowSameModelSet: true,
+	}), "--route")
+
+	require.ErrorContains(t, svc.PreflightHostRun(context.Background(), HostRunInput{
+		EntityType: "feature", EntityKey: "E07-F46", Step: "approval",
+		Route: "claude:opus", Action: approvalAction(),
+	}), routing.BlockReasonNoIndependentRoute)
+
+	require.NoError(t, svc.PreflightHostRun(context.Background(), HostRunInput{
+		EntityType: "feature", EntityKey: "E07-F46", Step: "approval",
+		Route: "claude:opus", Action: approvalAction(),
+		AllowSameModel: "owner ok", AllowSameModelSet: true,
+	}))
+	assert.Empty(t, repo.rows, "PreflightHostRun must never insert step_runs rows")
+
+	stockSvc := NewRouteService(loadConfigFromJSON(t, `{}`), repo, nil)
+	repo.authors = []routing.Author{{Launcher: "claude", RequestedModel: "sonnet"}}
+	require.NoError(t, stockSvc.PreflightHostRun(context.Background(), HostRunInput{
+		EntityType: "feature", EntityKey: "E07-F46", Step: "approval",
+		Route: "claude:sonnet", Action: approvalAction(),
+	}))
+}
+
+// TestRouteService_CanonicalizesAliasedEntityKeys verifies that lexical key
+// aliases (short task key, slugged task/feature/epic keys) canonicalize before
+// step_runs writes and hierarchy author lookups.
+func TestRouteService_CanonicalizesAliasedEntityKeys(t *testing.T) {
+	repo := newInMemoryStepRunRepo()
+	svc := NewRouteService(loadConfigFromJSON(t, `{}`), repo, nil)
+	devAct := &config.OrchestratorAction{Action: config.ActionSpawnAgent, Class: "balanced"}
+
+	idHost, err := svc.StartHostRun(context.Background(), HostRunInput{
+		EntityType: "task", EntityKey: "e07-f46-001", Step: "development",
+		SessionID: "s1", Route: "claude:sonnet", Action: devAct,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "T-E07-F46-001", repo.rows[idHost].EntityKey)
+
+	idAttempt, err := svc.StartAttempt(context.Background(), models.StepRun{
+		EntityType: models.EntityTypeTask, EntityKey: "T-E07-F46-001-my-slug", Step: "development",
+		Attempt: 1, Launcher: "claude", RequestedModel: "sonnet", RouteSource: "workflow_step",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "T-E07-F46-001", repo.rows[idAttempt].EntityKey)
+}

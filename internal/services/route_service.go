@@ -7,6 +7,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/entitytype"
+	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/routing"
 )
@@ -79,15 +80,36 @@ func (s *RouteService) Resolve(ctx context.Context, req RouteRequest) (routing.D
 		return routing.Decision{}, fmt.Errorf("parse routing config: %w", err)
 	}
 	in := buildRoutingInput(req, routingCfg, s.usable)
-	if len(in.IndependentOf) > 0 && s.repo != nil && strings.TrimSpace(req.EntityKey) != "" {
+	canonicalKey := canonicalRouteEntityKey(req.EntityKey)
+	if len(in.IndependentOf) > 0 && s.repo != nil && canonicalKey != "" {
 		et := models.EntityType(entitytype.WorkflowLevelOrSelf(req.EntityType))
-		authors, err := s.repo.ListAuthorsForHierarchy(ctx, et, req.EntityKey, in.IndependentOf)
+		authors, err := s.repo.ListAuthorsForHierarchy(ctx, et, canonicalKey, in.IndependentOf)
 		if err != nil {
-			return routing.Decision{}, fmt.Errorf("lookup step_runs authors for %s (%s): %w", req.EntityKey, req.Step, err)
+			return routing.Decision{}, fmt.Errorf("lookup step_runs authors for %s (%s): %w", canonicalKey, req.Step, err)
 		}
 		in.Authors = authors
 	}
 	return routing.Resolve(in)
+}
+
+func canonicalRouteEntityKey(entityKey string) string {
+	trimmed := strings.ToUpper(strings.TrimSpace(entityKey))
+	if trimmed == "" {
+		return ""
+	}
+	parsed := keys.NewKeyService().Parse(trimmed)
+	switch parsed.EntityType {
+	case keys.EntityTypeTask, keys.EntityTypeFeature, keys.EntityTypeEpic:
+		if parsed.Normalized != "" {
+			return parsed.Normalized
+		}
+	case keys.EntityTypeChange:
+		// Preserve literal legacy CC-<digits> keys; normalize aliases like C001/CC001.
+		if !strings.HasPrefix(trimmed, "CC-") && parsed.Normalized != "" {
+			return parsed.Normalized
+		}
+	}
+	return trimmed
 }
 
 func validateAllowSameModelInput(override, reason string, reasonSet bool) error {
@@ -140,6 +162,7 @@ func (s *RouteService) StartAttempt(ctx context.Context, run models.StepRun) (in
 	if s.repo == nil {
 		return 0, nil
 	}
+	run.EntityKey = canonicalRouteEntityKey(run.EntityKey)
 	if run.Result == "" {
 		run.Result = models.StepRunResultRunning
 	}
@@ -182,6 +205,14 @@ type hostRouteDecision struct {
 	overrideReason string
 }
 
+// PreflightHostRun validates host-claim routing flags and independence policy
+// before acquiring a claim lease, sharing the exact validation and resolution
+// path with StartHostRun without writing to step_runs (REQ-F-018, REQ-F-026).
+func (s *RouteService) PreflightHostRun(ctx context.Context, in HostRunInput) error {
+	_, err := s.prepareHostRun(ctx, in)
+	return err
+}
+
 // StartHostRun records a host-dispatched worker run from `shark claim --route`
 // (REQ-F-018, REQ-F-026). When the supplied route matches the step's resolved
 // chosen or fallback route, it inherits that decision's class, source, and
@@ -190,20 +221,13 @@ func (s *RouteService) StartHostRun(ctx context.Context, in HostRunInput) (int64
 	if s.repo == nil {
 		return 0, fmt.Errorf("start host step_run: repository is not configured")
 	}
-	if err := validateAllowSameModelInput(in.Route, in.AllowSameModel, in.AllowSameModelSet); err != nil {
-		return 0, err
-	}
-	target, err := routing.ParseTarget(strings.TrimSpace(in.Route))
-	if err != nil {
-		return 0, err
-	}
-	hd, err := s.resolveHostRoute(ctx, in, target)
+	hd, err := s.prepareHostRun(ctx, in)
 	if err != nil {
 		return 0, err
 	}
 	run := &models.StepRun{
 		EntityType:     models.EntityType(in.EntityType),
-		EntityKey:      strings.ToUpper(strings.TrimSpace(in.EntityKey)),
+		EntityKey:      canonicalRouteEntityKey(in.EntityKey),
 		Step:           in.Step,
 		Attempt:        1,
 		Launcher:       hd.chosen.Launcher,
@@ -221,6 +245,18 @@ func (s *RouteService) StartHostRun(ctx context.Context, in HostRunInput) (int64
 		return 0, fmt.Errorf("start host step_run for %s %s: %w", run.EntityKey, run.Step, err)
 	}
 	return id, nil
+}
+
+func (s *RouteService) prepareHostRun(ctx context.Context, in HostRunInput) (hostRouteDecision, error) {
+	if err := validateAllowSameModelInput(in.Route, in.AllowSameModel, in.AllowSameModelSet); err != nil {
+		return hostRouteDecision{}, err
+	}
+	target, err := routing.ParseTarget(strings.TrimSpace(in.Route))
+	if err != nil {
+		return hostRouteDecision{}, err
+	}
+	in.EntityKey = canonicalRouteEntityKey(in.EntityKey)
+	return s.resolveHostRoute(ctx, in, target)
 }
 
 func (s *RouteService) resolveHostRoute(ctx context.Context, in HostRunInput, target routing.Target) (hostRouteDecision, error) {

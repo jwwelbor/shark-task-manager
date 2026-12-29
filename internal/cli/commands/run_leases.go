@@ -82,12 +82,16 @@ func acquireRunLease(ctx context.Context, entityType, entityKey, claimedBy strin
 		return nil, err
 	}
 
+	claimedKey := entityKey
+	if claim != nil && strings.TrimSpace(claim.EntityKey) != "" {
+		claimedKey = claim.EntityKey
+	}
 	hbCtx, stopHeartbeat := context.WithCancel(ctx)
-	doneCh := startRunHeartbeat(hbCtx, svc, entityType, entityKey, claim.SessionID, stopHeartbeat)
+	doneCh := startRunHeartbeat(hbCtx, svc, entityType, claimedKey, claim.SessionID, stopHeartbeat)
 	return &activeRunLease{
 		svc:             svc,
 		entityType:      entityType,
-		entityKey:       entityKey,
+		entityKey:       claimedKey,
 		sessionID:       claim.SessionID,
 		ctx:             hbCtx,
 		stopHeartbeat:   stopHeartbeat,
@@ -156,7 +160,8 @@ func acquireRunLeaseForRunnableActionWithRouteOptions(ctx context.Context, trans
 	if !workflowActionDispatches(workflowAction) {
 		return nil, nil, nextInfo.CurrentStatus, nil
 	}
-	if err := preflightActionRouteBeforeClaim(ctx, workflowAction, router, routeOpts, dispatcherMaps, entityType, entityKey, nextInfo.CurrentStatus, dryRun); err != nil {
+	routeKey := canonicalNextInfoKey(entityKey, nextInfo)
+	if err := preflightActionRouteBeforeClaim(ctx, workflowAction, router, routeOpts, dispatcherMaps, entityType, routeKey, nextInfo.CurrentStatus, dryRun); err != nil {
 		return nil, nil, nextInfo.CurrentStatus, err
 	}
 

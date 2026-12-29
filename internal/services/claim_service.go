@@ -112,6 +112,13 @@ func normalizeClaimKey(entityKey string) string {
 	return strings.ToUpper(strings.TrimSpace(entityKey))
 }
 
+// CanonicalizeKey resolves an entity key alias (e.g. short task key, slugged
+// key, or shorthand feature key) to the canonical database key via the claim
+// repository when supported, falling back to uppercase trimming otherwise.
+func (s *ClaimService) CanonicalizeKey(ctx context.Context, entityType, entityKey string) (string, error) {
+	return s.canonicalizeKey(ctx, entityType, entityKey)
+}
+
 func (s *ClaimService) canonicalizeKey(ctx context.Context, entityType, entityKey string) (string, error) {
 	normalized := normalizeClaimKey(entityKey)
 	resolver, ok := s.repo.(claimCanonicalKeyResolver)
@@ -286,6 +293,15 @@ func (s *ClaimService) Release(ctx context.Context, entityType, entityKey, sessi
 		s.closeStepRuns(ctx, sessionID, outcome)
 	}
 	return released, err
+}
+
+// ReleaseCompensating releases a just-acquired session-scoped claim on a
+// bounded non-canceled context derived from ctx so a post-claim failure
+// (including context cancellation) does not strand the lease.
+func (s *ClaimService) ReleaseCompensating(ctx context.Context, entityType, entityKey, sessionID, outcome string) (bool, error) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return s.Release(cleanupCtx, entityType, entityKey, sessionID, outcome, false)
 }
 
 // closeStepRuns closes open claim-recorded step_runs rows for the released

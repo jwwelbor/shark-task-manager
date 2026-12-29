@@ -267,9 +267,17 @@ func resolveNextAction(ctx context.Context, cache *nextAdapterCache, strategy en
 	return populateNextAction(ctx, cache, strategy, depth, a, nextInfo, vars, resp)
 }
 
+func canonicalNextInfoKey(fallback string, info *services.NextStatusInfo) string {
+	if info != nil && strings.TrimSpace(info.EntityKey) != "" {
+		return info.EntityKey
+	}
+	return fallback
+}
+
 func populateNextAction(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, depth int, a *nextAdapters, nextInfo *services.NextStatusInfo, vars map[string]string, resp NextResponse) (NextResponse, error) {
 	entityType, normalizedKey, currentStatus := resp.EntityType, resp.EntityKey, resp.Status
-	decision, degraded, err := resolveNextStepRoute(ctx, cache, strategy, a, entityType, normalizedKey, currentStatus, vars, &resp)
+	routeKey := canonicalNextInfoKey(normalizedKey, nextInfo)
+	decision, degraded, err := resolveNextStepRoute(ctx, cache, strategy, a, entityType, routeKey, currentStatus, vars, &resp)
 	if err != nil {
 		return NextResponse{}, err
 	}

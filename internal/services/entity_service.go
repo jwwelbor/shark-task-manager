@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -286,9 +287,14 @@ func (s *EntityService) GetNextStatus(
 		})
 	}
 
+	canonicalKey := key
+	if k := strings.TrimSpace(entity.GetKey()); k != "" {
+		canonicalKey = k
+	}
+
 	return &NextStatusInfo{
 		EntityType:           entityType,
-		EntityKey:            key,
+		EntityKey:            canonicalKey,
 		CurrentStatus:        currentStatus,
 		CurrentPhase:         currentMeta.Phase,
 		AvailableTransitions: wrapped,
@@ -324,9 +330,14 @@ func (s *EntityService) GetNextStatusForEntity(
 		})
 	}
 
+	canonicalKey := key
+	if k := strings.TrimSpace(entity.GetKey()); k != "" {
+		canonicalKey = k
+	}
+
 	return &NextStatusInfo{
 		EntityType:           entityType,
-		EntityKey:            key,
+		EntityKey:            canonicalKey,
 		CurrentStatus:        currentStatus,
 		CurrentPhase:         currentMeta.Phase,
 		AvailableTransitions: wrapped,
