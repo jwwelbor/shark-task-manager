@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/spf13/cobra"
 )
@@ -95,6 +97,13 @@ var claimsCmd = &cobra.Command{
 // mocking ClaimService itself is forbidden.
 var claimSvcOverride *services.ClaimService
 
+type claimRouteDeps struct {
+	routeService *services.RouteService
+	stepLookup   func(ctx context.Context, entityType, key string) (string, *config.OrchestratorAction, error)
+}
+
+var claimRouteDepsOverride *claimRouteDeps
+
 // getClaimService returns the service to use, preferring the test override.
 func getClaimService() *services.ClaimService {
 	if claimSvcOverride != nil {
@@ -110,6 +119,7 @@ func init() {
 	claimCmd.Flags().String("harness", "", "Harness type (e.g. claude, codex); trimmed and lowercased before persisting")
 	claimCmd.Flags().String("harness-version", "", "Harness version string; trimmed only, not normalized")
 	claimCmd.Flags().String("harness-model", "", "Harness model string; trimmed only, not normalized")
+	claimCmd.Flags().String("route", "", "Worker route (<launcher>:<model> or model class) to record in step_runs")
 
 	unclaimCmd.Flags().Bool("force", false, "Administrative release without a session id")
 	unclaimCmd.Flags().String("session", "", "Session id for a safe session-scoped release")
@@ -143,33 +153,22 @@ func runClaim(cmd *cobra.Command, args []string) error {
 		cli.Error(fmt.Sprintf("Could not detect entity type from key %q", key))
 		return cli.NewSilentExitError(1, fmt.Errorf("unknown key format: %s", key))
 	}
-	by, _ := cmd.Flags().GetString("by")
-	session, _ := cmd.Flags().GetString("session")
-	force, _ := cmd.Flags().GetBool("force")
 
-	// Harness identity (spec.md REQ-F-001): --harness is trimmed and
-	// lowercased before persisting; --harness-version/--harness-model are
-	// trimmed opaque strings only (never lowercased) per
-	// .claude/rules/go/input-sanitization.md. Normalized() is the single
-	// shared implementation of this rule (also used by `shark run`'s
-	// resolveHarnessForClaim and HarnessResolver.Resolve).
-	rawHarnessType, _ := cmd.Flags().GetString("harness")
-	rawHarnessVersion, _ := cmd.Flags().GetString("harness-version")
-	rawHarnessModel, _ := cmd.Flags().GetString("harness-model")
-	harness := services.HarnessIdentity{Type: rawHarnessType, Version: rawHarnessVersion, Model: rawHarnessModel}.Normalized()
+	input, routeTarget := claimInputFromFlags(cmd, entityType, key)
+	preparedRoute, err := prepareClaimRoute(ctx, entityType, key, routeTarget)
+	if err != nil {
+		cli.Error(err.Error())
+		return cli.NewSilentExitError(1, err)
+	}
 
 	svc := getClaimService()
-	claimed, err := svc.Claim(ctx, services.ClaimInput{
-		EntityType:     entityType,
-		EntityKey:      key,
-		ClaimedBy:      by,
-		SessionID:      session,
-		Force:          force,
-		Harness:        harness.Type,
-		HarnessVersion: harness.Version,
-		HarnessModel:   harness.Model,
-	})
+	claimed, err := svc.Claim(ctx, input)
 	if err != nil {
+		cli.Error(err.Error())
+		return cli.NewSilentExitError(1, err)
+	}
+
+	if err := recordClaimRoute(ctx, svc, preparedRoute, entityType, key, claimed.SessionID); err != nil {
 		cli.Error(err.Error())
 		return cli.NewSilentExitError(1, err)
 	}
@@ -179,6 +178,127 @@ func runClaim(cmd *cobra.Command, args []string) error {
 	}
 	cli.Success(fmt.Sprintf("Claimed %s %s (session %s, by %s)", entityType, claimed.EntityKey, claimed.SessionID, claimed.ClaimedBy))
 	cli.Info(fmt.Sprintf("Heartbeat with: shark heartbeat %s --session=%s", key, claimed.SessionID))
+	return nil
+}
+
+func claimInputFromFlags(cmd *cobra.Command, entityType, key string) (services.ClaimInput, string) {
+	by, _ := cmd.Flags().GetString("by")
+	session, _ := cmd.Flags().GetString("session")
+	force, _ := cmd.Flags().GetBool("force")
+	rawHarnessType, _ := cmd.Flags().GetString("harness")
+	rawHarnessVersion, _ := cmd.Flags().GetString("harness-version")
+	rawHarnessModel, _ := cmd.Flags().GetString("harness-model")
+	rawRoute, _ := cmd.Flags().GetString("route")
+	harness := services.HarnessIdentity{Type: rawHarnessType, Version: rawHarnessVersion, Model: rawHarnessModel}.Normalized()
+	return services.ClaimInput{
+		EntityType:     entityType,
+		EntityKey:      key,
+		ClaimedBy:      by,
+		SessionID:      session,
+		Force:          force,
+		Harness:        harness.Type,
+		HarnessVersion: harness.Version,
+		HarnessModel:   harness.Model,
+	}, strings.TrimSpace(rawRoute)
+}
+
+type preparedClaimRoute struct {
+	routeService *services.RouteService
+	routeTarget  string
+	step         string
+	action       *config.OrchestratorAction
+}
+
+func prepareClaimRoute(ctx context.Context, entityType, key, routeTarget string) (*preparedClaimRoute, error) {
+	if routeTarget == "" {
+		return nil, nil
+	}
+	if _, err := routing.ParseTarget(routeTarget); err != nil {
+		return nil, err
+	}
+	deps, err := resolveClaimRouteDeps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	step, rawAction, err := deps.stepLookup(ctx, entityType, key)
+	if err != nil {
+		return nil, err
+	}
+	// Pre-validate routing config and target before acquiring the claim (REQ-F-007, TC-21b).
+	if _, err := deps.routeService.Resolve(ctx, services.RouteRequest{
+		EntityType: entityType,
+		EntityKey:  key,
+		Step:       step,
+		Action:     rawAction,
+		Override:   routeTarget,
+	}); err != nil {
+		return nil, err
+	}
+	return &preparedClaimRoute{
+		routeService: deps.routeService,
+		routeTarget:  routeTarget,
+		step:         step,
+		action:       rawAction,
+	}, nil
+}
+
+func resolveClaimRouteDeps(ctx context.Context) (*claimRouteDeps, error) {
+	if claimRouteDepsOverride != nil {
+		return claimRouteDepsOverride, nil
+	}
+	cfg, _ := cli.GetConfig()
+	if cfg != nil {
+		if _, err := cfg.Routing(); err != nil {
+			return nil, fmt.Errorf("parse routing config: %w", err)
+		}
+	}
+	stepRunRepo, err := cli.GetStepRunRepository(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &claimRouteDeps{
+		routeService: services.NewRouteService(cfg, stepRunRepo, nil),
+		stepLookup:   defaultClaimStepLookup,
+	}, nil
+}
+
+func defaultClaimStepLookup(ctx context.Context, entityType, key string) (string, *config.OrchestratorAction, error) {
+	transitioner, err := buildTransitioner(ctx, entityType)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve status for %s %s: %w", entityType, key, err)
+	}
+	nextInfo, err := transitioner.GetNextStatus(ctx, key)
+	if err != nil {
+		return "", nil, fmt.Errorf("get current status for %s %s: %w", entityType, key, err)
+	}
+	actionSvcRoot, err := cli.GetActionService(ctx)
+	if err != nil {
+		return "", nil, fmt.Errorf("initialize action service for %s %s: %w", entityType, key, err)
+	}
+	rawAction, err := narrowActionServiceForEntity(actionSvcRoot, entityType).GetStatusAction(ctx, nextInfo.CurrentStatus)
+	if err != nil {
+		return nextInfo.CurrentStatus, nil, nil
+	}
+	return nextInfo.CurrentStatus, rawAction, nil
+}
+
+func recordClaimRoute(ctx context.Context, svc *services.ClaimService, prep *preparedClaimRoute, entityType, key, sessionID string) error {
+	if prep == nil {
+		return nil
+	}
+	_, err := prep.routeService.StartHostRun(ctx, services.HostRunInput{
+		EntityType: entityType,
+		EntityKey:  key,
+		Step:       prep.step,
+		SessionID:  sessionID,
+		Route:      prep.routeTarget,
+		Action:     prep.action,
+	})
+	if err != nil {
+		// Best-effort release so a step_runs write error does not leak an acquired claim.
+		_, _ = svc.Release(ctx, entityType, key, sessionID, "failed", false)
+		return err
+	}
 	return nil
 }
 

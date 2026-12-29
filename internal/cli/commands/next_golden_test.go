@@ -180,22 +180,22 @@ func assertRenderedPromptGolden(t *testing.T, renderer *templates.OrchestratorRe
 			tmplName, goldenPath)
 	}
 
-	// T-E34-F01-006/TC-008 (AC-07, REQ-NF-001): a genuine
-	// before/after comparison, independent of the committed
-	// .golden file (which a future -update would overwrite,
-	// destroying it as a "before this feature" anchor).
-	// renderedWithoutHarness reproduces the pre-feature vars
-	// shape (no harness keys at all); rendered (above) is the
-	// post-feature shape with this feature's harness-vars merge
-	// applied. PromptSHA256 is computed the identical way
-	// NextResponse.PromptSHA256 is. None of the shipped prompts
-	// in this corpus branch on .harness (spec.md §2.4 item 5),
-	// so the two digests must match — this is exactly the "vars
-	// construction order" / "map iteration behavior" drift
-	// TC-008's Negative Cases call out, caught across the full
-	// corpus rather than a hand-picked fixture.
+	// T-E34-F01-006/TC-008 (AC-07, REQ-NF-001) and E07-F46/TC-20a (AC-20, REQ-F-011):
+	// genuine before/after comparison independent of the committed .golden file.
 	renderedWithoutHarness, err := renderer.Render(tmplName, promptVarsWithoutHarness)
 	require.NoErrorf(t, err, "render %s without harness keys", tmplName)
-	assert.Equalf(t, promptSHA256(renderedWithoutHarness), promptSHA256(rendered),
-		"prompt_sha256 must be identical before/after this feature's harness-vars merge for %s (REQ-NF-001/AC-07)", tmplName)
+	wantDigest := promptSHA256(renderedWithoutHarness)
+	assert.Equalf(t, wantDigest, promptSHA256(rendered),
+		"prompt_sha256 must be identical before/after harness-vars merge for %s (REQ-NF-001/AC-07)", tmplName)
+
+	// TC-20a: injecting model_class ("", "deep", "balanced", "fast") must keep
+	// every shipped prompt byte-identical (same prompt_sha256) to pre-change goldens.
+	for _, mc := range []string{"", "deep", "balanced", "fast"} {
+		varsWithClass := maps.Clone(promptVarsWithHarness)
+		varsWithClass["model_class"] = mc
+		renderedWithClass, err := renderer.Render(tmplName, varsWithClass)
+		require.NoErrorf(t, err, "render %s with model_class=%q", tmplName, mc)
+		assert.Equalf(t, wantDigest, promptSHA256(renderedWithClass),
+			"prompt_sha256 must be identical with model_class=%q for %s (TC-20a/AC-20)", mc, tmplName)
+	}
 }

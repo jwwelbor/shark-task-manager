@@ -50,14 +50,20 @@ import (
 //     errors that the harness should surface; fatal errors come back as a
 //     non-zero exit code.
 type NextResponse struct {
-	EntityKey  string `json:"entity_key"`
-	EntityType string `json:"entity_type"`
-	Status     string `json:"status"`           // current status of the entity
-	Action     string `json:"action"`           // dispatch action (see above)
-	AgentType  string `json:"agent_type"`       // agent type to spawn ("" when action != spawn_agent)
-	Provider   string `json:"provider"`         // AI provider (e.g., "anthropic", "openai")
-	Model      string `json:"model"`            // model override
-	Effort     string `json:"effort,omitempty"` // reasoning-effort override (low, medium, high, xhigh)
+	EntityKey      string   `json:"entity_key"`
+	EntityType     string   `json:"entity_type"`
+	Status         string   `json:"status"`                    // current status of the entity
+	Action         string   `json:"action"`                    // dispatch action (see above)
+	AgentType      string   `json:"agent_type"`                // agent type to spawn ("" when action != spawn_agent)
+	Provider       string   `json:"provider"`                  // AI provider (e.g., "anthropic", "openai", "agy")
+	Model          string   `json:"model"`                     // model override
+	Effort         string   `json:"effort,omitempty"`          // reasoning-effort override (low, medium, high, xhigh)
+	Launcher       string   `json:"launcher,omitempty"`        // resolved launcher ("claude", "codex", "agy")
+	ModelClass     string   `json:"model_class,omitempty"`     // resolved model class ("deep", "balanced", "fast")
+	Route          string   `json:"route,omitempty"`           // canonical chosen route ("<launcher>:<model>")
+	RouteSource    string   `json:"route_source,omitempty"`    // precedence source ("flag", "config_step", "workflow_step")
+	FallbackRoutes []string `json:"fallback_routes,omitempty"` // ordered remaining fallback routes
+	RouteNotice    string   `json:"route_notice,omitempty"`    // advisory notice (e.g., missing_cli)
 
 	// Harness, HarnessVersion, and HarnessModel carry the resolved harness
 	// identity (spec.md §3.2 AC-T1) used to branch prompt rendering via the
@@ -239,6 +245,11 @@ func newNextCommand() *cobra.Command {
 		false,
 		"Preserve exact catalog effort casing for opted-in Codex/OpenAI benchmark dispatches",
 	)
+	cmd.Flags().String(
+		"route",
+		"",
+		"Override the resolved model class or <launcher>:<model> route for this step",
+	)
 	return cmd
 }
 
@@ -354,36 +365,6 @@ func runNext(cmd *cobra.Command, args []string) error {
 	}
 
 	return renderNextDispatch(cmd, span, entityType, normalizedKey, resp)
-}
-
-func configureNextDispatch(ctx context.Context, cmd *cobra.Command, span trace.Span, workdir string) (*nextAdapterCache, error) {
-	// Build a per-invocation adapter cache so cascade recursion doesn't
-	// rebuild the same transitioner / placeholder generator / action service
-	// view on every hop (TD-020). Cache is scoped to this top-level call;
-	// it's reset for each subsequent `shark next` invocation.
-	adapters, err := nextNewAdapterCache(ctx)
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, err
-	}
-
-	adapters.surfaceForks = !resolveSequentialDispatch(cmd)
-	adapters.bugWorkingDir = workdir
-
-	benchmarkCatalogEffort, err := cmd.Flags().GetBool("benchmark-catalog-effort")
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, err
-	}
-	adapters.benchmarkCatalogEffort = benchmarkCatalogEffort
-
-	harnessOverride, err := harnessOverrideFromFlags(cmd)
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, err
-	}
-	adapters.harnessOverride = harnessOverride
-	return adapters, nil
 }
 
 func reportNextResolutionError(span trace.Span, entityType, normalizedKey string, err error) error {

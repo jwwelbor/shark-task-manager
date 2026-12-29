@@ -11,6 +11,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
 	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
@@ -259,51 +260,37 @@ func resolveNextAction(ctx context.Context, cache *nextAdapterCache, strategy en
 	resp.Harness = identity.Type
 	resp.HarnessVersion = identity.Version
 	resp.HarnessModel = identity.Model
+	// Always present (D-F01-07 / REQ-F-011): updated by resolveNextStepRoute
+	// before template rendering for dispatch actions, empty otherwise.
+	vars["model_class"] = ""
 
 	return populateNextAction(ctx, cache, strategy, depth, a, nextInfo, vars, resp)
 }
 
 func populateNextAction(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, depth int, a *nextAdapters, nextInfo *services.NextStatusInfo, vars map[string]string, resp NextResponse) (NextResponse, error) {
 	entityType, normalizedKey, currentStatus := resp.EntityType, resp.EntityKey, resp.Status
-	// Step 6: Get the populated action (template rendered + skills inlined
-	// in Shark 2.0 layouts via the orchestrator renderer's {{include:}} pass).
-	//
-	// Graceful degradation (B022): when the entity's current status is not
-	// defined in the workflow YAML (e.g. a legacy status like "in_approval"
-	// or "ready_for_approval" that was removed from the workflow config), we
-	// treat it as a terminal pause rather than crashing. This keeps the
-	// harness from exiting non-zero on databases that contain any legacy
-	// status values — the unknown status is surfaced as a warning on stderr
-	// and the harness receives action="pause" so it can surface the situation
-	// to the user rather than failing opaquely.
+	decision, degraded, err := resolveNextStepRoute(ctx, cache, strategy, a, entityType, normalizedKey, currentStatus, vars, &resp)
+	if err != nil {
+		return NextResponse{}, err
+	}
+	if degraded {
+		return resp, nil
+	}
+
 	populated, err := a.actionSvc.GetStatusActionPopulated(ctx, currentStatus, vars)
 	if err != nil {
 		if isStatusNotFoundError(err) {
-			// Unknown/legacy status — degrade to pause so the harness can
-			// report it without a non-zero exit.
-			fmt.Fprintf(
-				os.Stderr,
-				"[shark %s] warning: status %q is not defined in the workflow configuration for entity type %q — treating as pause (B022)\n",
-				strategy.commandLabel,
-				currentStatus,
-				entityType,
-			)
-			resp.Action = "pause"
-			resp.Error = fmt.Sprintf("status %q is not defined in the workflow configuration; this may be a legacy status that has been removed", currentStatus)
+			degradeUnknownNextStatus(strategy, currentStatus, entityType, &resp)
 			return resp, nil
 		}
 		return NextResponse{}, fmt.Errorf("failed to populate action for status %q: %w", currentStatus, err)
 	}
 
-	// No action defined for this status → pause; harness shows it to user.
 	if populated == nil {
 		resp.Action = "pause"
 		return resp, nil
 	}
 
-	// Step 7: Cascade resolution. The YAML's "cascade" verb must never
-	// reach the harness — the engine traverses down to the first
-	// dispatchable child here, then returns that child's dispatch step.
 	internalAction := strings.TrimSpace(populated.Action)
 	if actionRequiresInstruction(internalAction) && strings.TrimSpace(populated.Instruction) == "" {
 		return NextResponse{}, fmt.Errorf("workflow action for %s status %q rendered an empty instruction; check the configured prompt path/template", normalizedKey, currentStatus)
@@ -314,53 +301,101 @@ func populateNextAction(ctx context.Context, cache *nextAdapterCache, strategy e
 		)
 	}
 
-	return finalizeNextAction(ctx, cache, strategy, depth, a, nextInfo, vars, resp, internalAction, populated)
+	return finalizeNextAction(ctx, cache, strategy, depth, a, nextInfo, vars, resp, internalAction, populated, decision)
 }
 
-func finalizeNextAction(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, depth int, a *nextAdapters, nextInfo *services.NextStatusInfo, vars map[string]string, resp NextResponse, internalAction string, populated *action.PopulatedAction) (NextResponse, error) {
-	entityType, normalizedKey := resp.EntityType, resp.EntityKey
-	// Step 8: Verb normalization + action application. The YAML's internal
-	// verb vocabulary (spawn_agent, check_or_resume, advance_status, pause,
-	// archive) is richer than the harness wire vocabulary {spawn_agent,
-	// pause, archive}. applyWireAction maps onto the wire set and handles
-	// the special-case branches (advance_and_recurse, error) inline so the
-	// caller only deals with the simple wire-shaped result.
-	wireResp, handled, err := applyWireAction(
-		ctx,
-		cache,
-		strategy,
-		entityType,
-		normalizedKey,
-		depth,
-		internalAction,
-		populated,
-		nextInfo,
-		a.transitioner,
-		resp,
-	)
-	if err != nil {
-		return NextResponse{}, err
+func resolveNextStepRoute(
+	ctx context.Context,
+	cache *nextAdapterCache,
+	strategy entityResolutionStrategy,
+	a *nextAdapters,
+	entityType, normalizedKey, currentStatus string,
+	vars map[string]string,
+	resp *NextResponse,
+) (*routing.Decision, bool, error) {
+	if cache == nil || cache.routeService == nil {
+		return nil, false, nil
 	}
-	if handled {
-		return wireResp, nil
+	rawAction, err := a.actionSvc.GetStatusAction(ctx, currentStatus)
+	if err != nil {
+		if isStatusNotFoundError(err) {
+			degradeUnknownNextStatus(strategy, currentStatus, entityType, resp)
+			return nil, true, nil
+		}
+		return nil, false, fmt.Errorf("failed to get action for status %q: %w", currentStatus, err)
+	}
+	if !nextActionDispatches(rawAction) {
+		return nil, false, nil
+	}
+	dec, err := cache.routeService.Resolve(ctx, services.RouteRequest{
+		EntityType: entityType,
+		EntityKey:  normalizedKey,
+		Step:       currentStatus,
+		Action:     rawAction,
+		Override:   cache.routeOverride,
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to resolve route for %s (%s): %w", normalizedKey, currentStatus, err)
+	}
+	vars["model_class"] = dec.Class
+	return &dec, false, nil
+}
+
+func degradeUnknownNextStatus(strategy entityResolutionStrategy, currentStatus, entityType string, resp *NextResponse) {
+	fmt.Fprintf(
+		os.Stderr,
+		"[shark %s] warning: status %q is not defined in the workflow configuration for entity type %q — treating as pause (B022)\n",
+		strategy.commandLabel,
+		currentStatus,
+		entityType,
+	)
+	resp.Action = "pause"
+	resp.Error = fmt.Sprintf("status %q is not defined in the workflow configuration; this may be a legacy status that has been removed", currentStatus)
+}
+
+func finalizeNextAction(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, depth int, a *nextAdapters, nextInfo *services.NextStatusInfo, vars map[string]string, resp NextResponse, internalAction string, populated *action.PopulatedAction, decision *routing.Decision) (NextResponse, error) {
+	entityType, normalizedKey := resp.EntityType, resp.EntityKey
+	applyNextRouteBeforeWire(cache, populated, decision)
+	wireResp, handled, err := applyWireAction(
+		ctx, cache, strategy, entityType, normalizedKey, depth,
+		internalAction, populated, nextInfo, a.transitioner, resp,
+	)
+	if err != nil || handled {
+		return wireResp, err
 	}
 	resp = wireResp
+	applyNextRouteAfterWire(&resp, decision)
 	if entityType == string(models.EntityTypeQuestion) {
 		resp.CurrentResponder = vars["current_responder"]
 	}
-	// Question's F01 workflow is an explicit read-only pause/archive fixture.
-	// It is not a worker dispatch, so its exact response envelope intentionally
-	// omits both an instruction and the parent-loop ownership preamble.
-	if entityType == "question" && (resp.Action == action.ActionPause || resp.Action == action.ActionArchive) {
-		resp.AgentType = ""
-		resp.Provider = ""
-		resp.Model = ""
-		resp.Effort = ""
-		resp.Prompt = ""
+	if clearQuestionNonDispatch(&resp, entityType) {
 		return resp, nil
 	}
-
 	return finishNextPrompt(ctx, cache, strategy, resp, vars)
+}
+
+func applyNextRouteBeforeWire(cache *nextAdapterCache, populated *action.PopulatedAction, decision *routing.Decision) {
+	if decision != nil && cache != nil && cache.routeService != nil {
+		cache.routeService.Apply(populated, *decision)
+	}
+}
+
+func applyNextRouteAfterWire(resp *NextResponse, decision *routing.Decision) {
+	if decision != nil && resp.Action == action.ActionSpawnAgent {
+		applyDecisionToNextResponse(resp, *decision)
+	}
+}
+
+func clearQuestionNonDispatch(resp *NextResponse, entityType string) bool {
+	if entityType != "question" || (resp.Action != action.ActionPause && resp.Action != action.ActionArchive) {
+		return false
+	}
+	resp.AgentType = ""
+	resp.Provider = ""
+	resp.Model = ""
+	resp.Effort = ""
+	resp.Prompt = ""
+	return true
 }
 
 func finishNextPrompt(ctx context.Context, cache *nextAdapterCache, strategy entityResolutionStrategy, resp NextResponse, vars map[string]string) (NextResponse, error) {

@@ -9,6 +9,7 @@ import (
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
 	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
@@ -44,45 +45,13 @@ func applyWireAction(
 	wireAction, transitionalTarget := normalizeWireAction(internalAction, populated.AgentType, nextInfo)
 	switch wireAction {
 	case "advance_and_recurse":
-		// Internal verb advance_status with no agent_type: this status is an
-		// auto-transition placeholder. The engine performs the advance and
-		// recurses on the same key, returning whatever the next status
-		// dispatches to.
-		if origin, refused := parkingExitTarget(ctx, cache, strategy, entityType, normalizedKey, resp, transitioner); refused != nil {
-			return *refused, true, nil
-		} else if origin != "" {
-			transitionalTarget = origin
-		}
-		if transitionalTarget == "" {
-			// No safe forward transition — leave the entity for human review.
-			resp.Action = "pause"
-			return resp, true, nil
-		}
-		if _, err := transitioner.TransitionStatus(ctx, normalizedKey, transitionalTarget, services.TransitionOptions{ExpectedSource: resp.Status}); err != nil {
-			return NextResponse{}, true, fmt.Errorf("auto-advance from %s to %s failed for %s: %w", resp.Status, transitionalTarget, normalizedKey, err)
-		}
-		recursed, err := resolveEntity(
-			ctx, cache, strategy, entityType, normalizedKey, depth+1,
-		)
-		if err != nil {
-			return NextResponse{}, true, err
-		}
-		// We didn't move to a different entity, only a different status, so
-		// resolved_via isn't appropriate (it audits cross-entity hops). The
-		// status field on `recursed` already reflects the new state.
-		return recursed, true, nil
-
+		return applyAdvanceAndRecurse(ctx, cache, strategy, entityType, normalizedKey, depth, transitionalTarget, transitioner, resp)
 	case "error":
-		// Unknown verb — surface to the harness as pause with a clear error
-		// field so the harness shows the failure to the user instead of
-		// silently dropping the entity.
 		resp.Action = "pause"
 		resp.Error = fmt.Sprintf("unknown internal action verb %q for status %q", internalAction, resp.Status)
 		return resp, true, nil
 	}
 
-	// Simple wire action — fill the response and hand back to the caller
-	// for any remaining post-processing (e.g., agent body inlining).
 	resp.Action = wireAction
 	resp.AgentType = populated.AgentType
 	resp.Provider = populated.Provider
@@ -90,6 +59,88 @@ func applyWireAction(
 	resp.Effort = nextActionEffort(cache, wireAction, populated)
 	resp.Prompt = populated.Instruction
 	return resp, false, nil
+}
+
+func applyAdvanceAndRecurse(
+	ctx context.Context,
+	cache *nextAdapterCache,
+	strategy entityResolutionStrategy,
+	entityType, normalizedKey string,
+	depth int,
+	transitionalTarget string,
+	transitioner runner.EntityTransitioner,
+	resp NextResponse,
+) (NextResponse, bool, error) {
+	if origin, refused := parkingExitTarget(ctx, cache, strategy, entityType, normalizedKey, resp, transitioner); refused != nil {
+		return *refused, true, nil
+	} else if origin != "" {
+		transitionalTarget = origin
+	}
+	if transitionalTarget == "" {
+		resp.Action = "pause"
+		return resp, true, nil
+	}
+	if _, err := transitioner.TransitionStatus(ctx, normalizedKey, transitionalTarget, services.TransitionOptions{ExpectedSource: resp.Status}); err != nil {
+		return NextResponse{}, true, fmt.Errorf("auto-advance from %s to %s failed for %s: %w", resp.Status, transitionalTarget, normalizedKey, err)
+	}
+	recursed, err := resolveEntity(ctx, cache, strategy, entityType, normalizedKey, depth+1)
+	if err != nil {
+		return NextResponse{}, true, err
+	}
+	return recursed, true, nil
+}
+
+func nextActionDispatches(act *action.OrchestratorAction) bool {
+	if act == nil {
+		return false
+	}
+	switch strings.TrimSpace(act.Action) {
+	case action.ActionSpawnAgent, action.ActionCheckOrResume:
+		return true
+	case action.ActionAdvanceStatus, "":
+		return strings.TrimSpace(act.AgentType) != ""
+	default:
+		return false
+	}
+}
+
+func applyDecisionToNextResponse(resp *NextResponse, dec routing.Decision) {
+	resp.Launcher = dec.Chosen.Launcher
+	resp.ModelClass = dec.Class
+	resp.Route = dec.Chosen.String()
+	resp.RouteSource = string(dec.Source)
+	resp.FallbackRoutes = formatRouteStrings(dec.Fallbacks)
+	resp.RouteNotice = formatRouteNotice(dec)
+}
+
+func formatRouteStrings(routes []routing.Route) []string {
+	if len(routes) == 0 {
+		return nil
+	}
+	out := make([]string, len(routes))
+	for i, r := range routes {
+		out[i] = r.String()
+	}
+	return out
+}
+
+func formatRouteNotice(dec routing.Decision) string {
+	if !dec.AllUnavailable {
+		return routeDiagnosticText(dec.Notice)
+	}
+	if len(dec.Skipped) == 0 {
+		return dec.Notice
+	}
+	parts := make([]string, 0, len(dec.Skipped))
+	for _, s := range dec.Skipped {
+		detail := routeDiagnosticText(s.Detail)
+		if detail != "" {
+			parts = append(parts, fmt.Sprintf("%s (%s)", s.Route.String(), detail))
+		} else {
+			parts = append(parts, s.Route.String())
+		}
+	}
+	return fmt.Sprintf("%s: %s", routing.SkipReasonMissingCLI, strings.Join(parts, "; "))
 }
 
 func isCodexOrOpenAIProvider(provider string) bool {

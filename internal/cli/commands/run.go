@@ -6,6 +6,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -168,6 +169,7 @@ func init() {
 		"Override the resolved harness model; wins over the active claim and SHARK_HARNESS_MODEL",
 	)
 	runCmd.Flags().StringVar(&runSession, "session", "", "Authorized session id for --apply-result")
+	runCmd.Flags().String("route", "", "Override the resolved model class or <launcher>:<model> route for the next worker step")
 	cli.RootCmd.AddCommand(runCmd)
 }
 
@@ -210,4 +212,32 @@ func outputRunResult(result *runner.RunResult) error {
 	}
 
 	return nil
+}
+
+func (s *runInvocation) observeProgress(p runner.RunProgress) {
+	if s.rec != nil {
+		s.rec.Observe(p)
+	}
+	writeRunRouteProgress(os.Stderr, p)
+}
+
+func writeRunRouteProgress(w io.Writer, p runner.RunProgress) {
+	switch p.Phase {
+	case "action":
+		if p.Route == "" {
+			return
+		}
+		if p.ModelClass != "" {
+			// Advisory stderr diagnostic; write error cannot affect the primary run result.
+			_, _ = fmt.Fprintf(w, "route: %s class=%s source=%s (%s %s)\n", p.Route, p.ModelClass, p.RouteSource, p.EntityKey, p.Status)
+		} else {
+			_, _ = fmt.Fprintf(w, "route: %s source=%s (%s %s)\n", p.Route, p.RouteSource, p.EntityKey, p.Status)
+		}
+	case "route_fallback":
+		if p.Route == "" {
+			return
+		}
+		// Advisory stderr diagnostic; write error cannot affect the primary run result.
+		_, _ = fmt.Fprintf(w, "route fallback: %s -> %s reason=%s attempt=%d (%s %s)\n", p.Route, p.NextRoute, p.FailureClass, p.Attempt, p.EntityKey, p.Status)
+	}
 }

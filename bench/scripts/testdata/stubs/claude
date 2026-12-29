@@ -47,7 +47,10 @@ fi
 # shape consumed by the benchmark tests.
 cat <<'JSON'
 {
-  "result": "stub claude: no-op dispatch, zero code changes",
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "result": "stub claude: no-op dispatch, zero code changes\nRECOMMENDED OUTCOME: pass",
   "outcome": "pass",
   "modelUsage": {
     "claude-stub-model": {

@@ -1,0 +1,301 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jwwelbor/shark-task-manager/internal/cli"
+	"github.com/jwwelbor/shark-task-manager/internal/config"
+	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
+	"github.com/jwwelbor/shark-task-manager/internal/runner"
+	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/workflow"
+	"github.com/pterm/pterm"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type stubPreflightDispatcher struct {
+	name         string
+	preflightErr error
+}
+
+func (s *stubPreflightDispatcher) Dispatch(_ context.Context, _ runner.DispatchInput) (*runner.DispatchResult, error) {
+	return nil, errors.New("not called in admin routes")
+}
+
+func (s *stubPreflightDispatcher) Name() string { return s.name }
+
+func (s *stubPreflightDispatcher) BuildCommand(_ runner.DispatchInput) (string, error) {
+	return s.name, nil
+}
+
+func (s *stubPreflightDispatcher) Preflight(_ runner.DispatchInput) error {
+	return s.preflightErr
+}
+
+func runAdminRoutesForTest(
+	t *testing.T,
+	rawJSON string,
+	multiWF *configworkflow.MultiLevelWorkflow,
+	dispatchers map[string]runner.AgentDispatcher,
+	jsonMode bool,
+) (string, error) {
+	t.Helper()
+	cfg := loadTestRoutingConfig(t, rawJSON)
+	origLoadCfg := adminRoutesLoadConfig
+	origLoadWF := adminRoutesLoadWorkflows
+	origDispatchers := adminRoutesDispatchers
+	origJSON := cli.GlobalConfig.JSON
+	adminRoutesLoadConfig = func() (*config.Config, error) { return cfg, nil }
+	adminRoutesLoadWorkflows = func() (*configworkflow.MultiLevelWorkflow, error) { return multiWF, nil }
+	adminRoutesDispatchers = func() map[string]runner.AgentDispatcher { return dispatchers }
+	cli.GlobalConfig.JSON = jsonMode
+	t.Cleanup(func() {
+		adminRoutesLoadConfig = origLoadCfg
+		adminRoutesLoadWorkflows = origLoadWF
+		adminRoutesDispatchers = origDispatchers
+		cli.GlobalConfig.JSON = origJSON
+	})
+
+	cmd := newAdminRoutesCommand()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	var runErr error
+	if !jsonMode {
+		var ptermBuf bytes.Buffer
+		pterm.SetDefaultOutput(&ptermBuf)
+		defer pterm.SetDefaultOutput(os.Stdout)
+		runErr = cmd.Execute()
+		return ptermBuf.String(), runErr
+	}
+	out := capturingOutput(func() {
+		runErr = cmd.Execute()
+	})
+	return out, runErr
+}
+
+func canonicalWorkflowFixture(t *testing.T) *configworkflow.MultiLevelWorkflow {
+	t.Helper()
+	mw := config.LoadMultiLevelWorkflowOrDefault(filepath.Join(t.TempDir(), "nonexistent.json"))
+	// Populate concrete level pointers from defaults so tests can inspect/override steps.
+	mw.Epic = mw.GetWorkflowForLevel("epic")
+	mw.Feature = mw.GetWorkflowForLevel("feature")
+	mw.Task = mw.GetWorkflowForLevel("task")
+	mw.Sprint = mw.GetWorkflowForLevel("sprint")
+	mw.Bug = mw.GetWorkflowForLevel("bug")
+	mw.Change = mw.GetWorkflowForLevel("change")
+	mw.TechDebt = mw.GetWorkflowForLevel("tech_debt")
+	mw.Question = mw.GetWorkflowForLevel("question")
+	return mw
+}
+
+func allAvailableDispatchers() map[string]runner.AgentDispatcher {
+	claude := &stubPreflightDispatcher{name: "claude"}
+	codex := &stubPreflightDispatcher{name: "codex"}
+	agy := &stubPreflightDispatcher{name: "agy"}
+	return map[string]runner.AgentDispatcher{
+		"": claude, "anthropic": claude, "claude": claude,
+		"codex": codex, "openai": codex, "agy": agy,
+	}
+}
+
+// TestTC04a_ThreeSurfaceParity verifies TC-04a (AC-04):
+// shark next --json, shark run --dry-run (stderr route line), and
+// shark admin routes --json agree on route, model_class, and route_source.
+func TestTC04a_ThreeSurfaceParity(t *testing.T) {
+	rawCfg := `{"routing":{"classes":{"deep":["codex:fixture-sol","claude:opus"]}}}`
+	cfg := loadTestRoutingConfig(t, rawCfg)
+	dispatchers := allAvailableDispatchers()
+	specAction := &config.OrchestratorAction{
+		Action: config.ActionSpawnAgent, AgentType: "architect", Class: "deep", Effort: "high",
+	}
+
+	cache := routingNextTestCache(t, "feature", "specification", specAction, "spec prompt", cfg, dispatcherUsabilityFunc(dispatchers), nil)
+	assertTC04aNextSurface(t, cache)
+	assertTC04aRunDryRunSurface(t, cfg, cache, dispatchers)
+	assertTC04aAdminRoutesSurface(t, rawCfg, specAction, dispatchers)
+}
+
+func assertTC04aNextSurface(t *testing.T, cache *nextAdapterCache) {
+	t.Helper()
+	nextOut, err := runHarnessNextCommand(t, cache, []string{"E07-F46"})
+	require.NoError(t, err)
+	nextMap := decodeNextMap(t, nextOut)
+	assert.Equal(t, "codex:fixture-sol", nextMap["route"])
+	assert.Equal(t, "codex", nextMap["launcher"])
+	assert.Equal(t, "openai", nextMap["provider"])
+	assert.Equal(t, "fixture-sol", nextMap["model"])
+	assert.Equal(t, "deep", nextMap["model_class"])
+	assert.Equal(t, "workflow_step", nextMap["route_source"])
+	assert.Equal(t, []any{"claude:opus"}, nextMap["fallback_routes"])
+}
+
+func assertTC04aRunDryRunSurface(t *testing.T, cfg *config.Config, cache *nextAdapterCache, dispatchers map[string]runner.AgentDispatcher) {
+	t.Helper()
+	var stderrBuf bytes.Buffer
+	routeSvc := services.NewRouteService(cfg, nil, dispatcherUsabilityFunc(dispatchers))
+	ctrl, err := runner.NewRunController(runner.RunControllerDeps{
+		Transitioner: fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "specification"}},
+		Placeholders: fixedNextPlaceholders{vars: map[string]string{}},
+		ActionSvc:    cache.actionSvcRoot,
+		WorkflowSvc:  workflow.NewService(""),
+		Dispatchers:  dispatchers,
+		Router:       routeSvc,
+	})
+	require.NoError(t, err)
+	res, err := ctrl.Run(context.Background(), "E07-F46", runner.RunOptions{
+		EntityType: "feature",
+		DryRun:     true,
+		Progress:   func(p runner.RunProgress) { writeRunRouteProgress(&stderrBuf, p) },
+	})
+	require.NoError(t, err)
+	assert.Contains(t, stderrBuf.String(), "codex:fixture-sol")
+	assert.Contains(t, stderrBuf.String(), "deep")
+	assert.Contains(t, stderrBuf.String(), "workflow_step")
+
+	origJSON := cli.GlobalConfig.JSON
+	cli.GlobalConfig.JSON = true
+	t.Cleanup(func() { cli.GlobalConfig.JSON = origJSON })
+	var outErr error
+	runStdout := capturingOutput(func() { outErr = outputRunResult(res) })
+	require.NoError(t, outErr)
+	dec := json.NewDecoder(strings.NewReader(runStdout))
+	var parsedRun runner.RunResult
+	require.NoError(t, dec.Decode(&parsedRun))
+	var extra json.RawMessage
+	assert.Equal(t, io.EOF, dec.Decode(&extra), "stdout must contain only one RunResult")
+}
+
+func assertTC04aAdminRoutesSurface(t *testing.T, rawCfg string, specAction *config.OrchestratorAction, dispatchers map[string]runner.AgentDispatcher) {
+	t.Helper()
+	multiWF := canonicalWorkflowFixture(t)
+	meta := multiWF.Feature.StatusMetadata["specification"]
+	meta.OrchestratorAction = specAction
+	multiWF.Feature.StatusMetadata["specification"] = meta
+
+	adminJSON, err := runAdminRoutesForTest(t, rawCfg, multiWF, dispatchers, true)
+	require.NoError(t, err)
+	var entries []AdminRouteEntry
+	require.NoError(t, json.Unmarshal([]byte(adminJSON), &entries))
+	entry := findAdminRouteEntry(t, entries, "feature.specification")
+	assert.Equal(t, "codex:fixture-sol", entry.Route)
+	assert.Equal(t, "deep", entry.Class)
+	assert.Equal(t, "workflow_step", entry.RouteSource)
+	assert.Equal(t, []string{"codex:fixture-sol", "claude:opus"}, entry.Candidates)
+	assert.Empty(t, entry.MissingCLI)
+	assert.Empty(t, entry.Error)
+
+	adminTable, err := runAdminRoutesForTest(t, rawCfg, multiWF, dispatchers, false)
+	require.NoError(t, err)
+	assert.Contains(t, adminTable, "feature.specification")
+	assert.Contains(t, adminTable, "codex:fixture-sol")
+}
+
+func findAdminRouteEntry(t *testing.T, entries []AdminRouteEntry, step string) AdminRouteEntry {
+	t.Helper()
+	for _, e := range entries {
+		if e.Step == step {
+			return e
+		}
+	}
+	t.Fatalf("admin routes output missing step %q", step)
+	return AdminRouteEntry{}
+}
+
+// TestTC04b_AdminRoutesMissingCLIMatrix verifies TC-04b (REQ-F-010, REQ-F-012):
+// admin routes skips missing CLIs when another is usable, and reports candidate 1
+// plus missing_cli without failing when all CLIs are absent.
+func TestTC04b_AdminRoutesMissingCLIMatrix(t *testing.T) {
+	rawCfg := `{"routing":{"classes":{"deep":["codex:fixture-sol","agy:fixture-neon"]}}}`
+	multiWF := canonicalWorkflowFixture(t)
+	meta := multiWF.Feature.StatusMetadata["specification"]
+	meta.OrchestratorAction = &config.OrchestratorAction{
+		Action: config.ActionSpawnAgent, AgentType: "architect", Class: "deep",
+	}
+	multiWF.Feature.StatusMetadata["specification"] = meta
+
+	t.Run("partial_missing_picks_agy", func(t *testing.T) {
+		dispatchers := allAvailableDispatchers()
+		dispatchers["codex"] = &stubPreflightDispatcher{name: "codex", preflightErr: errors.New("codex missing")}
+		dispatchers["openai"] = dispatchers["codex"]
+		out, err := runAdminRoutesForTest(t, rawCfg, multiWF, dispatchers, true)
+		require.NoError(t, err)
+		var entries []AdminRouteEntry
+		require.NoError(t, json.Unmarshal([]byte(out), &entries))
+		e := findAdminRouteEntry(t, entries, "feature.specification")
+		assert.Equal(t, "agy:fixture-neon", e.Route)
+		assert.Equal(t, []string{"codex:fixture-sol"}, e.MissingCLI)
+	})
+
+	t.Run("all_missing_returns_first_candidate_without_error", func(t *testing.T) {
+		dispatchers := allAvailableDispatchers()
+		dispatchers["codex"] = &stubPreflightDispatcher{name: "codex", preflightErr: errors.New("codex missing")}
+		dispatchers["openai"] = dispatchers["codex"]
+		dispatchers["agy"] = &stubPreflightDispatcher{name: "agy", preflightErr: errors.New("agy missing")}
+		out, err := runAdminRoutesForTest(t, rawCfg, multiWF, dispatchers, true)
+		require.NoError(t, err)
+		var entries []AdminRouteEntry
+		require.NoError(t, json.Unmarshal([]byte(out), &entries))
+		e := findAdminRouteEntry(t, entries, "feature.specification")
+		assert.Equal(t, "codex:fixture-sol", e.Route)
+		assert.Equal(t, []string{"codex:fixture-sol", "agy:fixture-neon"}, e.MissingCLI)
+	})
+}
+
+// TestTC04c_AdminRoutesRejectsUnknownRoutingStepKey verifies TC-04c (REQ-F-008):
+// shark admin routes reports unknown routing.steps keys with non-empty error
+// and exits non-zero.
+func TestTC04c_AdminRoutesRejectsUnknownRoutingStepKey(t *testing.T) {
+	rawCfg := `{"routing":{"steps":{"task.nonexistent_step":"fast","task.development":"balanced"}}}`
+	multiWF := canonicalWorkflowFixture(t)
+	out, err := runAdminRoutesForTest(t, rawCfg, multiWF, allAvailableDispatchers(), true)
+	require.Error(t, err, "shark admin routes must exit non-zero on unknown routing.steps key")
+
+	var entries []AdminRouteEntry
+	require.NoError(t, json.Unmarshal([]byte(out), &entries))
+	e := findAdminRouteEntry(t, entries, "task.nonexistent_step")
+	assert.Contains(t, e.Error, "task.nonexistent_step")
+}
+
+// TestTC21b_AdminRoutesFailsOnMalformedRoutingConfig verifies TC-21b (REQ-F-007):
+// shark admin routes fails naming the offending JSON path.
+func TestTC21b_AdminRoutesFailsOnMalformedRoutingConfig(t *testing.T) {
+	badCfg := `{"routing":{"classes":{"deep":["claude:opus","badlauncher:x"]}}}`
+	_, err := runAdminRoutesForTest(t, badCfg, canonicalWorkflowFixture(t), allAvailableDispatchers(), true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "routing.classes.deep[1]")
+}
+
+// TestAdminCmd_RegistersRoutesSubcommand ensures production adminCmd exposes routes.
+func TestAdminCmd_RegistersRoutesSubcommand(t *testing.T) {
+	found := false
+	for _, sub := range adminCmd.Commands() {
+		if sub.Name() == "routes" {
+			found = true
+			break
+		}
+	}
+	assert.True(t, found, "adminCmd must register routes subcommand")
+	assert.Contains(t, adminCmd.Long, "routes")
+}
+
+// Verify admin routes does not need or open a database (read-only guarantee).
+func TestAdminRoutes_RequiresNoDatabase(t *testing.T) {
+	origDB := cli.GlobalConfig.DBPath
+	cli.GlobalConfig.DBPath = filepath.Join(t.TempDir(), "does-not-exist", "blocked.db")
+	t.Cleanup(func() { cli.GlobalConfig.DBPath = origDB })
+
+	out, err := runAdminRoutesForTest(t, `{}`, canonicalWorkflowFixture(t), allAvailableDispatchers(), true)
+	require.NoError(t, err)
+	assert.NotEmpty(t, out)
+	_, statErr := os.Stat(cli.GlobalConfig.DBPath)
+	assert.True(t, os.IsNotExist(statErr), "shark admin routes must not create or touch a DB file")
+}

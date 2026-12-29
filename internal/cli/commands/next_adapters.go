@@ -3,6 +3,11 @@ package commands
 import (
 	"context"
 	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
@@ -64,6 +69,12 @@ type nextAdapterCache struct {
 	// invocation only, preserving exact catalog effort casing on Codex/OpenAI
 	// worker dispatches while leaving native callers normalized.
 	benchmarkCatalogEffort bool
+
+	// routeService resolves model/class routes before template rendering (REQ-F-011).
+	routeService *services.RouteService
+
+	// routeOverride carries the optional --route flag for this invocation.
+	routeOverride string
 }
 
 // newNextAdapterCache constructs an empty cache with the root action service
@@ -74,6 +85,13 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize action service: %w", err)
 	}
+	cfg, _ := cli.GetConfig()
+	if cfg != nil {
+		if _, err := cfg.Routing(); err != nil {
+			return nil, fmt.Errorf("parse routing config: %w", err)
+		}
+	}
+	routeSvc := services.NewRouteService(cfg, nil, dispatcherUsabilityFunc(defaultDispatchers()))
 	return &nextAdapterCache{
 		entries:          make(map[string]*nextAdapters),
 		previewValidator: validatePlanTransition,
@@ -82,7 +100,41 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 		reworkStop:       reworkStops,
 		bugWorkflow:      cli.GetWorkflowService().ForLevel("bug").GetWorkflow(),
 		harnessResolver:  cli.GetHarnessResolver(),
+		routeService:     routeSvc,
 	}, nil
+}
+
+func configureNextDispatch(ctx context.Context, cmd *cobra.Command, span trace.Span, workdir string) (*nextAdapterCache, error) {
+	adapters, err := nextNewAdapterCache(ctx)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+
+	adapters.surfaceForks = !resolveSequentialDispatch(cmd)
+	adapters.bugWorkingDir = workdir
+
+	benchmarkCatalogEffort, err := cmd.Flags().GetBool("benchmark-catalog-effort")
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	adapters.benchmarkCatalogEffort = benchmarkCatalogEffort
+
+	harnessOverride, err := harnessOverrideFromFlags(cmd)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	adapters.harnessOverride = harnessOverride
+
+	routeOverride, err := cmd.Flags().GetString("route")
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	adapters.routeOverride = strings.TrimSpace(routeOverride)
+	return adapters, nil
 }
 
 // get returns the cached adapter triple for entityType, constructing it on

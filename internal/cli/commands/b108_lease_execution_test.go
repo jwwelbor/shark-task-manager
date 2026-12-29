@@ -131,7 +131,7 @@ func testB108ExecutingLeaseLoss(t *testing.T, callerType, callerKey string) {
 	s := prepareB108NativeRun(t, root, callerType, callerKey, incoming)
 	var executions []string
 	var dispatchErr, parentErr error
-	s.wiring.dispatchers[""] = b108LeaseWorker{dispatch: func(ctx context.Context, input runner.DispatchInput) (*runner.DispatchResult, error) {
+	worker := b108LeaseWorker{dispatch: func(ctx context.Context, input runner.DispatchInput) (*runner.DispatchResult, error) {
 		executions = append(executions, input.EntityKey)
 		if len(executions) == 1 {
 			close(entered)
@@ -149,6 +149,7 @@ func testB108ExecutingLeaseLoss(t *testing.T, callerType, callerKey string) {
 		}
 		return nil, dispatchErr
 	}}
+	s.wiring.dispatchers[""], s.wiring.dispatchers["claude"], s.wiring.dispatchers["anthropic"] = worker, worker, worker
 	runB108PreparedCommand(t, s, incoming)
 
 	require.Equal(t, []string{b108LeaseChild}, executions)
@@ -197,10 +198,11 @@ func verifyB108CascadeClaimResult(t *testing.T, busy bool) {
 	ctx := context.Background()
 	s := prepareB108NativeRun(t, root, "feature", b108LeaseFeature, ctx)
 	var dispatched []string
-	s.wiring.dispatchers[""] = b108LeaseWorker{dispatch: func(_ context.Context, input runner.DispatchInput) (*runner.DispatchResult, error) {
+	worker := b108LeaseWorker{dispatch: func(_ context.Context, input runner.DispatchInput) (*runner.DispatchResult, error) {
 		dispatched = append(dispatched, input.EntityKey)
 		return &runner.DispatchResult{Stdout: "RECOMMENDED OUTCOME: pass\n"}, nil
 	}}
+	s.wiring.dispatchers[""], s.wiring.dispatchers["claude"], s.wiring.dispatchers["anthropic"] = worker, worker, worker
 	probe, err := s.runChild(s.lease.ctx, "task", b108LeaseChild, runner.RunOptions{EntityType: "task", WorkingDir: root})
 	if busy {
 		require.NoError(t, err)

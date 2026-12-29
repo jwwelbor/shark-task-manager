@@ -382,7 +382,14 @@ func uniqueCandidateRoutes(dec routing.Decision) []routing.Route {
 
 func stageForRoute(stage spawnStage, route routing.Route) spawnStage {
 	act := *stage.action
-	act.Provider = routing.ProviderForLauncher(route.Launcher)
+	preserveLegacyProvider := stage.action.Class == "" &&
+		stage.decision != nil &&
+		stage.decision.Source == routing.SourceWorkflowStep &&
+		route == stage.decision.Chosen &&
+		act.Provider != ""
+	if !preserveLegacyProvider {
+		act.Provider = routing.ProviderForLauncher(route.Launcher)
+	}
 	act.Model = route.Model
 	stage.action = &act
 	return stage
