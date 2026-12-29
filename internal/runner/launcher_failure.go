@@ -164,11 +164,11 @@ func isClaudeRejectedModelError(env claudeErrorEnvelope, msg, stderr string) boo
 }
 
 func isClaudeQuotaError(env claudeErrorEnvelope, msg string) bool {
-	if env.APIErrorType == "rate_limit_error" || (env.APIErrorStatus != nil && *env.APIErrorStatus == 429) {
-		return true
-	}
 	if isLocalStorageQuotaError(msg) {
 		return false
+	}
+	if env.APIErrorType == "rate_limit_error" || (env.APIErrorStatus != nil && *env.APIErrorStatus == 429) {
+		return true
 	}
 	if strings.Contains(msg, "you've hit your") && strings.Contains(msg, "limit") {
 		return true
@@ -326,7 +326,7 @@ func classifyAgyErrorMessage(raw string) routing.FailureClass {
 }
 
 func isLocalStorageQuotaError(msg string) bool {
-	return containsAny(msg, "disk quota", "filesystem quota", "storage quota", "edquot", "no space left on device")
+	return containsAny(msg, "disk quota", "filesystem quota", "file system quota", "storage quota", "inode quota", "block quota", "edquot", "enospc", "no space left on device")
 }
 
 func isAgyRejectedModelText(msg string) bool {
