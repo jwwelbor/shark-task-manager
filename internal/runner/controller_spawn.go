@@ -59,7 +59,7 @@ func (c *RunController) handleSpawnAgent(
 	run.result.Started = run.started
 
 	out := c.completeSpawnStage(ctx, stage, stepInfo, vars, run)
-	c.finishAdmittedStepRun(ctx, stage, rowID, run.result)
+	c.finishAdmittedStepRun(ctx, stage, rowID, run.result, out)
 	return out
 }
 
@@ -127,7 +127,7 @@ func (c *RunController) handleTransitionlessDispatch(ctx context.Context, stage 
 			ExitCode: dispatchResult.ExitCode, Command: dispatchResult.Command,
 			RunID: stage.opts.RunID, TranscriptPath: transcriptPath,
 		})
-		return stageOutcome{done: true}
+		return stageOutcome{done: true, failurePhase: "gate_ingest", failureClass: routing.FailureUnrecognized}
 	}
 	return c.completeWithoutTransition(ctx, stage, dispatchResult, postInfo)
 }

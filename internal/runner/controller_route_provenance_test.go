@@ -10,9 +10,13 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/steprun"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 	"github.com/stretchr/testify/assert"
@@ -400,4 +404,92 @@ func jsonStringSlice(items []string) string {
 		out += fmt.Sprintf("%q", s)
 	}
 	return out + "]"
+}
+
+// TestTCSR_CanceledDispatchClosesPersistedStepRun verifies C1: canceling the
+// dispatch context still closes the persisted SQLite step_runs row with a
+// terminal result and ended_at via a bounded non-canceled cleanup context.
+func TestTCSR_CanceledDispatchClosesPersistedStepRun(t *testing.T) {
+	sqlDB, err := db.InitDB(filepath.Join(t.TempDir(), "c1.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	stepRepo := steprun.NewRepository(dbconn.NewDB(sqlDB))
+	router := newTestRouteService(t, `{}`, stepRepo)
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	ctrl := ctlNewRunController(t, RunControllerDeps{
+		Transitioner: onceStatefulTransitioner("development", map[string][]string{"development": {"completed"}}),
+		ActionSvc:    classActionSvc("balanced", "", nil),
+		WorkflowSvc:  defaultWorkflowSvc(),
+		Dispatchers: map[string]AgentDispatcher{"claude": &MockDispatcher{DispatchFunc: func(ctx context.Context, _ DispatchInput) (*DispatchResult, error) {
+			cancel()
+			return nil, ctx.Err()
+		}}},
+		Router: router,
+	})
+
+	res, runErr := ctrl.Run(runCtx, "T-E07-F46-001", RunOptions{EntityType: "task"})
+	require.NoError(t, runErr)
+	assert.Equal(t, "failed", res.Outcome)
+
+	row, err := stepRepo.GetByID(context.Background(), 1)
+	require.NoError(t, err)
+	assert.Equal(t, models.StepRunResultPartwayFailed, row.Result)
+	assert.Equal(t, string(routing.FailureUnrecognized), row.FailureClass)
+	assert.NotNil(t, row.EndedAt, "canceled dispatch must still persist ended_at")
+}
+
+// TestTCSR_AdmittedStageFailureClassPreservesCause verifies C2: internal
+// post_dispatch and transition failures record FailureUnrecognized rather than
+// FailureInvalidOutput, while worker outcome validation errors stay invalid_output.
+func TestTCSR_AdmittedStageFailureClassPreservesCause(t *testing.T) {
+	cases := []struct {
+		name      string
+		stdout    string
+		postErr   error
+		transErr  error
+		wantClass routing.FailureClass
+	}{
+		{name: "post_dispatch lookup error", stdout: "RECOMMENDED OUTCOME: pass", postErr: errors.New("db timeout"), wantClass: routing.FailureUnrecognized},
+		{name: "transition error", stdout: "RECOMMENDED OUTCOME: pass", transErr: errors.New("db locked"), wantClass: routing.FailureUnrecognized},
+		{name: "invalid worker outcome", stdout: "RECOMMENDED OUTCOME: bogus", wantClass: routing.FailureInvalidOutput},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newRouteMockStepRunRepo()
+			calls := 0
+			tr := &MockTransitioner{
+				GetNextStatusFunc: func(_ context.Context, key string) (*services.NextStatusInfo, error) {
+					calls++
+					if calls > 1 && tc.postErr != nil {
+						return nil, tc.postErr
+					}
+					info := ctlNextInfo("development", "completed")
+					info.EntityKey = key
+					info.Outcomes = map[string]string{"pass": "completed"}
+					return info, nil
+				},
+				TransitionStatusFunc: func(_ context.Context, _, target string, _ services.TransitionOptions) (*services.TransitionResult, error) {
+					if tc.transErr != nil {
+						return nil, tc.transErr
+					}
+					return &services.TransitionResult{ToStatus: target}, nil
+				},
+			}
+			ctrl := ctlNewRunController(t, RunControllerDeps{
+				Transitioner: tr,
+				ActionSvc:    classActionSvc("balanced", "", nil),
+				WorkflowSvc:  defaultWorkflowSvc(),
+				Dispatchers: map[string]AgentDispatcher{"claude": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
+					return &DispatchResult{ExitCode: 0, Stdout: tc.stdout}, nil
+				}}},
+				Router: newTestRouteService(t, `{}`, repo),
+			})
+			res := ctlRun(t, ctrl, "T-E07-F46-001", RunOptions{EntityType: "task", MaxDispatches: 1})
+			assert.Equal(t, "failed", res.Outcome)
+			require.Len(t, repo.rows, 1)
+			assert.Equal(t, models.StepRunResultPartwayFailed, repo.rows[0].Result)
+			assert.Equal(t, string(tc.wantClass), repo.rows[0].FailureClass)
+		})
+	}
 }

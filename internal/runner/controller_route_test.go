@@ -43,7 +43,10 @@ func (m *routeMockStepRunRepo) Insert(_ context.Context, run *models.StepRun) (i
 	return cp.ID, nil
 }
 
-func (m *routeMockStepRunRepo) Finish(_ context.Context, id int64, result models.StepRunResult, failureClass string, outputTokens *int, reportedModel string) (bool, error) {
+func (m *routeMockStepRunRepo) Finish(ctx context.Context, id int64, result models.StepRunResult, failureClass string, outputTokens *int, reportedModel string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if m.finishErr != nil {
 		return false, m.finishErr
 	}
@@ -449,4 +452,38 @@ func TestTC13_UnrecognizedErrorsStopWithoutFallback(t *testing.T) {
 			assert.Equal(t, string(tc.wantClass), row.FailureClass)
 		})
 	}
+}
+
+// TestTC12a_MixedPartwayAndPreworkExhaustionSummary verifies B2: when attempt 1
+// fails partway on a rerunnable review step (clean tree) and the final route
+// fails pre-work, the exhaustion summary reports accurate per-attempt phases
+// instead of falsely claiming all routes pre-work failed.
+func TestTC12a_MixedPartwayAndPreworkExhaustionSummary(t *testing.T) {
+	repoDir := initCleanGitRepoForRerun(t)
+	repo := newRouteMockStepRunRepo()
+	quotaCodex := readLauncherFixture(t, "codex", "quota_startup_exit1.txt")
+	partwayTokens := 120
+	ctrl := ctlNewRunController(t, RunControllerDeps{
+		Transitioner: onceStatefulTransitioner("code_review", map[string][]string{"code_review": {"completed"}}),
+		ActionSvc:    reviewActionSvc("code_review", "balanced", []string{"task.development"}),
+		WorkflowSvc:  qaWorkflowSvc(),
+		Dispatchers: map[string]AgentDispatcher{
+			"claude": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
+				return &DispatchResult{ExitCode: 1, Stderr: "mid-turn error", OutputTokens: &partwayTokens},
+					&AgentFailedError{ExitCode: 1, Stderr: "mid-turn error"}
+			}},
+			"codex": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
+				return &DispatchResult{ExitCode: 1, Stderr: quotaCodex}, &AgentFailedError{ExitCode: 1, Stderr: quotaCodex}
+			}},
+		},
+		Router: newTestRouteService(t, `{"routing":{"classes":{"balanced":["claude:m1","codex:m2"]}}}`, repo),
+	})
+	res := ctlRun(t, ctrl, "E07-F46", RunOptions{EntityType: "feature", ProjectRoot: repoDir, WorkingDir: repoDir})
+	assert.Equal(t, "failed", res.Outcome)
+	require.Len(t, repo.rows, 2)
+	assert.Equal(t, models.StepRunResultPartwayFailed, repo.rows[0].Result)
+	assert.Equal(t, models.StepRunResultPreworkFailed, repo.rows[1].Result)
+	assert.NotContains(t, res.Error, "all 2 routes pre-work failed")
+	assert.Contains(t, res.Error, "claude:m1 (partway_failed:")
+	assert.Contains(t, res.Error, "codex:m2 (prework_failed: quota_exhausted)")
 }

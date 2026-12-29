@@ -26,7 +26,7 @@ func (s stageRun) fail(ctx context.Context, phase, message string) stageOutcome 
 		Error:     message,
 		RunID:     s.opts.RunID,
 	})
-	return stageOutcome{done: true}
+	return stageOutcome{done: true, failurePhase: phase}
 }
 
 // finishRun records the run's final status and outcome.

@@ -23,6 +23,11 @@ type stageOutcome struct {
 	// nextInfo is the simulated status metadata to use for the next iteration.
 	// It is populated by dry-run paths that must not re-read live entity state.
 	nextInfo *services.NextStatusInfo
+	// failurePhase records the stage failure phase (e.g., "post_dispatch",
+	// "transition", "outcome", "gate_ingest") when a stage fails.
+	failurePhase string
+	// failureClass carries the explicit routing.FailureClass when known.
+	failureClass routing.FailureClass
 	// done signals the loop should return result immediately.
 	done bool
 }

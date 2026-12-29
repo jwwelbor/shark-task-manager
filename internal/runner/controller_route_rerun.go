@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -255,51 +256,108 @@ func rerunGitRunner(ctx context.Context, dir string) bugGitRunner {
 }
 
 func hashUntrackedOutsideRunner(root string, names []string) (string, error) {
+	return hashUntrackedOutsideRunnerWithLimits(root, names, defaultCandidateLimits)
+}
+
+func hashUntrackedOutsideRunnerWithLimits(root string, names []string, limits candidateLimits) (string, error) {
 	if len(names) == 0 {
 		return "", nil
 	}
+	if len(names) > limits.untracked {
+		return "", fmt.Errorf("%w: more than %d untracked files", errCandidateTooLarge, limits.untracked)
+	}
+	confined, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+	// Closing a read-only directory handle cannot affect the snapshot hash.
+	defer func() { _ = confined.Close() }()
 	h := sha256.New()
+	remaining := limits.totalBytes
 	for _, name := range names {
-		if err := hashUntrackedEntry(h, root, name); err != nil {
+		if err := hashUntrackedEntry(h, confined, name, limits.fileBytes, &remaining); err != nil {
 			return "", err
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func hashUntrackedEntry(h hash.Hash, root, name string) error {
-	fullPath := filepath.Join(root, filepath.FromSlash(name))
-	info, err := os.Lstat(fullPath)
+func hashUntrackedEntry(h hash.Hash, confined *os.Root, name string, fileLimit int64, remaining *int64) error {
+	info, err := confined.Lstat(name)
 	if err != nil {
 		return err
 	}
 	writeFramedHashField(h, []byte(name))
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(fullPath)
+		_, target, err := bugInventoryLink(confined, name, info)
 		if err != nil {
 			return err
 		}
 		writeFramedHashField(h, []byte("link"))
-		writeFramedHashField(h, []byte(target))
+		writeFramedHashField(h, target)
 		return nil
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("unsupported untracked file type for %q", name)
 	}
-	data, err := os.ReadFile(fullPath)
+	return hashUntrackedRegularFile(h, confined, name, info, fileLimit, remaining)
+}
+
+func hashUntrackedRegularFile(h hash.Hash, confined *os.Root, name string, info os.FileInfo, fileLimit int64, remaining *int64) error {
+	f, err := bugOpenVerifiedInventoryFile(confined, name, info)
 	if err != nil {
 		return err
 	}
-	writeFramedHashField(h, []byte("file:"+strconv.FormatBool(info.Mode()&0o111 != 0)))
-	writeFramedHashField(h, data)
+	// Closing a read-only descriptor cannot affect the verified digest.
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := st.Size()
+	if !st.Mode().IsRegular() || size < 0 {
+		return fmt.Errorf("unsupported untracked file state for %q", name)
+	}
+	if size > fileLimit || size > *remaining {
+		return errCandidateTooLarge
+	}
+	writeFramedHashField(h, []byte("file:"+strconv.FormatBool(st.Mode()&0o111 != 0)))
+	if err := streamFramedReaderHash(h, f, size); err != nil {
+		return fmt.Errorf("hash untracked %q: %w", name, err)
+	}
+	*remaining -= size
 	return nil
 }
 
-func writeFramedHashField(h hash.Hash, data []byte) {
+func streamFramedReaderHash(h hash.Hash, r io.Reader, expectedSize int64) error {
+	if expectedSize < 0 {
+		return fmt.Errorf("invalid negative file size %d", expectedSize)
+	}
+	writeFramedHashLen(h, uint64(expectedSize))
+	copied, err := io.CopyN(h, r, expectedSize)
+	if err != nil || copied != expectedSize {
+		return fmt.Errorf("short read (%d/%d): %w", copied, expectedSize, err)
+	}
+	extra, extraErr := io.CopyN(io.Discard, r, 1)
+	if extra > 0 {
+		return fmt.Errorf("file grew past %d bytes during snapshot", expectedSize)
+	}
+	if extraErr != nil && !errors.Is(extraErr, io.EOF) {
+		return fmt.Errorf("verify eof: %w", extraErr)
+	}
+	return nil
+}
+
+func writeFramedHashLen(h hash.Hash, n uint64) {
 	var length [8]byte
-	binary.BigEndian.PutUint64(length[:], uint64(len(data)))
+	binary.BigEndian.PutUint64(length[:], n)
 	// hash.Hash.Write is documented never to return an error.
 	_, _ = h.Write(length[:])
+}
+
+func writeFramedHashField(h hash.Hash, data []byte) {
+	writeFramedHashLen(h, uint64(len(data)))
+	// hash.Hash.Write is documented never to return an error.
 	_, _ = h.Write(data)
 }
 

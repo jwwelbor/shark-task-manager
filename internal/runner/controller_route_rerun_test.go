@@ -231,9 +231,7 @@ func runTC12bCase(t *testing.T, entityType, status string, independentOf []strin
 		},
 		Router: router,
 	})
-	res := ctlRun(t, ctrl, "E07-F46", RunOptions{
-		EntityType: entityType, ProjectRoot: repoDir, WorkingDir: workDir, RunID: "run-tc12b",
-	})
+	res := ctlRun(t, ctrl, "E07-F46", RunOptions{EntityType: entityType, ProjectRoot: repoDir, WorkingDir: workDir, RunID: "run-tc12b"})
 	if wantRerun {
 		assert.Equal(t, "completed", res.Outcome)
 		assert.Equal(t, 1, codexCalls)
@@ -271,7 +269,7 @@ func tc12bIndexAndMetadataCases() []tc12bMutationCase {
 		require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("staged-v1\n"), 0o644))
 		runGitInDir(t, repoDir, "add", "README.md")
 	}
-	return []tc12bMutationCase{
+	return append([]tc12bMutationCase{
 		{
 			name:  "pre_staged_file_modified_and_restaged_blocks_rerun",
 			setup: stageV1,
@@ -288,10 +286,24 @@ func tc12bIndexAndMetadataCases() []tc12bMutationCase {
 				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("hidden-edit\n"), 0o644))
 			},
 		},
+	}, tc12bHeadAndUntrackedCases()...)
+}
+
+func tc12bHeadAndUntrackedCases() []tc12bMutationCase {
+	return []tc12bMutationCase{
+		{name: "branch_switch_same_commit_blocks_rerun", mutate: func(t *testing.T, repoDir string) { runGitInDir(t, repoDir, "checkout", "-b", "other-branch") }},
 		{
-			name:   "branch_switch_same_commit_blocks_rerun",
-			mutate: func(t *testing.T, repoDir string) { runGitInDir(t, repoDir, "checkout", "-b", "other-branch") },
+			name: "new_commit_same_branch_clean_tree_blocks_rerun",
+			mutate: func(t *testing.T, repoDir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("committed\n"), 0o644))
+				runGitInDir(t, repoDir, "add", "README.md")
+				runGitInDir(t, repoDir, "commit", "-m", "review edit")
+				out, err := exec.Command("git", "-C", repoDir, "status", "--porcelain").CombinedOutput()
+				require.NoError(t, err)
+				require.Empty(t, string(out), "working tree must stay clean after commit")
+			},
 		},
+		{name: "empty_commit_same_branch_clean_tree_blocks_rerun", mutate: func(t *testing.T, repoDir string) { runGitInDir(t, repoDir, "commit", "--allow-empty", "-m", "empty") }},
 		{
 			name: "untracked_file_exec_mode_change_blocks_rerun",
 			setup: func(t *testing.T, repoDir string) {
@@ -399,20 +411,22 @@ func assertTC12cStopsWithoutRerun(t *testing.T, repoDir string, notes *fakeNoteW
 func TestTC10_ControllerIndependencePauseAndOverride(t *testing.T) {
 	authors := []routing.Author{{EntityType: "task", EntityKey: "T-E07-F46-001", Step: "development", RequestedModel: "opus", ReportedModel: "claude-opus-4-5-20250929"}}
 	cfgJSON := `{"routing":{"classes":{"balanced":["claude:opus","agy:claude-opus-5-5"]}}}`
-
-	t.Run("strict_collision_pauses_with_zero_step_runs", func(t *testing.T) {
+	newCtrl := func(t *testing.T, disp func(context.Context, DispatchInput) (*DispatchResult, error)) (*RunController, *authorMockStepRunRepo) {
 		stepRepo := &authorMockStepRunRepo{routeMockStepRunRepo: newRouteMockStepRunRepo(), authors: authors}
-		router := newTestRouteService(t, cfgJSON, stepRepo)
-		calls := 0
-		ctrl := ctlNewRunController(t, RunControllerDeps{
+		return ctlNewRunController(t, RunControllerDeps{
 			Transitioner: onceStatefulTransitioner("approval", map[string][]string{"approval": {"completed"}}),
 			ActionSvc:    reviewActionSvc("approval", "balanced", []string{"task.development"}),
 			WorkflowSvc:  defaultWorkflowSvc(),
-			Dispatchers: map[string]AgentDispatcher{"claude": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
-				calls++
-				return &DispatchResult{ExitCode: 0}, nil
-			}}},
-			Router: router,
+			Dispatchers:  map[string]AgentDispatcher{"claude": &MockDispatcher{DispatchFunc: disp}},
+			Router:       newTestRouteService(t, cfgJSON, stepRepo),
+		}), stepRepo
+	}
+
+	t.Run("strict_collision_pauses_with_zero_step_runs", func(t *testing.T) {
+		calls := 0
+		ctrl, stepRepo := newCtrl(t, func(context.Context, DispatchInput) (*DispatchResult, error) {
+			calls++
+			return &DispatchResult{ExitCode: 0}, nil
 		})
 		res := ctlRun(t, ctrl, "E07-F46", RunOptions{EntityType: "feature"})
 		assert.Equal(t, "paused", res.Outcome)
@@ -425,20 +439,10 @@ func TestTC10_ControllerIndependencePauseAndOverride(t *testing.T) {
 	})
 
 	t.Run("override_with_allow_same_model_dispatches_and_records_reason", func(t *testing.T) {
-		stepRepo := &authorMockStepRunRepo{routeMockStepRunRepo: newRouteMockStepRunRepo(), authors: authors}
-		router := newTestRouteService(t, cfgJSON, stepRepo)
-		ctrl := ctlNewRunController(t, RunControllerDeps{
-			Transitioner: onceStatefulTransitioner("approval", map[string][]string{"approval": {"completed"}}),
-			ActionSvc:    reviewActionSvc("approval", "balanced", []string{"task.development"}),
-			WorkflowSvc:  defaultWorkflowSvc(),
-			Dispatchers: map[string]AgentDispatcher{"claude": &MockDispatcher{DispatchFunc: func(context.Context, DispatchInput) (*DispatchResult, error) {
-				return &DispatchResult{ExitCode: 0, Stdout: "RECOMMENDED OUTCOME: pass"}, nil
-			}}},
-			Router: router,
+		ctrl, stepRepo := newCtrl(t, func(context.Context, DispatchInput) (*DispatchResult, error) {
+			return &DispatchResult{ExitCode: 0, Stdout: "RECOMMENDED OUTCOME: pass"}, nil
 		})
-		res := ctlRun(t, ctrl, "E07-F46", RunOptions{
-			EntityType: "feature", RouteOverride: "claude:opus", AllowSameModel: "owner ok", AllowSameModelSet: true,
-		})
+		res := ctlRun(t, ctrl, "E07-F46", RunOptions{EntityType: "feature", RouteOverride: "claude:opus", AllowSameModel: "owner ok", AllowSameModelSet: true})
 		assert.Equal(t, "completed", res.Outcome)
 		require.Len(t, stepRepo.rows, 1)
 		assert.Equal(t, models.StepRunIndependenceOverridden, stepRepo.rows[0].Independence)

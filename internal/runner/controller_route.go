@@ -28,8 +28,9 @@ type StepRouter interface {
 }
 
 type attemptedRouteFailure struct {
-	route routing.Route
-	class routing.FailureClass
+	route  routing.Route
+	result models.StepRunResult
+	class  routing.FailureClass
 }
 
 func isDispatchActionType(actionType string) bool {
@@ -138,7 +139,7 @@ func (c *RunController) dispatchRoutedStage(
 		if fallback == nil {
 			return dispatched{}, 0, false
 		}
-		preworkFailures = append(preworkFailures, attemptedRouteFailure{route: route, class: fallback.class})
+		preworkFailures = append(preworkFailures, attemptedRouteFailure{route: route, result: fallback.result, class: fallback.class})
 		if hasMore {
 			c.announceRouteFallback(ctx, attemptStage, route, routes[idx+1], attempt, fallback.class, fallback.tokens)
 			continue
@@ -151,6 +152,7 @@ func (c *RunController) dispatchRoutedStage(
 }
 
 type preworkFallbackInfo struct {
+	result models.StepRunResult
 	class  routing.FailureClass
 	tokens *int
 	res    *DispatchResult
@@ -275,7 +277,7 @@ func (c *RunController) handleFailedAttempt(
 	failClass, outTokens := classifyLauncherFailure(route.Launcher, res, dispErr)
 	if IsPreWorkFailure(failClass, outTokens) {
 		c.finishStepRunBestEffort(ctx, stage.key, stage.status, rowID, models.StepRunResultPreworkFailed, failClass, outTokens, "")
-		return &preworkFallbackInfo{class: failClass, tokens: outTokens, res: res, cmd: dispatchCmd}
+		return &preworkFallbackInfo{result: models.StepRunResultPreworkFailed, class: failClass, tokens: outTokens, res: res, cmd: dispatchCmd}
 	}
 	reported := ""
 	if res != nil {
@@ -283,7 +285,7 @@ func (c *RunController) handleFailedAttempt(
 	}
 	c.finishStepRunBestEffort(ctx, stage.key, stage.status, rowID, models.StepRunResultPartwayFailed, failClass, outTokens, reported)
 	if canRerunPartwayFailure(ctx, c, stage, stepInfo, beforeSnap, allowPartwayRerun) {
-		return &preworkFallbackInfo{class: failClass, tokens: outTokens, res: res, cmd: dispatchCmd}
+		return &preworkFallbackInfo{result: models.StepRunResultPartwayFailed, class: failClass, tokens: outTokens, res: res, cmd: dispatchCmd}
 	}
 	c.recordDispatchError(ctx, stage, dispErr, res, dispatchCmd)
 	return nil
@@ -326,7 +328,7 @@ func (c *RunController) announceRouteFallback(
 	}
 }
 
-func (c *RunController) finishAdmittedStepRun(ctx context.Context, stage spawnStage, rowID int64, res *DispatchResult) {
+func (c *RunController) finishAdmittedStepRun(ctx context.Context, stage spawnStage, rowID int64, res *DispatchResult, out stageOutcome) {
 	if c.router == nil || rowID == 0 {
 		return
 	}
@@ -334,7 +336,7 @@ func (c *RunController) finishAdmittedStepRun(ctx context.Context, stage spawnSt
 	failClass := routing.FailureNone
 	if stage.result.Outcome == "failed" {
 		stepResult = models.StepRunResultPartwayFailed
-		failClass = routing.FailureInvalidOutput
+		failClass = admittedStageFailureClass(out)
 	}
 	var tokens *int
 	var reported string
@@ -343,6 +345,18 @@ func (c *RunController) finishAdmittedStepRun(ctx context.Context, stage spawnSt
 		reported = res.ReportedModel
 	}
 	c.finishStepRunBestEffort(ctx, stage.key, stage.status, rowID, stepResult, failClass, tokens, reported)
+}
+
+func admittedStageFailureClass(out stageOutcome) routing.FailureClass {
+	if out.failureClass != "" {
+		return out.failureClass
+	}
+	switch out.failurePhase {
+	case "outcome", "parking_auto_exit":
+		return routing.FailureInvalidOutput
+	default:
+		return routing.FailureUnrecognized
+	}
 }
 
 func (c *RunController) finishStepRunBestEffort(
@@ -357,7 +371,9 @@ func (c *RunController) finishStepRunBestEffort(
 	if c.router == nil || rowID == 0 {
 		return
 	}
-	if err := c.router.FinishAttempt(ctx, rowID, result, failClass, outputTokens, reportedModel); err != nil {
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := c.router.FinishAttempt(finishCtx, rowID, result, failClass, outputTokens, reportedModel); err != nil {
 		// Advisory stderr diagnostic: write error cannot change the primary stage outcome.
 		_, _ = fmt.Fprintf(c.errWriter(), "warning: failed to close step_run for %s (%s): %v\n", entityKey, status, err)
 	}
@@ -462,9 +478,23 @@ func buildRoutedDispatchInput(stage spawnStage, stepInfo *services.NextStatusInf
 }
 
 func formatAllPreworkFailed(failures []attemptedRouteFailure) string {
+	allPrework := true
+	for _, f := range failures {
+		if f.result != models.StepRunResultPreworkFailed {
+			allPrework = false
+			break
+		}
+	}
 	parts := make([]string, 0, len(failures))
 	for _, f := range failures {
-		parts = append(parts, fmt.Sprintf("%s (%s)", f.route.String(), f.class))
+		if allPrework {
+			parts = append(parts, fmt.Sprintf("%s (%s)", f.route.String(), f.class))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s (%s: %s)", f.route.String(), f.result, f.class))
+		}
 	}
-	return fmt.Sprintf("all %d routes pre-work failed: %s", len(failures), strings.Join(parts, ", "))
+	if allPrework {
+		return fmt.Sprintf("all %d routes pre-work failed: %s", len(failures), strings.Join(parts, ", "))
+	}
+	return fmt.Sprintf("all %d routes failed: %s", len(failures), strings.Join(parts, ", "))
 }
