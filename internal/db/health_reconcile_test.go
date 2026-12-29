@@ -58,7 +58,7 @@ func testPartialDriftModes(t *testing.T) {
 		assert.True(t, applied)
 		var maxVer int
 		require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&maxVer))
-		assert.Equal(t, 37, maxVer)
+		assert.Equal(t, CurrentSchemaVersion, maxVer)
 	})
 }
 
@@ -110,7 +110,7 @@ func testV37FailureRollsBackAndRecovers(t *testing.T) {
 	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
 	var maxVer int
 	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&maxVer))
-	assert.Equal(t, 37, maxVer)
+	assert.Equal(t, CurrentSchemaVersion, maxVer)
 }
 
 func testBackfillFailureRollsBackAndRecovers(t *testing.T) {

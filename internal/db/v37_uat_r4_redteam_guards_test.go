@@ -111,7 +111,7 @@ func checkR4SilentBackfill(t *testing.T, sqlDB *sql.DB) {
 	require.NoError(t, err)
 	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
 	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&v))
-	assert.Equal(t, 37, v)
+	assert.Equal(t, CurrentSchemaVersion, v)
 	assert.Zero(t, countUnmatchedTH(t, sqlDB))
 }
 

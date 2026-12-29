@@ -48,7 +48,7 @@ func migrateV37(tx *sql.Tx) error {
 		}},
 		{"verify canonical v37 parity", func() error { return verifyAllBaselineMasterParityTx(tx) }},
 		{"verify foreign_key_check", func() error { return verifyForeignKeyCheckCleanExec(tx) }},
-		{"set schema version", func() error { return setSchemaVersionIfNeededExec(tx, CurrentSchemaVersion) }},
+		{"set schema version", func() error { return setSchemaVersionIfNeededExec(tx, 37) }},
 	}
 	for _, s := range steps {
 		if err := s.fn(); err != nil {

@@ -285,8 +285,8 @@ func deleteAndVerifyCascades(t *testing.T, sqlDB *sql.DB, groupA, groupB []seede
 func TestTC005_V37BaselinePolymorphicCascadeDeletes_AllNineTypes(t *testing.T) {
 	sqlDB := openBaselineV37DB(t)
 	var trigCount, ccSprintTrig int
-	if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE '%_cascade_delete_%'`).Scan(&trigCount); err != nil || trigCount != 80 {
-		t.Fatalf("expected 80 polymorphic cascade triggers, got %d (err=%v)", trigCount, err)
+	if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE '%_cascade_delete_%'`).Scan(&trigCount); err != nil || trigCount != 89 {
+		t.Fatalf("expected 89 polymorphic cascade triggers, got %d (err=%v)", trigCount, err)
 	}
 	_ = sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='sprint_assignments_cascade_delete_change_card'`).Scan(&ccSprintTrig)
 	if ccSprintTrig != 1 {
@@ -333,8 +333,8 @@ func TestTC016_BaselineViewAndTriggerExhaustivenessGuards(t *testing.T) {
 		}
 		seen[stmt.name] = true
 	}
-	if len(seen) != 80 {
-		t.Errorf("expected 80 unique cascade trigger statements, got %d", len(seen))
+	if len(seen) != 89 {
+		t.Errorf("expected 89 unique cascade trigger statements, got %d", len(seen))
 	}
 	if strings.Contains(baselineViewerTaskRelationshipsViewSQL, "'change_card'") {
 		t.Errorf("viewer_task_relationships must use 'change', not 'change_card'")

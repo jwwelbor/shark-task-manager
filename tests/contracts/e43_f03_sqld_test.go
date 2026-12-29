@@ -196,7 +196,7 @@ func assertSQLDWarmReopenBudget(t *testing.T, sqlDB *sql.DB, proxyLibSQLURL stri
 	e43ExecID(t, sqlDB, numbers+`INSERT INTO task_history (task_id, old_status, new_status, timestamp) SELECT ?, 's' || (i - 1), 's' || i, datetime('2026-12-22', '+' || i || ' minutes') FROM n`, taskID)
 	e43ExecID(t, sqlDB, `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) SELECT 'task', task_id, old_status, new_status, timestamp FROM task_history`)
 	e43ExecID(t, sqlDB, numbers+`INSERT INTO schema_version (version) SELECT 36 FROM n`)
-	e43ExecID(t, sqlDB, `INSERT INTO schema_version (version) VALUES (37)`)
+	e43ExecID(t, sqlDB, `INSERT INTO schema_version (version) VALUES (?)`, db.CurrentSchemaVersion)
 
 	assert.LessOrEqual(t, warmOpenRowsRead(t, proxyLibSQLURL, rec, true), int64(1), "skip_migrations must read only the version row")
 	assert.LessOrEqual(t, warmOpenRowsRead(t, proxyLibSQLURL, rec, false), checkedBefore, "startup cost must not grow with stored rows")

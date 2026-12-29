@@ -371,8 +371,8 @@ func TestV37_PolymorphicCascadeDeletes_AllNineTypes(t *testing.T) {
 	}
 
 	var trigCount, ccSprintTrig int
-	if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE '%_cascade_delete_%'`).Scan(&trigCount); err != nil || trigCount != 80 {
-		t.Fatalf("expected 80 cascade triggers after v37 upgrade, got %d (err=%v)", trigCount, err)
+	if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE '%_cascade_delete_%'`).Scan(&trigCount); err != nil || trigCount != 89 {
+		t.Fatalf("expected 89 cascade triggers after upgrade, got %d (err=%v)", trigCount, err)
 	}
 	_ = sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='sprint_assignments_cascade_delete_change_card'`).Scan(&ccSprintTrig)
 	if ccSprintTrig != 1 {

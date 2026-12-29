@@ -46,7 +46,7 @@ func runR9MigratedNotesSearchCheck(t *testing.T, open func(*testing.T) *sql.DB, 
 	t.Helper()
 	d := open(t)
 	seedPopulatedV36Fixture(t, d)
-	if version == 37 {
+	if version == CurrentSchemaVersion {
 		require.NoError(t, ApplySchemaAndMigrations(d))
 		_, err := d.Exec(r9LegacyTaskNotesDDL)
 		require.NoError(t, err)
@@ -169,7 +169,7 @@ func runR9FTSRefreshRollbackCheck(t *testing.T) {
 
 func runR9SearchProjectionMatrix(t *testing.T, open func(*testing.T) *sql.DB, includeRollback bool) {
 	t.Helper()
-	for _, version := range []int{36, 37} {
+	for _, version := range []int{36, CurrentSchemaVersion} {
 		for _, checked := range []bool{false, true} {
 			if checked && version == CurrentSchemaVersion {
 				continue // ApplySchemaIfNeeded does not repair a current database
