@@ -9,6 +9,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -63,6 +64,10 @@ func (r *fakeStepRunRepo) FinishBySession(_ context.Context, sessionID, outcome 
 		}
 	}
 	return updated, nil
+}
+
+func (r *fakeStepRunRepo) ListAuthorsForHierarchy(context.Context, models.EntityType, string, []string) ([]routing.Author, error) {
+	return nil, nil
 }
 
 var _ services.StepRunRepository = (*fakeStepRunRepo)(nil)

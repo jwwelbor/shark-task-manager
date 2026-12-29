@@ -39,18 +39,22 @@ type SkippedRoute struct {
 
 // Input supplies all pure inputs to Resolve (spec §2.4.4).
 type Input struct {
-	EntityType   string
-	Step         string
-	StepClass    string
-	StepProvider string
-	StepModel    string
-	Effort       string
-	Config       *Config
-	Override     string
-	Usable       func(Route, string) error
+	EntityType        string
+	Step              string
+	StepClass         string
+	StepProvider      string
+	StepModel         string
+	Effort            string
+	IndependentOf     []string
+	Authors           []Author
+	Config            *Config
+	Override          string
+	AllowSameModel    string
+	AllowSameModelSet bool
+	Usable            func(Route, string) error
 }
 
-// Decision is the deterministic output of Resolve (REQ-F-009, REQ-F-010).
+// Decision is the deterministic output of Resolve (REQ-F-009, REQ-F-010, REQ-F-025).
 type Decision struct {
 	Class          string         `json:"class,omitempty"`
 	Source         Source         `json:"source"`
@@ -59,12 +63,16 @@ type Decision struct {
 	Chosen         Route          `json:"chosen"`
 	Fallbacks      []Route        `json:"fallbacks,omitempty"`
 	Skipped        []SkippedRoute `json:"skipped,omitempty"`
+	Independence   string         `json:"independence,omitempty"`
 	Notice         string         `json:"notice,omitempty"`
+	Block          *RouteBlock    `json:"route_block,omitempty"`
+	OverrideReason string         `json:"override_reason,omitempty"`
 	AllUnavailable bool           `json:"all_unavailable,omitempty"`
 }
 
-// Resolve deterministically resolves the route for a workflow step (REQ-F-009).
+// Resolve deterministically resolves the route for a workflow step (REQ-F-009, REQ-F-025).
 // Precedence: Override (--route) > Config.Steps[<entity>.<step>] > workflow step.
+// Independence filtering runs before availability filtering.
 func Resolve(in Input) (Decision, error) {
 	if err := validateStepInput(in); err != nil {
 		return Decision{}, err
@@ -73,11 +81,24 @@ func Resolve(in Input) (Decision, error) {
 	if err != nil {
 		return Decision{}, err
 	}
-	applyUsability(&dec, in.Effort, in.Usable)
+	surviving := FilterIndependence(&dec, in)
+	if dec.Block != nil {
+		return dec, nil
+	}
+	applyUsability(&dec, surviving, in.Effort, in.Usable)
+	finalizeChosenIndependence(&dec, in)
 	return dec, nil
 }
 
 func validateStepInput(in Input) error {
+	if in.AllowSameModel != "" || in.AllowSameModelSet {
+		if strings.TrimSpace(in.Override) == "" {
+			return fmt.Errorf("--allow-same-model requires --route")
+		}
+		if err := ValidateOverrideReason(in.AllowSameModel); err != nil {
+			return err
+		}
+	}
 	if in.StepClass == "" {
 		return nil
 	}
@@ -88,6 +109,18 @@ func validateStepInput(in Input) error {
 		return fmt.Errorf("step %q cannot set class %q together with provider or model", in.Step, in.StepClass)
 	}
 	return nil
+}
+
+func finalizeChosenIndependence(dec *Decision, in Input) {
+	if len(in.IndependentOf) == 0 || dec.Independence != IndependenceVerified {
+		return
+	}
+	if NormalizeFamily(dec.Chosen.Model) == "" {
+		dec.Independence = IndependenceUnverifiedUnknown
+		if dec.Notice == "" {
+			dec.Notice = NoticeUnverifiedUnknownModel
+		}
+	}
 }
 
 func selectCandidates(in Input) (Decision, error) {
@@ -163,17 +196,20 @@ func expandClass(class string, cfg *Config) ([]Route, ListOrigin) {
 	return ShippedClassRoutes(class), ListOriginShipped
 }
 
-func applyUsability(dec *Decision, effort string, usableFn func(Route, string) error) {
+func applyUsability(dec *Decision, candidates []Route, effort string, usableFn func(Route, string) error) {
+	if len(candidates) == 0 {
+		return
+	}
 	if usableFn == nil {
-		dec.Chosen = dec.Candidates[0]
-		if len(dec.Candidates) > 1 {
-			dec.Fallbacks = append([]Route(nil), dec.Candidates[1:]...)
+		dec.Chosen = candidates[0]
+		if len(candidates) > 1 {
+			dec.Fallbacks = append([]Route(nil), candidates[1:]...)
 		}
 		return
 	}
 
-	usable := make([]Route, 0, len(dec.Candidates))
-	for _, cand := range dec.Candidates {
+	usable := make([]Route, 0, len(candidates))
+	for _, cand := range candidates {
 		if err := usableFn(cand, effort); err != nil {
 			dec.Skipped = append(dec.Skipped, SkippedRoute{
 				Route:  cand,
@@ -186,9 +222,11 @@ func applyUsability(dec *Decision, effort string, usableFn func(Route, string) e
 	}
 
 	if len(usable) == 0 {
-		dec.Chosen = dec.Candidates[0]
+		dec.Chosen = candidates[0]
 		dec.AllUnavailable = true
-		dec.Notice = SkipReasonMissingCLI
+		if dec.Notice == "" {
+			dec.Notice = SkipReasonMissingCLI
+		}
 		return
 	}
 	dec.Chosen = usable[0]

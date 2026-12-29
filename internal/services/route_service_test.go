@@ -22,11 +22,14 @@ var _ StepRunRepository = (*steprun.Repository)(nil)
 // inMemoryStepRunRepo is a pure in-memory fake implementing StepRunRepository
 // (no real SQLite DB per Testing Golden Rule).
 type inMemoryStepRunRepo struct {
-	nextID    int64
-	rows      map[int64]*models.StepRun
-	order     []int64
-	insertErr error
-	finishErr error
+	nextID      int64
+	rows        map[int64]*models.StepRun
+	order       []int64
+	insertErr   error
+	finishErr   error
+	authors     []routing.Author
+	authorsErr  error
+	authorCalls int
 }
 
 func newInMemoryStepRunRepo() *inMemoryStepRunRepo {
@@ -86,6 +89,14 @@ func (m *inMemoryStepRunRepo) FinishBySession(_ context.Context, sessionID, outc
 		}
 	}
 	return count, nil
+}
+
+func (m *inMemoryStepRunRepo) ListAuthorsForHierarchy(_ context.Context, _ models.EntityType, _ string, _ []string) ([]routing.Author, error) {
+	m.authorCalls++
+	if m.authorsErr != nil {
+		return nil, m.authorsErr
+	}
+	return m.authors, nil
 }
 
 func loadConfigFromJSON(t *testing.T, raw string) *config.Config {

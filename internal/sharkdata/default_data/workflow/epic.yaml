@@ -137,6 +137,7 @@ steps:
     agent: uat-agent
     class: balanced
     effort: high
+    independent_of: [epic.decomposition]
     skills: [quality, specification-writing]
     prompt: epic/feature_review.md
     result_contract: gate_result_v1
@@ -161,6 +162,7 @@ steps:
     agent: uat-agent
     class: balanced
     effort: high
+    independent_of: [task.development]
     skills: [quality, specification-writing]
     prompt: epic/integration_review.md
     result_contract: gate_result_v1

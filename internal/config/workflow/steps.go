@@ -300,6 +300,7 @@ func stepToStatusMetadata(st *Step) StatusMetadata {
 			Provider:            st.Provider,
 			Model:               st.Model,
 			Effort:              st.Effort,
+			IndependentOf:       st.IndependentOf,
 			Skills:              st.Skills,
 			InstructionTemplate: st.Prompt,
 		}

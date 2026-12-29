@@ -69,15 +69,16 @@ var _ ActionService = (*entityActionView)(nil)
 
 // PopulatedAction is an orchestrator action with template variables replaced
 type PopulatedAction struct {
-	Action      string   `json:"action"`
-	AgentType   string   `json:"agent_type,omitempty"`
-	Class       string   `json:"class,omitempty"`    // Model capability class (deep, balanced, fast)
-	Provider    string   `json:"provider,omitempty"` // AI provider (e.g., "anthropic", "openai")
-	Model       string   `json:"model,omitempty"`    // Optional provider-specific model override.
-	Effort      string   `json:"effort,omitempty"`   // Reasoning-effort override (low, medium, high, xhigh)
-	rawEffort   string   // Unexported trimmed original effort for opted-in benchmark catalog projection
-	Skills      []string `json:"skills,omitempty"`
-	Instruction string   `json:"instruction"` // Template populated
+	Action        string   `json:"action"`
+	AgentType     string   `json:"agent_type,omitempty"`
+	Class         string   `json:"class,omitempty"`    // Model capability class (deep, balanced, fast)
+	Provider      string   `json:"provider,omitempty"` // AI provider (e.g., "anthropic", "openai")
+	Model         string   `json:"model,omitempty"`    // Optional provider-specific model override.
+	Effort        string   `json:"effort,omitempty"`   // Reasoning-effort override (low, medium, high, xhigh)
+	rawEffort     string   // Unexported trimmed original effort for opted-in benchmark catalog projection
+	IndependentOf []string `json:"independent_of,omitempty"` // Authoring steps this review must remain independent of (REQ-F-022)
+	Skills        []string `json:"skills,omitempty"`
+	Instruction   string   `json:"instruction"` // Template populated
 }
 
 // RawEffort returns the unnormalized, trimmed effort string from the

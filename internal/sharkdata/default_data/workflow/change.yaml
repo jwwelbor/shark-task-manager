@@ -34,6 +34,7 @@ steps:
     agent: tech-lead
     class: balanced
     effort: high
+    independent_of: [change.development]
     skills: [quality]
     prompt: change/code_review.md
     result_contract: gate_result_v1

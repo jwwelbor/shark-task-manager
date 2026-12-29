@@ -37,6 +37,10 @@ type OrchestratorAction struct {
 	// Optional — when empty, the host uses its default effort level.
 	Effort string `json:"effort,omitempty" yaml:"effort,omitempty"`
 
+	// IndependentOf lists "<entity>.<step>" references whose author model
+	// families this step should remain independent of (REQ-F-022).
+	IndependentOf []string `json:"independent_of,omitempty" yaml:"independent_of,omitempty"`
+
 	// Skills lists the skills required for the agent (required for spawn_agent action)
 	Skills []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 
@@ -225,15 +229,16 @@ func (oa *OrchestratorAction) validateSpawnAgentWithContext(statusName string) e
 func (oa *OrchestratorAction) ToPopulatedAction(placeholders map[string]string) *PopulatedAction {
 	trimmedEffort := strings.TrimSpace(oa.Effort)
 	return &PopulatedAction{
-		Action:      oa.Action,
-		AgentType:   oa.AgentType,
-		Class:       oa.Class,
-		Provider:    oa.Provider,
-		Model:       oa.Model,
-		Effort:      strings.ToLower(trimmedEffort),
-		rawEffort:   trimmedEffort,
-		Skills:      oa.Skills,
-		Instruction: oa.PopulateTemplate(placeholders),
+		Action:        oa.Action,
+		AgentType:     oa.AgentType,
+		Class:         oa.Class,
+		Provider:      oa.Provider,
+		Model:         oa.Model,
+		Effort:        strings.ToLower(trimmedEffort),
+		rawEffort:     trimmedEffort,
+		IndependentOf: oa.IndependentOf,
+		Skills:        oa.Skills,
+		Instruction:   oa.PopulateTemplate(placeholders),
 	}
 }
 

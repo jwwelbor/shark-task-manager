@@ -122,6 +122,10 @@ func validateRouteBased(workflow *WorkflowConfig, level string) error {
 	if err := validateStepClasses(workflow); err != nil {
 		return err
 	}
+	// REQ-F-022: independent_of reference syntax and entity-level validation.
+	if err := validateStepIndependentOf(workflow); err != nil {
+		return err
+	}
 
 	if err := validateBugRouteForLevel(workflow, level); err != nil {
 		return err

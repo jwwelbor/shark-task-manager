@@ -66,6 +66,10 @@ func (m *routeMockStepRunRepo) FinishBySession(context.Context, string, string) 
 	return 0, nil
 }
 
+func (m *routeMockStepRunRepo) ListAuthorsForHierarchy(context.Context, models.EntityType, string, []string) ([]routing.Author, error) {
+	return nil, nil
+}
+
 func newTestRouteService(t *testing.T, rawJSON string, repo services.StepRunRepository) *services.RouteService {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), ".sharkconfig.json")

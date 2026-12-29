@@ -28,6 +28,7 @@ steps:
     agent: uat-agent
     class: balanced
     effort: high
+    independent_of: [task.development]
     skills: [quality, uat]
     prompt: feature/approval.md
     result_contract: gate_result_v1
@@ -96,6 +97,7 @@ steps:
     agent: tech-lead
     class: balanced
     effort: xhigh
+    independent_of: [task.development]
     skills: [quality]
     prompt: feature/code_review.md
     result_contract: gate_result_v1
@@ -259,6 +261,7 @@ steps:
     agent: uat-agent
     class: balanced
     effort: high
+    independent_of: [feature.test_planning, feature.task_generation]
     skills: [quality, specification-writing]
     prompt: feature/task_review.md
     result_contract: gate_result_v1

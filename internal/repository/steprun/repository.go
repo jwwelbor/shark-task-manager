@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/jwwelbor/shark-task-manager/internal/entitytype"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 )
 
 // OutcomeRouteUnavailable is the reserved shark release outcome that closes
@@ -72,6 +75,11 @@ func prepareStepRunForInsert(run *models.StepRun) error {
 	}
 	if run.StartedAt.IsZero() {
 		run.StartedAt = time.Now().UTC()
+	}
+	if run.OverrideReason != "" {
+		if err := routing.ValidateOverrideReason(run.OverrideReason); err != nil {
+			return err
+		}
 	}
 	return run.Validate()
 }
@@ -277,4 +285,174 @@ func nullTimeArg(t *time.Time) any {
 		return nil
 	}
 	return dbconn.FormatTime(*t)
+}
+
+// ListAuthorsForHierarchy returns every non-prework_failed author row matching
+// independentOf (<entity>.<step>) across entityKey and its hierarchy children
+// (feature -> tasks; epic -> features -> tasks) in a single parameterized SQL
+// statement using idx_step_runs_entity_step with exact uppercase entity_key
+// seeks (REQ-F-023, TD-299).
+func (r *Repository) ListAuthorsForHierarchy(
+	ctx context.Context,
+	entityType models.EntityType,
+	entityKey string,
+	independentOf []string,
+) ([]routing.Author, error) {
+	key := strings.ToUpper(strings.TrimSpace(entityKey))
+	if key == "" || len(independentOf) == 0 {
+		return nil, nil
+	}
+	rootType := entitytype.WorkflowLevelOrSelf(string(entityType))
+	byLevel, err := groupIndependentStepsByLevel(independentOf)
+	if err != nil {
+		return nil, fmt.Errorf("list step_runs authors for %s: %w", key, err)
+	}
+	query, args := buildHierarchyAuthorsQuery(rootType, key, byLevel)
+	if query == "" {
+		return nil, nil
+	}
+	return r.queryAuthors(ctx, key, query, args)
+}
+
+func (r *Repository) queryAuthors(ctx context.Context, key, query string, args []any) ([]routing.Author, error) {
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list step_runs authors for %s: %w", key, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var authors []routing.Author
+	for rows.Next() {
+		var a routing.Author
+		if err := rows.Scan(&a.EntityType, &a.EntityKey, &a.Step, &a.Launcher, &a.RequestedModel, &a.ReportedModel); err != nil {
+			return nil, fmt.Errorf("scan step_runs author for %s: %w", key, err)
+		}
+		authors = append(authors, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate step_runs authors for %s: %w", key, err)
+	}
+	return authors, nil
+}
+
+func groupIndependentStepsByLevel(refs []string) (map[string][]string, error) {
+	seen := make(map[string]map[string]struct{})
+	for _, ref := range refs {
+		norm, err := routing.NormalizeStepKey(ref)
+		if err != nil {
+			return nil, err
+		}
+		level, step, _ := strings.Cut(norm, ".")
+		if seen[level] == nil {
+			seen[level] = make(map[string]struct{})
+		}
+		seen[level][step] = struct{}{}
+	}
+	out := make(map[string][]string, len(seen))
+	for level, stepSet := range seen {
+		steps := make([]string, 0, len(stepSet))
+		for step := range stepSet {
+			steps = append(steps, step)
+		}
+		sort.Strings(steps)
+		out[level] = steps
+	}
+	return out, nil
+}
+
+func buildHierarchyAuthorsQuery(rootType, rootKey string, byLevel map[string][]string) (string, []any) {
+	levels := make([]string, 0, len(byLevel))
+	for lvl := range byLevel {
+		levels = append(levels, lvl)
+	}
+	sort.Strings(levels)
+
+	authorResults := authorResultValues()
+	var branches []string
+	var args []any
+	for _, targetLevel := range levels {
+		sqlPart, partArgs := hierarchyBranchSQL(rootType, rootKey, targetLevel, byLevel[targetLevel], authorResults)
+		if sqlPart == "" {
+			continue
+		}
+		branches = append(branches, sqlPart)
+		args = append(args, partArgs...)
+	}
+	return strings.Join(branches, "\nUNION ALL\n"), args
+}
+
+func hierarchyBranchSQL(rootType, rootKey, targetLevel string, steps []string, results []string) (string, []any) {
+	stepPH := sqlPlaceholders(len(steps))
+	resPH := sqlPlaceholders(len(results))
+
+	if targetLevel == rootType {
+		q := fmt.Sprintf(
+			`SELECT sr.entity_type, sr.entity_key, sr.step, sr.launcher, sr.requested_model, sr.reported_model `+
+				`FROM step_runs sr `+
+				`WHERE sr.entity_type = ? AND sr.entity_key = ? AND sr.step IN (%s) AND sr.result IN (%s)`,
+			stepPH, resPH,
+		)
+		args := appendStrings([]any{targetLevel, rootKey}, steps)
+		return q, appendStrings(args, results)
+	}
+	joinClause, whereKey := hierarchyJoinClause(rootType, targetLevel)
+	if joinClause == "" {
+		return "", nil
+	}
+	q := fmt.Sprintf(
+		`SELECT sr.entity_type, sr.entity_key, sr.step, sr.launcher, sr.requested_model, sr.reported_model `+
+			`%s `+
+			`JOIN step_runs sr ON sr.entity_type = ? AND sr.entity_key = %s AND sr.step IN (%s) `+
+			`WHERE %s = ? AND sr.result IN (%s)`,
+		joinClause, childKeyColumn(targetLevel), stepPH, whereKey, resPH,
+	)
+	args := appendStrings([]any{targetLevel}, steps)
+	args = append(args, rootKey)
+	return q, appendStrings(args, results)
+}
+
+func hierarchyJoinClause(rootType, targetLevel string) (string, string) {
+	switch {
+	case rootType == "feature" && targetLevel == "task":
+		return `FROM features f JOIN tasks t ON t.feature_id = f.id`, `f.key`
+	case rootType == "epic" && targetLevel == "feature":
+		return `FROM epics e JOIN features f ON f.epic_id = e.id`, `e.key`
+	case rootType == "epic" && targetLevel == "task":
+		return `FROM epics e JOIN features f ON f.epic_id = e.id JOIN tasks t ON t.feature_id = f.id`, `e.key`
+	default:
+		return "", ""
+	}
+}
+
+func childKeyColumn(targetLevel string) string {
+	if targetLevel == "feature" {
+		return "f.key"
+	}
+	return "t.key"
+}
+
+func authorResultValues() []string {
+	classMap := models.StepRunAuthorClassification()
+	out := make([]string, 0, len(classMap))
+	for res, counts := range classMap {
+		if counts {
+			out = append(out, string(res))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sqlPlaceholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat("?,", n-1) + "?"
+}
+
+func appendStrings(dst []any, vals []string) []any {
+	for _, v := range vals {
+		dst = append(dst, v)
+	}
+	return dst
 }

@@ -163,6 +163,10 @@ type Step struct {
 	// orchestrator_action.effort. When empty, the host uses its default effort.
 	Effort string `json:"effort,omitempty"`
 
+	// IndependentOf lists "<entity>.<step>" references whose recorded author
+	// model families this step should remain independent of (REQ-F-022).
+	IndependentOf []string `json:"independent_of,omitempty"`
+
 	// Skills lists the skills the dispatched agent should load.
 	Skills []string `json:"skills,omitempty"`
 
