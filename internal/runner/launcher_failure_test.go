@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/routing"
 )
 
@@ -64,6 +65,8 @@ func TestTC06a_ClassifyClaude_PreWorkAndPartway(t *testing.T) {
 		failedExecCase("quota exhausted nonzero tokens is partway", 1, quotaNonZero, "", routing.FailureQuotaExhausted, testIntPtr(12), false),
 		failedExecCase("rejected model exit 1", 1, rejectedModel, "", routing.FailureRejectedModel, testIntPtr(0), true),
 		failedExecCase("auth required exit 1", 1, authReq, "", routing.FailureAuthRequired, testIntPtr(0), true),
+		failedExecCase("clean pre-turn stderr auth", 1, "", "Not logged in · Please run /login\n", routing.FailureAuthRequired, testIntPtr(0), true),
+		failedExecCase("clean pre-turn stderr unrecognized model", 1, "", "[claude-code:unrecognized_model] unknown model foo\n", routing.FailureRejectedModel, testIntPtr(0), true),
 		{name: "nil result with AgentFailedError", err: &AgentFailedError{ExitCode: 1, Stdout: quotaZero}, wantClass: routing.FailureQuotaExhausted, wantTokens: testIntPtr(0), wantPreWork: true},
 		{name: "success returns none", res: &DispatchResult{ExitCode: 0, OutputTokens: testIntPtr(50)}, wantClass: routing.FailureNone, wantTokens: testIntPtr(50)},
 		{name: "nil result and nil error", wantClass: routing.FailureNone},
@@ -72,6 +75,8 @@ func TestTC06a_ClassifyClaude_PreWorkAndPartway(t *testing.T) {
 
 func TestTC06a_ClassifyCodex_PreWorkAndPartway(t *testing.T) {
 	quota := readLauncherFixture(t, "codex", "quota_startup_exit1.txt")
+	quotaMidturn := readLauncherFixture(t, "codex", "quota_midturn_exit1.txt")
+	midturnUnrec := readLauncherFixture(t, "codex", "unrecognized_midturn_exit1.txt")
 	rejected := readLauncherFixture(t, "codex", "rejected_model_exit1.txt")
 	auth := readLauncherFixture(t, "codex", "auth_required_exit1.txt")
 
@@ -81,7 +86,43 @@ func TestTC06a_ClassifyCodex_PreWorkAndPartway(t *testing.T) {
 		failedExecCase("rejected model", 1, "", rejected, routing.FailureRejectedModel, testIntPtr(0), true),
 		failedExecCase("auth required", 1, "", auth, routing.FailureAuthRequired, testIntPtr(0), true),
 		failedExecCase("quota after stdout emitted is partway", 1, "partial work output", quota, routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("midturn tool activity then quota with empty stdout is partway", 1, "", quotaMidturn, routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("diff transcript then quota with empty stdout is partway", 1, "", midturnUnrec+"\nERROR: quota exceeded\n", routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("non-startup preamble then auth error with empty stdout is partway", 1, "", "ran tool step\nError: Not logged in. Run `codex login`.\n", routing.FailureAuthRequired, nil, false),
 		{name: "success returns none", res: &DispatchResult{ExitCode: 0}, wantClass: routing.FailureNone},
+	})
+}
+
+func TestTC13_Classifiers_AmbiguousOutputAndPositiveTokensNeverPreWork(t *testing.T) {
+	claudeQuotaZero := readLauncherFixture(t, "claude", "quota_limit_zero_tokens.json")
+	codexQuota := readLauncherFixture(t, "codex", "quota_startup_exit1.txt")
+	codexMidturn := readLauncherFixture(t, "codex", "unrecognized_midturn_exit1.txt")
+	agyQuotaJSON := readLauncherFixture(t, "agy", "quota_exit3.json")
+	agyUnknownTxt := readLauncherFixture(t, "agy", "unknown_model_exit1.txt")
+
+	claudeModelUsageWork := `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your weekly limit","usage":{"output_tokens":0},"modelUsage":{"claude-sonnet-4-6":{"outputTokens":15}}}`
+	agyTurnWithZeroOut := `{"status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED: quota","num_turns":1,"usage":{"output_tokens":0}}`
+	agyRespWithZeroOut := `{"status":"ERROR","response":"partial answer","error":"RESOURCE_EXHAUSTED: quota","num_turns":0,"usage":{"output_tokens":0}}`
+
+	runClassifierCases(t, ClassifyClaude, []failureCase{
+		failedExecCase("stderr activity then auth text with empty stdout", 1, "", "tool output\nNot logged in · Please run /login\n", routing.FailureAuthRequired, nil, false),
+		failedExecCase("modelUsage positive tokens overrides zero usage", 1, claudeModelUsageWork, "", routing.FailureQuotaExhausted, testIntPtr(15), false),
+		{name: "positive result tokens preserved over zero error json", res: &DispatchResult{ExitCode: 1, Stdout: claudeQuotaZero, OutputTokens: testIntPtr(11)}, err: &AgentFailedError{ExitCode: 1, Stdout: claudeQuotaZero}, wantClass: routing.FailureQuotaExhausted, wantTokens: testIntPtr(11), wantPreWork: false},
+		{name: "positive result tokens preserved over pre-turn stderr", res: &DispatchResult{ExitCode: 1, Stderr: "Not logged in · Please run /login\n", OutputTokens: testIntPtr(11)}, err: &AgentFailedError{ExitCode: 1, Stderr: "Not logged in · Please run /login\n"}, wantClass: routing.FailureAuthRequired, wantTokens: testIntPtr(11), wantPreWork: false},
+		{name: "positive result tokens preserved on invalid envelope", res: &DispatchResult{ExitCode: 1, Stdout: "not json", OutputTokens: testIntPtr(11)}, err: &InvalidProviderEnvelopeError{}, wantClass: routing.FailureInvalidOutput, wantTokens: testIntPtr(11), wantPreWork: false},
+	})
+	runClassifierCases(t, ClassifyCodex, []failureCase{
+		{name: "positive result tokens preserved over startup quota", res: &DispatchResult{ExitCode: 1, Stderr: codexQuota, OutputTokens: testIntPtr(17)}, err: &AgentFailedError{ExitCode: 1, Stderr: codexQuota}, wantClass: routing.FailureQuotaExhausted, wantTokens: testIntPtr(17), wantPreWork: false},
+		{name: "positive result tokens preserved on unrecognized midturn", res: &DispatchResult{ExitCode: 1, Stderr: codexMidturn, OutputTokens: testIntPtr(9)}, err: &AgentFailedError{ExitCode: 1, Stderr: codexMidturn}, wantClass: routing.FailureUnrecognized, wantTokens: testIntPtr(9), wantPreWork: false},
+	})
+	runClassifierCases(t, ClassifyAgy, []failureCase{
+		failedExecCase("stderr activity then quota with empty stdout", 3, "", "tool: edit internal/foo.go\nerror: RESOURCE_EXHAUSTED: model quota exhausted\n", routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("exit 1 plain stderr quota without json is not startup fixture", 1, "", "error: RESOURCE_EXHAUSTED: model quota exhausted\n", routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("error json with num_turns > 0 and zero output_tokens", 3, agyTurnWithZeroOut, "", routing.FailureQuotaExhausted, nil, false),
+		failedExecCase("error json with non-empty response and zero output_tokens", 3, agyRespWithZeroOut, "", routing.FailureQuotaExhausted, nil, false),
+		{name: "positive result tokens preserved over exit 3 quota json", res: &DispatchResult{ExitCode: 3, Stdout: agyQuotaJSON, OutputTokens: testIntPtr(8)}, err: &AgentFailedError{ExitCode: 3, Stdout: agyQuotaJSON}, wantClass: routing.FailureQuotaExhausted, wantTokens: testIntPtr(8), wantPreWork: false},
+		{name: "positive result tokens preserved over unknown model stderr", res: &DispatchResult{ExitCode: 1, Stderr: agyUnknownTxt, OutputTokens: testIntPtr(8)}, err: &AgentFailedError{ExitCode: 1, Stderr: agyUnknownTxt}, wantClass: routing.FailureRejectedModel, wantTokens: testIntPtr(8), wantPreWork: false},
+		{name: "positive result tokens preserved on truncated json", res: &DispatchResult{ExitCode: 2, Stdout: `{"error":`, OutputTokens: testIntPtr(8)}, err: &AgentFailedError{ExitCode: 2, Stdout: `{"error":`}, wantClass: routing.FailureInvalidOutput, wantTokens: testIntPtr(8), wantPreWork: false},
 	})
 }
 
@@ -131,6 +172,16 @@ func TestTC13_Classifiers_UnrecognizedFixturesNeverPreWork(t *testing.T) {
 		failedExecCase("agy truncated json exit 2", 2, `{"error":`, "", routing.FailureInvalidOutput, nil, false),
 		{name: "agy invalid envelope", res: &DispatchResult{Stdout: "bad"}, err: &InvalidProviderEnvelopeError{Provider: "agy"}, wantClass: routing.FailureInvalidOutput},
 	})
+}
+
+func TestTC13_RunController_CodexMidturnQuotaEmptyStdoutStopsWithoutFallback(t *testing.T) {
+	quotaMidturn := readLauncherFixture(t, "codex", "quota_midturn_exit1.txt")
+	row := runStopWithoutFallbackCase(t, "codex", "agy", func() (*DispatchResult, error) {
+		return &DispatchResult{ExitCode: 1, Stderr: quotaMidturn}, &AgentFailedError{ExitCode: 1, Stderr: quotaMidturn}
+	})
+	assert.Equal(t, models.StepRunResultPartwayFailed, row.Result)
+	assert.Equal(t, string(routing.FailureQuotaExhausted), row.FailureClass)
+	assert.Nil(t, row.OutputTokens)
 }
 
 func TestTC13_Classifiers_ContextAndSignalKillsNeverPreWork(t *testing.T) {

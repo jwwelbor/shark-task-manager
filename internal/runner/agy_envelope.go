@@ -9,15 +9,17 @@ import (
 )
 
 type agyUsageBlock struct {
-	OutputTokens *int `json:"output_tokens"`
+	OutputTokens   *int `json:"output_tokens"`
+	ThinkingTokens *int `json:"thinking_tokens"`
 }
 
 type agyErrorEnvelope struct {
-	Status       string
-	Response     string
-	ErrorMsg     string
-	NumTurns     *int
-	OutputTokens *int
+	Status         string
+	Response       string
+	ErrorMsg       string
+	NumTurns       *int
+	OutputTokens   *int
+	ThinkingTokens *int
 }
 
 // decodeAgyEnvelope strictly decodes a single JSON object emitted by
@@ -145,15 +147,17 @@ func parseAgyErrorEnvelope(raw string) (agyErrorEnvelope, bool) {
 	if !strings.EqualFold(body.Status, "ERROR") && strings.TrimSpace(body.Error) == "" {
 		return agyErrorEnvelope{}, false
 	}
-	var outTokens *int
+	var outTokens, thinkingTokens *int
 	if body.Usage != nil {
 		outTokens = nonNegIntPtr(body.Usage.OutputTokens)
+		thinkingTokens = nonNegIntPtr(body.Usage.ThinkingTokens)
 	}
 	return agyErrorEnvelope{
-		Status:       body.Status,
-		Response:     body.Response,
-		ErrorMsg:     body.Error,
-		NumTurns:     body.NumTurns,
-		OutputTokens: outTokens,
+		Status:         body.Status,
+		Response:       body.Response,
+		ErrorMsg:       body.Error,
+		NumTurns:       body.NumTurns,
+		OutputTokens:   outTokens,
+		ThinkingTokens: thinkingTokens,
 	}, true
 }

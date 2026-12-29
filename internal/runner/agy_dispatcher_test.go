@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +45,11 @@ func helperArgsAfterSeparator(args []string) []string {
 func runAgyHelperAction(args []string) {
 	switch args[0] {
 	case "sleep":
+		if len(args) > 1 && args[1] != "" {
+			if conn, err := net.Dial("tcp", args[1]); err == nil {
+				_ = conn.Close()
+			}
+		}
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	case "invalid_utf8":
@@ -323,12 +329,56 @@ func TestTC05a_AgyDispatcher_WorkingDirEnvAndNonZeroExit(t *testing.T) {
 }
 
 func TestTC05a_AgyDispatcher_ContextCancellation(t *testing.T) {
+	t.Run("pre-canceled context returns context.Canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		d := &AgyDispatcher{
+			cmdFactory:   agyHelperCmd(t, nil, "sleep"),
+			lookPathFunc: successLookPath,
+		}
+		_, err := d.Dispatch(ctx, DispatchInput{Instruction: "test"})
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("active child terminates promptly on cancel", testAgyActiveChildCancellation)
+}
+
+func testAgyActiveChildCancellation(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = ln.Close() }()
+
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
+
+	var captured capturedCmd
 	d := &AgyDispatcher{
-		cmdFactory:   agyHelperCmd(t, nil, "sleep"),
+		cmdFactory:   agyHelperCmd(t, &captured, "sleep", ln.Addr().String()),
 		lookPathFunc: successLookPath,
 	}
-	_, err := d.Dispatch(ctx, DispatchInput{Instruction: "test"})
-	require.Error(t, err)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, dispatchErr := d.Dispatch(ctx, DispatchInput{Instruction: "test"})
+		errCh <- dispatchErr
+	}()
+
+	require.NoError(t, ln.(*net.TCPListener).SetDeadline(time.Now().Add(5*time.Second)))
+	conn, err := ln.Accept()
+	require.NoError(t, err, "child process must signal readiness before cancel")
+	_ = conn.Close()
+
+	start := time.Now()
+	cancel()
+
+	select {
+	case dispatchErr := <-errCh:
+		require.Error(t, dispatchErr)
+		assert.ErrorIs(t, ctx.Err(), context.Canceled)
+		require.NotNil(t, captured.cmd)
+		require.NotNil(t, captured.cmd.ProcessState, "child process must have terminated")
+		assert.Less(t, time.Since(start), 5*time.Second)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Dispatch did not return promptly after canceling active child")
+	}
 }

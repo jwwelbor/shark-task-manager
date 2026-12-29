@@ -203,24 +203,21 @@ func parseClaudeErrorEnvelope(raw string) (claudeErrorEnvelope, bool) {
 		return claudeErrorEnvelope{}, false
 	}
 	var body struct {
-		Type           string            `json:"type"`
-		Subtype        string            `json:"subtype"`
-		IsError        bool              `json:"is_error"`
-		Result         string            `json:"result"`
-		APIError       string            `json:"api_error"`
-		APIErrorType   string            `json:"api_error_type"`
-		APIErrorStatus *int              `json:"api_error_status"`
-		Usage          *claudeUsageBlock `json:"usage"`
+		Type           string                           `json:"type"`
+		Subtype        string                           `json:"subtype"`
+		IsError        bool                             `json:"is_error"`
+		Result         string                           `json:"result"`
+		APIError       string                           `json:"api_error"`
+		APIErrorType   string                           `json:"api_error_type"`
+		APIErrorStatus *int                             `json:"api_error_status"`
+		Usage          *claudeUsageBlock                `json:"usage"`
+		ModelUsage     map[string]claudeModelUsageEntry `json:"modelUsage"`
 	}
 	if json.Unmarshal([]byte(trimmed), &body) != nil || body.Type != "result" {
 		return claudeErrorEnvelope{}, false
 	}
 	if !body.IsError && !strings.HasPrefix(body.Subtype, "error") {
 		return claudeErrorEnvelope{}, false
-	}
-	var outTokens *int
-	if body.Usage != nil {
-		outTokens = nonNegIntPtr(body.Usage.OutputTokens)
 	}
 	return claudeErrorEnvelope{
 		Subtype:        body.Subtype,
@@ -229,6 +226,29 @@ func parseClaudeErrorEnvelope(raw string) (claudeErrorEnvelope, bool) {
 		APIError:       body.APIError,
 		APIErrorType:   body.APIErrorType,
 		APIErrorStatus: body.APIErrorStatus,
-		OutputTokens:   outTokens,
+		OutputTokens:   claudeErrorOutputTokens(body.Usage, body.ModelUsage),
 	}, true
+}
+
+func claudeErrorOutputTokens(usage *claudeUsageBlock, modelUsage map[string]claudeModelUsageEntry) *int {
+	var outTokens *int
+	if usage != nil {
+		outTokens = nonNegIntPtr(usage.OutputTokens)
+	}
+	if modelOut := sumClaudeModelOutputTokens(modelUsage); modelOut > 0 {
+		if outTokens == nil || *outTokens < modelOut {
+			return &modelOut
+		}
+	}
+	return outTokens
+}
+
+func sumClaudeModelOutputTokens(usage map[string]claudeModelUsageEntry) int {
+	total := 0
+	for _, entry := range usage {
+		if entry.OutputTokens != nil && *entry.OutputTokens > 0 {
+			total += *entry.OutputTokens
+		}
+	}
+	return total
 }
