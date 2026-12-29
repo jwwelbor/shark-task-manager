@@ -102,7 +102,11 @@ type claimRouteDeps struct {
 	stepLookup   func(ctx context.Context, entityType, key string) (string, *config.OrchestratorAction, error)
 }
 
-var claimRouteDepsOverride *claimRouteDeps
+var (
+	claimRouteDepsOverride *claimRouteDeps
+	claimBuildTransitioner = buildTransitioner
+	claimGetActionService  = cli.GetActionService
+)
 
 // getClaimService returns the service to use, preferring the test override.
 func getClaimService() *services.ClaimService {
@@ -289,7 +293,7 @@ func resolveClaimRouteDeps(ctx context.Context, parseRouting bool) (*claimRouteD
 }
 
 func defaultClaimStepLookup(ctx context.Context, entityType, key string) (string, *config.OrchestratorAction, error) {
-	transitioner, err := buildTransitioner(ctx, entityType)
+	transitioner, err := claimBuildTransitioner(ctx, entityType)
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve status for %s %s: %w", entityType, key, err)
 	}
@@ -297,13 +301,13 @@ func defaultClaimStepLookup(ctx context.Context, entityType, key string) (string
 	if err != nil {
 		return "", nil, fmt.Errorf("get current status for %s %s: %w", entityType, key, err)
 	}
-	actionSvcRoot, err := cli.GetActionService(ctx)
+	actionSvcRoot, err := claimGetActionService(ctx)
 	if err != nil {
 		return "", nil, fmt.Errorf("initialize action service for %s %s: %w", entityType, key, err)
 	}
 	rawAction, err := narrowActionServiceForEntity(actionSvcRoot, entityType).GetStatusAction(ctx, nextInfo.CurrentStatus)
 	if err != nil {
-		return nextInfo.CurrentStatus, nil, nil
+		return "", nil, fmt.Errorf("resolve action for %s %s: %w", entityType, key, err)
 	}
 	return nextInfo.CurrentStatus, rawAction, nil
 }

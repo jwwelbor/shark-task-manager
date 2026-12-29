@@ -112,9 +112,9 @@ func buildNextRouteService(ctx context.Context) (*services.RouteService, error) 
 	if err != nil {
 		return nil, err
 	}
-	var stepRunRepo services.StepRunRepository
-	if repo, err := routeStepRunRepo(ctx); err == nil {
-		stepRunRepo = repo
+	stepRunRepo, err := routeStepRunRepo(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("initialize step_runs repository: %w", err)
 	}
 	return services.NewRouteService(cfg, stepRunRepo, dispatcherUsabilityFunc(defaultDispatchers())), nil
 }

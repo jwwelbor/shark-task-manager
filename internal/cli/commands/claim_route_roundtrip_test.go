@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
 	"github.com/jwwelbor/shark-task-manager/internal/db"
@@ -16,6 +18,7 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
 	steprunrepo "github.com/jwwelbor/shark-task-manager/internal/repository/steprun"
 	"github.com/jwwelbor/shark-task-manager/internal/routing"
+	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -261,4 +264,92 @@ func assertStepRunResultForKey(t *testing.T, ctx context.Context, sqlDB *sql.DB,
 	var got string
 	require.NoError(t, sqlDB.QueryRowContext(ctx, `SELECT result FROM step_runs WHERE entity_type = 'task' AND entity_key = ?`, key).Scan(&got))
 	assert.Equal(t, want, got, "unexpected step_runs.result for %s", key)
+}
+
+// TestTC09_TC11a_TC18_ClaimRoutePropagatesActionLookupErrors verifies B1/C1
+// (claim-policy-lookup): unloaded workflow and unknown status errors from
+// ActionService.GetStatusAction must fail before claiming and insert zero
+// step_runs rows for both concrete routes and model classes, while a known
+// status with a nil action remains valid.
+func TestTC09_TC11a_TC18_ClaimRoutePropagatesActionLookupErrors(t *testing.T) {
+	loadedMissingApproval, err := action.NewActionService("fixture", func(string) (map[string]map[string]action.StatusActionData, error) {
+		return map[string]map[string]action.StatusActionData{
+			"feature": {
+				"known_no_action": {OrchestratorAction: nil},
+			},
+		}, nil
+	})
+	require.NoError(t, err)
+
+	errCases := []struct {
+		name      string
+		actionSvc config.ActionService
+		route     string
+		wantSub   string
+	}{
+		{name: "unloaded_workflow_concrete_route", actionSvc: &action.DefaultActionService{}, route: "claude:opus", wantSub: "workflow config not loaded"},
+		{name: "unloaded_workflow_model_class", actionSvc: &action.DefaultActionService{}, route: "balanced", wantSub: "workflow config not loaded"},
+		{name: "unknown_status_concrete_route", actionSvc: loadedMissingApproval, route: "claude:opus", wantSub: "not found in workflow configuration"},
+		{name: "unknown_status_model_class", actionSvc: loadedMissingApproval, route: "balanced", wantSub: "not found in workflow configuration"},
+	}
+
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			claimRepo, stepRepo := setupDefaultClaimStepLookupEnv(t, "approval", tc.actionSvc)
+			cmd := buildClaimRouteCmdForTest()
+			cmd.SetArgs([]string{"E07-F46", "--route", tc.route})
+			err := cmd.Execute()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantSub)
+			assert.Zero(t, claimRepo.claimCalls, "action lookup failure must prevent claiming")
+			assert.Empty(t, stepRepo.rows, "action lookup failure must insert zero step_runs rows")
+		})
+	}
+
+	t.Run("known_status_with_nil_action_remains_valid", func(t *testing.T) {
+		claimRepo, stepRepo := setupDefaultClaimStepLookupEnv(t, "known_no_action", loadedMissingApproval)
+		cmd := buildClaimRouteCmdForTest()
+		cmd.SetArgs([]string{"E07-F46", "--route", "claude:opus"})
+		require.NoError(t, cmd.Execute())
+		assert.Equal(t, 1, claimRepo.claimCalls)
+		require.Len(t, stepRepo.rows, 1)
+		assert.Equal(t, "known_no_action", stepRepo.rows[0].Step)
+		assert.Equal(t, "opus", stepRepo.rows[0].RequestedModel)
+	})
+}
+
+func setupDefaultClaimStepLookupEnv(
+	t *testing.T,
+	status string,
+	actionSvc config.ActionService,
+) (*fakeClaimRepo, *fakeStepRunRepo) {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), ".sharkconfig.json")
+	cfgBody := `{"routing":{"classes":{"balanced":["claude:opus","agy:claude-opus-5-5"]}}}`
+	require.NoError(t, os.WriteFile(cfgPath, []byte(cfgBody), 0o600))
+
+	claimRepo := newFakeClaimRepo()
+	stepRepo := &fakeStepRunRepo{
+		authors: []routing.Author{{EntityType: "task", EntityKey: "T-E07-F46-001", Step: "development", RequestedModel: "opus"}},
+	}
+
+	origClaim, origRoute := claimSvcOverride, claimRouteDepsOverride
+	origBuild, origAct := claimBuildTransitioner, claimGetActionService
+	origRepo, origCfg := routeStepRunRepo, cli.GlobalConfig.ConfigFile
+
+	claimSvcOverride = services.NewClaimService(claimRepo, durationPtrForTest(time.Hour))
+	claimRouteDepsOverride = nil
+	claimBuildTransitioner = func(_ context.Context, _ string) (runner.EntityTransitioner, error) {
+		return fixedNextTransitioner{info: &services.NextStatusInfo{EntityKey: "E07-F46", CurrentStatus: status}}, nil
+	}
+	claimGetActionService = func(_ context.Context) (config.ActionService, error) { return actionSvc, nil }
+	routeStepRunRepo = func(_ context.Context) (services.StepRunRepository, error) { return stepRepo, nil }
+	cli.GlobalConfig.ConfigFile = cfgPath
+
+	t.Cleanup(func() {
+		claimSvcOverride, claimRouteDepsOverride = origClaim, origRoute
+		claimBuildTransitioner, claimGetActionService = origBuild, origAct
+		routeStepRunRepo, cli.GlobalConfig.ConfigFile = origRepo, origCfg
+	})
+	return claimRepo, stepRepo
 }

@@ -361,4 +361,16 @@ func TestTC21b_NextAdapterCachePropagatesConfigLoadErrors(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "claude:opus", dec.Chosen.String())
 	})
+
+	t.Run("step_run_repo_error_is_propagated", func(t *testing.T) {
+		origCfg, origRepo := cli.GlobalConfig.ConfigFile, routeStepRunRepo
+		cli.GlobalConfig.ConfigFile = filepath.Join(t.TempDir(), "missing.json")
+		repoErr := errors.New("step_runs db unavailable")
+		routeStepRunRepo = func(context.Context) (services.StepRunRepository, error) { return nil, repoErr }
+		t.Cleanup(func() { cli.GlobalConfig.ConfigFile, routeStepRunRepo = origCfg, origRepo })
+
+		router, err := buildNextRouteService(context.Background())
+		require.ErrorIs(t, err, repoErr)
+		assert.Nil(t, router)
+	})
 }

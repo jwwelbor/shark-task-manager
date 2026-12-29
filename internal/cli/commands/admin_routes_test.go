@@ -8,16 +8,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
+	"github.com/jwwelbor/shark-task-manager/internal/db"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
-	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
-	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/pterm/pterm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,26 +109,89 @@ func allAvailableDispatchers() map[string]runner.AgentDispatcher {
 }
 
 // TestTC04a_ThreeSurfaceParity verifies TC-04a (AC-04):
-// shark next --json, shark run --dry-run (stderr route line), and
-// shark admin routes --json agree on route, model_class, and route_source.
+// shark next --json, shark run --dry-run (via real runInvocation.prepare and
+// controllerDeps/launch stderr route line), and shark admin routes --json
+// agree on route, model_class, and route_source against the same fixture.
 func TestTC04a_ThreeSurfaceParity(t *testing.T) {
-	rawCfg := `{"routing":{"classes":{"deep":["codex:fixture-sol","claude:opus"]}}}`
-	cfg := loadTestRoutingConfig(t, rawCfg)
-	dispatchers := allAvailableDispatchers()
-	specAction := &config.OrchestratorAction{
-		Action: config.ActionSpawnAgent, AgentType: "architect", Class: "deep", Effort: "high",
-	}
-
-	cache := routingNextTestCache(t, "feature", "specification", specAction, "spec prompt", cfg, dispatcherUsabilityFunc(dispatchers), nil)
-	assertTC04aNextSurface(t, cache)
-	assertTC04aRunDryRunSurface(t, cfg, cache, dispatchers)
-	assertTC04aAdminRoutesSurface(t, rawCfg, specAction, dispatchers)
+	root := setupTC04aThreeSurfaceFixture(t)
+	assertTC04aNextSurface(t)
+	assertTC04aRunDryRunSurface(t, root)
+	assertTC04aAdminRoutesSurface(t)
 }
 
-func assertTC04aNextSurface(t *testing.T, cache *nextAdapterCache) {
+func setupTC04aThreeSurfaceFixture(t *testing.T) string {
 	t.Helper()
-	nextOut, err := runHarnessNextCommand(t, cache, []string{"E07-F46"})
+	fakeBin := t.TempDir()
+	for _, bin := range []string{"codex", "claude"} {
+		writeTC04aStubBinary(t, fakeBin, bin)
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
+	cfgPath := filepath.Join(root, ".sharkconfig.json")
+	cfgBody := `{"color_enabled":false,"interactive_mode":false,"database":{"backend":"local","url":"tc04a.db"},"routing":{"classes":{"deep":["codex:fixture-sol","claude:opus"]}}}`
+	require.NoError(t, os.WriteFile(cfgPath, []byte(cfgBody), 0o600))
+
+	dbPath := filepath.Join(root, "tc04a.db")
+	seedTC04aFeatureDB(t, dbPath)
+
+	oldCfg := *cli.GlobalConfig
+	origDryRun, origOnce := runDryRun, runOnce
+	t.Cleanup(func() {
+		cli.ResetServices()
+		cli.ResetWorkflowService()
+		cli.ResetDB()
+		config.ClearWorkflowCache()
+		resetB036TemplateState()
+		*cli.GlobalConfig = oldCfg
+		runDryRun, runOnce = origDryRun, origOnce
+	})
+
+	t.Chdir(root)
+	cli.ResetServices()
+	cli.ResetWorkflowService()
+	cli.ResetDB()
+	config.ClearWorkflowCache()
+	resetB036TemplateState()
+	cli.GlobalConfig.DBPath = dbPath
+	cli.GlobalConfig.ConfigFile = cfgPath
+	cli.GlobalConfig.JSON = true
+	return root
+}
+
+func writeTC04aStubBinary(t *testing.T, dir, name string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".exe"), nil, 0o600))
+		return
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 97\n"), 0o700))
+}
+
+func seedTC04aFeatureDB(t *testing.T, dbPath string) {
+	t.Helper()
+	sqlDB, err := db.InitImmediateDB(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = sqlDB.Close() }()
+	ctx := context.Background()
+	res, err := sqlDB.ExecContext(ctx, `INSERT INTO epics (key, title, status, priority) VALUES ('E07', 'Enhancements', 'active', 'medium')`)
+	require.NoError(t, err)
+	epicID, err := res.LastInsertId()
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO features (epic_id, key, title, slug, status) VALUES (?, 'E07-F46', 'Routing', 'routing', 'specification')`, epicID)
+	require.NoError(t, err)
+}
+
+func assertTC04aNextSurface(t *testing.T) {
+	t.Helper()
+	cli.GlobalConfig.JSON = true
+	cmd := newNextCommand()
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"E07-F46"})
+	var runErr error
+	nextOut := capturingOutput(func() { runErr = cmd.Execute() })
+	require.NoError(t, runErr)
 	nextMap := decodeNextMap(t, nextOut)
 	assert.Equal(t, "codex:fixture-sol", nextMap["route"])
 	assert.Equal(t, "codex", nextMap["launcher"])
@@ -139,57 +202,59 @@ func assertTC04aNextSurface(t *testing.T, cache *nextAdapterCache) {
 	assert.Equal(t, []any{"claude:opus"}, nextMap["fallback_routes"])
 }
 
-func assertTC04aRunDryRunSurface(t *testing.T, cfg *config.Config, cache *nextAdapterCache, dispatchers map[string]runner.AgentDispatcher) {
+func assertTC04aRunDryRunSurface(t *testing.T, root string) {
 	t.Helper()
-	origJSON := cli.GlobalConfig.JSON
 	cli.GlobalConfig.JSON = true
-	t.Cleanup(func() { cli.GlobalConfig.JSON = origJSON })
+	runDryRun, runOnce = true, true
 
-	routeSvc := services.NewRouteService(cfg, nil, dispatcherUsabilityFunc(dispatchers))
-	ctrl, err := runner.NewRunController(runner.RunControllerDeps{
-		Transitioner: fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "specification"}},
-		Placeholders: fixedNextPlaceholders{vars: map[string]string{}},
-		ActionSvc:    cache.actionSvcRoot,
-		WorkflowSvc:  workflow.NewService(""),
-		Dispatchers:  dispatchers,
-		Router:       routeSvc,
-	})
+	inv := &runInvocation{
+		args:       []string{"E07-F46"},
+		runID:      generateRunID(),
+		entityType: "feature",
+		key:        "E07-F46",
+		project:    root,
+	}
+	ctx := context.Background()
+	paused, err := inv.prepare(ctx)
 	require.NoError(t, err)
+	require.False(t, paused)
+	assert.Nil(t, inv.lease, "dry-run must not acquire a claim")
 
-	inv := &runInvocation{}
 	runStdout, runStderr, runErr, capErr := captureCommandStreams(testcapture.NewDrainingPipe, func() error {
-		res, err := ctrl.Run(context.Background(), "E07-F46", runner.RunOptions{
-			EntityType: "feature",
-			DryRun:     true,
-			Progress:   inv.observeProgress,
-		})
-		if err != nil {
-			return err
-		}
-		return outputRunResult(res)
+		return inv.launch(ctx)
 	})
 	require.NoError(t, capErr)
 	require.NoError(t, runErr)
-	assert.Contains(t, runStderr, "codex:fixture-sol")
-	assert.Contains(t, runStderr, "deep")
-	assert.Contains(t, runStderr, "workflow_step")
+	assertSingleStderrRouteLine(t, runStderr, "codex:fixture-sol", "deep", "workflow_step")
 
 	dec := json.NewDecoder(strings.NewReader(runStdout))
 	var parsedRun runner.RunResult
 	require.NoError(t, dec.Decode(&parsedRun))
+	assert.Equal(t, "E07-F46", parsedRun.EntityKey)
 	var extra json.RawMessage
 	assert.Equal(t, io.EOF, dec.Decode(&extra), "stdout must contain only one RunResult")
 }
 
-func assertTC04aAdminRoutesSurface(t *testing.T, rawCfg string, specAction *config.OrchestratorAction, dispatchers map[string]runner.AgentDispatcher) {
+func assertSingleStderrRouteLine(t *testing.T, stderr, route, modelClass, source string) {
 	t.Helper()
-	multiWF := canonicalWorkflowFixture(t)
-	meta := multiWF.Feature.StatusMetadata["specification"]
-	meta.OrchestratorAction = specAction
-	multiWF.Feature.StatusMetadata["specification"] = meta
+	want := "route: " + route + " class=" + modelClass + " source=" + source
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.Contains(line, want) {
+			return
+		}
+	}
+	t.Fatalf("expected one stderr line containing %q, got:\n%s", want, stderr)
+}
 
-	adminJSON, err := runAdminRoutesForTest(t, rawCfg, multiWF, dispatchers, true)
-	require.NoError(t, err)
+func assertTC04aAdminRoutesSurface(t *testing.T) {
+	t.Helper()
+	cli.GlobalConfig.JSON = true
+	cmd := newAdminRoutesCommand()
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	var runErr error
+	adminJSON := capturingOutput(func() { runErr = cmd.Execute() })
+	require.NoError(t, runErr)
+
 	var entries []AdminRouteEntry
 	require.NoError(t, json.Unmarshal([]byte(adminJSON), &entries))
 	entry := findAdminRouteEntry(t, entries, "feature.specification")
@@ -200,10 +265,15 @@ func assertTC04aAdminRoutesSurface(t *testing.T, rawCfg string, specAction *conf
 	assert.Empty(t, entry.MissingCLI)
 	assert.Empty(t, entry.Error)
 
-	adminTable, err := runAdminRoutesForTest(t, rawCfg, multiWF, dispatchers, false)
-	require.NoError(t, err)
-	assert.Contains(t, adminTable, "feature.specification")
-	assert.Contains(t, adminTable, "codex:fixture-sol")
+	cli.GlobalConfig.JSON = false
+	var ptermBuf bytes.Buffer
+	pterm.SetDefaultOutput(&ptermBuf)
+	defer pterm.SetDefaultOutput(os.Stdout)
+	tableCmd := newAdminRoutesCommand()
+	tableCmd.SilenceErrors, tableCmd.SilenceUsage = true, true
+	require.NoError(t, tableCmd.Execute())
+	assert.Contains(t, ptermBuf.String(), "feature.specification")
+	assert.Contains(t, ptermBuf.String(), "codex:fixture-sol")
 }
 
 func findAdminRouteEntry(t *testing.T, entries []AdminRouteEntry, step string) AdminRouteEntry {
