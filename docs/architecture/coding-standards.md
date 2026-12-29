@@ -216,6 +216,8 @@ if errors.Is(err, ErrInvalidTaskStatus) {
 
 **Rule**: Never ignore errors. Use `_` only with a comment explaining why the error is impossible or intentionally irrelevant.
 
+**Rule** (proposed — confirm): Propagate configuration load failures (unreadable files, malformed JSON) at route- or policy-consuming boundaries instead of discarding the error and substituting nil defaults; preserve missing-file defaults only where the loader itself distinguishes `os.IsNotExist` from read/parse errors.
+
 **Rule** (proposed — confirm): After the primary command result is determined, attempt an advisory diagnostic once on its designated stream. Explicitly discard a write error with a local comment explaining why that failure cannot affect the primary result.
 
 ```go

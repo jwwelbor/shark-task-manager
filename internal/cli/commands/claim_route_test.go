@@ -3,11 +3,14 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/routing"
@@ -209,6 +212,71 @@ func TestTC21b_ClaimRouteFailsBeforeClaimOnMalformedRouting(t *testing.T) {
 		assert.Equal(t, 1, claimRepo.claimCalls)
 		assert.Empty(t, stepRepo.rows)
 	})
+}
+
+// TestTC21b_ClaimRoutePropagatesConfigLoadErrors verifies F1 (config-load):
+// shark claim --route fails before acquiring a claim when config JSON is
+// corrupt or unreadable, plain shark claim still succeeds, and missing files
+// preserve shipped defaults.
+func TestTC21b_ClaimRoutePropagatesConfigLoadErrors(t *testing.T) {
+	corruptPath := filepath.Join(t.TempDir(), "corrupt.json")
+	require.NoError(t, os.WriteFile(corruptPath, []byte(`{"routing":`), 0o600))
+	unreadablePath := t.TempDir()
+
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "invalid_json", path: corruptPath},
+		{name: "unreadable_config", path: unreadablePath},
+	} {
+		t.Run(tc.name+"_blocks_routed_claim_and_spares_plain_claim", func(t *testing.T) {
+			assertClaimConfigLoadErrorSparesPlainClaim(t, tc.path)
+		})
+	}
+
+	t.Run("missing_file_preserves_shipped_defaults", func(t *testing.T) {
+		origRoute, origCfg, origRepo := claimRouteDepsOverride, cli.GlobalConfig.ConfigFile, routeStepRunRepo
+		claimRouteDepsOverride = nil
+		cli.GlobalConfig.ConfigFile = filepath.Join(t.TempDir(), "missing.json")
+		routeStepRunRepo = func(context.Context) (services.StepRunRepository, error) { return &fakeStepRunRepo{}, nil }
+		t.Cleanup(func() {
+			claimRouteDepsOverride, cli.GlobalConfig.ConfigFile, routeStepRunRepo = origRoute, origCfg, origRepo
+		})
+
+		deps, err := resolveClaimRouteDeps(context.Background(), true)
+		require.NoError(t, err)
+		dec, err := deps.routeService.Resolve(context.Background(), services.RouteRequest{
+			EntityType: "task", EntityKey: "T-E07-F46-001", Step: "development",
+			Action: &config.OrchestratorAction{Action: config.ActionSpawnAgent, AgentType: "developer", Class: "balanced"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "claude:sonnet", dec.Chosen.String())
+	})
+}
+
+func assertClaimConfigLoadErrorSparesPlainClaim(t *testing.T, cfgPath string) {
+	t.Helper()
+	claimRepo := newFakeClaimRepo()
+	origClaim, origRoute, origCfg := claimSvcOverride, claimRouteDepsOverride, cli.GlobalConfig.ConfigFile
+	claimSvcOverride = services.NewClaimService(claimRepo, durationPtrForTest(time.Hour))
+	claimRouteDepsOverride = nil
+	cli.GlobalConfig.ConfigFile = cfgPath
+	t.Cleanup(func() {
+		claimSvcOverride, claimRouteDepsOverride, cli.GlobalConfig.ConfigFile = origClaim, origRoute, origCfg
+	})
+
+	routed := buildClaimRouteCmdForTest()
+	routed.SetArgs([]string{"T-E07-F46-001", "--route", "deep"})
+	err := routed.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "load config")
+	assert.Zero(t, claimRepo.claimCalls, "must not claim when config fails to load")
+
+	plain := buildClaimRouteCmdForTest()
+	plain.SetArgs([]string{"T-E07-F46-001"})
+	require.NoError(t, plain.Execute())
+	assert.Equal(t, 1, claimRepo.claimCalls)
 }
 
 // TestIS3_HostRiderLoopNextClaimRelease verifies IS-3 (Check 11, X-11):

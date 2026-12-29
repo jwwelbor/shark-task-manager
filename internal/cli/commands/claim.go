@@ -274,13 +274,11 @@ func resolveClaimRouteDeps(ctx context.Context, parseRouting bool) (*claimRouteD
 	if claimRouteDepsOverride != nil {
 		return claimRouteDepsOverride, nil
 	}
-	cfg, _ := cli.GetConfig()
-	if parseRouting && cfg != nil {
-		if _, err := cfg.Routing(); err != nil {
-			return nil, fmt.Errorf("parse routing config: %w", err)
-		}
+	cfg, _, err := loadConfigForRouting(cli.GetConfig, parseRouting)
+	if err != nil {
+		return nil, err
 	}
-	stepRunRepo, err := cli.GetStepRunRepository(ctx)
+	stepRunRepo, err := routeStepRunRepo(ctx)
 	if err != nil {
 		return nil, err
 	}

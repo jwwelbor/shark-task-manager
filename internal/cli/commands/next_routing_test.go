@@ -318,3 +318,47 @@ func TestTC21b_NextFailsOnMalformedRoutingConfig(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "routing.classes.deep[1]")
 }
+
+// TestTC21b_NextAdapterCachePropagatesConfigLoadErrors verifies F1 (config-load):
+// newNextAdapterCache fails loudly on invalid JSON or unreadable config instead
+// of silently substituting defaults.
+func TestTC21b_NextAdapterCachePropagatesConfigLoadErrors(t *testing.T) {
+	corruptPath := filepath.Join(t.TempDir(), "corrupt.json")
+	require.NoError(t, os.WriteFile(corruptPath, []byte(`{"routing":`), 0o600))
+	unreadablePath := t.TempDir()
+
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "invalid_json", path: corruptPath},
+		{name: "unreadable_config", path: unreadablePath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			origCfg := cli.GlobalConfig.ConfigFile
+			cli.GlobalConfig.ConfigFile = tc.path
+			t.Cleanup(func() { cli.GlobalConfig.ConfigFile = origCfg })
+
+			cache, err := newNextAdapterCache(context.Background())
+			require.Error(t, err)
+			assert.Nil(t, cache)
+			assert.Contains(t, err.Error(), "load config")
+		})
+	}
+
+	t.Run("missing_file_preserves_shipped_defaults", func(t *testing.T) {
+		origCfg, origRepo := cli.GlobalConfig.ConfigFile, routeStepRunRepo
+		cli.GlobalConfig.ConfigFile = filepath.Join(t.TempDir(), "missing.json")
+		routeStepRunRepo = func(context.Context) (services.StepRunRepository, error) { return &fakeStepRunRepo{}, nil }
+		t.Cleanup(func() { cli.GlobalConfig.ConfigFile, routeStepRunRepo = origCfg, origRepo })
+
+		router, err := buildNextRouteService(context.Background())
+		require.NoError(t, err)
+		dec, err := router.Resolve(context.Background(), services.RouteRequest{
+			EntityType: "feature", EntityKey: "E07-F46", Step: "specification",
+			Action: &config.OrchestratorAction{Action: config.ActionSpawnAgent, AgentType: "architect", Class: "deep"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "claude:opus", dec.Chosen.String())
+	})
+}

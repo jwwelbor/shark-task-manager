@@ -56,13 +56,11 @@ func (s *runInvocation) prepare(ctx context.Context) (paused bool, err error) {
 }
 
 func buildRunRouteService(ctx context.Context, dispatchers map[string]runner.AgentDispatcher) (*services.RouteService, error) {
-	cfg, _ := cli.GetConfig()
-	if cfg != nil {
-		if _, err := cfg.Routing(); err != nil {
-			return nil, fmt.Errorf("parse routing config: %w", err)
-		}
+	cfg, _, err := loadConfigForRouting(cli.GetConfig, true)
+	if err != nil {
+		return nil, err
 	}
-	repo, err := cli.GetStepRunRepository(ctx)
+	repo, err := routeStepRunRepo(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("initialize step_runs repository: %w", err)
 	}

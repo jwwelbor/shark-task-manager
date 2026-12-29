@@ -31,8 +31,24 @@ var (
 	adminRoutesLoadConfig    = cli.GetConfig
 	adminRoutesLoadWorkflows = defaultAdminRoutesLoadWorkflows
 	adminRoutesDispatchers   = defaultDispatchers
+	routeStepRunRepo         = cli.GetStepRunRepository
 	adminRoutesCmd           = newAdminRoutesCommand()
 )
+
+func loadConfigForRouting(loadFn func() (*config.Config, error), parseRouting bool) (*config.Config, *routing.Config, error) {
+	cfg, err := loadFn()
+	if err != nil {
+		return nil, nil, fmt.Errorf("load config: %w", err)
+	}
+	if !parseRouting {
+		return cfg, nil, nil
+	}
+	routingCfg, err := cfg.Routing()
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse routing config: %w", err)
+	}
+	return cfg, routingCfg, nil
+}
 
 func init() {
 	adminCmd.AddCommand(adminRoutesCmd)
@@ -62,13 +78,9 @@ func defaultAdminRoutesLoadWorkflows() (*configworkflow.MultiLevelWorkflow, erro
 }
 
 func runAdminRoutes(cmd *cobra.Command, _ []string) error {
-	cfg, err := adminRoutesLoadConfig()
+	cfg, routingCfg, err := loadConfigForRouting(adminRoutesLoadConfig, true)
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
-	routingCfg, err := cfg.Routing()
-	if err != nil {
-		return fmt.Errorf("parse routing config: %w", err)
+		return err
 	}
 	multiWF, err := adminRoutesLoadWorkflows()
 	if err != nil {

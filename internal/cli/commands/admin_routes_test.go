@@ -16,6 +16,7 @@ import (
 	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
+	"github.com/jwwelbor/shark-task-manager/internal/testcapture"
 	"github.com/jwwelbor/shark-task-manager/internal/workflow"
 	"github.com/pterm/pterm"
 	"github.com/stretchr/testify/assert"
@@ -140,7 +141,10 @@ func assertTC04aNextSurface(t *testing.T, cache *nextAdapterCache) {
 
 func assertTC04aRunDryRunSurface(t *testing.T, cfg *config.Config, cache *nextAdapterCache, dispatchers map[string]runner.AgentDispatcher) {
 	t.Helper()
-	var stderrBuf bytes.Buffer
+	origJSON := cli.GlobalConfig.JSON
+	cli.GlobalConfig.JSON = true
+	t.Cleanup(func() { cli.GlobalConfig.JSON = origJSON })
+
 	routeSvc := services.NewRouteService(cfg, nil, dispatcherUsabilityFunc(dispatchers))
 	ctrl, err := runner.NewRunController(runner.RunControllerDeps{
 		Transitioner: fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "specification"}},
@@ -151,22 +155,25 @@ func assertTC04aRunDryRunSurface(t *testing.T, cfg *config.Config, cache *nextAd
 		Router:       routeSvc,
 	})
 	require.NoError(t, err)
-	res, err := ctrl.Run(context.Background(), "E07-F46", runner.RunOptions{
-		EntityType: "feature",
-		DryRun:     true,
-		Progress:   func(p runner.RunProgress) { writeRunRouteProgress(&stderrBuf, p) },
-	})
-	require.NoError(t, err)
-	assert.Contains(t, stderrBuf.String(), "codex:fixture-sol")
-	assert.Contains(t, stderrBuf.String(), "deep")
-	assert.Contains(t, stderrBuf.String(), "workflow_step")
 
-	origJSON := cli.GlobalConfig.JSON
-	cli.GlobalConfig.JSON = true
-	t.Cleanup(func() { cli.GlobalConfig.JSON = origJSON })
-	var outErr error
-	runStdout := capturingOutput(func() { outErr = outputRunResult(res) })
-	require.NoError(t, outErr)
+	inv := &runInvocation{}
+	runStdout, runStderr, runErr, capErr := captureCommandStreams(testcapture.NewDrainingPipe, func() error {
+		res, err := ctrl.Run(context.Background(), "E07-F46", runner.RunOptions{
+			EntityType: "feature",
+			DryRun:     true,
+			Progress:   inv.observeProgress,
+		})
+		if err != nil {
+			return err
+		}
+		return outputRunResult(res)
+	})
+	require.NoError(t, capErr)
+	require.NoError(t, runErr)
+	assert.Contains(t, runStderr, "codex:fixture-sol")
+	assert.Contains(t, runStderr, "deep")
+	assert.Contains(t, runStderr, "workflow_step")
+
 	dec := json.NewDecoder(strings.NewReader(runStdout))
 	var parsedRun runner.RunResult
 	require.NoError(t, dec.Decode(&parsedRun))
@@ -332,4 +339,50 @@ func TestAdminRoutes_ReportsPhase2IndependentOf(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, tableOut, "INDEPENDENT OF")
 	assert.Contains(t, tableOut, "task.development")
+}
+
+// TestTC21b_AdminRoutesConfigLoadErrorsAndMissingFileDefaults verifies F1 (config-load):
+// admin routes propagates invalid JSON and unreadable config errors while
+// preserving shipped defaults when the config file does not exist.
+func TestTC21b_AdminRoutesConfigLoadErrorsAndMissingFileDefaults(t *testing.T) {
+	corruptPath := filepath.Join(t.TempDir(), "corrupt.json")
+	require.NoError(t, os.WriteFile(corruptPath, []byte(`{"routing":`), 0o600))
+	unreadablePath := t.TempDir()
+	missingPath := filepath.Join(t.TempDir(), "missing.json")
+	multiWF := canonicalWorkflowFixture(t)
+
+	for _, tc := range []struct {
+		name    string
+		path    string
+		wantErr bool
+	}{
+		{name: "invalid_json_fails", path: corruptPath, wantErr: true},
+		{name: "unreadable_config_fails", path: unreadablePath, wantErr: true},
+		{name: "missing_file_uses_shipped_defaults", path: missingPath, wantErr: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			origCfg, origLoadWF, origDisp, origJSON := cli.GlobalConfig.ConfigFile, adminRoutesLoadWorkflows, adminRoutesDispatchers, cli.GlobalConfig.JSON
+			cli.GlobalConfig.ConfigFile = tc.path
+			adminRoutesLoadWorkflows = func() (*configworkflow.MultiLevelWorkflow, error) { return multiWF, nil }
+			adminRoutesDispatchers = allAvailableDispatchers
+			cli.GlobalConfig.JSON = true
+			t.Cleanup(func() {
+				cli.GlobalConfig.ConfigFile, adminRoutesLoadWorkflows, adminRoutesDispatchers, cli.GlobalConfig.JSON = origCfg, origLoadWF, origDisp, origJSON
+			})
+
+			cmd := newAdminRoutesCommand()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var runErr error
+			out := capturingOutput(func() { runErr = cmd.Execute() })
+			if tc.wantErr {
+				require.Error(t, runErr)
+				assert.Contains(t, runErr.Error(), "load config")
+				return
+			}
+			require.NoError(t, runErr)
+			var entries []AdminRouteEntry
+			require.NoError(t, json.Unmarshal([]byte(out), &entries))
+			assert.Equal(t, "claude:opus", findAdminRouteEntry(t, entries, "feature.specification").Route)
+		})
+	}
 }

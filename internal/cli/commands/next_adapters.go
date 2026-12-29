@@ -91,17 +91,10 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize action service: %w", err)
 	}
-	cfg, _ := cli.GetConfig()
-	if cfg != nil {
-		if _, err := cfg.Routing(); err != nil {
-			return nil, fmt.Errorf("parse routing config: %w", err)
-		}
+	routeSvc, err := buildNextRouteService(ctx)
+	if err != nil {
+		return nil, err
 	}
-	var stepRunRepo services.StepRunRepository
-	if repo, err := cli.GetStepRunRepository(ctx); err == nil {
-		stepRunRepo = repo
-	}
-	routeSvc := services.NewRouteService(cfg, stepRunRepo, dispatcherUsabilityFunc(defaultDispatchers()))
 	return &nextAdapterCache{
 		entries:          make(map[string]*nextAdapters),
 		previewValidator: validatePlanTransition,
@@ -112,6 +105,18 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 		harnessResolver:  cli.GetHarnessResolver(),
 		routeService:     routeSvc,
 	}, nil
+}
+
+func buildNextRouteService(ctx context.Context) (*services.RouteService, error) {
+	cfg, _, err := loadConfigForRouting(cli.GetConfig, true)
+	if err != nil {
+		return nil, err
+	}
+	var stepRunRepo services.StepRunRepository
+	if repo, err := routeStepRunRepo(ctx); err == nil {
+		stepRunRepo = repo
+	}
+	return services.NewRouteService(cfg, stepRunRepo, dispatcherUsabilityFunc(defaultDispatchers())), nil
 }
 
 func configureNextDispatch(ctx context.Context, cmd *cobra.Command, span trace.Span, workdir string) (*nextAdapterCache, error) {
