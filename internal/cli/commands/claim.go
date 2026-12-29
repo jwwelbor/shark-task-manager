@@ -230,11 +230,11 @@ func claimInputFromFlags(cmd *cobra.Command, entityType, key string) (services.C
 
 type preparedClaimRoute struct {
 	routeService      *services.RouteService
+	stepLookup        func(ctx context.Context, entityType, key string) (string, *config.OrchestratorAction, error)
 	routeTarget       string
 	allowSameModel    string
 	allowSameModelSet bool
 	step              string
-	action            *config.OrchestratorAction
 }
 
 func prepareClaimRoute(ctx context.Context, entityType, canonicalKey string, rf claimRouteFlags) (*preparedClaimRoute, error) {
@@ -266,11 +266,11 @@ func prepareClaimRoute(ctx context.Context, entityType, canonicalKey string, rf 
 	}
 	return &preparedClaimRoute{
 		routeService:      deps.routeService,
+		stepLookup:        deps.stepLookup,
 		routeTarget:       rf.route,
 		allowSameModel:    rf.allowSameModel,
 		allowSameModelSet: rf.allowSameModelSet,
 		step:              step,
-		action:            rawAction,
 	}, nil
 }
 
@@ -316,23 +316,34 @@ func recordClaimRoute(ctx context.Context, svc *services.ClaimService, prep *pre
 	if prep == nil {
 		return nil
 	}
-	_, err := prep.routeService.StartHostRun(ctx, services.HostRunInput{
-		EntityType:        entityType,
-		EntityKey:         canonicalKey,
-		Step:              prep.step,
-		SessionID:         sessionID,
-		Route:             prep.routeTarget,
-		Action:            prep.action,
-		AllowSameModel:    prep.allowSameModel,
-		AllowSameModelSet: prep.allowSameModelSet,
-	})
-	if err != nil {
+	if err := verifyAndStartClaimRoute(ctx, prep, entityType, canonicalKey, sessionID); err != nil {
 		if _, relErr := svc.ReleaseCompensating(ctx, entityType, canonicalKey, sessionID, "failed"); relErr != nil {
 			return errors.Join(err, fmt.Errorf("compensating claim release for %s %s: %w", entityType, canonicalKey, relErr))
 		}
 		return err
 	}
 	return nil
+}
+
+func verifyAndStartClaimRoute(ctx context.Context, prep *preparedClaimRoute, entityType, canonicalKey, sessionID string) error {
+	currentStep, currentAction, err := prep.stepLookup(ctx, entityType, canonicalKey)
+	if err != nil {
+		return fmt.Errorf("verify status under claim for %s %s: %w", entityType, canonicalKey, err)
+	}
+	if currentStep != prep.step {
+		return fmt.Errorf("status for %s %s changed during claim (preflight %q, current %q); re-resolve route and retry", entityType, canonicalKey, prep.step, currentStep)
+	}
+	_, err = prep.routeService.StartHostRun(ctx, services.HostRunInput{
+		EntityType:        entityType,
+		EntityKey:         canonicalKey,
+		Step:              currentStep,
+		SessionID:         sessionID,
+		Route:             prep.routeTarget,
+		Action:            currentAction,
+		AllowSameModel:    prep.allowSameModel,
+		AllowSameModelSet: prep.allowSameModelSet,
+	})
+	return err
 }
 
 func runUnclaim(cmd *cobra.Command, args []string) error {

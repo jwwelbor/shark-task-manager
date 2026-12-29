@@ -353,3 +353,115 @@ func setupDefaultClaimStepLookupEnv(
 	})
 	return claimRepo, stepRepo
 }
+
+type funcNextTransitioner struct {
+	fn func(ctx context.Context, key string) (*services.NextStatusInfo, error)
+}
+
+func (f funcNextTransitioner) TransitionStatus(context.Context, string, string, services.TransitionOptions) (*services.TransitionResult, error) {
+	return nil, nil
+}
+
+func (f funcNextTransitioner) GetNextStatus(ctx context.Context, key string) (*services.NextStatusInfo, error) {
+	return f.fn(ctx, key)
+}
+
+// TestTC11a_ClaimRouteStatusDriftAcrossClaim verifies A3 (toctou-status-drift-across-lease):
+// if entity status changes between pre-claim preflight and post-claim recording,
+// recordClaimRoute detects the drift under lease via stepLookup, releases the
+// lease on a non-canceled cleanup context, inserts zero step_runs rows, and
+// returns a stale-status error.
+func TestTC11a_ClaimRouteStatusDriftAcrossClaim(t *testing.T) {
+	t.Run("drift_releases_lease_on_cleanup_ctx_and_skips_step_run", func(t *testing.T) {
+		var cancelFn context.CancelFunc
+		var lookupKeys []string
+		claimRepo, stepRepo := setupClaimStatusDriftEnv(t, nil, func(postClaim bool, key string) (*services.NextStatusInfo, error) {
+			lookupKeys = append(lookupKeys, key)
+			if !postClaim {
+				return &services.NextStatusInfo{EntityKey: "E07-F46", CurrentStatus: "development"}, nil
+			}
+			cancelFn()
+			return &services.NextStatusInfo{EntityKey: "E07-F46", CurrentStatus: "approval"}, nil
+		})
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		cancelFn = cancel
+		cmd := buildClaimRouteCmdForTest()
+		cmd.SetArgs([]string{"E07-F46", "--session", "sess-drift", "--route", "claude:opus"})
+		err := cmd.ExecuteContext(cmdCtx)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "development")
+		assert.Contains(t, err.Error(), "approval")
+		assert.Equal(t, []string{"E07-F46", "E07-F46"}, lookupKeys)
+		assert.Equal(t, 1, claimRepo.claimCalls)
+		assert.Equal(t, 1, claimRepo.releaseCalls)
+		assert.NoError(t, claimRepo.lastReleaseCtxErr, "compensating release must use non-canceled cleanupCtx")
+		assert.Equal(t, "E07-F46", claimRepo.lastReleaseKey)
+		assert.Equal(t, "sess-drift", claimRepo.lastReleaseSess)
+		assert.Empty(t, claimRepo.claims, "drifted claim must not be stranded")
+		assert.Empty(t, stepRepo.rows, "must not record step_runs for stale status")
+	})
+
+	t.Run("post_claim_lookup_error_releases_lease_and_joins_release_error", func(t *testing.T) {
+		lookupErr := errors.New("status lookup failed under lease")
+		relErr := errors.New("release failed after lookup error")
+		claimRepo, stepRepo := setupClaimStatusDriftEnv(t, relErr, func(postClaim bool, _ string) (*services.NextStatusInfo, error) {
+			if !postClaim {
+				return &services.NextStatusInfo{EntityKey: "E07-F46", CurrentStatus: "development"}, nil
+			}
+			return nil, lookupErr
+		})
+		cmd := buildClaimRouteCmdForTest()
+		cmd.SetArgs([]string{"E07-F46", "--session", "sess-lookup-err", "--route", "claude:opus"})
+		err := cmd.Execute()
+		require.ErrorIs(t, err, lookupErr)
+		require.ErrorIs(t, err, relErr)
+		assert.Equal(t, 1, claimRepo.releaseCalls)
+		assert.Empty(t, stepRepo.rows)
+	})
+}
+
+func setupClaimStatusDriftEnv(
+	t *testing.T,
+	releaseErr error,
+	nextStatusFn func(postClaim bool, key string) (*services.NextStatusInfo, error),
+) (*ctxCheckingClaimRepo, *fakeStepRunRepo) {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), ".sharkconfig.json")
+	cfgBody := `{"routing":{"classes":{"balanced":["claude:opus","codex:fixture-sol"]}}}`
+	require.NoError(t, os.WriteFile(cfgPath, []byte(cfgBody), 0o600))
+
+	actSvc, err := action.NewActionService("fixture", func(string) (map[string]map[string]action.StatusActionData, error) {
+		return map[string]map[string]action.StatusActionData{
+			"feature": {
+				"development": {OrchestratorAction: &action.OrchestratorAction{Action: config.ActionSpawnAgent, AgentType: "developer", Class: "balanced"}},
+				"approval":    {OrchestratorAction: &action.OrchestratorAction{Action: config.ActionSpawnAgent, AgentType: "product-manager", Class: "balanced", IndependentOf: []string{"task.development"}}},
+			},
+		}, nil
+	})
+	require.NoError(t, err)
+
+	claimRepo := &ctxCheckingClaimRepo{fakeClaimRepo: newFakeClaimRepo(), releaseErr: releaseErr}
+	stepRepo := &fakeStepRunRepo{
+		authors: []routing.Author{{EntityType: "task", EntityKey: "T-E07-F46-001", Step: "development", RequestedModel: "opus"}},
+	}
+	origClaim, origRoute := claimSvcOverride, claimRouteDepsOverride
+	origBuild, origAct := claimBuildTransitioner, claimGetActionService
+	origRepo, origCfg := routeStepRunRepo, cli.GlobalConfig.ConfigFile
+
+	claimSvcOverride = services.NewClaimService(claimRepo, durationPtrForTest(time.Hour))
+	claimRouteDepsOverride = nil
+	claimBuildTransitioner = func(_ context.Context, _ string) (runner.EntityTransitioner, error) {
+		return funcNextTransitioner{fn: func(_ context.Context, key string) (*services.NextStatusInfo, error) {
+			return nextStatusFn(claimRepo.claimCalls > 0, key)
+		}}, nil
+	}
+	claimGetActionService = func(_ context.Context) (config.ActionService, error) { return actSvc, nil }
+	routeStepRunRepo = func(_ context.Context) (services.StepRunRepository, error) { return stepRepo, nil }
+	cli.GlobalConfig.ConfigFile = cfgPath
+	t.Cleanup(func() {
+		claimSvcOverride, claimRouteDepsOverride = origClaim, origRoute
+		claimBuildTransitioner, claimGetActionService = origBuild, origAct
+		routeStepRunRepo, cli.GlobalConfig.ConfigFile = origRepo, origCfg
+	})
+	return claimRepo, stepRepo
+}
