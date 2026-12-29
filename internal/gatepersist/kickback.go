@@ -3,6 +3,7 @@ package gatepersist
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -10,8 +11,16 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/keys"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
+
+// ErrInvalidKickbackDirective marks a worker-supplied kickback directive
+// rejected during validation or route preflight (invalid entity key, target
+// status, main-entity/duplicate collision, nonexistent target entity, or
+// mismatched rework route). Storage/DB failures, Question blocks, and replay
+// conflicts do not wrap this sentinel.
+var ErrInvalidKickbackDirective = errors.New("gatepersist: invalid kickback directive")
 
 // KickbackQuestionBlockedError reports an open or answering Question that
 // blocks a child review-rework transition.
@@ -39,6 +48,12 @@ func (e *KickbackValidationError) Error() string {
 	return fmt.Sprintf("gatepersist: kickback target entity %s has no configured status/outcome %q in its workflow", e.EntityKey, e.TargetStatus)
 }
 
+// Unwrap reports ErrInvalidKickbackDirective so callers can classify kickback
+// validation errors via errors.Is without inspecting error text.
+func (e *KickbackValidationError) Unwrap() error {
+	return ErrInvalidKickbackDirective
+}
+
 // KickbackConflictError reports that a durable kickback record already
 // exists for this suboperation ID with different target status or reason
 // than the one now being applied — a conflicting replay, which must fail
@@ -60,11 +75,11 @@ func kickbackEntityType(entityKey string) (models.EntityType, error) {
 	ks := keys.NewKeyService()
 	detected := ks.DetectEntityType(entityKey)
 	if detected == keys.EntityTypeUnknown {
-		return "", fmt.Errorf("gatepersist: kickback entity key %q does not match any known entity key shape", entityKey)
+		return "", fmt.Errorf("%w: kickback entity key %q does not match any known entity key shape", ErrInvalidKickbackDirective, entityKey)
 	}
 	entityType := models.EntityType(string(detected))
 	if entityType == models.EntityTypeIdea || !models.ValidEntityTypes[entityType] {
-		return "", fmt.Errorf("gatepersist: kickback entity key %q resolved to unsupported entity type %q", entityKey, detected)
+		return "", fmt.Errorf("%w: kickback entity key %q resolved to unsupported entity type %q", ErrInvalidKickbackDirective, entityKey, detected)
 	}
 	return entityType, nil
 }
@@ -144,6 +159,17 @@ func resolveEntityID(ctx context.Context, tx *sql.Tx, resolver IdentityResolver,
 	return resolver.ResolveEntityID(ctx, entityType, entityKey)
 }
 
+func resolveKickbackTargetID(ctx context.Context, tx *sql.Tx, resolver IdentityResolver, entityType models.EntityType, entityKey string) (int64, error) {
+	id, err := resolveEntityID(ctx, tx, resolver, entityType, entityKey)
+	if err != nil {
+		if repoerr.IsNotFound(err) || errors.Is(err, repoerr.ErrAmbiguousKey) {
+			return 0, fmt.Errorf("%w: resolve kickback entity_key %q: %w", ErrInvalidKickbackDirective, entityKey, err)
+		}
+		return 0, fmt.Errorf("gatepersist: resolve kickback entity_key %q: %w", entityKey, err)
+	}
+	return id, nil
+}
+
 func validateSingleKickback(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -158,22 +184,22 @@ func validateSingleKickback(
 	seen map[resolvedIdentity]string,
 ) (models.EntityType, error) {
 	if ks.Normalize(k.EntityKey) == canonicalMain {
-		return "", fmt.Errorf("gatepersist: kickback entity_key %q must differ from the bound main entity", k.EntityKey)
+		return "", fmt.Errorf("%w: kickback entity_key %q must differ from the bound main entity", ErrInvalidKickbackDirective, k.EntityKey)
 	}
 	entityType, err := kickbackEntityType(k.EntityKey)
 	if err != nil {
 		return "", err
 	}
-	kickbackID, err := resolveEntityID(ctx, tx, resolver, entityType, k.EntityKey)
+	kickbackID, err := resolveKickbackTargetID(ctx, tx, resolver, entityType, k.EntityKey)
 	if err != nil {
-		return "", fmt.Errorf("gatepersist: resolve kickback entity_key %q: %w", k.EntityKey, err)
+		return "", err
 	}
 	if entityType == mainEntityType && kickbackID == mainID {
-		return "", fmt.Errorf("gatepersist: kickback entity_key %q resolves to the bound main entity %q via repository-backed key resolution; a kickback must target a different entity", k.EntityKey, mainEntityKey)
+		return "", fmt.Errorf("%w: kickback entity_key %q resolves to the bound main entity %q via repository-backed key resolution; a kickback must target a different entity", ErrInvalidKickbackDirective, k.EntityKey, mainEntityKey)
 	}
 	identity := resolvedIdentity{entityType: entityType, id: kickbackID}
 	if priorKey, exists := seen[identity]; exists {
-		return "", fmt.Errorf("gatepersist: kickback entity_key %q resolves to the same real entity as kickback entity_key %q via repository-backed key resolution; each kickback must target a distinct entity", k.EntityKey, priorKey)
+		return "", fmt.Errorf("%w: kickback entity_key %q resolves to the same real entity as kickback entity_key %q via repository-backed key resolution; each kickback must target a distinct entity", ErrInvalidKickbackDirective, k.EntityKey, priorKey)
 	}
 	seen[identity] = k.EntityKey
 	if k.TargetStatus != "" && !validator.IsValidStatus(entityType, k.TargetStatus) {
@@ -267,13 +293,13 @@ func (c *Coordinator) validateKickbackRoute(ctx context.Context, req Request, ki
 	}
 	target, err := c.ReworkRoutes.ResolveReworkOutcome(entityType, fromStatus, req.OutcomeKey)
 	if err != nil {
-		return fmt.Errorf("gatepersist: resolve kickback route for %s from %s using outcome %s: %w", kickback.EntityKey, fromStatus, req.OutcomeKey, err)
+		return fmt.Errorf("%w: resolve kickback route for %s from %s using outcome %s: %w", ErrInvalidKickbackDirective, kickback.EntityKey, fromStatus, req.OutcomeKey, err)
 	}
 	if !c.Validator.IsValidStatus(entityType, target) {
 		return fmt.Errorf("gatepersist: configured kickback route for %s targets unknown %s status %q", kickback.EntityKey, entityType, target)
 	}
 	if kickback.TargetStatus != "" && !c.sameStatus(entityType, target, kickback.TargetStatus) {
-		return fmt.Errorf("gatepersist: GateResult v1 target_status %q for %s does not match configured route %q from %s on outcome %q", kickback.TargetStatus, kickback.EntityKey, target, fromStatus, req.OutcomeKey)
+		return fmt.Errorf("%w: GateResult v1 target_status %q for %s does not match configured route %q from %s on outcome %q", ErrInvalidKickbackDirective, kickback.TargetStatus, kickback.EntityKey, target, fromStatus, req.OutcomeKey)
 	}
 	return nil
 }

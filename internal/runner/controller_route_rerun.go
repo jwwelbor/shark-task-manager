@@ -303,8 +303,17 @@ func hashUntrackedEntry(h hash.Hash, confined *os.Root, name string, fileLimit i
 	return hashUntrackedRegularFile(h, confined, name, info, fileLimit, remaining)
 }
 
+type untrackedInventoryFile interface {
+	io.ReadCloser
+	Stat() (os.FileInfo, error)
+}
+
+var openUntrackedInventoryFile = func(root *os.Root, name string, original os.FileInfo) (untrackedInventoryFile, error) {
+	return bugOpenVerifiedInventoryFile(root, name, original)
+}
+
 func hashUntrackedRegularFile(h hash.Hash, confined *os.Root, name string, info os.FileInfo, fileLimit int64, remaining *int64) error {
-	f, err := bugOpenVerifiedInventoryFile(confined, name, info)
+	f, err := openUntrackedInventoryFile(confined, name, info)
 	if err != nil {
 		return err
 	}

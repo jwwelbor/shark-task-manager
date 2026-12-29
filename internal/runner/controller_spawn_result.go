@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/routing"
@@ -210,14 +210,14 @@ func safeGateDispatchError(err error) string {
 	if errors.As(err, &resultErr) {
 		return fmt.Sprintf("invalid GateResult v1 payload (%s)", resultErr.Class)
 	}
-	if strings.Contains(err.Error(), "recommended_outcome") {
+	if errors.Is(err, errInvalidGateRecommendedOutcome) {
 		return "invalid GateResult v1 recommended outcome"
 	}
 	// Coordinator preflight errors can contain worker supplied kickback
 	// entity keys and target statuses. Keep those details available to the
 	// direct ingestion callers, but do not expose them through the runner's
 	// stage event, RunResult, CLI, or cascade error surfaces.
-	if strings.Contains(strings.ToLower(err.Error()), "kickback") {
+	if errors.Is(err, gatepersist.ErrInvalidKickbackDirective) {
 		return "invalid GateResult v1 kickback directive"
 	}
 	return "GateResult v1 ingestion failed"
@@ -226,10 +226,11 @@ func safeGateDispatchError(err error) string {
 func classifyGateIngestFailure(err error) routing.FailureClass {
 	var envelopeErr *workercontrol.ValidationError
 	var resultErr *gateresult.ValidationError
-	if errors.As(err, &envelopeErr) || errors.As(err, &resultErr) {
-		return routing.FailureInvalidOutput
-	}
-	if strings.Contains(err.Error(), "recommended_outcome") || strings.Contains(strings.ToLower(err.Error()), "kickback") {
+	if errors.As(err, &envelopeErr) ||
+		errors.As(err, &resultErr) ||
+		errors.Is(err, errInvalidGateEnvelopeShape) ||
+		errors.Is(err, errInvalidGateRecommendedOutcome) ||
+		errors.Is(err, gatepersist.ErrInvalidKickbackDirective) {
 		return routing.FailureInvalidOutput
 	}
 	return routing.FailureUnrecognized

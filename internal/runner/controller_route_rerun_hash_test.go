@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,21 +24,104 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTC12b_OversizedUntrackedFileFailsClosedWithoutFullRead verifies P1:
-// untracked regular files exceeding defaultCandidateLimits.fileBytes fail
-// closed with errCandidateTooLarge during snapshot capture instead of being
-// read whole into memory.
-func TestTC12b_OversizedUntrackedFileFailsClosedWithoutFullRead(t *testing.T) {
-	dir := t.TempDir()
-	bigPath := filepath.Join(dir, "huge.bin")
-	f, err := os.Create(bigPath)
-	require.NoError(t, err)
-	require.NoError(t, f.Truncate(defaultCandidateLimits.fileBytes+1))
-	require.NoError(t, f.Close())
+type countingReader struct {
+	r         io.Reader
+	readCalls int
+	bytesRead int64
+}
 
-	_, err = hashUntrackedOutsideRunner(dir, []string{"huge.bin"})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errCandidateTooLarge)
+func (c *countingReader) Read(p []byte) (int, error) {
+	c.readCalls++
+	n, err := c.r.Read(p)
+	c.bytesRead += int64(n)
+	return n, err
+}
+
+type countingInventoryFile struct {
+	file      untrackedInventoryFile
+	overrideR io.Reader
+	readCalls int
+	bytesRead int64
+}
+
+func (c *countingInventoryFile) Read(p []byte) (int, error) {
+	c.readCalls++
+	src := io.Reader(c.file)
+	if c.overrideR != nil {
+		src = c.overrideR
+	}
+	n, err := src.Read(p)
+	c.bytesRead += int64(n)
+	return n, err
+}
+
+func (c *countingInventoryFile) Stat() (os.FileInfo, error) { return c.file.Stat() }
+func (c *countingInventoryFile) Close() error               { return c.file.Close() }
+
+func hookUntrackedInventoryOpen(t *testing.T, overrideByName map[string]io.Reader) map[string]*countingInventoryFile {
+	t.Helper()
+	orig := openUntrackedInventoryFile
+	opened := make(map[string]*countingInventoryFile)
+	openUntrackedInventoryFile = func(root *os.Root, name string, original os.FileInfo) (untrackedInventoryFile, error) {
+		f, err := orig(root, name, original)
+		if err != nil {
+			return nil, err
+		}
+		wrapped := &countingInventoryFile{file: f, overrideR: overrideByName[name]}
+		opened[name] = wrapped
+		return wrapped, nil
+	}
+	t.Cleanup(func() { openUntrackedInventoryFile = orig })
+	return opened
+}
+
+// TestTC12b_OversizedUntrackedFileFailsClosedWithoutFullRead verifies P1 & e1:
+// untracked regular files exceeding per-file or remaining byte limits fail
+// closed with errCandidateTooLarge with zero content reads, and a file that
+// grows after Stat consumes at most declaredSize+1 bytes.
+func TestTC12b_OversizedUntrackedFileFailsClosedWithoutFullRead(t *testing.T) {
+	t.Run("oversized_per_file_reads_zero_bytes", func(t *testing.T) {
+		dir := t.TempDir()
+		f, err := os.Create(filepath.Join(dir, "huge.bin"))
+		require.NoError(t, err)
+		require.NoError(t, f.Truncate(defaultCandidateLimits.fileBytes+1))
+		require.NoError(t, f.Close())
+
+		opened := hookUntrackedInventoryOpen(t, nil)
+		_, err = hashUntrackedOutsideRunner(dir, []string{"huge.bin"})
+		require.ErrorIs(t, err, errCandidateTooLarge)
+		require.Contains(t, opened, "huge.bin")
+		assert.Zero(t, opened["huge.bin"].readCalls, "oversized file must never have Read called")
+		assert.Zero(t, opened["huge.bin"].bytesRead, "oversized file must read 0 content bytes")
+	})
+
+	t.Run("oversized_remaining_budget_reads_zero_bytes", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.bin"), []byte("123456"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "b.bin"), []byte("123456"), 0o644))
+
+		opened := hookUntrackedInventoryOpen(t, nil)
+		_, err := hashUntrackedOutsideRunnerWithLimits(dir, []string{"a.bin", "b.bin"}, candidateLimits{untracked: 10, fileBytes: 10, totalBytes: 10})
+		require.ErrorIs(t, err, errCandidateTooLarge)
+		require.Contains(t, opened, "b.bin")
+		assert.Zero(t, opened["b.bin"].readCalls, "file exceeding remaining budget must never have Read called")
+		assert.Zero(t, opened["b.bin"].bytesRead)
+	})
+
+	t.Run("growth_after_stat_reads_at_most_declared_plus_one", func(t *testing.T) {
+		dir := t.TempDir()
+		const declaredSize = 6
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "grow.bin"), bytes.Repeat([]byte("a"), declaredSize), 0o644))
+
+		grownPayload := bytes.Repeat([]byte("x"), 4096)
+		opened := hookUntrackedInventoryOpen(t, map[string]io.Reader{"grow.bin": bytes.NewReader(grownPayload)})
+		_, err := hashUntrackedOutsideRunner(dir, []string{"grow.bin"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "file grew past 6 bytes")
+		require.Contains(t, opened, "grow.bin")
+		assert.LessOrEqual(t, opened["grow.bin"].bytesRead, int64(declaredSize+1))
+		assert.Equal(t, int64(declaredSize+1), opened["grow.bin"].bytesRead)
+	})
 }
 
 // TestTC12b_StreamFramedReaderHashBoundaries verifies P1 streaming digest
@@ -58,9 +142,13 @@ func TestTC12b_StreamFramedReaderHashBoundaries(t *testing.T) {
 	})
 
 	t.Run("grown_reader_fails_closed", func(t *testing.T) {
-		err := streamFramedReaderHash(sha256.New(), bytes.NewReader([]byte("longer-than-stat")), 6)
+		const declaredSize = 6
+		cr := &countingReader{r: bytes.NewReader(bytes.Repeat([]byte("g"), 4096))}
+		err := streamFramedReaderHash(sha256.New(), cr, declaredSize)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "file grew past 6 bytes")
+		assert.LessOrEqual(t, cr.bytesRead, int64(declaredSize+1))
+		assert.Equal(t, int64(declaredSize+1), cr.bytesRead)
 	})
 
 	t.Run("negative_size_fails_closed", func(t *testing.T) {
