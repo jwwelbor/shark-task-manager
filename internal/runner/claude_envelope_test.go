@@ -269,3 +269,41 @@ func TestTC06b_PartwayClaudeFailureAttributesAuthorUnderStrictIndependence(t *te
 	assert.Equal(t, "claude:opus", dec.Skipped[0].Route.String())
 	assert.Equal(t, routing.SkipReasonSameFamily, dec.Skipped[0].Reason)
 }
+
+func TestTC06b_ClaudeEnvelope_ObjectValuedTopLevelModelTolerated(t *testing.T) {
+	zeroQuota := `{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":429,"model":{"id":"x"},"result":"You've hit your weekly limit","usage":{"output_tokens":0}}`
+	partwayValidUsage := `{"type":"result","subtype":"error_during_execution","is_error":true,"model":{"id":"x"},"result":"You've hit your weekly limit","usage":{"output_tokens":42},"modelUsage":{"claude-opus-4-6":{"outputTokens":42}}}`
+	dupInModelObj := `{"type":"result","subtype":"error_during_execution","is_error":true,"model":{"id":"x","id":"y"},"result":"You've hit your weekly limit","usage":{"output_tokens":0}}`
+	badUsageCounter := `{"type":"result","subtype":"error_during_execution","is_error":true,"model":{"id":"x"},"result":"You've hit your weekly limit","usage":{"output_tokens":"bad"}}`
+
+	cases := []struct {
+		name         string
+		raw          string
+		wantReported string
+		wantClass    routing.FailureClass
+		wantTokens   *int
+		wantPreWork  bool
+	}{
+		{"zero-token quota with object model preserves prework fallback", zeroQuota, "", routing.FailureQuotaExhausted, testIntPtr(0), true},
+		{"positive-token failure with object model preserves modelUsage attribution", partwayValidUsage, "claude-opus-4-6", routing.FailureQuotaExhausted, testIntPtr(42), false},
+		{"duplicate keys inside object model still fail closed", dupInModelObj, "", routing.FailureUnrecognized, nil, false},
+		{"malformed usage counter with object model still fails closed", badUsageCounter, "", routing.FailureUnrecognized, nil, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &ClaudeDispatcher{
+				cmdFactory:   agyHelperCmd(t, nil, "raw_exit", tc.raw, "1"),
+				lookPathFunc: successLookPath,
+			}
+			res, err := d.Dispatch(context.Background(), DispatchInput{EntityType: "task", Model: "sonnet"})
+			require.Error(t, err)
+			require.NotNil(t, res)
+			assert.Equal(t, tc.wantReported, res.ReportedModel)
+			class, tokens := ClassifyClaude(res, err)
+			assert.Equal(t, tc.wantClass, class)
+			assert.Equal(t, tc.wantTokens, tokens)
+			assert.Equal(t, tc.wantPreWork, IsPreWorkFailure(class, tokens))
+		})
+	}
+}

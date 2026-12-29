@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -334,4 +335,65 @@ func TestTC13_RunController_UnicodeFoldDuplicateKeysNoFallback(t *testing.T) {
 			assert.Nil(t, row.OutputTokens)
 		})
 	}
+}
+
+func TestTC13_Classifiers_LocalStorageQuotaReachedNotProviderQuota(t *testing.T) {
+	agyDiskReachedJSON := `{"status":"ERROR","response":"","error":"write /tmp/cache: disk quota reached","num_turns":0,"usage":{"output_tokens":0}}`
+	agyFsReachedJSON := `{"status":"ERROR","response":"","error":"write /tmp/cache: filesystem quota reached","num_turns":0,"usage":{"output_tokens":0}}`
+	agyStorageReachedJSON := `{"status":"ERROR","response":"","error":"write /tmp/cache: storage quota reached","num_turns":0,"usage":{"output_tokens":0}}`
+	agyInodeReachedJSON := `{"status":"ERROR","response":"","error":"write /tmp/cache: inode quota reached","num_turns":0,"usage":{"output_tokens":0}}`
+	agyEdquotJSON := `{"status":"ERROR","response":"","error":"write /tmp/cache: EDQUOT: no space left on device","num_turns":0,"usage":{"output_tokens":0}}`
+	agyModelQuotaReachedJSON := `{"status":"ERROR","response":"","error":"quota reached for this model","num_turns":0,"usage":{"output_tokens":0}}`
+	agyProviderQuotaJSON := `{"status":"ERROR","response":"","error":"provider quota exhausted","num_turns":0,"usage":{"output_tokens":0}}`
+
+	runClassifierCases(t, ClassifyAgy, []failureCase{
+		failedExecCase("agy exit 3 json disk quota reached is unrecognized", 3, agyDiskReachedJSON, "", routing.FailureUnrecognized, testIntPtr(0), false),
+		failedExecCase("agy stderr disk quota reached is unrecognized", 1, "", "error: write /tmp/cache: disk quota reached\n", routing.FailureUnrecognized, nil, false),
+		failedExecCase("agy exit 3 json filesystem quota reached is unrecognized", 3, agyFsReachedJSON, "", routing.FailureUnrecognized, testIntPtr(0), false),
+		failedExecCase("agy exit 3 json storage quota reached is unrecognized", 3, agyStorageReachedJSON, "", routing.FailureUnrecognized, testIntPtr(0), false),
+		failedExecCase("agy exit 3 json unqualified inode quota reached is unrecognized", 3, agyInodeReachedJSON, "", routing.FailureUnrecognized, testIntPtr(0), false),
+		failedExecCase("agy exit 3 json edquot is unrecognized", 3, agyEdquotJSON, "", routing.FailureUnrecognized, testIntPtr(0), false),
+		failedExecCase("agy exit 3 json quota reached for this model matches", 3, agyModelQuotaReachedJSON, "", routing.FailureQuotaExhausted, testIntPtr(0), true),
+		failedExecCase("agy exit 3 json provider quota matches", 3, agyProviderQuotaJSON, "", routing.FailureQuotaExhausted, testIntPtr(0), true),
+	})
+	runClassifierCases(t, ClassifyClaude, []failureCase{
+		failedExecCase("claude json disk quota reached is unrecognized", 1,
+			`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"write /tmp/cache: disk quota reached","usage":{"output_tokens":0},"modelUsage":{}}`,
+			"", routing.FailureUnrecognized, testIntPtr(0), false),
+	})
+	runClassifierCases(t, ClassifyCodex, []failureCase{
+		failedExecCase("codex stderr disk quota reached is unrecognized", 1, "",
+			"OpenAI Codex v0.178.0\n--------\nworkdir: /workspace\n--------\nuser\nhi\nERROR: write /tmp/cache: disk quota reached\n",
+			routing.FailureUnrecognized, nil, false),
+	})
+
+	row := runStopWithoutFallbackCase(t, "agy", "codex", func() (*DispatchResult, error) {
+		return &DispatchResult{ExitCode: 3, Stdout: agyDiskReachedJSON}, &AgentFailedError{ExitCode: 3, Stdout: agyDiskReachedJSON}
+	})
+	assert.Equal(t, models.StepRunResultPartwayFailed, row.Result)
+	assert.Equal(t, string(routing.FailureUnrecognized), row.FailureClass)
+}
+
+func TestTC13_ClassifyClaude_ModelUsageOverflowSuppressesPreWorkFallback(t *testing.T) {
+	overflowPair := fmt.Sprintf(
+		`{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":429,"result":"You've hit your weekly limit","usage":{"output_tokens":0},"modelUsage":{"claude-opus-4-6":{"outputTokens":%d},"claude-sonnet-4-6":{"outputTokens":1}}}`,
+		math.MaxInt,
+	)
+	overflowTriple := fmt.Sprintf(
+		`{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":429,"result":"You've hit your weekly limit","usage":{"output_tokens":0},"modelUsage":{"claude-opus-4-6":{"outputTokens":%d},"claude-sonnet-4-6":{"outputTokens":%d},"claude-haiku-4-5":{"outputTokens":1}}}`,
+		math.MaxInt, math.MaxInt,
+	)
+
+	runClassifierCases(t, ClassifyClaude, []failureCase{
+		failedExecCase("modelUsage MaxInt plus 1 saturates and blocks prework fallback", 1, overflowPair, "", routing.FailureQuotaExhausted, testIntPtr(math.MaxInt), false),
+		failedExecCase("modelUsage triple overflow saturates and blocks prework fallback", 1, overflowTriple, "", routing.FailureQuotaExhausted, testIntPtr(math.MaxInt), false),
+	})
+
+	row := runStopWithoutFallbackCase(t, "claude", "codex", func() (*DispatchResult, error) {
+		return &DispatchResult{ExitCode: 1, Stdout: overflowPair}, &AgentFailedError{ExitCode: 1, Stdout: overflowPair}
+	})
+	assert.Equal(t, models.StepRunResultPartwayFailed, row.Result)
+	assert.Equal(t, string(routing.FailureQuotaExhausted), row.FailureClass)
+	require.NotNil(t, row.OutputTokens)
+	assert.Equal(t, math.MaxInt, *row.OutputTokens)
 }

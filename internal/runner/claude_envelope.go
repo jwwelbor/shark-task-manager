@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -157,11 +158,18 @@ func extractClaudeReportedModel(rawModelUsage, rawModel json.RawMessage) string 
 	if len(rawModelUsage) > 0 && string(rawModelUsage) != "null" {
 		_ = json.Unmarshal(rawModelUsage, &usage) // non-object legacy test payloads stay empty
 	}
-	var topModel string
-	if len(rawModel) > 0 && string(rawModel) != "null" {
-		_ = json.Unmarshal(rawModel, &topModel) // non-string model values stay empty
+	return resolveClaudeReportedModel(usage, extractOptionalString(rawModel))
+}
+
+func extractOptionalString(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
 	}
-	return resolveClaudeReportedModel(usage, topModel)
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
 }
 
 func resolveClaudeReportedModel(usage map[string]claudeModelUsageEntry, topModel string) string {
@@ -220,7 +228,7 @@ func parseClaudeErrorEnvelope(raw string) (claudeErrorEnvelope, bool) {
 		APIError:       body.APIError,
 		APIErrorType:   body.APIErrorType,
 		APIErrorStatus: body.APIErrorStatus,
-		ReportedModel:  resolveClaudeReportedModel(body.ModelUsage, body.Model),
+		ReportedModel:  resolveClaudeReportedModel(body.ModelUsage, extractOptionalString(body.Model)),
 		OutputTokens:   claudeErrorOutputTokens(body.Usage, body.ModelUsage),
 	}, true
 }
@@ -234,7 +242,7 @@ func extractClaudeFailureReportedModel(raw string) string {
 	if !ok {
 		return ""
 	}
-	return resolveClaudeReportedModel(body.ModelUsage, body.Model)
+	return resolveClaudeReportedModel(body.ModelUsage, extractOptionalString(body.Model))
 }
 
 type claudeResultEnvelopeBody struct {
@@ -242,7 +250,7 @@ type claudeResultEnvelopeBody struct {
 	Subtype        string                           `json:"subtype"`
 	IsError        bool                             `json:"is_error"`
 	Result         string                           `json:"result"`
-	Model          string                           `json:"model"`
+	Model          json.RawMessage                  `json:"model"`
 	APIError       string                           `json:"api_error"`
 	APIErrorType   string                           `json:"api_error_type"`
 	APIErrorStatus *int                             `json:"api_error_status"`
@@ -375,9 +383,13 @@ func claudeErrorOutputTokens(usage *claudeUsageBlock, modelUsage map[string]clau
 func sumClaudeModelOutputTokens(usage map[string]claudeModelUsageEntry) int {
 	total := 0
 	for _, entry := range usage {
-		if entry.OutputTokens != nil && *entry.OutputTokens > 0 {
-			total += *entry.OutputTokens
+		if entry.OutputTokens == nil || *entry.OutputTokens <= 0 {
+			continue
 		}
+		if *entry.OutputTokens > math.MaxInt-total {
+			return math.MaxInt
+		}
+		total += *entry.OutputTokens
 	}
 	return total
 }

@@ -167,6 +167,9 @@ func isClaudeQuotaError(env claudeErrorEnvelope, msg string) bool {
 	if env.APIErrorType == "rate_limit_error" || (env.APIErrorStatus != nil && *env.APIErrorStatus == 429) {
 		return true
 	}
+	if isLocalStorageQuotaError(msg) {
+		return false
+	}
 	if strings.Contains(msg, "you've hit your") && strings.Contains(msg, "limit") {
 		return true
 	}
@@ -295,6 +298,9 @@ func classifyCodexErrorLine(line string) routing.FailureClass {
 	if containsAny(line, "model is not supported", "model_not_found", "unsupported model", "invalid model", "unsupported reasoning effort") {
 		return routing.FailureRejectedModel
 	}
+	if isLocalStorageQuotaError(line) {
+		return routing.FailureUnrecognized
+	}
 	body := strings.TrimSpace(strings.TrimPrefix(line, "error:"))
 	if strings.TrimSuffix(body, ".") == "quota exceeded" || containsAny(line, "you've hit your usage limit", "usage limit", "usage_limit_reached", "insufficient_quota", "current quota", "api quota", "account quota", "model quota", "billing quota") {
 		return routing.FailureQuotaExhausted
@@ -310,10 +316,17 @@ func classifyAgyErrorMessage(raw string) routing.FailureClass {
 	if containsAny(msg, "not logged in", "not authenticated", "unauthenticated", "agy login", "authentication required", "expired credentials") {
 		return routing.FailureAuthRequired
 	}
-	if containsAny(msg, "resource_exhausted", "third-party quota", "quota reached", "model quota", "api quota", "account quota", "rate limit", "usage limit", "too many requests") {
+	if isLocalStorageQuotaError(msg) {
+		return routing.FailureUnrecognized
+	}
+	if containsAny(msg, "resource_exhausted", "third-party quota", "quota reached for this model", "model quota", "api quota", "account quota", "provider quota", "billing quota", "rate limit", "usage limit", "too many requests") {
 		return routing.FailureQuotaExhausted
 	}
 	return routing.FailureUnrecognized
+}
+
+func isLocalStorageQuotaError(msg string) bool {
+	return containsAny(msg, "disk quota", "filesystem quota", "storage quota", "edquot", "no space left on device")
 }
 
 func isAgyRejectedModelText(msg string) bool {
