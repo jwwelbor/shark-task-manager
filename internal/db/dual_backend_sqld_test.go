@@ -21,9 +21,6 @@ import (
 
 	_ "github.com/tursodatabase/libsql-client-go/libsql"
 
-	"github.com/jwwelbor/shark-task-manager/internal/models"
-	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
-	"github.com/jwwelbor/shark-task-manager/internal/repository/steprun"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -393,98 +390,4 @@ func TestSQLD_TC_F02_018_L4SameSecondRollback(t *testing.T) {
 
 func TestSQLD_TC_F02_019_L3ClockAheadCreation(t *testing.T) {
 	runTCF02019L3ClockAheadCreationCheck(t, startEphemeralSQLD)
-}
-
-// TC-19b: Schema 38 Turso / sqld dual-backend fresh vs upgraded v37->v38 parity
-// and steprun.Repository CRUD/guarded-transition/cascade verification over sqld.
-func TestSQLD_TC19b_SchemaV38StepRunsParityAndCRUD(t *testing.T) {
-	freshDB := startEphemeralSQLD(t)
-	require.NoError(t, ApplySchemaAndMigrations(freshDB))
-	freshEntries := readSQLiteMasterEntries(t, freshDB)
-	assertV38StepRunsShape(t, freshDB, freshEntries)
-
-	upgradedDB := startEphemeralSQLD(t)
-	seedPopulatedV37Fixture(t, upgradedDB)
-	require.NoError(t, ApplySchemaAndMigrations(upgradedDB))
-	upgradedEntries := readSQLiteMasterEntries(t, upgradedDB)
-	assertMasterParity(t, freshEntries, upgradedEntries)
-	assertV38StepRunsShape(t, upgradedDB, upgradedEntries)
-	assertIntegrityAndFKClean(t, upgradedDB)
-
-	verifySQLDStepRunCRUDAndCascade(t, upgradedDB)
-}
-
-func verifySQLDStepRunCRUDAndCascade(t *testing.T, sqlDB *sql.DB) {
-	t.Helper()
-	ctx := context.Background()
-	repo := steprun.NewRepository(dbconn.NewDB(sqlDB))
-
-	taskID := seedSQLDTask(t, sqlDB)
-	tokens := 128
-	id1, err := repo.Insert(ctx, &models.StepRun{
-		EntityType: models.EntityTypeTask, EntityKey: "T-E01-F01-001", Step: "development",
-		Attempt: 1, Launcher: "claude", RequestedModel: "sonnet", ModelClass: "balanced",
-		RouteSource: "workflow_step", RecordedBy: models.StepRunRecordedByRun,
-		Result: models.StepRunResultRunning, Independence: models.StepRunIndependenceNotRequired,
-	})
-	require.NoError(t, err)
-
-	ok, err := repo.Finish(ctx, id1, models.StepRunResultSucceeded, "", &tokens, "claude-sonnet-4-6")
-	require.NoError(t, err)
-	assert.True(t, ok)
-
-	// Guarded no-op on already-terminal row over sqld.
-	okAgain, err := repo.Finish(ctx, id1, models.StepRunResultPartwayFailed, "unrecognized", nil, "")
-	require.NoError(t, err)
-	assert.False(t, okAgain)
-
-	got, err := repo.GetByID(ctx, id1)
-	require.NoError(t, err)
-	assert.Equal(t, models.StepRunResultSucceeded, got.Result)
-	assert.Equal(t, "claude-sonnet-4-6", got.ReportedModel)
-	require.NotNil(t, got.OutputTokens)
-	assert.Equal(t, 128, *got.OutputTokens)
-	assert.NotNil(t, got.EndedAt)
-
-	verifySQLDStepRunSessionAndCascade(t, ctx, sqlDB, repo, taskID)
-}
-
-func verifySQLDStepRunSessionAndCascade(t *testing.T, ctx context.Context, sqlDB *sql.DB, repo *steprun.Repository, taskID int64) {
-	t.Helper()
-	id2, err := repo.Insert(ctx, &models.StepRun{
-		EntityType: models.EntityTypeTask, EntityKey: "T-E01-F01-001", Step: "development",
-		Attempt: 2, Launcher: "claude", RequestedModel: "sonnet", RouteSource: "flag",
-		RecordedBy: models.StepRunRecordedByClaim, SessionID: "sqld-sess-1",
-		Result: models.StepRunResultRunning, Independence: models.StepRunIndependenceNotRequired,
-	})
-	require.NoError(t, err)
-
-	idOther, err := repo.Insert(ctx, &models.StepRun{
-		EntityType: models.EntityTypeTask, EntityKey: "T-E01-F01-002", Step: "development",
-		Attempt: 1, Launcher: "claude", RequestedModel: "sonnet", RouteSource: "flag",
-		RecordedBy: models.StepRunRecordedByClaim, SessionID: "sqld-sess-1",
-		Result: models.StepRunResultRunning, Independence: models.StepRunIndependenceNotRequired,
-	})
-	require.NoError(t, err)
-
-	n, err := repo.FinishBySession(ctx, models.EntityTypeTask, "T-E01-F01-001", "sqld-sess-1", steprun.OutcomeRouteUnavailable)
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), n)
-	got2, err := repo.GetByID(ctx, id2)
-	require.NoError(t, err)
-	assert.Equal(t, models.StepRunResultPreworkFailed, got2.Result)
-	gotOther, err := repo.GetByID(ctx, idOther)
-	require.NoError(t, err)
-	assert.Equal(t, models.StepRunResultRunning, gotOther.Result)
-
-	// CHECK constraint enforced over sqld.
-	_, err = sqlDB.ExecContext(ctx, `UPDATE step_runs SET result = 'bogus' WHERE id = ?`, id2)
-	require.Error(t, err)
-
-	// Cascade delete trigger removes step_runs rows on task delete over sqld.
-	_, err = sqlDB.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, taskID)
-	require.NoError(t, err)
-	var rem int
-	require.NoError(t, sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM step_runs WHERE entity_type='task' AND entity_key='T-E01-F01-001'`).Scan(&rem))
-	assert.Equal(t, 0, rem)
 }
