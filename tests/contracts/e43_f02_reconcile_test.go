@@ -129,7 +129,7 @@ func TestTC001_I01_F02AlreadyV37Backfill(t *testing.T) {
 	dbPath := filepath.Join(projectRoot, "shark-tasks.db")
 	sqlDB, err := db.InitImmediateDB(dbPath)
 	require.NoError(t, err)
-	assert.Equal(t, 37, e43Count(t, sqlDB, `SELECT MAX(version) FROM schema_version`))
+	assert.Equal(t, db.CurrentSchemaVersion, e43Count(t, sqlDB, `SELECT MAX(version) FROM schema_version`))
 	taskID := e43F02SeedInterveningLegacyTH(t, sqlDB)
 	require.NoError(t, sqlDB.Close())
 
@@ -206,8 +206,8 @@ func TestTC_F02_020_RollbackAndRuntimeAudit(t *testing.T) {
 	e43F02ClearDBEnv(t)
 	sqlDB, _ := e43InitV37(t, "f02_020.db")
 
-	assert.Equal(t, 37, db.CurrentSchemaVersion)
-	assert.Equal(t, 37, e43Count(t, sqlDB, `SELECT MAX(version) FROM schema_version`))
+	assert.GreaterOrEqual(t, db.CurrentSchemaVersion, 37)
+	assert.Equal(t, db.CurrentSchemaVersion, e43Count(t, sqlDB, `SELECT MAX(version) FROM schema_version`))
 	assert.Equal(t, 1, e43Count(t, sqlDB, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='task_history'`))
 
 	for _, idx := range []string{

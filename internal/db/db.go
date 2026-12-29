@@ -40,7 +40,9 @@ import (
 //	              change_cards ON DELETE SET NULL rebuild, 9-type
 //	              viewer_task_relationships, legacy table drops, and 1-to-1
 //	              task_history -> entity_history reconciliation)
-const CurrentSchemaVersion = 37
+//	38 — E07-F46 (step_runs execution provenance table, indexes, and 9
+//	              key-based cascade delete triggers)
+const CurrentSchemaVersion = 38
 
 // InitDB initializes the SQLite database with complete schema.
 //
@@ -155,7 +157,10 @@ func applySchemaWithVersion(db *sql.DB, currentVersion int, hasVersion bool) err
 		currentVersion = 0
 	}
 
-	if currentVersion < CurrentSchemaVersion-1 {
+	// Only legacy pre-v36 databases need base tables ensured outside the
+	// transactional v37+ migrations (v37 creates missing baseline tables inside
+	// its own transaction; v38 only adds step_runs inside its own transaction).
+	if currentVersion < 36 {
 		created, err := ensureUpgradeBaseTables(db, currentVersion)
 		if err != nil {
 			cleanupPrecreatedTables(db, created)

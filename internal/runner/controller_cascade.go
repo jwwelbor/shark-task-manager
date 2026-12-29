@@ -91,6 +91,9 @@ func (c *RunController) runCascadeChildren(ctx context.Context, stage stageRun, 
 		}
 		childOpts := stage.opts
 		childOpts.EntityType = string(child.EntityType)
+		childOpts.RouteOverride = ""
+		childOpts.AllowSameModel = ""
+		childOpts.AllowSameModelSet = false
 		usedBefore := stage.opts.dispatchBudget.usedCount()
 		childResult, err := c.runChild(ctx, string(child.EntityType), child.Key, childOpts)
 		recordStubbedChildDispatch(stage.opts.dispatchBudget, usedBefore, childResult)

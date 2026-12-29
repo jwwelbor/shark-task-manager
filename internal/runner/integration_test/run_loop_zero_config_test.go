@@ -42,9 +42,11 @@ func TestRunLoop_ZeroConfig_ResolvesEmbeddedWorkflowAndCompletes(t *testing.T) {
 
 	// A route-based step advances only on a bare outcome line; the shared mock
 	// reply has none and would be held.
-	env.Dispatchers["anthropic"] = NewMockDispatcher("anthropic", &runner.DispatchResult{
+	mockDisp := NewMockDispatcher("anthropic", &runner.DispatchResult{
 		ExitCode: 0, Stdout: "RECOMMENDED OUTCOME: pass",
 	})
+	env.Dispatchers["anthropic"] = mockDisp
+	env.Dispatchers["claude"] = mockDisp
 
 	ctrl := newController(t, env)
 	result, err := ctrl.Run(ctx, "IT-E01-F01-001", runner.RunOptions{})

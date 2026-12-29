@@ -56,6 +56,17 @@ assert.Equal(t, expected, actual)
 an operation whose order protects an observable behavior. Test both a real
 entrypoint where feasible and each distinct filesystem guard independently.
 
+**Rule** (proposed — confirm): Stream-isolation and pre-claim ordering tests
+must exercise the production callback or preflight seam with real process
+streams captured (`os.Stdout` and `os.Stderr`) or an ordered event trace,
+never bypassing production stream selection with a test-supplied buffer.
+
+**Rule** (proposed — confirm): Parity and wiring tests must obtain collaborators
+from the production preparation seam (such as `runInvocation.prepare` and
+`controllerDeps`) rather than constructing and injecting them directly into a
+lower-level controller, and must assert multi-field log or stderr tuples on a
+single emitted line.
+
 **Rule** (proposed — confirm): Share one classifier for persisted state across
 recovery and cleanup, and test how each caller handles unknown states.
 

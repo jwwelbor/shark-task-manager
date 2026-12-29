@@ -12,6 +12,7 @@ Shark provides several command groups for project setup and ongoing maintenance:
 - **Migration** (`shark migrate`) -- Run one-time database schema upgrades and data transformations
 - **Cloud** (`shark cloud`) -- Configure Turso cloud database for multi-machine access
 - **Workflow** (`shark admin workflow`) -- Inspect and validate the status workflow defined in `.sharkconfig.json`
+- **Routing** (`shark admin routes`) -- Inspect resolved model/class routes and CLI availability across all loaded workflow dispatch steps
 
 All commands listed here support the standard [global flags](global-flags.md) (`--json`, `--verbose`, `--config`, `--db`, `--no-color`, `--field`).
 
@@ -653,6 +654,42 @@ shark admin workflow validate-actions --strict
 # JSON output
 shark admin workflow validate-actions --json
 ```
+
+---
+
+## Routing
+
+### shark admin routes
+
+Inspect resolved model/class routes across every loaded workflow dispatch step.
+Reads `.sharkconfig.json` (`routing`) and all loaded workflow YAMLs, resolves
+each step through the shared `RouteService`, and reports candidate lists,
+missing launcher CLIs, and unknown `routing.steps` keys.
+
+Strictly read-only: starts no model, opens no claims, and writes nothing.
+
+```
+Usage:
+  shark admin routes [flags]
+```
+
+**Exit codes:**
+- `0` -- All dispatch steps resolved cleanly (missing CLIs are reported without failing)
+- `1` -- Configuration contains unknown `routing.steps` keys or step resolution errors
+
+**Examples:**
+
+```bash
+# Display human table of resolved routes
+shark admin routes
+
+# Machine-readable JSON array
+shark admin routes --json
+```
+
+**JSON output fields:** array of objects with `step`, `class`, `route`,
+`route_source`, `candidates`, `missing_cli`, `independent_of`, and optional
+`error`.
 
 ---
 

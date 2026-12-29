@@ -1,0 +1,10 @@
+OpenAI Codex v0.178.0
+--------
+workdir: /workspace/project
+model: fixture-terra
+provider: openai
+--------
+diff --git a/internal/client/retry.go b/internal/client/retry.go
++// Handle rate limit errors from downstream HTTP servers.
++var ErrRateLimit = errors.New("rate limit exceeded")
+process terminated unexpectedly after tool execution

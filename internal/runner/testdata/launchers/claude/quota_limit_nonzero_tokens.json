@@ -1,0 +1,23 @@
+{
+  "type": "result",
+  "subtype": "error_during_execution",
+  "is_error": true,
+  "duration_ms": 4200,
+  "duration_api_ms": 3900,
+  "num_turns": 1,
+  "result": "You've hit your weekly limit · resets Dec 31, 2am (America/Chicago)",
+  "session_id": "00000000-0000-0000-0000-000000000005",
+  "total_cost_usd": 0.0021,
+  "usage": {
+    "input_tokens": 250,
+    "output_tokens": 12
+  },
+  "modelUsage": {
+    "claude-sonnet-4-6": {
+      "inputTokens": 250,
+      "outputTokens": 12
+    }
+  },
+  "permission_denials": [],
+  "uuid": "00000000-0000-0000-0000-000000000105"
+}

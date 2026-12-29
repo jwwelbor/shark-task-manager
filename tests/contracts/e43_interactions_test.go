@@ -178,15 +178,15 @@ func TestTC001_I01UnmatchedTaskHistoryCTEAndReconciliation(t *testing.T) {
 // TestTC002_I02WarmFastPathAndPoolContract verifies I-02 warm-path query
 // budget (1 query, zero DDL) and pool sizing via InitImmediateDB.
 func TestTC002_I02WarmFastPathAndPoolContract(t *testing.T) {
-	assert.Equal(t, 37, db.CurrentSchemaVersion)
+	assert.GreaterOrEqual(t, db.CurrentSchemaVersion, 37)
 	cases := []struct {
 		name      string
 		schemaVer int
 		seedRows  bool
 	}{
-		{name: "v37_empty_history", schemaVer: 37, seedRows: false},
-		{name: "v37_with_matched_history", schemaVer: 37, seedRows: true},
-		{name: "v38_future_minor", schemaVer: 38, seedRows: false},
+		{name: "current_empty_history", schemaVer: db.CurrentSchemaVersion, seedRows: false},
+		{name: "current_with_matched_history", schemaVer: db.CurrentSchemaVersion, seedRows: true},
+		{name: "future_minor", schemaVer: db.CurrentSchemaVersion + 1, seedRows: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,7 +197,7 @@ func TestTC002_I02WarmFastPathAndPoolContract(t *testing.T) {
 				e43ExecID(t, initDB, `INSERT INTO entity_history (entity_type, entity_id, from_status, to_status, changed_at) VALUES ('task', ?, 'todo', 'development', '2026-12-22 02:00:00')`, taskID)
 				e43ExecID(t, initDB, `INSERT INTO task_history (task_id, old_status, new_status, timestamp) VALUES (?, 'todo', 'development', '2026-12-22 02:00:00')`, taskID)
 			}
-			if tc.schemaVer != 37 {
+			if tc.schemaVer != db.CurrentSchemaVersion {
 				e43ExecID(t, initDB, `INSERT INTO schema_version (version) VALUES (?)`, tc.schemaVer)
 			}
 			require.NoError(t, initDB.Close())
@@ -220,7 +220,7 @@ func TestTC002_I02WarmFastPathAndPoolContract(t *testing.T) {
 // v37 InitImmediateDB baseline and task cascade deletes for subpackage tests.
 func TestTC003_I03CleanV37BaselineForSubpackages(t *testing.T) {
 	sqlDB, _ := e43InitV37(t, "v37.db")
-	assert.Equal(t, 37, e43Count(t, sqlDB, `SELECT MAX(version) FROM schema_version`))
+	assert.Equal(t, db.CurrentSchemaVersion, e43Count(t, sqlDB, `SELECT MAX(version) FROM schema_version`))
 	assert.Equal(t, 1, e43Count(t, sqlDB, `PRAGMA foreign_keys`))
 	var journalMode string
 	require.NoError(t, sqlDB.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode))

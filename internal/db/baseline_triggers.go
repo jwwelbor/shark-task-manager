@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
@@ -14,8 +15,8 @@ type cascadeEntityDef struct {
 	sprintEntityType string
 }
 
-// polymorphicCascadeEntities is the single compile-time source for all 80
-// polymorphic AFTER DELETE triggers in Schema v37.
+// polymorphicCascadeEntities is the single compile-time source for all 89
+// polymorphic AFTER DELETE triggers in Schema v38.
 var polymorphicCascadeEntities = []cascadeEntityDef{
 	{models.EntityTypeEpic, "epics", "epic"},
 	{models.EntityTypeFeature, "features", "feature"},
@@ -85,6 +86,7 @@ var cascadeTargetTemplates = []struct {
 	{"entity_tags", "entity_type = '%s' AND entity_id = OLD.id", false, false},
 	{"entity_claims", "", false, true},
 	{"work_sessions", "", false, true},
+	{"step_runs", "", false, true},
 	{"advance_guard_consumptions", "entity_type = '%s' AND entity_id = OLD.id", false, false},
 }
 
@@ -156,9 +158,20 @@ func cascadeTriggerStatementsForEntity(ent cascadeEntityDef) []namedSQL {
 }
 
 func baselineCascadeTriggerStatements() []namedSQL {
-	stmts := make([]namedSQL, 0, 80)
+	stmts := make([]namedSQL, 0, 89)
 	for _, ent := range polymorphicCascadeEntities {
 		stmts = append(stmts, cascadeTriggerStatementsForEntity(ent)...)
+	}
+	return stmts
+}
+
+func stepRunsCascadeTriggerStatements() []namedSQL {
+	all := baselineCascadeTriggerStatements()
+	stmts := make([]namedSQL, 0, len(polymorphicCascadeEntities))
+	for _, stmt := range all {
+		if strings.HasPrefix(stmt.name, "step_runs_cascade_delete_") {
+			stmts = append(stmts, stmt)
+		}
 	}
 	return stmts
 }

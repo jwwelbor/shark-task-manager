@@ -10,6 +10,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/templates"
 )
@@ -22,6 +23,11 @@ type stageOutcome struct {
 	// nextInfo is the simulated status metadata to use for the next iteration.
 	// It is populated by dry-run paths that must not re-read live entity state.
 	nextInfo *services.NextStatusInfo
+	// failurePhase records the stage failure phase (e.g., "post_dispatch",
+	// "transition", "outcome", "gate_ingest") when a stage fails.
+	failurePhase string
+	// failureClass carries the explicit routing.FailureClass when known.
+	failureClass routing.FailureClass
 	// done signals the loop should return result immediately.
 	done bool
 }
@@ -127,7 +133,8 @@ type runLoop struct {
 	// maybeWriteTranscript emits run.transcript.warning exactly once and sets
 	// this flag to true to suppress all further write attempts for the remainder
 	// of the run — at most one warning per run, without caching prior errors.
-	transcriptDisabled bool
+	transcriptDisabled    bool
+	routeOverrideConsumed bool
 }
 
 // runStage runs one iteration of the main loop and reports whether another one
@@ -154,7 +161,7 @@ func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
 	if !ok {
 		return false
 	}
-	action, ok := c.stageAction(ctx, stage, vars, loop.iteration)
+	action, decision, ok := c.stageAction(ctx, stage, loop, vars, loop.iteration)
 	if !ok {
 		return false
 	}
@@ -165,7 +172,7 @@ func (c *RunController) runStage(ctx context.Context, loop *runLoop) bool {
 		return false
 	}
 	stage.opts, loop.opts = opts, opts
-	outcome := c.handleAction(ctx, stage, loop, action, vars)
+	outcome := c.handleAction(ctx, stage, loop, action, decision, vars)
 	if outcome.done {
 		return false
 	}
@@ -231,25 +238,35 @@ func (c *RunController) stageVars(ctx context.Context, stage stageRun) (map[stri
 		stage.fail(ctx, "harness_resolution", fmt.Sprintf("failed to resolve harness identity for %s: %v", stage.key, hErr))
 		return nil, false
 	}
+	// Always present (D-F01-07 / REQ-F-011): populated by resolveStageRoute
+	// before template rendering for dispatch actions, empty otherwise.
+	vars["model_class"] = ""
 	return vars, true
 }
 
-// stageAction loads the orchestrator action for the stage's status. It reports
-// false when the run ends here.
-func (c *RunController) stageAction(ctx context.Context, stage stageRun, vars map[string]string, iteration int) (*config.PopulatedAction, bool) {
+// stageAction resolves routing before rendering (REQ-F-011) and loads the
+// populated orchestrator action for the stage's status.
+func (c *RunController) stageAction(ctx context.Context, stage stageRun, loop *runLoop, vars map[string]string, iteration int) (*config.PopulatedAction, *routing.Decision, bool) {
+	decision, ok := c.resolveStageRoute(ctx, stage, loop, vars)
+	if !ok {
+		return nil, nil, false
+	}
 	// Step 4: Get populated orchestrator action for current status.
 	action, err := c.actionSvc.GetStatusActionPopulated(ctx, stage.status, vars)
 	if err != nil {
 		stage.fail(ctx, "action_lookup", fmt.Sprintf("failed to get action for status %s: %v", stage.status, err))
-		return nil, false
+		return nil, nil, false
 	}
 	// Step 5: No action configured for this status — stop with no_action.
 	if action == nil {
 		finishRun(stage.result, stage.status, "no_action", stage.startTime)
-		return nil, false
+		return nil, nil, false
+	}
+	if decision != nil && c.router != nil {
+		c.router.Apply(action, *decision)
 	}
 	if stage.opts.Progress != nil {
-		stage.opts.Progress(RunProgress{
+		p := RunProgress{
 			Iteration: iteration,
 			EntityKey: stage.key,
 			Status:    stage.status,
@@ -257,13 +274,19 @@ func (c *RunController) stageAction(ctx context.Context, stage stageRun, vars ma
 			Action:    action.Action,
 			AgentType: action.AgentType,
 			Provider:  action.Provider,
-		})
+		}
+		if decision != nil {
+			p.Route = decision.Chosen.String()
+			p.ModelClass = decision.Class
+			p.RouteSource = string(decision.Source)
+		}
+		stage.opts.Progress(p)
 	}
-	return action, true
+	return action, decision, true
 }
 
 // handleAction is step 6: it routes by action type.
-func (c *RunController) handleAction(ctx context.Context, stage stageRun, loop *runLoop, action *config.PopulatedAction, vars map[string]string) stageOutcome {
+func (c *RunController) handleAction(ctx context.Context, stage stageRun, loop *runLoop, action *config.PopulatedAction, decision *routing.Decision, vars map[string]string) stageOutcome {
 	key, status, opts, result := stage.key, stage.status, stage.opts, stage.result
 	switch action.Action {
 	case config.ActionPause, config.ActionWaitForTriage:
@@ -283,7 +306,7 @@ func (c *RunController) handleAction(ctx context.Context, stage stageRun, loop *
 		return c.handleAdvanceStatus(ctx, key, status, loop.nextInfo, action, opts, result, stage.stageStart, stage.startTime)
 
 	case config.ActionSpawnAgent, config.ActionCheckOrResume:
-		return c.handleSpawnAgent(ctx, key, status, loop.nextInfo, action, vars, opts, result, stage.stageStart, stage.startTime, loop.iteration, &loop.transcriptDisabled)
+		return c.handleSpawnAgent(ctx, key, status, loop.nextInfo, action, decision, vars, opts, result, stage.stageStart, stage.startTime, loop.iteration, &loop.transcriptDisabled)
 
 	case config.ActionCascade:
 		return c.handleCascade(ctx, key, status, loop.nextInfo, action, opts, result, stage.stageStart, stage.startTime)

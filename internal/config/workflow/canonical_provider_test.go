@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,13 +37,13 @@ func TestCanonicalWorkflows_SpawnAndResumeActionsSetProvider(t *testing.T) {
 	}
 
 	slots := map[string]any{
-		"epic":     mlw.Epic,
-		"feature":  mlw.Feature,
-		"task":     mlw.Task,
-		"bug":      mlw.Bug,
-		"change":   mlw.Change,
-		"sprint":   mlw.Sprint,
-		"techDebt": mlw.TechDebt,
+		"epic":      mlw.Epic,
+		"feature":   mlw.Feature,
+		"task":      mlw.Task,
+		"bug":       mlw.Bug,
+		"change":    mlw.Change,
+		"sprint":    mlw.Sprint,
+		"tech_debt": mlw.TechDebt,
 	}
 
 	loaded := 0
@@ -71,17 +72,28 @@ func assertDispatchActionsSetProvider(t *testing.T, slot string, wf *WorkflowCon
 		if oa == nil || (oa.Action != "spawn_agent" && oa.Action != "check_or_resume") {
 			continue
 		}
-		if strings.TrimSpace(oa.Provider) == "" {
-			t.Errorf("canonical %s workflow: status %q action %q has empty provider — set provider (anthropic/openai/...) so `shark next` populates .provider",
-				slot, status, oa.Action)
+		dec, err := routing.Resolve(routing.Input{
+			EntityType:   slot,
+			Step:         status,
+			StepClass:    oa.Class,
+			StepProvider: oa.Provider,
+			StepModel:    oa.Model,
+			Effort:       oa.Effort,
+		})
+		if err != nil {
+			t.Errorf("canonical %s workflow: status %q action %q failed route resolution: %v", slot, status, oa.Action, err)
+			continue
+		}
+		if strings.TrimSpace(routing.ProviderForLauncher(dec.Chosen.Launcher)) == "" || dec.Chosen.Model == "" {
+			t.Errorf("canonical %s workflow: status %q action %q resolved empty provider/model (%q) — set class or provider/model",
+				slot, status, oa.Action, dec.Chosen.String())
 		}
 	}
 }
 
 // TestCanonicalVerificationStepsUseClaude keeps the independent review gates on
-// the Claude CLI. Per CC-056, all shipped review/verification gates updated here
-// are pinned to Sonnet at high effort so reviewers cannot silently fall back to
-// an unpinned CLI default.
+// the Claude CLI. Per CC-056 and R-2026-12-28-03, all 6 shipped review gates
+// resolve via class: balanced to anthropic/sonnet at high effort.
 func TestCanonicalVerificationStepsUseClaude(t *testing.T) {
 	mlw, err := LoadMultiLevelWorkflowFromYAMLDir(canonicalWorkflowDir(t), "")
 	require.NoError(t, err, "failed to load canonical workflows")
@@ -101,9 +113,19 @@ func TestCanonicalVerificationStepsUseClaude(t *testing.T) {
 	for _, gate := range gates {
 		t.Run(gate.workflow+"/"+gate.step, func(t *testing.T) {
 			step := canonicalStep(t, gate.config, gate.step)
+			dec, err := routing.Resolve(routing.Input{
+				EntityType:   gate.workflow,
+				Step:         gate.step,
+				StepClass:    step.Class,
+				StepProvider: step.Provider,
+				StepModel:    step.Model,
+				Effort:       step.Effort,
+			})
+			require.NoError(t, err)
 			assert.Equal(t, action.ActionSpawnAgent, step.Action)
-			assert.Equal(t, "anthropic", step.Provider)
-			assert.Equal(t, "sonnet", step.Model, "CC-056 pins review steps to sonnet")
+			assert.Equal(t, "balanced", step.Class, "CC-056 review steps use balanced class")
+			assert.Equal(t, "anthropic", routing.ProviderForLauncher(dec.Chosen.Launcher))
+			assert.Equal(t, "sonnet", dec.Chosen.Model, "CC-056 pins review steps to sonnet")
 			assert.Equal(t, "high", step.Effort, "CC-056 pins review steps to high effort")
 		})
 	}

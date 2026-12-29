@@ -98,12 +98,28 @@ func LoadMultiLevelWorkflowFromYAMLDir(workflowDir, overridesDir string) (*Multi
 		}
 		assignSlot(mlw, entry.Slot, cfg)
 		mlw.Sources[entry.Slot] = loadedFrom
+		loadErrs = append(loadErrs, validateLoadedEntityYAML(loadedFrom, cfg)...)
+	}
+
+	if err := mlw.ValidateIndependentOf(); err != nil {
+		loadErrs = append(loadErrs, err)
 	}
 
 	if len(loadErrs) > 0 {
 		return mlw, errors.Join(loadErrs...)
 	}
 	return mlw, nil
+}
+
+func validateLoadedEntityYAML(loadedFrom string, cfg *WorkflowConfig) []error {
+	var errs []error
+	if err := validateStepClasses(cfg); err != nil {
+		errs = append(errs, fmt.Errorf("invalid workflow YAML %s: %w", loadedFrom, err))
+	}
+	if err := validateStepIndependentOf(cfg); err != nil {
+		errs = append(errs, fmt.Errorf("invalid workflow YAML %s: %w", loadedFrom, err))
+	}
+	return errs
 }
 
 func loadSingleEntityWorkflowYAML(workflowDir, overridesDir string, entry sharkdata.EntityWorkflowFile) (*WorkflowConfig, string, error) {

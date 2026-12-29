@@ -61,13 +61,20 @@ type TaskKeyResolver interface {
 	GetByKey(ctx context.Context, key string) (*models.Task, error)
 }
 
+// StepRunSessionCloser closes open claim-recorded step_runs rows when a
+// session-scoped claim lease is released (REQ-F-018).
+type StepRunSessionCloser interface {
+	FinishSession(ctx context.Context, entityType, entityKey, sessionID, outcome string) (int64, error)
+}
+
 // ClaimService orchestrates the claim/session lease (E35-F03). Status is a pure
 // phase; the claim is the in-flight lease. The service owns lease policy (TTL
 // backstop, reclaim-before-claim, force-steal) on top of the repository.
 type ClaimService struct {
 	repo         ClaimRepository
 	ttl          time.Duration
-	sessions     WorkSessionLog // optional; nil degrades gracefully
+	sessions     WorkSessionLog       // optional; nil degrades gracefully
+	stepRuns     StepRunSessionCloser // optional; nil degrades gracefully
 	taskResolver TaskKeyResolver
 }
 
@@ -76,6 +83,13 @@ type ClaimService struct {
 // broken journal can never wedge the lease machinery.
 func (s *ClaimService) SetSessionLog(log WorkSessionLog) {
 	s.sessions = log
+}
+
+// SetStepRunCloser attaches the optional step_runs session closer invoked on
+// session-scoped release (REQ-F-018). Failures are logged and never fail the
+// lease release.
+func (s *ClaimService) SetStepRunCloser(closer StepRunSessionCloser) {
+	s.stepRuns = closer
 }
 
 // SetTaskResolver attaches the optional task-key resolver used to backfill
@@ -96,6 +110,13 @@ func (s *ClaimService) TTL() time.Duration { return s.ttl }
 
 func normalizeClaimKey(entityKey string) string {
 	return strings.ToUpper(strings.TrimSpace(entityKey))
+}
+
+// CanonicalizeKey resolves an entity key alias (e.g. short task key, slugged
+// key, or shorthand feature key) to the canonical database key via the claim
+// repository when supported, falling back to uppercase trimming otherwise.
+func (s *ClaimService) CanonicalizeKey(ctx context.Context, entityType, entityKey string) (string, error) {
+	return s.canonicalizeKey(ctx, entityType, entityKey)
 }
 
 func (s *ClaimService) canonicalizeKey(ctx context.Context, entityType, entityKey string) (string, error) {
@@ -269,8 +290,35 @@ func (s *ClaimService) Release(ctx context.Context, entityType, entityKey, sessi
 			outcome = "released"
 		}
 		s.closeSessions(ctx, entityType, entityKey, outcome)
+		s.closeStepRuns(ctx, entityType, entityKey, sessionID, outcome)
 	}
 	return released, err
+}
+
+// ReleaseCompensating releases a just-acquired session-scoped claim on a
+// bounded non-canceled context derived from ctx so a post-claim failure
+// (including context cancellation) does not strand the lease.
+func (s *ClaimService) ReleaseCompensating(ctx context.Context, entityType, entityKey, sessionID, outcome string) (bool, error) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return s.Release(cleanupCtx, entityType, entityKey, sessionID, outcome, false)
+}
+
+// closeStepRuns closes open claim-recorded step_runs rows for the released
+// entity and session. Best-effort: errors are logged, never propagated.
+func (s *ClaimService) closeStepRuns(ctx context.Context, entityType, entityKey, sessionID, outcome string) {
+	if s.stepRuns == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if _, err := s.stepRuns.FinishSession(ctx, entityType, entityKey, sessionID, outcome); err != nil {
+		slog.Warn("failed to close step_runs for session",
+			"entity_type", entityType,
+			"entity_key", entityKey,
+			"session_id", sessionID,
+			"outcome", outcome,
+			"error", err,
+		)
+	}
 }
 
 // openSession journals the start of a work session for a fresh claim. Any

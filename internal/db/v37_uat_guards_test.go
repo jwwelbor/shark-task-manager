@@ -55,12 +55,12 @@ func checkFTSRepairRoundTrip(t *testing.T, sqlDB *sql.DB, fast bool, version int
 }
 
 func TestUATGuard_F1_FTSRepairRebuildsSearchIndex(t *testing.T) {
-	for _, ver := range []int{36, 37} {
+	for _, ver := range []int{36, CurrentSchemaVersion} {
 		for _, fast := range []bool{true, false} {
 			if fast && ver == CurrentSchemaVersion {
 				continue // ApplySchemaIfNeeded does not repair a current database
 			}
-			name := "v37"
+			name := "current"
 			if ver == 36 {
 				name = "v36"
 			}

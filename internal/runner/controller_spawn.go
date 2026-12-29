@@ -9,6 +9,7 @@ import (
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
 
@@ -16,6 +17,7 @@ import (
 type spawnStage struct {
 	stageRun
 	action             *config.PopulatedAction
+	decision           *routing.Decision
 	stageN             int
 	transcriptDisabled *bool
 }
@@ -33,52 +35,68 @@ type spawnStage struct {
 func (c *RunController) handleSpawnAgent(
 	ctx context.Context, key, currentStatus string,
 	nextInfo *services.NextStatusInfo,
-	action *config.PopulatedAction, vars map[string]string, opts RunOptions,
+	action *config.PopulatedAction, decision *routing.Decision, vars map[string]string, opts RunOptions,
 	result *RunResult, stageStart, startTime time.Time,
 	stageN int, transcriptDisabled *bool,
 ) stageOutcome {
-	// stepInfo pins the dispatched step's own NextStatusInfo (currentStatus's
-	// result_contract/outcome_roles/outcomes) before the POST-dispatch read.
-	// The gate_result_v1 branch resolves its contract and role map from this
-	// pinned snapshot, not the later read, so a step can never be validated
-	// against a different step's configuration even if the entity's status
-	// already moved by the time the post-dispatch read runs (e.g. an
-	// out-of-band transition mid-dispatch).
 	stepInfo := nextInfo
 	stage := spawnStage{
 		stageRun: stageRun{key: key, status: currentStatus, opts: opts, result: result, stageStart: stageStart, startTime: startTime},
-		action:   action, stageN: stageN, transcriptDisabled: transcriptDisabled,
+		action:   action, decision: decision, stageN: stageN, transcriptDisabled: transcriptDisabled,
 	}
 
 	if opts.dispatchBudget.exhausted() {
 		return finishRun(result, currentStatus, "completed", startTime)
 	}
 
-	dispatcher, input, ok := c.prepareDispatch(ctx, stage, stepInfo, vars)
+	run, rowID, earlyOut, ok := c.executeSpawnDispatch(ctx, &stage, stepInfo, nextInfo, vars)
 	if !ok {
-		return stageOutcome{done: true}
-	}
-	if opts.DryRun {
-		opts.dispatchBudget.record()
-		return c.dryRunAction(ctx, stage.stageRun, nextInfo, action, "post_dispatch")
-	}
-	run, ok := c.dispatchAgent(ctx, stage, dispatcher, input)
-	if !ok {
-		return stageOutcome{done: true}
+		return earlyOut
 	}
 	if !c.admitDispatchResult(ctx, stage, run.result) {
 		return stageOutcome{done: true}
 	}
 	run.result.Started = run.started
 
-	// A Question responder has one additional parent-owned success step, kept
-	// out of this function: see handleQuestionResponseHandoff.
-	if opts.EntityType == string(models.EntityTypeQuestion) {
-		return c.handleQuestionResponseHandoff(ctx, key, currentStatus, action, vars, opts, result, startTime, run.result)
-	}
+	out := c.completeSpawnStage(ctx, stage, stepInfo, vars, run)
+	c.finishAdmittedStepRun(ctx, stage, rowID, run.result, out)
+	return out
+}
 
-	result.StagesCompleted++
-	postInfo, err := c.transitioner.GetNextStatus(ctx, key)
+func (c *RunController) executeSpawnDispatch(
+	ctx context.Context,
+	stage *spawnStage,
+	stepInfo, nextInfo *services.NextStatusInfo,
+	vars map[string]string,
+) (dispatched, int64, stageOutcome, bool) {
+	if c.router != nil && stage.decision != nil && !stage.opts.DryRun {
+		run, rowID, ok := c.dispatchRoutedStage(ctx, stage, stepInfo, vars)
+		return run, rowID, stageOutcome{done: true}, ok
+	}
+	dispatcher, input, ok := c.prepareDispatch(ctx, *stage, stepInfo, vars)
+	if !ok {
+		return dispatched{}, 0, stageOutcome{done: true}, false
+	}
+	if stage.opts.DryRun {
+		stage.opts.dispatchBudget.record()
+		return dispatched{}, 0, c.dryRunAction(ctx, stage.stageRun, nextInfo, stage.action, "post_dispatch"), false
+	}
+	run, ok := c.dispatchAgent(ctx, *stage, dispatcher, input)
+	return run, 0, stageOutcome{done: true}, ok
+}
+
+func (c *RunController) completeSpawnStage(
+	ctx context.Context,
+	stage spawnStage,
+	stepInfo *services.NextStatusInfo,
+	vars map[string]string,
+	run dispatched,
+) stageOutcome {
+	if stage.opts.EntityType == string(models.EntityTypeQuestion) {
+		return c.handleQuestionResponseHandoff(ctx, stage.key, stage.status, stage.action, vars, stage.opts, stage.result, stage.startTime, run.result)
+	}
+	stage.result.StagesCompleted++
+	postInfo, err := c.transitioner.GetNextStatus(ctx, stage.key)
 	if err != nil {
 		return stage.fail(ctx, "post_dispatch", err.Error())
 	}
@@ -109,14 +127,18 @@ func (c *RunController) handleTransitionlessDispatch(ctx context.Context, stage 
 			ExitCode: dispatchResult.ExitCode, Command: dispatchResult.Command,
 			RunID: stage.opts.RunID, TranscriptPath: transcriptPath,
 		})
-		return stageOutcome{done: true}
+		return stageOutcome{done: true, failurePhase: "gate_ingest", failureClass: routing.FailureUnrecognized}
 	}
 	return c.completeWithoutTransition(ctx, stage, dispatchResult, postInfo)
 }
 
 // prepareDispatch selects the dispatcher and builds its input.
 func (c *RunController) prepareDispatch(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, vars map[string]string) (AgentDispatcher, DispatchInput, bool) {
-	dispatcher, err := c.selectDispatcher(stage.action.Provider)
+	selector := stage.action.Provider
+	if stage.decision != nil && !stage.decision.Chosen.IsZero() {
+		selector = stage.decision.Chosen.Launcher
+	}
+	dispatcher, err := c.selectDispatcher(selector)
 	if err != nil {
 		stage.fail(ctx, "dispatcher_selection", err.Error())
 		return nil, DispatchInput{}, false

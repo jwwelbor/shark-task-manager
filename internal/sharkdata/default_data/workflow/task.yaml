@@ -46,8 +46,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: developer
-    provider: anthropic
-    model: sonnet
+    class: balanced
     effort: high
     skills: [implementation, test-driven-development]
     prompt: task/development.md

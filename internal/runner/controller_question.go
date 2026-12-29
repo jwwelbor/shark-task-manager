@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
+
+var errInvalidQuestionHandoff = errors.New("invalid Question response handoff")
 
 // handleQuestionResponseHandoff is handleSpawnAgent's Question-specific
 // success continuation, kept separate to keep handleSpawnAgent's own length
@@ -29,7 +32,11 @@ func (c *RunController) handleQuestionResponseHandoff(
 	refreshed, err := c.persistQuestionResponse(ctx, key, vars, opts, dispatchResult.Reply())
 	if err != nil {
 		stage := stageRun{key: key, status: currentStatus, opts: opts, result: result, startTime: startTime}
-		return stage.fail(ctx, "question_response_handoff", err.Error())
+		out := stage.fail(ctx, "question_response_handoff", err.Error())
+		if errors.Is(err, errInvalidQuestionHandoff) {
+			out.failureClass = routing.FailureInvalidOutput
+		}
+		return out
 	}
 	result.StagesCompleted++
 	emitStageComplete(ctx, opts.Observability, stageCompleteParams{
@@ -53,7 +60,7 @@ func (c *RunController) persistQuestionResponse(ctx context.Context, key string,
 	}
 	response, err := parseQuestionResponseHandoff(stdout)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errInvalidQuestionHandoff, err)
 	}
 	responder := strings.TrimSpace(vars["current_responder"])
 	if responder == "" || opts.SessionID == "" {

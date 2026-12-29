@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+
+	"github.com/jwwelbor/shark-task-manager/internal/modelclass"
 )
 
 // stripFrontmatter removes a leading YAML frontmatter block from prompt content
@@ -55,13 +57,18 @@ func orchestratorFuncs() template.FuncMap {
 		"isSimple":   func(tier string) bool { return tier == "SIMPLE" },
 		"isStandard": func(tier string) bool { return tier == "STANDARD" },
 		"isComplex":  func(tier string) bool { return tier == "COMPLEX" },
-		// Harness predicate helpers (E34-F01, spec.md §3.2/REQ-F-004).
-		"isHarness": func(want, got string) bool { return strings.EqualFold(want, got) },
-		"isClaude":  func(got string) bool { return strings.EqualFold(got, "claude") },
-		"isCodex":   func(got string) bool { return strings.EqualFold(got, "codex") },
-		"dict":      templateDict,
-		"list":      func(items ...interface{}) []interface{} { return items },
-		"default":   templateDefault,
+		// Harness predicate helpers (E34-F01, spec.md §3.2/REQ-F-004) and
+		// model-class / agy launcher helpers (E07-F46 REQ-F-011, E07-F47 seam).
+		"isHarness":  func(want, got string) bool { return strings.EqualFold(want, got) },
+		"isClaude":   func(got string) bool { return strings.EqualFold(got, "claude") },
+		"isCodex":    func(got string) bool { return strings.EqualFold(got, "codex") },
+		"isAgy":      func(got string) bool { return strings.EqualFold(got, "agy") },
+		"isDeep":     func(got string) bool { return strings.EqualFold(got, modelclass.Deep) },
+		"isBalanced": func(got string) bool { return strings.EqualFold(got, modelclass.Balanced) },
+		"isFast":     func(got string) bool { return strings.EqualFold(got, modelclass.Fast) },
+		"dict":       templateDict,
+		"list":       func(items ...interface{}) []interface{} { return items },
+		"default":    templateDefault,
 	}
 }
 

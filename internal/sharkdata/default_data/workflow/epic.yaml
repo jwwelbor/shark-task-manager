@@ -26,8 +26,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: researcher
-    provider: anthropic
-    model: haiku
+    class: fast
     effort: low
     skills: [assessment, research]
     prompt: epic/assessment.md
@@ -79,8 +78,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: product-manager
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [specification-writing]
     prompt: epic/decomposition.md
     outcomes:
@@ -99,8 +97,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: architect
-    provider: anthropic
-    model: opus
+    class: deep
     effort: high
     skills: [architecture, quality]
     prompt: epic/design.md
@@ -138,9 +135,9 @@ steps:
     rework_limit: 3
     action: spawn_agent
     agent: uat-agent
-    provider: anthropic
-    model: sonnet
+    class: balanced
     effort: high
+    independent_of: [epic.decomposition]
     skills: [quality, specification-writing]
     prompt: epic/feature_review.md
     result_contract: gate_result_v1
@@ -163,9 +160,9 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: uat-agent
-    provider: anthropic
-    model: sonnet
+    class: balanced
     effort: high
+    independent_of: [task.development]
     skills: [quality, specification-writing]
     prompt: epic/integration_review.md
     result_contract: gate_result_v1
@@ -199,8 +196,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: business-analyst
-    provider: anthropic
-    model: opus
+    class: deep
     effort: high
     skills: [specification-writing]
     prompt: epic/refinement.md
@@ -219,8 +215,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: researcher
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [research]
     prompt: epic/research.md
     outcomes:

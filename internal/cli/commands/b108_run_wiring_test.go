@@ -15,11 +15,13 @@ import (
 
 func TestB108R13_01ProductionDispatcherMap(t *testing.T) {
 	dispatchers := defaultDispatchers()
-	require.Len(t, dispatchers, 4)
+	require.Len(t, dispatchers, 6)
 	require.IsType(t, &runner.ClaudeDispatcher{}, dispatchers[""])
 	require.Same(t, dispatchers[""], dispatchers["anthropic"])
+	require.Same(t, dispatchers[""], dispatchers["claude"])
 	require.IsType(t, &runner.CodexDispatcher{}, dispatchers["codex"])
 	require.Same(t, dispatchers["codex"], dispatchers["openai"])
+	require.IsType(t, &runner.AgyDispatcher{}, dispatchers["agy"])
 	require.NotContains(t, dispatchers, "unknown-provider")
 }
 

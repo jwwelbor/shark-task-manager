@@ -1,6 +1,12 @@
 package workflow
 
-import "github.com/jwwelbor/shark-task-manager/internal/entitytype"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jwwelbor/shark-task-manager/internal/entitytype"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
+)
 
 // KnownLevels lists every entity workflow level shark supports, in the canonical
 // display order used by `shark admin workflow list/validate` and any other
@@ -170,4 +176,88 @@ func defaultForType(entityType string) *WorkflowConfig {
 	default:
 		return DefaultWorkflow()
 	}
+}
+
+// validateStepIndependentOf checks REQ-F-022 syntax and entity-level validity
+// for every step's independent_of references within a single workflow.
+func validateStepIndependentOf(wf *WorkflowConfig) error {
+	if wf == nil || len(wf.Steps) == 0 {
+		return nil
+	}
+	for _, name := range sortedStepNames(wf) {
+		st := wf.Steps[name]
+		if st == nil || len(st.IndependentOf) == 0 {
+			continue
+		}
+		for _, ref := range st.IndependentOf {
+			if _, err := routing.NormalizeStepKey(ref); err != nil {
+				return &WorkflowValidationError{
+					Message: fmt.Sprintf("step %q has invalid independent_of target %q: %v", name, ref, err),
+					Fix:     fmt.Sprintf("use <entity>.<step> with a valid entity level on step %q", name),
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateIndependentOf checks REQ-F-022 across all loaded entity workflows:
+// every independent_of reference must have valid <entity>.<step> syntax and
+// name an existing step in the target entity workflow.
+func (m *MultiLevelWorkflow) ValidateIndependentOf() error {
+	if m == nil {
+		return nil
+	}
+	for _, level := range KnownLevels {
+		wf := m.GetByType(level)
+		if wf == nil || !wf.HasSteps() {
+			continue
+		}
+		if err := m.validateWorkflowIndependentOf(level, wf); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *MultiLevelWorkflow) validateWorkflowIndependentOf(level string, wf *WorkflowConfig) error {
+	for _, name := range sortedStepNames(wf) {
+		st := wf.Steps[name]
+		if st == nil || len(st.IndependentOf) == 0 {
+			continue
+		}
+		for _, ref := range st.IndependentOf {
+			normalized, err := routing.NormalizeStepKey(ref)
+			if err != nil {
+				return &WorkflowValidationError{
+					Message: fmt.Sprintf("%s step %q has invalid independent_of target %q: %v", level, name, ref, err),
+					Fix:     fmt.Sprintf("use <entity>.<step> with a valid entity level on %s.%s", level, name),
+				}
+			}
+			targetLevel, targetStep, _ := strings.Cut(normalized, ".")
+			targetWF := m.GetWorkflowForLevel(targetLevel)
+			if !workflowHasStep(targetWF, targetStep) {
+				return &WorkflowValidationError{
+					Message: fmt.Sprintf("%s step %q independent_of target %q does not exist in %s workflow", level, name, ref, targetLevel),
+					Fix:     fmt.Sprintf("reference an existing step in %s workflow or remove %q from %s.%s independent_of", targetLevel, ref, level, name),
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func workflowHasStep(wf *WorkflowConfig, step string) bool {
+	if wf == nil {
+		return false
+	}
+	if wf.HasSteps() {
+		_, ok := wf.Steps[step]
+		return ok
+	}
+	if _, ok := wf.StatusMetadata[step]; ok {
+		return true
+	}
+	_, ok := wf.StatusFlow[step]
+	return ok
 }

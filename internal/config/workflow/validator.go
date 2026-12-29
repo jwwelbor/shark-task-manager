@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
+	"github.com/jwwelbor/shark-task-manager/internal/modelclass"
 )
 
 // WorkflowValidationError represents a workflow configuration validation error
@@ -117,10 +118,47 @@ func validateRouteBased(workflow *WorkflowConfig, level string) error {
 			Fix:     "set result_contract to legacy or gate_result_v1, and for gate_result_v1 declare outcome_roles with exactly one supported role per configured outcome",
 		}
 	}
+	// REQ-F-004: step class validity and mutual exclusion with provider/model.
+	if err := validateStepClasses(workflow); err != nil {
+		return err
+	}
+	// REQ-F-022: independent_of reference syntax and entity-level validation.
+	if err := validateStepIndependentOf(workflow); err != nil {
+		return err
+	}
+
 	if err := validateBugRouteForLevel(workflow, level); err != nil {
 		return err
 	}
 	return validateRouteDesignations(workflow, level)
+}
+
+// validateStepClasses enforces REQ-F-004 on every route-based step: class,
+// when set, must be a valid modelclass value and cannot be combined with
+// provider or model.
+func validateStepClasses(workflow *WorkflowConfig) error {
+	if workflow == nil || len(workflow.Steps) == 0 {
+		return nil
+	}
+	for _, name := range sortedStepNames(workflow) {
+		st := workflow.Steps[name]
+		if st == nil || st.Class == "" {
+			continue
+		}
+		if !modelclass.IsValid(st.Class) {
+			return &WorkflowValidationError{
+				Message: fmt.Sprintf("step %q has unknown class %q (must be one of: %s)", name, st.Class, strings.Join(modelclass.All(), ", ")),
+				Fix:     fmt.Sprintf("set class on step %q to one of: %s", name, strings.Join(modelclass.All(), ", ")),
+			}
+		}
+		if strings.TrimSpace(st.Provider) != "" || strings.TrimSpace(st.Model) != "" {
+			return &WorkflowValidationError{
+				Message: fmt.Sprintf("step %q cannot set class %q together with provider or model", name, st.Class),
+				Fix:     fmt.Sprintf("remove provider/model or remove class on step %q", name),
+			}
+		}
+	}
+	return nil
 }
 
 // validateRouteDesignations checks that aliases, primary designations,

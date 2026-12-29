@@ -69,7 +69,10 @@ func TestB106_A4_GateControllerDecodedReply(t *testing.T) {
 }
 
 func TestB106_O2_KickbackPreflightErrorIsBounded(t *testing.T) {
-	err := errors.New(`gatepersist: kickback entity_key "private-entity-marker" has target_status "private-status-marker"`)
+	err := fmt.Errorf("preflight: %w", &gatepersist.KickbackValidationError{
+		EntityKey:    "private-entity-marker",
+		TargetStatus: "private-status-marker",
+	})
 	got := safeGateDispatchError(err)
 	require.Equal(t, "invalid GateResult v1 kickback directive", got)
 	require.NotContains(t, got, "private-entity-marker")
@@ -110,34 +113,39 @@ func TestB106_O8_TransitionlessRefreshRejectsStructuredGateBeforeCompletion(t *t
 	for name, workerReply := range workers {
 		for _, capture := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/capture-%t", name, capture), func(t *testing.T) {
-				ctrl, transitioner, notes, lease, rawProviderOutput := b106O8GateController(t, b099Key, workerReply)
-				buf := captureSlog(t)
-				root := t.TempDir()
-				runID := "b106-o8-" + name
-				obs := obsWithTranscripts(0, capture)
-				result, err := ctrl.Run(context.Background(), b099Key, RunOptions{
-					EntityType: "task", RunID: runID, SessionID: "session-o8",
-					ProjectRoot: root, Observability: obs,
-				})
-				require.NoError(t, err)
-				events := parseEvents(t, buf)
-				failures := eventsByMsg(events, "run.stage.error")
-				requireB106O8Rejected(t, result, transitioner, notes, lease, events, buf.String())
-
-				transcriptPath := filepath.Join(root, relPathFor(runID, b099Key, 1, "todo", "anthropic"))
-				transcript, readErr := os.ReadFile(transcriptPath)
-				if !capture {
-					require.True(t, os.IsNotExist(readErr))
-					require.NotContains(t, failures[0], "transcript_path")
-					return
-				}
-				require.NoError(t, readErr)
-				require.Equal(t, relPathFor(runID, b099Key, 1, "todo", "anthropic"), failures[0]["transcript_path"])
-				require.Contains(t, string(transcript), "private-worker-marker")
-				require.True(t, strings.HasSuffix(string(transcript), "---STDOUT---\n"+rawProviderOutput+"\n---STDERR---\n"))
+				runB106O8Case(t, name, workerReply, capture)
 			})
 		}
 	}
+}
+
+func runB106O8Case(t *testing.T, name, workerReply string, capture bool) {
+	t.Helper()
+	ctrl, transitioner, notes, lease, rawProviderOutput := b106O8GateController(t, b099Key, workerReply)
+	buf := captureSlog(t)
+	root := t.TempDir()
+	runID := "b106-o8-" + name
+	obs := obsWithTranscripts(0, capture)
+	result, err := ctrl.Run(context.Background(), b099Key, RunOptions{
+		EntityType: "task", RunID: runID, SessionID: "session-o8",
+		ProjectRoot: root, Observability: obs,
+	})
+	require.NoError(t, err)
+	events := parseEvents(t, buf)
+	failures := eventsByMsg(events, "run.stage.error")
+	requireB106O8Rejected(t, result, transitioner, notes, lease, events, buf.String())
+
+	transcriptPath := filepath.Join(root, relPathFor(runID, b099Key, 1, "todo", "anthropic"))
+	transcript, readErr := os.ReadFile(transcriptPath)
+	if !capture {
+		require.True(t, os.IsNotExist(readErr))
+		require.NotContains(t, failures[0], "transcript_path")
+		return
+	}
+	require.NoError(t, readErr)
+	require.Equal(t, relPathFor(runID, b099Key, 1, "todo", "anthropic"), failures[0]["transcript_path"])
+	require.Contains(t, string(transcript), "private-worker-marker")
+	require.True(t, strings.HasSuffix(string(transcript), "---STDOUT---\n"+rawProviderOutput+"\n---STDERR---\n"))
 }
 
 func requireB106O8Rejected(t *testing.T, result *RunResult, transitioner *e2eGateTransitioner, notes *fakeNoteWriter, lease *fakeLeaseReleaser, events []map[string]any, output string) {
@@ -279,46 +287,53 @@ func TestB106_A2_InvalidProviderGateNeverWrites(t *testing.T) {
 	b106InvalidGate(t, "sensitive reply", true)
 }
 
+type b106UnconfiguredOutcomeCase struct {
+	name     string
+	roles    map[string]gateresult.OutcomeRole
+	outcomes map[string]string
+}
+
 func TestB106_O2_UnconfiguredGateOutcomesDoNotLeak(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		roles    map[string]gateresult.OutcomeRole
-		outcomes map[string]string
-	}{
+	for _, tc := range []b106UnconfiguredOutcomeCase{
 		{name: "unconfigured role", roles: map[string]gateresult.OutcomeRole{}, outcomes: map[string]string{"pass": "in_review"}},
 		{name: "missing target", roles: map[string]gateresult.OutcomeRole{"private-worker-marker": gateresult.RoleSuccess}, outcomes: map[string]string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			key := "E01-F01-001"
-			shared := &e2eGateTransitioner{status: map[string]string{key: "todo"}, resultContract: "gate_result_v1", outcomeRoles: tc.roles, outcomes: tc.outcomes}
-			notes := &fakeNoteWriter{}
-			lease := &fakeLeaseReleaser{}
-			coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{},
-				fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}}, shared, shared, lease, shared)
-			worker := `{"kind":"final","recommended_outcome":"private-worker-marker","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`
-			encoded, err := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": worker})
-			require.NoError(t, err)
-			actions := &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
-				return &config.PopulatedAction{Action: config.ActionSpawnAgent, Provider: "anthropic"}, nil
-			}}
-			ctrl, err := NewRunController(RunControllerDeps{Transitioner: shared, ActionSvc: actions, WorkflowSvc: defaultWorkflowSvc(),
-				GateIngest: &GateIngestDeps{Coordinator: coordinator}, Dispatchers: map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{
-					cmdFactory: helperCommand(t, "stdout", string(encoded)), lookPathFunc: successLookPath,
-				}},
-			})
-			require.NoError(t, err)
-			result, err := ctrl.Run(context.Background(), key, RunOptions{ProjectRoot: t.TempDir(), RunID: "b106-o2-safe", SessionID: "session", EntityType: "task"})
-			require.NoError(t, err)
-			require.Equal(t, "failed", result.Outcome)
-			require.Equal(t, "invalid GateResult v1 recommended outcome", result.Error)
-			require.NotContains(t, result.Error, "private-worker-marker")
-			require.Len(t, result.Stages, 1)
-			require.Empty(t, result.Stages[0].OutputSummary)
-			require.Empty(t, notes.notes)
-			require.Equal(t, "todo", shared.status[key])
-			require.False(t, lease.released)
+			runB106O2UnconfiguredOutcomeCase(t, tc)
 		})
 	}
+}
+
+func runB106O2UnconfiguredOutcomeCase(t *testing.T, tc b106UnconfiguredOutcomeCase) {
+	t.Helper()
+	key := "E01-F01-001"
+	shared := &e2eGateTransitioner{status: map[string]string{key: "todo"}, resultContract: "gate_result_v1", outcomeRoles: tc.roles, outcomes: tc.outcomes}
+	notes := &fakeNoteWriter{}
+	lease := &fakeLeaseReleaser{}
+	coordinator := gatepersist.NewCoordinator(notes, notes, fakeHistoryReader{},
+		fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}}, shared, shared, lease, shared)
+	worker := `{"kind":"final","recommended_outcome":"private-worker-marker","evidence":[],"gate_result":{"schema_version":1,"summary":"ok"}}`
+	encoded, err := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": worker})
+	require.NoError(t, err)
+	actions := &MockActionService{GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
+		return &config.PopulatedAction{Action: config.ActionSpawnAgent, Provider: "anthropic"}, nil
+	}}
+	ctrl, err := NewRunController(RunControllerDeps{Transitioner: shared, ActionSvc: actions, WorkflowSvc: defaultWorkflowSvc(),
+		GateIngest: &GateIngestDeps{Coordinator: coordinator}, Dispatchers: map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{
+			cmdFactory: helperCommand(t, "stdout", string(encoded)), lookPathFunc: successLookPath,
+		}},
+	})
+	require.NoError(t, err)
+	result, err := ctrl.Run(context.Background(), key, RunOptions{ProjectRoot: t.TempDir(), RunID: "b106-o2-safe", SessionID: "session", EntityType: "task"})
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Outcome)
+	require.Equal(t, "invalid GateResult v1 recommended outcome", result.Error)
+	require.NotContains(t, result.Error, "private-worker-marker")
+	require.Len(t, result.Stages, 1)
+	require.Empty(t, result.Stages[0].OutputSummary)
+	require.Empty(t, notes.notes)
+	require.Equal(t, "todo", shared.status[key])
+	require.False(t, lease.released)
 }
 
 func TestB106_O2_CoordinatorWriteErrorsDoNotExposeWorkerIdentity(t *testing.T) {

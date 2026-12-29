@@ -211,7 +211,8 @@ func TestMigration_ApplySchemaIfNeeded_RestoresViewsWhenVersionBehind(t *testing
 	}
 	_, err = db.Exec(`DELETE FROM schema_version`)
 	require.NoError(t, err)
-	require.NoError(t, setSchemaVersion(db, CurrentSchemaVersion-1))
+	// Pre-v37 schema version triggers the v37 cutover migration which restores dropped display views.
+	require.NoError(t, setSchemaVersion(db, 36))
 
 	applied, err := ApplySchemaIfNeeded(db)
 	require.NoError(t, err)
@@ -265,6 +266,6 @@ func TestMigration_SchemaVersion(t *testing.T) {
 	require.NoError(t, err, "getSchemaVersion should succeed")
 	assert.GreaterOrEqual(t, version, 21,
 		"schema version should be at least 21 after migration (CurrentSchemaVersion = %d)", CurrentSchemaVersion)
-	assert.Equal(t, 37, CurrentSchemaVersion,
-		"CurrentSchemaVersion should be 37 (E43-F01 Schema v37 baseline, polymorphic triggers, change_cards FK rebuild, legacy drops, and 1-to-1 history reconciliation)")
+	assert.Equal(t, 38, CurrentSchemaVersion,
+		"CurrentSchemaVersion should be 38 (E07-F46 Schema v38 step_runs table, indexes, and 9 cascade delete triggers)")
 }

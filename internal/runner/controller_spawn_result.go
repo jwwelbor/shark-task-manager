@@ -6,10 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
+	"github.com/jwwelbor/shark-task-manager/internal/gatepersist"
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
@@ -180,7 +181,9 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 		if len(stage.result.Stages) > 0 {
 			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
 		}
-		return stage.fail(ctx, "gate_ingest", safeGateDispatchError(err))
+		out := stage.fail(ctx, "gate_ingest", safeGateDispatchError(err))
+		out.failureClass = classifyGateIngestFailure(err)
+		return out
 	}
 	if ingested.Status != nil && len(stage.result.Stages) > 0 {
 		stage.result.Stages[len(stage.result.Stages)-1].GateStatus = ingested.Status
@@ -207,17 +210,30 @@ func safeGateDispatchError(err error) string {
 	if errors.As(err, &resultErr) {
 		return fmt.Sprintf("invalid GateResult v1 payload (%s)", resultErr.Class)
 	}
-	if strings.Contains(err.Error(), "recommended_outcome") {
+	if errors.Is(err, errInvalidGateRecommendedOutcome) {
 		return "invalid GateResult v1 recommended outcome"
 	}
 	// Coordinator preflight errors can contain worker supplied kickback
 	// entity keys and target statuses. Keep those details available to the
 	// direct ingestion callers, but do not expose them through the runner's
 	// stage event, RunResult, CLI, or cascade error surfaces.
-	if strings.Contains(strings.ToLower(err.Error()), "kickback") {
+	if errors.Is(err, gatepersist.ErrInvalidKickbackDirective) {
 		return "invalid GateResult v1 kickback directive"
 	}
 	return "GateResult v1 ingestion failed"
+}
+
+func classifyGateIngestFailure(err error) routing.FailureClass {
+	var envelopeErr *workercontrol.ValidationError
+	var resultErr *gateresult.ValidationError
+	if errors.As(err, &envelopeErr) ||
+		errors.As(err, &resultErr) ||
+		errors.Is(err, errInvalidGateEnvelopeShape) ||
+		errors.Is(err, errInvalidGateRecommendedOutcome) ||
+		errors.Is(err, gatepersist.ErrInvalidKickbackDirective) {
+		return routing.FailureInvalidOutput
+	}
+	return routing.FailureUnrecognized
 }
 
 // applyLegacyResult routes a legacy text reply and transitions the entity.
@@ -344,7 +360,7 @@ func (c *RunController) failDecodedOutcome(ctx context.Context, stage spawnStage
 		EntityKey: stage.key, Status: stage.status, Phase: "outcome", Error: message,
 		ExitCode: dispatchResult.ExitCode, RunID: stage.opts.RunID, TranscriptPath: path,
 	})
-	return stageOutcome{done: true}
+	return stageOutcome{done: true, failurePhase: "outcome", failureClass: routing.FailureInvalidOutput}
 }
 
 func (c *RunController) needsResearchRoot(opts RunOptions, status string) bool {
@@ -367,7 +383,7 @@ func (c *RunController) failLegacyWithTranscript(ctx context.Context, stage spaw
 		EntityKey: stage.key, Status: stage.status, Phase: phase, Error: message,
 		RunID: stage.opts.RunID, TranscriptPath: relPath,
 	})
-	return stageOutcome{done: true}
+	return stageOutcome{done: true, failurePhase: phase}
 }
 
 // failOutcomeWithTranscript captures the admitted dispatch before reporting a routing error.
@@ -380,5 +396,5 @@ func (c *RunController) failOutcomeWithTranscript(ctx context.Context, stage spa
 		EntityKey: stage.key, Status: stage.status, Phase: "outcome", Error: err.Error(),
 		RunID: stage.opts.RunID, TranscriptPath: relPath,
 	})
-	return stageOutcome{done: true}
+	return stageOutcome{done: true, failurePhase: "outcome", failureClass: routing.FailureInvalidOutput}
 }

@@ -38,6 +38,7 @@ var baselineTableColumnSignatures = []tableColumnSig{
 	{"entity_tags", "0:id:0:1,1:entity_type:1:0,2:entity_id:1:0,3:tag_id:1:0,4:created_at:1:0"},
 	{"entity_claims", "0:id:0:1,1:entity_type:1:0,2:entity_key:1:0,3:claimed_by:1:0,4:session_id:1:0,5:claimed_at:1:0,6:last_heartbeat:1:0,7:progress:0:0,8:note:0:0,9:harness:0:0,10:harness_version:0:0,11:harness_model:0:0"},
 	{"work_sessions", "0:id:0:1,1:entity_type:1:0,2:entity_key:0:0,3:task_id:0:0,4:agent_id:0:0,5:session_id:0:0,6:started_at:1:0,7:ended_at:0:0,8:outcome:0:0,9:session_notes:0:0,10:context_snapshot:0:0,11:created_at:0:0"},
+	{"step_runs", "0:id:0:1,1:entity_type:1:0,2:entity_key:1:0,3:step:1:0,4:attempt:1:0,5:launcher:1:0,6:requested_model:1:0,7:reported_model:1:0,8:model_class:1:0,9:route_source:1:0,10:recorded_by:1:0,11:session_id:1:0,12:run_id:1:0,13:result:1:0,14:failure_class:1:0,15:output_tokens:0:0,16:independence:1:0,17:override_reason:1:0,18:started_at:1:0,19:ended_at:0:0"},
 	{"advance_guard_consumptions", "0:id:0:1,1:entity_type:1:0,2:entity_id:1:0,3:session_id:1:0,4:from_status:1:0,5:outcome:1:0,6:consumed_at:1:0"},
 	{"schema_version", "0:version:1:0,1:applied_at:1:0"},
 }

@@ -3,10 +3,12 @@ package gatepersist
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/gateresult"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
 )
 
 // TestValidateKickbacks_TargetEntityWorkflowMembership table-tests the
@@ -127,25 +129,112 @@ func kickbackAliasAndRepoCases() []kickbackMembershipCase {
 func TestValidateKickbacks_TargetEntityWorkflowMembership(t *testing.T) {
 	for _, tt := range kickbackWorkflowMembershipCases() {
 		t.Run(tt.name, func(t *testing.T) {
-			resolver := tt.resolver
-			if resolver == nil {
-				resolver = newFakeIdentityResolver()
-			}
-			_, err := validateKickbacks(context.Background(), tt.kickbacks, tt.mainEntityType, tt.mainEntity, tt.validator, resolver)
-			if tt.wantErr && err == nil {
-				t.Fatalf("expected an error, got nil")
-			}
-			if !tt.wantErr && err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if tt.wantKind == "invalid_status" {
-				var kerr *KickbackValidationError
-				if !errors.As(err, &kerr) {
-					t.Fatalf("expected *KickbackValidationError, got %T: %v", err, err)
-				}
-			}
+			runKickbackMembershipCase(t, tt)
 		})
 	}
+}
+
+func runKickbackMembershipCase(t *testing.T, tt kickbackMembershipCase) {
+	t.Helper()
+	resolver := tt.resolver
+	if resolver == nil {
+		resolver = newFakeIdentityResolver()
+	}
+	_, err := validateKickbacks(context.Background(), tt.kickbacks, tt.mainEntityType, tt.mainEntity, tt.validator, resolver)
+	if tt.wantErr && err == nil {
+		t.Fatalf("expected an error, got nil")
+	}
+	if !tt.wantErr && err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if tt.wantErr && !errors.Is(err, ErrInvalidKickbackDirective) {
+		t.Fatalf("expected ErrInvalidKickbackDirective, got %T: %v", err, err)
+	}
+	if tt.wantKind == "invalid_status" {
+		var kerr *KickbackValidationError
+		if !errors.As(err, &kerr) {
+			t.Fatalf("expected *KickbackValidationError, got %T: %v", err, err)
+		}
+	}
+}
+
+type errStatusReader struct{ err error }
+
+func (r errStatusReader) CurrentStatus(context.Context, models.EntityType, string) (string, error) {
+	return "", r.err
+}
+
+func TestKickbackDirectiveSentinelExcludesStorageAndBlockErrors(t *testing.T) {
+	kb := []gateresult.Kickback{{EntityKey: "T-E01-F01-001", TargetStatus: "todo", Reason: "r"}}
+	val := newFakeStatusValidator().allow(models.EntityTypeTask, "todo")
+
+	t.Run("repoerr.ErrNotFound wraps ErrInvalidKickbackDirective", func(t *testing.T) {
+		res := &dualIdentityResolver{mainID: 1, childErr: fmt.Errorf("missing: %w", repoerr.ErrNotFound)}
+		_, err := validateKickbacks(context.Background(), kb, models.EntityTypeFeature, "E01-F02", val, res)
+		if !errors.Is(err, ErrInvalidKickbackDirective) {
+			t.Fatalf("expected ErrInvalidKickbackDirective, got %v", err)
+		}
+	})
+
+	t.Run("storage error from ResolveEntityID does not wrap sentinel", func(t *testing.T) {
+		res := &dualIdentityResolver{mainID: 1, childErr: errors.New("persist kickback: database is locked")}
+		_, err := validateKickbacks(context.Background(), kb, models.EntityTypeFeature, "E01-F02", val, res)
+		if err == nil || errors.Is(err, ErrInvalidKickbackDirective) {
+			t.Fatalf("storage error must not wrap ErrInvalidKickbackDirective, got %v", err)
+		}
+	})
+
+	t.Run("storage error from CurrentStatus in validateKickbackRoute does not wrap sentinel", func(t *testing.T) {
+		c := &Coordinator{Status: errStatusReader{err: errors.New("persist kickback: database is locked")}, Validator: val, ReworkRoutes: val}
+		err := c.validateKickbackRoute(context.Background(), Request{OutcomeKey: "fail"}, kb[0], models.EntityTypeTask)
+		if err == nil || errors.Is(err, ErrInvalidKickbackDirective) {
+			t.Fatalf("CurrentStatus DB error must not wrap ErrInvalidKickbackDirective, got %v", err)
+		}
+	})
+
+	t.Run("question block and conflict errors do not wrap sentinel", func(t *testing.T) {
+		if errors.Is(&KickbackQuestionBlockedError{EntityKey: "T-E01-F01-001", QuestionKey: "Q1"}, ErrInvalidKickbackDirective) {
+			t.Fatal("KickbackQuestionBlockedError must not match ErrInvalidKickbackDirective")
+		}
+		if errors.Is(&KickbackConflictError{EntityKey: "T-E01-F01-001"}, ErrInvalidKickbackDirective) {
+			t.Fatal("KickbackConflictError must not match ErrInvalidKickbackDirective")
+		}
+	})
+}
+
+type dualIdentityResolver struct {
+	mainID   int64
+	childErr error
+}
+
+func (r *dualIdentityResolver) ResolveEntityID(_ context.Context, entityType models.EntityType, _ string) (int64, error) {
+	if entityType == models.EntityTypeFeature {
+		return r.mainID, nil
+	}
+	return 0, r.childErr
+}
+
+func TestValidateKickbackRoute_WrapsInvalidDirectiveErrors(t *testing.T) {
+	world := newFakeWorld()
+	world.setStatus(models.EntityTypeTask, "T-E01-F01-001", "completed")
+	val := newFakeStatusValidator().
+		allow(models.EntityTypeTask, "todo", "development", "completed").
+		route(models.EntityTypeTask, "completed", "fail", "todo")
+	c := &Coordinator{Status: world, Validator: val, ReworkRoutes: val}
+
+	t.Run("unconfigured rework outcome wraps ErrInvalidKickbackDirective", func(t *testing.T) {
+		err := c.validateKickbackRoute(context.Background(), Request{OutcomeKey: "unknown"}, gateresult.Kickback{EntityKey: "T-E01-F01-001", TargetStatus: "todo"}, models.EntityTypeTask)
+		if !errors.Is(err, ErrInvalidKickbackDirective) {
+			t.Fatalf("expected ErrInvalidKickbackDirective, got %v", err)
+		}
+	})
+
+	t.Run("target_status mismatch wraps ErrInvalidKickbackDirective", func(t *testing.T) {
+		err := c.validateKickbackRoute(context.Background(), Request{OutcomeKey: "fail"}, gateresult.Kickback{EntityKey: "T-E01-F01-001", TargetStatus: "development"}, models.EntityTypeTask)
+		if !errors.Is(err, ErrInvalidKickbackDirective) {
+			t.Fatalf("expected ErrInvalidKickbackDirective, got %v", err)
+		}
+	})
 }
 
 func TestValidateKickbacks_TechDebtAllowedAndIdeaRejected(t *testing.T) {

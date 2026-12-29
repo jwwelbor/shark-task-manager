@@ -1,0 +1,31 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "duration_ms": 2150,
+  "duration_api_ms": 1820,
+  "num_turns": 2,
+  "result": "Implemented requested changes.\nRECOMMENDED OUTCOME: pass",
+  "session_id": "00000000-0000-0000-0000-000000000001",
+  "total_cost_usd": 0.0215,
+  "usage": {
+    "input_tokens": 320,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 1200,
+    "output_tokens": 1290
+  },
+  "modelUsage": {
+    "claude-haiku-4-5": {
+      "inputTokens": 80,
+      "outputTokens": 40,
+      "costUSD": 0.0005
+    },
+    "claude-sonnet-4-6": {
+      "inputTokens": 240,
+      "outputTokens": 1250,
+      "costUSD": 0.0210
+    }
+  },
+  "permission_denials": [],
+  "uuid": "00000000-0000-0000-0000-000000000101"
+}

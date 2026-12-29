@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,11 @@ import (
 	"github.com/jwwelbor/shark-task-manager/internal/gaterun"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
+)
+
+var (
+	errInvalidGateRecommendedOutcome = errors.New("gate ingestion: invalid recommended_outcome")
+	errInvalidGateEnvelopeShape      = errors.New("gate ingestion: invalid worker gate envelope")
 )
 
 type gateRoots struct{ evidenceRoot string }
@@ -23,10 +29,10 @@ func decodeGateEnvelope(req GateIngestRequest) (*workercontrol.Envelope, *gatere
 		return nil, nil, fmt.Errorf("gate ingestion: decode worker-control envelope: %w", err)
 	}
 	if env.Kind != workercontrol.KindFinal {
-		return nil, nil, fmt.Errorf("gate ingestion: expected worker-control envelope kind %q for a gate_result_v1 step, got %q", workercontrol.KindFinal, env.Kind)
+		return nil, nil, fmt.Errorf("%w: expected worker-control envelope kind %q for a gate_result_v1 step, got %q", errInvalidGateEnvelopeShape, workercontrol.KindFinal, env.Kind)
 	}
 	if len(env.GateResult) == 0 {
-		return nil, nil, fmt.Errorf("gate ingestion: worker-control envelope is missing the required nested gate_result payload")
+		return nil, nil, fmt.Errorf("%w: worker-control envelope is missing the required nested gate_result payload", errInvalidGateEnvelopeShape)
 	}
 	result, err := gateresult.Decode(env.GateResult)
 	if err != nil {
@@ -37,14 +43,14 @@ func decodeGateEnvelope(req GateIngestRequest) (*workercontrol.Envelope, *gatere
 func resolveGateRoute(req GateIngestRequest, env *workercontrol.Envelope, result *gateresult.GateResult) (gateresult.OutcomeRole, string, error) {
 	role, ok := req.OutcomeRoles[env.RecommendedOutcome]
 	if !ok {
-		return "", "", fmt.Errorf("gate ingestion: recommended_outcome %q has no configured outcome role", env.RecommendedOutcome)
+		return "", "", fmt.Errorf("%w: %q has no configured outcome role", errInvalidGateRecommendedOutcome, env.RecommendedOutcome)
 	}
 	if err := validateWorkerHandoff(req, role, result); err != nil {
 		return "", "", err
 	}
 	target, ok := req.Outcomes[env.RecommendedOutcome]
 	if !ok {
-		return "", "", fmt.Errorf("gate ingestion: recommended_outcome %q has no configured target status", env.RecommendedOutcome)
+		return "", "", fmt.Errorf("%w: %q has no configured target status", errInvalidGateRecommendedOutcome, env.RecommendedOutcome)
 	}
 	if err := validateGateRouteSeparation(req); err != nil {
 		return "", "", err

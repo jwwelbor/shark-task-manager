@@ -162,3 +162,69 @@ func TestTC011_NextRunParity_EnvTier(t *testing.T) {
 	require.Equal(t, nextPrompt, runPrompt, "AC-08: next/run prompts must be byte-identical at the env tier")
 	require.Contains(t, nextPrompt, harnessBranchA, "env tier fixture uses SHARK_HARNESS=claude, must render the claude branch")
 }
+
+func renderViaRunControllerWithRoute(t *testing.T, rawAct *action.OrchestratorAction, templateBody, override string) string {
+	t.Helper()
+	renderer, templateName := harnessDispatchRenderer(t, templateBody)
+	actSvc := &action.MockActionService{
+		GetStatusActionFunc: func(_ context.Context, _ string) (*action.OrchestratorAction, error) {
+			cp := *rawAct
+			return &cp, nil
+		},
+		GetStatusActionPopulatedFunc: func(_ context.Context, _ string, vars map[string]string) (*action.PopulatedAction, error) {
+			rendered, err := renderer.Render(templateName, vars)
+			require.NoError(t, err)
+			return &action.PopulatedAction{Action: rawAct.Action, AgentType: rawAct.AgentType, Class: rawAct.Class, Instruction: rendered}, nil
+		},
+	}
+	var captured string
+	dsp := &parityDispatcher{captured: &captured}
+	ctrl, err := runner.NewRunController(runner.RunControllerDeps{
+		Transitioner: fixedNextTransitioner{info: &services.NextStatusInfo{CurrentStatus: "specification"}},
+		Placeholders: fixedNextPlaceholders{vars: map[string]string{}},
+		ActionSvc:    actSvc,
+		WorkflowSvc:  workflow.NewService(""),
+		Dispatchers:  map[string]runner.AgentDispatcher{"": dsp, "claude": dsp, "anthropic": dsp, "agy": dsp},
+		PromptAssembler: runner.PromptAssemblerFunc(func(_ context.Context, input runner.PromptAssemblyInput) (string, error) {
+			return assembleDispatchPrompt(input.Instruction, input.AgentType, input.Vars)
+		}),
+		HarnessResolver: services.NewHarnessResolver(&harnessMockClaimReader{}),
+		Router:          services.NewRouteService(nil, nil, nil),
+	})
+	require.NoError(t, err)
+	_, err = ctrl.Run(context.Background(), "E07-F46", runner.RunOptions{EntityType: "feature", RouteOverride: override})
+	require.NoError(t, err)
+	require.NotEmpty(t, captured)
+	return captured
+}
+
+// TestTC20a_NextRunModelClassParity verifies TC-20a (AC-20, X-11, E07-F47 seam):
+// shark next and shark run render byte-identical prompts when a template
+// branches on .model_class for both class-routed steps and direct --route overrides.
+func TestTC20a_NextRunModelClassParity(t *testing.T) {
+	unsetHarnessEnv(t)
+	const modelClassTemplate = `{{if isDeep .model_class}}MODEL_CLASS_DEEP{{else}}MODEL_CLASS_OTHER{{end}}`
+	rawAct := &action.OrchestratorAction{Action: "spawn_agent", AgentType: "architect", Class: "deep"}
+
+	t.Run("class_routed_deep_parity", func(t *testing.T) {
+		cache := routingNextTestCache(t, "feature", "specification", rawAct, modelClassTemplate, nil, nil, nil)
+		nextOut, err := runHarnessNextCommand(t, cache, []string{"E07-F46"})
+		require.NoError(t, err)
+		var resp NextResponse
+		require.NoError(t, json.Unmarshal([]byte(nextOut), &resp))
+		runPrompt := renderViaRunControllerWithRoute(t, rawAct, modelClassTemplate, "")
+		require.Equal(t, resp.Prompt, runPrompt)
+		require.Contains(t, resp.Prompt, "MODEL_CLASS_DEEP")
+	})
+
+	t.Run("direct_route_override_parity", func(t *testing.T) {
+		cache := routingNextTestCache(t, "feature", "specification", rawAct, modelClassTemplate, nil, nil, nil)
+		nextOut, err := runHarnessNextCommand(t, cache, []string{"E07-F46", "--route", "agy:fixture-neon"})
+		require.NoError(t, err)
+		var resp NextResponse
+		require.NoError(t, json.Unmarshal([]byte(nextOut), &resp))
+		runPrompt := renderViaRunControllerWithRoute(t, rawAct, modelClassTemplate, "agy:fixture-neon")
+		require.Equal(t, resp.Prompt, runPrompt)
+		require.Contains(t, resp.Prompt, "MODEL_CLASS_OTHER")
+	})
+}

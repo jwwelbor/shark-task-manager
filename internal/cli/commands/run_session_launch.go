@@ -47,8 +47,9 @@ func (s *runInvocation) runOptions(ctx context.Context, projectRoot, workingDir 
 	opts := runner.RunOptions{
 		DryRun: runDryRun, Verbose: runVerbose, WorkingDir: workingDir, RunID: s.runID,
 		ProjectRoot: projectRoot, EntityType: s.entityType, Observability: s.obs,
-		HarnessOverride: s.harness, Progress: s.rec.Observe,
-		MaxDispatches: maxDispatches,
+		HarnessOverride: s.harness, RouteOverride: s.routeOverride,
+		AllowSameModel: s.allowSameModel, AllowSameModelSet: s.allowSameModelSet,
+		Progress: s.observeProgress, MaxDispatches: maxDispatches,
 	}
 	runCtx := ctx
 	if s.lease != nil {

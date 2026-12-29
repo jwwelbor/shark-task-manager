@@ -75,6 +75,36 @@ const baselineWorkSessionsTableSQL = `CREATE TABLE IF NOT EXISTS work_sessions (
 		FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 	)`
 
+const baselineStepRunsTableSQL = `CREATE TABLE IF NOT EXISTS step_runs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		entity_type TEXT NOT NULL,
+		entity_key TEXT NOT NULL,
+		step TEXT NOT NULL,
+		attempt INTEGER NOT NULL,
+		launcher TEXT NOT NULL,
+		requested_model TEXT NOT NULL DEFAULT '',
+		reported_model TEXT NOT NULL DEFAULT '',
+		model_class TEXT NOT NULL DEFAULT '',
+		route_source TEXT NOT NULL,
+		recorded_by TEXT NOT NULL,
+		session_id TEXT NOT NULL DEFAULT '',
+		run_id TEXT NOT NULL DEFAULT '',
+		result TEXT NOT NULL DEFAULT 'running' CHECK(result IN ('running','succeeded','prework_failed','partway_failed')),
+		failure_class TEXT NOT NULL DEFAULT '',
+		output_tokens INTEGER,
+		independence TEXT NOT NULL DEFAULT 'not_required',
+		override_reason TEXT NOT NULL DEFAULT '',
+		started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		ended_at TIMESTAMP
+	)`
+
+func stepRunsIndexStatements() []namedSQL {
+	return []namedSQL{
+		{"index idx_step_runs_entity_step", `CREATE INDEX IF NOT EXISTS idx_step_runs_entity_step ON step_runs(entity_type, entity_key, step)`},
+		{"index idx_step_runs_running_session", `CREATE INDEX IF NOT EXISTS idx_step_runs_running_session ON step_runs(session_id) WHERE result = 'running'`},
+	}
+}
+
 func baselineChangeCardsIndexStatements() []namedSQL {
 	return []namedSQL{
 		{"index idx_change_cards_key", `CREATE UNIQUE INDEX IF NOT EXISTS idx_change_cards_key ON change_cards(key)`},
@@ -260,6 +290,7 @@ var baselinePolymorphicTables = []namedSQL{
 		UNIQUE(entity_type, entity_key)
 	)`},
 	{"table work_sessions", baselineWorkSessionsTableSQL},
+	{"table step_runs", baselineStepRunsTableSQL},
 	{"table advance_guard_consumptions", `CREATE TABLE IF NOT EXISTS advance_guard_consumptions (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
 		entity_id INTEGER NOT NULL, session_id TEXT NOT NULL,
@@ -369,6 +400,7 @@ func baselineSprintAndPolyIndexStatements() []namedSQL {
 		{"index idx_work_sessions_active", `CREATE INDEX IF NOT EXISTS idx_work_sessions_active ON work_sessions(entity_type, entity_key, ended_at) WHERE ended_at IS NULL`},
 		{"index idx_advance_guard_lookup", `CREATE INDEX IF NOT EXISTS idx_advance_guard_lookup ON advance_guard_consumptions(entity_type, entity_id, session_id, from_status, outcome)`},
 	}
+	stmts = append(stmts, stepRunsIndexStatements()...)
 	return append(stmts, taskHistoryIndexStatements()...)
 }
 

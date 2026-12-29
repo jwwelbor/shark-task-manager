@@ -423,3 +423,38 @@ func TestClaudeDispatcher_ModelOverride_DifferentModels(t *testing.T) {
 		})
 	}
 }
+
+// =============================================================================
+// TC-27: Bug gate_result_v1 preserves --output-format text and unknown metadata
+// =============================================================================
+
+func TestTC27_ClaudeDispatcher_BugGateResultV1PreservesTextMode(t *testing.T) {
+	rawGate := `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"verified"}}`
+	d := &ClaudeDispatcher{
+		cmdFactory:   helperCommand(t, "stdout", rawGate),
+		lookPathFunc: successLookPath,
+	}
+	input := DispatchInput{
+		Instruction:    "verify bug fix",
+		EntityType:     "bug",
+		ResultContract: resultContractGateResultV1,
+		Model:          "sonnet",
+	}
+
+	cmdStr, err := d.BuildCommand(input)
+	require.NoError(t, err)
+	require.Contains(t, cmdStr, "--output-format text")
+
+	res, err := d.Dispatch(context.Background(), input)
+	require.NoError(t, err)
+	require.Nil(t, res.WorkerReply)
+	require.Equal(t, rawGate, res.Reply())
+	require.Empty(t, res.ReportedModel)
+	require.Nil(t, res.OutputTokens)
+
+	failRes := &DispatchResult{ExitCode: 1, Stderr: "transient transport failure"}
+	class, tokens := ClassifyClaude(failRes, &AgentFailedError{ExitCode: 1, Stderr: failRes.Stderr})
+	require.Equal(t, "unrecognized", string(class))
+	require.Nil(t, tokens)
+	require.False(t, IsPreWorkFailure(class, tokens))
+}

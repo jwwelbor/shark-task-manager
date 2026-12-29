@@ -41,6 +41,7 @@ var baselineTableIntroducedVersion = map[string]int{
 	"table questions":                  29,
 	"table sprint_admission_overrides": 35,
 	"table sprint_goal_reviews":        35,
+	"table step_runs":                  38,
 }
 
 func tableIntroducedVersion(stmtName string) (int, bool) {

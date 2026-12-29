@@ -176,9 +176,17 @@ func (rig *reworkRig) build() {
 		Transitioner: transitioner,
 		ActionSvc:    recordingActions{ActionService: rig.actions, rig: rig},
 		WorkflowSvc:  rig.root,
-		Dispatchers:  map[string]AgentDispatcher{"": dispatcher, "anthropic": dispatcher, "openai": dispatcher},
-		GateIngest:   &GateIngestDeps{Coordinator: coordinator},
-		ChildrenSvc:  settledChildren{},
+		Router:       services.NewRouteService(nil, nil, nil),
+		Dispatchers: map[string]AgentDispatcher{
+			"":          dispatcher,
+			"anthropic": dispatcher,
+			"openai":    dispatcher,
+			"claude":    dispatcher,
+			"codex":     dispatcher,
+			"agy":       dispatcher,
+		},
+		GateIngest:  &GateIngestDeps{Coordinator: coordinator},
+		ChildrenSvc: settledChildren{},
 		RunChild: func(context.Context, string, string, RunOptions) (*RunResult, error) {
 			return nil, errors.New("no child is dispatchable")
 		},

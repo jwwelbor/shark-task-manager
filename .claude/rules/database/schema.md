@@ -19,6 +19,11 @@ This rule is loaded when working with database or repository files.
   - `slug`: Human-readable key suffix
 - **entity_history**: Polymorphic runtime audit trail of status changes across all entity types (`epic`, `feature`, `task`, `bug`, `change`, `tech_debt`, `question`)
 - **task_history**: Legacy task-only audit table retained read-only in Schema v37 for N-1 rollback compatibility and as the source for the v37 backfill
+- **step_runs** (Schema v38): Per-attempt worker execution provenance recorded by `shark run` (`recorded_by = 'run'`) and `shark claim --route` (`recorded_by = 'claim'`). Separate from `work_sessions` (which remains one row per claim for sprint analytics).
+  - Key columns: `entity_type`, `entity_key` (canonical uppercase, matched exactly — never `UPPER(entity_key)`), `step`, `attempt`, `launcher` (`claude`/`codex`/`agy`), `requested_model`, `reported_model`, `model_class`, `route_source`, `recorded_by`, `session_id`, `run_id`, `result`, `failure_class`, `output_tokens`, `independence`, `override_reason`, `started_at`, `ended_at`.
+  - Closed `result` lifecycle (`CHECK` constraint): `running` → `succeeded` | `prework_failed` | `partway_failed` (guarded updates `WHERE id = ? AND result = 'running'`).
+  - Indexes: `idx_step_runs_entity_step(entity_type, entity_key, step)` and partial index `idx_step_runs_running_session(session_id) WHERE result = 'running'`.
+  - Polymorphic `AFTER DELETE` cascade triggers (`step_runs_cascade_delete_<entity>`) clean up rows when parent entities are deleted.
 
 ## SQLite Configuration
 

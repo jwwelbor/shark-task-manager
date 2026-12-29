@@ -2,6 +2,7 @@ package gatepersist
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sync"
 	"time"
@@ -322,7 +323,7 @@ func (f *fakeIdentityResolver) notFound(entityType models.EntityType, key string
 func (f *fakeIdentityResolver) ResolveEntityID(_ context.Context, entityType models.EntityType, entityKey string) (int64, error) {
 	k := string(entityType) + "|" + entityKey
 	if f.missing[k] {
-		return 0, fmt.Errorf("fakeIdentityResolver: %s %s not found", entityType, entityKey)
+		return 0, fmt.Errorf("fakeIdentityResolver: %s %s not found: %w", entityType, entityKey, sql.ErrNoRows)
 	}
 	if canon, ok := f.aliases[k]; ok {
 		k = canon

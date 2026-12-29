@@ -58,7 +58,7 @@ func TestV37Parity_FreshVsUpgradedV36(t *testing.T) {
 		require.NoError(t, upDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&maxVer))
 		require.NoError(t, upDB.QueryRow(`SELECT COUNT(*) FROM task_history`).Scan(&thCount))
 		require.NoError(t, upDB.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('entity_history')`).Scan(&ehCols))
-		assert.Equal(t, 37, maxVer)
+		assert.Equal(t, CurrentSchemaVersion, maxVer)
 		assert.Equal(t, 2, thCount, "original task_history rows must remain unmodified")
 		assert.Equal(t, 10, ehCols, "entity_history must retain exactly 10 columns")
 
@@ -94,7 +94,7 @@ func TestTC006a_ChangeCardsFKRebuildViaApplySchemaAndMigrations(t *testing.T) {
 
 	var maxVer int
 	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&maxVer))
-	assert.Equal(t, 37, maxVer)
+	assert.Equal(t, CurrentSchemaVersion, maxVer)
 }
 
 type dsnOpenConnector struct {
@@ -224,7 +224,7 @@ func TestTC011_LegacyV34RunsOnlyLaterMigrations(t *testing.T) {
 	}
 	var maxVer int
 	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&maxVer))
-	assert.Equal(t, 37, maxVer)
+	assert.Equal(t, CurrentSchemaVersion, maxVer)
 }
 
 func TestSchemaV37_ExhaustivenessGuards(t *testing.T) {

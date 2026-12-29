@@ -148,6 +148,10 @@ type Step struct {
 	// of orchestrator_action.agent_type.
 	Agent string `json:"agent,omitempty"`
 
+	// Class selects a provider-neutral model capability tier (deep, balanced,
+	// fast). Mutually exclusive with Provider and Model (REQ-F-004).
+	Class string `json:"class,omitempty"`
+
 	// Provider is the AI provider for the dispatched agent (anthropic, openai).
 	Provider string `json:"provider,omitempty"`
 
@@ -158,6 +162,10 @@ type Step struct {
 	// low, medium, high, xhigh). Route-based analogue of
 	// orchestrator_action.effort. When empty, the host uses its default effort.
 	Effort string `json:"effort,omitempty"`
+
+	// IndependentOf lists "<entity>.<step>" references whose recorded author
+	// model families this step should remain independent of (REQ-F-022).
+	IndependentOf []string `json:"independent_of,omitempty"`
 
 	// Skills lists the skills the dispatched agent should load.
 	Skills []string `json:"skills,omitempty"`

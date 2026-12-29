@@ -47,6 +47,7 @@ func newController(t *testing.T, env *Env) *runner.RunController {
 		Placeholders: &noopPlaceholders{},
 		ActionSvc:    actionSvc,
 		WorkflowSvc:  env.WorkflowSvc,
+		Router:       services.NewRouteService(nil, nil, nil),
 		Dispatchers:  env.Dispatchers,
 	})
 	if err != nil {
@@ -182,6 +183,7 @@ func TestRunLoop_AgentFails_StopsWithFailedOutcome(t *testing.T) {
 	})
 	env.Dispatchers[""] = failDisp
 	env.Dispatchers["anthropic"] = failDisp
+	env.Dispatchers["claude"] = failDisp
 
 	ctrl := newController(t, env)
 	result, err := ctrl.Run(ctx, "IT-E03-F01-001", runner.RunOptions{})
@@ -300,6 +302,7 @@ func TestRunLoop_MockDispatcher_WithError(t *testing.T) {
 	)
 	env.Dispatchers[""] = errDisp
 	env.Dispatchers["anthropic"] = errDisp
+	env.Dispatchers["claude"] = errDisp
 
 	ctrl := newController(t, env)
 	result, err := ctrl.Run(ctx, "IT-E06-F01-001", runner.RunOptions{})

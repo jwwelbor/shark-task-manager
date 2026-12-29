@@ -65,12 +65,16 @@ func emitStageStart(ctx context.Context, obs config.ObservabilityConfig, p stage
 // `observability.log_truncate_bytes`, which governs only the error-path
 // stderr/stdout_tail budget.
 type stageDispatchParams struct {
-	EntityKey string
-	Status    string
-	AgentType string
-	Provider  string
-	Command   string
-	RunID     string
+	EntityKey   string
+	Status      string
+	AgentType   string
+	Provider    string
+	Command     string
+	RunID       string
+	Route       string
+	ModelClass  string
+	RouteSource string
+	Attempt     int
 }
 
 // emitStageDispatch emits the run.stage.dispatch slog event at INFO level.
@@ -97,10 +101,53 @@ func emitStageDispatch(ctx context.Context, obs config.ObservabilityConfig, p st
 		"command", command,
 		"run_id", p.RunID,
 	}
+	if p.Route != "" || p.Attempt > 0 {
+		attrs = append(attrs,
+			"route", p.Route,
+			"model_class", p.ModelClass,
+			"route_source", p.RouteSource,
+			"attempt", p.Attempt,
+		)
+	}
 	if truncated {
 		attrs = append(attrs, "truncated", true)
 	}
 	slog.InfoContext(ctx, "run.stage.dispatch", attrs...)
+}
+
+// stageRouteFallbackParams bundles the fields emitted on
+// run.stage.route_fallback when a pre-work failure falls back to the next
+// candidate route (REQ-NF-004).
+type stageRouteFallbackParams struct {
+	EntityKey    string
+	Status       string
+	RunID        string
+	Route        string
+	NextRoute    string
+	FailureClass string
+	Attempt      int
+	OutputTokens *int
+}
+
+// emitStageRouteFallback emits the run.stage.route_fallback slog event at WARN
+// level. No-ops when obs.Enabled is false.
+func emitStageRouteFallback(ctx context.Context, obs config.ObservabilityConfig, p stageRouteFallbackParams) {
+	if !obs.Enabled {
+		return
+	}
+	attrs := []any{
+		"entity_key", p.EntityKey,
+		"status", p.Status,
+		"run_id", p.RunID,
+		"route", p.Route,
+		"next_route", p.NextRoute,
+		"failure_class", p.FailureClass,
+		"attempt", p.Attempt,
+	}
+	if p.OutputTokens != nil {
+		attrs = append(attrs, "output_tokens", *p.OutputTokens)
+	}
+	slog.WarnContext(ctx, "run.stage.route_fallback", attrs...)
 }
 
 // stageCompleteParams bundles the fields emitted on run.stage.complete.

@@ -191,6 +191,21 @@ If a task needs storage beyond `step_runs`, a signature scheme or a new state ma
 
 Size L. It stays one feature because both parts share the resolver, and it ships as two pull requests. CC-055 merges first.
 
+## Split review
+
+Reviewed during assessment (`size: L`, 5 points; likely 6–8 tasks across two sequential delivery phases per council ruling `R-2026-12-28-03`).
+
+**Decision: Keep whole as one feature (`E07-F46`) with explicit two-phase delivery checkpoints.**
+
+Why it stays whole:
+- Phase 1 (**Route**: `internal/modelclass`, `.sharkconfig.json` `routing` block, single route resolver across `shark next` / `shark run` / `shark admin routes`, `.model_class` + `isAgy` template seam for `E07-F47`, `agy` dispatcher, schema `37 -> 38` `step_runs` migration, pre-work fallback, and host-portable Rider `--route` support) and Phase 2 (**Trust**: `independent_of` YAML declarations, batched `step_runs` hierarchy query, model-family matching with `2A-degrade` single-route warning vs multi-route/`--route` strict enforcement, `--allow-same-model "<reason>"`, and partway review/QA/approval reruns) share one route-resolution contract and one `step_runs` schema (`R-2026-12-21-01`, `R-2026-12-28-03`).
+- Splitting Phase 2 into a separate feature would split the resolver and `step_runs` contract mid-design right after `E41` was cancelled to eliminate cross-feature ceremony, while keeping them together still fits comfortably inside the 2–8 task guardrail.
+- Adjacent capabilities with standalone user value are already split into sibling features: `E07-F47` (instruction level per model class) and `E07-F48` (`shark admin rider` distribution).
+
+Checkpoints:
+1. **Checkpoint 1 — Route (Phase 1 / PR 1):** `internal/modelclass` leaf package, schema `37 -> 38` (`step_runs` with fresh-vs-upgraded parity), config + single route resolver + `.model_class`/`isAgy` template seam, `agy` launcher + Claude reported-model/token envelope parsing + pre-work fallback, `shark admin routes` + `--route` flag + Rider `--route` wiring. Verified by hermetic checks 1–6, 8, and 11 before starting Phase 2.
+2. **Checkpoint 2 — Trust (Phase 2 / PR 2):** `independent_of` workflow YAML metadata, single batched SQL hierarchy query on `step_runs` (`TD-299`), model-family independence filtering (`2A-degrade` on stock single-route, strict on multi-route or colliding `--route`), `--allow-same-model "<reason>"` override persistence, and partway review/QA/approval reruns vs non-review partway pause. Verified by hermetic checks 7, 9, 10, and F7 additions.
+
 ## Owner decisions
 
 1. **Which agy models go in each class?** agy offers Gemini Neon, Carbon, Helium and Hydrogen. I have no evidence for ranking them, so agy stays out of the classes until you choose.

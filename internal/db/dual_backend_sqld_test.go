@@ -279,7 +279,7 @@ func TestSQLD_TC012_PolymorphicCascadeDeletes_AllNineTypes(t *testing.T) {
 
 	var trigCount, ccSprintTrig int
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE '%_cascade_delete_%'`).Scan(&trigCount))
-	assert.Equal(t, 80, trigCount)
+	assert.Equal(t, 89, trigCount)
 	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='sprint_assignments_cascade_delete_change_card'`).Scan(&ccSprintTrig))
 	assert.Equal(t, 1, ccSprintTrig)
 

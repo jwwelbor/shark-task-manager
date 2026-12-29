@@ -40,7 +40,7 @@ func txMigration(fn func(*sql.Tx) error) func(*sql.DB) error {
 	}
 }
 
-// versionedMigrations lists every ordered migration through CurrentSchemaVersion (37).
+// versionedMigrations lists every ordered migration through CurrentSchemaVersion (38).
 // Strictly ascending; runVersionedMigrations executes only entries with version > current.
 // Every entry executes atomically inside a single transaction.
 var versionedMigrations = []versionedMigration{
@@ -104,6 +104,7 @@ var versionedMigrations = []versionedMigration{
 	{35, "sprint_admission_evidence", txMigration(func(tx *sql.Tx) error { return migrateSprintAdmissionEvidenceTables(tx) })},
 	{36, "entity_claims_harness", txMigration(func(tx *sql.Tx) error { return migrateEntityClaimsAddHarness(tx) })},
 	{37, "schema_v37_cutover", runMigrationV37WithFKOff},
+	{38, "step_runs", txMigration(migrateV38StepRuns)},
 }
 
 func runStatusAndFKFixes(db *sql.DB) error {

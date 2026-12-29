@@ -37,9 +37,9 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: tech-lead
-    provider: anthropic
-    model: sonnet
+    class: balanced
     effort: high
+    independent_of: [bug.development]
     skills: [quality]
     prompt: bug/code_review.md
     result_contract: gate_result_v1
@@ -76,8 +76,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: developer
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [debugging, test-driven-development]
     prompt: bug/development.md
     result_contract: gate_result_v1
@@ -130,8 +129,7 @@ steps:
     responsibility: agent
     action: spawn_agent
     agent: qa
-    provider: anthropic
-    model: sonnet
+    class: balanced
     skills: [quality]
     prompt: bug/qa.md
     result_contract: gate_result_v1
@@ -152,8 +150,7 @@ steps:
     is_planning: true
     action: spawn_agent
     agent: researcher
-    provider: anthropic
-    model: haiku
+    class: fast
     skills: [research]
     prompt: bug/research.md
     outcomes:

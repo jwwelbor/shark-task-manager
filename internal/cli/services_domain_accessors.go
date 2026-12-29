@@ -13,6 +13,7 @@ import (
 	portfoliorepo "github.com/jwwelbor/shark-task-manager/internal/repository/portfolio"
 	questionrepo "github.com/jwwelbor/shark-task-manager/internal/repository/question"
 	sprintrepo "github.com/jwwelbor/shark-task-manager/internal/repository/sprint"
+	steprunrepo "github.com/jwwelbor/shark-task-manager/internal/repository/steprun"
 	"github.com/jwwelbor/shark-task-manager/internal/repository/worksession"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -258,8 +259,18 @@ func GetClaimService() *services.ClaimService {
 	}
 	svc := services.NewClaimService(claimrepo.NewRepository(db), ttl)
 	svc.SetSessionLog(worksession.NewWorkSessionRepository(db))
+	svc.SetStepRunCloser(services.NewRouteService(nil, steprunrepo.NewRepository(db), nil))
 	svc.SetTaskResolver(repository.NewTaskRepository(db))
 	return svc
+}
+
+// GetStepRunRepository returns a StepRunRepository backed by the global DB connection.
+func GetStepRunRepository(ctx context.Context) (services.StepRunRepository, error) {
+	db, err := GetDB(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get database for StepRunRepository: %w", err)
+	}
+	return steprunrepo.NewRepository(db), nil
 }
 
 // GetHarnessResolver returns a HarnessResolver backed by the global DB connection.

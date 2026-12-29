@@ -42,7 +42,8 @@ var ErrAgentOutputTooLarge = errors.New("agent output exceeds maximum capture si
 //
 // Implementations:
 //   - ClaudeDispatcher — invokes the claude CLI
-//   - CodexDispatcher  — future implementation
+//   - CodexDispatcher  — invokes the codex CLI
+//   - AgyDispatcher    — invokes the agy CLI
 type AgentDispatcher interface {
 	// Dispatch invokes the agent with the given input and returns the result.
 	// If the context is cancelled, the subprocess is killed and an error is returned.
@@ -182,6 +183,15 @@ type DispatchResult struct {
 	// not the dispatcher, sets it so the parent can later measure host actions
 	// that happened inside the window.
 	Started time.Time
+
+	// ReportedModel is the model identity reported by the provider envelope
+	// (for Claude, the modelUsage entry with the most output tokens per TD-07).
+	// Empty when the provider did not report a model.
+	ReportedModel string `json:"-"`
+
+	// OutputTokens is the output token count reported by the provider envelope.
+	// A nil pointer means the count is unknown (never fabricated as 0).
+	OutputTokens *int `json:"-"`
 }
 
 // Reply returns decoded worker text when present, otherwise raw stdout. A nil

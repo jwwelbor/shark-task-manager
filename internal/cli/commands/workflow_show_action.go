@@ -131,6 +131,9 @@ func renderShowActionResult(result *showActionResult) error {
 	if populated.AgentType != "" {
 		fmt.Printf("Agent Type:  %s\n", populated.AgentType)
 	}
+	if populated.Class != "" {
+		fmt.Printf("Class:       %s\n", populated.Class)
+	}
 	if populated.Provider != "" {
 		fmt.Printf("Provider:    %s\n", populated.Provider)
 	}

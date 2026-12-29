@@ -3,11 +3,17 @@ package commands
 import (
 	"context"
 	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	cli "github.com/jwwelbor/shark-task-manager/internal/cli"
 	"github.com/jwwelbor/shark-task-manager/internal/config/action"
 	configworkflow "github.com/jwwelbor/shark-task-manager/internal/config/workflow"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/runner"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
 )
@@ -64,6 +70,17 @@ type nextAdapterCache struct {
 	// invocation only, preserving exact catalog effort casing on Codex/OpenAI
 	// worker dispatches while leaving native callers normalized.
 	benchmarkCatalogEffort bool
+
+	// routeService resolves model/class routes before template rendering (REQ-F-011).
+	routeService *services.RouteService
+
+	// routeOverride carries the optional --route flag for this invocation.
+	routeOverride string
+
+	// allowSameModel carries the optional --allow-same-model "<reason>" flag
+	// (REQ-F-026). Preserved byte-exact (never trimmed).
+	allowSameModel    string
+	allowSameModelSet bool
 }
 
 // newNextAdapterCache constructs an empty cache with the root action service
@@ -74,6 +91,10 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize action service: %w", err)
 	}
+	routeSvc, err := buildNextRouteService(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return &nextAdapterCache{
 		entries:          make(map[string]*nextAdapters),
 		previewValidator: validatePlanTransition,
@@ -82,7 +103,76 @@ func newNextAdapterCache(ctx context.Context) (*nextAdapterCache, error) {
 		reworkStop:       reworkStops,
 		bugWorkflow:      cli.GetWorkflowService().ForLevel("bug").GetWorkflow(),
 		harnessResolver:  cli.GetHarnessResolver(),
+		routeService:     routeSvc,
 	}, nil
+}
+
+func buildNextRouteService(ctx context.Context) (*services.RouteService, error) {
+	cfg, _, err := loadConfigForRouting(cli.GetConfig, true)
+	if err != nil {
+		return nil, err
+	}
+	stepRunRepo, err := routeStepRunRepo(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("initialize step_runs repository: %w", err)
+	}
+	return services.NewRouteService(cfg, stepRunRepo, dispatcherUsabilityFunc(defaultDispatchers())), nil
+}
+
+func configureNextDispatch(ctx context.Context, cmd *cobra.Command, span trace.Span, workdir string) (*nextAdapterCache, error) {
+	adapters, err := nextNewAdapterCache(ctx)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+
+	adapters.surfaceForks = !resolveSequentialDispatch(cmd)
+	adapters.bugWorkingDir = workdir
+
+	benchmarkCatalogEffort, err := cmd.Flags().GetBool("benchmark-catalog-effort")
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	adapters.benchmarkCatalogEffort = benchmarkCatalogEffort
+
+	harnessOverride, err := harnessOverrideFromFlags(cmd)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	adapters.harnessOverride = harnessOverride
+
+	routeOverride, err := cmd.Flags().GetString("route")
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	adapters.routeOverride = strings.TrimSpace(routeOverride)
+	if err := configureNextAllowSameModel(cmd, adapters); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	return adapters, nil
+}
+
+func configureNextAllowSameModel(cmd *cobra.Command, adapters *nextAdapterCache) error {
+	if cmd.Flags().Lookup("allow-same-model") == nil || !cmd.Flags().Changed("allow-same-model") {
+		return nil
+	}
+	reason, err := cmd.Flags().GetString("allow-same-model")
+	if err != nil {
+		return fmt.Errorf("read --allow-same-model flag: %w", err)
+	}
+	if adapters.routeOverride == "" {
+		return fmt.Errorf("--allow-same-model requires --route")
+	}
+	if err := routing.ValidateOverrideReason(reason); err != nil {
+		return err
+	}
+	adapters.allowSameModel = reason
+	adapters.allowSameModelSet = true
+	return nil
 }
 
 // get returns the cached adapter triple for entityType, constructing it on

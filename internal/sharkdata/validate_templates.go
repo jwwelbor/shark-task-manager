@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	yaml "gopkg.in/yaml.v3"
+
+	"github.com/jwwelbor/shark-task-manager/internal/modelclass"
 )
 
 // IncludeDirectivePattern matches `{{include: <path>}}` or
@@ -283,7 +285,7 @@ func validateRosterMemberTierAndProfile(rosterPath, memberPath string, member sh
 	if profile := strings.TrimSpace(member.CapabilityProfile); member.CapabilityProfile != "" && profile == "" {
 		report.AddIssue(IssueLevelError, rosterPath, fmt.Sprintf("%s.capability_profile must not be blank when present", memberPath))
 	} else if profile != "" {
-		if _, ok := sharkAttackValidCapabilityProfiles[profile]; !ok {
+		if !modelclass.IsValid(profile) {
 			report.AddIssue(IssueLevelError, rosterPath, fmt.Sprintf("%s.capability_profile must be one of fast, balanced, deep (got %q)", memberPath, profile))
 		}
 	}

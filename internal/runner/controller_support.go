@@ -26,7 +26,7 @@ func (s stageRun) fail(ctx context.Context, phase, message string) stageOutcome 
 		Error:     message,
 		RunID:     s.opts.RunID,
 	})
-	return stageOutcome{done: true}
+	return stageOutcome{done: true, failurePhase: phase}
 }
 
 // finishRun records the run's final status and outcome.
@@ -173,13 +173,18 @@ func (c *RunController) maybeWriteTranscript(
 	return rel
 }
 
-// selectDispatcher returns the AgentDispatcher for the given provider name.
-// An empty provider selects the "" key (default dispatcher).
-// Returns a descriptive error if the provider is not found.
+// selectDispatcher returns the AgentDispatcher for the given provider or
+// launcher name. An empty key selects the "" key (default dispatcher).
+// Canonical launcher/provider aliases (claude <-> anthropic, codex <-> openai)
+// are accepted when the exact key is absent. Error text is unchanged.
 func (c *RunController) selectDispatcher(provider string) (AgentDispatcher, error) {
-	d, ok := c.dispatchers[provider]
-	if ok {
+	if d, ok := c.dispatchers[provider]; ok {
 		return d, nil
+	}
+	if alias := dispatcherKeyAlias(provider); alias != "" {
+		if d, ok := c.dispatchers[alias]; ok {
+			return d, nil
+		}
 	}
 
 	// Build list of available keys for the error message.
@@ -196,4 +201,19 @@ func (c *RunController) selectDispatcher(provider string) (AgentDispatcher, erro
 		provider,
 		strings.Join(keys, ", "),
 	)
+}
+
+func dispatcherKeyAlias(key string) string {
+	switch key {
+	case "claude":
+		return "anthropic"
+	case "anthropic":
+		return "claude"
+	case "codex":
+		return "openai"
+	case "openai":
+		return "codex"
+	default:
+		return ""
+	}
 }

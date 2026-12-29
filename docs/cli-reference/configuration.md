@@ -374,6 +374,61 @@ as `harness`, `harness_version`, and `harness_model` — each `omitempty`, so a
 run with no resolvable harness metadata emits a response byte-identical to
 before this feature existed.
 
+<a id="model-routing"></a>
+### Model Routing (`routing`)
+
+The optional `routing` object configures model-class route lists and per-step
+route overrides across the `claude`, `codex`, and `agy` launchers:
+
+```json
+{
+  "routing": {
+    "classes": {
+      "deep": ["claude:opus"],
+      "balanced": ["claude:sonnet", "codex:gpt-5.3-codex"],
+      "fast": ["claude:haiku"]
+    },
+    "steps": {
+      "feature.specification": "agy:gemini-4-neon",
+      "task.development": "balanced"
+    }
+  }
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `routing.classes` | object | Maps a model class (`deep`, `balanced`, `fast`) to an ordered list of 1–8 unique `<launcher>:<model>` routes. A project list **replaces** the shipped list for that class (lists are never merged). |
+| `routing.steps` | object | Maps `<entity>.<step>` (for example `feature.specification`, `task.development`, `tech_debt.in_progress`) to a class name or a `<launcher>:<model>` route. |
+
+**Shipped class defaults (when `routing.classes` omits a class):**
+- `deep`: `["claude:opus"]`
+- `balanced`: `["claude:sonnet"]`
+- `fast`: `["claude:haiku"]`
+
+**Route precedence (first match wins):**
+1. CLI `--route <class|route>` flag on `shark next`, `shark run`, or `shark claim` (applies to the next worker step only).
+2. `routing.steps["<entity>.<step>"]` in `.sharkconfig.json`.
+3. The workflow step's `class` (or legacy `provider`/`model`).
+
+**Validation:** `routing` is parsed on demand by route-resolving commands
+(`shark next`, `shark run`, `shark claim --route`, `shark admin routes`). An
+invalid `routing` block fails those commands before any claim or dispatch and
+names the offending path (for example `routing.classes.deep[1]`), while
+non-routing commands (`shark list`, `shark admin config`) remain usable so the
+config can be repaired. Unknown keys in `routing.steps` fail `shark admin routes`
+with a non-zero exit code and are ignored by dispatch commands.
+
+**Template seam:** Route resolution runs before prompt rendering. Template vars
+always include `model_class` (set to the resolved class, or `""` for a direct
+route or non-dispatch action), and templates may use `isDeep`, `isBalanced`,
+`isFast`, and `isAgy` alongside `isClaude` and `isCodex`.
+
+**Host provenance isolation:** `--harness-model` remains a host label and never
+populates `step_runs`; host adapters record the dispatched worker route via
+`shark claim <key> --route <class|route>` and close pre-work failures with
+`shark release <key> --session <sid> --outcome route_unavailable`.
+
 ### Web Server Configuration
 
 The `web` key configures the `shark web` dashboard server.

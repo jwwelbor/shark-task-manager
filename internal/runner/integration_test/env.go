@@ -209,6 +209,7 @@ func defaultEnvDispatchers() map[string]runner.AgentDispatcher {
 	return map[string]runner.AgentDispatcher{
 		"":          defaultDisp,
 		"anthropic": defaultDisp,
+		"claude":    defaultDisp,
 		"codex":     NewMockDispatcher("codex", &DispatchResult{ExitCode: 0, Stdout: "codex done (mock)"}),
 		"openai":    NewMockDispatcher("openai", &DispatchResult{ExitCode: 0, Stdout: "openai done (mock)"}),
 	}

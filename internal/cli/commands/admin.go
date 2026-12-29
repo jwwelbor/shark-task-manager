@@ -22,6 +22,7 @@ Subcommands:
   cloud               Manage cloud database configuration
   migrate             Database migration utilities
   workflow            Manage workflow configuration
+  routes              Show resolved model routes for all workflow dispatch steps
   overrides           Inspect and reconcile local shark-data overrides`,
 	GroupID: "advanced",
 }
