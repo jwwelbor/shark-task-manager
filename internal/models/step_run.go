@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jwwelbor/shark-task-manager/internal/modelclass"
 )
 
 // StepRunResult represents the closed lifecycle state of a step_runs row (spec §1.3).
@@ -152,6 +154,9 @@ func (sr *StepRun) Validate() error {
 func (sr *StepRun) validateRouteAndLifecycle() error {
 	if !isValidStepRunLauncher(sr.Launcher) {
 		return fmt.Errorf("invalid launcher %q", sr.Launcher)
+	}
+	if sr.ModelClass != "" && !modelclass.IsValid(sr.ModelClass) {
+		return fmt.Errorf("invalid model_class %q", sr.ModelClass)
 	}
 	if !isValidStepRunRouteSource(sr.RouteSource) {
 		return fmt.Errorf("invalid route_source %q", sr.RouteSource)

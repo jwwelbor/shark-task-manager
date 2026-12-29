@@ -308,6 +308,7 @@ func TestStepRunRepository_ValidationAndBoundaries(t *testing.T) {
 		{"zero_attempt", func(s *models.StepRun) { s.Attempt = 0 }},
 		{"negative_attempt", func(s *models.StepRun) { s.Attempt = -1 }},
 		{"invalid_launcher", func(s *models.StepRun) { s.Launcher = "copilot" }},
+		{"invalid_model_class", func(s *models.StepRun) { s.ModelClass = "bogus" }},
 		{"invalid_route_source", func(s *models.StepRun) { s.RouteSource = "unknown" }},
 		{"invalid_recorded_by", func(s *models.StepRun) { s.RecordedBy = "manual" }},
 		{"invalid_independence", func(s *models.StepRun) { s.Independence = "bogus" }},

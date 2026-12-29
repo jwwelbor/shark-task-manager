@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -9,6 +10,9 @@ import (
 	"testing"
 
 	"github.com/jwwelbor/shark-task-manager/internal/models"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/dbconn"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/repoerr"
+	"github.com/jwwelbor/shark-task-manager/internal/repository/steprun"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -199,41 +203,47 @@ func testTC19aHealthShapeDrift(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, state.driftedTableDDL, "health check must detect drifted step_runs table shape")
 	assert.True(t, state.needsRepair())
+
+	require.NoError(t, ApplySchemaAndMigrations(sqlDB))
+	repaired, err := inspectSchemaHealth(sqlDB)
+	require.NoError(t, err)
+	assert.False(t, repaired.needsRepair(), "ApplySchemaAndMigrations must repair drifted step_runs shape")
 }
 
-// TC-19c: step_runs cascade delete triggers across all cascade-eligible entity types,
-// plus negative case verifying re-created entity keys inherit zero stale rows.
+// TC-19c: step_runs cascade delete triggers across all cascade-eligible entity types
+// via real steprun.Repository, plus negative case verifying re-created entity keys
+// inherit zero stale rows.
 func TestTC19c_StepRunsCascadeDeleteAllEntityTypes(t *testing.T) {
+	ctx := context.Background()
 	sqlDB, err := InitImmediateDB(filepath.Join(t.TempDir(), "cascade-v38.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	repo := steprun.NewRepository(dbconn.NewDB(sqlDB))
 
 	groupA := seedNineEntities(t, sqlDB, "A")
 	groupB := seedNineEntities(t, sqlDB, "B")
-	for _, e := range append(append([]seededEntity(nil), groupA...), groupB...) {
-		seedStepRunRow(t, sqlDB, e.entityType, e.key)
+	idsA := make(map[string]int64, len(groupA))
+	idsB := make(map[string]int64, len(groupB))
+	for _, e := range groupA {
+		idsA[e.entityType+":"+e.key] = seedStepRunRow(t, ctx, repo, e.entityType, e.key)
+	}
+	for _, e := range groupB {
+		idsB[e.entityType+":"+e.key] = seedStepRunRow(t, ctx, repo, e.entityType, e.key)
 	}
 
 	for _, e := range groupA {
 		_, delErr := sqlDB.Exec(`DELETE FROM `+e.table+` WHERE id = ?`, e.id)
 		require.NoError(t, delErr, "delete parent %s (%s)", e.entityType, e.key)
 
-		var remaining int
-		require.NoError(t, sqlDB.QueryRow(
-			`SELECT COUNT(*) FROM step_runs WHERE entity_type = ? AND entity_key = ?`,
-			e.entityType, e.key,
-		).Scan(&remaining))
-		assert.Equal(t, 0, remaining, "deleting %s %s must cascade-delete its step_runs rows", e.entityType, e.key)
+		_, getErr := repo.GetByID(ctx, idsA[e.entityType+":"+e.key])
+		require.ErrorIs(t, getErr, repoerr.ErrNotFound, "deleting %s %s must cascade-delete its step_runs rows", e.entityType, e.key)
 	}
 
 	// Unrelated group B rows must remain completely intact.
 	for _, e := range groupB {
-		var count int
-		require.NoError(t, sqlDB.QueryRow(
-			`SELECT COUNT(*) FROM step_runs WHERE entity_type = ? AND entity_key = ?`,
-			e.entityType, e.key,
-		).Scan(&count))
-		assert.Equal(t, 1, count, "unrelated %s %s step_runs row must survive", e.entityType, e.key)
+		got, getErr := repo.GetByID(ctx, idsB[e.entityType+":"+e.key])
+		require.NoError(t, getErr, "unrelated %s %s step_runs row must survive", e.entityType, e.key)
+		assert.Equal(t, strings.ToUpper(e.key), got.EntityKey)
 	}
 
 	// Negative case: re-creating a deleted entity key must not inherit stale step_runs rows.
@@ -247,15 +257,23 @@ func TestTC19c_StepRunsCascadeDeleteAllEntityTypes(t *testing.T) {
 	assert.Equal(t, 0, staleCount, "re-created key must inherit zero stale step_runs rows")
 }
 
-func seedStepRunRow(t *testing.T, sqlDB *sql.DB, entityType, entityKey string) {
+func seedStepRunRow(t *testing.T, ctx context.Context, repo *steprun.Repository, entityType, entityKey string) int64 {
 	t.Helper()
-	_, err := sqlDB.Exec(`
-		INSERT INTO step_runs (
-			entity_type, entity_key, step, attempt, launcher,
-			requested_model, route_source, recorded_by, result
-		) VALUES (?, ?, 'development', 1, 'claude', 'sonnet', 'workflow_step', 'run', 'succeeded')
-	`, entityType, entityKey)
+	id, err := repo.Insert(ctx, &models.StepRun{
+		EntityType:     models.EntityType(entityType),
+		EntityKey:      entityKey,
+		Step:           "development",
+		Attempt:        1,
+		Launcher:       "claude",
+		RequestedModel: "sonnet",
+		ModelClass:     "balanced",
+		RouteSource:    "workflow_step",
+		RecordedBy:     models.StepRunRecordedByRun,
+		Result:         models.StepRunResultSucceeded,
+		Independence:   models.StepRunIndependenceNotRequired,
+	})
 	require.NoError(t, err, "seed step_runs for %s %s", entityType, entityKey)
+	return id
 }
 
 func findSeededEntity(t *testing.T, entities []seededEntity, entityType string) seededEntity {
