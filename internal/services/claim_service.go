@@ -61,13 +61,20 @@ type TaskKeyResolver interface {
 	GetByKey(ctx context.Context, key string) (*models.Task, error)
 }
 
+// StepRunSessionCloser closes open claim-recorded step_runs rows when a
+// session-scoped claim lease is released (REQ-F-018).
+type StepRunSessionCloser interface {
+	FinishSession(ctx context.Context, sessionID, outcome string) (int64, error)
+}
+
 // ClaimService orchestrates the claim/session lease (E35-F03). Status is a pure
 // phase; the claim is the in-flight lease. The service owns lease policy (TTL
 // backstop, reclaim-before-claim, force-steal) on top of the repository.
 type ClaimService struct {
 	repo         ClaimRepository
 	ttl          time.Duration
-	sessions     WorkSessionLog // optional; nil degrades gracefully
+	sessions     WorkSessionLog       // optional; nil degrades gracefully
+	stepRuns     StepRunSessionCloser // optional; nil degrades gracefully
 	taskResolver TaskKeyResolver
 }
 
@@ -76,6 +83,13 @@ type ClaimService struct {
 // broken journal can never wedge the lease machinery.
 func (s *ClaimService) SetSessionLog(log WorkSessionLog) {
 	s.sessions = log
+}
+
+// SetStepRunCloser attaches the optional step_runs session closer invoked on
+// session-scoped release (REQ-F-018). Failures are logged and never fail the
+// lease release.
+func (s *ClaimService) SetStepRunCloser(closer StepRunSessionCloser) {
+	s.stepRuns = closer
 }
 
 // SetTaskResolver attaches the optional task-key resolver used to backfill
@@ -269,8 +283,20 @@ func (s *ClaimService) Release(ctx context.Context, entityType, entityKey, sessi
 			outcome = "released"
 		}
 		s.closeSessions(ctx, entityType, entityKey, outcome)
+		s.closeStepRuns(ctx, sessionID, outcome)
 	}
 	return released, err
+}
+
+// closeStepRuns closes open claim-recorded step_runs rows for the released
+// session. Best-effort: errors are logged, never propagated.
+func (s *ClaimService) closeStepRuns(ctx context.Context, sessionID, outcome string) {
+	if s.stepRuns == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if _, err := s.stepRuns.FinishSession(ctx, sessionID, outcome); err != nil {
+		slog.Warn("failed to close step_runs for session", "session_id", sessionID, "outcome", outcome, "error", err)
+	}
 }
 
 // openSession journals the start of a work session for a fresh claim. Any

@@ -6,6 +6,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
@@ -93,6 +94,11 @@ type RunOptions struct {
 	// runCascadeChildren.
 	HarnessOverride services.HarnessIdentity
 
+	// RouteOverride carries an explicit --route <class|route> override.
+	// Consumed by the first worker dispatch stage only and never forwarded
+	// to later stages or cascade children (REQ-F-009).
+	RouteOverride string
+
 	// MaxDispatches limits the total number of worker dispatches across a Run
 	// invocation, including nested cascade children (0 = unlimited).
 	MaxDispatches int
@@ -151,6 +157,13 @@ type RunProgress struct {
 	// AgentType and Provider are action metadata where applicable.
 	AgentType string
 	Provider  string
+	// Route observability fields for stderr progress output (REQ-NF-004).
+	Route        string
+	ModelClass   string
+	RouteSource  string
+	Attempt      int
+	NextRoute    string
+	FailureClass string
 }
 
 // RunResult captures the outcome of a run loop execution.
@@ -387,6 +400,10 @@ type RunControllerDeps struct {
 	// GateIngest wires the T-E34-F05-004 gate_result_v1 ingestion path.
 	// Optional — see GateIngestDeps's doc comment.
 	GateIngest *GateIngestDeps
+
+	// Router wires model/class route resolution and step_runs provenance
+	// recording (E07-F46 TD-02). Optional; nil preserves direct dispatch.
+	Router StepRouter
 }
 
 // RunController implements the core orchestration loop: read entity state,
@@ -408,6 +425,8 @@ type RunController struct {
 	questionBlocker   QuestionBlockChecker
 	harnessResolver   *services.HarnessResolver
 	gateIngest        *GateIngestDeps
+	router            StepRouter
+	stderr            io.Writer // optional test seam; nil writes to os.Stderr
 	// reworkCandidate and reworkRecorder are test seams of the repeat guard.
 	// Both are nil in production, which uses reworkCandidateDigest.
 	reworkCandidate func(context.Context, RunOptions, checkoutPin) (string, error)
@@ -450,5 +469,6 @@ func NewRunController(deps RunControllerDeps) (*RunController, error) {
 		questionBlocker:   deps.QuestionBlocker,
 		harnessResolver:   deps.HarnessResolver,
 		gateIngest:        deps.GateIngest,
+		router:            deps.Router,
 	}, nil
 }
