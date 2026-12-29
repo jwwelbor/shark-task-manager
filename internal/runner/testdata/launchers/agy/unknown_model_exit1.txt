@@ -1,0 +1,4 @@
+error: invalid model selection (--model "nonexistent-model-xyz" --effort ""): model nonexistent-model-xyz is not recognized as a known model or custom model in settings
+Available models:
+  Gemini Neon (High)
+  Gemini Carbon (Low)

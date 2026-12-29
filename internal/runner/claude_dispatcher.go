@@ -141,11 +141,17 @@ func captureClaude(cmd *exec.Cmd, command string, input DispatchInput) (*Dispatc
 	if err != nil || claudeOutputFormat(input) == "text" {
 		return result, err
 	}
-	reply, err := decodeClaudeEnvelope(result.Stdout)
+	reply, meta, err := decodeClaudeEnvelope(result.Stdout)
 	if err != nil {
 		return result, err
 	}
 	result.WorkerReply = &reply
+	result.OutputTokens = meta.outputTokens
+	if meta.reportedModel != "" {
+		result.ReportedModel = meta.reportedModel
+	} else {
+		result.ReportedModel = input.Model
+	}
 	return result, nil
 }
 

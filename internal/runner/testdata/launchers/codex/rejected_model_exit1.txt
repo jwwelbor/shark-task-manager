@@ -1,0 +1,14 @@
+OpenAI Codex v0.178.0
+--------
+workdir: /workspace/project
+model: nonexistent-model-xyz
+provider: openai
+approval: never
+sandbox: workspace-write
+reasoning effort: high
+session id: 00000000-0000-0000-0000-000000000202
+--------
+user
+hi
+warning: Model metadata for `nonexistent-model-xyz` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.
+ERROR: The 'nonexistent-model-xyz' model is not supported when using Codex with a ChatGPT account.

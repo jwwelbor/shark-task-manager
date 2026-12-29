@@ -1,0 +1,17 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "duration_ms": 950,
+  "duration_api_ms": 800,
+  "num_turns": 1,
+  "result": "Analysis complete.\nRECOMMENDED OUTCOME: pass",
+  "session_id": "00000000-0000-0000-0000-000000000003",
+  "total_cost_usd": 0.0050,
+  "usage": {
+    "input_tokens": 150,
+    "output_tokens": 300
+  },
+  "permission_denials": [],
+  "uuid": "00000000-0000-0000-0000-000000000103"
+}
