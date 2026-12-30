@@ -35,6 +35,7 @@ shark plan --json
 shark list bugs --json
 shark list tech-debt --json
 shark list changes --json
+shark idea list --json
 shark recent 50 --json
 shark question list --status=open --limit=100 --json
 shark question list --status=answering --limit=100 --json
