@@ -197,8 +197,7 @@ func TestBugSelfReworkAliasStopsAndRetires(t *testing.T) {
 	shark("bug", "create", "Self route alias")
 	shark("status", "set", "B001", "development", "--force", "--reason", "setup")
 	fake := t.TempDir()
-	retry := `{"kind":"final","recommended_outcome":"fail","evidence":[],"gate_result":{"schema_version":1,"summary":"retry"}}`
-	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '%s'\n", claudeEnvelope(t, retry))
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '%s'\n", claudeEnvelope(t, `{"kind":"final","recommended_outcome":"fail","evidence":[],"gate_result":{"schema_version":1,"summary":"retry"}}`))
 	require.NoError(t, os.WriteFile(filepath.Join(fake, "claude"), []byte(script), 0700))
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
