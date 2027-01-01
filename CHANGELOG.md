@@ -6,6 +6,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] — B153, B154
+
+### Fixed
+
+- `shark run` runs `claude` with `--output-format json` for every dispatch, so a
+  bug gate result is accepted however many turns the worker took. Bug gate steps
+  now also record the reported model and output tokens.
+- A `check_or_resume` step takes a claim, so its result can be saved.
+- A `codex` run is no longer refused because its progress output on stderr
+  passed 256 KiB.
+
+### Added
+
+- A worker reply that `shark run` refuses is kept under `.shark/runs/` and
+  reported as `Reply kept` (`refused_reply_path` in JSON).
+
+---
+
 ## [Unreleased] — E07-F42
 
 ### Added
