@@ -1,0 +1,4 @@
+223c223
+< 	return "GateResult v1 ingestion failed"
+---
+> 	return "GateResult v1 ingestion failed: " + err.Error()
