@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/jwwelbor/shark-task-manager/internal/workercontrol"
 )
 
@@ -85,36 +87,16 @@ func TestDispatchInput_Fields(t *testing.T) {
 		DisallowedTools: []string{"Bash(rm*)"},
 	}
 
-	if input.Instruction != "implement the feature" {
-		t.Errorf("Instruction = %q, want %q", input.Instruction, "implement the feature")
-	}
-	if input.WorkingDir != "/tmp/work" {
-		t.Errorf("WorkingDir = %q, want %q", input.WorkingDir, "/tmp/work")
-	}
-	if input.EntityKey != "E07-F01-001" {
-		t.Errorf("EntityKey = %q, want %q", input.EntityKey, "E07-F01-001")
-	}
-	if input.EntityType != "task" {
-		t.Errorf("EntityType = %q, want %q", input.EntityType, "task")
-	}
-	if input.Status != "in_development" {
-		t.Errorf("Status = %q, want %q", input.Status, "in_development")
-	}
-	if input.AgentType != "developer" {
-		t.Errorf("AgentType = %q, want %q", input.AgentType, "developer")
-	}
-	if input.Model != "claude-opus-4-5" {
-		t.Errorf("Model = %q, want %q", input.Model, "claude-opus-4-5")
-	}
-	if input.MaxTurns != 10 {
-		t.Errorf("MaxTurns = %d, want %d", input.MaxTurns, 10)
-	}
-	if len(input.AllowedTools) != 2 || input.AllowedTools[0] != "Read" || input.AllowedTools[1] != "Write" {
-		t.Errorf("AllowedTools = %v, want [Read Write]", input.AllowedTools)
-	}
-	if len(input.DisallowedTools) != 1 || input.DisallowedTools[0] != "Bash(rm*)" {
-		t.Errorf("DisallowedTools = %v, want [Bash(rm*)]", input.DisallowedTools)
-	}
+	assert.Equal(t, "implement the feature", input.Instruction)
+	assert.Equal(t, "/tmp/work", input.WorkingDir)
+	assert.Equal(t, "E07-F01-001", input.EntityKey)
+	assert.Equal(t, "task", input.EntityType)
+	assert.Equal(t, "in_development", input.Status)
+	assert.Equal(t, "developer", input.AgentType)
+	assert.Equal(t, "claude-opus-4-5", input.Model)
+	assert.Equal(t, 10, input.MaxTurns)
+	assert.Equal(t, []string{"Read", "Write"}, input.AllowedTools)
+	assert.Equal(t, []string{"Bash(rm*)"}, input.DisallowedTools)
 }
 
 // TC-001 edge cases: zero-value fields are valid

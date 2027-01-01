@@ -34,10 +34,6 @@ type attemptedRouteFailure struct {
 	class  routing.FailureClass
 }
 
-func isDispatchActionType(actionType string) bool {
-	return configaction.DispatchesWorker(actionType)
-}
-
 // resolveStageRoute runs route resolution BEFORE template rendering so
 // vars["model_class"] is visible to templates (REQ-F-011). When c.router is
 // nil, it is a no-op and vars["model_class"] stays "".
@@ -55,7 +51,7 @@ func (c *RunController) resolveStageRoute(
 		stage.fail(ctx, "action_lookup", fmt.Sprintf("failed to get action for status %s: %v", stage.status, err))
 		return nil, false
 	}
-	if rawAction == nil || !isDispatchActionType(rawAction.Action) {
+	if rawAction == nil || !configaction.DispatchesWorker(rawAction.Action) {
 		return nil, true
 	}
 	override, allowReason, allowSet := consumeStageRouteOverride(loop, stage.opts)
