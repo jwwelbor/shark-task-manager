@@ -197,17 +197,16 @@ func TestTCSR04_StepRunPersistenceFailureAndRecovery(t *testing.T) {
 	})
 }
 
-// TestTC27_BugGateResultV1ClaudeTextModeSuccess verifies TC-27 (TD-08, AC-27):
-// bug gate_result_v1 Claude steps stay on --output-format text and record
-// requested_model with empty reported_model and nil output_tokens.
-func TestTC27_BugGateResultV1ClaudeTextModeSuccess(t *testing.T) {
+// TestTC27_BugGateResultV1ClaudeSuccess verifies that bug gate_result_v1 Claude
+// steps use JSON transport and record the model like other entities (B153).
+func TestTC27_BugGateResultV1ClaudeSuccess(t *testing.T) {
 	const key = "B042"
 	repo := newRouteMockStepRunRepo()
 	var captured capturedCmd
 	envelope := `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"bug gate passed"}}`
 	d := &ClaudeDispatcher{
 		lookPathFunc: func(string) (string, error) { return "/usr/bin/claude", nil },
-		cmdFactory:   agyHelperCmd(t, &captured, "raw", envelope),
+		cmdFactory:   agyHelperCmd(t, &captured, "raw", claudeReply(envelope)),
 	}
 	base := &e2eGateTransitioner{
 		status:         map[string]string{key: "todo"},
@@ -233,18 +232,18 @@ func TestTC27_BugGateResultV1ClaudeTextModeSuccess(t *testing.T) {
 		EntityType: "bug", ProjectRoot: t.TempDir(), RunID: "run-tc27", SessionID: "sess-tc27", MaxDispatches: 1,
 	})
 	require.Equal(t, "completed", res.Outcome)
-	assert.Contains(t, captured.args, "text")
+	assert.Contains(t, captured.args, "json")
 	require.Len(t, repo.rows, 1)
 	assert.Equal(t, "claude", repo.rows[0].Launcher)
 	assert.Equal(t, "sonnet", repo.rows[0].RequestedModel)
-	assert.Equal(t, "", repo.rows[0].ReportedModel)
+	assert.Equal(t, "sonnet", repo.rows[0].ReportedModel)
 	assert.Nil(t, repo.rows[0].OutputTokens)
 	assert.Equal(t, models.StepRunResultSucceeded, repo.rows[0].Result)
 }
 
-// TestTC27_BugGateResultV1ClaudeTextModeFailure verifies TC-27 failure safety:
-// generic failure on bug text mode classifies as partway_failed with no fallback.
-func TestTC27_BugGateResultV1ClaudeTextModeFailure(t *testing.T) {
+// TestTC27_BugGateResultV1ClaudeFailure verifies TC-27 failure safety:
+// generic failure on a bug stage classifies as partway_failed with no fallback.
+func TestTC27_BugGateResultV1ClaudeFailure(t *testing.T) {
 	repo := newRouteMockStepRunRepo()
 	codexCalls := 0
 	ctrl := ctlNewRunController(t, RunControllerDeps{

@@ -101,7 +101,8 @@ func (d *ClaudeDispatcher) Dispatch(ctx context.Context, input DispatchInput) (*
 func buildClaudeArgs(input DispatchInput) []string {
 	args := []string{
 		"-p", input.Instruction,
-		"--output-format", claudeOutputFormat(input),
+		// json holds the final reply alone; text prints every turn (B153).
+		"--output-format", "json",
 	}
 
 	// Model override (REQ-F01-004)
@@ -138,9 +139,6 @@ func buildClaudeArgs(input DispatchInput) []string {
 
 func captureClaude(cmd *exec.Cmd, command string, input DispatchInput) (*DispatchResult, error) {
 	result, err := execAndCapture(cmd, command)
-	if claudeOutputFormat(input) == "text" {
-		return result, err
-	}
 	if err != nil {
 		applyClaudeFailureMeta(result)
 		return result, err
@@ -167,15 +165,4 @@ func applyClaudeFailureMeta(result *DispatchResult) {
 	if model := extractClaudeFailureReportedModel(result.Stdout); model != "" {
 		result.ReportedModel = model
 	}
-}
-
-// claudeOutputFormat is the single transport selector used both to construct
-// Claude's command and to decide whether stdout needs provider-envelope
-// decoding. Bug GateResult v1 ingestion expects the worker's complete
-// envelope as stdout, while other Claude consumers use provider JSON.
-func claudeOutputFormat(input DispatchInput) string {
-	if input.EntityType == "bug" && input.ResultContract == resultContractGateResultV1 {
-		return "text"
-	}
-	return "json"
 }

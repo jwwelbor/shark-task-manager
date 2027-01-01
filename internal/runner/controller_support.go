@@ -120,6 +120,7 @@ func (c *RunController) recordDispatchFailure(
 }
 
 func (c *RunController) recordInvalidEnvelope(ctx context.Context, stage spawnStage, errMsg string, result *DispatchResult) {
+	keepRefusedReply(stage, result.Stdout)
 	path := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled, stage.key, stage.stageN,
 		stage.status, stage.action.Provider, result.Command, result.ExitCode, result.Duration.Milliseconds(), result.Stdout, result.Stderr)
 	recordStageFailure(ctx, stage.opts, stage.result, stage.startTime, stageErrorParams{

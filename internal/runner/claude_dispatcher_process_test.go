@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -70,6 +71,12 @@ func TestClaudeDispatcher_WorkingDir_WithSpaces(t *testing.T) {
 // =============================================================================
 // TC-015: Context cancellation kills subprocess
 // =============================================================================
+
+// claudeReply is the provider envelope the claude CLI prints for a reply.
+func claudeReply(text string) string {
+	raw, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": text})
+	return string(raw)
+}
 
 // TestHelperProcess is invoked by tests via exec.Command(os.Args[0], "-test.run=TestHelperProcess").
 // It checks GO_TEST_HELPER_PROCESS=1 before acting.
@@ -263,11 +270,11 @@ func TestClaudeDispatcher_ToolNotFound_ConstructionSucceeds(t *testing.T) {
 
 func TestClaudeDispatcher_OutputCapture_Stdout(t *testing.T) {
 	d := &ClaudeDispatcher{
-		cmdFactory:   helperCommand(t, "stdout", "hello stdout"),
+		cmdFactory:   helperCommand(t, "stdout", claudeReply("hello stdout")),
 		lookPathFunc: successLookPath,
 	}
 
-	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test", EntityType: "bug", ResultContract: resultContractGateResultV1})
+	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -285,11 +292,11 @@ func TestClaudeDispatcher_OutputCapture_Stdout(t *testing.T) {
 
 func TestClaudeDispatcher_OutputCapture_Stderr(t *testing.T) {
 	d := &ClaudeDispatcher{
-		cmdFactory:   helperCommand(t, "stderr", "hello stderr"),
+		cmdFactory:   helperCommand(t, "both", claudeReply("ok"), "hello stderr"),
 		lookPathFunc: successLookPath,
 	}
 
-	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test", EntityType: "bug", ResultContract: resultContractGateResultV1})
+	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -307,11 +314,11 @@ func TestClaudeDispatcher_OutputCapture_Stderr(t *testing.T) {
 
 func TestClaudeDispatcher_OutputCapture_BothStreams(t *testing.T) {
 	d := &ClaudeDispatcher{
-		cmdFactory:   helperCommand(t, "both", "hello stdout", "hello stderr"),
+		cmdFactory:   helperCommand(t, "both", claudeReply("hello stdout"), "hello stderr"),
 		lookPathFunc: successLookPath,
 	}
 
-	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test", EntityType: "bug", ResultContract: resultContractGateResultV1})
+	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -365,11 +372,11 @@ func TestClaudeDispatcher_ExitCodeCapture_NonZero(t *testing.T) {
 
 func TestClaudeDispatcher_ExitCodeCapture_Zero(t *testing.T) {
 	d := &ClaudeDispatcher{
-		cmdFactory:   helperCommand(t, "exit", "0"),
+		cmdFactory:   helperCommand(t, "stdout", claudeReply("ok")),
 		lookPathFunc: successLookPath,
 	}
 
-	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test", EntityType: "bug", ResultContract: resultContractGateResultV1})
+	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test"})
 
 	if err != nil {
 		t.Errorf("exit code 0 must not produce error, got: %v", err)
@@ -388,11 +395,11 @@ func TestClaudeDispatcher_ExitCodeCapture_Zero(t *testing.T) {
 
 func TestClaudeDispatcher_Duration(t *testing.T) {
 	d := &ClaudeDispatcher{
-		cmdFactory:   helperCommand(t, "exit", "0"),
+		cmdFactory:   helperCommand(t, "stdout", claudeReply("ok")),
 		lookPathFunc: successLookPath,
 	}
 
-	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test", EntityType: "bug", ResultContract: resultContractGateResultV1})
+	result, err := d.Dispatch(context.Background(), DispatchInput{Instruction: "test"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

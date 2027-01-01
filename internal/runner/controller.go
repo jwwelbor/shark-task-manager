@@ -202,6 +202,10 @@ type RunResult struct {
 	// Error is the error message if outcome is "failed" (empty otherwise).
 	Error string `json:"error,omitempty"`
 
+	// RefusedReplyPath is the project-relative file holding a worker reply
+	// the run could not use.
+	RefusedReplyPath string `json:"refused_reply_path,omitempty"`
+
 	// QuestionBlock is the optional compact I-03 handoff when a directly
 	// linked open blocking Question pauses this run before dispatch work.
 	QuestionBlock *services.QuestionBlock `json:"question_block,omitempty"`

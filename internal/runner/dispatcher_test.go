@@ -36,7 +36,7 @@ func TestExecAndCapture_EnforcesOutputLimit(t *testing.T) {
 		{name: "stdout at limit", stream: "stdout", length: workercontrol.MaxEnvelopeBytes},
 		{name: "stderr at limit", stream: "stderr", length: workercontrol.MaxEnvelopeBytes},
 		{name: "stdout over limit", stream: "stdout", length: workercontrol.MaxEnvelopeBytes + 1, wantErr: true},
-		{name: "stderr over limit", stream: "stderr", length: workercontrol.MaxEnvelopeBytes + 1, wantErr: true},
+		{name: "stderr over limit", stream: "stderr", length: workercontrol.MaxEnvelopeBytes + 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			action := "repeat_" + test.stream
@@ -59,7 +59,7 @@ func TestExecAndCapture_EnforcesOutputLimit(t *testing.T) {
 			if err != nil {
 				t.Fatalf("capture at limit: %v", err)
 			}
-			if got := len(result.Stdout) + len(result.Stderr); got != test.length {
+			if got := len(result.Stdout) + len(result.Stderr); got != min(test.length, workercontrol.MaxEnvelopeBytes) {
 				t.Fatalf("captured %d bytes, want %d", got, test.length)
 			}
 		})

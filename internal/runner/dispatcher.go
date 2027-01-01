@@ -323,7 +323,9 @@ func validateCapturedStreams(stdout, stderr capturedStream) error {
 	if stderr.err != nil {
 		return fmt.Errorf("capture agent stderr: %w", stderr.err)
 	}
-	if stdout.exceeded || stderr.exceeded {
+	// Only stdout carries the reply. stderr is a progress log that grows with
+	// the number of turns, so its excess is dropped, not refused.
+	if stdout.exceeded {
 		return fmt.Errorf("%w of %d bytes", ErrAgentOutputTooLarge, workercontrol.MaxEnvelopeBytes)
 	}
 	return nil

@@ -188,6 +188,9 @@ func outputRunResult(result *runner.RunResult) error {
 	if result.Error != "" {
 		fmt.Printf("  Error:      %s\n", result.Error)
 	}
+	if result.RefusedReplyPath != "" {
+		fmt.Printf("  Reply kept: %s\n", result.RefusedReplyPath)
+	}
 
 	if len(result.Stages) > 0 {
 		fmt.Println("\nStage details:")

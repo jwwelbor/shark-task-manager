@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jwwelbor/shark-task-manager/internal/config"
+	configaction "github.com/jwwelbor/shark-task-manager/internal/config/action"
 	"github.com/jwwelbor/shark-task-manager/internal/models"
 	"github.com/jwwelbor/shark-task-manager/internal/routing"
 	"github.com/jwwelbor/shark-task-manager/internal/services"
@@ -34,7 +35,7 @@ type attemptedRouteFailure struct {
 }
 
 func isDispatchActionType(actionType string) bool {
-	return actionType == config.ActionSpawnAgent || actionType == config.ActionCheckOrResume
+	return configaction.DispatchesWorker(actionType)
 }
 
 // resolveStageRoute runs route resolution BEFORE template rendering so
