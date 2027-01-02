@@ -395,7 +395,7 @@ func (w *b106FailingNoteWriter) AddNoteWithMetadata(context.Context, models.Enti
 	return &models.EntityNote{}, nil
 }
 
-func TestB106_A4_A6_BugGateTextTranscript(t *testing.T) {
+func TestB106_A4_A6_BugGateTranscript(t *testing.T) {
 	key := "B001"
 	shared := &e2eGateTransitioner{status: map[string]string{key: "todo"}, resultContract: "gate_result_v1", outcomeRoles: map[string]gateresult.OutcomeRole{"pass": gateresult.RoleSuccess}, outcomes: map[string]string{"pass": "in_review"}, transitionErr: errAssertLegacyTransitionNotCalled}
 	coordinator := newSharedNoteCoordinator(fakeStatusValidator{valid: map[string]bool{"todo": true, "in_review": true}}, shared, shared, &fakeLeaseReleaser{}, shared)
@@ -406,16 +406,16 @@ func TestB106_A4_A6_BugGateTextTranscript(t *testing.T) {
 		}
 		return &config.PopulatedAction{Action: config.ActionSpawnAgent, Provider: "anthropic"}, nil
 	}}
-	ctrl, err := NewRunController(RunControllerDeps{Transitioner: shared, ActionSvc: actions, WorkflowSvc: defaultWorkflowSvc(), GateIngest: &GateIngestDeps{Coordinator: coordinator}, Dispatchers: map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{cmdFactory: helperCommand(t, "stdout", reply), lookPathFunc: successLookPath}}})
+	ctrl, err := NewRunController(RunControllerDeps{Transitioner: shared, ActionSvc: actions, WorkflowSvc: defaultWorkflowSvc(), GateIngest: &GateIngestDeps{Coordinator: coordinator}, Dispatchers: map[string]AgentDispatcher{"anthropic": &ClaudeDispatcher{cmdFactory: helperCommand(t, "stdout", claudeReply(reply)), lookPathFunc: successLookPath}}})
 	require.NoError(t, err)
 	root := t.TempDir()
-	result, err := ctrl.Run(context.Background(), key, RunOptions{ProjectRoot: root, RunID: "b106-bug-text", SessionID: "session", EntityType: "bug", Observability: obsWithTranscripts(0, true)})
+	result, err := ctrl.Run(context.Background(), key, RunOptions{ProjectRoot: root, RunID: "b106-bug", SessionID: "session", EntityType: "bug", Observability: obsWithTranscripts(0, true)})
 	require.NoError(t, err)
 	require.Empty(t, result.Error)
 	require.Equal(t, "no_action", result.Outcome)
 	require.Equal(t, "in_review", shared.status[key])
-	require.Equal(t, reply, result.Stages[0].OutputSummary)
-	content, err := os.ReadFile(filepath.Join(root, relPathFor("b106-bug-text", key, 1, "todo", "anthropic")))
+	require.Equal(t, claudeReply(reply), result.Stages[0].OutputSummary)
+	content, err := os.ReadFile(filepath.Join(root, relPathFor("b106-bug", key, 1, "todo", "anthropic")))
 	require.NoError(t, err)
-	require.True(t, strings.HasSuffix(string(content), "---STDOUT---\n"+reply+"\n---STDERR---\n"))
+	require.True(t, strings.HasSuffix(string(content), "---STDOUT---\n"+claudeReply(reply)+"\n---STDERR---\n"))
 }

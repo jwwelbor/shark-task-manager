@@ -118,6 +118,7 @@ func (c *RunController) runCascadeChildren(ctx context.Context, stage stageRun, 
 			continue
 		}
 		if childResult.Outcome == "failed" {
+			stage.result.RefusedReplyPath = childResult.RefusedReplyPath
 			stage.fail(ctx, "cascade_child", fmt.Sprintf("cascade child %s %s failed: %s", child.EntityType, child.Key, childResult.Error))
 			return tally, false
 		}

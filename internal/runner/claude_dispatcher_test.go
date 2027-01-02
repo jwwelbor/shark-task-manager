@@ -110,7 +110,7 @@ func TestClaudeDispatcher_BasicCommand(t *testing.T) {
 
 func TestClaudeGateTransportPreservesOtherEntityTranscripts(t *testing.T) {
 	for _, tc := range []struct{ entity, contract, format string }{
-		{"bug", resultContractGateResultV1, "text"},
+		{"bug", resultContractGateResultV1, "json"},
 		{"bug", "legacy", "json"},
 		{"task", resultContractGateResultV1, "json"},
 		{"feature", resultContractGateResultV1, "json"},
@@ -425,13 +425,13 @@ func TestClaudeDispatcher_ModelOverride_DifferentModels(t *testing.T) {
 }
 
 // =============================================================================
-// TC-27: Bug gate_result_v1 preserves --output-format text and unknown metadata
+// TC-27: Bug gate_result_v1 uses the same JSON transport as other entities (B153)
 // =============================================================================
 
-func TestTC27_ClaudeDispatcher_BugGateResultV1PreservesTextMode(t *testing.T) {
+func TestTC27_ClaudeDispatcher_BugGateResultV1DecodesEnvelope(t *testing.T) {
 	rawGate := `{"kind":"final","recommended_outcome":"pass","evidence":[],"gate_result":{"schema_version":1,"summary":"verified"}}`
 	d := &ClaudeDispatcher{
-		cmdFactory:   helperCommand(t, "stdout", rawGate),
+		cmdFactory:   helperCommand(t, "stdout", claudeReply(rawGate)),
 		lookPathFunc: successLookPath,
 	}
 	input := DispatchInput{
@@ -443,13 +443,12 @@ func TestTC27_ClaudeDispatcher_BugGateResultV1PreservesTextMode(t *testing.T) {
 
 	cmdStr, err := d.BuildCommand(input)
 	require.NoError(t, err)
-	require.Contains(t, cmdStr, "--output-format text")
+	require.Contains(t, cmdStr, "--output-format json")
 
 	res, err := d.Dispatch(context.Background(), input)
 	require.NoError(t, err)
-	require.Nil(t, res.WorkerReply)
 	require.Equal(t, rawGate, res.Reply())
-	require.Empty(t, res.ReportedModel)
+	require.Equal(t, "sonnet", res.ReportedModel)
 	require.Nil(t, res.OutputTokens)
 
 	failRes := &DispatchResult{ExitCode: 1, Stderr: "transient transport failure"}

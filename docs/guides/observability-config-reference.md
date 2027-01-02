@@ -266,6 +266,8 @@ This field has no effect when `tracing_enabled` is `false`.
 
 Controls whether full agent stdout/stderr is written to per-dispatch transcript files under `.shark/runs/{run_id}/`. Opt-in forensic capture for `/run` invocations.
 
+A worker reply that `shark run` refuses is saved to `.shark/runs/{run_id}/{entity_key}/{stage_n}-{status}.refused-reply.txt` (mode `0600`) whether or not capture is enabled. Question responder replies are not saved, and neither is output over 256 KiB, which is discarded at capture.
+
 When `false` (default):
 - No transcript files are written.
 - No `transcript_path` attribute appears on `run.stage.complete` or `run.stage.error` events.

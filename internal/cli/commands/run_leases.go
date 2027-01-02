@@ -354,7 +354,7 @@ func routeDiagnosticEffort(value string) string {
 
 func runActionDoesNotDispatch(action string) bool {
 	switch action {
-	case config.ActionPause, config.ActionWaitForTriage, config.ActionCheckOrResume, config.ActionArchive:
+	case config.ActionPause, config.ActionWaitForTriage, config.ActionArchive:
 		return true
 	default:
 		return false

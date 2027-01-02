@@ -11,9 +11,7 @@ Required gates — SIMPLE: `code_review`, `approval`; STANDARD: `code_review`, `
 
 RE-REVIEW ROUND (a prior code-review report matching {{.review_base}}code-review-*-{{.id}}.md exists)? Run the full three-part procedure from `skills/quality/workflows/defect-class-sweep.md`'s "Full-class re-verification" section — verify the named fixes, re-run the full enumeration over the declared search scope, and re-run this gate's checks (Parts 2–4 over the feature surface for SIMPLE/STANDARD; Part 1 craft review scoped to the Round 2+ funnel delta in READ (5) plus prior open findings).
 
-Run the host-installed `shark-rider/skills/deep-review/SKILL.md` multi-agent procedure for this code-review gate, including its capability ladder and consolidation. The parent retains the entity lease and transitions; reviewers supply evidence only.
-
-{{include: skills/quality/workflows/review-code.md}}
+{{template "_code_review_dispatch" .}}
 
 RE-REVIEW ESCALATION: apply the evidence-based recurrence classification in
 `skills/quality/workflows/defect-class-sweep.md` and the configured retry limits.

@@ -181,6 +181,7 @@ func (c *RunController) applyDispatchResult(ctx context.Context, stage spawnStag
 		if len(stage.result.Stages) > 0 {
 			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
 		}
+		keepRefusedReply(stage, run.result.Reply())
 		out := stage.fail(ctx, "gate_ingest", safeGateDispatchError(err))
 		out.failureClass = classifyGateIngestFailure(err)
 		return out
@@ -295,6 +296,7 @@ func (c *RunController) transitionLegacyResult(ctx context.Context, stage spawnS
 		if autoFallback {
 			result = c.failLegacyWithTranscript(ctx, stage, dispatchResult, phase, message)
 		} else {
+			keepRefusedReply(stage, dispatchResult.Reply())
 			result = stage.fail(ctx, phase, message)
 		}
 		return nil, &result
@@ -347,6 +349,7 @@ func (c *RunController) observeReplyRework(ctx context.Context, route reworkRout
 }
 
 func (c *RunController) failDecodedOutcome(ctx context.Context, stage spawnStage, stepInfo *services.NextStatusInfo, dispatchResult *DispatchResult, cause error) stageOutcome {
+	keepRefusedReply(stage, dispatchResult.Reply())
 	stage.result.StagesCompleted--
 	if len(stage.result.Stages) > 0 {
 		stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""
@@ -375,6 +378,7 @@ func (c *RunController) failParkingOutcomeWithTranscript(ctx context.Context, st
 }
 
 func (c *RunController) failLegacyWithTranscript(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult, phase, message string) stageOutcome {
+	keepRefusedReply(stage, dispatchResult.Reply())
 	relPath := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled,
 		stage.key, stage.stageN, stage.status, stage.action.Provider,
 		dispatchResult.Command, dispatchResult.ExitCode, dispatchResult.Duration.Milliseconds(),
@@ -388,6 +392,7 @@ func (c *RunController) failLegacyWithTranscript(ctx context.Context, stage spaw
 
 // failOutcomeWithTranscript captures the admitted dispatch before reporting a routing error.
 func (c *RunController) failOutcomeWithTranscript(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult, err error) stageOutcome {
+	keepRefusedReply(stage, dispatchResult.Reply())
 	relPath := c.maybeWriteTranscript(ctx, stage.opts, stage.transcriptDisabled,
 		stage.key, stage.stageN, stage.status, stage.action.Provider,
 		dispatchResult.Command, dispatchResult.ExitCode, dispatchResult.Duration.Milliseconds(),

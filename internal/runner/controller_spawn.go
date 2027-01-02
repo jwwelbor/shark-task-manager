@@ -98,6 +98,7 @@ func (c *RunController) completeSpawnStage(
 	stage.result.StagesCompleted++
 	postInfo, err := c.transitioner.GetNextStatus(ctx, stage.key)
 	if err != nil {
+		keepRefusedReply(stage, run.result.Reply())
 		return stage.fail(ctx, "post_dispatch", err.Error())
 	}
 	if len(postInfo.AvailableTransitions) == 0 {
@@ -113,6 +114,7 @@ func (c *RunController) handleTransitionlessDispatch(ctx context.Context, stage 
 		return stage.fail(ctx, "result_contract", err.Error())
 	}
 	if contract == resultContractGateResultV1 {
+		keepRefusedReply(stage, dispatchResult.Reply())
 		stage.result.StagesCompleted--
 		if len(stage.result.Stages) > 0 {
 			stage.result.Stages[len(stage.result.Stages)-1].OutputSummary = ""

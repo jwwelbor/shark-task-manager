@@ -71,6 +71,13 @@ var ValidActionTypes = []string{
 	ActionCascade,
 }
 
+// DispatchesWorker reports whether an action starts a worker for the entity
+// itself. The run controller dispatches on it. The run command takes a lease
+// for more actions than these; a guard test checks it covers each of them.
+func DispatchesWorker(actionType string) bool {
+	return actionType == ActionSpawnAgent || actionType == ActionCheckOrResume
+}
+
 // Reasoning-effort levels a step/action may declare for the dispatched agent.
 const (
 	EffortLow    = "low"

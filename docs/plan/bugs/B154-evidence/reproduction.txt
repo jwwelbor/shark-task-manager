@@ -1,0 +1,28 @@
+shark source: ad6a0f71
+== decoders on the saved final replies
+0b8dec89 decodes OK; outcome pass findings 2 kickbacks 0
+2257119b decodes OK; outcome pass findings 2 kickbacks 0
+87a0a67a decodes OK; outcome pass findings 1 kickbacks 0
+5444817e decodes OK; outcome pass findings 0 kickbacks 0
+6aad7d76 decodes OK; outcome pass findings 1 kickbacks 0
+8559b09a decodes OK; outcome pass findings 1 kickbacks 0
+== shark run B664 with 0b8dec89.stdout
+  Status:     code_review
+  Error:      invalid worker-control envelope (shape)
+code_review
+== shark run B664 with 2257119b.stdout
+  Status:     code_review
+  Error:      invalid worker-control envelope (shape)
+code_review
+== shark run B664 with 2257119b
+qa
+== shark run TD-945 with 87a0a67a
+  Status:     in_progress
+  Error:      GateResult v1 ingestion failed: gate ingestion: persist gate_result: gatepersist: session id is required
+in_progress
+== shark run TD-945 with 5444817e
+  Status:     in_progress
+  Error:      GateResult v1 ingestion failed: gate ingestion: persist gate_result: gatepersist: session id is required
+in_progress
+== TD-945 5444817e through --apply-result with a lease
+  "to_status": "resolved",

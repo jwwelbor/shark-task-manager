@@ -33,11 +33,11 @@ func (*b116SessionDispatcher) BuildCommand(runner.DispatchInput) (string, error)
 	return "fixture", nil
 }
 
-func TestB116CheckOrResumePreservesDirectAndInheritedSessions(t *testing.T) {
+func TestB116CheckOrResumeRunsUnderItsOwnLease(t *testing.T) {
 	for _, tc := range []struct {
 		name, session string
 		child         bool
-	}{{"direct", "", false}, {"child", "parent-session", true}} {
+	}{{"direct", "run-session-1", false}, {"child", "run-session-1", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			claims := &mockRunClaimService{}
 			withRunClaimSvcOverride(t, claims)
@@ -47,7 +47,7 @@ func TestB116CheckOrResumePreservesDirectAndInheritedSessions(t *testing.T) {
 			}, GetStatusActionPopulatedFunc: func(context.Context, string, map[string]string) (*config.PopulatedAction, error) {
 				return &config.PopulatedAction{Action: config.ActionCheckOrResume, Provider: "fixture", Instruction: "work"}, nil
 			}}
-			opts := runner.RunOptions{EntityType: "task", SessionID: tc.session, RunID: "b116-session"}
+			opts := runner.RunOptions{EntityType: "task", SessionID: "parent-session", RunID: "b116-session"}
 			var lease *activeRunLease
 			var block *services.QuestionBlock
 			var err error
@@ -58,8 +58,9 @@ func TestB116CheckOrResumePreservesDirectAndInheritedSessions(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Nil(t, block)
-			require.Nil(t, lease)
-			require.Empty(t, claims.claims)
+			// B154: check_or_resume dispatches a worker, so it takes its own lease.
+			require.NotNil(t, lease)
+			require.Len(t, claims.claims, 1)
 			dispatcher := &b116SessionDispatcher{}
 			controller, err := runner.NewRunController(runner.RunControllerDeps{Transitioner: transitioner, ActionSvc: actions, WorkflowSvc: workflow.NewService(""), Dispatchers: map[string]runner.AgentDispatcher{"fixture": dispatcher}})
 			require.NoError(t, err)
@@ -67,7 +68,7 @@ func TestB116CheckOrResumePreservesDirectAndInheritedSessions(t *testing.T) {
 			if tc.child {
 				result, err = runChildController(context.Background(), controller, lease, "task", "E01-F01-001", opts)
 			} else {
-				invocation := &runInvocation{entityType: "task", runID: "b116-session", rec: runner.NewLivenessRecorder(t.TempDir(), "b116-session", "E01-F01-001", true, time.Now())}
+				invocation := &runInvocation{entityType: "task", lease: lease, runID: "b116-session", rec: runner.NewLivenessRecorder(t.TempDir(), "b116-session", "E01-F01-001", true, time.Now())}
 				directOpts, ctx := invocation.runOptions(context.Background(), t.TempDir(), "")
 				result, err = controller.Run(ctx, "E01-F01-001", directOpts)
 			}
@@ -77,7 +78,10 @@ func TestB116CheckOrResumePreservesDirectAndInheritedSessions(t *testing.T) {
 			require.Len(t, transitioner.options, 1)
 			require.Equal(t, tc.session, transitioner.options[0].SessionID)
 			require.Equal(t, "blocked", transitioner.options[0].Outcome)
-			require.Empty(t, claims.releases)
+			if !tc.child {
+				require.NoError(t, lease.Release(result.Outcome))
+			}
+			require.Len(t, claims.releases, 1)
 		})
 	}
 }

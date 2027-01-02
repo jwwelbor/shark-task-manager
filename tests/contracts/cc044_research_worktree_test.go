@@ -31,7 +31,7 @@ func TestBugResearchWorktreeUsesParentRecordsAndWorkerReport(t *testing.T) {
 	shark("bug", "create", "Research in a worktree")
 	shark("status", "set", "B001", "research", "--force", "--reason", "fixture setup")
 	blocked := `{"kind":"final","recommended_outcome":"blocked","evidence":[],"gate_result":{"schema_version":1,"summary":"Fixture stops after research","no_kickback_reason":"Fixture stops after research"}}`
-	script := fmt.Sprintf("#!/bin/sh\nset -eu\nreport=docs/plan/bugs/B001.research-report.md\nif [ -f \"$report\" ]; then printf '%%s\\n' '%s'; exit 0; fi\nmkdir -p docs/plan/bugs\ncat > \"$report\" <<'REPORT'\n---\nresearch_schema: 2\nrigor: simple\ncategories: [backend]\nrelated_work: false\n---\n# Research report\n## Scope\nBug diagnosis.\n## Research checklist\n- [x] `scope_vocabulary` — Evidence: `app`.\n- [x] `affected_implementation_or_contract` — Evidence: `app`.\n## Findings\nThe cause is isolated.\n## Decisions\nRepair the existing boundary.\n## Sources\n- `app`\nREPORT\ngit add \"$report\"\ngit -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -m 'Record research' >/dev/null\n(cd %q && %q --db %q related-docs add 'Research report' docs/plan/bugs/B001.research-report.md --bug=B001 >/dev/null)\nprintf '%%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"RECOMMENDED OUTCOME: pass\"}'\n", blocked, project, binary, db)
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nreport=docs/plan/bugs/B001.research-report.md\nif [ -f \"$report\" ]; then printf '%%s\\n' '%s'; exit 0; fi\nmkdir -p docs/plan/bugs\ncat > \"$report\" <<'REPORT'\n---\nresearch_schema: 2\nrigor: simple\ncategories: [backend]\nrelated_work: false\n---\n# Research report\n## Scope\nBug diagnosis.\n## Research checklist\n- [x] `scope_vocabulary` — Evidence: `app`.\n- [x] `affected_implementation_or_contract` — Evidence: `app`.\n## Findings\nThe cause is isolated.\n## Decisions\nRepair the existing boundary.\n## Sources\n- `app`\nREPORT\ngit add \"$report\"\ngit -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -m 'Record research' >/dev/null\n(cd %q && %q --db %q related-docs add 'Research report' docs/plan/bugs/B001.research-report.md --bug=B001 >/dev/null)\nprintf '%%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"RECOMMENDED OUTCOME: pass\"}'\n", claudeEnvelope(t, blocked), project, binary, db)
 	fakeDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(fakeDir, "claude"), []byte(script), 0700))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -197,7 +197,7 @@ func TestBugSelfReworkAliasStopsAndRetires(t *testing.T) {
 	shark("bug", "create", "Self route alias")
 	shark("status", "set", "B001", "development", "--force", "--reason", "setup")
 	fake := t.TempDir()
-	script := "#!/bin/sh\nprintf '%s\\n' '{\"kind\":\"final\",\"recommended_outcome\":\"fail\",\"evidence\":[],\"gate_result\":{\"schema_version\":1,\"summary\":\"retry\"}}'\n"
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '%s'\n", claudeEnvelope(t, `{"kind":"final","recommended_outcome":"fail","evidence":[],"gate_result":{"schema_version":1,"summary":"retry"}}`))
 	require.NoError(t, os.WriteFile(filepath.Join(fake, "claude"), []byte(script), 0700))
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -332,4 +332,12 @@ func b106ContractShark(t *testing.T, binary, project, db string) func(...string)
 		require.NoError(t, err, string(data))
 		return data
 	}
+}
+
+// claudeEnvelope is what the claude CLI prints in JSON mode for a reply.
+func claudeEnvelope(t *testing.T, reply string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": reply})
+	require.NoError(t, err)
+	return string(raw)
 }
