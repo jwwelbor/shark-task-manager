@@ -97,6 +97,8 @@ When `enabled: true`, the `shark /run` command emits structured slog events (`ru
 
 **Default**: `false` (disabled). No transcript files are written and no `transcript_path` attribute appears on any event.
 
+A worker reply that `shark run` refuses is saved to `.shark/runs/{run_id}/{entity_key}/{stage_n}-{status}.refused-reply.txt` (mode `0600`) whether or not capture is enabled. Question responder replies are not saved.
+
 **When to enable**: Turn this on while diagnosing a flaky agent, when the truncated stderr/stdout tail in `shark.log` is not enough, or when you need an after-the-fact audit trail of exactly what a `claude` or `codex` subprocess produced.
 
 **Directory layout and file format** (REQ-F-012):

@@ -34,7 +34,8 @@ codex exec -s read-only -c model_reasoning_effort=high --skip-git-repo-check - <
 - Say that the reviewer cannot run tests and must verify statically.
 - Stay neutral. Give the round number and scope, never the result you hope for.
 - Require a final line `VERDICT: <verdict>`, however much time remains. A caller that needs
-  JSON asks for its JSON object instead.
+  JSON asks for its JSON object instead, runs Claude with `--output-format json`
+  and reads the `result` field: text mode also prints earlier turns.
 
 A timeout, a non-zero exit, or empty or partial output is not a review. Record which CLI
 and model produced the accepted one.

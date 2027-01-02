@@ -72,7 +72,8 @@ var ValidActionTypes = []string{
 }
 
 // DispatchesWorker reports whether an action starts a worker for the entity
-// itself. The run controller and the run command's lease both depend on it.
+// itself. The run controller dispatches on it. The run command takes a lease
+// for more actions than these; a guard test checks it covers each of them.
 func DispatchesWorker(actionType string) bool {
 	return actionType == ActionSpawnAgent || actionType == ActionCheckOrResume
 }

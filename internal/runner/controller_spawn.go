@@ -98,6 +98,7 @@ func (c *RunController) completeSpawnStage(
 	stage.result.StagesCompleted++
 	postInfo, err := c.transitioner.GetNextStatus(ctx, stage.key)
 	if err != nil {
+		keepRefusedReply(stage, run.result.Reply())
 		return stage.fail(ctx, "post_dispatch", err.Error())
 	}
 	if len(postInfo.AvailableTransitions) == 0 {

@@ -5,13 +5,16 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/jwwelbor/shark-task-manager/internal/models"
 )
 
 // keepRefusedReply saves the reply of a finished worker that the run could not
 // use, so that paid work can be read or passed to --apply-result. It writes
-// even when transcript capture is off.
+// even when transcript capture is off. A Question responder's short handoff is
+// not paid work and may be private, so it is not kept.
 func keepRefusedReply(stage spawnStage, reply string) {
-	if reply == "" || stage.opts.ProjectRoot == "" || stage.opts.RunID == "" {
+	if reply == "" || stage.opts.EntityType == string(models.EntityTypeQuestion) || stage.opts.ProjectRoot == "" || stage.opts.RunID == "" {
 		return
 	}
 	rel := filepath.Join(".shark", "runs", stage.opts.RunID, stage.key,

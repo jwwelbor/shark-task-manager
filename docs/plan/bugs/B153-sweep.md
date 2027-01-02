@@ -17,7 +17,8 @@ Defect classes: (1) a dispatch is built or read differently by entity type, laun
 | Route resolution and preflight for `check_or_resume` | Yes, fixed by the same change | `run_preflight.go` uses the same predicate |
 | Cascade Question-block walk | Yes, fixed by the same change | `check_or_resume` child now counts as live work |
 | `shark next` mapping of `check_or_resume` | No | maps to `spawn_agent` (`next_action.go`) |
-| Saving a refused reply: gate, outcome, invalid envelope | Same for all types | `refused_reply.go`, called from each refusal path |
+| Saving a refused reply: gate, outcome, invalid envelope, rejected transition, failed status re-read | Same for all types | `refused_reply.go`; stdout over 256 KiB is discarded at capture, so nothing is kept there |
+| Independent review CLI (`skills/quality/context/independent-review-cli.md`) | Possible, fixed | callers that parse JSON now use `--output-format json` |
 | Question responder refusal | Not kept, by design | short handoff line, not a paid review |
 | Bug-only worktree, workdir and stall handling | No, intentional | `run_session*.go`, `bugStalled`, `stopsRun`; none changes the command or the reply |
 
