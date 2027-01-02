@@ -292,11 +292,11 @@ func legacyAutoFallback(outcomeKey string, held bool) bool { return outcomeKey =
 
 func (c *RunController) transitionLegacyResult(ctx context.Context, stage spawnStage, dispatchResult *DispatchResult, target string, opts services.TransitionOptions, autoFallback bool) (*services.TransitionResult, *stageOutcome) {
 	fail := func(phase, message string) (*services.TransitionResult, *stageOutcome) {
-		keepRefusedReply(stage, dispatchResult.Reply())
 		var result stageOutcome
 		if autoFallback {
 			result = c.failLegacyWithTranscript(ctx, stage, dispatchResult, phase, message)
 		} else {
+			keepRefusedReply(stage, dispatchResult.Reply())
 			result = stage.fail(ctx, phase, message)
 		}
 		return nil, &result

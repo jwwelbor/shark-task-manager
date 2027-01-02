@@ -13,8 +13,8 @@ import (
 )
 
 // The controller must dispatch for exactly the actions that
-// action.DispatchesWorker names, because the run command takes its lease from
-// that classification (B154).
+// action.DispatchesWorker names. A guard test in the CLI package checks that the
+// run command takes a lease for each of those (B154).
 func TestB154_ControllerDispatchesExactlyTheDispatchingActions(t *testing.T) {
 	for _, name := range action.ValidActionTypes {
 		t.Run(name, func(t *testing.T) {
